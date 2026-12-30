@@ -1,9 +1,11 @@
 import { Button } from '@ferretry/app/ui';
-import { DaemonCallError } from '@ferretry/app';
+import { composerQuoteTarget, DaemonCallError, daemonFerretScope } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { Check, ListChecks } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
-import type { AnswerRequest, Question, StructuredQuestionAnswer } from '../../contract/index.ts';
+import type { AnswerRequest, ConversationItemAtBox, Question, StructuredQuestionAnswer } from '../../contract/index.ts';
+import { composerApi } from '../composer/composer-api.ts';
+import { questionTopic } from './question-drawer.tsx';
 import {
   type AnswerState,
   allAnswered,
@@ -65,6 +67,8 @@ export interface QuestionAnswerApi {
     answers?: readonly StructuredQuestionAnswer[],
     requestId?: string,
   ): Promise<unknown>;
+  /** The words of the message box as a normal message, right after an answer. Absent: the form carries none. */
+  say?(ferretId: string, words: string): Promise<unknown>;
 }
 
 export interface QuestionFormProps {
@@ -76,6 +80,13 @@ export interface QuestionFormProps {
   readonly onAnswered?: () => void;
   /** Where the person can still answer when the daemon could not: the agent's own pane. */
   readonly onOpenConsole?: () => void;
+  /**
+   * The chat's own door to its message box (`ConversationAboveComposerProps.itemAtBox`). Given, the box stays under the question and its arrow
+   * answers: one question with one choice is answered by a press on an option (words in the box follow as a message) or, in own words, by the
+   * arrow; several questions or picks are sent whole by the arrow. The form then draws no Submit and no Other field of its own where the box
+   * answers. Absent (the page of an item, which has a box of its own): the form keeps its buttons.
+   */
+  readonly itemAtBox?: ((item: ConversationItemAtBox | undefined) => void) | undefined;
   /** Where unsent answers are kept while the form is remounted; defaults to the page-wide store. */
   readonly drafts?: QuestionDraftStore;
   /** A choice pressed in the chat's card: picked here by the form's own pick, never sent. */
@@ -205,6 +216,8 @@ const freshView = (key: string, count: number, drafts: QuestionDraftStore): Form
  * clipped or out of reach. Every question keeps its own selection cardinality; the ordered `answers`
  * payload preserves all labels even when a multi-question set embeds a multi-select question.
  */
+const ARROW_KEYS: ReadonlySet<string> = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+
 export function QuestionForm({
   api,
   daemon,
@@ -215,6 +228,7 @@ export function QuestionForm({
   drafts = questionDrafts,
   pick,
   onPickTaken,
+  itemAtBox,
 }: QuestionFormProps) {
   const formId = useId();
   const count = question.questions.length;
@@ -232,6 +246,8 @@ export function QuestionForm({
     setView(current => ({ ...current, answers: change(current.answers) }));
 
   const submitLock = useRef<string | null>(null);
+  /** A press on a choice in the transcript's card, for the form to answer at once where the message box answers (one question, one choice). */
+  const quickPress = useRef<{ readonly index: number; readonly label: string } | null>(null);
   const titleRef = useRef<HTMLElement | null>(null);
   const setTitle = (node: HTMLElement | null) => {
     titleRef.current = node;
@@ -273,6 +289,7 @@ export function QuestionForm({
     const holds = item !== undefined && (item.options ?? []).some(option => option.label === pick.label);
     if (pick.toolUseId === question.toolUseId && holds && !submitting && alreadyAnswered === null) {
       focusOption.current = `${pick.index}\u0000${pick.label}`;
+      quickPress.current = { index: pick.index, label: pick.label };
       // A press only ever PICKS: a choice already picked (a kept draft, a second press) stays picked.
       setView(current => ({
         ...current,
@@ -296,35 +313,51 @@ export function QuestionForm({
     input.focus();
   });
 
-  const submit = async () => {
-    if (!allAnswered(answers, count) || submitLock.current === scopeKey) return;
+  const submit = async (from: AnswerState = answers, alongside = ''): Promise<boolean> => {
+    if (!allAnswered(from, count) || submitLock.current === scopeKey) return false;
     submitLock.current = scopeKey;
     patch({ submitting: true, error: null });
+    let went = false;
     try {
       const structuredAnswers: StructuredQuestionAnswer[] = question.questions.map((_, index) =>
-        answers.otherSelected[index]
-          ? { kind: 'other', text: (answers.others[index] ?? '').trim() }
-          : { kind: 'selection', labels: [...(answers.picks[index] ?? [])] },
+        from.otherSelected[index]
+          ? { kind: 'other', text: (from.others[index] ?? '').trim() }
+          : { kind: 'selection', labels: [...(from.picks[index] ?? [])] },
       );
       const requestId = await answerRequestId(daemon, ferretId, question.toolUseId, structuredAnswers);
       if (count === 1) {
         await api.answer(
           ferretId,
           question.toolUseId,
-          answers.picks[0] ?? [],
-          answers.otherSelected[0] ? (answers.others[0] ?? '').trim() : undefined,
+          from.picks[0] ?? [],
+          from.otherSelected[0] ? (from.others[0] ?? '').trim() : undefined,
           undefined,
           structuredAnswers,
           requestId,
         );
       } else {
         const responses = question.questions.map((_, index) =>
-          answers.otherSelected[index] ? (answers.others[index] ?? '').trim() : (answers.picks[index]?.[0] ?? ''),
+          from.otherSelected[index] ? (from.others[index] ?? '').trim() : (from.picks[index]?.[0] ?? ''),
         );
         await api.answer(ferretId, question.toolUseId, [], undefined, responses, structuredAnswers, requestId);
       }
       drafts.clear(scopeKey);
+      went = true;
       onAnswered?.();
+      // The words of the message box follow the answer as the message they are; they leave the box only once the machine took them.
+      if (alongside !== '' && api.say !== undefined)
+        await api.say(ferretId, alongside).then(
+          () => {
+            const box = boxOf();
+            if (box !== null && box.draft().trim() === alongside) box.replaceDraft('', { focus: false });
+          },
+          (cause: unknown) =>
+            patch({
+              error: {
+                sentence: `Your answer went, but your words did not: ${cause instanceof Error ? cause.message : 'they could not be sent'}. They stay in the message box.`,
+              },
+            }),
+        );
     } catch (cause) {
       if (cause instanceof DaemonCallError && cause.code === QUESTION_ALREADY_ANSWERED) {
         // The daemon already delivered an answer to this exact form. Keep the lock: nothing more can be sent.
@@ -336,10 +369,75 @@ export function QuestionForm({
     } finally {
       patch({ submitting: false });
     }
+    return went;
   };
 
   const locked = submitting || alreadyAnswered !== null;
   const complete = allAnswered(answers, count);
+  // ---- THE MESSAGE BOX STAYS UNDER THE QUESTION (owner, 2026-12-29: replying in the box IS the send) --------------------------------
+  const boxOf = () => composerQuoteTarget(daemonFerretScope({ daemonId: daemon }, ferretId));
+  /** The box answers: one arrow for the whole form, so the form draws no Submit of its own. */
+  const arrow = itemAtBox !== undefined;
+  /** One question with one choice: a press on an option answers at once, and words in the box in own words are the Other answer. */
+  const quick = arrow && count === 1 && question.questions[0]?.multiSelect !== true;
+  // Nothing tells when the box changes, so the line above it looks again while the form is drawn.
+  const [, setLook] = useState(0);
+  useEffect(() => {
+    if (!arrow) return undefined;
+    const timer = setInterval(() => setLook(look => look + 1), 500);
+    return () => clearInterval(timer);
+  }, [arrow]);
+  /** What stands in the box NOW, read at every call: the words, and why they cannot go with an answer (one sentence), or nothing when they can. */
+  const readBox = (): { readonly words: string; readonly held: string | undefined; readonly alongside: string } => {
+    const box = boxOf();
+    const words = box?.draft().trim() ?? '';
+    const held =
+      box?.holdsMore?.() === true
+        ? 'The message box holds a file or a place: it stays there. Send it as a message yourself.'
+        : undefined;
+    return { words, held, alongside: held === undefined ? words : '' };
+  };
+  const { held: boxHeld, alongside } = readBox();
+  /** An arrow key is moving between the options: the browser picks (and clicks) each one it lands on, and none of those is an answer. */
+  const arrowing = useRef(false);
+  const sendRef = useRef((): void => undefined);
+  sendRef.current = () => {
+    if (locked) throw new Error('Your answer is on its way.');
+    const now = readBox();
+    if (quick) {
+      if (now.words === '') throw new Error('Press an option, or write your answer first.');
+      if (now.held !== undefined) throw new Error(now.held);
+      // The words are the answer in own words: the Other path; the box is emptied once the machine took them.
+      const own = updateOther(selectOther(answers, 0), 0, now.words);
+      void submit(own).then(went => {
+        const box = boxOf();
+        if (went && box !== null && box.draft().trim() === now.words) box.replaceDraft('', { focus: false });
+      });
+      return;
+    }
+    if (!complete) throw new Error(count > 1 ? 'Answer every question first.' : 'Pick your answer first.');
+    void submit(answers, now.alongside);
+  };
+  // A press on a choice in the chat's card answers at once where the box answers; elsewhere it only picks.
+  useEffect(() => {
+    const press = quickPress.current;
+    quickPress.current = null;
+    if (press !== null && quick && !locked)
+      void submit(toggleOption(answers, press.index, press.label, false), readBox().alongside);
+  });
+  const topic = questionTopic(question);
+  const says = quick ? 'Or say it in your own words' : count > 1 ? `Sends your ${count} answers` : 'Sends your answer';
+  useEffect(() => {
+    if (itemAtBox === undefined) return undefined;
+    // A complete form wakes the arrow with an empty box; one that is not stays grey until words are typed.
+    itemAtBox({
+      title: topic,
+      says,
+      send: () => sendRef.current(),
+      fields: !quick && complete && !locked ? 'filled' : 'empty',
+    });
+    return () => itemAtBox(undefined);
+  }, [itemAtBox, topic, says, quick, complete, locked]);
   const keys = questionKeys(
     question.toolUseId,
     question.questions.map(item => item.question),
@@ -367,7 +465,7 @@ export function QuestionForm({
       return;
     }
     if (stepped) goTo(index + 1);
-    else void submit();
+    else void submit(answers, arrow ? readBox().alongside : '');
   };
 
   const renderQuestion = (index: number) => {
@@ -390,15 +488,31 @@ export function QuestionForm({
         <div className="fy-question-options">
           {(item.options ?? []).map(option => {
             const checked = !other && (answers.picks[index] ?? []).includes(option.label);
-            const pickOption = () => setAnswers(current => toggleOption(current, index, option.label, multiple));
+            const pickOnly = () => setAnswers(current => toggleOption(current, index, option.label, multiple));
+            // Where one press answers: a pointer press, Space or Enter sends; an arrow key only moves and picks.
+            const pickOption = quick
+              ? () => void submit(toggleOption(answers, index, option.label, false), readBox().alongside)
+              : pickOnly;
             return (
               <label className="fy-question-option" key={option.label}>
                 <input
                   checked={checked}
                   disabled={locked}
                   name={`${formId}-${index}`}
-                  onChange={pickOption}
-                  onKeyDown={event => optionEnter(event, index, checked, pickOption)}
+                  onBlur={() => {
+                    arrowing.current = false;
+                  }}
+                  onChange={pickOnly}
+                  onClick={() => {
+                    if (quick && !arrowing.current && !locked) pickOption();
+                  }}
+                  onKeyDown={event => {
+                    arrowing.current = ARROW_KEYS.has(event.key);
+                    optionEnter(event, index, checked, pickOption);
+                  }}
+                  onKeyUp={() => {
+                    arrowing.current = false;
+                  }}
                   ref={node => {
                     const key = `${index}\u0000${option.label}`;
                     if (node === null) optionInputs.current.delete(key);
@@ -413,26 +527,28 @@ export function QuestionForm({
               </label>
             );
           })}
-          <label className="fy-question-option">
-            <input
-              checked={other}
-              disabled={locked}
-              name={`${formId}-${index}`}
-              onChange={() => {
-                focusOther.current = true;
-                setAnswers(current => selectOther(current, index));
-              }}
-              onKeyDown={event =>
-                optionEnter(event, index, other, () => {
+          {quick ? null : (
+            <label className="fy-question-option">
+              <input
+                checked={other}
+                disabled={locked}
+                name={`${formId}-${index}`}
+                onChange={() => {
                   focusOther.current = true;
                   setAnswers(current => selectOther(current, index));
-                })
-              }
-              type={multiple ? 'checkbox' : 'radio'}
-            />
-            <span>Other…</span>
-          </label>
-          {other ? (
+                }}
+                onKeyDown={event =>
+                  optionEnter(event, index, other, () => {
+                    focusOther.current = true;
+                    setAnswers(current => selectOther(current, index));
+                  })
+                }
+                type={multiple ? 'checkbox' : 'radio'}
+              />
+              <span>Other…</span>
+            </label>
+          )}
+          {other && !quick ? (
             <textarea
               aria-label={`Other answer for question ${index + 1}`}
               disabled={locked}
@@ -557,22 +673,24 @@ export function QuestionForm({
               Back
             </button>
             {step === review ? (
-              <Button
-                busy={submitting}
-                className="fy-question-submit"
-                disabled={!complete || locked}
-                onClick={() => void submit()}
-                type="button"
-              >
-                {submitting ? 'Submitting…' : 'Submit answers'}
-              </Button>
+              arrow ? null : (
+                <Button
+                  busy={submitting}
+                  className="fy-question-submit"
+                  disabled={!complete || locked}
+                  onClick={() => void submit()}
+                  type="button"
+                >
+                  {submitting ? 'Submitting…' : 'Submit answers'}
+                </Button>
+              )
             ) : (
               <button disabled={!answered(answers, step) || locked} onClick={() => goTo(step + 1)} type="button">
                 {step === count - 1 ? 'Review' : 'Next'}
               </button>
             )}
           </nav>
-        ) : (
+        ) : arrow ? null : (
           <Button
             busy={submitting}
             className="fy-question-submit"
@@ -583,6 +701,25 @@ export function QuestionForm({
             {submitting ? 'Submitting…' : 'Submit answer'}
           </Button>
         )}
+        {arrow ? (
+          <p
+            className="fy-question-hint"
+            data-question-box={boxHeld !== undefined ? 'held' : alongside === '' ? 'empty' : 'words'}
+            role="status"
+          >
+            {boxHeld !== undefined
+              ? boxHeld
+              : alongside !== ''
+                ? quick
+                  ? 'The arrow sends your words as your answer. An option sends them right after it.'
+                  : 'The arrow sends your answers, and your words right after them.'
+                : quick
+                  ? 'Press an option, or write your own answer in the box below.'
+                  : complete
+                    ? 'Press the arrow in the box to send your answers.'
+                    : 'Answer every question, then press the arrow in the box.'}
+          </p>
+        ) : null}
         {alreadyAnswered === null ? null : (
           <p data-question-answered="" role="status">
             This question was already answered with «{alreadyAnswered}».
@@ -627,6 +764,8 @@ export function QuestionForm({
  * attempt's id rides `x-fy-request-id`, so a repeat of the same answer is a replay the daemon recognises.
  */
 export const questionAnswerApi = (client: Pick<PluginClient, 'call'>): QuestionAnswerApi => ({
+  // A normal message to the ferret, as the composer sends one: its own request id makes a repeat one message.
+  say: async (ferretId, words) => await composerApi(client).send(ferretId, { message: words }),
   answer: async (ferretId, toolUseId, labels, other, responses, answers, requestId) => {
     const body: AnswerRequest = {
       toolUseId,

@@ -241,6 +241,8 @@ export interface ConversationItemAtBox {
   readonly says?: string;
   /** The box's Send is this: the panel takes what stands in the box as the answer. It may throw the one sentence the box shows. */
   readonly send: () => void;
+  /** What the item's own fields hold: `filled` wakes the arrow with an empty box (the answer is complete), `empty` leaves it grey until words are typed. */
+  readonly fields?: 'empty' | 'filled';
 }
 
 /**
