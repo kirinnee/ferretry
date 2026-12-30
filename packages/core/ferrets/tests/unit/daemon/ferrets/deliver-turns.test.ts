@@ -1283,7 +1283,21 @@ describe('ruling #45 BG-051 / BG-053: Conversation writes a send’s turn docume
     const turns = (await w.service.turns(id as never))!;
 
     const before = (await readdir(w.folderOf(id))).sort();
-    const ids = ['../../escape', '..', '/etc/x', 'Send-Upper', 'send-upper', '', 'a'.repeat(129)];
+    const ids = [
+      '../../escape',
+      '..',
+      '.',
+      '/etc/x',
+      '..\\..\\escape',
+      '\\',
+      'a\u0000b',
+      '-rf',
+      'grün 🌱',
+      'Send-Upper',
+      'send-upper',
+      '',
+      'a'.repeat(129),
+    ];
     const files: string[] = [];
     for (const sendId of ids) files.push(await turns.writeQueued!(sendId, `FIXTURE words of ${sendId}`));
 
@@ -1292,6 +1306,25 @@ describe('ruling #45 BG-051 / BG-053: Conversation writes a send’s turn docume
     expect((await readdir(channel)).sort()).toEqual(files.map(file => file.slice(channel.length + 1)).sort());
     expect(new Set(files).size).toBe(ids.length);
     expect((await readdir(w.folderOf(id))).sort()).toEqual([...new Set([...before, 'channel'])].sort());
+  });
+
+  test('a queued file is made new: a link that stands under its name is replaced, and what it points at is not written', async () => {
+    const w = await world();
+    const id = await started(w);
+    const turns = (await w.service.turns(id as never))!;
+    const channel = `${w.folderOf(id)}/channel`;
+    const outside = `${w.folderOf(id)}/outside.md`;
+    await writeFile(outside, 'FIXTURE of somebody else');
+    // The folder is made by the first write.
+    const file = await turns.writeQueued!('deliver:an_1', 'FIXTURE first');
+    await rm(file);
+    await symlink(outside, file);
+
+    expect(await turns.writeQueued!('deliver:an_1', 'FIXTURE words')).toBe(file);
+    expect(await readFile(outside, 'utf8')).toBe('FIXTURE of somebody else');
+    expect((await lstat(file)).isSymbolicLink()).toBe(false);
+    expect(await readFile(file, 'utf8')).toBe('FIXTURE words\n');
+    expect(await readdir(channel)).toEqual(['queued-deliver__3a__an_1.md']);
   });
 
   test('D-22 FerretTurns.readQueued reads back what writeQueued filed, and nothing for an unfiled or out-of-grammar id', async () => {
