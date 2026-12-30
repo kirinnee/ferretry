@@ -162,7 +162,15 @@ export async function createAgenda(
               ...(named === undefined ? {} : { scope: named }),
               sentence: async () =>
                 itemRefusal(
-                  nearItems({ title: agenda.title, ask: agenda.premise, card: named }, await nearOpen(ctx, by, named)),
+                  nearItems(
+                    {
+                      title: agenda.title,
+                      ask: agenda.premise,
+                      card: named,
+                      tells: agenda.rounds.at(-1)?.action.type === 'got-it',
+                    },
+                    await nearOpen(ctx, by, named),
+                  ),
                 ),
             },
           }
