@@ -597,24 +597,24 @@ setting by its names from the outside in, and the value; no value takes it away)
 
 #### Undo, for ten seconds after the yes
 
-After the yes the card says "Changed" and offers **Undo** for 10 seconds (`UNDO_WINDOW_MS`, `packages/core/kernel/contract/ferret-undo.ts`).
+After the yes the ask says "Changed" and offers **Undo** for 10 seconds (`UNDO_WINDOW_MS`, `packages/core/kernel/contract/ferret-undo.ts`).
 A press puts every file touched back as it was, text for text.
 
-- **The daemon owns the deadline and the earlier text** (`state/kernel/ferret-undo.json`, written in the step of the yes). The card only
+- **The daemon owns the deadline and the earlier text** (`state/kernel/ferret-undo.json`, written in the step of the yes). The page only
   draws the seconds the daemon says are left, so a reloaded page still shows the line, and a daemon that restarts inside the ten seconds
   keeps counting. When the time is out the entry is deleted: the old text is nowhere, and no route returns it. It holds settings text
   only; a file whose earlier text looks like a key, or is too long (100,000 characters, 150,000 for one change), is not kept and no Undo is
-  offered, and the card says so.
+  offered, and the ask says so.
 - **The press is the person's write, as the yes was**: `POST /v1/config/asks/undo`, the same judge for each file, the version the yes
   wrote as `If-Match`. A file changed since (by the person's own hand, or another change) is never written: nothing is put back and the
   words say which file moved. Only a way back that **loosens** (the writer judges it: a limit that was lowered goes up again, a plugin
-  that was turned off goes on, a new file is taken away) asks for a passkey, bound to that press, and the card says so before it is
+  that was turned off goes on, a new file is taken away) asks for a passkey, bound to that press, and the ask says so before it is
   pressed. A way back that narrows or gives no right goes back by one press with none.
 - **What can blind the app goes back by itself** unless the person presses **Keep** (one table, `BLINDING`: `layout.yaml`, `layouts/*`,
   `themes/*` and the plugin `layouts`; anything not in it is harmless and gets the Undo line only). The daemon does it at the deadline
   as an act with no caller, also when the page is closed or dead, and a daemon that was stopped at that moment does it when it starts.
   It is made only when the way back narrows: the writer is not told it may loosen, so one that would loosen, or a file that changed,
-  is not touched and the card says so (such a change shows "this will not go back by itself" from the start).
+  is not touched and the ask says so (such a change shows "this will not go back by itself" from the start).
   **Declared gap:** the return by itself leaves one line in the daemon's own log (the titles, never text) and **no record in the
   audit log**, which writes only for routes; an Undo that is pressed is recorded as `ferret-ask-undo`.
 - **Plugins are honest:** only `plugins.yaml` goes back. A switch takes hold at the next restart, so while none happened a put back
