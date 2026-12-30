@@ -116,7 +116,7 @@ const mount = async (
 };
 
 describe('what is no answer, while the arrow answers an item', () => {
-  const under = async (more: Pick<ComposerProps, 'formLeaves' | 'busy'>) => {
+  const under = async (more: Pick<ComposerProps, 'formLeaves' | 'busy'>, upload?: ComposerAttachmentUploader) => {
     let answered = 0;
     const sent: { readonly message: string; readonly now?: boolean }[] = [];
     const box = await mount(
@@ -126,7 +126,7 @@ describe('what is no answer, while the arrow answers an item', () => {
       },
       true,
       [],
-      undefined,
+      upload,
       () => (answered += 1),
       more,
     );
@@ -135,15 +135,16 @@ describe('what is no answer, while the arrow answers an item', () => {
 
   test('goes to the chat as a message, the words beside it to the item', async () => {
     const plain = { send: async () => ({ disposition: 'delivered' }) } as never;
-    const { type, submit, sent, answered } = await under({
+    const { type, submit, store, answered } = await under({
       formLeaves: words => (words.startsWith('/') ? plain : undefined),
     });
     type('/compact');
     await submit();
-    expect([sent.map(each => each.message), answered()]).toEqual([['/compact'], 0]);
+    const inChat = () => store.outbox.shown().map(row => row.message);
+    expect([inChat(), answered()]).toEqual([['/compact'], 0]);
     type('the roses');
     await submit();
-    expect([sent.length, answered()]).toEqual([1, 1]);
+    expect([inChat(), answered()]).toEqual([['/compact'], 1]);
   });
 
   test('an interrupt is always for the agent at work: it goes to the chat, now', async () => {
@@ -151,6 +152,25 @@ describe('what is no answer, while the arrow answers an item', () => {
     type('stop, not that folder');
     await runAsync(async () => tree.root.findByProps({ 'aria-label': 'Interrupt & send' }).props.onClick());
     expect(sent.map(each => [each.message, each.now])).toEqual([['stop, not that folder', true]]);
+    expect(answered()).toBe(0);
+  });
+
+  test('an interrupt with a file alone is a message too', async () => {
+    const { attach, tree, store, answered } = await under(
+      { busy: true },
+      async file =>
+        ({
+          id: 'att_1',
+          filename: file.name,
+          mime: file.type,
+          size: file.size,
+        }) as never,
+    );
+    attach(new File([new Uint8Array([1])], 'shot.png', { type: 'image/png' }));
+    const button = () => tree.root.findByProps({ 'aria-label': 'Interrupt & send' }).props;
+    await settleUntil(() => button().disabled === false, 'the file to be uploaded', runAsync);
+    await runAsync(async () => button().onClick());
+    expect(store.outbox.shown()).toHaveLength(1);
     expect(answered()).toBe(0);
   });
 });

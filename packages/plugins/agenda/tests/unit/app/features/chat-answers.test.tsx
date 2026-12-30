@@ -847,6 +847,16 @@ describe('the arrow of the chat’s box', () => {
     expect(told.at(-1)?.title).toBe('Tonight or Monday?');
   });
 
+  it('under a round that takes a press alone it writes to the chat: words are never its yes', async () => {
+    boxOf({ draft: '' });
+    const world = worldOf([question(8, { type: 'agenda', options: undefined })]);
+    world.table.world.daemon.agendas.A8 = roundOf({ id: 'A8', request: { yes: [] } });
+    const told: AtBox[] = [];
+    const root = await draw(world, { itemAtBox: item => void told.push(item) });
+    expect(strip(root)).not.toBeNull();
+    expect(told.filter(item => item !== undefined)).toEqual([]);
+  });
+
   it('under an older kind of question, which takes a press alone, it writes to the chat', async () => {
     boxOf({ draft: 'and buy bread' });
     const told: AtBox[] = [];

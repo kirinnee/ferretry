@@ -1779,7 +1779,7 @@ describe('words typed on an item a ferret raised', () => {
   it('longer than an answer holds and alone, they are the box’s to send as a message; beside filled fields they are not', async () => {
     const { box } = await open(ITEM, undefined, colour());
     expect(box.props.most).toBe(2_048);
-    expect(box.props.about).toMatchObject({ item: { id: 'A3' } });
+    expect(box.props.about).toMatchObject({ item: { id: 'A1' } });
     const older = await open(CHOICE);
     expect(older.box.props.most).toBeUndefined();
   });
@@ -1806,6 +1806,7 @@ describe('words typed on an item a ferret raised', () => {
   ])('are a message where only a press counts (%s), and the page says so', async (_case, ask, round) => {
     const { root, box } = await open({ ...(ITEM as object), ...ask } as never, undefined, colour(round));
     expect(box.props.answerForm).toBeUndefined();
+    expect(box.props.about, 'the ferret is told that nothing was answered').toMatchObject({ needsPress: true });
     await interact(() => (box.props.onReplied as () => void)());
     expect(root.querySelector('[data-ask-hint]')?.textContent).toBe(
       'Your words are in the chat. The answer needs the button.',

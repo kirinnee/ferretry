@@ -1023,8 +1023,9 @@ export function Composer({
   };
 
   const submit = async (interrupt = false, byKey = false) => {
-    // An interrupt is for the agent at work: with words in the box it is a message, whatever item is in sight.
-    const asMessage = draft.trim() === '' ? undefined : interrupt ? api : formLeaves?.(draft);
+    // An interrupt is for the agent at work: with anything in the box it is a message, whatever item is in sight.
+    const worded = draft.trim() !== '';
+    const asMessage = interrupt ? (worded || extras.holds ? api : undefined) : worded ? formLeaves?.(draft) : undefined;
     const formSend = asMessage === undefined ? onFormSend : undefined;
     const via = asMessage ?? api;
     if (!canSubmit || submitLock.current || (formSend === undefined && sentFrom.current === draft)) return;

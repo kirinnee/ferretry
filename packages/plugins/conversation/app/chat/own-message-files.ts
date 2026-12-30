@@ -13,6 +13,7 @@
  *  - any other path leaves the text whole, as the person wrote it.
  */
 
+import { ownWordsOf, withOwnWords } from '@ferretry/core-asks/contract/v2';
 import { parseMessageAttachments } from '@ferretry/core-mailbox/contract';
 
 /** One file of the message: fetchable when it has an `attachmentId`, a named chip otherwise. */
@@ -108,3 +109,18 @@ const readListed = (
 /** Does this message show a picture of its own, so the log's own copy of the picture must not stand beside it? */
 export const showsStoredPicture = (files: OwnMessageFiles): boolean =>
   files.attachments.some(file => file.attachmentId !== undefined && file.mime.startsWith('image/'));
+
+/**
+ * What Edit of a message that waits opens with, and the whole text again with other words in it: the item it is about and the list of its
+ * files are the program's, so they are not in the box and stand as they were. `files`: as {@link readOwnMessageFiles} read them.
+ */
+export const editOf = (
+  text: string,
+  files: OwnMessageFiles | null,
+): { readonly words: string; readonly saved: (words: string) => string } => {
+  const message = files === null ? text : files.message;
+  return {
+    words: ownWordsOf(message),
+    saved: words => `${withOwnWords(message, words)}${files?.list ?? ''}`,
+  };
+};
