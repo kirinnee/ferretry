@@ -10,7 +10,6 @@ import { clarity, triage } from '../../unit/work/fixtures.ts';
 import {
   closeHome,
   openHome,
-  TRIAGE_COMMAND,
   commandIn,
   DISCOVERY,
   flowOf,
@@ -131,10 +130,13 @@ describe('5. a wish with something unknown is a Discovery, and its end makes the
         origin: { kind: 'discovery', of: id, change: TWO[at]?.change ?? '' },
       });
       expect(flowOf(task).triage).toBeUndefined();
-      const said = await w.admits({ by: 'ferret', parent: 'f1', card: task?.id ?? '' });
-      expect(said.allow).toBe(false);
-      expect(said.reason).toContain(TRIAGE_COMMAND(task?.id ?? ''));
-      // Its lead's move goes through all the same, says that nobody triaged it, and approves nothing.
+      // A helper that takes it is sent to its lead for the triage; its lead hands it over, and it stays in Triage.
+      expect(refused(await w.send('ferret:h1', `/${task?.id ?? ''}`, { action: 'claim' }))).toContain(
+        `&${task?.id ?? ''} is not triaged yet: ask your lead to triage it`,
+      );
+      expect(await w.admits({ by: 'ferret', parent: 'f1', card: task?.id ?? '' })).toEqual({ allow: true });
+      expect((await w.flow(task?.id ?? '')).stage).toBe('triage');
+      // Its lead's move goes through too, says that nobody triaged it, and approves nothing.
       const moved = await w.stage(task?.id ?? '', 'work');
       expect(moved.status).toBe(200);
       expect(moved.body).toContain('Moved without a triage');
@@ -277,15 +279,17 @@ describe('5. a wish with something unknown is a Discovery, and its end makes the
     await w.host.stop();
   });
 
-  test('a done with no words, or of a ferret that does not hold it, ends no Discovery', async () => {
+  test('a done of a ferret that does not hold it ends no Discovery; its lead’s with no words does, and the story says so', async () => {
     const w = await world();
     const id = await w.discovery();
     okay(await w.send('ferret:f1', `/${id}`, { action: 'focus' }));
-    await w.observe('ferret.done', { ferret: 'f1' });
     await w.done('h1', 'my part is read');
-    await w.host.settle();
     expect((await w.flow(id)).stage).toBe('work');
+    await w.observe('ferret.done', { ferret: 'f1' });
+    await w.host.settle();
+    expect((await w.flow(id)).stage).toBe('done');
     expect((await w.flow(id)).answer).toBeUndefined();
+    expect(JSON.stringify((await w.get(id))?.history)).toContain('moved without a word on what it found');
     await w.host.stop();
   });
 
@@ -323,8 +327,9 @@ describe('something unknown on the way', () => {
     okay(await w.answers(question, { answer: 'Two greens.', next }));
     const [between = ''] = (await w.flow(question)).next ?? [];
     const under = await w.own('Find the key', 'Find the key', { parent: { id: between } });
-    const said = await w.admits({ by: 'ferret', parent: 'f1', card: under });
-    expect({ allow: said.allow, names: said.reason?.includes(`&${between} `) }).toEqual({ allow: false, names: true });
+    // A helper is told which one has to be triaged: the task between, not the one at the top.
+    expect(refused(await w.send('ferret:h1', `/${under}`, { action: 'claim' }))).toContain(`&${between} `);
+    expect(await w.admits({ by: 'ferret', parent: 'f1', card: under })).toEqual({ allow: true });
     expect((await w.flow(under)).stage).toBe('triage');
     const moved = await w.stage(under, 'work');
     expect(moved.status).toBe(200);
@@ -341,10 +346,10 @@ describe('something unknown on the way', () => {
     const [question = ''] = (await w.flow(id)).asks ?? [];
     okay(await w.answers(question, { answer: 'Two greens.', next: [TWO[0]] }));
     const [next = ''] = (await w.flow(question)).next ?? [];
-    const said = await w.admits({ by: 'ferret', parent: 'f1', card: next });
-    expect(said.allow).toBe(false);
-    expect(said.reason).toContain(TRIAGE_COMMAND(next));
-    await w.send('ferret:h1', `/${next}`, { action: 'claim' });
+    expect(refused(await w.send('ferret:h1', `/${next}`, { action: 'claim' }))).toContain(
+      `&${next} is not triaged yet: ask your lead to triage it`,
+    );
+    expect(await w.admits({ by: 'ferret', parent: 'f1', card: next })).toEqual({ allow: true });
     expect(await w.flow(next)).toMatchObject({ stage: 'triage', origin: { kind: 'discovery', of: question } });
     await w.host.stop();
   });
@@ -634,12 +639,12 @@ describe('10. what was at work before the update goes on', () => {
     await w.host.stop();
   });
 
-  test('a Discovery from before, at work with its plan: a done does not end it', async () => {
+  test('a Discovery from before, at work with its plan: the done of its lead ends it, and its words are the answer', async () => {
     const w = await world();
     const record = triage({ kind: 'find-out', size: 'medium' });
     const id = await old(w, { kind: 'find-out', stage: 'work', triage: record, spec: APPROVED_SPEC });
     await w.done('f1', 'the gate was green');
-    expect((await w.flow(id)).stage).toBe('work');
+    expect(await w.flow(id)).toMatchObject({ stage: 'done', answer: { text: 'the gate was green' } });
     await w.host.stop();
   });
 

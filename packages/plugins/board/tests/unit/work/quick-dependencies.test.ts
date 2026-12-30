@@ -3,12 +3,20 @@ import { CardActionRequestSchema, PrLinkSchema, type PrLink, type Task, type Tas
 import { BoardService } from '../../../daemon/lib/board/service.ts';
 import { withEvent } from '../../../daemon/lib/board/task-actions.ts';
 import { waitingOn } from '../../../daemon/lib/work/dependencies.ts';
-import { githubMoved } from '../../../daemon/lib/work/github-moves.ts';
-import { mayFreeRecordedDone, quickDoneAwaiting } from '../../../daemon/lib/work/recorded-done.ts';
-import { quickFinish, quickRecordDone, quickStart, quickStartRefusal } from '../../../daemon/lib/work/quick-path.ts';
+import { doneAwaiting, mayFreeRecordedDone } from '../../../daemon/lib/work/recorded-done.ts';
+import { quickStart, quickStartRefusal } from '../../../daemon/lib/work/quick-path.ts';
 import { SLOT_WAIT_PREFIX } from '../../../daemon/lib/work/slot-wait.ts';
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
-import { AGENT_ASK, boardTask, FakeFocus, MemoryBoardStore, NOW, PROJECT, world } from '../../support/board.ts';
+import {
+  AGENT_ASK,
+  boardTask,
+  DIRECTORY,
+  FakeFocus,
+  MemoryBoardStore,
+  NOW,
+  PROJECT,
+  world,
+} from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
 
 /** What the untriaged tasks here are a part of: a triaged task at work. */
@@ -54,11 +62,21 @@ const withPrs = (task: Task, ...prs: PrLink[]): Task => ({ ...task, links: { ...
 const recorded = (task: Task): Task => ({ ...task, work: { ...task.work, doneSignalledAt: NOW } });
 const waits = [{ ref: { id: 'F1' } }];
 const daemon = { now: NOW, actor: { kind: 'daemon' as const } };
+const merging = {
+  link: [],
+  observed: [
+    {
+      ...{ url: 'https://github.com/o/r/pull/2', state: 'merged' as const, draft: false, checks: 'passing' as const },
+      ...{ checksSha: HEAD, mergedAt: NOW, mergeSha: HEAD },
+    },
+  ],
+  releases: [],
+};
 
 describe('a quick start keeps the dependency rule of an explicit stage move', () => {
-  it('should refuse a claim of an untriaged card with an open build-after dependency, and leave it where it is', async () => {
+  it('should refuse a helper’s claim of an untriaged card with an open build-after dependency, and leave it where it is', async () => {
     const waiting = boardTask({ ask: AGENT_ASK, id: 'F2', dependsOn: [dependency] });
-    const ports = world({ store: MemoryBoardStore.ofParts([blocker(), waiting]) });
+    const ports = world({ store: MemoryBoardStore.ofParts([blocker(), waiting]), helpers: DIRECTORY });
     const service = new BoardService(ports);
 
     const refused = await service.act('F2', CardActionRequestSchema.parse({ action: 'claim' }), helper).then(
@@ -70,6 +88,19 @@ describe('a quick start keeps the dependency rule of an explicit stage move', ()
     const kept = await ports.store.get('F2');
     expect(kept?.work.stage).toBe('triage');
     expect(kept?.assignee).toBeNull();
+  });
+
+  it('should let a lead claim that card back from its helper: it has it, and the card stays in Triage while it waits', async () => {
+    const waiting = boardTask({ ask: AGENT_ASK, id: 'F2', assignee: 'child', dependsOn: [dependency] });
+    const ports = world({ store: MemoryBoardStore.ofParts([blocker(), waiting]), helpers: DIRECTORY });
+
+    await new BoardService(ports).act('F2', CardActionRequestSchema.parse({ action: 'claim' }), {
+      kind: 'ferret',
+      ferret: 'lead',
+    });
+
+    const kept = await ports.store.get('F2');
+    expect([kept?.assignee, kept?.work.stage]).toEqual(['lead', 'triage']);
   });
 
   it('should refuse a quick start of that card with the stage rules’ own reason, and write nothing', async () => {
@@ -110,31 +141,47 @@ describe('a quick start keeps the dependency rule of an explicit stage move', ()
   });
 });
 
-describe('a quick done is recorded while a dependency or a PR holds it, and finishes when both clear', () => {
+describe('the done of a lead is kept while a dependency or a PR holds it, and finishes when both clear', () => {
   const focused = () => {
     const focus = new FakeFocus();
-    focus.focused.set('child', { id: 'F2' });
+    focus.focused.set('lead', { id: 'F2' });
     return focus;
   };
 
-  it('should record the helper’s done and build nothing while a dependency is open', async () => {
+  it('should keep the done and build nothing while a dependency is open', async () => {
     const ports = world({ focus: focused(), store: new MemoryBoardStore([blocker(), working()]) });
     const service = new BoardService(ports);
     expect(stagedWork(working(), { stage: 'built' }, NOW, await waitingOn(working(), ports)).ok).toBe(false);
 
-    const outcome = await service.signalDone('child', 'finished my part');
+    const outcome = await service.signalDone('lead', 'finished my part');
 
     const stored = await ports.store.get('F2');
     expect(outcome?.task.work.stage).toBe('work');
     expect(stored?.work.stage).toBe('work');
     expect(stored?.work.doneSignalledAt).toBe(NOW);
     expect(stored?.work.milestones?.builtAt).toBeUndefined();
+    // Kept once: what follows a write asks again, finds it held as before, and writes nothing.
+    expect((ports.store as MemoryBoardStore).writes).toHaveLength(1);
+  });
+
+  it('should end nothing for a ferret that came with a task that was joined into this one, a lead of its own too', async () => {
+    const focus = new FakeFocus();
+    focus.focused.set('other', { id: 'F2' });
+    const joined = async (id: string, ferret: string) => id === 'F2' && ferret === 'other';
+    const ports = world({ focus, store: new MemoryBoardStore([built(), working()]), cameAlong: joined });
+
+    const outcome = await new BoardService(ports).signalDone('other', 'my half is there');
+
+    expect(outcome).toMatchObject({ reportOf: 'other', task: { work: { stage: 'work' } } });
+    const stored = await ports.store.get('F2');
+    expect([stored?.work.stage, stored?.work.doneSignalledAt]).toEqual(['work', undefined]);
+    expect(JSON.stringify(stored?.history)).toContain('done: my half is there');
   });
 
   it('should finish the done at once when the dependency is already built', async () => {
     const ports = world({ focus: focused(), store: new MemoryBoardStore([built(), working()]) });
 
-    const outcome = await new BoardService(ports).signalDone('child', 'finished my part');
+    const outcome = await new BoardService(ports).signalDone('lead', 'finished my part');
 
     expect(outcome?.task.work.stage).toBe('done');
     expect(outcome?.task.work.doneSignalledAt).toBeUndefined();
@@ -146,7 +193,7 @@ describe('a quick done is recorded while a dependency or a PR holds it, and fini
     const noted = withEvent(
       full,
       { type: 'note', text: 'done: my part' },
-      { now: NOW, actor: { kind: 'ferret', name: 'child', ferret: 'child' } },
+      { now: NOW, actor: { kind: 'ferret', name: 'lead', ferret: 'lead' } },
     );
     const notes = (task: Task | undefined) =>
       task?.history.flatMap(event => (event.type === 'note' && event.text.startsWith('done') ? [event.text] : []));
@@ -156,13 +203,13 @@ describe('a quick done is recorded while a dependency or a PR holds it, and fini
       [noted, () => true],
     ] as const) {
       const ports = world({ focus: focused(), store: new MemoryBoardStore([built(), task]) });
-      await new BoardService(ports).signalDone('child', 'my part', false, still);
+      await new BoardService(ports).signalDone('lead', 'my part', still);
       const after = await ports.store.get('F2');
       expect([after?.work.stage, after?.work.resumeTo, notes(after)]).toEqual(['done', undefined, ['done: my part']]);
     }
     // Heard live, it is a done of its own: it is written, whatever stood there.
     const live = world({ focus: focused(), store: new MemoryBoardStore([built(), noted]) });
-    await new BoardService(live).signalDone('child', 'my part');
+    await new BoardService(live).signalDone('lead', 'my part');
     expect(notes(await live.store.get('F2'))).toEqual(['done: my part', 'done: my part']);
   });
 
@@ -171,29 +218,21 @@ describe('a quick done is recorded while a dependency or a PR holds it, and fini
     const afterBuild = { ...task, work: { ...task.work, stage: 'built' as const, milestones: { builtAt: NOW } } };
     const ports = world({ focus: focused(), store: new MemoryBoardStore([blocker(), afterBuild]) });
 
-    await new BoardService(ports).signalDone('child', 'done');
+    await new BoardService(ports).signalDone('lead', 'done');
 
     expect((await ports.store.get('F2'))?.work.stage).toBe('built');
     expect((await ports.store.get('F2'))?.work.doneSignalledAt).toBe(NOW);
   });
 
   it('should hold a recorded done for the dependency when the last PR merges, and finish it only when both clear', async () => {
-    const task = withPrs(recorded(working()), pr('merged'));
-
-    const held = await githubMoved(task, { task: null, nudges: [] }, daemon, async () => waits);
-    const freed = await githubMoved(task, { task: null, nudges: [] }, daemon, async () => []);
-
-    expect(held.task?.work.stage ?? task.work.stage).toBe('work');
-    expect(freed.task?.work.stage).toBe('done');
-    expect(freed.task?.laneId).toBe('done');
-  });
-
-  it('should hold a green merge of a quick card with no recorded done while a dependency is open', async () => {
-    const task = withPrs(working(), pr('merged'));
-
-    const held = await githubMoved(task, { task: null, nudges: [] }, daemon, async () => waits);
-
-    expect(held.task).toBeNull();
+    const task = withPrs(recorded(working()), pr('open'));
+    const held = workWorld([blocker(), task]);
+    await held.board.recordPullRequests('F2', merging);
+    expect(held.store.cards.get('F2')?.work).toMatchObject({ stage: 'work', doneSignalledAt: NOW });
+    const freed = workWorld([built(), task]);
+    await freed.board.recordPullRequests('F2', merging);
+    expect(freed.store.cards.get('F2')?.work.stage).toBe('done');
+    expect(freed.store.cards.get('F2')?.laneId).toBe('done');
   });
 
   it('should finish a recorded done when its dependency settles, and not before', async () => {
@@ -304,16 +343,6 @@ describe('a quick done is recorded while a dependency or a PR holds it, and fini
 });
 
 describe('the pure rules of a recorded done', () => {
-  it('should record a done for a wait alone, and finish only with neither hold', () => {
-    const task = working();
-
-    expect(quickRecordDone(task, NOW, true, [])).toBeNull();
-    expect(quickRecordDone(task, NOW, true, waits)?.doneSignalledAt).toBe(NOW);
-    expect(quickFinish(task, NOW, true, waits)).toBeNull();
-    expect(quickFinish(task, NOW, true, [])?.map(step => step.to)).toEqual(['built', 'done']);
-    expect(quickFinish({ ...task, work: { ...task.work, stage: 'built' } }, NOW, true, waits)).toBeNull();
-  });
-
   it('should ask a neighbour only when a write may have settled something', () => {
     expect(mayFreeRecordedDone(recorded(working()))).toBe(true);
     expect(mayFreeRecordedDone(withPrs(working(), pr('merged')))).toBe(true);
@@ -331,7 +360,7 @@ describe('the pure rules of a recorded done', () => {
     const quiet = working({ id: 'F5' });
     const elsewhere = recorded(working({ id: 'F6', dependsOn: [] }));
 
-    expect(quickDoneAwaiting(blocker(), [blocker(), owing, quiet, elsewhere]).map(task => task.id)).toEqual(['F2']);
-    expect(quickDoneAwaiting(elsewhere, [elsewhere, owing]).map(task => task.id)).toEqual(['F6']);
+    expect(doneAwaiting(blocker(), [blocker(), owing, quiet, elsewhere]).map(task => task.id)).toEqual(['F2']);
+    expect(doneAwaiting(elsewhere, [elsewhere, owing]).map(task => task.id)).toEqual(['F6']);
   });
 });

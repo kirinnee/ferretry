@@ -245,9 +245,8 @@ export const WorkBlockSchema = z
     topic: AskRefSchema.optional(),
     milestones: WorkMilestonesSchema.optional(),
     /**
-     * When a quick task's helper signalled done while a pull request of it was still open. The Board records it so that done is
-     * not lost: the merge (or the close) of the LAST open PR then finishes the task (work/quick-path `quickDoneOwed`). Written only
-     * by the Board's own signal-done on a quick task; never by a person or a ferret.
+     * When the task's lead signalled done while a pull request or a wait of it was still open. The Board records it so that done is
+     * not lost: once the last of them is over the task is done (`lead-done.ts`). Written only by the Board's own signal-done; never by a person or a ferret.
      */
     doneSignalledAt: BoardInstantSchema.optional(),
     /** The live proof of a built task; absent while none runs (and on every task not yet built). */

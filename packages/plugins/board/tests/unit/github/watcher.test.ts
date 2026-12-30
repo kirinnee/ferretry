@@ -729,7 +729,7 @@ describe('GitHubWatcher: nudges and refiling', () => {
     should(failing.warnings).deepEqual(['GitHub watcher: could not nudge anyone about &F1: session gone']);
   });
 
-  it('should nudge when a PR merges on a task that is still in Triage and never triaged (never silent), whoever asked for it', async () => {
+  it('should say it when a PR merges on a task that is still in Triage and never triaged, whoever asked for it', async () => {
     const merged = repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED' }) }, releases: [] });
     const his = rig({
       cards: [withLinks([link(940, { state: 'open', polledAt: NOW })], { laneId: 'new' })],
@@ -748,9 +748,10 @@ describe('GitHubWatcher: nudges and refiling', () => {
     await his.watcher.tick();
     await theirs.watcher.tick();
 
-    should(his.nudges.map(nudge => nudge.reason)).deepEqual(['merged-held']);
-    should(his.nudges[0]?.message).containEql('fy task triage F1 --kind');
-    should(theirs.nudges.map(nudge => nudge.reason)).deepEqual(['merged-held']);
+    should(his.nudges.map(nudge => nudge.reason)).deepEqual(['merged']);
+    should(his.nudges[0]?.message).equal('&F1 merged (next: fy task stage F1 built).');
+    should(his.stored().work.stage).equal('triage');
+    should(theirs.nudges.map(nudge => nudge.reason)).deepEqual(['merged']);
   });
 
   it('should refile an Unfiled card to the project that owns its PR at once, and only the first such project', async () => {
@@ -866,7 +867,7 @@ describe('GitHubWatcher: the job', () => {
   });
 });
 
-describe('GitHubWatcher: a Work task whose build waits on a green merge', () => {
+describe('GitHubWatcher: a merge is said, and ends only a done that was kept for it', () => {
   const SPEC = workSpecOf({ version: 1, markdown: '## Goal\n\nShip it.\n\n## Built check\n\nmerged green\n' });
   const mergedLink = (overrides: Partial<PrLink> = {}): PrLink =>
     link(940, {
@@ -884,14 +885,18 @@ describe('GitHubWatcher: a Work task whose build waits on a green merge', () => 
       work: { kind: 'make', stage: 'work', triage: triage(), spec: SPEC },
       ...overrides,
     });
+  /** Its lead said done while a pull request was open. */
+  const KEPT: Partial<Task> = {
+    work: { kind: 'make', stage: 'work', triage: triage(), spec: SPEC, doneSignalledAt: NOW },
+  };
   const mergedGreen = repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }) }, releases: [] });
 
-  it('should still build the task on a later tick after a cache-only write kept its revision (e2e walk D2)', async () => {
+  it('should still end the kept done on a later tick after a cache-only write kept its revision (e2e walk D2)', async () => {
     // Arrange: poll 1 sees the PR open (a cache-only write, which keeps the task's revision); poll 2 sees it merged green
     let merged = false;
     const open = repoAnswer({ prs: { 940: prNode(940, { state: 'OPEN', rollup: 'PENDING' }) }, releases: [] });
     const subject = rig({
-      cards: [work([link(940)])],
+      cards: [work([link(940)], KEPT)],
       gh: new FakeGh((repo, args) => (merged ? mergedGreen(repo) : open(repo)) ?? args),
     });
     await subject.watcher.tick();
@@ -902,15 +907,16 @@ describe('GitHubWatcher: a Work task whose build waits on a green merge', () => 
     // Act
     const report = await subject.watcher.tick();
 
-    // Assert: the second update is stored and moves the task, and nothing was refused
+    // Assert: the second update is stored and ends the task, and nothing was refused
     should(subject.warnings).deepEqual([]);
     should(report.written).deepEqual(['F1']);
     should(subject.stored().links.prs[0]?.state).equal('merged');
-    should(subject.stored().work?.stage).equal('built');
+    should(subject.stored().work?.stage).equal('done');
+    should(subject.nudges).deepEqual([]);
   });
 
   it.each(['in one batch', 'each by itself'])(
-    'should tell a ferret why its task stays only of a merge that is new, none of the old ones after a start (%s)',
+    'should tell only of a merge that is new, none of the old ones after a start (%s)',
     async how => {
       // Arrange: four tasks whose plan names a check of its own; three were merged before this start, the fourth merges after it
       const own = workSpecOf({ version: 1, markdown: '## Built check\n\n- run: the suite\n' });
@@ -949,8 +955,10 @@ describe('GitHubWatcher: a Work task whose build waits on a green merge', () => 
         await subject.watcher.tick();
       }
       should(subject.warnings).deepEqual([]);
-      should(subject.nudges.map(nudge => nudge.reason)).deepEqual(['merged-at-work']);
-      should(subject.nudges[0]?.message).startWith('&F4: Merged with green checks.');
+      should(subject.nudges.map(nudge => nudge.reason)).deepEqual(['merged']);
+      should(subject.nudges[0]?.message).equal(
+        '&F4 merged (next: run the check its plan names, then fy task stage F4 built).',
+      );
       const noted = ['F1', 'F2', 'F3', 'F4'].map(
         id => subject.stored(id).history.filter(event => event.type === 'note').length,
       );
@@ -959,66 +967,23 @@ describe('GitHubWatcher: a Work task whose build waits on a green merge', () => 
     },
   );
 
-  it('should build the task from a cache that already shows the merge green, though the poll changed nothing', async () => {
+  it('should end a kept done from a cache that already shows the merge, though the poll changed nothing', async () => {
     // Arrange
-    const subject = rig({ cards: [work([mergedLink()])], gh: new FakeGh(mergedGreen) });
+    const subject = rig({ cards: [work([mergedLink()], KEPT)], gh: new FakeGh(mergedGreen) });
 
     // Act
     const report = await subject.watcher.tick();
 
     // Assert
     should(report.written).deepEqual(['F1']);
-    should(subject.stored().work?.stage).equal('built');
+    should(subject.stored().work?.stage).equal('done');
   });
 
-  it('should keep asking about a merged PR of a task at work even after its release was seen, until the checks decide', async () => {
-    // Arrange: merged with a release, checks still pending in the cache; GitHub now says they passed
-    const pending = mergedLink({ checks: 'pending', releasedIn: RELEASE });
-    const subject = rig({ cards: [work([pending])], gh: new FakeGh(mergedGreen) });
-
-    // Act
-    const report = await subject.watcher.tick();
-
-    // Assert
-    should(subject.gh.polls()).equal(1);
-    should(report.written).deepEqual(['F1']);
-    should(subject.stored().links.prs[0]?.checks).equal('passing');
-    should(subject.stored().work?.stage).equal('built');
-  });
-
-  it('should leave a task alone whose spec asks for more, and one that is not at work, without writing', async () => {
+  it('should ask for no write of a task whose merge it knows and nobody said done of', async () => {
     // Arrange
-    const more = workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green and the smoke test\n' });
-    const subject = rig({
-      cards: [
-        work([mergedLink()], { work: { kind: 'make', stage: 'work', triage: triage(), spec: more } }),
-        work([mergedLink({ url: prUrl(941), number: 941 })], {
-          id: 'F2',
-          work: { kind: 'make', stage: 'spec', triage: triage(), spec: SPEC },
-        }),
-      ],
-      gh: new FakeGh(mergedGreen),
-    });
-
-    // Act
-    const report = await subject.watcher.tick();
-
-    // Assert
-    should(report.written).not.containEql('F2');
-    should(subject.stored().work?.stage).equal('work');
-    should(subject.stored('F2').work?.stage).equal('spec');
-  });
-
-  it('should ask for a write once for a merged-green task whose spec does not ask for the build, then not again until the task changes', async () => {
-    // Arrange
-    const more = workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green and the smoke test\n' });
     const asked: string[] = [];
     const subject = rig({
-      cards: [
-        work([mergedLink({ checksRevision: HEAD_SHA, headRefName: 'feat/pr-940' })], {
-          work: { kind: 'make', stage: 'work', triage: triage(), spec: more },
-        }),
-      ],
+      cards: [work([mergedLink({ checksRevision: HEAD_SHA, headRefName: 'feat/pr-940' })])],
       gh: new FakeGh(mergedGreen),
       board: service => ({
         snapshot: async () => await service.snapshot(),
@@ -1036,9 +1001,10 @@ describe('GitHubWatcher: a Work task whose build waits on a green merge', () => 
       await subject.watcher.tick();
     }
 
-    // Assert: the first tick's write read the spec; the next two skipped it
-    should(asked).deepEqual(['F1']);
+    // Assert
+    should(asked).deepEqual([]);
     should(subject.stored().work?.stage).equal('work');
+    should(subject.nudges).deepEqual([]);
   });
 });
 
@@ -1228,7 +1194,7 @@ describe('GitHubWatcher: the clash queue is settled once a tick, not once a task
   });
 });
 
-describe('GitHubWatcher: a build waits for the settled clash queue', () => {
+describe('GitHubWatcher: a kept done waits for the settled clash queue', () => {
   const x = (overrides: Partial<Task>): Task =>
     withLinks([link(940)], {
       laneId: 'doing',
@@ -1238,6 +1204,7 @@ describe('GitHubWatcher: a build waits for the settled clash queue', () => {
         stage: 'work',
         triage: triage(),
         spec: workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green\n' }),
+        doneSignalledAt: NOW,
       },
       ...overrides,
     });
@@ -1268,7 +1235,7 @@ describe('GitHubWatcher: a build waits for the settled clash queue', () => {
     waitsOnF1(subject);
   });
 
-  it('should run no build check in a tick whose settle failed, and keep the wait once a later tick settles', async () => {
+  it('should end no kept done in a tick whose settle failed, and keep the wait once a later tick settles', async () => {
     let failures = 1;
     const subject = rig({
       cards: pair(),
@@ -1289,7 +1256,7 @@ describe('GitHubWatcher: a build waits for the settled clash queue', () => {
     waitsOnF1(subject);
   });
 
-  it('should judge a build on the live row: a task moved to work after the snapshot still waits', async () => {
+  it('should judge a kept done on the live row: a task moved to work after the snapshot still waits', async () => {
     const early = x({
       id: 'F1',
       createdAt: '2026-10-30T07:00:00Z',
@@ -1303,6 +1270,7 @@ describe('GitHubWatcher: a build waits for the settled clash queue', () => {
         stage: 'spec',
         triage: triage(),
         spec: workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green\n' }),
+        doneSignalledAt: NOW,
       },
     });
     const subject = rig({
@@ -1320,7 +1288,7 @@ describe('GitHubWatcher: a build waits for the settled clash queue', () => {
     waitsOnF1(subject);
   });
 
-  it('should write every changed task cache-only first, settle, then ask the one that may build', async () => {
+  it('should write every changed task cache-only first, settle, then ask the one whose done is due', async () => {
     const order: string[] = [];
     const subject = rig({
       cards: [x({ id: 'F1' }), withLinks([link(941)], { id: 'F2' })],
@@ -1341,7 +1309,7 @@ describe('GitHubWatcher: a build waits for the settled clash queue', () => {
     });
     await subject.watcher.tick();
     should(order).deepEqual(['write F1 (cache-only)', 'write F2 (cache-only)', 'settle', 'write F1', 'settle']);
-    should(subject.stored('F1').work?.stage).equal('built');
+    should(subject.stored('F1').work?.stage).equal('done');
   });
 });
 

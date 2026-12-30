@@ -42,9 +42,8 @@ describe('the Board instruction', () => {
     for (const word of [
       'A question about what is there, with nothing to change, is just answered: no task. "Why is X broken, fix it" is work.',
       'Look first: `fy board --all --query "<word>"`. Each wish gets its own, also one in the middle of other work. What goes on with an open task stays on it.',
-      // Two tasks for one wish: the older keeps the words, the other goes.
-      `Two tasks for one wish: \`fy task clarify F12 - --source F8 <<'EOF'\`, words on F8, \`EOF\`; then \`fy task drop F8 --reason "now in &F12"\`.`,
-      'You move your tasks: `fy task stage <id> <stage> --reason "<why>"`. A move is no yes.',
+      'Two tasks for one wish: `fy task merge F12 --into F8 --why "<reason>"`, into the older one.',
+      'Only you move your tasks, forward and back, and nothing refuses it: `fy task stage <id> <stage> --reason "<why>"`. A move is no yes. Your `fy signal done` ends the task you stand on.',
       '**No fixed road:** choose it for this wish, and again when something new turns up.',
       'Cause or way unknown: a **Discovery** first. It changes nothing, and ends with an answer',
       'a design the owner approves, and the next tasks, or none.',
@@ -56,7 +55,7 @@ describe('the Board instruction', () => {
 
   test('gives the command of every step of the flow, and none of the words that went', () => {
     for (const word of [
-      '**Triage** as above, for a task that exists `fy task triage F12 …`.',
+      '**Triage** as above, for one that exists `fy task triage F12 …`.',
       // The program knows it only from the ferret; without these words such a job is tiny and gets no yes.
       'Hard to undo: add `--no easyToUndo --tag hard-to-undo`: never tiny.',
       'goes on without, never one of the four. Work nobody asked for: ask first.',
@@ -133,7 +132,7 @@ describe('the Board instruction', () => {
       "Every piece of work starts with triage, and your lead did it: you never triage. Your task is a part of your lead's, or you have none. Stay inside it. Something unknown that would change the work, or it touches sign-in, money, deleting or going live and nobody said so: tell your lead, never guess.",
     );
     expect(lines).toBe(
-      "With a task: each step, `fy task show <id> --yaml`, rewrite its progress (now/doneSoFar/next, PR links) and howToTest, then `fy task patch <id> --file f`; `fy task note` adds a note. Link your PR `fy task link <id> --pr <url>` (or `--branch`); it moves itself (start, PR, merge). Lead's task? `fy task claim <id>`, don't ask. No task? Make none. After a compaction, read your task again (`fy task show <id>`) and keep its id and sitrep in the summary. Its texts are Durian Markdown (= dh.md = dmd).",
+      'With a task: each step, `fy task show <id> --yaml`, rewrite its progress (now/doneSoFar/next, PR links) and howToTest, then `fy task patch <id> --file f`; `fy task note` adds a note. Link your PR `fy task link <id> --pr <url>` (or `--branch`); your lead moves it, you never do: `fy signal done "<what you did>"` tells them. Lead\'s task? `fy task claim <id>`, don\'t ask. No task? Make none. After a compaction, read your task again (`fy task show <id>`) and keep its id and sitrep in the summary. Its texts are Durian Markdown (= dh.md = dmd).',
     );
   });
 

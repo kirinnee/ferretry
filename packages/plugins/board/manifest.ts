@@ -75,6 +75,7 @@ import {
   TOPIC_HEALTH_SLOT,
   DECISION_ACTION_SLOT,
   HeldLinesFileSchema,
+  LeadNewsFileSchema,
   TaskWorkStarted,
 } from './contract/index.ts';
 import { DEFAULT_ON } from './contract/default-on-file.ts';
@@ -100,6 +101,16 @@ const HELD_LINES = defineState({
   maxBytes: 3 * 1024 * 1024,
   format: 1,
   schema: HeldLinesFileSchema,
+});
+/** What happened to a task that its lead has not heard yet: laid beside the next message it gets. */
+const LEAD_NEWS = defineState({
+  name: 'lead-news',
+  path: 'lead-news.json',
+  store: 'json',
+  onDamaged: { narrower: 'nothing waits for a lead; each line stands in the story of its task' },
+  maxBytes: 1024 * 1024,
+  format: 1,
+  schema: LeadNewsFileSchema,
 });
 /** How far the board has read Asks' answers (an answer committed while the board was off is owed). */
 const ANSWERS = defineState({
@@ -417,6 +428,25 @@ export default definePlugin({
         naturallyIdempotent: KEYED,
       }),
       route('POST /v1/board/tasks/:taskId/stage', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      // Tasks about one thing become one, and one of them stands by itself again. Who may is decided for every task it names.
+      route('POST /v1/board/tasks/:taskId/merge', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      route('POST /v1/board/tasks/:taskId/merge/undo', {
         minimum: 'operator',
         caller: 'any',
         capability: fleetUse,
@@ -905,6 +935,7 @@ export default definePlugin({
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--yaml', help: 'print the editable document `task patch` takes back, with its revision' },
+          { flag: '--itself', help: 'a task that was joined into another one: this one, not the one it leads to' },
         ],
       }),
       verb('task triage', {
@@ -1323,6 +1354,17 @@ export default definePlugin({
           { flag: '--reason <why>', help: 'optional context' },
         ],
       }),
+      verb('task merge', {
+        summary: 'join tasks about one thing into one, or take a join back',
+        args: [{ name: 'from', optional: true, variadic: true, help: 'the tasks that go: &F8 &F9 (or F8 F9)' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--into <id>', help: 'the task that goes on: &F2 (or F2)' },
+          { flag: '--why <reason>', help: 'why they are one; everybody who opens the old number reads it' },
+          { flag: '--undo <id>', help: 'take a join back, for 30 days: this task stands by itself again' },
+        ],
+      }),
       verb('task merge-gate', {
         summary: 'what a PR waits on before it may merge',
         args: [{ name: 'pr-url', help: 'the pull request, https://github.com/<owner>/<repo>/pull/<n>' }],
@@ -1438,6 +1480,7 @@ export default definePlugin({
       DEFAULT_ON,
       SWEEP,
       HELD_LINES,
+      LEAD_NEWS,
       ANSWERS,
       REVIEWS,
       LOOPS,

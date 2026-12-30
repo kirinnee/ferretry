@@ -685,17 +685,19 @@ describe('WorkService.move', () => {
     should(stored(world, F1)).equal(full);
   });
 
-  it('should let the ferret holding a task move it, and refuse one that only reads it', async () => {
+  it('should let who leads a task move it, and refuse the helper that holds it and one that only reads it', async () => {
     // Arrange
     const held = { ...at('triage'), assignee: 'child' };
     const world = workWorld([held], { helpers: DIRECTORY });
 
     // Act
-    const helper = await world.work.move(F1, { stage: 'spec' }, HELPER);
+    const helper = await refusal(world.work.move(F1, { stage: 'spec' }, HELPER));
+    const lead = await world.work.move(F1, { stage: 'spec' }, LEAD);
     const stranger = await refusal(world.work.move(F1, { stage: 'work' }, STRANGER));
 
     // Assert
-    should(helper.card.work?.stage).equal('spec');
+    should(helper.message).containEql('tell your lead');
+    should(lead.card.work?.stage).equal('spec');
     should(stranger.code).equal('forbidden');
   });
 

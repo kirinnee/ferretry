@@ -258,8 +258,8 @@ describe('a helper that only holds the task', () => {
     for (const id of ['f2', 'f3']) w.ferrets.add({ id: ferretId(id), parent: ferretId('f1') });
     await w.write(() => ({ assignee: 'f2' }));
     const refused = await w.move('built', 'ferret:f2');
-    expect(refused.status).toBe(409);
-    expect(refused.body).toContain('Tell your lead');
+    expect(refused.status).toBe(403);
+    expect(refused.body).toContain('tell your lead');
     // A reviewer on the side holds nothing, and its note is taken all the same.
     for (const who of ['ferret:f2', 'ferret:f3']) {
       const noted = await w.host.request('POST', `/v1/board/tasks/${w.id}`, {
