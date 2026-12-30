@@ -39,6 +39,7 @@ import {
   DaemonAgendaAnswerSchema,
   DAEMON_AGENDA_ID,
   DaemonAgendaSchema,
+  isCardAsk,
   NoticesActedSchema,
   NoticesActSchema,
   PushSeenRequestSchema,
@@ -61,7 +62,6 @@ import { AgendaModeError, type AgendaModeService } from './lib/agenda-mode.ts';
 import { MachineAgendaError, type MachineAgendaView } from './lib/machine-agenda.ts';
 import type { AgendaRollup } from './lib/rollup.ts';
 import type { AskChildName, AskReads } from './lib/ask-reads.ts';
-import { isCardAsk } from './lib/card-ask.ts';
 import { markSeen, type SeenStore, tagsToClear } from './lib/seen.ts';
 
 /** A strong validator over the page's exact JSON as served. */

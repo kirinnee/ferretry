@@ -21,6 +21,7 @@ import type { AskRow, AskRowsPage } from '../../contract/index.ts';
 import type { AgendaCall } from './agenda-call.ts';
 import { type AskQuery, peekAskPage, queryKey, readAskPage } from './ask-find.ts';
 import type { DaemonId } from './machine.ts';
+import { type PutAside, putAside } from './put-aside.ts';
 
 /** More pages than a machine could hold: a daemon that never stops saying `next` is not read forever. */
 export const MAX_PAGES = 200;
@@ -94,7 +95,11 @@ export class AskStore {
   readonly #retained = new Map<string, number>();
   readonly #usedAt = new Map<string, number>();
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    /** What is hidden while its ferret is being stopped: asked at every read, see {@link asideChanged}. */
+    private readonly aside: PutAside = putAside,
+  ) {}
 
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
@@ -153,22 +158,23 @@ export class AskStore {
           if (unchanged && !now.held && now.next !== undefined && !now.failed) {
             // The `304` carries the page the machine holds (what this device drew may lack an item it hid when it was put off and
             // brought back): that page, minus the ids still on their way, then the deeper rows already drawn. The same array when equal.
-            const first = this.#visible(daemon, page.rows);
+            const first = this.#visible(daemon, page.rows, leftAt);
             const onFirst = new Set(first.map(each => each.id));
             const rows = [...first, ...now.rows.filter(each => !onFirst.has(each.id))];
             const same = rows.length === now.rows.length && rows.every((each, at) => each.id === now.rows[at]?.id);
-            return void this.#set(key, { ...now, rows: same ? now.rows : rows, reading: false, readAt: leftAt });
+            const total = this.#total(daemon, page, leftAt) ?? now.total;
+            return void this.#set(key, { ...now, rows: same ? now.rows : rows, total, reading: false, readAt: leftAt });
           }
           if (page.reset === true) return void (await this.#reread(daemon, client, query, generation));
           this.#set(key, {
-            rows: this.#visible(daemon, page.rows),
+            rows: this.#visible(daemon, page.rows, leftAt),
             next: page.next,
             held: false,
             savedAt: undefined,
             complete: page.next === null,
             failed: false,
             readAt: leftAt,
-            total: totalOf(page),
+            total: this.#total(daemon, page, leftAt),
             reading: false,
           });
           this.#depth.set(key, 1);
@@ -194,14 +200,14 @@ export class AskStore {
     const { page } = await readAskPage(client, query);
     if (!this.#current(daemon, generation)) return;
     this.#set(key, {
-      rows: this.#visible(daemon, page.rows),
+      rows: this.#visible(daemon, page.rows, leftAt),
       next: page.next,
       held: false,
       savedAt: undefined,
       complete: page.next === null,
       failed: false,
       readAt: leftAt,
-      total: totalOf(page),
+      total: this.#total(daemon, page, leftAt),
       reading: false,
     });
     this.#depth.set(key, 1);
@@ -236,15 +242,15 @@ export class AskStore {
           let rows: readonly AskRow[] = [];
           let page = (await readAskPage(client, query)).page;
           let next = page.next;
-          let total = totalOf(page);
-          rows = this.#visible(daemon, page.rows);
+          let total = this.#total(daemon, page, leftAt);
+          rows = this.#visible(daemon, page.rows, leftAt);
           const depth = this.#depth.get(key) ?? 1;
           for (let more = 1; more < Math.min(depth, MAX_PAGES) && typeof next === 'string'; more += 1) {
             page = (await readAskPage(client, { ...query, cursor: next })).page;
             if (page.next === next) break;
-            rows = merge(rows, this.#visible(daemon, page.rows));
+            rows = merge(rows, this.#visible(daemon, page.rows, leftAt));
             next = page.next;
-            total = totalOf(page) ?? total;
+            total = this.#total(daemon, page, leftAt) ?? total;
           }
           if (!this.#current(daemon, generation) || this.#outrun(key, leftAt)) return;
           this.#set(key, {
@@ -302,16 +308,17 @@ export class AskStore {
     const generation = this.#generations.get(daemon) ?? 0;
     this.#set(key, { ...now, reading: true });
     const cursor = now.next;
+    const leftAt = this.now();
     const reading = readAskPage(client, { ...query, cursor }).then(({ page }) => {
       if (!this.#current(daemon, generation)) return;
       const latest = this.list(daemon, query);
       this.#set(key, {
         ...latest,
-        rows: merge(latest.rows, this.#visible(daemon, page.rows)),
+        rows: merge(latest.rows, this.#visible(daemon, page.rows, leftAt)),
         next: page.next,
         complete: page.next === null,
         failed: false,
-        total: totalOf(page) ?? latest.total,
+        total: this.#total(daemon, page, leftAt) ?? latest.total,
         reading: false,
       });
       this.#depth.set(key, (this.#depth.get(key) ?? 1) + 1);
@@ -369,6 +376,15 @@ export class AskStore {
     }
   }
 
+  /** Items were put aside (`put-aside.ts`): they leave every list held now, and with them the machine's own count, which still has them. */
+  asideChanged(daemon: DaemonId): void {
+    for (const [key, list] of this.#lists) {
+      if (!key.startsWith(`${daemon}|`)) continue;
+      const rows = list.rows.filter(row => !this.aside.hides(daemon, row, 0));
+      if (rows.length !== list.rows.length || list.total !== undefined) this.#set(key, { ...list, rows, total: undefined });
+    }
+  }
+
   /** Forgets one machine (unpaired or re-paired): a read still in flight for it lands nowhere. */
   clearDaemon(daemon: DaemonId): void {
     this.#generations.set(daemon, (this.#generations.get(daemon) ?? 0) + 1);
@@ -399,9 +415,16 @@ export class AskStore {
     return (this.#generations.get(daemon) ?? 0) === generation;
   }
 
-  #visible(daemon: DaemonId, rows: readonly AskRow[]): readonly AskRow[] {
+  /** The rows of a read that was sent at `sentAt`, without the ones answered here and the ones put aside. */
+  #visible(daemon: DaemonId, rows: readonly AskRow[], sentAt: number): readonly AskRow[] {
     const settled = this.#settled.get(daemon);
-    return settled === undefined || settled.size === 0 ? rows : rows.filter(row => !settled.has(row.id));
+    const shown = settled === undefined || settled.size === 0 ? rows : rows.filter(row => !settled.has(row.id));
+    return this.aside.some(daemon, sentAt) ? shown.filter(row => !this.aside.hides(daemon, row, sentAt)) : shown;
+  }
+
+  /** The machine's exact count, but not while it counts items that are put aside here. */
+  #total(daemon: DaemonId, page: AskRowsPage, sentAt: number): number | undefined {
+    return this.aside.some(daemon, sentAt) ? undefined : totalOf(page);
   }
 
   #filter(daemon: DaemonId, keep: (row: AskRow) => boolean): void {
@@ -422,7 +445,8 @@ export class AskStore {
       if (found === undefined || !this.#current(daemon, generation)) return;
       if (this.list(daemon, query).next !== undefined) return;
       this.#set(key, {
-        rows: this.#visible(daemon, found.page.rows),
+        // What the device held may be from before the items were closed.
+        rows: this.#visible(daemon, found.page.rows, found.savedAt),
         next: found.page.next,
         held: true,
         savedAt: found.savedAt,
