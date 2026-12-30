@@ -21,7 +21,7 @@ import type { Plan } from '../store/queries.ts';
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { mark, numberOf } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
-import { insertTidy } from './tidy.ts';
+import { insertTidy, takeLineBack } from './tidy.ts';
 
 /** The fact. `by` is who closed it (the owner, or a lead ferret, named by `ferret`); `name` is how the sentences say so. */
 export interface ClosedFact {
@@ -99,6 +99,19 @@ export async function refuseIfClosed(ctx: TopicsContext, by: string, topic: numb
   if (isOwner(by)) return;
   const sentence = await closedSentenceOf(ctx, topic);
   if (sentence !== undefined) throw new AskRefusedError(sentence, 'invalid');
+  // A topic that stands deleted takes no new work from a ferret either: it is out of every list (the owner's own write wakes it).
+  const row = await ctx.deps.store.ask(topic);
+  if (row?.kind === 'topic' && row.state === 'archived') {
+    const lines = await ctx.deps.store.rows<{ n: number }>({
+      sql: "SELECT 1 AS n FROM ask_tidy WHERE ask_id = ? AND kind = 'deleted' AND undone_at IS NULL AND until > ? AND v = ? LIMIT 1",
+      params: [topic, ctx.deps.clock.now(), row.version],
+    });
+    if (lines.length > 0)
+      throw new AskRefusedError(
+        `#T${String(topic)} was deleted: ask the owner or the lead above you to bring it back`,
+        'invalid',
+      );
+  }
 }
 
 /** Closes an OPEN topic at the version read: archived, no look pending, the fact in the newest words row. */
@@ -157,7 +170,7 @@ const openedSentence = (id: number, at: string): string =>
  * sentence says whom to write to), never a topic nobody leads, never the project's standing topic (the next plan question is asked on it). A
  * ferret always says why. Answers the ferret that acts, or `undefined` for the owner.
  */
-async function mayTidy(
+export async function mayTidy(
   ctx: TopicsContext,
   by: string,
   row: Pick<AskDb, 'id' | 'from_ferret' | 'raise_key'>,
@@ -264,7 +277,8 @@ export async function openTopic(ctx: TopicsContext, by: string, ref: AskRef): Pr
       digest: digestOf('open-topic', ref),
       result: '{}',
     },
-    statements: [openClosedStatement(row, at)],
+    // Opening takes the line of the act back in the SAME commit (a close or a delete by a ferret): the line stays, struck.
+    statements: [openClosedStatement(row, at), takeLineBack(row.id, row.version, at, by)],
     changes: [mark(row.id)],
   });
   if (!done.ok && done.error.kind === 'stale')

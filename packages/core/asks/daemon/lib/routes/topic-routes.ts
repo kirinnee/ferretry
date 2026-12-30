@@ -181,6 +181,11 @@ export function topicRoutes(
     'POST /v1/topics/:id/open': guarded(async call =>
       jsonResponse(await service.openTopic(actorId(call), pathId(call) as never)),
     ),
+    // A lead ferret deletes a topic of its own (or of a ferret below it), the owner any: out of every list at once, back for 30 days.
+    'POST /v1/topics/:id/delete': guarded(async call => {
+      const body = await parseBody(call.request, TopicCloseSchema);
+      return jsonResponse(await service.deleteTopic(actorId(call), pathId(call) as never, body.why));
+    }),
     'PUT /v1/topics/:id': guarded(async call => {
       const body = await parseBody(call.request, TopicReplaceSchema);
       headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });

@@ -8,6 +8,7 @@ import * as lifecycle from './lifecycle.ts';
 import * as ownAgendaParts from './own-agendas.ts';
 import * as cards from './cards.ts';
 import * as closing from './closing.ts';
+import * as deleting from './deleting.ts';
 import * as reads from './reads.ts';
 import { readTalk } from './talk.ts';
 import * as topicWrites from './topic-writes.ts';
@@ -158,6 +159,10 @@ export class TopicsService {
 
   closeTopic(...args: Rest<typeof closing.closeTopic>) {
     return closing.closeTopic(this.#ctx, ...args);
+  }
+
+  deleteTopic(...args: Rest<typeof deleting.deleteTopic>) {
+    return deleting.deleteTopic(this.#ctx, ...args);
   }
 
   openTopic(...args: Rest<typeof closing.openTopic>) {

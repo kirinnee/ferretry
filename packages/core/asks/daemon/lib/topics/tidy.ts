@@ -102,6 +102,12 @@ export const markUndone = (id: number, at: string, by: string): Statement => ({
   expectChanges: 1,
 });
 
+/** Takes back the live close or delete line of an ask that was at version `v` (an open of it): the line stays, struck. No line: nothing changes. */
+export const takeLineBack = (ask: number, v: number, at: string, by: string): Statement => ({
+  sql: "UPDATE ask_tidy SET undone_at = ?, undone_by = ? WHERE ask_id = ? AND v = ? AND undone_at IS NULL AND kind IN ('closed', 'deleted')",
+  params: [at, by, ask, v],
+});
+
 /**
  * The 30-day clean-up of lines: only a line still marked live and past its day, looked at in the statement that deletes it. A line Undo took
  * back a moment ago has `undone_at` and is kept as the struck line the owner reads.
