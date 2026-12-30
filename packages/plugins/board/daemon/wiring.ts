@@ -1241,7 +1241,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     lines: async ferret => sitrepLines(ferret, await heldBy(ferret)),
     heldBy,
     orphanedCards: async () => {
-      const { views } = await service.orphanedCards();
+      const found = await service.orphanedCards();
+      // An open item of a ferret names it (`openAsks`: never one that rests on a lead, or that only tells): the owner's answer wakes that ferret.
+      const views = found.views.filter(({ openAsks }) => openAsks.length === 0);
       // A plan that waits for a yes waits for nobody to work on it. One that cannot be read stays named, and hides no other.
       const waits = await Promise.all(views.map(async ({ id }) => (await waitsForYes(id).catch(() => 'no')) !== 'no'));
       return { cards: views.filter((_, at) => waits[at] !== true) };

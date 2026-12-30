@@ -4,6 +4,8 @@
  * `readTopic` / `readAgenda`. No map stands in for Asks and no round shape is invented: the owner's yes is the reply Asks itself
  * records, and the rewrites that try to widen it are the ones Asks itself takes or refuses.
  */
+import { AsksChangedV2, markOf } from '@ferretry/core-asks/contract/v2';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { CallStanding } from '@ferretry/kernel/contract';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../../core/asks/daemon/lib/routes/topic-routes.ts';
@@ -205,5 +207,74 @@ describe('the split gate over Asks’ real agendas', () => {
     expect((await ownerSays(reopened, SPLIT_YES)).status).toBe(200);
     // The new yes covers what the agenda now shows.
     expect((await w.move(big.id, { to: small.id, tasks: ['F1', 'F2'], agenda: agenda.id })).status).toBe(200);
+  });
+});
+
+describe('a task nobody works on, over Asks’ real items', () => {
+  const GOT_IT = { type: 'got-it' };
+
+  /** The board over the real Asks, its lead ended long ago: the tasks the Warden is given, read again after a change in Asks. */
+  const ended = async () => {
+    const ferrets = new FakeFerrets();
+    Object.assign(ferrets, { rosterComplete: async () => true });
+    ferrets.add({ id: ferretId(LEAD), state: 'working' });
+    const w = await boot({
+      realFerrets: { plugins: [], fakes: { ferrets } },
+      through: view =>
+        new Proxy(view, {
+          get: (target, key) => {
+            // As Asks hands it to a plugin: each open question with the task it names, and none for a thing that only tells.
+            if (key === 'openTaskLinks')
+              return async (after: never, limit: number) => {
+                const page = await rig.service().openTaskLinks(after, limit);
+                const links = page.rows.flatMap(({ id, from, task: named, waiting, told }) => {
+                  const mark = markOf({ waiting, raisedByHelper: false, told });
+                  return mark === null ? [] : [{ ask: `A${String(id)}`, from: from ?? undefined, task: named, mark }];
+                });
+                return { links, next: page.next };
+              };
+            const value = Reflect.get(target, key) as unknown;
+            return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+          },
+        }),
+    });
+    const named = async (): Promise<readonly string[]> => {
+      w.host.emit(AsksChangedV2, { ask: 'A1' as never } as never);
+      await w.host.settle();
+      await w.host.clock.advance(6 * 60_000);
+      return (await w.board().orphanedCards()).cards.map(card => card.id as string).toSorted();
+    };
+    return {
+      ...w,
+      named,
+      ends: () => ferrets.setState(ferretId(LEAD), 'stopped'),
+      put: async (id: string) => {
+        const one = {
+          ...workTask({ stage: 'work' }),
+          ...{ id: id as TaskId, laneId: 'doing', owner: LEAD, assignee: LEAD },
+        };
+        await w.store.write(id as TaskId, async () => ({ task: one as never, result: null }));
+      },
+    };
+  };
+
+  test('is not named while an item of the ferret that ended waits for the owner, and is once it was answered or closed', async () => {
+    const w = await ended();
+    const topic = await topicOf('Rain barrels');
+    for (const id of ['F71', 'F72', 'F73', 'F74']) await w.put(id);
+    const answered = await raise(topic.id, 'Which barrel is it?', ['F71']);
+    const closed = await raise(topic.id, 'How deep is the pond?', ['F72']);
+    // One that only tells wakes nobody.
+    await raise(topic.id, 'The hose is mended', ['F73'], [{ action: GOT_IT, after: 'Nothing.' }]);
+    w.ends();
+    expect(await w.named()).toEqual(['F73', 'F74']);
+
+    expect((await ownerSays(answered, SPLIT_YES)).status).toBe(200);
+    await rig
+      .service()
+      .view('asks')
+      .close(closed.id as never, { reason: 'dismissed' }, { requestId: 'close-pond', by: 'host' });
+    expect(await w.named()).toEqual(['F71', 'F72', 'F73', 'F74']);
+    await w.host.stop();
   });
 });
