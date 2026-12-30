@@ -36,7 +36,7 @@ afterEach(async () => {
 });
 
 const ID = 'att_0123456789abcdef0123456789abcdef';
-const scene = async (formFields: FormFields | undefined, about?: AboutItem) => {
+const scene = async (formFields: FormFields | undefined, about?: AboutItem, arrowAnswers = true) => {
   writeMdComposePref('off');
   let answered = 0;
   const messages: unknown[] = [];
@@ -63,7 +63,7 @@ const scene = async (formFields: FormFields | undefined, about?: AboutItem) => {
         draftStore={new DaemonDraftStore(new MemoryStorage())}
         ferretId="zoe"
         formFields={formFields}
-        onFormSend={() => (answered += 1)}
+        {...(arrowAnswers ? { onFormSend: () => (answered += 1) } : {})}
         uploadAttachment={async file =>
           ({
             id: ID,
@@ -228,11 +228,12 @@ describe('the words that go with an answer he presses', () => {
   });
 
   test('sent by himself while the answer was on its way they do not go again, and what he wrote since stays', async () => {
-    const s = await scene(undefined, ITEM);
+    // Only a press counts there, so the arrow sends a message.
+    const s = await scene(undefined, ITEM, false);
     await write(s, 'ok');
     const follow = must(s.target().messageWith?.({ choice: 'approve' }), 'the message');
     await interact(() => s.arrow().click());
-    await interact(async () => await new Promise(resolve => setTimeout(resolve, 20)));
+    expect([s.messages.length, s.target().draft()]).toEqual([1, '']);
     await write(s, 'ok, and look at the gate');
     await interact(() => follow());
     expect(s.messages.map(message => textOf(message).split('\n')[1])).toEqual(['ok']);

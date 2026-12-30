@@ -1,4 +1,4 @@
-import { createElement, type ReactElement, useEffect, useRef, useState } from 'react';
+import { createElement, type ReactElement, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DRAFT_MAX_CHARS } from '../../contract/index.ts';
 import { daemonFerretKey } from './seam.ts';
 import type { DaemonDraftStore } from './drafts.ts';
@@ -14,6 +14,8 @@ const SAVE_AFTER_MS = 400;
  * the saved draft. Cancelling the pending write on unmount threw away whatever was typed in the last 400 ms: the new box
  * came back with the older saved words, and a tap sent those instead (F8188). So the words on screen when it goes are
  * written before it goes.
+ *
+ * The same holds when the SAME box goes on to another ferret or item inside the 400 ms (an answer does that at once): what it leaves is written then.
  *
  * The same holds when the PAGE goes: a reload inside the 400 ms (the failure card's Reload, the browser's own) used to bring
  * the box back with the older saved words and drop the newer suffix. The page hides before it goes, so the pending write is
@@ -31,6 +33,8 @@ interface Pending {
   /** What this box last loaded or wrote for that ferret: the words a write would not change. */
   baseline: { readonly key: string; readonly text: string };
   timer: ReturnType<typeof setTimeout> | null;
+  /** Words of the ferret this box has just left, not written yet. */
+  left?: { readonly scope: DaemonFerretScope; readonly text: string } | undefined;
   /** Told whether this device kept the words. */
   tell: (kept: boolean) => void;
 }
@@ -69,8 +73,17 @@ export const useSavedDraft = (
   });
   const now = state.current;
   // The first words a box has for a ferret are the ones it loaded, not ones it typed.
-  if (now.baseline.key !== key) now.baseline = { key, text: draft };
+  if (now.baseline.key !== key) {
+    if (now.baseline.text !== now.latest.text) now.left = now.latest;
+    now.baseline = { key, text: draft };
+  }
   now.latest = { scope, text: draft };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is when there is something to write
+  useLayoutEffect(() => {
+    const { left } = now;
+    now.left = undefined;
+    if (left !== undefined) store.save(left.scope, left.text);
+  }, [now, key, store]);
   useEffect(() => {
     if (now.baseline.text === draft) return undefined;
     now.timer = setTimeout(() => writeIfChanged(store, now), SAVE_AFTER_MS);
