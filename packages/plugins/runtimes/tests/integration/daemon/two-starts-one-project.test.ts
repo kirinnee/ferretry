@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type FreshDaemon, startFreshDaemon } from '../../support/fresh-daemon.ts';
 
@@ -77,12 +78,13 @@ const item = async (on: string, title: string, about = 'The second shop opens in
     `type: got-it\ntopic: ${on}\ntitle: ${title}\noverview:\n  - { label: Context, text: "${about}" }\nnow: "It is measured."\ntabs: not-needed\nafter: Nothing more.\n`,
   );
 /** Starts a ferret as the app and `fy new` do, and waits for the bearer its fake harness was handed. */
-const start = async (folder: string): Promise<string> => {
+const start = async (folder: string, more: Readonly<Record<string, string>> = {}): Promise<string> => {
   const started = await daemon.call('POST', '/v1/ferrets', {
     folder,
     harness: 'claude-code',
     mode: 'interactive',
     prompt: 'Look after the shop',
+    ...more,
   });
   expect(started.status, `${started.text}\n${daemon.logs().slice(-3000)}`).toBe(201);
   const id = (started.json.id ?? started.json.ferret?.id) as string;
@@ -158,5 +160,26 @@ describe('two ferrets started in one registered folder', () => {
     expect(
       (await fy(cedar, ['agenda', 'add', '--file', await item(shop, 'Flour for bread', 'Ten sacks a week.')])).code,
     ).not.toBe(0);
+  });
+
+  it('a ferret started as the Warden starts its own (its label, a scratch folder, no parent) shares none, and neither does its helper in the registered folder', async () => {
+    const dawn = await start(daemon.project);
+    const till = await topic(dawn, 'New till');
+    const scratch = await mkdtemp(join(tmpdir(), 'fy-watch-'));
+    try {
+      const watcher = await start(scratch, { label: 'fleet-warden' });
+      const wren = await start(daemon.project, { parent: watcher, label: 'fleet-warden' });
+      for (const id of [watcher, wren]) {
+        expect(await ran(id, 'agenda', 'all')).not.toContain('New till');
+        const put = await fy(id, ['agenda', 'add', '--file', await item(till, 'Drawer of the till')]);
+        expect([id, put.code === 0]).toEqual([id, false]);
+        const closed = await fy(id, ['topic', 'close', till, '--why', 'one till']);
+        expect([id, closed.code === 0]).toEqual([id, false]);
+      }
+      // One of the folder itself, started beside them, is told of it.
+      expect(await ran(await start(daemon.project), 'agenda', 'all')).toContain('New till');
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
   });
 });

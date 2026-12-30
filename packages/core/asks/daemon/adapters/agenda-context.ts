@@ -97,7 +97,8 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
    * WHICH PROJECT A FERRET WORKS IN: one answer for everything that asks whether two ferrets share one (whose topics and items a ferret is told
    * of, on whose topics its items stand, whose it may join or tidy). A HELPER answers its root lead's project, and only when its own is the same:
    * the lead that starts it chooses its folder, and may name another project's. A ferret the Warden started, and one below it, looks after ferrets of
-   * every project and is of none. Work outside every project, a chain that cannot be read, a Board
+   * every project and is of none: what makes that so is that it is started with no parent in a scratch folder of its own, which is of no
+   * project (no start writes an origin into a record; the check of it in `rootOf` is only a second lock). Work outside every project, a chain that cannot be read, a Board
    * that is off and a read that fails are all NO project, so nobody is let in by an answer that is missing.
    */
   const projectKnown = async (session: AgendaContextSession): Promise<string | undefined> => {
