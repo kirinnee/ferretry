@@ -1350,7 +1350,16 @@ describe('the question about a topic’s word has rounds, and a one-off topic th
   });
 
   test('a one-off topic that a stopped create left alone and that was joined meanwhile is not written again: the retry goes to the end of the chain', async () => {
-    const into = await made();
+    // The target is the caller's own topic too, so the question may be raised on it.
+    const into = (
+      await topics.createTopic(
+        'asks',
+        { topic: { title: 'Target', premise: 'Target.', tabs: [] } },
+        { requestId: crypto.randomUUID() },
+        undefined,
+        { near: false },
+      )
+    ).id;
     const left = (
       await topics.createTopic(
         'asks',
