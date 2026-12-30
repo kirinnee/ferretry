@@ -155,7 +155,7 @@ const STATES: readonly { readonly name: string; readonly text: string }[] = [
 
 beforeAll(async () => {
   if (shots !== '') await mkdir(shots, { recursive: true });
-  world = await startWorld({ seed: 11, talk: true, board: false });
+  world = await startWorld({ seed: 11, talk: true, board: false, daemonBinary: process.env.FY_FACE_FYD ?? '' });
   const target = await world.pairTarget();
   ({ context, page } = await world.phone());
   await page.goto(target.url);
