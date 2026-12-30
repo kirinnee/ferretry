@@ -230,7 +230,8 @@ export default implementDaemon(manifest, {
             },
           ),
         ),
-        waits: async (task, why) => await world.leadNews.tell(task, 'waits', waitsLine(task, why)),
+        waits: async (task, why) =>
+          await world.leadNews.tell(task, 'waits', waitsLine(task, why), task.assignee === null),
         // A unit's next step goes straight to its agent as one durable send, read back from the Mailbox's own ledger (E6h item 7).
         handOver: new HandOverSender(() => ctx.uses.conversation.current(), {
           warn: message => kernel.log.warn(message),

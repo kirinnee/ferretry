@@ -10,6 +10,7 @@
  */
 import { MAX_NEWS_LINE, type NewsLine, type Task, type TaskId } from '../../../contract/index.ts';
 import type { SerialRun } from '../projects/serial.ts';
+import { backAtWork } from '../work/slot-wait.ts';
 import { newsWords } from './words.ts';
 
 /** How many lines one message carries; the rest waits for the next one. */
@@ -30,11 +31,11 @@ export interface LeadNewsPorts {
   readonly nowMs: () => number;
 }
 
-/** Whether the line still says something its lead does not know. */
+/** Whether the line still says something its lead does not know. A task the scheduler lets wait for a slot has not been moved by its lead. */
 const isNews = (line: NewsLine, task: Task | undefined): task is Task =>
   task !== undefined &&
   task.dropped === null &&
-  task.work.stage === line.stage &&
+  backAtWork(task).work.stage === line.stage &&
   (line.unheld !== true || task.assignee === null);
 
 export class LeadNews {
@@ -45,7 +46,7 @@ export class LeadNews {
     await this.ports.serial.run(QUEUE, async () => {
       const others = (await this.ports.lines()).filter(each => each.task !== task.id || each.key !== key);
       const kept: NewsLine = {
-        ...{ task: task.id, key, line: line.slice(0, MAX_NEWS_LINE), stage: task.work.stage },
+        ...{ task: task.id, key, line: line.slice(0, MAX_NEWS_LINE), stage: backAtWork(task).work.stage },
         ...(unheld ? { unheld: true as const } : {}),
       };
       await this.ports.keep([...others, kept]);

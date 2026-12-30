@@ -71,6 +71,22 @@ describe('the lines that wait', () => {
     expect(world.lines.map(line => line.line)).toEqual(['second.']);
   });
 
+  it('should stay while the scheduler lets the task wait for a slot, for no lead moved it then', async () => {
+    const { world, news } = rig([task('F1')]);
+    await news.add(task('F1'), 'waits', waitsLine(task('F1'), 'the owner has not said yes to its plan'), true);
+    const waiting = task('F1', { work: { kind: 'make', stage: 'stalled', resumeTo: 'work' } });
+    world.tasks = [waiting];
+    expect(await news.take('lead')).toBe('Since your last turn: &F1 waits: the owner has not said yes to its plan.');
+    await news.add(waiting, 'waits', 'said while it waits.', true);
+    world.tasks = [task('F1')];
+    expect(await news.take('lead')).toBe('Since your last turn: said while it waits.');
+    await news.add(waiting, 'waits', 'said and moved.', true);
+    world.tasks = [
+      task('F1', { work: { kind: 'make', stage: 'stalled', resumeTo: 'work', ownerHold: 'yes' } as never }),
+    ];
+    expect(await news.take('lead')).toBeUndefined();
+  });
+
   it('should be dropped once the task moved, was dropped or is gone, or somebody is on it', async () => {
     const [moved, dropped, gone, held] = [task('F1'), task('F2'), task('F3'), task('F4')];
     const { world, news } = rig([]);

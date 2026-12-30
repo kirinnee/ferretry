@@ -30,8 +30,8 @@ export interface NewsOnce {
 
 export interface LeadNewsWiring {
   readonly take: LeadNews['take'];
-  /** Never rejects: what happened stands in the task's story, whatever becomes of its line. */
-  readonly tell: (task: Task, key: string, line: string) => Promise<void>;
+  /** Never rejects: what happened stands in the task's story, whatever becomes of its line. `unheld`: it is news only until somebody is on the task. */
+  readonly tell: (task: Task, key: string, line: string, unheld?: boolean) => Promise<void>;
   /** The same for something that is seen again and again: once per `occasion`, and `note` goes into the story with it. */
   readonly once: (task: Task, key: string, occasion: number, said: NewsOnce) => Promise<void>;
 }
@@ -58,7 +58,7 @@ export const leadNewsWiring = (needs: LeadNewsNeeds): LeadNewsWiring => {
     );
   return {
     take: async ferret => await news.take(ferret),
-    tell: async (task, key, line) => await guarded(task, async () => await news.add(task, key, line)),
+    tell: async (task, key, line, unheld) => await guarded(task, async () => await news.add(task, key, line, unheld)),
     once: async (task, key, occasion, { note, line, unheld }) =>
       await guarded(task, async () => {
         if (await needs.noteOnce(task.id, note, `board.news.${key}.${task.id}.${String(occasion)}`))
