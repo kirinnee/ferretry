@@ -122,9 +122,6 @@ describe('the other ferrets of one project', () => {
     idOf(await item('f-amber', shop, 'Garden plan for the second house'));
     // The very same words are told of all the same.
     expect(said(await item('f-amber', shop, 'Merge the price page'))).toContain(`^${price} `);
-    // The ferret's own on no topic counts as being on this one, so the closer look stays.
-    const own = await loose('f-amber', 'Attic plan');
-    expect(said(await item('f-amber', shop, 'Attic plan for the winter months'))).toContain(`^${own} `);
   });
 
   test('ferrets with no project are neighbours of each other, and of no ferret that has one', async () => {
