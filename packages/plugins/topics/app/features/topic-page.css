@@ -88,6 +88,13 @@
   font-size: var(--text-sm);
   margin: 0;
 }
+/* How the topic runs: the two words of the owner, and what the one that stands means. */
+.fy-topic__word {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs) var(--gap-sm);
+}
 /* The arrow to the list, on the title's own line: a finger's room around it that costs the line no height. */
 .fy-topic__line {
   display: flex;
