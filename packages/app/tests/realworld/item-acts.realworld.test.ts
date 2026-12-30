@@ -278,7 +278,8 @@ test('three specs: one row, each its own yes in its own tab, and a list that tic
 test('one spec: the bottom button leads to it, then it is the yes; words press nothing; a new version takes its place', async () => {
   const id = await waiting('Empty the cache once');
   // The ferret wrote no tab, only which task it is about: the machine gives it the spec's.
-  const item = await show('The cache is full', [id], { tabs: 'not-needed', links: { tasks: [id] } });
+  const noTab = { tabs: 'not-needed', links: { tasks: [id] } };
+  const item = await show('The cache is full', [id], noTab);
   await writeSpec(id, 'Empty the cache');
   await until('one act', async () => (await actsOn(item)).length === 1);
   const [phone, desk] = windows.map(each => each.page);
@@ -335,7 +336,7 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
     {
       etag: answered.etag,
       stillTrue: ['overview'],
-      item: itemOf('The cache is full', [id], 'Please press Approve below: words press nothing.'),
+      item: { ...itemOf('The cache is full', [id], 'Please press Approve below: words press nothing.'), ...noTab },
     },
     TALK_FERRET,
   );
