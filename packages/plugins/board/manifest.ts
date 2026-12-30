@@ -916,6 +916,10 @@ export default definePlugin({
             flag: '--ask <words>',
             help: 'with --new: the words of the wish, copied from a message of the owner’s (- reads it from standard input)',
           },
+          {
+            flag: '--another <why>',
+            help: 'with --new: why it is another thing than the open task it was told to look like',
+          },
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           {

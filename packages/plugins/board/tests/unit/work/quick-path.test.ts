@@ -2,6 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import { type PrLink, PrLinkSchema, type Task, type TaskId } from '../../../contract/index.ts';
 import { githubMoved } from '../../../daemon/lib/work/github-moves.ts';
 import {
+  changedUnasked,
+  changedUnaskedSentence,
   isQuick,
   quickDoneOwed,
   quickFinish,
@@ -48,6 +50,16 @@ describe('a task nobody triaged takes the quick path', () => {
     expect(started?.reason).toBe('part of &F9, triaged there');
     expect(started?.work.spec).toBeUndefined();
     expect(started?.work.triage).toMatchObject({ size: 'tiny', quick: true, discovery: null });
+  });
+
+  it('should tell a helper why a Discovery with a pull request does not end by a word, and what to do', () => {
+    const fresh = untriaged();
+    const reading = { ...fresh, work: quickStart(fresh, NOW, [], { ...PART, reads: true })?.work as Task['work'] };
+
+    expect(changedUnasked(reading)).toBe(false);
+    expect(changedUnasked(withPr(reading, merged()))).toBe(true);
+    expect(changedUnaskedSentence(reading)).toStartWith('&F1 is a Discovery, and a pull request hangs on it');
+    expect(changedUnaskedSentence(reading)).toContain('fy task spec F1 --file <plan>');
   });
 
   it('should leave a task someone triaged alone, and still need its spec to reach work', () => {
