@@ -233,29 +233,56 @@ describe("a question that stood with another ferret's opens again at its own fer
     expect(await stateOf(gone.mine)).toBe('archived');
   });
 
-  test("items only tied to another ferret's are untied, each back on its own topic; those of a lead and its helper stay tied", async () => {
+  test('items only tied by a ferret that is no lead of both are untied; what a lead tied of its two helpers stays, however often it looks', async () => {
     facts.boss = { project: 'garden' };
     facts.mara = { project: 'garden', parent: 'boss' };
     facts.theo = { project: 'garden', parent: 'boss' };
     const theirs = await item('theo');
     const mine = await item('mara');
-    const topicBefore = String(
-      (await rows('SELECT topic_id FROM ask_objects WHERE ask_id = ?', [num(mine)]))[0]?.topic_id,
-    );
     tick += 1;
     await topics.joinItems('boss', theirs, { from: [mine], why: 'the same question' });
     expect(await stateOf(mine)).toBe('open');
-    expect(await pass()).toBe(1);
-    expect(String((await rows('SELECT topic_id FROM ask_objects WHERE ask_id = ?', [num(mine)]))[0]?.topic_id)).toBe(
-      topicBefore,
+    expect(await pass()).toBe(0);
+    expect(await pass()).toBe(0);
+    expect(await pass()).toBe(0);
+    const joined = await pair();
+    await write(
+      `UPDATE ask_versions SET content_json = json_set(content_json, '$.tidy.by', 'boss') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)`,
+      num(joined.mine),
+      num(joined.mine),
     );
     expect(await pass()).toBe(0);
-    // A lead and the helper below it keep theirs.
-    facts.theo = { project: 'garden', parent: 'mara' };
-    const own = await item('mara');
-    const helper = await item('theo');
+    expect(await stateOf(joined.mine)).toBe('archived');
+    // Tied by a ferret that is no lead of both: untied, once.
+    await write(
+      "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
+      num(mine),
+      num(mine),
+    );
+    expect(await pass()).toBe(1);
+    expect(await pass()).toBe(0);
+    expect(await stateOf(mine)).toBe('open');
+  });
+
+  test('an item tied to one that was deleted is untied, not warned about for ever', async () => {
+    facts.boss = { project: 'garden' };
+    facts.mara = { project: 'garden', parent: 'boss' };
+    facts.theo = { project: 'garden', parent: 'boss' };
+    const theirs = await item('theo');
+    const mine = await item('mara');
     tick += 1;
-    await topics.joinItems('mara', helper, { from: [own], why: 'the same question' });
+    await topics.joinItems('boss', theirs, { from: [mine], why: 'the same question' });
+    await write(
+      "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
+      num(mine),
+      num(mine),
+    );
+    await write(
+      "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.into', 987654321) WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
+      num(mine),
+      num(mine),
+    );
+    expect(await pass()).toBe(1);
     expect(await pass()).toBe(0);
   });
 });
@@ -373,5 +400,476 @@ describe('a daemon that ended in the middle', () => {
     expect(await stateOf(one.mine)).toBe('open');
     expect(await stateOf(two.mine)).toBe('open');
     expect(await pass()).toBe(0);
+  });
+});
+
+// ─── what the first version of the pass lost, and what it must not do ─────────────────────────────────────────────
+
+const handedOf = async (ferret: string, id: string) =>
+  (await sentTo(ferret, `^${id}`)).filter(each => each.id.startsWith('reopen-heard:'));
+/** The joined question as an older build left it: its ferret never heard what the owner said on the other. */
+const unheardAnswer = async (mine: string) => {
+  await write("DELETE FROM outbox WHERE effect_id LIKE 'stands:%'");
+  await write(
+    `UPDATE ask_versions SET content_json = json_set(json_remove(content_json, '$.tidy.stands.done'), '$.tidy.stands.heard', 0)
+      WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)`,
+    num(mine),
+    num(mine),
+  );
+  await write(
+    "UPDATE ask_objects SET verify_pending = replace(verify_pending, '+stands', '') || '+stands' WHERE ask_id = ?",
+    num(mine),
+  );
+};
+/** A join that did not stand: only joined. */
+const plainJoin = async (mine: string) => {
+  await write(
+    `UPDATE ask_versions SET content_json = json_remove(content_json, '$.tidy.stands')
+      WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)`,
+    num(mine),
+    num(mine),
+  );
+  await write(
+    "UPDATE ask_objects SET verify_pending = replace(verify_pending, '+stands', '') WHERE ask_id = ?",
+    num(mine),
+  );
+};
+const askBack = async (id: string) => {
+  tick += 1;
+  const { etag } = await read(id);
+  await rig
+    .service()
+    .answerAgenda(
+      'asks',
+      id as AskId,
+      { effect: 'needs-info', text: 'which one is nearer' },
+      etag,
+      meta(),
+      () => undefined,
+    );
+};
+const freshTopic = async (by: string): Promise<AskId> => {
+  const topic = { title: `Subject ${signs()} ${signs()}`, premise: `About ${signs()}`, tabs: [] };
+  return (await topics.createTopic('asks', { topic }, meta(by), undefined, { near: false })).id;
+};
+const putOn = async (id: string, topic: string) =>
+  await write('UPDATE ask_objects SET topic_id = ? WHERE ask_id = ?', num(topic), num(id));
+const topicOfItem = async (id: string) =>
+  Number((await rows('SELECT topic_id FROM ask_objects WHERE ask_id = ?', [num(id)]))[0]?.topic_id);
+
+describe('asking back is no answer', () => {
+  test('on a join that did not stand: the owner only asked something there, and the question opens', async () => {
+    const { mine, theirs } = await pair();
+    await plainJoin(mine);
+    await askBack(theirs);
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('open');
+    expect(await handedOf('mara', theirs)).toEqual([]);
+  });
+
+  test('on a question that stood with it and did not hear: it is told, and then the question opens', async () => {
+    const { mine, theirs } = await pair();
+    await askBack(theirs);
+    await unheardAnswer(mine);
+    expect(await pass()).toBe(2);
+    expect(await stateOf(mine)).toBe('open');
+    expect(await handedOf('mara', theirs)).toHaveLength(1);
+  });
+
+  test('an asking back first and an answer after it: both are found, in that order, and the question stays closed', async () => {
+    const { mine, theirs } = await pair();
+    await askBack(theirs);
+    await answer(theirs);
+    await unheardAnswer(mine);
+    expect(await pass()).toBe(2);
+    expect(await stateOf(mine)).toBe('archived');
+    const told = await handedOf('mara', theirs);
+    expect(told).toHaveLength(2);
+    expect(told[0]?.text).toContain('asked something back');
+    expect(told[1]?.text).toContain('answered');
+    expect(await pass()).toBe(0);
+  });
+});
+
+describe('what cannot be read now is waited for', () => {
+  test('a ferret with no record: nothing is written, and the question opens when it can be read', async () => {
+    const { mine } = await pair();
+    delete facts.mara;
+    expect(await pass()).toBe(0);
+    expect(await stateOf(mine)).toBe('archived');
+    facts.mara = { project: 'garden' };
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('open');
+  });
+
+  test('what a lead joined with its helper is not torn apart in a moment its record is unread', async () => {
+    facts.theo = { project: 'garden', parent: 'mara' };
+    const { mine } = await pair();
+    await plainJoin(mine);
+    const record = facts.mara;
+    delete facts.mara;
+    expect(await pass()).toBe(0);
+    facts.mara = record as never;
+    expect(await pass()).toBe(0);
+    expect(await stateOf(mine)).toBe('archived');
+  });
+});
+
+describe('the opened question is in sight', () => {
+  const sleeping = async () => {
+    const topic = await freshTopic('mara');
+    const theirs = await item('theo');
+    const mine = await item('mara');
+    await join('mara', mine, theirs);
+    await putOn(mine, topic);
+    return { mine, theirs, topic };
+  };
+
+  test('its topic was put away by the machine meanwhile: it wakes, and the question is on it', async () => {
+    const { mine, topic } = await sleeping();
+    await write("UPDATE asks SET state = 'archived', closed_at = '2026-12-30T00:00:00.000Z' WHERE id = ?", num(topic));
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('open');
+    expect(await stateOf(topic)).toBe('open');
+    expect(await topicOfItem(mine)).toBe(num(topic));
+  });
+
+  test('its topic was closed by the owner: nobody would see it there, so it stays joined', async () => {
+    const { mine, topic } = await sleeping();
+    tick += 1;
+    await topics.closeTopic('host', topic, 'it is over');
+    expect(await stateOf(topic)).toBe('archived');
+    expect(await pass()).toBe(0);
+    expect(await stateOf(mine)).toBe('archived');
+    expect(await stateOf(topic)).toBe('archived');
+  });
+
+  test('its topic was joined into another: it opens on the end of that chain', async () => {
+    const { mine, topic } = await sleeping();
+    const end = await freshTopic('mara');
+    tick += 1;
+    await topics.joinTopics('host', end, { from: [topic], why: 'one garden' });
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('open');
+    expect(await topicOfItem(mine)).toBe(num(end));
+  });
+
+  test('items only tied are untied onto the topic they came from only while that is open', async () => {
+    facts.boss = { project: 'garden' };
+    facts.mara = { project: 'garden', parent: 'boss' };
+    facts.theo = { project: 'garden', parent: 'boss' };
+    const was = await freshTopic('mara');
+    const theirs = await item('theo');
+    const mine = await item('mara');
+    await putOn(mine, was);
+    tick += 1;
+    await topics.joinItems('boss', theirs, { from: [mine], why: 'the same question' });
+    await write(
+      "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
+      num(mine),
+      num(mine),
+    );
+    tick += 1;
+    await topics.closeTopic('host', was, 'it is over');
+    const now = await topicOfItem(mine);
+    expect(await pass()).toBe(1);
+    expect(await topicOfItem(mine)).toBe(now);
+    expect(await stateOf(mine)).toBe('open');
+  });
+});
+
+describe("a lead's own question that stood with its helper's", () => {
+  const leadPair = async () => {
+    // The command refuses a lead's question onto its own helper's: it can only stand so when the other ferret came below the lead later.
+    facts.boss = { project: 'garden' };
+    facts.mara = { project: 'garden' };
+    const theirs = await item('mara');
+    const mine = await item('boss');
+    await join('boss', mine, theirs);
+    facts.mara = { project: 'garden', parent: 'boss' };
+    return { mine, theirs };
+  };
+
+  test("the owner answered the helper's: the lead hears it once and the question stays closed", async () => {
+    const { mine, theirs } = await leadPair();
+    await answer(theirs);
+    await unheardAnswer(mine);
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('archived');
+    expect(await handedOf('boss', theirs)).toHaveLength(1);
+  });
+
+  test("the helper closed its own without an answer: the lead's question opens", async () => {
+    const { mine, theirs } = await leadPair();
+    await close(theirs, 'mara', 'withdrawn');
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('open');
+  });
+});
+
+describe('the owner typed his answer in his own words', () => {
+  const words = { type: 'words', text: 'take the south one' };
+
+  test('on a question that stood with it: it is an answer, told once as answered, and the question stays closed', async () => {
+    const { mine, theirs } = await pair();
+    await answer(theirs, words);
+    await unheardAnswer(mine);
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('archived');
+    const told = await handedOf('mara', theirs);
+    expect(told).toHaveLength(1);
+    expect(told[0]?.text).toContain('The owner answered');
+    expect(told[0]?.text).not.toContain('asked something back');
+    expect(told[0]?.text).toContain('take the south one');
+  });
+
+  test('on a join that did not stand: the same, once', async () => {
+    const { mine, theirs } = await pair();
+    await plainJoin(mine);
+    await answer(theirs, words);
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('archived');
+    expect(await handedOf('mara', theirs)).toHaveLength(1);
+    expect(await pass()).toBe(0);
+  });
+});
+
+describe('nothing but a real answer to a question that stood starts a ferret', () => {
+  test('an answer to a question that stood starts it, as before', async () => {
+    const { mine, theirs } = await pair();
+    await answer(theirs);
+    await unheardAnswer(mine);
+    await pass();
+    const [told] = await handedOf('mara', theirs);
+    expect(told).toMatchObject({ hold: true, wake: expect.any(String), at: expect.any(String) });
+  });
+
+  test('put away, asked back, an item that only tells, and a join that did not stand: held, and no start', async () => {
+    const away = await pair();
+    await close(away.theirs, 'device:phone', 'dismissed');
+    await unheardAnswer(away.mine);
+    const back = await pair();
+    await askBack(back.theirs);
+    await unheardAnswer(back.mine);
+    const tells = await pair(TELLS, TELLS);
+    await answer(tells.theirs, { type: 'got-it' });
+    await unheardAnswer(tells.mine);
+    const plain = await pair();
+    await plainJoin(plain.mine);
+    await answer(plain.theirs);
+    await pass();
+    for (const each of [away, back, tells, plain]) {
+      const told = await handedOf('mara', each.theirs);
+      expect(told.length).toBeGreaterThan(0);
+      for (const line of told) {
+        expect(line.hold).toBe(true);
+        expect(line.wake).toBeUndefined();
+      }
+    }
+  });
+});
+
+describe('the ferret of the other item is gone for good', () => {
+  test('unknown after the first hour of the daemon: the question does not wait for it any longer, it opens', async () => {
+    const { mine } = await pair();
+    delete facts.theo;
+    const rest = { quiet: false };
+    expect(await topics.reopenPass(undefined, undefined, rest)).toBe(0);
+    expect(await stateOf(mine)).toBe('archived');
+    tick += 3601;
+    expect(await topics.reopenPass(undefined, undefined, rest)).toBe(1);
+    expect(await stateOf(mine)).toBe('open');
+    facts.theo = { project: 'garden' };
+  });
+});
+
+describe('what cannot be read is waited for also by items only tied', () => {
+  test('at the very first look the record is unread: nothing is untied and the pass does not rest; read, it is untied', async () => {
+    facts.boss = { project: 'garden' };
+    facts.mara = { project: 'garden', parent: 'boss' };
+    facts.theo = { project: 'garden', parent: 'boss' };
+    const theirs = await item('theo');
+    const mine = await item('mara');
+    tick += 1;
+    await topics.joinItems('boss', theirs, { from: [mine], why: 'the same question' });
+    await write(
+      "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
+      num(mine),
+      num(mine),
+    );
+    const record = facts.mara;
+    delete facts.mara;
+    const rest = { quiet: false };
+    expect(await topics.reopenPass(undefined, undefined, rest)).toBe(0);
+    expect(rest.quiet).toBe(false);
+    facts.mara = record as never;
+    expect(await topics.reopenPass(undefined, undefined, rest)).toBe(1);
+  });
+});
+
+describe('its own ferret asked the same again', () => {
+  test('under the same key: the owner has it once, and the old one stays joined', async () => {
+    const { mine } = await pair();
+    const again = await item('mara');
+    await write("UPDATE asks SET raise_key = 'k:hedge' WHERE id IN (?, ?)", num(mine), num(again));
+    expect(await pass()).toBe(0);
+    expect(await stateOf(mine)).toBe('archived');
+    expect(await stateOf(again)).toBe('open');
+  });
+
+  test('under another key but the same title word for word: the same', async () => {
+    const { mine } = await pair();
+    const again = await item('mara');
+    await write(
+      'UPDATE asks SET title = (SELECT title FROM (SELECT title FROM asks WHERE id = ?)) WHERE id = ?',
+      num(mine),
+      num(again),
+    );
+    expect(await pass()).toBe(0);
+    expect(await stateOf(mine)).toBe('archived');
+  });
+});
+
+describe('an answer that gives a right, and the question it was given to', () => {
+  const HOLDS = '#holds';
+  test('theirs was made a Request, and its answer landed without mine: it is told to nobody and mine opens', async () => {
+    const { mine, theirs } = await pair();
+    const plan = await item('theo');
+    await write(
+      'INSERT INTO raise_keys (raiser, raise_key, ask_id) VALUES (?, ?, ?)',
+      HOLDS,
+      `${String(num(theirs))}/${String(num(plan)).padStart(12, '0')}/yes`,
+      num(plan),
+    );
+    await answer(theirs);
+    await write('DELETE FROM raise_keys WHERE raiser = ?', HOLDS);
+    await unheardAnswer(mine);
+    await write(
+      "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, ?, 'request', '2027-01-02T00:00:00.000Z', 'late')",
+      num(theirs),
+      JSON.stringify({ kind: 'other', default: 'no', yes: ['north'] }),
+    );
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('open');
+    expect(await handedOf('mara', theirs)).toEqual([]);
+  });
+
+  test('the other wrote a new round since: the old answer is told with the old question, never beside the new one', async () => {
+    const { mine, theirs } = await pair();
+    await answer(theirs);
+    await unheardAnswer(mine);
+    tick += 1;
+    const { etag } = await read(theirs);
+    const next = document(await topicOf('theo'), {
+      title: 'Which seeds go there',
+      options: [{ label: 'Beans' }, { label: 'Peas' }],
+      recommended: 'Beans',
+      now: `It goes south. ${signs()}\n\nPick the seeds.`,
+    });
+    await topics.replaceItem('asks', theirs, { etag, item: next } as never, meta('theo'));
+    expect(await pass()).toBe(1);
+    const [alone] = await handedOf('mara', theirs);
+    expect(alone?.text).toContain('only this week');
+    expect(alone?.text).toContain(`the question was written anew since, read ^${theirs}`);
+  });
+});
+
+describe('a join that did not stand and was answered at its end', () => {
+  test('the end became a Request and the owner approved it: the question opens and hears nothing of the approval', async () => {
+    const { mine, theirs } = await pair();
+    await plainJoin(mine);
+    await write(
+      "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, ?, 'request', '2027-01-02T00:00:00.000Z', 'late')",
+      num(theirs),
+      JSON.stringify({ kind: 'other', default: 'no', yes: ['north'] }),
+    );
+    await answer(theirs);
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('open');
+    expect(await handedOf('mara', theirs)).toEqual([]);
+  });
+
+  test('its ferret hears it once, quiet and held, and the question stays closed with the answer to be read', async () => {
+    const { mine, theirs } = await pair();
+    await plainJoin(mine);
+    await answer(theirs);
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('archived');
+    const told = await handedOf('mara', theirs);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ hold: true });
+    expect(told[0]?.text).toContain('was joined into it');
+    expect(await pass()).toBe(0);
+    expect(await handedOf('mara', theirs)).toHaveLength(1);
+  });
+});
+
+describe('an answer on the end of a chain is being applied', () => {
+  test('nothing of the chain opens meanwhile, and all of it when the answer stands', async () => {
+    const c = await item('theo');
+    const b = await item('mara');
+    const a = await item('ivo');
+    await join('ivo', a, b);
+    await join('mara', b, c);
+    await write("UPDATE ask_objects SET answering = 'applying' WHERE ask_id = ?", num(c));
+    expect(await pass()).toBe(0);
+    expect(await stateOf(a)).toBe('archived');
+    expect(await stateOf(b)).toBe('archived');
+    await write('UPDATE ask_objects SET answering = NULL WHERE ask_id = ?', num(c));
+    expect(await pass()).toBe(2);
+  });
+});
+
+describe('many at once, and rest', () => {
+  test('ten opened at one start tell the owner nothing: every line is one held line to its own ferret', async () => {
+    const [before] = await rows('SELECT coalesce(max(rowid), 0) AS n FROM outbox');
+    const asksBefore = (await rows('SELECT count(*) AS n FROM asks'))[0]?.n;
+    for (let each = 0; each < 10; each += 1) await pair();
+    const made = (await rows('SELECT coalesce(max(rowid), 0) AS n FROM outbox'))[0]?.n;
+    expect(await pass()).toBe(10);
+    const lines = await rows('SELECT kind, payload FROM outbox WHERE rowid > ?', [Number(made)]);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
+      expect(line.kind).toBe('deliver');
+      expect(JSON.parse(String(line.payload))).toMatchObject({ hold: true });
+    }
+    expect(before).toBeDefined();
+    expect(Number((await rows('SELECT count(*) AS n FROM asks'))[0]?.n) - Number(asksBefore)).toBe(20);
+  });
+
+  test('after one look that finds nothing to do the pass rests until the daemon starts again', async () => {
+    const rest = { quiet: false };
+    expect(await topics.reopenPass(undefined, undefined, rest)).toBe(0);
+    expect(rest.quiet).toBe(true);
+    const { mine } = await pair();
+    expect(await topics.reopenPass(undefined, undefined, rest)).toBe(0);
+    expect(await stateOf(mine)).toBe('archived');
+    expect(await pass()).toBe(1);
+  });
+
+  test('a ferret that is deleted is waited for the first hour of the daemon and no longer', async () => {
+    const { mine } = await pair();
+    delete facts.mara;
+    const rest = { quiet: false };
+    expect(await topics.reopenPass(undefined, undefined, rest)).toBe(0);
+    expect(rest.quiet).toBe(false);
+    tick += 3601;
+    expect(await topics.reopenPass(undefined, undefined, rest)).toBe(0);
+    expect(rest.quiet).toBe(true);
+    facts.mara = { project: 'garden' };
+    expect(await stateOf(mine)).toBe('archived');
+  });
+
+  test('a look over many marks that stay is cheap: one look takes this long', async () => {
+    facts.theo = { project: 'garden', parent: 'mara' };
+    for (let each = 0; each < 40; each += 1) {
+      const { mine } = await pair();
+      await plainJoin(mine);
+    }
+    const started = performance.now();
+    expect(await pass()).toBe(0);
+    const took = performance.now() - started;
+    console.log(`reopen-pass: one look over 40 marks that stay took ${took.toFixed(0)} ms`);
+    expect(took).toBeLessThan(20_000);
   });
 });
