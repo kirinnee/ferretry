@@ -51,7 +51,14 @@ const ADD_OPTIONS: readonly VerbOptionDecl[] = [
     help: 'REQUIRED: the whole item as one file (type: todo, choice, form, long-form or got-it; topic: T12 or newTopic: "<title>"; links: {tasks: [F12]} for the board task it is about), or - for stdin. overview: up to 3 boxes of {label, text}, or left out; now: about 80 words, its last paragraph says what they do; tabs: or the word not-needed',
   },
   { flag: '--new', help: 'this is a different question from the near open item that refused it (needs --reason)' },
-  { flag: '--reason <why>', help: 'with --new: why it is a different question; shown on the item' },
+  {
+    flag: '--same-as <id>',
+    help: 'it asks what this open item of another ferret asks: the owner is asked once, there, your words stand with it whole, and the answer reaches you too (needs --reason)',
+  },
+  {
+    flag: '--reason <why>',
+    help: 'with --new: why it is a different question, shown on the item; with --same-as: why one answer settles both',
+  },
   { flag: '--json', help: 'print what was made as JSON' },
 ];
 
