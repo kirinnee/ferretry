@@ -135,7 +135,13 @@ function rig(parts: Parts = {}) {
       ],
       tools: [tool('claude', true)],
     });
-  const moves: { sessionId: string; agent: string; note?: string; atBreak?: true; noteIfCut?: string }[] = [];
+  const moves: {
+    sessionId: string;
+    agent: string;
+    note?: string;
+    atBreak?: true;
+    noteIfCut?: { note: string; sinceMs: number; unanswered: boolean };
+  }[] = [];
   const leads: LeadRequest[] = [];
   const proposed: string[] = [];
   const proposedFor = new Set<string>();
@@ -829,8 +835,12 @@ describe('moving a ferret before its login is cut off', () => {
     await working.atBreak('s1');
     await limited.sweep([view('s1', 'your-turn', 'auto', 'rate_limited')]);
     expect(resting.moves[0]?.note).toBeUndefined();
-    expect(resting.moves[0]?.noteIfCut).toContain('Warden moved you from claude-a-wrapper to claude-b-wrapper because');
-    expect(resting.moves[0]?.noteIfCut).toContain('go on with it where it stopped');
+    const { note, ...which } = resting.moves[0]?.noteIfCut ?? {};
+    // True on both logins: a move that fails here starts it again on the one it left.
+    expect(note).toContain('was moving you from claude-a-wrapper to claude-b-wrapper because');
+    expect(note).toContain('go on with it where it stopped');
+    // A cut of this moment, by the time of the look; Claude writes its own line about it.
+    expect(which).toEqual({ sinceMs: NOW - 60_000, unanswered: false });
     expect([working.moves[0]?.noteIfCut, limited.moves[0]?.noteIfCut]).toEqual([undefined, undefined]);
     expect([working.moves.length, limited.moves.length]).toEqual([1, 1]);
   });

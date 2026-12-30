@@ -8,6 +8,7 @@ import type { MoveProposal } from './move-proposal.ts';
 import type { TellLead } from './lead-teller.ts';
 import type { LimitStopPort } from './auto-move-limit-stop.ts';
 import type { FailedFacts } from './auto-move-failures.ts';
+import type { CutSince } from './step-break.ts';
 import type { WardenOwnerHoldKind } from './owner-hold.ts';
 import type { ApprovedWaitsFile } from '../../contract/approved-waits.ts';
 
@@ -94,7 +95,7 @@ export interface WardenAutoMovePorts {
    * Move the ferret — same session — to `agent`. `note` opens the turn it is handed (a resting ferret moved before the cut gets none: its turn
    * is over). `atBreak`: it is working, so it is read once more, as the last thing before its pane goes, that it stands between two steps;
    * `BreakPassedError` when it does not (nothing was touched). `noteIfCut`: it was found at rest; it is told these words only when its
-   * transcript says, its old pane gone, that its last turn was cut. Throws when it did not move.
+   * transcript says, its old pane gone, that its last turn was cut since then. Throws when it did not move.
    */
   move(
     sessionId: string,
@@ -104,7 +105,7 @@ export interface WardenAutoMovePorts {
       readonly note?: string;
       readonly keep: MoveKeep;
       readonly atBreak?: true;
-      readonly noteIfCut?: string;
+      readonly noteIfCut?: CutSince & { readonly note: string };
     },
   ): Promise<void>;
   /**

@@ -25,7 +25,6 @@ import type {
 import type { WardenAction, WardenConfig } from './protocol.ts';
 import {
   becauseOf,
-  cutAtRestNote,
   nearBecause,
   nearAsked,
   nearCandidate,
@@ -38,6 +37,7 @@ import {
   nearNoRoomWords,
   nearTargets,
   pickMostRoomNear,
+  wordsIfCut,
 } from './auto-move-near.ts';
 import { BreakPassedError, WORKING_ROUND_EVERY_MS, workingMoveNote } from './auto-move-working.ts';
 import type { AgentJob, FleetRuntimeView, PackFleetFacts } from './foreign.ts';
@@ -2812,7 +2812,7 @@ export class WardenAutoMoveService {
           ? { note: workingMoveNote(subject.agent, target.wrapper, because), atBreak: true as const }
           : subject.near === undefined
             ? {}
-            : { noteIfCut: cutAtRestNote(subject.agent, target.wrapper, because) }),
+            : { noteIfCut: wordsIfCut(subject, target.wrapper, because, nowMs) }),
         keep: gate.keep,
       });
     } catch (error) {

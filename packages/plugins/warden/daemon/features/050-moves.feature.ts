@@ -204,6 +204,7 @@ function register({
       let passed = false;
       let paneLetGo = false;
       let lookedAt = 0;
+      const { noteIfCut } = request;
       const moved = await gated(late.outage, async () => {
         if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
         return await ferrets.move(sessionId as FerretId, request.agent, {
@@ -218,13 +219,13 @@ function register({
             paneLetGo = when === 'last' && !passed;
             return passed ? 'it had begun its next step' : undefined;
           },
-          ...(request.noteIfCut === undefined
+          ...(noteIfCut === undefined
             ? {}
             : {
                 afterPane: async () => {
-                  if (!(await turnWasCut(conversation, sessionId))) return undefined;
+                  if (!(await turnWasCut(conversation, sessionId, noteIfCut))) return undefined;
                   kernel.log.info('fleet.warden_rest_move_was_cut', { sessionId });
-                  return request.noteIfCut;
+                  return noteIfCut.note;
                 },
               }),
           ...(request.atBreak === undefined

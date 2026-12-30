@@ -12,6 +12,8 @@ export interface StepEvent {
   readonly kind: 'message' | 'tool-call' | 'tool-result';
   readonly role?: string;
   readonly text?: string;
+  /** When it was written, in ISO form. */
+  readonly timestamp?: string;
   /** `harness`: the tool wrote it itself, not the model and not a person. */
   readonly inputSource?: string;
   readonly call?: { readonly id: string; readonly name?: string; readonly input?: unknown };
@@ -30,18 +32,30 @@ export function betweenSteps(events: readonly StepEvent[]): boolean {
 /** The line Claude writes in place of an answer when the login is full. Its other lines of its own ("No response requested.") cut nothing. */
 const LIMIT_LINE =
   /^\s*(?:You(?:'|’)ve hit your\b.*\blimit\b|You(?:'|’)re out of extra usage|Claude (?:AI )?usage limit)/iu;
-/** A person's own words in the transcript that ask for no answer: a turn they stopped, a command of the tool. */
-const NO_QUESTION = /^\s*(?:\[Request interrupted by user|<)/u;
+/** What the tool writes in a person's place and nobody has to answer; Codex marks a turn its owner stopped so (`<turn_aborted>`). */
+const NO_QUESTION = /^\s*</u;
+
+/** Which cut a ferret at rest is asked about. */
+export interface CutSince {
+  /** Epoch milliseconds: only what was written from then on counts. An old cut is one nobody went on with, and nobody asks for now. */
+  readonly sinceMs: number;
+  /** A message nobody answered is a cut too: for Codex alone, which writes no line about the limit among its messages. */
+  readonly unanswered: boolean;
+}
 
 /**
- * Whether the last turn of a ferret AT REST was cut and not finished: the tool's own line about a full login stands where the answer
- * would, or a message nobody answered (Codex writes no line). Only what is surely seen counts: anything else is a turn that is over.
+ * Whether the last turn of a ferret AT REST was cut just now and not finished: the tool's own line about a full login stands where the
+ * answer would, or (Codex) nobody answered the last message. Notes the tool wrote after it hide nothing. Only what is surely seen counts:
+ * anything else, and whatever carries no time, is a turn that is over.
  */
-export function cutAtRest(events: readonly StepEvent[]): boolean {
-  const newest = events.at(-1);
+export function cutAtRest(events: readonly StepEvent[], { sinceMs, unanswered }: CutSince): boolean {
+  const newest = events.findLast(
+    event => !(event.kind === 'message' && event.role === 'user' && event.inputSource === 'harness'),
+  );
   if (newest?.kind !== 'message' || newest.text === undefined) return false;
+  if (newest.timestamp === undefined || !(Date.parse(newest.timestamp) >= sinceMs)) return false;
   if (newest.role === 'assistant') return newest.inputSource === 'harness' && LIMIT_LINE.test(newest.text);
-  return newest.role === 'user' && newest.inputSource !== 'harness' && !NO_QUESTION.test(newest.text);
+  return unanswered && newest.role === 'user' && !NO_QUESTION.test(newest.text);
 }
 
 /** The calls nothing has answered, but for those whose turn is over. */

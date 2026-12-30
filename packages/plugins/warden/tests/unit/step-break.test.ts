@@ -77,46 +77,80 @@ describe('a call that began between the last look and the end of the pane', () =
 });
 
 describe('a ferret at rest whose last turn was cut', () => {
-  const words = (role: string, text: string, inputSource?: string): StepEvent => ({
+  const LOOK = Date.parse('2027-01-04T20:00:00.000Z');
+  const at = (ms: number) => new Date(LOOK + ms).toISOString();
+  const words = (role: string, text: string, inputSource?: string, timestamp = at(500)): StepEvent => ({
     kind: 'message',
     role,
     text,
+    timestamp,
     ...(inputSource === undefined ? {} : { inputSource }),
   });
+  const claude = { sinceMs: LOOK, unanswered: false };
+  const codex = { sinceMs: LOOK, unanswered: true };
+  const LINE = "You've hit your 5-hour limit";
 
-  it('should be one when the line about a full login stands where its answer would, or nobody answered the last message', () => {
+  it('should be one when the line about a full login stands where its answer would', () => {
     for (const line of [
-      "You've hit your 5-hour limit",
+      LINE,
       'You’ve hit your weekly limit · resets Jan 4 at 9pm',
       "You're out of extra usage",
       'Claude usage limit reached',
     ])
-      expect([line, cutAtRest([words('user', 'Begin.'), words('assistant', line, 'harness')])]).toEqual([line, true]);
-    // Codex writes no line of its own.
-    expect(cutAtRest([words('assistant', 'Done.'), words('user', 'And look at the gate.')])).toBe(true);
+      expect([line, cutAtRest([words('user', 'Begin.'), words('assistant', line, 'harness')], claude)]).toEqual([
+        line,
+        true,
+      ]);
+    // A note the tool wrote after it hides nothing.
+    const noted = [words('assistant', LINE, 'harness'), words('user', 'A background task ended.', 'harness')];
+    expect(cutAtRest(noted, claude)).toBe(true);
   });
 
-  it('should be none when it finished, a person stopped it, a command was typed, or only the tool spoke', () => {
+  it('should be none for a cut of long ago, which nobody asks to go on with, nor for one without a time', () => {
+    const line = (timestamp: string | undefined) =>
+      ({ ...words('assistant', LINE, 'harness'), timestamp }) as StepEvent;
+    const twoDays = -2 * 24 * 60 * 60_000;
+    expect([at(0), at(-1), at(twoDays), 'some day', undefined].map(time => cutAtRest([line(time)], claude))).toEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    const old = [words('user', 'Look at the gate.', undefined, at(twoDays))];
+    expect(cutAtRest(old, codex)).toBe(false);
+    // The tool's note is new, the cut before it is not.
+    expect(cutAtRest([line(at(twoDays)), words('user', 'A task ended.', 'harness')], claude)).toBe(false);
+  });
+
+  it('should be one for a message nobody answered with Codex alone, unless its owner stopped that turn', () => {
+    const asked = [words('assistant', 'Done.'), words('user', 'And look at the gate.')];
+    expect([cutAtRest(asked, codex), cutAtRest(asked, claude)]).toEqual([true, false]);
+    const stopped = [
+      ...asked,
+      words('user', '<turn_aborted>\nThe user interrupted the previous turn.\n</turn_aborted>'),
+    ];
+    expect(cutAtRest(stopped, codex)).toBe(false);
+  });
+
+  it('should be none when it finished, or the tool only spoke for itself', () => {
     for (const newest of [
       words('assistant', 'All of it is done.'),
       words('assistant', "You've hit your 5-hour limit, it says in the log."),
       words('assistant', 'No response requested.', 'harness'),
       words('user', '[Request interrupted by user]'),
-      words('user', '[Request interrupted by user for tool use]'),
-      words('user', '<command-name>/model</command-name>'),
-      words('user', 'A background task ended.', 'harness'),
       answer('1'),
-      { kind: 'message', role: 'user' } as const,
+      { kind: 'message', role: 'user', timestamp: at(500) } as const,
     ])
-      expect([newest, cutAtRest([words('user', 'Begin.'), newest])]).toEqual([newest, false]);
-    expect(cutAtRest([])).toBe(false);
+      expect([newest, cutAtRest([words('user', 'Begin.'), newest], claude)]).toEqual([newest, false]);
+    expect([cutAtRest([], claude), cutAtRest([], codex)]).toEqual([false, false]);
   });
 
   it('should claim nothing of a conversation that cannot be read', async () => {
-    const cut = [words('user', 'Begin.')];
-    const read = { transcriptEvents: async () => ({ ok: true, value: { events: cut } }) } as never;
+    const events = [words('assistant', LINE, 'harness')];
+    const read = { transcriptEvents: async () => ({ ok: true, value: { events } }) } as never;
     const unread = { transcriptEvents: async () => ({ ok: false, error: {} }) } as never;
-    expect([await turnWasCut(read, 'f'), await turnWasCut(unread, 'f')]).toEqual([true, false]);
+    expect([await turnWasCut(read, 'f', claude), await turnWasCut(unread, 'f', claude)]).toEqual([true, false]);
   });
 });
 

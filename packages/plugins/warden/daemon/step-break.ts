@@ -1,6 +1,6 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import { betweenSteps, cutAtRest, cutCallWords, type StepEvent } from './lib/step-break.ts';
+import { betweenSteps, cutAtRest, cutCallWords, type CutSince, type StepEvent } from './lib/step-break.ts';
 import { readSends } from './stuck-ports.ts';
 
 /** How many of the newest events are read: the calls of one message and their answers are among them. */
@@ -28,8 +28,9 @@ export async function cutByTheMove(
 export async function turnWasCut(
   conversation: Pick<ConversationApi, 'transcriptEvents'>,
   ferret: string,
+  since: CutSince,
 ): Promise<boolean> {
-  return cutAtRest((await newestEvents(conversation, ferret as FerretId)) ?? []);
+  return cutAtRest((await newestEvents(conversation, ferret as FerretId)) ?? [], since);
 }
 
 /**
