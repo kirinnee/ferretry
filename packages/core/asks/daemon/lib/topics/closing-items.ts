@@ -53,6 +53,9 @@ interface Told {
 /** What the close keeps for its Undo: the join's own record of how it stood, and how many lines it held once the close's own was written. */
 type Kept = Moved & { readonly lines: number };
 
+/** The mark on a refusal that says: you are not the ferret, a lead above it, or the owner. */
+export const NOT_ABOVE = 'not-above';
+
 const refused = (text: string): AskRefusedError => new AskRefusedError(text, 'invalid');
 
 /** Closes the item `ref` for `by`; a ferret says why. Nothing is changed when it is closed already (by the owner too): that is no error. */
@@ -68,7 +71,10 @@ export async function closeItem(
     const side = await sideOf(ctx, id);
     const { row } = side;
     const item = refOf(id);
-    const ferret = await mayJoin(ctx, by, row);
+    // Who is not above it is told as the join tells it; the route reads that mark and answers a ferret beside as if the item was not there.
+    const ferret = await mayJoin(ctx, by, row).catch((error: unknown) => {
+      throw error instanceof AskForbiddenError ? new AskForbiddenError(error.message, { cause: NOT_ABOVE }) : error;
+    });
     if (row.state !== 'open' && row.state !== 'answered')
       return {
         statements: [],

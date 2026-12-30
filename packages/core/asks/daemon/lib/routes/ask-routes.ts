@@ -72,6 +72,7 @@ import {
 import type { SubFerretDirectory } from '../sub-ferret/index.ts';
 import { parseBody } from './body.ts';
 import { type Dismissers, itemOf, resolvedOf, snapshotOf } from './project.ts';
+import { NOT_ABOVE } from '../topics/closing-items.ts';
 import { type Cover, coverOf, type FerretReach, onBoard, projectedRow } from './visibility.ts';
 
 /** The actions of the old board that no longer exist: refused before any handler (the schema still names some of them). */
@@ -777,10 +778,12 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     // item. Whoever may not close it is answered as if the item was not there.
     if (request.action === 'dismiss' && ferretOf(call) !== undefined && ctx.closeItem !== undefined) {
       const other = await service.row(request.id);
-      if (other?.from_ferret != null && other.from_ferret !== ferret && other.from_ferret !== by)
+      // An item on this ferret's own board (it raised it, or one is about it) is answered the way it always was.
+      if (other?.from_ferret != null && !onBoard(other, ferret))
         return await closeForLead(call, other.from_ferret, ferret, request.id, request.note, by).catch(
           (error: unknown) => {
-            if (error instanceof AskForbiddenError) return notThere();
+            // Only "you are not above it" reads as absent: the sentence of the owner's words, a Request or a question goes through to a lead that may read it.
+            if (error instanceof AskForbiddenError && error.cause === NOT_ABOVE) return notThere();
             throw error;
           },
         );

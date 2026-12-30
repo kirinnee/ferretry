@@ -68,6 +68,33 @@ const refused = async (who: string, ...args: string[]): Promise<string> => {
   expect(all()).toEqual(before);
   return done.err + done.out;
 };
+const answered = async (id: string, words: string): Promise<void> => {
+  const { etag } = JSON.parse((await daemon.call('GET', `/v1/agendas/${id}`)).text) as { etag: string };
+  const given = await daemon.call(
+    'POST',
+    `/v1/agendas/${id}/answer`,
+    { etag, reply: { type: 'choice', choice: 'first', text: words } },
+    { 'x-fy-request-id': crypto.randomUUID() },
+  );
+  expect([given.status, given.status === 200 ? '' : given.text]).toEqual([200, '']);
+};
+const asks = (title: string): string =>
+  [
+    'type: choice',
+    `newTopic: ${title}`,
+    `title: ${title}`,
+    'overview:',
+    '  - { label: Context, text: "The shop has none now." }',
+    'now: "The shop has none now. We looked at two of them last week, and both are kept for us until Friday.\\n\\nPick one of the two, then I order it."',
+    'options:',
+    '  - { label: First, detail: It is near. }',
+    '  - { label: Second, detail: It is far. }',
+    'recommended: First',
+    'why: It is nearer.',
+    'tabs: not-needed',
+    'after: Nothing more.',
+    '',
+  ].join('\n');
 const note = (title: string): string =>
   [
     'type: got-it',
@@ -100,5 +127,18 @@ describe('a lead above closes the item of its helper', () => {
     expect(said).toContain(`fy agenda merge --undo ${mine}`);
     await ran('fx-reed', 'agenda', 'merge', '--undo', mine);
     expect(stateOf(mine)).toBe('open');
+  });
+
+  it('what the owner said on the item is held for its ferret: its lead reads that sentence, not that nothing is there, and the item stands', async () => {
+    const asked = itemIn(
+      await ran('fx-moss', 'agenda', 'add', '--file', await file('rent.yaml', asks('Rent of the cold room'))),
+    );
+    await answered(asked, 'ask for the winter price');
+    const sentence = await refused('fx-reed', 'agenda', 'dismiss', asked, '--note', 'not needed any more');
+    expect(sentence).toContain('words of the owner');
+    expect(sentence).not.toContain('not found');
+    // A ferret beside still reads that nothing is there.
+    expect(await refused('fx-fern', 'agenda', 'dismiss', asked, '--note', 'not needed')).toContain('not found');
+    expect(stateOf(asked)).not.toBe('archived');
   });
 });
