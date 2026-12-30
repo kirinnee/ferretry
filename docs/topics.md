@@ -176,7 +176,7 @@ topics' too).
   archived AND marked and the pass carries on to the next marked row (asked again next time; it never reopens on unknown, and one topic that cannot be read starves none of the others). An idle topic is therefore never reopened by a
   restart, whatever `archiveAfter` is. Running it twice changes nothing.
 - **An archived topic comes back when work arrives**: a new agenda on it, a round written after a reply, or the topic written again, in the
-  same transaction (the topic's version moves, so a reader's etag is refused). It is then open again and its age restarts.
+  same transaction (the topic's version moves, so a reader's etag is refused). It is then open again and its age restarts. So does a new round of ANOTHER ferret's item on a topic its lead had closed: an open question never stands on a shut topic, and the lead hears it in one quiet line. One the owner closed, or anybody deleted, stays shut: the round is refused, nothing is written, and the sentence says whose act it was and that something really new goes on a new topic.
   An archived topic is read and searched like any other. Nothing is deleted.
 
 ## Existing items

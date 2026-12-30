@@ -70,7 +70,7 @@ import {
 } from './service-parts.ts';
 import { topicRowOf, fitsOrRefuse, objectOf, createdOf, replacedOf } from './write-parts.ts';
 import { followedTopic } from './joining.ts';
-import { takesItemsOf } from './neighbours.ts';
+import { noNeighbourSentence, takesItemsOf } from './neighbours.ts';
 import { createTopic, itemRefusal, nearTopics, nearOpen, topicRefusal } from './topic-writes.ts';
 import { madeItsTopic, hasAgendas, projectedOf } from './agenda-writes.ts';
 import { readAgenda } from './reads.ts';
@@ -241,7 +241,9 @@ async function itemCreatedOf(
   const topicRow = topic === undefined ? undefined : await topicRowOf(ctx, topic);
   const leads = topicRow === undefined || isOwner(by) || topicRow.raiser === by || topicRow.from_ferret === by;
   if (!leads && !(who.raisedBy === 'agent' && (await takesItemsOf(ctx, by, topicRow))))
-    throw new AskForbiddenError(`"${by}" is neither the owner nor the lead of ${topic}`);
+    throw new AskForbiddenError(
+      (await noNeighbourSentence(ctx, by, topicRow)) ?? `"${by}" is neither the owner nor the lead of ${topic}`,
+    );
   const projection = await projectedOf(ctx, item, topic, by);
   const write: NewObjectWrite = {
     kind: 'agenda',

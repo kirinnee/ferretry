@@ -22,7 +22,7 @@ const rid = (): string => {
 
 beforeEach(async () => {
   on = false;
-  r = await requestsRig({ topicsLive: () => on });
+  r = await requestsRig({ topicsLive: () => on, project: 'orchard' });
 });
 afterEach(async () => await r.dispose());
 

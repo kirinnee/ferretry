@@ -88,7 +88,7 @@ const closedSentence = (id: number | AskId, fact: ClosedFact): string => {
   const who = fact.name === 'the owner' ? 'The owner' : fact.name;
   const why = fact.why === undefined ? '' : `: ${fact.why}`;
   if (fact.deleted === true)
-    return `${who} deleted #T${String(number)} on ${date}${why}. It takes nothing more: its lead or the owner brings it back.`;
+    return `${who} deleted #T${String(number)} on ${date}${why}. It takes nothing more: its lead or the owner brings it back. Something really new: a new topic.`;
   return `${who} closed #T${String(number)} on ${date}${why}. Nothing more on this. Something really new: a new topic.`;
 };
 
@@ -161,6 +161,24 @@ async function tellLead(
   }
 }
 
+/** The topic a write is about to open again, when a FERRET had closed it: its lead does not know why it is back (`undefined`: any other). */
+export async function closedByFerret(ctx: TopicsContext, topic: number): Promise<AskDb | undefined> {
+  const row = await ctx.deps.store.ask(topic);
+  return row !== undefined && (await closedOf(ctx, row))?.by === 'ferret' ? row : undefined;
+}
+
+/** The lead of a topic it had closed learns that another ferret's new question opened it, and that nothing is asked of it. */
+export async function tellReopened(ctx: TopicsContext, by: string, topic: AskDb, item: AskId): Promise<void> {
+  if (isOwner(by) || topic.from_ferret === by) return;
+  const who = (await ctx.deps.nameOf?.(by)) ?? 'another ferret';
+  await tellLead(
+    ctx,
+    topic,
+    `#T${String(topic.id)}, which was closed, is open again: ${who} has a new question on it (^${item}). There is nothing for you to do; close it again when that is answered.`,
+    `topic-reopened:${idText(topic.id)}:v${String(topic.version)}`,
+  );
+}
+
 /** What the lead reads when the owner opens a topic they closed: the earlier line (the close) is taken back, in order. */
 const openedSentence = (id: number, at: string): string =>
   `The owner opened #T${String(id)} again on ${new Date(at).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })}: go on with it.`;
@@ -184,11 +202,11 @@ export async function mayTidyEnded(ctx: TopicsContext, by: string, lead: string,
   }
   const mine = await ctx.deps.ferretFacts?.(by);
   // Work outside any repository all sits on ONE shared board (Unfiled): that is no project two leads have in common.
-  if (owner.project === UNFILED)
+  if (owner.project === undefined || owner.project === UNFILED)
     throw new AskForbiddenError(
-      `${ref} belongs to ${whom}, who has ended, outside any project: ask the owner or the lead above it`,
+      `${ref} belongs to ${whom}, who has ended, outside any project this machine knows of: ask the owner or the lead above it`,
     );
-  if (owner.project === undefined || mine?.project !== owner.project)
+  if (mine?.project !== owner.project)
     throw new AskForbiddenError(`${ref} belongs to ${whom}, who has ended, in another project: ask the owner`);
 }
 

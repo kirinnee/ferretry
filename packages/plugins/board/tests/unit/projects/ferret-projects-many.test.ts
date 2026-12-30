@@ -83,6 +83,27 @@ describe('KeptRepositories', () => {
     should(asked.length).equal(2);
   });
 
+  it('should ask Git again when the span of time it was given turns, and not before', async () => {
+    const asked: string[] = [];
+    let span = 7;
+    const kept = new KeptRepositories(
+      {
+        commonDirectory: async folder => {
+          asked.push(folder);
+          return asked.length === 1 ? null : '/work/ferretry/.git';
+        },
+      },
+      () => span,
+    );
+
+    should(await kept.commonDirectory('/work/new')).equal(null);
+    should(await kept.commonDirectory('/work/new')).equal(null);
+    span = 8;
+    should(await kept.commonDirectory('/work/new')).equal('/work/ferretry/.git');
+    should(await kept.commonDirectory('/work/new')).equal('/work/ferretry/.git');
+    should(asked.length).equal(2);
+  });
+
   it('should keep at most its bound, the oldest answer going first', async () => {
     const { kept, asked } = subject({});
     const folder = (n: number) => `/worktrees/ferretry-${n}`;

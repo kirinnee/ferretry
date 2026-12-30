@@ -10,6 +10,9 @@ let rig: AsksRig;
 let call: ReturnType<typeof routeDispatcher>;
 const idle = ((key: string) => (key === 'board' ? { runningOn: async () => 0 } : { active: async () => [] })) as never;
 
+/** Every ferret here works in one project. */
+const oneProject = async () => ({ ended: false, project: 'orchard' });
+
 beforeAll(async () => {
   rig = await asksRig({ now: NOW });
   call = routeDispatcher(
@@ -20,6 +23,7 @@ beforeAll(async () => {
         clock: { now: NOW },
         publish: { changed: () => undefined },
         activity: idle,
+        ferretFacts: oneProject,
       }),
     ),
   );
@@ -118,6 +122,7 @@ describe('while a ferret’s topics or its agenda are off, nothing is compared',
       clock: { now: NOW },
       publish: { changed: () => undefined },
       activity: idle,
+      ferretFacts: oneProject,
     });
     const on = (place: 'topics' | 'agenda') => async () => PLACES[place];
     return await routeDispatcher(topicRoutes(service, undefined, true, undefined, on('agenda'), on('topics')))({
