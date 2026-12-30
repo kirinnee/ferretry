@@ -61,7 +61,6 @@ describe('the words about where the work lives', () => {
       passWords({
         task: 'F1',
         sha: SHA,
-        moved: true,
         pr: null,
         prLinks: 0,
         notes: 0,
@@ -84,8 +83,7 @@ describe('the words about where the work lives', () => {
           passWords({
             task,
             sha: SHA,
-            moved: false,
-            reason: 'a reason that goes on and on '.repeat(10),
+            refused: 'a reason that goes on and on '.repeat(10),
             pr: link,
             prLinks: link === null ? 3 : 1,
             notes: 99,
@@ -103,7 +101,7 @@ describe('the words about where the work lives', () => {
   });
 
   test('with no placement the message is the one it always was', () => {
-    const base = { task: 'F1', sha: SHA, moved: true, pr: null, prLinks: 0, notes: 2 } as const;
+    const base = { task: 'F1', sha: SHA, pr: null, prLinks: 0, notes: 2 } as const;
     expect(passWords({ ...base, placed: undefined })).toBe(passWords(base));
     expect(passWords({ ...base, placed: {} })).toBe(passWords(base));
   });

@@ -60,8 +60,8 @@ const ACCOUNTS_RELINK_PREFIX = 'accounts.identity-relink:';
 /** The raise-key prefix of Ferrets' notice of which ferrets are due to be deleted (ferrets/contract/due-ferrets.ts `DELETE_WARNING_KEY`). */
 const FERRETS_DUE_PREFIX = 'ferrets.delete-warning:';
 
-/** The raise-key prefixes of Loops' own cards (a watch waiting for approval, a stopped loop): only these get a card, every other Loops key keeps the ordinary buttons. */
-const LOOPS_CARD_PREFIXES = ['loops.watch:', 'loops.held:'] as const;
+/** The raise-key prefix of Loops' own card (a watch waiting for approval): only this gets a card, every other Loops key keeps the ordinary buttons. */
+const LOOPS_CARD_PREFIX = 'loops.watch:';
 
 /**
  * Whether the item's context stands FIRST, over what is asked: a watch, whose owner reads what it is for before the command. Every other item a plugin
@@ -87,7 +87,7 @@ const slotFor = (
 ): 'plan' | 'input' | 'details' | undefined => {
   // Accounts' link-again ask is informational: the list says Open, so its page keeps the ordinary Approve, Reject and Not needed beside the card.
   if (raiser === 'accounts' && raiseKey.startsWith(ACCOUNTS_RELINK_PREFIX)) return 'details';
-  if (raiser === 'loops') return LOOPS_CARD_PREFIXES.some(prefix => raiseKey.startsWith(prefix)) ? 'plan' : undefined;
+  if (raiser === 'loops') return raiseKey.startsWith(LOOPS_CARD_PREFIX) ? 'plan' : undefined;
   if (raiser === 'ferrets') return raiseKey.startsWith(FERRETS_DUE_PREFIX) ? slot : undefined;
   if (raiser !== 'mcp') return slot;
   if (raiseKey.startsWith(MCP_REPO_FILES_PREFIX)) return 'plan';
@@ -98,20 +98,12 @@ const slotFor = (
 const AHEAD_PROBLEM = signInProblemKey('renewals', 'machine');
 
 /** A page of Settings an item of the program can lead to. */
-export type WayPage = 'logins' | 'warden';
-
-/** The raise keys of Logins' quiet lines about automatic moves, and the pages each one speaks of (the moves line may carry the sentence about jobs too). */
-const MOVES_WAYS: Readonly<Record<string, readonly WayPage[]>> = {
-  'logins.moves-allowed': ['logins', 'warden'],
-  'logins.moves-jobs': ['warden'],
-  'logins.moves-stop-jobs': ['warden'],
-};
+export type WayPage = 'logins';
 
 /**
  * THE PAGES OF SETTINGS THAT AN ITEM THE PROGRAM RAISED IS ABOUT, decided by who raised it and its key and by nothing in its words: a row's raiser is the
- * plugin's own (a ferret cannot write it), and a ferret's item of the same words has none. Logins' lines about moves, by their exact key, and the sign-in
- * it asks for ahead of time: it has no raise key, so the mark is the Request's own problem key ({@link AHEAD_PROBLEM}), read with the item; a keyless item
- * of Logins of another sort has none. It names no single login anywhere but in its text, so its way is to the list.
+ * plugin's own (a ferret cannot write it), and a ferret's item of the same words has none. Today that is the sign-in Logins asks for ahead of time: it
+ * has no raise key, so the mark is the Request's own problem key ({@link AHEAD_PROBLEM}), read with the item; any other item of Logins has none. It names no single login anywhere but in its text, so its way is to the list.
  */
 export const waysOf = (ask: {
   readonly raiser?: string | undefined;
@@ -121,8 +113,7 @@ export const waysOf = (ask: {
   readonly problemKey?: string | undefined;
 }): readonly WayPage[] => {
   if (ask.raiser !== 'logins' || ask.raisedBy !== 'daemon') return [];
-  if (ask.raiseKey === undefined || ask.raiseKey === null) return ask.problemKey === AHEAD_PROBLEM ? ['logins'] : [];
-  return MOVES_WAYS[ask.raiseKey] ?? [];
+  return (ask.raiseKey === undefined || ask.raiseKey === null) && ask.problemKey === AHEAD_PROBLEM ? ['logins'] : [];
 };
 
 /** An input request's id: 32 hex digits, the id the input form routes by. */

@@ -97,8 +97,6 @@ export interface ItemAskProps {
   readonly onTick: (tick: Tick) => Promise<void>;
   /** The round is read again (after a refused tick, or when a step's words changed under one). */
   readonly onRefresh?: (() => void) | undefined;
-  /** Words wait in the message box: they do not travel with a to-do or a long form, and the page says so. */
-  readonly wordsStay?: boolean | undefined;
   /** The arrow of the message box sends the fields and the ticks (`typed`: with what stands in the box); absent: they need a button here. */
   readonly byArrow?: { readonly typed: boolean } | undefined;
   /** Told what stands in the fields or the ticks, at first and on every change. */
@@ -338,7 +336,6 @@ export function ItemAsk({
   onTick,
   onRefresh,
   onWorking,
-  wordsStay,
   byArrow,
   onReply,
 }: ItemAskProps) {
@@ -398,7 +395,6 @@ export function ItemAsk({
           pressed={pressed}
           read={read}
           ticks={ticks}
-          wordsStay={wordsStay === true}
           byArrow={byArrow}
           onReply={onReply}
         />
@@ -414,7 +410,6 @@ export function ItemAsk({
           page={page}
           pressed={pressed}
           read={read}
-          wordsStay={wordsStay === true}
           byArrow={byArrow !== undefined}
           onReply={onReply}
         />

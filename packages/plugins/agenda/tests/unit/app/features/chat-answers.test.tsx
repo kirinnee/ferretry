@@ -166,6 +166,7 @@ const boxOf = (state: {
   begun?: number;
   more?: boolean;
   extras?: { words: string } | { wait: string };
+  messageWith?: ComposerQuoteTarget['messageWith'];
 }) => {
   const touched: string[] = [];
   const target: ComposerQuoteTarget = {
@@ -181,6 +182,7 @@ const boxOf = (state: {
       state.more = false;
       touched.push('clearExtras');
     },
+    ...(state.messageWith === undefined ? {} : { messageWith: state.messageWith }),
     replaceDraft: (next, options) => {
       state.draft = next;
       // Never the caret: he answers with a press, and the keyboard of a phone stays where it was.
@@ -646,13 +648,27 @@ describe('what stands in the box', () => {
     expect(touched).toEqual(['replaceDraft']);
   });
 
-  it('too long for an answer: nothing is sent, and it says what this box can do', async () => {
-    boxOf({ draft: 'x'.repeat(2_050) });
+  it('too long for an answer: the press counts, and the words follow it as one message once the machine has it', async () => {
+    const words = 'x'.repeat(2_050);
+    const followed: string[] = [];
+    const pressed: unknown[] = [];
+    boxOf({
+      draft: words,
+      messageWith: ({ choice }) => {
+        pressed.push(choice);
+        return () => void followed.push(words);
+      },
+    });
     const world = worldOf([question()]);
     const root = await draw(world);
     await click(root, answer('choice-0'));
-    expect(world.sent).toEqual([]);
-    expect(refusedWords(root)).toContain('Make it shorter, or send it alone first, with the arrow.');
+    expect(world.sent).toHaveLength(1);
+    expect(noteOf(world)).toBeUndefined();
+    expect([pressed, followed]).toEqual([['Tonight'], []]);
+    await world.say(0);
+    await spin();
+    expect(followed).toEqual([words]);
+    expect(refusedWords(root)).toBeUndefined();
   });
 
   it('what was typed after the press stays: only the words that went leave the box', async () => {
@@ -756,7 +772,7 @@ describe('what is typed in the chat’s box', () => {
     const type = async (words: string) => {
       clock.advance(1);
       if (words === '') state.begun = undefined;
-      else if (state.draft === '') state.begun = performance.now();
+      else if (state.draft === '') state.begun = performance.now(); // not-a-budget: the moment the first letter was typed
       state.draft = words;
       await interact(() => told.at(-1)?.onWords?.(words));
       await settle();
@@ -889,13 +905,31 @@ describe('what is typed in the chat’s box', () => {
     action: deletes,
     agenda: { ...roundOf().agenda, rounds: [{ action: deletes }] },
   };
+  const means = {
+    type: 'form',
+    fields: [
+      {
+        id: 'how',
+        label: 'What first?',
+        type: 'one',
+        options: [{ label: 'Tidy up', description: 'It deletes the backups.' }, { label: 'Look' }],
+      },
+    ],
+  };
+  const FORM_MEANS = { ...roundOf(), action: means, agenda: { ...roundOf().agenda, rounds: [{ action: means }] } };
+  const STEP_COSTS = {
+    type: 'todo',
+    steps: [{ id: 'one', text: 'Take the bigger plan', detail: 'It costs $20 a month.' }],
+  };
   const STEPS = { type: 'todo', steps: [{ id: 'one', text: 'Delete the old list' }] };
   const HEAVY: readonly (readonly [string, AskFull, Record<string, unknown>])[] = [
     ['its title deletes', agenda(1, { title: 'Delete the backups?' }), roundOf()],
     ['its question deletes', agenda(1), roundOf({ page: { type: 'choice', need: 'Shall I delete the old branch?' } })],
     ['an answer buys', agenda(1), roundOf({}, { options: [{ id: 'buy', label: 'Buy it' }] })],
     ['a field of its form deletes', agenda(1, { title: 'Two things about the old pictures' }), FORM_DELETES],
+    ['a choice of its form means deleting', agenda(1, { title: 'Two things about the old pictures' }), FORM_MEANS],
     ['a step of its to-do deletes', agenda(1), roundOf({ page: STEPS }, { type: 'got-it' })],
+    ['a step of its to-do costs money', agenda(1), roundOf({ page: STEP_COSTS }, { type: 'got-it' })],
   ];
   for (const [name, ask, round] of HEAVY)
     it(`goes with the item and answers nothing by itself where ${name}: it stays open, and the ferret reads what was meant`, async () => {
@@ -980,6 +1014,23 @@ describe('what is typed in the chat’s box', () => {
     }
   });
 
+  it('asks for what could not be read again when he begins anew or half a minute later, never at each letter', async () => {
+    const many = Array.from({ length: 25 }, (_, at) => agenda(at + 1));
+    const none = Object.fromEntries(many.map(({ id }) => [id, undefined]));
+    const { type, settle, reads } = await over({ draft: '' }, many, none);
+    for (const words of ['t', 'te', 'ten', 'ten ', 'ten l', 'ten le', 'ten let', 'ten lett', 'ten lette', 'ten letter'])
+      await type(words);
+    // Drawn anew for another reason too.
+    expect(reads()).toBe(25);
+    await type('');
+    await type('a');
+    expect(reads()).toBe(25);
+    clock.advance(31_000);
+    await type('an');
+    await settle();
+    expect(reads()).toBe(25);
+  });
+
   it('names an item by its title until it was read', async () => {
     const { told } = await over({ draft: '' }, [agenda(1)], { A1: undefined });
     expect(told.at(-1)?.about).toEqual([{ item: { id: 'A1', title: 'Tonight or Monday?', questions: [] } }]);
@@ -1007,6 +1058,35 @@ describe('what is typed in the chat’s box', () => {
     world.list(agenda(1), agenda(2));
     await settle();
     expect(told.length).toBe(before);
+  });
+
+  it('names an item that really changed by its title, never with the old choices, until it is read anew', async () => {
+    // Numbers of its own: what another file of this run put away stays away.
+    const { world, told, type, settle } = await over({ draft: '' }, [agenda(33), agenda(34)]);
+    await type('both');
+    expect(told.at(-1)?.about.map(({ item }) => item.questions.length)).toEqual([1, 1]);
+    world.table.world.daemon.agendas.A33 = undefined;
+    world.list(agenda(33, { title: 'Friday or Sunday?' }), agenda(34));
+    await settle();
+    expect(told.at(-1)?.about.map(({ item }) => [item.title, item.questions.length])).toEqual([
+      ['Friday or Sunday?', 0],
+      ['Tonight or Monday?', 1],
+    ]);
+  });
+
+  it('keeps the question and the choices it has when reading them anew fails, also when he empties the box and begins again', async () => {
+    const { world, told, type, settle, reads } = await over({ draft: '' }, [agenda(1), agenda(2)]);
+    await type('both');
+    const asks = () => told.at(-1)?.about.map(({ item }) => item.questions.length);
+    expect(asks()).toEqual([1, 1]);
+    world.table.world.daemon.agendas.A1 = undefined;
+    reads();
+    world.changed('A1');
+    await settle();
+    expect([reads(), asks()]).toEqual([1, [1, 1]]);
+    await type('');
+    await type('both, please');
+    expect([reads(), asks()]).toEqual([1, [1, 1]]);
   });
 
   it('is no reply to an item that ended between the typing and the press', async () => {

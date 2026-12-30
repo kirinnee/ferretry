@@ -22,8 +22,5 @@ describe('the words of the message box in an answer', () => {
     const over = 'w'.repeat(FORM_ANSWER_LIMIT + 7);
     expect(tooLong(over.slice(7))).toBeUndefined();
     expect(tooLong(over)).toBe('That is 7 characters too long for an answer. Make it shorter.');
-    expect(tooLong(over, true)).toBe(
-      'That is 7 characters too long for an answer. Make it shorter, or send it alone first, with the arrow.',
-    );
   });
 });

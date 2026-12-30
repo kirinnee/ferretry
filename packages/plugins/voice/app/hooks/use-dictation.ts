@@ -127,6 +127,8 @@ export interface DictationDraftResult {
   readonly text: string;
   /** Where the caret should sit afterwards. */
   readonly caret: number;
+  /** When the recording of these words began (`performance.now()`). */
+  readonly begunAt?: number;
 }
 
 /** A take that went in without being reviewed first: the draft as it was, and as it is now. */

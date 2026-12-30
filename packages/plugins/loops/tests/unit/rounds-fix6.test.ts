@@ -90,7 +90,7 @@ describe('r6 opus: an address names an OPEN need, never a closed one', () => {
     expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-1']));
     await r.ticks(3);
     expect((await r.run())?.state).toBe('active'); // the regression was never re-checked
-    expect(r.fakes.moved).toEqual([]);
+    expect(r.fakes.passes).toEqual([]);
     // its own id closes it, and then the run passes
     expect(await say(r, reviewer, HEAD_D, resolved('fnd-2'))).toEqual({ status: 200, message: '' });
     expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-1', 'fnd-2']));
@@ -133,7 +133,7 @@ describe('r6 opus2: a note the dampener never merged closes nothing, and is refu
     expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-2']));
     await r.ticks(3);
     expect((await r.run())?.state).toBe('active');
-    expect(r.fakes.moved).toEqual([]);
+    expect(r.fakes.passes).toEqual([]);
   });
 
   test('a performance note that names no ranked parameter is not an open need, and closes no performance need at its place', async () => {

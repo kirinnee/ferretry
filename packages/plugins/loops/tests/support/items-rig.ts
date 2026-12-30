@@ -1,5 +1,5 @@
 import { checkItemWords } from '@ferretry/core-asks/contract/v2/testing';
-import type { ItemsAsks, HoldFacts, TrippedRun, WatchFacts } from '../../daemon/lib/items/owner-items.ts';
+import type { ItemsAsks, ItemsDeps, WatchFacts } from '../../daemon/lib/items/owner-items.ts';
 import { OwnerItems } from '../../daemon/lib/items/owner-items.ts';
 
 interface FakeItem {
@@ -77,13 +77,14 @@ export const itemsRig = () => {
   const asks = fakeAsks();
   const world = {
     watches: new Map<string, WatchFacts>(),
-    tripped: [] as TrippedRun[],
-    holds: new Map<string, HoldFacts>(),
-    leads: new Map<string, string>(),
+    /** What the Board says of a task. */
+    tasks: new Map<string, Awaited<ReturnType<ItemsDeps['board']['about']>>>(),
     alive: new Set<string>(['fy-lead', 'fy-maker']),
     /** The Ferrets records are not all loaded: a lead not found then is NOT known to be gone. */
     rosterComplete: true,
     tellOk: true,
+    /** What the session of every lead is, when a test says so. */
+    leadState: undefined as 'alive' | 'ended' | 'waiting' | 'unknown' | undefined,
     asksOff: false,
     /** A waiting watch that starts by itself: the test sets what happens to the row. */
     startAlone: undefined as ((task: string) => Promise<boolean>) | undefined,
@@ -98,18 +99,16 @@ export const itemsRig = () => {
           w => w.state === 'active' && w.approval === 'pending' && w.folder !== undefined,
         ),
       read: async task => world.watches.get(task),
-      startedAlone: async () =>
-        [...world.watches.values()].filter(w => w.alone && w.state === 'active' && w.approval === 'approved'),
       startAlone: async task => (await world.startAlone?.(task)) ?? false,
       turnedAway: async () => undefined,
     },
-    runs: { tripped: async () => world.tripped, leadOf: async task => world.leads.get(task) },
-    board: { hold: async task => world.holds.get(task) },
+    board: { about: async task => world.tasks.get(task) },
     tell: async (ferret, sendId, message) => {
       if (!world.tellOk) return false;
       if (!told.some(each => each.ferret === ferret && each.sendId === sendId)) told.push({ ferret, sendId, message });
       return true;
     },
+    leadAlive: async ferret => world.leadState ?? (world.alive.has(ferret) ? 'alive' : 'ended'),
     leadStanding: async ferret =>
       world.alive.has(ferret) ? ('live' as const) : world.rosterComplete ? ('gone' as const) : ('unknown' as const),
     warn: what => warnings.push(what),
@@ -127,9 +126,6 @@ export const watchFacts = (over: Partial<WatchFacts> = {}): WatchFacts => ({
   creator: 'fy-maker',
   alone: false,
   generation: 1,
-  command: './check.sh',
   github: false,
-  everySec: 300,
-  until: undefined,
   ...over,
 });

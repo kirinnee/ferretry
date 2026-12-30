@@ -13,6 +13,7 @@ import { type ReactNode, useEffect } from 'react';
 import { MAY_NOT_ANSWER } from '../../../../app/hooks/use-may-answer.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
+import { FORM_ANSWER_LIMIT } from '../../../../app/lib/ask-answer.ts';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { AGENDA_CONVERSATION_SLOT } from '../../../../contract/index.ts';
 import { click, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
@@ -36,6 +37,10 @@ interface Box {
   /** What the composer says of itself. */
   usable: boolean | null;
   focused: number;
+  /** What it sent as his message about the item, beside an answer. */
+  readonly messages: string[];
+  /** The choice each of them went with. */
+  readonly pressed: (string | undefined)[];
   props: Record<string, unknown>;
 }
 
@@ -80,7 +85,7 @@ const open = async (
     world.daemon.children['A1/tabs'] = tabsPage(tabs.map(tab => ({ tab: tab.name, body: tab.body })));
   await before?.(table);
   const daemonId = table.runtime.connection.daemonId;
-  const box: Box = { draft: '', more: false, closed: 0, usable, focused: 0, props: {} };
+  const box: Box = { draft: '', more: false, closed: 0, usable, focused: 0, messages: [], pressed: [], props: {} };
   release = registerComposerQuoteTarget({
     daemonId,
     ferretId: FERRET,
@@ -90,6 +95,15 @@ const open = async (
     extras: () => box.extras ?? { wait: 'not now' },
     clearExtras: () => {
       box.more = false;
+    },
+    messageWith: ({ choice }) => {
+      const words = box.draft;
+      return () => {
+        box.messages.push(words);
+        box.pressed.push(choice);
+        box.draft = '';
+        box.more = false;
+      };
     },
     replaceDraft: (next, options) => {
       box.draft = next;
@@ -1032,13 +1046,13 @@ describe('the composer under an open ask', () => {
       expect(posts()).toEqual([]);
     });
 
-    it('words that are too long are neither cut nor sent, and stand where they were', async () => {
+    it('words that are too long for it are never cut: they follow it whole, as his message', async () => {
       const { root, posts, type, box } = await onSpec();
       await type('x'.repeat(2_055));
       await click(root, '[data-answer="change"]');
-      expect(root.querySelector('[data-ask-hint]')?.textContent).toContain('7 characters too long');
-      expect(posts()).toEqual([]);
-      expect(box.draft).toHaveLength(2_055);
+      await spin();
+      expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-1', reply: { type: 'choice', choice: 'change' } }]);
+      expect([box.messages, box.draft]).toEqual([['x'.repeat(2_055)], '']);
     });
 
     it('Not good on a review is asked the same way, and never goes without a word', async () => {
@@ -1056,7 +1070,7 @@ describe('the composer under an open ask', () => {
     });
   });
 
-  it('a pick on what a PART OF THE PROGRAM asked never leaves words behind unsaid: it asks first, for those words only', async () => {
+  it('a pick on what a PART OF THE PROGRAM asked takes the words along as his message to the ferret, once, and asks nothing', async () => {
     const action = {
       type: 'choice',
       options: [
@@ -1064,7 +1078,7 @@ describe('the composer under an open ask', () => {
         { id: 'not-now', label: 'Not now' },
       ],
     };
-    const { root, posts, type, world } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
+    const { root, posts, type, box } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
       before: table => {
         table.world.daemon.agendas.A1 = {
           id: 'A1',
@@ -1083,25 +1097,77 @@ describe('the composer under an open ask', () => {
     });
     await type('only the first page');
     await click(root, '[data-answer="approve"]');
-    // A second tap is no confirmation.
+    // A second tap is no second answer and no second message.
     await click(root, '[data-answer="approve"]');
-    expect(root.querySelector('[data-ask-held]')).not.toBeNull();
-    await type('something else');
-    expect(root.querySelector('[data-ask-held]')).toBeNull();
-    await click(root, '[data-answer="approve"]');
-    expect(posts()).toEqual([]);
-    // The round is rewritten under it: the held pick was for the old one.
-    world.daemon.agendas.A1 = { ...(world.daemon.agendas.A1 as object), etag: 'etag-2' };
-    world.daemon.asks.A1 = full(1, { from: FERRET, type: 'agenda', raisedBy: 'daemon', version: 2 } as never);
-    await interact(() => world.changed());
+    expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-1', reply: { type: 'choice', choice: 'approve' } }]);
     await spin();
-    expect(root.querySelector('[data-ask-held]')).toBeNull();
-    await click(root, '[data-answer="approve"]');
-    await click(root, { text: 'pick without them' });
-    expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-2', reply: { type: 'choice', choice: 'approve' } }]);
+    expect(box.messages).toEqual(['only the first page']);
+    expect(box.pressed).toEqual(['approve']);
+    expect(root.textContent).not.toMatch(/cannot carry|without them/u);
   });
 
-  it('a yes the board takes words with carries them, and says so before the press; an answer it does not name leaves them', async () => {
+  it('words that go beside an answer follow it, and one that is refused leaves them in the box', async () => {
+    const action = {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'not-now', label: 'Not now' },
+      ],
+    };
+    const { root, posts, type, box, world } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
+      before: table => {
+        table.world.daemon.answer = { status: 409, code: 'closed', message: 'Answered on another device.' };
+        table.world.daemon.agendas.A1 = {
+          id: 'A1',
+          etag: 'etag-1',
+          state: 'open',
+          action,
+          agenda: {
+            premise: 'A spec.',
+            context: '',
+            whereWeAre: '',
+            links: { tasks: [], artifacts: [] },
+            rounds: [{ action }],
+          },
+        };
+      },
+    });
+    await type('only the first page');
+    await click(root, '[data-answer="approve"]');
+    await spin();
+    expect(posts()).toHaveLength(1);
+    expect([box.messages, box.draft]).toEqual([[], 'only the first page']);
+    // Taken now: the answer first, then one message.
+    world.daemon.answer = { status: 200 };
+    await click(root, '[data-answer="approve"]');
+    await spin();
+    expect(posts()).toHaveLength(2);
+    expect([box.messages, box.draft]).toEqual([['only the first page'], '']);
+  });
+
+  it('words too long for an answer hold no press: at the edge they are in it, one letter more and they follow it', async () => {
+    for (const [length, inAnswer] of [
+      [FORM_ANSWER_LIMIT, true],
+      [FORM_ANSWER_LIMIT + 1, false],
+    ] as const) {
+      const words = 'x'.repeat(length);
+      const { root, posts, type, box } = await open(CHOICE);
+      await type(words);
+      await click(root, '[data-answer="choice-0"]');
+      await spin();
+      expect(posts()).toHaveLength(1);
+      expect(JSON.stringify(posts()[0]?.body).includes(words)).toBe(inAnswer);
+      expect(box.messages).toEqual(inAnswer ? [] : [words]);
+      expect(root.textContent).not.toContain('Make it shorter');
+      await mounted?.unmount();
+      release?.();
+    }
+  });
+
+  it.each([
+    ['a yes the board takes words with carries them', 'approve', { text: 'make sure it is embedded' }, []],
+    ['beside an answer it does not name they go as his message', 'not-now', {}, ['make sure it is embedded']],
+  ] as const)('%s', async (_name, pressed, text, messages) => {
     const action = {
       type: 'choice',
       options: [
@@ -1110,7 +1176,7 @@ describe('the composer under an open ask', () => {
         { id: 'not-now', label: 'Not now' },
       ],
     };
-    const { root, posts, type } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
+    const { root, posts, type, box } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
       before: table => {
         table.world.daemon.agendas.A1 = {
           id: 'A1',
@@ -1128,17 +1194,13 @@ describe('the composer under an open ask', () => {
         };
       },
     });
-    expect(root.querySelector('[data-ask-words-go]')).toBeNull();
     await type('make sure it is embedded');
-    expect(root.querySelector('[data-ask-words-go]')?.textContent).toContain('Your words go with your answer.');
-    // "Not now" is not among them: nothing is sent and the page asks, as for any part of the program.
-    await click(root, '[data-answer="not-now"]');
-    expect(root.querySelector('[data-ask-held]')).not.toBeNull();
-    expect(posts()).toEqual([]);
-    await click(root, '[data-answer="approve"]');
+    await click(root, `[data-answer="${pressed}"]`);
     expect(posts().map(each => each.body)).toEqual([
-      { etag: 'etag-1', reply: { type: 'choice', choice: 'approve', text: 'make sure it is embedded' } },
+      { etag: 'etag-1', reply: { type: 'choice', choice: pressed, ...text } },
     ]);
+    await spin();
+    expect(box.messages).toEqual([...messages]);
   });
 
   it('more than three answers on a device that may not answer: named, not offered, and the arrow sends nothing', async () => {
@@ -1180,80 +1242,6 @@ describe('the composer under an open ask', () => {
       await mounted?.unmount();
       release?.();
     }
-  });
-
-  it('a device that may not answer reads nothing of words that go with an answer', async () => {
-    const action = {
-      type: 'choice',
-      options: [
-        { id: 'approve', label: 'Approve' },
-        { id: 'change', label: 'Change it' },
-      ],
-    };
-    for (const [authority, line] of [
-      [{ kind: 'refused', refusal: 'device-not-granted' }, false],
-      [{ kind: 'open' }, true],
-    ] as const) {
-      const { root, posts, type } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
-        place: { authorityOf: () => authority },
-        before: table => {
-          table.world.daemon.agendas.A1 = {
-            id: 'A1',
-            etag: 'etag-1',
-            state: 'open',
-            action,
-            wordsWith: ['approve'],
-            agenda: {
-              premise: 'A spec.',
-              context: '',
-              whereWeAre: '',
-              links: { tasks: [], artifacts: [] },
-              rounds: [{ action }],
-            },
-          };
-        },
-      });
-      await type('make sure it is embedded');
-      expect(root.querySelector('[data-ask-words-go]') !== null).toBe(line);
-      expect(root.querySelector('[data-ask-may-not]') !== null).toBe(!line);
-      expect(posts()).toEqual([]);
-      await mounted?.unmount();
-      release?.();
-    }
-  });
-
-  it('words that shall stay are left in the box by a yes that could take them', async () => {
-    const action = {
-      type: 'choice',
-      options: [
-        { id: 'approve', label: 'Approve' },
-        { id: 'change', label: 'Change it' },
-        { id: 'not-now', label: 'Not now' },
-      ],
-    };
-    const { root, posts, type } = await open({ type: 'agenda', raisedBy: 'daemon' } as never, undefined, {
-      before: table => {
-        table.world.daemon.agendas.A1 = {
-          id: 'A1',
-          etag: 'etag-1',
-          state: 'open',
-          action,
-          wordsWith: ['approve'],
-          agenda: {
-            premise: 'A spec.',
-            context: '',
-            whereWeAre: '',
-            links: { tasks: [], artifacts: [] },
-            rounds: [{ action }],
-          },
-        };
-      },
-    });
-    await type('half a line for the chat');
-    await click(root, { text: 'Leave them here' });
-    expect(root.querySelector('[data-ask-words-go]')?.textContent).toContain('Your words stay in the message box.');
-    await click(root, '[data-answer="approve"]');
-    expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-1', reply: { type: 'choice', choice: 'approve' } }]);
   });
 
   it('a device that may not answer reads the item, gets one sentence and no answer, and Send sends none', async () => {
@@ -1355,7 +1343,7 @@ describe('the composer under an open ask', () => {
         { id: 'deny', label: 'Keep' },
       ],
     };
-    const { root, posts, type } = await open({ type: 'agenda' }, undefined, {
+    const { root, posts, type, box } = await open({ type: 'agenda' }, undefined, {
       before: table => {
         table.world.daemon.agendas.A1 = {
           id: 'A1',
@@ -1377,16 +1365,11 @@ describe('the composer under an open ask', () => {
     await type('do it tonight');
     // Words in the message box are never taken for the word.
     await click(root, '[data-answer="allow"]');
-    expect(root.querySelector('[data-ask-held]')).toBeNull();
+    expect([posts(), box.messages], 'a press that does not count sends no words either').toEqual([[], []]);
     await typeInto(word, 'garden-plan');
     await click(root, '[data-answer="allow"]');
-    expect(root.querySelector('[data-ask-held]')).not.toBeNull();
-    await typeInto(word, 'garden');
-    expect(root.querySelector('[data-ask-held]')).toBeNull();
-    expect(posts()).toEqual([]);
-    await typeInto(word, 'garden-plan');
-    await click(root, '[data-answer="allow"]');
-    await click(root, { text: 'pick without them' });
+    await spin();
+    expect(box.messages).toEqual(['do it tonight']);
     expect(posts().map(each => each.body)).toEqual([
       { etag: 'etag-1', reply: { type: 'choice', choice: 'allow', match: 'garden-plan' } },
     ]);
@@ -1645,19 +1628,21 @@ describe('the words left in the message box, named before the press (read 2, blo
     ]);
   });
 
-  it('a to-do a part of the program raised keeps its button and says its words stay', async () => {
-    const { root, type } = await open(
+  it('a to-do a part of the program raised: the arrow sends the ticks, and the words go to the ferret as his message', async () => {
+    const { root, type, box, posts } = await open(
       { type: 'agenda', about: { kind: 'machine' }, raiser: 'board', raisedBy: 'daemon' } as never,
       undefined,
       {
         before: todo,
       },
     );
-    expect(root.querySelector('[data-item-words]')).toBeNull();
+    await click(root, '[data-step="water"] input');
+    expect(root.querySelector('[data-item-finish]')).toBeNull();
     await type('the third depends on the price');
-    expect(root.querySelector('[data-item-words]')).not.toBeNull();
-    await type('');
-    expect(root.querySelector('[data-item-words]')).toBeNull();
+    await interact(() => (box.props.answerForm as () => void)());
+    await spin();
+    expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-1', reply: { type: 'got-it' } }]);
+    expect(box.messages).toEqual(['the third depends on the price']);
   });
 });
 
@@ -1749,8 +1734,6 @@ describe('words typed on an item a ferret raised', () => {
     const { root, type, posts, box } = await open(ITEM, undefined, colour());
     await type('Only the outside.');
     await click(root, '[data-answer="green"]');
-    expect(root.querySelector('[data-ask-held]')).toBeNull();
-    expect(root.textContent).not.toContain('pick without them');
     expect(posts().map(each => each.body)).toEqual([
       { etag: 'etag-1', reply: { type: 'choice', choice: 'green', text: 'Only the outside.' } },
     ]);
@@ -1784,13 +1767,13 @@ describe('words typed on an item a ferret raised', () => {
     expect(older.box.props.most).toBeUndefined();
   });
 
-  it('too long beside a pressed option: how much is too much, and nothing leaves', async () => {
+  it('too long beside a pressed option: the option goes, and they follow it whole, as his message', async () => {
     const { root, type, posts, box } = await open(ITEM, undefined, colour());
     await type('x'.repeat(2_050));
     await click(root, '[data-answer="green"]');
-    expect(root.querySelector('[data-ask-hint]')?.textContent).toContain('2 characters too long');
-    expect(box.draft).toHaveLength(2_050);
-    expect(posts()).toEqual([]);
+    await spin();
+    expect(posts().map(each => each.body)).toEqual([{ etag: 'etag-1', reply: { type: 'choice', choice: 'green' } }]);
+    expect([box.messages, box.draft]).toEqual([['x'.repeat(2_050)], '']);
   });
 
   it('wait while the item is still being read, and say so when it could not be', async () => {
@@ -1803,13 +1786,13 @@ describe('words typed on an item a ferret raised', () => {
   it.each([
     ['a part of the machine asks', { raisedBy: 'daemon', raiser: 'board' }, {}],
     ['it is a Request', {}, { request: { place: 'request', yes: [] } }],
-  ])('are a message where only a press counts (%s), and the page says so', async (_case, ask, round) => {
+  ])('are a message where only a press counts (%s), and the item stays open', async (_case, ask, round) => {
     const { root, box } = await open({ ...(ITEM as object), ...ask } as never, undefined, colour(round));
     expect(box.props.answerForm).toBeUndefined();
     expect(box.props.about, 'the ferret is told that nothing was answered').toMatchObject({ needsPress: true });
     await interact(() => (box.props.onReplied as () => void)());
     expect(root.querySelector('[data-ask-hint]')?.textContent).toBe(
-      'Your words are in the chat. The answer needs the button.',
+      'Your words are in the chat. This stays open until you answer it.',
     );
   });
 });

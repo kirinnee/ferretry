@@ -22,9 +22,9 @@ const SHA = 'f758908d1234567890abcdef1234567890abcdef';
 
 describe('the words to a lead are short', () => {
   test('the passed message of the example keeps the commit, the merge rule and the owner', () => {
-    const text = forLead('F1', passWords({ task: 'F1', sha: SHA, moved: true, pr: null, prLinks: 0, notes: 2 }));
+    const text = forLead('F1', passWords({ task: 'F1', sha: SHA, pr: null, prLinks: 0, notes: 2 }));
     expect(text).toContain('Rounds passed for F1 on f758908d.');
-    expect(text).toContain('The task is built.');
+    expect(text).toContain('Next: fy task stage F1 built.');
     expect(text).toContain('Merge only this commit');
     expect(text).toContain("owner's yes");
     expect(text).toContain('2 small notes: fy round show F1');
@@ -38,8 +38,7 @@ describe('the words to a lead are short', () => {
       passWords({
         task,
         sha: SHA,
-        moved: false,
-        reason: LONG,
+        refused: LONG,
         pr: `https://github.com/kirinnee/ferretry/pull/${'1'.repeat(200)}`,
         prLinks: 3,
         notes: 99,
@@ -51,11 +50,11 @@ describe('the words to a lead are short', () => {
 
   test('a pull request address is never cut: the notes go first, then the address becomes a pointer', () => {
     const pr = 'https://github.com/an-organisation-with-a-long-name/a-repository-with-an-even-longer-name/pull/12345';
-    const base = { task: 'F1', sha: SHA, moved: true, pr, prLinks: 1 } as const;
+    const base = { task: 'F1', sha: SHA, pr, prLinks: 1 } as const;
     const withNotes = passWords({ ...base, notes: 2 });
     expect(withNotes).toContain(pr);
     expect(forLead('F1', withNotes).length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
-    const tight = passWords({ ...base, task: 'F123456789', moved: false, reason: LONG, notes: 2 });
+    const tight = passWords({ ...base, task: 'F123456789', refused: LONG, notes: 2 });
     expect(tight.includes(pr) || tight.includes('fy round show F123456789')).toBe(true);
     expect(forLead('F123456789', tight)).toBe(`F123456789: ${tight}`);
     const absurd = passWords({ ...base, pr: `${pr}/${'1'.repeat(300)}`, notes: 2 });
@@ -72,26 +71,15 @@ describe('the words to a lead are short', () => {
   });
 
   test('the owner is never called "he" in the stopped words', () => {
-    for (const stage of ['stalled', 'failed'])
-      expect(tripWords({ task: 'F1', when: 'after round 2', text: 'x', stage, moved: true })).not.toMatch(
-        /\b(he|his|him)\b/iu,
-      );
+    expect(tripWords({ task: 'F1', when: 'after round 2', text: 'x' })).not.toMatch(/\b(he|his|him)\b/iu);
   });
 
-  test('every stopped message is at most 300 characters, whatever the reason and the Board said', () => {
-    const cases = [
-      { stage: 'stalled', moved: true },
-      { stage: 'failed', moved: true },
-      { stage: 'stalled', moved: false },
-    ];
-    for (const each of cases) {
-      const text = forLead(
-        'F123456789',
-        tripWords({ task: 'F123456789', when: 'after round 12', text: LONG, reason: LONG, ...each }),
-      );
-      expect(text.length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
-      expect(text).toContain('Rounds stopped after round 12');
-    }
+  test('a stopped message is at most 300 characters, whatever the reason: nothing was moved, nobody was asked, the lead decides', () => {
+    const text = forLead('F123456789', tripWords({ task: 'F123456789', when: 'after round 12', text: LONG }));
+    expect(text.length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
+    expect(text).toContain('Rounds stopped after round 12');
+    expect(text).toContain('The task stays where it is and nobody was asked: you decide');
+    expect(text).toEndWith('fy round show F123456789');
   });
 
   test('the waits and starts, and any other long line, fit', () => {

@@ -119,7 +119,7 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
    **there is one arrow and no switch** (the owner, 2026-12-29: "it always writes to chat. but if we have an agenda, it is automatically a reply to agenda, with all info and choices of the agenda included").
    Every message stands in the chat. **While items of the ferret need the owner, what is typed is the reply to them by itself**, whatever kind they are (four answers and more, a form, a to-do). It carries every
    item that waits, each with its title, what it asked and every choice. **An item is answered by it, and sleeps, only when it is surely the one that was meant**: it is known to be the only one that waits (one whose own box stands in the chat
-   counts too), it stood there unchanged when the words were begun by hand in this very box (words from another device or from before the page was opened are never sure), and nothing it asks speaks of money, deleting or going public. In every other case all stay open, and the ferret reads that nothing was answered by itself: it acts on words that clearly
+   counts too), it stood there unchanged when the words were begun in this very box, typed or spoken (words from another device or from before the page was opened are never sure), and nothing it asks speaks of money, deleting or going public. In every other case all stay open, and the ferret reads that nothing was answered by itself: it acts on words that clearly
    answer an item and settles it, else it asks ([reference-standard.md](reference-standard.md#what-a-reply-from-an-item-holds)). The box says no more about it than its
    sign and its grey line ("Answer this item", "Answer these 3 items"). With nothing that waits it is a plain message; the **✕** beside the question over the box puts that item away there (the number at the box stays,
    and the answers stand there again when the item asks something else). **What waits in the chat's box when an item opens is never taken along**: an open item has its own words, files and dictation, and a pencil on its box says that
@@ -197,9 +197,12 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   page kept in the box under Change stand in the message box, once.
 - **A form has no Send of its own** ("there's no need for the "send" button for forms. the send button of the composer covers it"): the arrow of the message box is awake as soon as one
   field is filled, with an empty box too, and asleep with nothing at all; the grey line says "or just send" only while it is awake. A form that holds only what an earlier round left in it is sent by a press, never by Enter in an empty box. A to-do keeps its button
-  while there is nothing to send with it. Where no message box can take the answer (an item of the machine, a ferret that moved away) the form draws its own Send.
-- What a part of the program asks, a Request, and a yes with a word to type take the press alone, as before: with words in the box the page says so and offers "pick without them".
-  An asker that takes words with its answers names them (`wordsWith` of `AskSourceV2`; the read of an open item carries the list): the Board does, for its plan and design questions. There the line over the buttons says before the press that the words go along, with "Leave them here"; an older computer names none and the page does as before.
+  while there is nothing to send with it. A form of the program is sent by the arrow too: its fields are the answer, and the words go beside it. Where no message box can take the answer (an item of the machine, a ferret that moved away) the form draws its own Send.
+- **Every press takes what stands in the box along**, whoever asks, and no line asks about it. An asker that takes words with its answers names them (`wordsWith` of `AskSourceV2`; the read of an open item carries the list): the Board does, for its
+  plan and design questions. Where the asker takes none (another part of the program, a Request), or cannot open a file that is attached, or the words are longer than an answer holds, the answer is the press alone and the words and files follow it as
+  his message about the item (`messageWith` of the box): they leave the box once the machine HAS the answer, also when the page was left by then, and the text marks the choice he pressed.
+  An answer that is refused, or that nobody knows arrived, leaves them in the box; a page that is closed before the machine answered does too. A Later leaves them where they are.
+  Words typed over a form of the program that holds only what an earlier round left are a message, and send none of those old answers.
 - **What was typed and never sent comes back in the next round** (the owner: "why do we need to quote that? the ferret should always rewrite the whole agenda"; `lib/carry-words.ts`). A field with the
   same id and kind holds it again, else the one field with the very same label and kind, with a quiet "from before"; a text also when the question's words changed, a pick only under the same question
   and options. Typed words that fit no field go into the message box with their old question, after what stands there, with a line that says so and a way to take them out; the line stands there again after a reload, until he changes them. Never beside a choice: its yes
@@ -690,7 +693,7 @@ when nothing more is expected." It never says it is the ferret's turn to hand th
 so when THEIR message opened a turn and the turn wrote nothing on the agenda (`agenda add|put|edit|done`, `topic new|put`, `task spec`, an ask tool;
 a `notify` is no answer, and it never counts for a question the reply asks; it is a word to the owner, so a turn that ended with nothing else is left alone), the ferret gets ONE `[attention check]` saying so, capped like the other nudges. Who opened the turn comes from
 the send ledger (a "Read the file" pointer names its send or its turn; a turn no send started is read from its turn document). A ferret's,
-a watch's, Agenda's or Ferretry's message, thanks, a bare "yes", a slash command, an unknown author, a helper, an auto ferret's first
+a watch's, Agenda's or Ferretry's message, thanks, a bare "yes", a message that only tells it to wait ("Wait for work, please": no question mark, no order), a slash command, an unknown author, a helper, an auto ferret's first
 prompt and a turn that ended on a limit say nothing; an owner's `[re ^A5 …]` keeps its own line above. Gap: Board, Lessons and Voice send in the owner's name, so only their words tell a notice from the owner.
 
 Picking an option on the item (`respond`) answers the item and rests it, waiting on the ferret ([States](#states));
@@ -1448,7 +1451,7 @@ rules for what a ferret wrote, the marker that keeps the owner's words whole and
 
 **Typed words answer an item a ferret raised.** Send on the item's page gives them as the reply `{ type: 'words', text }` (`POST /v1/agendas/:id/answer`, stored as an answer with effect `clarify`),
 so the item sleeps and the ferret gets them once, by the item's own delivery. Words that no answer can take stay a chat message about the item and leave it open: a quoted part of what a part of the program asks in words,
-and words on what only a press answers (a part of the machine, a Request): the page then says `The answer needs the button.` An answer holds at most 2,048 characters and no file.
+and words on what only a press answers (a part of the machine, a Request): the page then says that it stays open. An answer holds at most 2,048 characters and no file.
 Longer words sent alone go as a message about the item, which stays open. A command (`/compact`, `!ls`) typed in the chat's own box goes to the agent as it is. Interrupt & send
 is a message everywhere, with the items that wait: neither ever answers.
 
@@ -1565,7 +1568,7 @@ said in plain words where it stands, never a secret value. The daemon lints for 
 refusal — with one exception below. Agents close their own items as soon as the reason is gone: an open item
 whose blocker has cleared is a bug.
 
-**What the program itself raises about a task** (a plan that waits, a stopped loop, a watch) names the task by its
+**What the program itself raises about a task** (a plan that waits, a watch) names the task by its
 title and holds no id, no command, no path and no file name: the item links the task, the names of files and commits are in the task's
 history, and what to type where a surface has no buttons is on the task's own page and in `fy task --help`. `checkItemWords`
 (`packages/core/asks/contract/testing/notice-words.ts`) runs on every such item in the tests, and `scripts/gen/tests/notice-raisers.test.ts` refuses a raiser of the

@@ -22,15 +22,7 @@ import { FORM_NOT_FILLED_IN } from './delivery-text.ts';
 import { ASK_REFERENCE_SIGIL_CLASS } from '../snapshot/ask-reference.ts';
 import { COMMIT_LABEL, COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import { optionIds } from './item-page.ts';
-import {
-  type AskedPart,
-  cutAddedPart,
-  fencedWords,
-  IF_THE_ANSWER,
-  splitFileList,
-  WHICH_ONE,
-  withoutFence,
-} from './reply-part.ts';
+import { type AskedPart, cutAddedPart, fencedWords, HEAD_TAILS, splitFileList, withoutFence } from './reply-part.ts';
 
 /** What a reply says happened, as the card's header names it. */
 export type OwnerReplyKind = 'answer' | 'done' | 'dismissed' | 'needs-info' | 'discuss' | 're';
@@ -149,7 +141,7 @@ interface ReadForm {
 
 /** The items a head names: one with its title, or every item that waited, each with its own ({@link aboutWaitingText}). */
 const itemsNamed = (id: string, title: string): readonly OwnerReplyItem[] => {
-  const tail = [IF_THE_ANSWER, WHICH_ONE].map(told => `) (${told}`).find(each => title.endsWith(each));
+  const tail = HEAD_TAILS.map(told => `) (${told}`).find(each => title.endsWith(each));
   if (tail === undefined) return [{ id, title }];
   const [first = '', ...more] = title.slice(0, -tail.length).split(/\), \^(A[1-9][0-9]*) \(/u);
   const items = [{ id, title: first }];

@@ -204,32 +204,21 @@ The board types only what a ferret has to **act on**, each as a plain sentence w
 footer behind. Who sent it is the queue item's metadata, `by: {kind: 'ferretry', feature: 'Board'}`, which
 the app shows as a "Ferretry · Board" sender chip — never as text in the message:
 
-| Producer                                     | To                                                         | Message                                                                                                         |
-| -------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Stale nudge (`lib/board/sweep.ts`)           | [alert route](board.md#who-a-board-alert-is-for)           | `&F412 has had no activity for 3h in Implement. Move it, note why, block it, or drop it.`                       |
-| Go-ahead (`lib/board/sweep.ts`)              | the dependent task's assignee, once its last blocker ships | `&F20 can go ahead: &F18 merged.`                                                                               |
-| PR closed unmerged (`lib/board/pr-cache.ts`) | [alert route](board.md#who-a-board-alert-is-for)           | `&F412 PR #930 was closed without merging. Reopen it, link its replacement, or drop the task.`                  |
-| CI red (`lib/board/pr-cache.ts`)             | [alert route](board.md#who-a-board-alert-is-for)           | `&F412 PR #930 CI is red. Fix it, or note on the task why it can stay red.`                                     |
-| Turn-end check (`lib/board/turn-check.ts`)   | the ferret that changed code with no task                  | `You changed code this turn without a task. Create one (fy task new …) or record why not: fy task skip "<why>"` |
-| Reopen (`lib/board/reopen-delivery.ts`)      | the task's assignee, else its owner ferret                 | `&F412 was reopened by the owner: <reason>`                                                                     |
+| Producer                                   | To                                                     | Message                                                                                                         |
+| ------------------------------------------ | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| Go-ahead (`lib/board/sweep.ts`)            | the dependent task's lead, once its last blocker ships | `&F20 can go ahead: &F18 merged (next: fy task stage F20 work).`                                                |
+| Turn-end check (`lib/board/turn-check.ts`) | the ferret that changed code with no task              | `You changed code this turn without a task. Create one (fy task new …) or record why not: fy task skip "<why>"` |
+| Reopen (`lib/board/reopen-delivery.ts`)    | the task's assignee, else its owner ferret             | `&F412 was reopened by the owner: <reason>`                                                                     |
 
-**The alert route.** A stale nudge, a red CI and a closed-unmerged PR go to the task's assignee while it is alive, else
-the nearest live lead above it, else the task's owner (its creator) and the owner's leads. They are never sent to the
-session that merely made a task another lead is working. The route is `noticeRecipient` (`lib/board/notice-route.ts`);
-when it can only name an interactive session, the alert is **not typed** there at all: `BoardAlerts`
-(`lib/board/alert-sends.ts`) journals it on that session (`board.alert-withheld`) and the task shows the fact.
-[board.md](board.md#who-a-board-alert-is-for) has the rules.
-
-The stale nudge goes at most once per task per its lane's stale threshold, whoever receives it, and never to a ferret that
-declared `fy signal waiting`. A go-ahead that could not be sent is said again on the next sweep. The
-contract is tested in `packages/daemon/tests/unit/board/no-prepend.test.ts`.
+A go-ahead reaches an interactive lead too, and wakes one that rests ([board.md](board.md#when-the-last-blocker-is-over)); one that could not be sent is said again on the next sweep. What is true of
+a pull request goes to the lead of its task ([board.md](board.md#a-merge-wakes-the-lead)).
 
 **The agent's side.** The agent reads the sentence as it is: there is no agent-facing framing on these,
 because each names its task and says what to do, so nothing needs a "not from the owner" line.
 
 Declared gaps:
 
-- **An interactive session's daemon messages skip the queue**, and every one but the three alerts above is still
+- **An interactive session's daemon messages skip the queue**, and every one is still
   typed, by the direct send path. The direct send path carries the sender itself: the ledger record has
   `senderKind: daemon` and the same `by` the queue item would have held (`SendRecord.by`), so the app draws it
   the way it draws a queued one.
@@ -257,9 +246,9 @@ The Warden reads the board (`board-design.md` §3.4). Its orphaned-task message 
   board decides "orphaned"; the Warden reads its word. The task's **owner ferret**, when it is alive and
   is not the finished ferret, gets one queued message naming the task and the three ways out:
   `fy resume <ferret>`, `fy task assign F412 <ferret>` or `fy task drop F412 --reason "<why>"`.
-  The message is the daemon's (`senderKind: daemon`), never typed into an **interactive** owner ferret —
-  that is the owner's own chat, so it gets the notice below instead — and a message that could not be
-  typed becomes that notice too, rather than being typed again every sweep.
+  The message is the daemon's (`senderKind: daemon`), also for a ferret a person chats with: it is that ferret's work, and it
+  decides. A message that could not be typed becomes the notice below, rather than being typed again every sweep.
+  A task whose plan or design waits for a yes is not one of these: nobody has to work on it yet.
   Otherwise the owner gets a plain notice tied to the task (`task` on the agenda item, source reference
   `warden-orphan:F412`) on the owner ferret's board, else the finished ferret's. Each is sent once per
   task and ferret that left it; a message to an owner ferret that has finished since moves on to the

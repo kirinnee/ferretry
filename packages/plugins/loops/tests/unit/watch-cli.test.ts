@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import { buildWatchVerbs, parseRuleFlag, printable } from '../../cli/lib/watch-commands.ts';
-import { heldTask, watchRow } from './app/ask-cards-rig.ts';
+import { taskView } from '../support/task-view.ts';
+import { watchRow } from './app/ask-cards-rig.ts';
 
 function rig(answer: unknown = {}) {
   const sent: {
@@ -124,7 +125,7 @@ describe('fy watch start: the flags become one spec', () => {
         .catch(() => 0);
       return { sent, err: err.join(''), code };
     };
-    const task = (effectiveTopic: unknown) => ({ ...heldTask(), id: 'F12', effectiveTopic });
+    const task = (effectiveTopic: unknown) => ({ ...taskView('F12', {}), effectiveTopic });
     const on = await start(task({ ferret: 'fy-lead', id: 'A7' }), { lead: 'fy-lead' });
     expect(on.sent.map(each => each.route)).toEqual([
       'GET /v1/board/tasks/:taskId F12',

@@ -101,6 +101,10 @@ const answer = (
   body: AskAnswer['body'],
 ): AskAnswer => ({ key, label, primary, needsText, body });
 
+/** The choice of the item (`itemOfAsk`) that this answer presses. */
+export const choicePressed = ({ key, label }: Pick<AskAnswer, 'key' | 'label'>): string =>
+  key.startsWith('choice-') ? label : key;
+
 /** The answers an ask offers, most important first. A machine's own ask takes only Got it / Done. */
 export const askAnswers = (source: AnswerSource): readonly AskAnswer[] => {
   const resolve = (key: string, label: string, primary: boolean, response?: AnswerResponse): AskAnswer =>

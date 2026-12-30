@@ -6,7 +6,7 @@ A loop starts when somebody starts one, with `fy round start` ([the rounds instr
 
 ## The breaker
 
-The loop stops asking for rounds and asks the **owner** when it is not converging. It trips on the first of: `same-needs-open` (the same open issues through 3 rounds), `repeat-need` (one issue came back twice), `round-cap` (6 rounds by default), `missed-rounds` (2 rounds in which a role never came back), `budget-used` and `deadline-passed`. A trip moves the task to `stalled` (`failed` for the deadline) and tells the lead, and (for a stalled task only) the owner-items reconcile raises one agenda item with three choices: More rounds, New spec, Drop it. Split is stored but never offered. A deadline trip, or a stop the Board refused, raises no item: the lead is told and decides. A pass wins over a trip, except for the deadline.
+The loop stops asking for rounds when it is not converging. It trips on the first of: `same-needs-open` (the same open issues through 3 rounds), `repeat-need` (one issue came back twice), `round-cap` (6 rounds by default), `missed-rounds` (2 rounds in which a role never came back), `budget-used` and `deadline-passed`. A trip **moves no task and asks nobody**: the lead is told once, with every reason, and decides (more rounds, a new plan, or drop the task). Its words are a note on the task too. The question an earlier build put before the owner is closed. A pass wins over a trip, except for the deadline.
 
 ## The step back is gone
 

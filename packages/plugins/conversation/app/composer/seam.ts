@@ -33,6 +33,7 @@ import {
   aboutWaitingText,
   ASK_REFERENCE_SIGIL,
   ASK_REFERENCE_SIGIL_CLASS,
+  type PressedWith,
   type WaitingItem,
 } from '@ferretry/core-asks/contract/v2';
 
@@ -101,6 +102,8 @@ export const referencesOf = (client: object): readonly AgendaId[] => {
 export interface AboutItem extends WaitingItem {
   /** Written in the ferret's own box while this item waited, with the others that did: the reply names them all, and answers none. Absent: written on the item. */
   readonly others?: readonly WaitingItem[] | undefined;
+  /** They went with an answer he pressed on the item. */
+  readonly pressed?: PressedWith | undefined;
 }
 
 /** What the ferret gets of a message: about an item it carries the item, its question and all its choices; else the bare signs of the items it names. */
@@ -109,7 +112,10 @@ export const messageText = (words: string, ids: readonly AgendaId[], about: Abou
     ? withReferences(words, ids)
     : about.others !== undefined
       ? aboutWaitingText([about, ...about.others], words)
-      : aboutItemText(about.item, words, about.needsPress === true ? { needsPress: true } : {});
+      : aboutItemText(about.item, words, {
+          ...(about.needsPress === true ? { needsPress: true } : {}),
+          pressed: about.pressed,
+        });
 
 const ABOUT: unique symbol = Symbol('agenda-about');
 
@@ -141,6 +147,7 @@ export const clientAbout = <T extends object>(
 
 /** The context window a ferret has used: the Ferrets contract's own shape. */
 export type { FerretContext } from '@ferretry/core-ferrets/contract';
+export type { PressedWith } from '@ferretry/core-asks/contract/v2';
 
 /** Copy of today's `session-screens.ts` `canSubmitComposer` (C3 ports the rest of that file). */
 export const canSubmitComposer = (draft: string, disabled: boolean, sending: boolean): boolean =>

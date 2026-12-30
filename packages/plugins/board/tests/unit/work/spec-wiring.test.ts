@@ -142,19 +142,17 @@ describe('specWiring.apply: a spec’s yes, from the committed answer (the feed)
     should(task()?.work?.stage).equal('spec');
   });
 
-  it('should park on Not now once, and call an answer to a replaced version gone', async () => {
+  it('should note a Not now once and leave the task where it stands, and call an answer to a replaced version gone', async () => {
     const { wiring, record, task } = rig();
     await wiring.service.write(F1, { markdown: spec(record) }, OWNER);
+    const notes = () => (task()?.history ?? []).filter(event => event.type === 'note');
 
     should(await wiring.apply('spec:F1:v1', answer(key, 'not-now'), true)).equal('applied');
     should(await wiring.apply('spec:F1:v1', answer(key, 'not-now'), true)).equal('applied');
-    should(task()?.history.filter(event => event.type === 'staged' && event.to === 'parked')).have.length(1);
-    // A different answer to the same version, after the task moved on: refused as gone, and nothing is written.
-    should(await wiring.apply('spec:F1:v1', answer(key, 'approve', { answerId: 'ans-9' }), true)).containEql({
-      kind: 'gone',
-    });
+    should(notes()).have.length(1);
+    should(task()?.work?.stage).equal('spec');
     should(await wiring.apply('spec:F1:v7', answer('board.spec:F1:v7', 'approve'), true)).containEql({ kind: 'gone' });
-    should(task()?.work?.stage).equal('parked');
+    should(task()?.work?.stage).equal('spec');
   });
 
   it('should tell the feed to try again when the board is unavailable, and call any other refusal final', async () => {

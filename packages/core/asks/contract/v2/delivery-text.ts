@@ -125,7 +125,9 @@ function told(
       ? 'chose'
       : answer.effect === 'done' && steps !== undefined && steps.open.length > 0
         ? 'sent, not everything is done'
-        : answer.effect;
+        : answer.effect === 'clarify'
+          ? 'clarify (if the words clearly answer it, act on them; if they are a wish of their own, they are no part of it, what they lead to goes on an item of its own, and this question still waits: ask it again)'
+          : answer.effect;
   const words = (list: readonly string[]): string => list.map(each => `«${lineOf(each)}»`).join(', ');
   const ticks =
     steps === undefined
