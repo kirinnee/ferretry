@@ -772,7 +772,7 @@ describe('what is typed in the chat’s box', () => {
     const type = async (words: string) => {
       clock.advance(1);
       if (words === '') state.begun = undefined;
-      else if (state.draft === '') state.begun = performance.now();
+      else if (state.draft === '') state.begun = performance.now(); // not-a-budget: the moment the first letter was typed
       state.draft = words;
       await interact(() => told.at(-1)?.onWords?.(words));
       await settle();
