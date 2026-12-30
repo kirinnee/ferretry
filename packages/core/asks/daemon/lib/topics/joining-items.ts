@@ -53,7 +53,7 @@ import type { Told } from '../service.ts';
 import { mayTidyGone } from './closing.ts';
 import { howItStands, standing } from './other-questions.ts';
 import type { TopicsContext } from './context.ts';
-import { isHeavy, MAX_STANDING, NEWEST_ACT, plainKind, standingOn, standsMark } from './standing-items.ts';
+import { isHeavy, MAX_STANDING, NEWEST_ACT, plainKind, standingOn, standsMark, wakes } from './standing-items.ts';
 import { type Beside, itemKeysOf, planItemKeys, writeItemKey } from './item-keys.ts';
 import {
   joinedBody,
@@ -106,6 +106,8 @@ interface ItemJoinFact {
   readonly moved: Moved;
   /** The question of the item stands with the other's, or did until it was answered. */
   readonly stands: boolean;
+  /** It only tells, and asks nothing. */
+  readonly tells: boolean;
 }
 
 /** The join of this item that still counts, or `undefined`. */
@@ -124,6 +126,7 @@ async function joinOf(
     until: fact.until,
     moved: fact.moved as Moved,
     stands: fact.stands !== undefined,
+    tells: fact.stands?.tells === true,
   };
 }
 
@@ -381,7 +384,11 @@ function withTab(
 }
 
 /** The other item without the tab, when it is still as the join wrote it; `kept`: it was written on since, so it stays. */
-function withoutTab(from: Side, into: Side, tab: Moved['tab']): { readonly write?: ObjectWrite; readonly kept?: true } {
+export function withoutTab(
+  from: Side,
+  into: Side,
+  tab: Moved['tab'],
+): { readonly write?: ObjectWrite; readonly kept?: true } {
   if (tab === undefined) return {};
   const { page } = into.stored;
   const context = into.row.context ?? '';
@@ -1007,6 +1014,11 @@ async function sayAtEnd(
     const sent: Sent = { told: ferret, ...(ferret === null ? {} : { send }) };
     // Its own ferret asked this: when the question stands with another's, it hears the words whole and not only that there were some.
     const asker = join.stands && from.row.from_ferret !== ferret ? from.row.from_ferret : null;
+    const name =
+      asker === null || ferret === null
+        ? ''
+        : ((await ctx.deps.nameOf?.(ferret).catch((): undefined => undefined)) ?? 'another ferret');
+    const wake = join.tells ? {} : wakes(refOf(from.row.id), askReference(end), name, at);
     const done = await ctx.deps.store.commit({
       request: { caller: by, requestId: stamp.key, digest: stamp.digest, result: JSON.stringify(sent) },
       statements: [holds(from), standsAt(into.row), ...linesAfterJoin(from, into, by, said, at)],
@@ -1026,7 +1038,7 @@ async function sayAtEnd(
                     {
                       effectId: `stands:${idText(id)}:${send}`,
                       kind: 'deliver',
-                      payload: JSON.stringify({ ferret: asker, text, hold: true, from: ferret }),
+                      payload: JSON.stringify({ ferret: asker, text, hold: true, ...wake, from: ferret }),
                     },
                   ]),
             ],
