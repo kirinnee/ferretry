@@ -981,6 +981,17 @@ describe('SpecService.supersede', () => {
     should(world.raised.approvals).have.length(1);
   });
 
+  it('should tell the lead who changed the plan that the owner does not see the new version yet, and still what to re-triage', async () => {
+    const record = triage();
+    const child = boardTask({ id: F2, parent: { id: F1 }, assignee: 'child', work: { kind: 'make', stage: 'work' } });
+    const world = workWorld([approved(record), child], { seen: 'nowhere' });
+
+    const answer = await world.spec.supersede(F1, { words: 'use sqlite after all' }, LEAD);
+
+    should(answer.next).startWith('The owner does NOT see it yet: no open item of yours names &F1.');
+    should(answer.retriage).deepEqual([{ id: 'F2' }]);
+  });
+
   it('should only note who to stop when no pause hook is there, and take the new text when one is given', async () => {
     const record = triage();
     const world = workWorld([

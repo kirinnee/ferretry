@@ -190,7 +190,7 @@ export class SpecController {
         ? 'no unfinished child to re-triage'
         : `re-triage ${response.retriage.map(formatTaskRef).join(', ')} (keep, move or drop)`;
     this.deps.output.success(
-      `${formatTaskRef(response.card)} spec is now version ${String(response.card.work?.spec?.version ?? 1)}: ${approvalLine(response)}; ${listed}`,
+      `${formatTaskRef(response.card)} spec is now version ${String(response.card.work?.spec?.version ?? 1)}: ${approvalLine(response)}; ${listed}${nextLine(response)}`,
     );
   }
 }
