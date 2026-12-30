@@ -108,6 +108,7 @@ export const withEvent = (task: Task, event: NewEvent, context: Pick<TaskContext
  * THE dependency admission of a task a ferret starts on (every path that hands a task to a ferret asks it, inside its write): a task
  * nobody triaged and that waits on a dependency is refused with the stage rules' own `blocked-by` sentence and nothing is written; one
  * that is no part of a triaged task is held for its triage; a part takes its quick start (`null` when it is not untriaged). It reads the same index every stage rule reads.
+ * A LEAD is refused by neither: the ferret gets the task, and the task stays in Triage (`null`).
  */
 export const admitQuickStart = (
   task: Task,
@@ -115,8 +116,11 @@ export const admitQuickStart = (
 ): QuickChange | null => {
   const waiting = blockedBy(task, context.index).map(ref => ({ ref }));
   const refused = quickStartRefusal(task, context.now, waiting);
-  if (refused !== null) throw new BoardError(refused.code, refused.message);
-  // The dependency first, then the hold: a task nobody triaged is triaged first (a ferret is refused, the owner's start goes on and the task waits).
+  if (refused !== null) {
+    if (context.actor.kind === 'ferret' && context.helper !== true) return null;
+    throw new BoardError(refused.code, refused.message);
+  }
+  // The dependency first, then the hold: a task nobody triaged is triaged first (a helper is refused, everybody else's start goes on and the task waits).
   const { held, part } = triageFirstHold(task, context);
   return held ? null : quickStart(task, context.now, waiting, part);
 };

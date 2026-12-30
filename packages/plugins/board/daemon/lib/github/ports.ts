@@ -58,7 +58,7 @@ export interface WatchedBoard {
 
 /** Queues one message about a task to the ferret that answers for it, through the ordinary send path. */
 export interface PrNudgeSender {
-  send(task: Pick<Task, 'id' | 'owner' | 'assignee'>, message: string, reason: PrAlertReason): Promise<void>;
+  send(task: Task, message: string, reason: PrAlertReason): Promise<void>;
 }
 
 export interface WatcherClock {

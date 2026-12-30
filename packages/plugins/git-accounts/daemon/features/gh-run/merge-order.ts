@@ -1,8 +1,7 @@
 /**
  * How the runner reaches Board's merge gate. Pulls is the ONE reader of the gate's waits (task waits and repo waits, said in
  * one place), so this only decides what to answer when Pulls is not there: with a Board present its waits cannot be read, and
- * that is `unknown` (the merge is refused, saying so), never `free`. With no Board there are no tasks, so nothing can hold a
- * merge and the answer is `free`.
+ * that is `unknown` (the merge says so), never `free`. With no Board there are no tasks, so nothing waits and the answer is `free`.
  */
 import type { MergeHold, PullsApi } from '@ferretry/plugin-pulls/contract';
 

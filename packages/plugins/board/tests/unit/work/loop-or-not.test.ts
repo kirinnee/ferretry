@@ -3,12 +3,7 @@ import should from 'should';
 import { type Task, type TaskId, type WorkBlock, workSpecOf } from '../../../contract/index.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
 import { loopLine } from '../../../daemon/lib/work/loop-decisions.ts';
-import {
-  type ReviewStanding,
-  reviewRefusal,
-  standingKey,
-  unreviewedDoneWords,
-} from '../../../daemon/lib/work/review-gate.ts';
+import { type ReviewStanding, isUnreviewed } from '../../../daemon/lib/work/review-gate.ts';
 import { WorkOutcomes } from '../../../daemon/lib/work/work-outcomes.ts';
 import { boardTask, NOW } from '../../support/board.ts';
 import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
@@ -55,21 +50,16 @@ describe('loopLine: the one line the plan item and the task show', () => {
   });
 });
 
-describe('a no-loop standing holds nothing back and says nothing', () => {
+describe('a no-loop standing says nothing', () => {
   const noLoop: ReviewStanding = { kind: 'no-loop' };
   const atWork = boardTask({
     id: 'F12',
     work: { kind: 'make', stage: 'work', triage: triage({ size: 'small' }) },
   });
 
-  it('should let a ferret move it to built and say no "have it reviewed" on its done', () => {
-    should(reviewRefusal(atWork, 'built', noLoop)).be.null();
-    should(unreviewedDoneWords(atWork, noLoop)).be.null();
-    should(reviewRefusal(atWork, 'built', { kind: 'none' })).not.be.null();
-  });
-
-  it('should have its own key apart from the others', () => {
-    should(standingKey(noLoop)).equal('no-loop');
+  it('should not say at built that nobody else looked', () => {
+    should(isUnreviewed(atWork, 'built', noLoop)).be.false();
+    should(isUnreviewed(atWork, 'built', { kind: 'none' })).be.true();
   });
 });
 

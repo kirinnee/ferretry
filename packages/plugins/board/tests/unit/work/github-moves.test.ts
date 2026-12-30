@@ -9,29 +9,13 @@ import {
   type WorkBlock,
   workSpecOf,
 } from '../../../contract/index.ts';
-import type { Waiting } from '../../../daemon/lib/work/dependencies.ts';
-import {
-  asksMergedGreen,
-  githubMoved,
-  mayBeBuiltByMerge,
-  namesNoCheck,
-} from '../../../daemon/lib/work/github-moves.ts';
+import type { PrUpdate } from '../../../daemon/lib/board/pr-cache.ts';
+import { asksMergedGreen, isMergedIn, mergedAll } from '../../../daemon/lib/work/github-moves.ts';
 import { NOW } from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
-import { BoardError } from '../../../daemon/lib/board/index.ts';
 import { shippedIn, targetEvents } from '../../../daemon/lib/board/graph.ts';
 import { triage } from './fixtures.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
-
-const refusal = async (work: Promise<unknown>): Promise<BoardError> => {
-  try {
-    await work;
-  } catch (error) {
-    if (error instanceof BoardError) return error;
-    throw error;
-  }
-  throw new Error('expected a refusal');
-};
 
 const SPEC = [
   '# Make spec',
@@ -74,19 +58,25 @@ const makeTask = (work: Partial<WorkBlock> = {}, prs: readonly PrLink[] = [pr()]
   return { ...base, links: { ...base.links, prs: [...prs] } };
 };
 
-const context = { now: NOW, actor: { kind: 'daemon' } as const };
-const moved = async (task: Task, applied: { task: Task | null } = { task: null }, waiting: readonly Waiting[] = []) =>
-  await githubMoved(task, { ...applied, nudges: [] }, context, async () => waiting);
-
-/** The same with a merge that is new and no rounds: the ferret is told why its task stays. */
-const tellingMoved = async (task: Task, tells = true) =>
-  await githubMoved(
-    task,
-    { task: null, nudges: [] },
-    context,
-    async () => [],
-    async () => tells,
-  );
+const URL = 'https://github.com/o/r/pull/1';
+/** What a poll of the watch says of the one pull request. */
+const seen = (over: object = {}): PrUpdate =>
+  ({
+    link: [],
+    observed: [
+      {
+        ...{ url: URL, state: 'merged', draft: false, checks: 'passing', checksSha: HEAD, headRef: 'feat/x' },
+        ...{ baseRef: 'main', intoDefault: true, mergedAt: NOW, mergeSha: 'a'.repeat(40) },
+        ...over,
+      },
+    ],
+    releases: [],
+  }) as PrUpdate;
+const opened = (over: Partial<PrLink> = {}): PrLink =>
+  pr({ state: 'open', checks: 'pending', mergedAt: null, mergeSha: null, ...over });
+const ID = 'F1' as TaskId;
+const notes = (task: Task | null | undefined): readonly string[] =>
+  (task?.history ?? []).flatMap(event => (event.type === 'note' ? [event.text] : []));
 
 /** A bullet list `depth` levels deep, one item per level, indented two spaces per level. */
 const nested = (depth: number): string =>
@@ -176,7 +166,7 @@ describe('asksMergedGreen: an example in a code block is not the criterion', () 
   });
 });
 
-describe('githubMoved', () => {
+describe('asksMergedGreen: what two readers do not agree on is for a person', () => {
   it.each([
     [
       'round 7 comment-glued heading',
@@ -264,17 +254,14 @@ describe('githubMoved', () => {
       `round 12 ${name}`,
       `## Goal\nShip it.\n## Risk\nLow.\n## Built check\nmerged green\n\n## Notes\n${tail}`,
     ]),
-  ])('should leave the automatic build to a human: %s', async (_name, spec) => {
-    const task = makeTask({}, [pr()], spec);
-    should((await moved(task)).task).equal(null);
-    should(task.work?.stage).equal('work');
+  ])('should not ask for the merge: %s', (_name, spec) => {
+    should(asksMergedGreen(spec)).equal(false);
   });
 
-  it('should build the spec template with only the Built check filled in (its hints are not content)', async () => {
+  it('should ask for it in the spec template with only the Built check filled in (its hints are not content)', () => {
     const spec = specTemplate('make', 'standard').replace(/(## Built check\n\n)<!--.*-->/, '$1merged green');
     should(spec).containEql('<!--');
     should(asksMergedGreen(spec)).equal(true);
-    should((await moved(makeTask({}, [pr()], spec))).task?.work?.stage).equal('built');
     should(asksMergedGreen(spec.replace('merged green', '<!-- a note\nover two lines -->'))).equal(false);
     // one pure comment over two lines hides nothing from any reader, so it is no more content than a hint is
     should(asksMergedGreen(spec.replace('merged green', 'merged green\n\n<!-- a note\nover two lines -->'))).equal(
@@ -296,124 +283,25 @@ describe('githubMoved', () => {
     ['the heading in capitals', '## BUILT CHECK\nmerged green'],
     ['one space before the phrase', '## Built check\n merged green'],
     ['a word &amp; entity in prose', 'Fish &amp; chips.\n\n## Built check\nmerged green'],
-  ])('should build when the tree shows nothing but one Built check of "merged green": %s', async (_name, spec) => {
+  ])('should ask when the tree shows nothing but one Built check of "merged green": %s', (_name, spec) => {
     should(asksMergedGreen(spec)).equal(true);
-    should((await moved(makeTask({}, [pr()], spec))).task?.work?.stage).equal('built');
   });
 
-  it('should still build a plain spec, with a title, a list and a Rollback (round 9)', async () => {
+  it('should ask in a plain spec, with a title, a list and a Rollback (round 9)', () => {
     const spec =
       '# Make spec\n\n## Goal\n\n- Ship it.\n\n## Built check\n\nMerged green.\n\n## Rollback\nRevert the change.';
     should(asksMergedGreen(spec)).equal(true);
-    should((await moved(makeTask({}, [pr()], spec))).task?.work?.stage).equal('built');
   });
 
-  it('should build on a CRLF merge-only spec like its LF twin (round 8)', async () => {
+  it('should ask on a CRLF merge-only spec like its LF twin (round 8)', () => {
     const spec =
       '## Goal\r\n\r\nShip it.\r\n\r\n## Built check\r\n\r\nmerged green\r\n\r\n## Rollback\r\nRevert the change.';
     should(asksMergedGreen(spec)).equal(true);
     should(asksMergedGreen(spec.replaceAll('\r\n', '\n'))).equal(true);
-    should((await moved(makeTask({}, [pr()], spec))).task?.work?.stage).equal('built');
   });
 
-  it.each(['## Rollback', '#'])('should accept a plain criterion before the raw heading %s', async heading => {
-    const task = makeTask({}, [pr()], `## Built check  \n\nmerged green\n\n${heading}\nRevert.`);
-    should((await moved(task)).task?.work?.stage).equal('built');
-  });
-
-  it('should move a make task at work to built when every PR is merged green and the spec asks for it', async () => {
-    // Arrange
-    const task = makeTask();
-
-    // Act
-    const outcome = await moved(task);
-
-    // Assert
-    const next = outcome.task;
-    should(next?.work?.stage).equal('built');
-    should(next?.work?.milestones).deepEqual({ builtAt: NOW });
-    should(next?.laneId).equal('built');
-    should(next?.history.at(-1)).containEql({ type: 'staged', from: 'work', to: 'built', lane: 'built' });
-    should(next?.history.at(-1)?.actor).deepEqual({ kind: 'daemon' });
-  });
-
-  it('should move one that waits for a slot just so, and leave one the owner holds or that waits on a task', async () => {
-    const waits = { stage: 'stalled', resumeTo: 'work' } as const;
-
-    const outcome = await moved(makeTask(waits));
-    const held = await moved(
-      makeTask({ ...waits, ownerHold: { by: 'rounds', ask: 'A1', since: NOW, words: 'stuck' } as never }),
-    );
-    const behind = await moved(makeTask(waits), { task: null }, [{ ref: { id: 'F2' } }] as never);
-
-    should(outcome.task?.work.stage).equal('built');
-    should(outcome.task?.work.resumeTo).equal(undefined);
-    should(held.task).equal(null);
-    should(behind.task).equal(null);
-  });
-
-  it('should build on the task the watcher already changed, and keep what the watcher decided', async () => {
-    // Arrange
-    const task = makeTask();
-    const noted = { ...task, title: 'changed by the watcher' };
-
-    // Act
-    const outcome = await githubMoved(
-      task,
-      { task: noted, nudges: [{ reason: 'ci-failing', message: 'x' }] },
-      context,
-      async () => [],
-    );
-
-    // Assert
-    should(outcome.task?.title).equal('changed by the watcher');
-    should(outcome.task?.work?.stage).equal('built');
-    should(outcome.nudges.length).equal(1);
-  });
-
-  it('should leave the outcome alone unless all of it holds', async () => {
-    // Arrange
-    const cases: readonly Task[] = [
-      makeTask({}, [pr({ checks: 'failing' })]),
-      makeTask({}, [pr({ checks: 'pending' })]),
-      makeTask({}, [pr({ state: 'open', mergedAt: null, mergeSha: null })]),
-      makeTask({}, [pr(), pr({ url: 'https://github.com/o/r/pull/2', number: 2, state: 'open' })]),
-      makeTask({}, []),
-      makeTask({}, [pr()], SPEC.replace('merged green', 'run the suite')),
-      makeTask({ spec: undefined }),
-      makeTask({ stage: 'spec' }),
-      makeTask({ stage: 'parked', resumeTo: 'work' }),
-      makeTask({ kind: 'act' }),
-    ];
-
-    // Act
-    const results = (await Promise.all(cases.map(async task => await moved(task)))).map(outcome => outcome.task);
-
-    // Assert
-    should(results).deepEqual(cases.map(() => null));
-  });
-
-  it('should let go of a PR closed without merging, so the rest decides', async () => {
-    // Arrange
-    const task = makeTask({}, [pr({ state: 'closed', mergedAt: null, mergeSha: null }), pr({ number: 3, url: 'u3' })]);
-
-    // Act / Assert
-    should((await moved(task)).task?.work?.stage).equal('built');
-  });
-});
-
-describe('githubMoved: what the task still waits on', () => {
-  it('should leave the task at work while the shared dependency rule says it still waits on something, and move it once it does not', async () => {
-    // Arrange
-    const waiting: readonly Waiting[] = [{ ref: { id: 'F2' } }];
-
-    // Act
-    const held = await moved(makeTask(), { task: null }, waiting);
-    const free = await moved(makeTask());
-
-    // Assert
-    should(held.task).equal(null);
-    should(free.task?.work?.stage).equal('built');
+  it.each(['## Rollback', '#'])('should accept a plain criterion before the raw heading %s', heading => {
+    should(asksMergedGreen(`## Built check  \n\nmerged green\n\n${heading}\nRevert.`)).equal(true);
   });
 });
 
@@ -489,280 +377,145 @@ describe('asksMergedGreen: total and cheap', () => {
   });
 });
 
-describe('githubMoved: a spec that does not ask for the build', () => {
-  it('should say so, once, on a merged-green make task at work, and say nothing otherwise', async () => {
-    // Arrange
-    const declined = makeTask({}, [pr()], SPEC.replace('merged green', 'run the suite'));
-
-    // Act
-    const said = await tellingMoved(declined);
-    const asked = await moved(makeTask());
-    const notYet = await moved(
-      makeTask({}, [pr({ checks: 'pending' })], SPEC.replace('merged green', 'run the suite')),
-    );
-
-    // Assert: the ferret is told once why it stays, and how it ends; the task's own history remembers it
-    should(said.task?.work.stage).equal('work');
-    should(said.task?.history.at(-1)).match({
-      type: 'note',
-      actor: { kind: 'daemon' },
-      text: 'Merged with green checks. Its plan names a check of its own, so it stays in Doing (plan 1).',
-    });
-    should(said.nudges.map(each => each.reason)).deepEqual(['merged-at-work']);
-    should(said.nudges[0]?.message).containEql('fy task stage F1 built');
-    should(await tellingMoved(said.task as Task)).deepEqual({ task: null, nudges: [], declinedBuild: true });
-    should(asked.declinedBuild).equal(undefined);
-    should(notYet.declinedBuild).equal(undefined);
-  });
-});
-
-describe('githubMoved: a merge that is not the end', () => {
+describe('a merge moves nothing: it is said once, in the story and to the lead', () => {
   const OWN = SPEC.replace('merged green', 'run the suite');
-  const SMALL = '## Goal\n\nShip it.\n\n## Done when\n\n- G1: it is there';
-  const into = (branch: string, intoDefault?: boolean) =>
-    pr({ baseRefName: branch, ...(intoDefault === undefined ? {} : { intoDefault }) });
+  const merges = async (task: Task, over: object = {}) => {
+    const world = workWorld([task]);
+    const outcome = await world.board.recordPullRequests(ID, seen(over));
+    return { world, outcome, stored: () => world.store.cards.get(ID) as Task };
+  };
+  const LINE = 'PR #1 merged: its lead says where the task stands now';
 
-  it('should tell once for each version of the plan, whatever merges after it', async () => {
-    const told = (await tellingMoved(makeTask({}, [pr()], OWN))).task as Task;
-    const more: Task = {
-      ...told,
-      links: { ...told.links, prs: [...told.links.prs, pr({ number: 2, url: 'https://github.com/o/r/pull/2' })] },
-    };
-    should((await tellingMoved(more)).nudges).deepEqual([]);
-    const second = { ...told, work: { ...told.work, spec: workSpecOf({ version: 2, markdown: OWN }) } } as Task;
-    const linked = { ...second, links: { ...second.links, prs: [pr({ specVersion: 2 })] } };
-    should((await tellingMoved(linked)).nudges.length).equal(1);
-  });
-
-  it('should tell nothing where rounds end the task, or the merge is no news', async () => {
-    const quiet = { task: null, nudges: [], declinedBuild: true };
-    should(await tellingMoved(makeTask({}, [pr()], OWN), false)).deepEqual(quiet);
-    should(await moved(makeTask({}, [pr()], OWN))).deepEqual(quiet);
-  });
-
-  it('should tell of a merge the Board sees now, and of none that was there before the start', async () => {
-    const merge = (newMerge?: true) => ({
-      link: [],
-      observed: [
-        {
-          url: 'https://github.com/o/r/pull/1',
-          state: 'merged' as const,
-          draft: false,
-          checks: 'passing' as const,
-          checksSha: HEAD,
-          headRef: 'feat/x',
-          mergedAt: NOW,
-          mergeSha: 'a'.repeat(40),
-        },
-      ],
-      releases: [],
-      ...(newMerge === undefined ? {} : { newMerge }),
-    });
-    const opened = pr({ state: 'open', checks: 'pending', mergedAt: null, mergeSha: null });
-    const before = workWorld([makeTask({}, [pr({ headRefName: 'feat/x' })], OWN)]);
-    const old = await before.board.recordPullRequests('F1' as TaskId, merge());
-    should(old.nudges).deepEqual([]);
-    should(before.store.cards.get('F1' as TaskId)?.history.some(event => event.type === 'note')).equal(false);
-    // Seen in this very write, or in the one before it that only cached.
-    const now = workWorld([makeTask({}, [opened], OWN)]);
-    should((await now.board.recordPullRequests('F1' as TaskId, merge())).nudges.length).equal(1);
-    should((await now.board.recordPullRequests('F1' as TaskId, merge(true))).nudges).deepEqual([]);
-    const cached = workWorld([makeTask({}, [opened], OWN)]);
-    await cached.board.githubBatch(
-      async batch => await batch.recordPullRequests('F1' as TaskId, merge(), undefined, true),
-    );
-    should((await cached.board.recordPullRequests('F1' as TaskId, merge(true))).nudges.length).equal(1);
-  });
-
-  it('should build a plan that names no check from a green merge into the branch it is for, and only then', async () => {
-    const stage = async (link: PrLink, spec = SMALL) =>
-      (await moved(makeTask({}, [link], spec))).task?.work.stage ?? 'work';
-    should(await stage(into('main', true))).equal('built');
-    should(await stage(into('main', false))).equal('work');
-    // Never named by GitHub: nobody can say it is in.
-    should(await stage(pr())).equal('work');
-    should(await stage(into('main'))).equal('work');
-    const next = `${SMALL}\n\n## Repos\n\n- o/r into next`;
-    should(await stage(into('next', false), next)).equal('built');
-    should(await stage(into('main', true), next)).equal('work');
-    should(namesNoCheck(undefined)).equal(false);
-    should(namesNoCheck(`${SMALL}\n\n**Built-check**: the suite`)).equal(false);
-  });
-
-  it('should not build from a merge into another pull request’s branch, also where the plan asks for the merge', async () => {
-    const both = [
-      into('main', true),
-      pr({ number: 2, url: 'https://github.com/o/r/pull/2', baseRefName: 'feat/x', intoDefault: false }),
-    ];
-    const said = await tellingMoved(makeTask({}, both));
-    should(said.task?.work.stage).equal('work');
-    should(said.nudges[0]?.message).containEql('It went into feat/x, and that is not the branch this task is for');
-    should((await moved(makeTask({}, [into('main', true)]))).task?.work.stage).equal('built');
-  });
-});
-
-describe('mayBeBuiltByMerge', () => {
-  it('should say a make task at work with every PR merged and green may be built, and nothing else may', () => {
-    // Act / Assert
-    should(mayBeBuiltByMerge(makeTask())).equal(true);
-    should(mayBeBuiltByMerge(makeTask({}, [pr({ checks: 'pending' })]))).equal(false);
-    // green with no head commit it was read for (an older link, or a rollup of another commit) is not green
-    should(mayBeBuiltByMerge(makeTask({}, [pr({ checksRevision: undefined })]))).equal(false);
-    should(mayBeBuiltByMerge(makeTask({ stage: 'spec' }))).equal(false);
-    should(mayBeBuiltByMerge(makeTask({ kind: 'act' }))).equal(false);
-  });
-});
-
-describe('the watcher write', () => {
-  const update = (checks: PrLink['checks']) => ({
-    link: [],
-    observed: [
-      {
-        url: 'https://github.com/o/r/pull/1',
-        state: 'merged' as const,
-        draft: false,
-        checks,
-        checksSha: HEAD,
-        headRef: 'feat/x',
-        mergedAt: NOW,
-        mergeSha: 'a'.repeat(40),
-      },
+  it.each<[string, string, object, string]>([
+    ['a plan that asks for the merge alone', SPEC, {}, '&F1 merged (next: fy task stage F1 built).'],
+    [
+      'a plan that names a check of its own',
+      OWN,
+      {},
+      '&F1 merged (next: run the check its plan names, then fy task stage F1 built).',
     ],
-    releases: [],
+    ['red checks', SPEC, { checks: 'failing' }, '&F1 merged with red checks (next: fy task stage F1 built).'],
+    [
+      'another branch',
+      SPEC,
+      { baseRef: 'feat/y', intoDefault: false },
+      '&F1 merged into feat/y, which is not the branch it is for (next: fy task stage F1 built).',
+    ],
+    [
+      'another branch, with red checks',
+      SPEC,
+      { baseRef: 'feat/y', intoDefault: false, checks: 'failing' },
+      '&F1 merged into feat/y, which is not the branch it is for, with red checks (next: fy task stage F1 built).',
+    ],
+    [
+      'the branch its plan names',
+      `${SPEC}\n\n## Repos\n\n- o/r into next`,
+      { baseRef: 'next', intoDefault: false },
+      '&F1 merged (next: fy task stage F1 built).',
+    ],
+  ])('%s', async (_name, spec, over, message) => {
+    const { outcome, stored } = await merges(makeTask({}, [opened()], spec), over);
+    should(outcome.nudges.map(({ reason, message: words }) => [reason, words])).deepEqual([['merged', message]]);
+    should(stored().work.stage).equal('work');
+    should(stored().links.prs[0]?.state).equal('merged');
+    should(notes(stored())).deepEqual([LINE]);
   });
-  const open = (): Task => makeTask({}, [pr({ state: 'open', checks: 'pending', mergedAt: null, mergeSha: null })]);
 
-  it('should skip an archived board without an event or error, then move on the next poll after unarchive (round 6)', async () => {
-    let archived = true;
-    const before = open();
-    const world = workWorld([before], { archived: async () => (archived ? 'Old project' : undefined) });
-
-    const skipped = await world.board.recordPullRequests('F1' as TaskId, update('passing'), before.history.at(-1)!.seq);
-    should(skipped).deepEqual({ task: null, nudges: [] });
-    should(world.store.cards.get('F1' as TaskId)).deepEqual(before);
-    should(world.store.cards.get('F1' as TaskId)?.history.filter(event => event.type === 'staged')).deepEqual([]);
-
-    archived = false;
-    const next = await world.board.recordPullRequests('F1' as TaskId, update('passing'), before.history.at(-1)!.seq);
-    should(next.task?.work?.stage).equal('built');
-    should(world.store.cards.get('F1' as TaskId)?.history.filter(event => event.type === 'staged').length).equal(1);
+  it('should name the move to done for a task that builds nothing', async () => {
+    const { outcome } = await merges(makeTask({ kind: 'act', triage: triage({ kind: 'act' }) }, [opened()]));
+    should(outcome.nudges[0]?.message).equal('&F1 merged (next: fy task stage F1 done).');
   });
 
-  it('should only cache in a write whose clash queue is not settled yet, and build once the queue is settled', async () => {
-    // Arrange
-    const world = workWorld([open()]);
+  it('should say it once: another poll of the same merge, and a merge that was there before, say nothing', async () => {
+    const { world, stored } = await merges(makeTask({}, [opened()]));
+    should((await world.board.recordPullRequests(ID, seen())).nudges).deepEqual([]);
+    should(notes(stored())).deepEqual([LINE]);
+    const old = await merges(makeTask({}, [pr({ headRefName: 'feat/x' })]));
+    should(old.outcome.nudges).deepEqual([]);
+    should(notes(old.stored())).deepEqual([]);
+  });
 
-    // Act
-    const deferred = await world.board.githubBatch(
-      async batch => await batch.recordPullRequests('F1' as TaskId, update('passing'), undefined, true),
+  it('should forget the kept done of a planned task once its last pull request is closed without a merge', async () => {
+    const kept = { doneSignalledAt: NOW };
+    const shut = { state: 'closed', mergedAt: null, mergeSha: null };
+    const { stored } = await merges(makeTask(kept, [opened()]), shut);
+    should(stored().work.stage).equal('work');
+    should(stored().work.doneSignalledAt).be.undefined();
+    // With another one still open it is kept, and so is one that was closed before the done.
+    const second = opened({ url: 'https://github.com/o/r/pull/2', number: 2 });
+    should((await merges(makeTask(kept, [opened(), second]), shut)).stored().work.doneSignalledAt).equal(NOW);
+  });
+
+  it('should wait for the last one: with another pull request open nothing is said', async () => {
+    const second = opened({ url: 'https://github.com/o/r/pull/2', number: 2 });
+    const { outcome } = await merges(makeTask({}, [opened(), second]));
+    should(outcome.nudges).deepEqual([]);
+    const closed = { ...second, state: 'closed' as const };
+    should((await merges(makeTask({}, [opened(), closed]))).outcome.nudges).have.length(1);
+  });
+
+  it('should say nothing of a task that is over or dropped', async () => {
+    for (const task of [
+      makeTask({ stage: 'built', milestones: { builtAt: NOW } }, [opened()]),
+      makeTask({ stage: 'done' }, [opened()]),
+      { ...makeTask({}, [opened()]), dropped: { at: NOW, reason: 'no' } } as Task,
+    ])
+      should((await merges(task)).outcome.nudges).deepEqual([]);
+  });
+
+  it('should end the task of a lead that said done before, and tell it nothing', async () => {
+    const { outcome, stored } = await merges(makeTask({ doneSignalledAt: NOW }, [opened()]));
+    should(stored().work.stage).equal('done');
+    should(stored().work.doneSignalledAt).equal(undefined);
+    should(outcome.nudges).deepEqual([]);
+  });
+
+  it('should say it in the write that only caches, and end a kept done once the clash queue is settled', async () => {
+    const world = workWorld([makeTask({ doneSignalledAt: NOW }, [opened()])]);
+    await world.board.githubBatch(async batch => {
+      await batch.recordPullRequests(ID, seen(), undefined, true);
+      should(world.store.cards.get(ID)?.work.stage).equal('work');
+    });
+    should(world.store.cards.get(ID)?.work.stage).equal('done');
+    const told = workWorld([makeTask({}, [opened()])]);
+    const cached = await told.board.githubBatch(
+      async batch => await batch.recordPullRequests(ID, seen(), undefined, true),
     );
-    const cached = world.store.cards.get('F1' as TaskId);
-    const built = await world.board.recordPullRequests('F1' as TaskId, update('passing'));
-
-    // Assert
-    should(deferred.task?.work?.stage).equal('work');
-    should(cached?.links.prs[0]?.state).equal('merged');
-    should(cached?.history.filter(event => event.type === 'staged')).deepEqual([]);
-    should(built.task?.work?.stage).equal('built');
+    should(cached.nudges).have.length(1);
   });
 
-  it('should move the task in the same write that records the merge, once', async () => {
-    // Arrange
-    const world = workWorld([open()]);
-
-    // Act
-    const outcome = await world.board.recordPullRequests('F1' as TaskId, update('passing'));
-    const again = await world.board.recordPullRequests('F1' as TaskId, update('passing'));
-
-    // Assert
-    const task = world.store.cards.get('F1' as TaskId);
-    should(outcome.task?.work?.stage).equal('built');
-    should(task?.work?.stage).equal('built');
-    should(task?.links.prs[0]?.state).equal('merged');
-    should(task?.history.filter(event => event.type === 'staged').length).equal(1);
-    should(again.task).equal(null);
+  it('should skip an archived board without an event or error, and say it on the next poll after the unarchive', async () => {
+    let archived = true;
+    const before = makeTask({}, [opened()]);
+    const world = workWorld([before], { archived: async () => (archived ? 'Old project' : undefined) });
+    const at = before.history.at(-1)?.seq;
+    should(await world.board.recordPullRequests(ID, seen(), at)).deepEqual({ task: null, nudges: [] });
+    should(world.store.cards.get(ID)).deepEqual(before);
+    archived = false;
+    should((await world.board.recordPullRequests(ID, seen(), at)).nudges).have.length(1);
   });
+});
 
-  it('should not build on a green that is not the head’s: the rollup of another commit, or none, is not evidence (G8)', async () => {
-    // Arrange: the same merge, green on a commit that is not the head (no `checksSha` is carried), then no PR head at all
-    const world = workWorld([open()]);
-    const notHead = { ...update('pending'), observed: [{ ...update('passing').observed[0]!, checksSha: undefined }] };
-
-    // Act
-    await world.board.recordPullRequests('F1' as TaskId, notHead);
-
-    // Assert
-    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('work');
-  });
-
-  it('should leave the stage when the spec asks for more than a green merge, however green it is', async () => {
-    // Arrange
-    const spec = SPEC.replace('merged green', 'Do not mark built when merged green. Run the local smoke test first.');
-    const world = workWorld([
-      { ...open(), work: { ...open().work!, spec: workSpecOf({ version: 1, markdown: spec }) } },
-    ]);
-
-    // Act
-    await world.board.recordPullRequests('F1' as TaskId, update('passing'));
-
-    // Assert
-    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('work');
-  });
-
-  it('should leave the stage while the task still waits on a task that is not done, the way the stage move does', async () => {
-    // Arrange
-    const waiting = { ...open(), dependsOn: [{ task: { id: 'F2' }, until: 'shipped' as const }] };
-    const world = workWorld([waiting, workTask({ kind: 'act', stage: 'work' }, { id: 'F2' })]);
-
-    // Act
-    await world.board.recordPullRequests('F1' as TaskId, update('passing'));
-    const stage = await refusal(world.work.move('F1' as TaskId, { stage: 'built' }, { kind: 'owner' }));
-
-    // Assert
-    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('work');
-    should(stage.code).equal('blocked-by');
-  });
-
-  it('should record the merge and leave the stage while the checks are not green', async () => {
-    // Arrange
-    const world = workWorld([open()]);
-
-    // Act
-    await world.board.recordPullRequests('F1' as TaskId, update('failing'));
-
-    // Assert
-    const task = world.store.cards.get('F1' as TaskId);
-    should(task?.work?.stage).equal('work');
-    should(task?.links.prs[0]?.state).equal('merged');
+describe('isMergedIn', () => {
+  it('should be so only when GitHub named the branch and it is the one the task is for', () => {
+    const into = (over: Partial<PrLink>, spec = SPEC) => isMergedIn(makeTask({}, [pr(over)], spec));
+    should(into({ baseRefName: 'main', intoDefault: true })).equal(true);
+    should(into({ baseRefName: 'feat/y', intoDefault: false })).equal(false);
+    should(into({})).equal(false);
+    should(into({ baseRefName: 'main' })).equal(false);
+    should(into({ baseRefName: 'next', intoDefault: false }, `${SPEC}\n\n## Repos\n\n- o/r into next`)).equal(true);
+    should(isMergedIn(makeTask({}, []))).equal(false);
   });
 });
 
 describe('a PR covers the spec version it was linked under', () => {
   const v2 = (prs: readonly PrLink[]): Task => makeTask({ spec: workSpecOf({ version: 2, markdown: SPEC }) }, prs);
 
-  it('should not build a superseding spec from the sole PR of the version it replaced', async () => {
-    const old = pr({ specVersion: 1 });
-    const task = v2([old]);
-
-    should(mayBeBuiltByMerge(task)).equal(false);
-    should((await moved(task)).task).equal(null);
-  });
-
-  it('should read a PR linked before versions were kept as version 1, and build from one linked under the version that stands', async () => {
-    const task = v2([pr({ specVersion: 2 })]);
-
-    should(mayBeBuiltByMerge(makeTask({}, [pr()]))).equal(true);
-    should(mayBeBuiltByMerge(v2([pr()]))).equal(false);
-    should(mayBeBuiltByMerge(task)).equal(true);
-    should((await moved(task)).task?.work?.stage).equal('built');
-  });
-
-  it('should keep the older version’s merged PR as history beside the one that builds the version that stands', () => {
-    const history = pr({ specVersion: 1 });
-    const current = pr({ specVersion: 2, url: 'https://github.com/o/r/pull/2', number: 2 });
-
-    should(mayBeBuiltByMerge(v2([history, current]))).equal(true);
-    should(mayBeBuiltByMerge(v2([history, { ...current, checks: 'pending' }]))).equal(false);
+  it('should count the merge of a PR of the version that stands, one linked before versions were kept as version 1', () => {
+    should(mergedAll(makeTask({}, [pr()]))).equal(true);
+    should(mergedAll(v2([pr()]))).equal(false);
+    should(mergedAll(v2([pr({ specVersion: 1 })]))).equal(false);
+    should(mergedAll(v2([pr({ specVersion: 1 }), pr({ specVersion: 2 })]))).equal(true);
   });
 
   describe('the facts others wait on read the SAME selection', () => {
@@ -795,7 +548,7 @@ describe('a PR covers the spec version it was linked under', () => {
   });
 });
 
-describe('a revised spec is built by the kept branch’s PR, linked again for it', () => {
+describe('a revised spec counts the kept branch’s PR once it is linked again for it', () => {
   const URL1 = 'https://github.com/o/r/pull/1';
   const revised = (): Task => {
     const base = makeTask({ spec: workSpecOf({ version: 2, markdown: SPEC }) }, [
@@ -820,17 +573,17 @@ describe('a revised spec is built by the kept branch’s PR, linked again for it
     releases: [],
   });
 
-  it('should not build v2 from the merge of a PR that was never linked again for it', async () => {
+  it('should say nothing of the merge of a PR that was never linked again for v2', async () => {
     const world = workWorld([revised()]);
 
     await world.board.recordPullRequests('F1' as TaskId, mergedGreen([]));
 
     const task = world.store.cards.get('F1' as TaskId);
-    should(task?.work?.stage).equal('work');
+    should(notes(task)).deepEqual([]);
     should(task?.links.prs[0]?.state).equal('merged');
   });
 
-  it('should build v2 once the PR is linked again for it and then merges green (only what happens after counts)', async () => {
+  it('should say v2 merged once the PR is linked again for it and then merges (only what happens after counts)', async () => {
     const world = workWorld([revised()]);
     const linking = { ...mergedGreen([{ url: URL1, because: "its head branch feat/x is the task's branch" }]) };
 
@@ -842,7 +595,7 @@ describe('a revised spec is built by the kept branch’s PR, linked again for it
       ] as never,
     });
     const linked = world.store.cards.get('F1' as TaskId);
-    should(linked?.work?.stage).equal('work');
+    should(notes(linked).some(text => text.includes('merged'))).equal(false);
     should(linked?.links.prs.map(each => each.specVersion)).deepEqual([1, 2]);
 
     const later = new Date(Date.parse(NOW) + 60_000).toISOString();
@@ -852,7 +605,7 @@ describe('a revised spec is built by the kept branch’s PR, linked again for it
       observed: [{ ...green.observed[0], mergedAt: later }] as never,
     });
 
-    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('built');
+    should(notes(world.store.cards.get(ID)).at(-1)).match(/^PR #1 merged/u);
   });
 });
 
@@ -892,7 +645,7 @@ describe('a re-linked PR counts only what happens after the link (r6)', () => {
     releases: [],
   });
 
-  it('should never build v2 from a merge timestamped before the re-link (stale: open at 09:59 then merged), and say why', async () => {
+  it('should never count for v2 a merge timestamped before the re-link (stale: open at 09:59 then merged), and say why', async () => {
     const world = workWorld([revised(later(60_000))]);
 
     await world.board.recordPullRequests('F1' as TaskId, observedMerge(later(0)));
@@ -905,12 +658,12 @@ describe('a re-linked PR counts only what happens after the link (r6)', () => {
     ).be.true();
   });
 
-  it('should build v2 from a merge after the re-link, with checks observed for the head', async () => {
+  it('should count for v2 a merge after the re-link', async () => {
     const world = workWorld([revised(later(-60_000))]);
 
     await world.board.recordPullRequests('F1' as TaskId, observedMerge(later(0)));
 
-    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('built');
+    should(notes(world.store.cards.get(ID)).at(-1)).match(/^PR #1 merged/u);
   });
 
   const headOf = (head: string | undefined) => {
@@ -918,10 +671,10 @@ describe('a re-linked PR counts only what happens after the link (r6)', () => {
     return { ...merge, observed: [{ ...merge.observed[0], headRef: head }] as never };
   };
 
-  it("E3'f: a re-link with no cached head stays provisional: a merge that names no branch builds nothing, and one from ANOTHER branch is removed with the refusal said", async () => {
+  it("E3'f: a re-link with no cached head stays provisional: a merge that names no branch says nothing, and one from ANOTHER branch is removed with the refusal said", async () => {
     const unnamed = workWorld([revised(later(-60_000))]);
     await unnamed.board.recordPullRequests('F1' as TaskId, headOf(undefined));
-    should(unnamed.store.cards.get('F1' as TaskId)?.work?.stage).equal('work');
+    should(notes(unnamed.store.cards.get(ID)).some(text => /^PR #1 merged:/u.test(text))).equal(false);
     should(livePrs(unnamed.store.cards.get('F1' as TaskId) as Task)).have.length(0);
     should(unnamed.store.cards.get('F1' as TaskId)?.links.prs.map(each => each.specVersion)).deepEqual([1, 2]);
 
@@ -939,12 +692,12 @@ describe('a re-linked PR counts only what happens after the link (r6)', () => {
     ).be.true();
   });
 
-  it("E3'f: a poll that names the kept branch confirms the re-link and the merge then builds", async () => {
+  it("E3'f: a poll that names the kept branch confirms the re-link and the merge then counts", async () => {
     const world = workWorld([revised(later(-60_000))]);
     await world.board.recordPullRequests('F1' as TaskId, headOf(undefined));
-    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('work');
+    should(notes(world.store.cards.get(ID)).some(text => /^PR #1 merged:/u.test(text))).equal(false);
     await world.board.recordPullRequests('F1' as TaskId, headOf('feat/x'));
-    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('built');
+    should(notes(world.store.cards.get(ID)).at(-1)).match(/^PR #1 merged/u);
   });
 
   it('should let a closed row reopened on the kept branch be linked again, from GitHub’s fresh word', async () => {

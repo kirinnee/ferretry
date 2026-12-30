@@ -9,12 +9,13 @@
 import { useQuoteSource, useViewPlace } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { ArrowLeft } from 'lucide-react';
-import { Component, type ErrorInfo, type KeyboardEvent, type ReactNode, useEffect } from 'react';
+import { Component, type ErrorInfo, type KeyboardEvent, type ReactNode, useEffect, useState } from 'react';
 import { formatTaskRef, parseTaskRef, type TaskId } from '../../../contract/index.ts';
 import { type BoardMachine, useBoardTask } from '../../hooks/use-board.ts';
 import type { FerretNames } from '../../lib/board-present.ts';
 import type { DaemonBoardStore } from '../../lib/board-store.ts';
 import { TaskReferences } from '../task-references.tsx';
+import { LeadsHere, type ShowItself } from './task-joined.tsx';
 import { TaskPage } from './task-page.tsx';
 
 export interface BoardDetailProps {
@@ -80,6 +81,9 @@ export function BoardDetail(props: BoardDetailProps) {
   const label = ref.ok ? formatTaskRef(ref.value) : taskId;
   // The SHELL's id for this machine: the message box is registered under it, the board's own "this" names no machine there.
   const daemon = useViewPlace()?.daemon;
+  // A joined task that is read by itself, on the page that was opened for `on`.
+  const [aside, setAside] = useState<{ readonly on: string; readonly id: TaskId } | null>(null);
+  const itself = aside?.on === taskId ? aside.id : undefined;
   const quoted = useQuoteSource(ref.ok && daemon !== undefined ? { daemon, token: label } : undefined);
   return (
     <article
@@ -108,7 +112,13 @@ export function BoardDetail(props: BoardDetailProps) {
       )}
       {ref.ok ? (
         <TaskErrorBoundary key={`${String(machine.connection.daemonId)}/${label}`} label={label}>
-          <LoadedTask {...props} id={ref.value.id} />
+          <LoadedTask
+            key={itself ?? ref.value.id}
+            {...props}
+            id={itself ?? ref.value.id}
+            itself={itself !== undefined}
+            onItself={id => setAside(id === null ? null : { on: taskId, id })}
+          />
         </TaskErrorBoundary>
       ) : (
         <p className="fy-board-detail__empty" role="status">
@@ -119,10 +129,14 @@ export function BoardDetail(props: BoardDetailProps) {
   );
 }
 
-function LoadedTask(props: BoardDetailProps & { readonly id: TaskId }) {
-  const { store, machine, id, onNavigate, onTitle } = props;
+function LoadedTask(
+  props: BoardDetailProps & { readonly id: TaskId; readonly itself: boolean; readonly onItself: ShowItself },
+): ReactNode {
+  const { store, machine, id, itself, onItself, onNavigate, onTitle } = props;
   const state = useBoardTask(store, machine.connection, id);
-  const title = state.task?.title;
+  // Its number leads to the task it was joined into, unless the reader asked for this one.
+  const end = itself ? undefined : state.task?.joinedInto?.id;
+  const title = end === undefined ? state.task?.title : undefined;
   useEffect(() => {
     if (title !== undefined) onTitle?.(title);
   }, [title, onTitle]);
@@ -134,6 +148,13 @@ function LoadedTask(props: BoardDetailProps & { readonly id: TaskId }) {
       </p>
     );
   }
+  if (end !== undefined)
+    return (
+      <>
+        <LeadsHere end={end} old={id} onItself={onItself} />
+        <LoadedTask key={end} {...props} id={end} />
+      </>
+    );
   // The words of a task are proved against the ferret that works it (its owner, or the one it was handed to): that is what lets a /skill,
   // %terminal or %browser in them prove and open beside THAT ferret's chat.
   if (state.task !== null)
@@ -145,7 +166,7 @@ function LoadedTask(props: BoardDetailProps & { readonly id: TaskId }) {
         shown={{ task: state.task.id }}
         store={store}
       >
-        <TaskPage key={id} {...props} task={state.task} />
+        <TaskPage key={id} {...props} onItself={onItself} task={state.task} />
       </TaskReferences>
     );
   if (state.status === 'error') {

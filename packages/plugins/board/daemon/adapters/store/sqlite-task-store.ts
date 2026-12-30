@@ -82,6 +82,8 @@ import { workAtSql } from './work-at.ts';
 import { readWorkAt } from '../../lib/work/work-at.ts';
 import { WorkTree } from './work-tree.ts';
 import { MAX_COUNTER, type TaskWriteHost, writeTask } from './task-write.ts';
+import { writeTogether } from './task-write-together.ts';
+import type { TogetherStore, TogetherWrite } from '../../lib/board/merge/ports.ts';
 import { counterStatement, eventStatement, linkStatements, self, staleError, stampOf } from './write-parts.ts';
 
 /** A stored card that does not parse: refused a write, and said so on a read (never served, never replaced). */
@@ -198,7 +200,7 @@ interface Loaded {
   readonly closedAt: string | null;
 }
 
-export class SqliteTaskStore implements BoardStore {
+export class SqliteTaskStore implements BoardStore, TogetherStore {
   /** The tree rules of a write: depth, and the tasks below a moved topic or parent (`work-tree.ts`). */
   private readonly tree: WorkTree;
   /** Which topics a write may have put to work (`topic-wake.ts`). */
@@ -428,6 +430,21 @@ export class SqliteTaskStore implements BoardStore {
       }
       return await writeTask(this.writing, id, decide, stamp, options, guard);
     });
+  }
+
+  /** Several tasks in one write (`task-write-together.ts`): a merge, and its undo. */
+  async writeTogether<T>(
+    ids: readonly TaskId[],
+    decide: (held: ReadonlyMap<TaskId, Task>) => Promise<TogetherWrite<T>>,
+    stamp?: WriteStamp,
+  ): Promise<T> {
+    return await writeTogether(
+      this.writing,
+      ids,
+      decide,
+      stamp,
+      async asked => (await this.replayOf(asked)) !== undefined,
+    );
   }
 
   /** A watch that starts on a stored card keeps its topic too, whatever lane the card is in. */
@@ -848,7 +865,7 @@ export class SqliteTaskStore implements BoardStore {
   private async factLinksOf(ids: readonly string[]): Promise<readonly (FactLink & { readonly card_id: string })[]> {
     if (ids.length === 0) return [];
     const rows = await this.db.read<FactLink & { card_id: string }>(
-      `SELECT card_id, kind, ref, state, state_at FROM card_links WHERE card_id IN (${marks(ids.length)}) AND (kind IN ('file', 'undepended', 'asked-at', 'topic-at') OR (kind = 'depends' AND state IS NOT NULL))`,
+      `SELECT card_id, kind, ref, state, state_at FROM card_links WHERE card_id IN (${marks(ids.length)}) AND (kind IN ('file', 'undepended', 'asked-at', 'topic-at', 'leave-at') OR (kind = 'depends' AND state IS NOT NULL))`,
       ids,
     );
     if (!rows.ok && rows.error.kind === 'too-large' && ids.length > 1) {

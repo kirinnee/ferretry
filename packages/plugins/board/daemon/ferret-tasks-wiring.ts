@@ -61,7 +61,7 @@ export const ferretLife = (
     task: reads.task,
     readOnly: reads.readOnly,
     answered: reads.answered,
-    signalled: async (ferret, words, how) => await ferretTasks.signalled(ferret, words, how),
+    signalled: async (ferret, words, still) => await ferretTasks.signalled(ferret, words, still),
     lastRan: reads.lastRan,
     nowMs: () => kernel.clock.nowMs(),
     sleep: async (ms, signal) =>
