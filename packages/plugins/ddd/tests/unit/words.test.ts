@@ -92,7 +92,7 @@ describe('what ddd says', () => {
   test('the reviewer is told the same border, what is a finding and what is not one by itself', () => {
     const text = reviewText(over, 'F12', 'fy');
     expect(text).toContain('Named crossings: Stock (needs the free amount)');
-    expect(text).toContain('that is no named crossing is a finding');
+    expect(text).toContain('that is no named crossing is a finding of its own, never minor.');
     expect(text).toContain('A folder of no context (root files, docs, shared tools) is not one by itself.');
   });
 
