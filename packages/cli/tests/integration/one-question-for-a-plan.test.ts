@@ -151,7 +151,7 @@ it('the ferret closes the item that shows a plan: the answer of that very comman
     `the spec of &${id} still waits for the owner's yes, and no open item of yours shows it now`,
   );
   // On an item again: nothing is missing, so closing another one says nothing.
-  expect(await said(add('Red paint for Sunday', [...gotIt(), links(id)]))).toEqual([0, expect.any(String)]);
+  expect(await said(add('Moon calendar', [...gotIt(), links(id)]))).toEqual([0, expect.any(String)]);
   expect(await said(add('Oak seats', gotIt()))).toEqual([0, expect.any(String)]);
   const seats = (await fresh()).find(row => row.title === 'Oak seats');
   const other = await daemon.fy('f1', ['agenda', 'done', seats?.id ?? '', '--reason', 'said elsewhere']);
