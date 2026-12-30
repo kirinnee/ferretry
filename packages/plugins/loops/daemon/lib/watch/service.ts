@@ -38,7 +38,7 @@ import {
   namesGh,
 } from './approval.ts';
 import type { WatchSpec } from '../../../contract/index.ts';
-import { type LeadMode, RESTART_HINT, standsAlone } from './look.ts';
+import { type LeadMode, NewPages, RESTART_HINT, standsAlone } from './look.ts';
 import type { GithubReader } from './probes.ts';
 import { endFacts } from './window-end.ts';
 import { DAY_MS } from './step.ts';
@@ -83,7 +83,11 @@ export interface WatchServiceDeps {
 }
 
 export class WatchService {
-  constructor(private readonly deps: WatchServiceDeps) {}
+  private readonly pages: NewPages;
+
+  constructor(private readonly deps: WatchServiceDeps) {
+    this.pages = new NewPages(() => deps.clock.nowMs());
+  }
 
   async start(asker: Asker, requestId: string, task: string, request: WatchStartRequest): Promise<WatchRow> {
     const { caller } = asker;
@@ -169,7 +173,9 @@ export class WatchService {
     if (spec.probe.kind === 'github' && !(await this.deps.github?.own?.(spec.probe.target, lead).catch(() => false)))
       return false;
     const stands = standsAlone(await this.deps.leadMode(lead, spec).catch(() => 'unknown' as const), spec, folder);
-    return stands === 'free' || stands === 'look';
+    if (stands === 'free') return true;
+    // The last question, for it takes a place: a page the ferret may not open by a command of its own is counted by its address.
+    return stands === 'look' && (spec.probe.kind !== 'http' || this.pages.take(lead, spec.probe.target));
   }
 
   /**

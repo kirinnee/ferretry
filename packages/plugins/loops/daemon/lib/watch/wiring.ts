@@ -101,11 +101,10 @@ export function buildWatches(input: {
     },
   };
   const github = githubReader({ pulls: input.pulls, board: input.board });
-  // The probe runner asks the timer (built below) before every launch: a late reference, set once the timer exists.
-  let stillApproved: (...asked: Parameters<WatchTimer['stillApproved']>) => ReturnType<WatchTimer['stillApproved']> =
-    async () => false;
+  // The probe runner asks the timer (built below) before every launch: a late reference, and until it is there the answer is no.
+  let asked: Pick<WatchTimer, 'stillApproved'> | undefined;
   const runner = new ProbeRunner({
-    confirm: (approved, folder) => stillApproved(approved, folder),
+    confirm: async (approved, folder) => (await asked?.stillApproved(approved, folder)) ?? false,
     spawn: kernel.spawn,
     clock: kernel.clock,
     // Without Terminals there is no limits slice to offer: the command runs as given (still sealed, still bounded).
@@ -148,7 +147,7 @@ export function buildWatches(input: {
     filters: new WatchFilters(input.decisions, (what, detail) => kernel.log.warn(`loops: ${what}`, detail)),
     warn: (what, detail) => kernel.log.warn(`loops: ${what}`, detail),
   });
-  stillApproved = (approved, folder) => timer.stillApproved(approved, folder);
+  asked = timer;
   const service = new WatchService({
     store,
     leadMode,

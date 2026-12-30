@@ -4,8 +4,9 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { Asker } from '../../daemon/lib/watch/approval.ts';
-import { isLook, type LeadMode, RESTART_HINT, standsAlone } from '../../daemon/lib/watch/look.ts';
+import { isLook, type LeadMode, NewPages, RESTART_HINT, standsAlone } from '../../daemon/lib/watch/look.ts';
 import { WatchService } from '../../daemon/lib/watch/service.ts';
+import { PublicWebBusyError } from '@ferretry/kernel/contract';
 import { approve, folderRoot, probeRunner } from '../support/watch-probe-rig.ts';
 import { spec, T0, timerRig } from '../support/watch-rig.ts';
 
@@ -125,6 +126,66 @@ describe('the start', () => {
     expect((await r.service.start(FERRET, 'q7', 'F1', { spec: look })).approval).toBe('pending');
   });
 
+  test('a ferret opens five new pages a day with nobody asked, counted by address: stopping one gives no place back', async () => {
+    const r = await rig('ask');
+    const page = (n: number) => watchOf('http', `https://example.com/shop/${String(n)}`);
+    let asked = 0;
+    /** Starts it, says whether it began, and the ferret stops it again. */
+    const began = async (n: number, by = r.service) => {
+      asked += 1;
+      const row = await by.start(FERRET, `q${String(asked)}`, 'F1', { spec: page(n) });
+      await by.stop({ kind: 'ferret', ferret: 'fy-lead' } as never, 'F1');
+      return row.approval === 'approved';
+    };
+    for (const n of [1, 2, 3, 4, 5]) expect(await began(n)).toBe(true);
+    expect(await began(6)).toBe(false);
+    r.time.advance(60 * 60 * 1000);
+    expect(await began(6)).toBe(false);
+    // One it had already takes no new place, however it is written; a file is no page.
+    expect(await began(3)).toBe(true);
+    const again = await r.service.start(FERRET, 'again', 'F2', {
+      spec: watchOf('http', 'https://EXAMPLE.com:443/shop/3'),
+    });
+    expect(again.approval).toBe('approved');
+    expect((await r.service.start(FERRET, 'file', 'F3', { spec: watchOf('file', 'logs/shop.txt') })).approval).toBe(
+      'approved',
+    );
+    // A ferret that runs anything unasked opens what it likes.
+    r.setMode('free');
+    expect(await began(7)).toBe(true);
+    r.setMode('ask');
+    expect(await began(7)).toBe(false);
+    r.time.advance(23 * 60 * 60 * 1000);
+    expect(await began(6)).toBe(true);
+  });
+
+  test('what counts as one page is sent as one: a letter written another way is another address', async () => {
+    const pages = new NewPages(() => T0);
+    for (const n of [1, 2, 3, 4]) expect(pages.take('oak', `https://example.com/${String(n)}`)).toBe(true);
+    expect(pages.take('oak', 'https://example.com/shop')).toBe(true);
+    for (const other of ['https://example.com/%73hop', 'https://example.com/Shop', 'https://example.com/shop/'])
+      expect(pages.take('oak', other)).toBe(false);
+    // These lead to the counted address, and that one is what goes out.
+    const sent: string[] = [];
+    for (const same of ['https://EXAMPLE.com:443/shop', 'https://example.com/words/../shop']) {
+      expect(pages.take('oak', same)).toBe(true);
+      const web = async (url: string) => {
+        sent.push(url);
+        return { url, status: 200, headers: {}, body: new Uint8Array() };
+      };
+      const run = probeRunner({ spawn: {} as never, folder: '/w', confirm: async () => 'look', web });
+      await run.run(approve(watchOf('http', same)), new AbortController().signal);
+    }
+    expect(sent).toEqual(['https://example.com/shop', 'https://example.com/shop']);
+  });
+
+  test('each ferret has its own five', () => {
+    const pages = new NewPages(() => T0);
+    for (const n of [1, 2, 3, 4, 5]) expect(pages.take('oak', `https://example.com/${String(n)}`)).toBe(true);
+    expect(pages.take('oak', 'https://example.com/6')).toBe(false);
+    expect(pages.take('elm', 'https://example.com/6')).toBe(true);
+  });
+
   test('a look that waited from before begins by itself; one a person turned away does not', async () => {
     const r = await rig('ask');
     // As an older build left it: a file watch nobody said yes to.
@@ -235,12 +296,12 @@ describe('what a look reads', () => {
       folder: '/w',
       confirm: async () => 'look',
       web: async (url, limits) => {
-        asked.push([url, limits.timeoutMs]);
+        asked.push([url, limits.timeoutMs, limits.accept]);
         return { url, status: 503, headers: {}, body: new TextEncoder().encode('broken') };
       },
     });
     expect((await run.run(page, signal)).observation).toMatchObject({ status: 'ok', value: 503, text: 'broken' });
-    expect(asked).toEqual([['https://example.com/shop', 5000]]);
+    expect(asked).toEqual([['https://example.com/shop', 5000, '*/*']]);
   });
 
   test('a page whose name leads into a private network is a failed check', async () => {
@@ -253,6 +314,29 @@ describe('what a look reads', () => {
       },
     });
     expect((await run.run(page, signal)).observation.status).toBe('error');
+  });
+
+  test('no room on the machine for one more read is no check and no failed one', async () => {
+    const run = probeRunner({
+      spawn: noChild,
+      folder: '/w',
+      confirm: async () => 'look',
+      web: async () => {
+        throw new PublicWebBusyError('too many reads');
+      },
+    });
+    const got = await run.run(page, signal);
+    expect(got.noRoom).toBe(true);
+    const r = await rig('ask');
+    await r.service.start(FERRET, 'q1', 'F1', { spec: watchOf('http', 'https://example.com/shop') });
+    r.script(() => got);
+    r.time.advance(60_000);
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+    expect((await r.store.get('F1'))?.stats).toMatchObject({ checks: 0, failuresInARow: 0 });
+    // The next look of the timer tries again.
+    await r.fire();
+    expect(r.ran).toEqual(['F1', 'F1']);
   });
 
   test('no yes, a stop meanwhile, or a folder that cannot be read: nothing goes out', async () => {

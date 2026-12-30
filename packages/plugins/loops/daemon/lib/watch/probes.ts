@@ -10,22 +10,29 @@
  * "probe failed"), never an exception: a watch must not fall silent because a probe could not run.
  */
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import type { ChildHandle, Clock, PublicWebPort, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
+import {
+  type ChildHandle,
+  type Clock,
+  PublicWebBusyError,
+  type PublicWebPort,
+  type RootHandle,
+  type SpawnPort,
+} from '@ferretry/kernel/contract';
 import { requestDigest } from '@ferretry/kernel/worker-db';
 import { milliseconds, type Result } from '@ferretry/std';
 import { MAX_OBSERVATION_TEXT, type Observation, type Probe } from '../../../contract/index.ts';
 import type { ApprovedWatch } from './approval.ts';
 import { type Clipped, clipHead, clipTail } from './clip.ts';
-import { isSecretLook } from './look.ts';
+import { isSecretLook, pageAddress } from './look.ts';
 
 /** The largest body an http probe accepts (curl's `--max-filesize`; a bigger one is a failed probe). */
 const MAX_PROBE_BYTES = 1024 * 1024;
 /** What a stream keeps of a child's output: the LAST bytes of a command (a log's news is at its end), the first of a body. */
 const KEEP_TAIL_BYTES = 64 * 1024;
 const KEEP_HEAD_BYTES = 64 * 1024;
-/** The guarded read of a page: its headers, and the longest it may take (the kernel's own limit). */
+/** The guarded read of a page: its headers, and the longest it may take. Four such reads run on the whole machine and the Registry reads through them too, so a slow page gives its place back soon. */
 const MAX_PAGE_HEADER_BYTES = 64 * 1024;
-const LONGEST_PAGE_MS = 30_000;
+const LONGEST_PAGE_MS = 10_000;
 /** An http reading's last line is the status: this much of the end is enough to find it. */
 const STATUS_TAIL_BYTES = 256;
 /** How long after the child is gone its pipes may stay open (a grandchild holding one) before they are given up. */
@@ -74,6 +81,8 @@ export interface ProbeRun {
   readonly observation: Observation;
   /** When the probe began, for the "finished within its timeout" rule. */
   readonly startedAtMs: number;
+  /** Nothing was looked at, for the machine had no room for it: no check, and no failed one. It is asked again at the next look of the timer. */
+  readonly noRoom?: true;
 }
 
 type Finish = (status: Observation['status'], rest?: Omit<Observation, 'at' | 'status'>) => ProbeRun;
@@ -218,11 +227,19 @@ export class ProbeRunner {
     const stands = await this.deps.confirm(approved, folder.value);
     if (stands === 'free') return await this.child(approved, httpArgv(probe), probe, signal, finish, 'http');
     if (stands === false || signal.aborted) return finish('error');
-    const got = await this.deps.web.get(probe.target, {
-      maxBytes: MAX_PROBE_BYTES,
-      maxHeaderBytes: MAX_PAGE_HEADER_BYTES,
-      timeoutMs: Math.min(LONGEST_PAGE_MS, probe.timeoutSec * 1000),
-    });
+    const got = await this.deps.web
+      .get(pageAddress(probe.target), {
+        maxBytes: MAX_PROBE_BYTES,
+        maxHeaderBytes: MAX_PAGE_HEADER_BYTES,
+        timeoutMs: Math.min(LONGEST_PAGE_MS, probe.timeoutSec * 1000),
+        // As `curl` asks: a page may answer another one with something else.
+        accept: '*/*',
+      })
+      .catch((error: unknown) => {
+        if (error instanceof PublicWebBusyError) return undefined;
+        throw error;
+      });
+    if (got === undefined) return { ...finish('error'), noRoom: true };
     if (signal.aborted) return finish('error');
     return finish('ok', decide(clipHead(new TextDecoder().decode(got.body)), { value: got.status }));
   }
