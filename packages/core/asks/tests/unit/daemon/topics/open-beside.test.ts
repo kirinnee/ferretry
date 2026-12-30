@@ -13,11 +13,23 @@ let rig: AsksRig;
 let topics: TopicsService;
 let call: ReturnType<typeof routeDispatcher>;
 let maskFails = false;
+let kindFails = false;
 
 beforeAll(async () => {
   rig = await asksRig({ now: NOW });
+  const store = rig.store();
   topics = new TopicsService({
-    store: rig.store(),
+    store: new Proxy(store, {
+      get(target, key) {
+        const value: unknown = Reflect.get(target, key, target);
+        if (typeof value !== 'function') return value;
+        return async (...args: readonly [{ readonly sql?: string }]) => {
+          if (kindFails && key === 'rows' && args[0].sql?.startsWith('SELECT (NOT CASE') === true)
+            throw new Error('the kind cannot be read');
+          return await (value.apply(target, args) as Promise<unknown>);
+        };
+      },
+    }),
     asks: rig.service(),
     clock: { now: NOW },
     publish: { changed: () => undefined },
@@ -193,6 +205,16 @@ describe('the answer to a new item', () => {
       expect(said).not.toContain(way);
       expect(said).toContain('you cannot rewrite it. Tell them');
     }
+  });
+
+  test('a refusal stays the refusal it was when nobody can say whether the two could be joined', async () => {
+    await add(agentIn('amber-dock'), { title: 'Rope for the small boat' });
+    kindFails = true;
+    const refused = await post(agentIn('birch-dock'), { title: 'Rope of the small boat' }).finally(() => {
+      kindFails = false;
+    });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain('you cannot rewrite it. Tell them');
   });
 
   test('leaves out what the owner answered', async () => {

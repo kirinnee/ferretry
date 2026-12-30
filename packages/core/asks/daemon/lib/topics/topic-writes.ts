@@ -113,7 +113,10 @@ export const topicRefusal = async (
 
 const TELLS_SQL = `SELECT ${TOLD_SQL} AS tells FROM ask_objects o WHERE o.ask_id = ? LIMIT 1`;
 
-/** The open ones of another living ferret that a new item of this `type` could stand with: of its kind, and none the join refuses. */
+/**
+ * The open ones of another living ferret that a new item of this `type` could stand with: of its kind, and none the join refuses. One that cannot be
+ * asked about is none: the refusal is what counts, and it stands without the way.
+ */
 const withJoins = async (
   ctx: TopicsContext,
   verdicts: readonly NearVerdict[],
@@ -124,9 +127,11 @@ const withJoins = async (
       const { item, own } = verdict;
       if (own || item.page !== true || item.answered === true || item.gone !== undefined) return verdict;
       const id = numberOf(item.id);
-      const [kind] = await ctx.deps.store.rows<{ tells: number }>({ sql: TELLS_SQL, params: [id] });
-      const joins = (kind?.tells === 1) === (type === 'got-it') && (await mayStand(ctx, id));
-      return { ...verdict, item: { ...item, joins } };
+      const takes = async (): Promise<boolean> => {
+        const [kind] = await ctx.deps.store.rows<{ tells: number }>({ sql: TELLS_SQL, params: [id] });
+        return (kind?.tells === 1) === (type === 'got-it') && (await mayStand(ctx, id));
+      };
+      return { ...verdict, item: { ...item, joins: await takes().catch(() => false) } };
     }),
   );
 
