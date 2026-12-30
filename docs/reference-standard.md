@@ -728,6 +728,14 @@ shown, then `and N more`; a pressed one beyond them is still shown.
 - **What the owner TYPED** (the rule door, the Board's leave, Voice, Lessons) is read by ONE function, `typedWordsOf`
   (`packages/plugins/conversation/contract/typed-words.ts`): in a sent form or a to-do only the words in the message box,
   never a ferret's field names, steps or choices. A door that reads "what the owner said" calls it and no other.
+- **What a LIST shows** of a reply (a conversation's last words and headline, its Continue panel, a chat-search hit, the Queue page's
+  waiting row) is ONE short line from ONE function, `replyLineOf` (`packages/plugins/conversation/contract/reply-line.ts`): the pick
+  and the title (`Picked "Ferns": Which bed first`), the pick and the typed words (`Ferns: but only the front row`), the typed words
+  alone, `Done: …`, `Sent: …`, `Filled in: …`, `Dismissed: …`; several replies are the first line and "and 2 more". A number says
+  nothing in a list, so the item is named by its title, last, so a cut takes the title. The ferret, `fy logs`, `fy transcript`, copy and
+  "Show sent text" go on getting the whole text. A search hit in the person's own words is shown from the words; a hit only in the question or
+  a choice is still found and is shown as that line with the title before it, never as the owner's words. A list row kept in the machine's
+  index keeps the words it was made with: an old entry is not rewritten, and it reads as the line when its conversation next moves on.
 
 **One owner, both directions.** The writer and the reader are the same module,
 `packages/core/asks/contract/snapshot/agenda-message.ts`: the daemon builds every heading through it, and the app

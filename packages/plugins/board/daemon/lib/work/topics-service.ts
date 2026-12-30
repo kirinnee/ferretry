@@ -39,13 +39,15 @@ export interface TopicsAsks {
   agenda(id: string): Promise<AgendaRead | undefined>;
   /** The agendas that wait on the owner now, with the tasks each names. */
   openAgendas(): Promise<readonly OpenAgenda[]>;
+  /** The topic and every topic joined into it (a topic's tasks stay on the number they were written under): what a list of the topic holds. */
+  joinedAll(id: string): Promise<readonly string[]>;
   /** Whether Asks has topics at all. */
   readonly available: boolean;
 }
 
 export interface TopicsDeps {
   readonly asks: TopicsAsks;
-  readonly rows: { idsOn(topicAskId: string, limit: number): Promise<readonly TaskId[]> };
+  readonly rows: { idsOn(topicAskIds: readonly string[], limit: number): Promise<readonly TaskId[]> };
   readonly store: Pick<BoardStore, 'many' | 'read' | 'write'>;
   readonly names: FerretNames;
   readonly changed: (event: BoardChangedEvent) => void | Promise<void>;
@@ -62,7 +64,7 @@ export class TopicsService {
   /** The topic's tree, lanes, counts and live to-do list. */
   async tree(topicId: string): Promise<TopicTreeResponse> {
     const topic = await this.requireTopic(topicId);
-    const ids = await this.deps.rows.idsOn(topicId, MAX_TOPIC_TASKS);
+    const ids = await this.deps.rows.idsOn(await this.deps.asks.joinedAll(topicId), MAX_TOPIC_TASKS);
     const kept = ids.slice(0, MAX_TOPIC_TASKS);
     const { index, tasks } = await this.indexed(await this.deps.store.many(kept));
     return {
@@ -85,7 +87,14 @@ export class TopicsService {
     const { index, tasks } = await this.indexed(cards);
     const agendas = await this.deps.asks.openAgendas();
     return {
-      decisions: [...rankDecisions({ tasks, index, agendas, topic })],
+      decisions: [
+        ...rankDecisions({
+          tasks,
+          index,
+          agendas,
+          topic: topic === undefined ? undefined : await this.deps.asks.joinedAll(topic),
+        }),
+      ],
       ...(topic === undefined ? {} : { topic }),
     };
   }

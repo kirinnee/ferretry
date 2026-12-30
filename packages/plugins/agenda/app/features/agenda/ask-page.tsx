@@ -182,6 +182,7 @@ import { answeredByLead, answeredLead } from './answered-by.ts';
 import { YourAnswer } from './your-answer.tsx';
 import { PlanNewer, PlanUnseen } from './plan-newer.tsx';
 import { UnsentWords } from './unsent-words.tsx';
+import { AskJoined } from './ask-joined.tsx';
 import { AskSleeps } from './ask-sleeps.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
@@ -2035,6 +2036,19 @@ export function AskPage({
               Open the new item
             </button>
           ) : null}
+          {readyRound === undefined ? null : (
+            <AskJoined
+              disabled={!sendable}
+              id={id}
+              key={`joined:${id}`}
+              onBack={readAgain}
+              onOpen={
+                deck === undefined && onItem !== undefined ? other => onItem({ ...subject, id: other }) : undefined
+              }
+              round={readyRound}
+              runtime={runtime}
+            />
+          )}
           {/* What the item says about its answer's delivery ("<name> is stopped, so your answer waits ..."): the daemon derives it, the page only draws it. */}
           {!open && shown?.delivery !== undefined ? (
             <p className="fy-ask-page__meta" data-ask-delivery="">

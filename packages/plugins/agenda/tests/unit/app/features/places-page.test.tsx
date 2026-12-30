@@ -514,6 +514,82 @@ describe('the Inbox', () => {
     expect(opened.asks).toEqual(['ferret-1/A12']);
   });
 
+  describe('an item that was joined into another, which the closed list does not hold', () => {
+    const TIDY = 'GET /v1/tidy';
+    const line = (id: number, over: Record<string, unknown> = {}) => ({
+      id,
+      ask: `A${String(id)}`,
+      title: 'Which bed first?',
+      kind: 'joined',
+      what: 'item',
+      into: 'A3',
+      byName: 'Zeus',
+      why: 'the same bed',
+      at: '2026-12-09T10:00:00.000Z',
+      until: '2027-01-08T20:00:00.000Z',
+      live: true,
+      ...over,
+    });
+    const drawJoined = async (lines: readonly unknown[]) => {
+      const left = [...lines];
+      return await draw({ open: OPEN, closed: [] }, world => {
+        world.daemon.asks.A7 = full(7, { state: 'archived' } as never);
+        world.daemon.routes = {
+          [TIDY]: () => ({ lines: left }),
+          'POST /v1/agendas/:id/unmerge': () => {
+            left.length = 0;
+            return { id: 'A7', from: 'A3', notes: [] };
+          },
+        };
+      });
+    };
+
+    it('says under Done where it went, who joined it and why, opens it, and takes the join back', async () => {
+      const { root, world, opened } = await drawJoined([
+        line(7),
+        line(8, { what: 'topic' }),
+        line(9, { kind: 'closed' }),
+        line(10, { live: false }),
+      ]);
+      expect(calledOn(world, TIDY)).toHaveLength(0);
+      expect(root.querySelector('[data-joined-items]')).toBeNull();
+      await click(root, '[data-inbox-filter="done"]');
+      await spin();
+      expect(root.querySelector('[data-joined-items]')?.textContent).toBe('Joined into another item (1)');
+      expect(root.querySelector('[data-asks-empty]')).toBeNull();
+      expect(root.querySelector('[data-joined-item]')).toBeNull();
+      await click(root, '[data-joined-items] .fy-ask-row__open');
+      expect(root.querySelector('[data-joined-item="A7"]')?.textContent).toContain(
+        '^A7 Which bed first?: joined into ^A3 by Zeus (the same bed). Undo until Jan 8.',
+      );
+      expect(root.querySelectorAll('[data-joined-item]')).toHaveLength(1);
+      await click(root, '[data-joined-item="A7"] button');
+      await spin();
+      expect(opened.asks).toEqual(['ferret-1/A7']);
+      await click(root, '[data-joined-undo]');
+      await spin();
+      expect(calledOn(world, 'POST /v1/agendas/:id/unmerge')[0]?.params).toEqual({ id: 'A7' });
+      expect(root.querySelector('[data-joined-items]')).toBeNull();
+      expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('Nothing is done yet.');
+    });
+
+    it('says why an Undo was not taken, and the line stays', async () => {
+      const { root, world } = await drawJoined([line(7, { into: undefined, why: undefined })]);
+      world.daemon.routes = {
+        ...world.daemon.routes,
+        'POST /v1/agendas/:id/unmerge': () => Object.assign(new Error('It was written since.'), { status: 409 }),
+      };
+      await click(root, '[data-inbox-filter="done"]');
+      await spin();
+      await click(root, '[data-joined-items] .fy-ask-row__open');
+      await click(root, '[data-joined-undo]');
+      await spin();
+      const said = root.querySelector('[data-joined-item="A7"]');
+      expect(said?.textContent).toContain('joined into another item by Zeus. Undo until');
+      expect(said?.querySelector('[role="alert"]')?.textContent).toContain('It was written since.');
+    });
+  });
+
   it('says “All done” on a clear screen, a different sentence for each empty filter', async () => {
     const { root } = await draw({ open: [] });
     expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('All done. Nothing needs an answer.');

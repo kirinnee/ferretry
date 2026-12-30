@@ -210,7 +210,7 @@ export class AsksThreads implements BoardThreads {
     const ref = askIdOf(id);
     const ask = ref === undefined ? undefined : await this.asks.show(ref);
     if (ask === undefined || ask.state !== 'open') return undefined;
-    const topicId = ask.type === 'agenda' && ref !== undefined ? await this.topicOf(ref) : undefined;
+    const topicId = ask.type === 'agenda' && ref !== undefined ? await this.topicOf(ref, ask.from) : undefined;
     return {
       ...(topicId === undefined ? {} : { topicId }),
       raisedBy: raisedByOf(ask),
@@ -222,11 +222,17 @@ export class AsksThreads implements BoardThreads {
     };
   }
 
-  /** The topic an agenda is on, when it is on one of its own (an old item names itself and is no topic). A read that fails is no topic. */
-  private async topicOf(agenda: AskId): Promise<string | undefined> {
+  /**
+   * The topic an agenda is on, when it is on one of its own (an old item names itself and is no topic) and its `maker` LEADS that topic: what the
+   * owner said about how a topic runs was said to its lead, so a task made from an item that stands on another ferret's topic is put on none. A
+   * read that fails is no topic.
+   */
+  private async topicOf(agenda: AskId, maker: string | undefined): Promise<string | undefined> {
     try {
       const read = await this.asks.readAgenda?.(agenda);
-      return read === undefined || read.topic === agenda ? undefined : read.topic;
+      if (read === undefined || read.topic === agenda) return undefined;
+      const topic = await this.asks.show(read.topic);
+      return maker !== undefined && topic?.from === maker ? read.topic : undefined;
     } catch {
       return undefined;
     }

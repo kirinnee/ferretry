@@ -24,6 +24,7 @@ import {
   type FerretId,
   headerValue,
   jsonResponse,
+  NoEffectError,
   queryValue,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
@@ -87,6 +88,8 @@ export interface AgendaRouteParts {
   readonly machine: MachineAgendaView;
   readonly asks: Pick<AsksApiV2, 'show' | 'find'>;
   readonly ferrets: Pick<FerretsApi, 'mayTouch'>;
+  /** Asks' own handlers for joining items; absent on a build of Asks without them. */
+  readonly joins: AsksApiV2['itemJoinRoutes'];
   readonly ledger: Pick<BuzzLedger, 'forFerret'>;
   readonly seen: SeenStore;
   readonly access: () => Pick<AccessBuzzApi, 'clear'> | undefined;
@@ -204,6 +207,10 @@ const askParam = (call: CallContext): string => {
 
 const CHILDREN: ReadonlySet<string> = new Set(['tabs', 'messages', 'versions']);
 
+const noJoins = async (): Promise<never> => {
+  throw new NoEffectError(503, 'joining items is not available on this build', 'unavailable');
+};
+
 /** The routes Agenda declares, one handler each (today's descriptors live in the manifest). */
 export function agendaRoutes(parts: AgendaRouteParts) {
   const ferretMayTouch = (call: CallContext, target: string): void => {
@@ -218,6 +225,8 @@ export function agendaRoutes(parts: AgendaRouteParts) {
   };
 
   return {
+    'POST /v1/agendas/:id/merge': parts.joins?.['POST /v1/agendas/:id/merge'] ?? noJoins,
+    'POST /v1/agendas/:id/unmerge': parts.joins?.['POST /v1/agendas/:id/unmerge'] ?? noJoins,
     'GET /v1/agenda/open': (async call => {
       const page = AgendaOpenPageSchema.parse(await parts.rollup.page(queryOf(call)));
       // The tag is a digest of the exact page served, so a device that holds this page asks again for the cost of a header (`304`).

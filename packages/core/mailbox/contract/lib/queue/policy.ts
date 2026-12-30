@@ -121,6 +121,7 @@ export interface PlanView {
   readonly sendsNow?: boolean | undefined;
   readonly waitsForTurn?: boolean | undefined;
   readonly queueShut?: boolean | undefined;
+  readonly ownerFirstUntil?: number | undefined;
 }
 
 /** Every status from which an FYI alone must not revive the session. */
@@ -175,6 +176,13 @@ function flurryPlan(
   return only !== undefined && rest.length === 0 ? { kind: 'single', message: only } : { kind: 'batch', members };
 }
 
+/**
+ * How long after the owner's stop everybody else's messages wait for the owner's next words. Voice stops the turn at the third word
+ * and the rest is said, and Stop is pressed before the first word is typed: a ferret's letter that went in meanwhile would start a
+ * whole turn of its own, and where messages wait for the turn (Codex) the owner's words would wait behind it.
+ */
+export const OWNER_FIRST_MS = 30_000;
+
 /** How long a handed message may be unproven at a resting ferret whose harness's queue is shut before it counts as held in there. */
 export const HELD_INSIDE_MS = 5_000;
 
@@ -217,6 +225,7 @@ function ownersUpToNow(waiting: readonly QueuedMessage[], view: PlanView): Deliv
  *  1c. The owner's Send now to a pane whose messages wait for the turn takes their earlier waiting words with it (`ownersUpToNow`).
  *  2. A person's message goes at once, alone, never combined (except in 1b and 1c) — so its bubble, its read tick and the
  *     agenda's reply stay one-to-one with what was typed.
+ *  2b. After the owner's stop everybody else waits a moment for the owner's next words (`OWNER_FIRST_MS`).
  *  3. A ferret's message that is DUE (see `isDue`) flushes every pending ferret message with it, in
  *     acceptance order, up to `batchMax`: a blocker carries the actions and FYIs waiting, a due action
  *     carries the FYIs. Everything within the window of the first rides in one turn.
@@ -247,6 +256,8 @@ export function planDelivery(
   if (isStopped(view.target)) return { kind: 'single', message: first };
 
   const instant = Date.parse(now);
+  if (view.ownerFirstUntil !== undefined && instant < view.ownerFirstUntil)
+    return { kind: 'hold', until: new Date(view.ownerFirstUntil).toISOString() };
   const ferrets = waiting
     .filter(message => message.sender === 'agent')
     .map(message => ({ message, label: effectiveLabel(message, view.target, settings) }));

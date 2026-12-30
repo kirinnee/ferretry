@@ -3,8 +3,10 @@ import {
   TOPIC_OWNER_WRITE_HEADER,
   TopicBodySchema,
   TopicCreateSchema,
+  TopicJoinResultSchema,
   type TopicRead,
   TopicReplaceSchema,
+  TopicUnjoinResultSchema,
   changesText,
   topicChanges,
   topicReference,
@@ -42,8 +44,12 @@ interface TopicRow {
   readonly raiser?: string;
 }
 
-/** How many topics that are not the ferret's own `topic ls` names (an item goes only on a topic it made, but "look first" needs the titles). */
+/** How many topics that are not the ferret's own `topic ls` names ("look first" needs the titles, and an item may go on one that fits). */
 const SHOWN_OTHERS = 20;
+
+/** Said beside an item that another ferret put on the topic. */
+const whose = (item: { readonly from?: string }): string =>
+  item.from === undefined ? '' : `  · ${item.from}'s, not the lead's`;
 
 /** The page `topic ls` asks for (the route's most), and the most pages it reads before it says the list goes on. */
 const LIST_PAGE = 200;
@@ -164,6 +170,35 @@ export class TopicsController {
     );
   }
 
+  /** Joins topics into one; the daemon says who may, and what moved, what is still open and until when it can be taken back. */
+  async mergeTopics(from: readonly string[], into: string, why: string | undefined): Promise<void> {
+    const done = TopicJoinResultSchema.parse(
+      await this.#send('POST /v1/topics/:id/merge', { from, ...(why === undefined ? {} : { why }) }, { id: into }),
+    );
+    const names = done.joined.map(topicReference).join(', ');
+    this.io.success(
+      [
+        done.joined.length === 0
+          ? `nothing to join: ${done.already.map(topicReference).join(', ')} were joined into ${topicReference(done.into)} already`
+          : `${names} joined into ${topicReference(done.into)}: ${String(done.items)} items moved (${String(done.open)} still wait for an answer), ${String(done.tabs)} tabs added`,
+        ...done.notes,
+        done.joined.length === 0 ? '' : `take it back with: fy topic merge --undo <topic> (until ${done.undoUntil})`,
+      ]
+        .filter(line => line !== '')
+        .join('\n'),
+    );
+  }
+
+  /** Takes the join of a topic back. */
+  async unmergeTopic(id: string): Promise<void> {
+    const done = TopicUnjoinResultSchema.parse(await this.#send('POST /v1/topics/:id/unmerge', {}, { id }));
+    this.io.success(
+      [`${topicReference(done.topic)} is on its own again: ${String(done.items)} items went back`, ...done.notes].join(
+        '\n',
+      ),
+    );
+  }
+
   /** Deletes a topic: the daemon says who may (the owner, or a lead ferret for its own, with a reason). */
   async deleteTopic(id: string, why: string | undefined): Promise<void> {
     const done = (await this.#send('POST /v1/topics/:id/delete', why === undefined ? {} : { why }, { id })) as {
@@ -231,11 +266,11 @@ export class TopicsController {
       for (const topic of mine) {
         lines.push(`${topicReference(topic.id)}  ${topic.title}`);
         const read = (await this.client.call('GET /v1/agendas', { query: { topic: topic.id, state: 'open' } })) as {
-          agendas: readonly { id: string; title: string; action: string }[];
+          agendas: readonly { id: string; title: string; action: string; from?: string }[];
           next?: string;
         };
         if (read.agendas.length === 0) lines.push('  no open items');
-        for (const item of read.agendas) lines.push(`  ${item.id}  [${item.action}]  ${item.title}`);
+        for (const item of read.agendas) lines.push(`  ${item.id}  [${item.action}]  ${item.title}${whose(item)}`);
         if (read.next !== undefined)
           lines.push(`  more: fy topic items ${typed(topic.id)} --state open --before ${read.next}`);
       }
@@ -254,10 +289,10 @@ export class TopicsController {
     const read = (await this.client.call('GET /v1/agendas', {
       query: { topic, ...(state === undefined ? {} : { state }), ...(before === undefined ? {} : { before }) },
     })) as {
-      agendas: readonly { id: string; title: string; state: string; action: string }[];
+      agendas: readonly { id: string; title: string; state: string; action: string; from?: string }[];
       next?: string;
     };
-    const rows = read.agendas.map(row => `${row.id}  [${row.state}, ${row.action}]  ${row.title}`);
+    const rows = read.agendas.map(row => `${row.id}  [${row.state}, ${row.action}]  ${row.title}${whose(row)}`);
     this.io.success(
       read.agendas.length === 0
         ? 'no items'

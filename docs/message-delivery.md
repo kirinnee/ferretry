@@ -194,11 +194,18 @@ this page, which is still how a message reaches the pane.
   be sent, and the file goes into the outbox entry (IndexedDB keeps the `Blob`). A refusal with a reason (too
   large, a type nothing reads) still fails on the chip. Attachments are uploaded during the drain, before the
   send; a failed upload keeps the message in the outbox with the plain reason
-  (`attachmentErrorMessage`) and holds the ones behind it. Only a failure that never reached the machine counts
+  (`attachmentErrorMessage`). Only a failure that never reached the machine counts
   as waiting — the typed client's transport error, a deadline, a carrier with no route, a 408/429/5xx, or a bare
   fetch's own network `TypeError` ("Failed to fetch", "NetworkError when attempting to fetch resource.", "Load
   failed"). A message the machine refuses outright, or one that hit a bug in the app (any other error), is shown
-  as **Not sent** and not retried. **Edit** and **Cancel** act on the outbox copy locally; once the message has
+  as **Not sent** and not retried. **Only a message that waits for the connection holds the ones behind it**: a
+  refused one stays with its words, the reason, **Send again** and **Drop**, and the next one goes at once. **Old words
+  never leave by themselves**: a message that stood behind a refused one (a build before this one held it there, or the
+  machine wanted its passkey) and whose press is more than ten minutes ago is not sent. It says when it was written and
+  waits for the person. The age is looked at when it would leave, not when the page loads; one that only waited for a
+  connection goes however late. The one refusal that is about the device, not the message (the machine wants its passkey and did not get
+  it), stops the round without asking again: the rest goes when the machine is unlocked, or with the person's next
+  send. **Edit** and **Cancel** act on the outbox copy locally; once the message has
   left they fall through to the daemon queue's PATCH/DELETE. The `now` flag rides the outbox untouched, and so
   do the Agenda items a reply is about (the composer's "re" chips, `referencesOf`): they are stored beside the
   words and sent as the `^A3` prefix on every attempt, so a reply that leaves after a reload is still about its
@@ -594,6 +601,10 @@ turn ended.
   holds nothing either.
 - **What stops the turn itself is not held.** The owner's Send now takes the owner's earlier waiting words with it, in order, as
   one turn (commands stay out of it); a ferret's `--now` goes when that ferret may cut this one.
+- **After the owner's stop the owner speaks first** (`OWNER_FIRST_MS`, 30 s). Voice stops the turn at the third word and the
+  sentence follows; Stop is pressed before the next message is typed. A ferret's or Ferretry's waiting message would go in
+  meanwhile and start a turn the owner's words then wait behind, so it waits until the owner's words are in, or the 30 s are
+  over. A ferret's own stop holds nobody. The daemon keeps it in memory only.
 - **A message already inside Codex when the turn was cut** (an older version handed it over, or it slipped in as the turn began)
   does not stop the others: after 5 s at a resting pane with `shut` the next message is typed, and Codex then gives out the held
   one by itself (`stopsTheOthers`, `queue/policy.ts`). With no next message it stays there until one comes.

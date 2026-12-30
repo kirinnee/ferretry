@@ -25,10 +25,16 @@ const ANSWER_DOORS = [
   'POST /v1/topics/:id/open',
   // Taking a topic out of every list (it comes back for 30 days): the same word, so a limited device may not give it either.
   'POST /v1/topics/:id/delete',
+  // Joining topics and taking a join back: the same word, so a limited device may not give it either.
+  'POST /v1/topics/:id/merge',
+  'POST /v1/topics/:id/unmerge',
   // Writing, ticking and ending: a word given in the owner's name, too.
   'POST /v1/agendas',
   'PUT /v1/agendas/:id',
   'PUT /v1/agendas/:id/ticks',
+  // Joining agenda items into one and taking it back: a device that only reads and chats does neither.
+  'POST /v1/agendas/:id/merge',
+  'POST /v1/agendas/:id/unmerge',
   'PUT /v1/ferrets/:ferretId/agenda/:id',
   'POST /v1/ferrets/:ferretId/agenda-rules',
   'POST /v1/requests/:id/end',

@@ -16,6 +16,7 @@ import { RESEND_RISK_COPY } from '../chat/ledger-message.tsx';
 import { HandoffFiles, type HandoffFileSource, LocalPictures } from '../chat/handoff-message.tsx';
 import { editOf, type OwnMessageFiles, readOwnMessageFiles } from '../chat/own-message-files.ts';
 import { daemonConnection } from '../composer/seam.ts';
+import { replyLineOf } from '../../contract/reply-line.ts';
 import { NOT_SURE_SENT } from '../../contract/send-words.ts';
 import {
   DUE_NOW_COPY,
@@ -153,8 +154,9 @@ function QueueBody({
 }) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
-  // The words without the list the machine wrote under them; the files are drawn under the words, as in the chat.
-  const text = files === null ? row.text : files.message;
+  // The words without the list the machine wrote under them; the files are drawn under the words, as in the chat. A reply waiting here is one
+  // short line (what was done, the item's title): the item's question and choices are for the ferret, and Edit keeps only the person's own words.
+  const text = replyLineOf(files === null ? row.text : files.message);
   const clamped = needsClamp(text);
   return (
     <div className="fy-queue-message">

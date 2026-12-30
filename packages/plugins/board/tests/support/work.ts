@@ -69,6 +69,10 @@ export const workWorld = (
     readonly standingTopics?: boolean | 'throws' | 'raced';
     /** Topics are switched off on this machine. */
     readonly topicsOff?: true;
+    /** Ending the question about a topic's word fails (Asks is down at that moment). */
+    readonly autonomyWithdrawFails?: true;
+    /** Topics that were joined into another (by topic id): the id the number leads to. */
+    readonly endsAt?: Readonly<Record<string, string>>;
     /** What a pause does (E6's hook); absent: none. */
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
     /** Told when a task a helper holds under his ask could not start after the triage (the holder and why). */
@@ -215,6 +219,7 @@ export const workWorld = (
       return { id };
     },
     withdraw: async (entry, reason, note) => {
+      if (options.autonomyWithdrawFails === true && entry.startsWith('autonomy:')) throw new Error('asks is down');
       if (options.firstWithdrawalLost === true && !lost) {
         lost = true;
         throw new Error('the process ended before the follow-up');
@@ -227,6 +232,10 @@ export const workWorld = (
   const topics: SpecTopics = {
     off: () => options.topicsOff === true,
     fieldsOf: async topic => (options.topicsOff === true ? undefined : options.topics?.[topic.id]),
+    endOf: async topic => {
+      const end = options.endsAt?.[topic.id];
+      return end === undefined ? topic : { ...topic, id: end };
+    },
     // A build with standing topics makes ONE per project and hands the same one back.
     standing: async project => {
       if (options.standingTopics === 'throws') throw new Error('asks is down');

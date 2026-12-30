@@ -32,6 +32,16 @@ export function wardenMoveApprovalExemption(edge: ImportEdge): boolean {
     resolve(dirname(edge.from), edge.specifier) === resolve(edge.toPkg.dir, 'daemon/index.ts')
   )
     return true;
+  // The hour before automatic moves: a question that is taken back while the owner answers it needs the same real store of Asks, and only that.
+  if (
+    edge.fromArea === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-warden' &&
+    edge.from === resolve(edge.fromPkg.dir, 'tests/integration/moves-after-the-hour.test.ts') &&
+    edge.toPkg?.name === '@ferretry/core-asks' &&
+    edge.toArea === 'tests' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(edge.toPkg.dir, 'tests/support/daemon/asks-db-rig.ts')
+  )
+    return true;
   if (
     edge.fromArea !== 'tests' ||
     edge.fromPkg.name !== '@ferretry/plugin-warden' ||

@@ -63,7 +63,10 @@ export interface UnreviewedNeeds {
   readonly change: (task: Task) => Promise<RealChange>;
   /** Whoever runs the rounds: it says whether this machine has a second runtime to review on. */
   readonly roundRoles: () => readonly RoundRolesSource[];
-  readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'topicFields' | 'standingTopic'>;
+  readonly asks: Pick<
+    AsksApiV2,
+    'raiseAgenda' | 'find' | 'show' | 'close' | 'topicFields' | 'topicEnd' | 'standingTopic'
+  >;
   /** One message to a ferret about a task, typed once per key; a stopped ferret is started again for it, or finds it on the task (`about`). */
   readonly send: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly projectName: (project: BoardProjectId) => Promise<string>;

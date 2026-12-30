@@ -1255,6 +1255,12 @@ async function start(world: World): Promise<TestHost> {
         set.add(entry);
         return () => void set.delete(entry);
       },
+      names(def) {
+        assertDeclared(def);
+        return Object.keys((world.config.get(keyOf(def)) as Record<string, unknown> | undefined) ?? {}).filter(name =>
+          def.name.test(name),
+        );
+      },
       fileState(def, name) {
         assertDeclared(def);
         const all = world.config.get(keyOf(def));

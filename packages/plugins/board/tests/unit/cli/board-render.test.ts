@@ -536,6 +536,16 @@ describe('renderCard', () => {
       .containEql('  branch  feat/rename')
       .and.containEql('  commit  abc123')
       .and.containEql('  doc     docs/a.md');
+    const task = full();
+    const onMerge = {
+      from: 'work',
+      to: 'built',
+      at: task.createdAt,
+      pr: 'https://github.com/kirinnee/ferretry/pull/42',
+    } as const;
+    should(renderTask({ ...task, links: { ...task.links, onMerge } }, [], names)).containEql(
+      '  merge   From work to built when PR #42 is merged',
+    );
     should(lines).containEql('Files').and.containEql('  src/a.ts').and.containEql('  src/b.ts');
     should(lines).containEql('For the owner').and.containEql('  ^A1, ^A2');
     should(lines.some(line => line.includes('waiting on you'))).be.false();

@@ -40,6 +40,7 @@ import {
 } from './work-events.ts';
 import { JoinedFromSchema, JoinedIntoSchema } from './task-merge.ts';
 import { WorkBlockSchema } from './work-wire.ts';
+import { OnMergeSchema } from './work/on-merge.ts';
 import {
   BlockExtrasShape,
   BlockKindSchema,
@@ -305,6 +306,8 @@ export const CardLinksSchema = z.object({
   branch: linkValue.nullable(),
   commits: z.array(linkValue).max(MAX_BOARD_LINKS_PER_FIELD),
   docs: z.array(linkValue).max(MAX_BOARD_LINKS_PER_FIELD),
+  /** What its lead said is to happen once its pull requests are merged (`fy task on-merge`). */
+  onMerge: OnMergeSchema.optional(),
 });
 export type TaskLinks = z.infer<typeof CardLinksSchema>;
 
@@ -1190,9 +1193,30 @@ export const GithubFileSchema = z.strictObject({
   prs: z.record(z.string(), FiledPullSchema),
 });
 
+/** How long a pull request may stand still before its lead hears of it, in minutes. */
+const PullTimesSchema = z.strictObject({
+  /** All green, and nobody goes on. */
+  greenAfter: PositiveIntegerSchema.default(10),
+  /** Its checks do not come to an end. */
+  hangsAfter: PositiveIntegerSchema.default(60),
+  /** No check at all, where others in the repository have them. */
+  noChecksAfter: PositiveIntegerSchema.default(15),
+  /** How long a ferret at rest may leave a notice untaken before it goes one step further. */
+  takeWithin: PositiveIntegerSchema.default(10),
+});
+export type PullTimes = z.infer<typeof PullTimesSchema>;
+export const DEFAULT_PULL_TIMES: PullTimes = {
+  greenAfter: 10,
+  hangsAfter: 60,
+  noChecksAfter: 15,
+  takeWithin: 10,
+};
+
 /** `config/board.yaml`: the GitHub watch, and the Work limits (`work-config.ts`: raising one is held for the owner). */
 export const BoardConfigSchema = z.strictObject({
   github: z.strictObject({ watch: z.boolean().default(true) }).default({ watch: true }),
+  /** When a pull request that stands still is told to its lead, in minutes. */
+  notices: PullTimesSchema.default(DEFAULT_PULL_TIMES),
   /**
    * The folders a ferret's repository is registered from when its first task is made on the Unfiled board
    * (`~` is the home folder). A repository outside every one of them stays Unfiled.

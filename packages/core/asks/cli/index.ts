@@ -16,6 +16,7 @@ import { WRITING_GUIDE } from './lib/guide.ts';
 import { RulesController } from './lib/rules.ts';
 import { wordsTaker } from '@ferretry/std/words-from-input';
 import { AgendaDocController } from './lib/agenda-doc.ts';
+import { sayJoin } from './lib/join-words.ts';
 
 const text = (value: string | boolean | readonly string[] | undefined): string | undefined =>
   typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
@@ -26,7 +27,7 @@ const OwnTopicsSchema = z.object({
 
 /**
  * Asks' CLI half: every `fy agenda` item verb (`add`, `put`, `show`, `ls`, `history`, `snooze`, `unsnooze`, `done`, `dismiss`) and
- * `fy notify`. The v4 verbs `edit rest log merge split step needs-info discuss surface send-now` are gone in 5.0: the shell
+ * `fy notify`. The v4 verbs `edit rest log split step needs-info discuss surface send-now` are gone in 5.0: the shell
  * refuses them as it refuses any word that is no verb (exit 2), and the routes answer their requests 410.
  * They speak Asks' own board routes, so a ferret can raise, follow and answer its owner with the Agenda plugin off; the
  * Agenda plugin adds only its own views (`fy agenda`, `open`, `mode`, `clear`). `fy ask` is the shell's own list-and-answer.
@@ -204,8 +205,12 @@ export default implementCli(manifest, {
             invocation.options.yaml !== true ||
             invocation.options.json === true ||
             word(invocation, 'tab') !== undefined
-          )
-            return await showOld(invocation);
+          ) {
+            const code = await showOld(invocation);
+            if (code === 0 && invocation.options.json !== true && word(invocation, 'tab') === undefined)
+              await sayJoin(client as never, line => terminal.success(line), id(invocation));
+            return code;
+          }
           // The daemon's document route refuses an agenda, so today's print fails first for an item and the item is then asked for. (A daemon from before that still prints the old shape: update it.)
           const held: string[] = [];
           const quiet = itemVerbs(
