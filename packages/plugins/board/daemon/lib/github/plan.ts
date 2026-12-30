@@ -87,6 +87,10 @@ export const needsPollFor = (task: Task, pr: PrLink): boolean =>
 /** The tasks the watcher may still write: not dropped, and not in a closed lane. */
 export const isWatched = (task: Task): boolean => task.dropped === null && taskCategory(task) !== 'closed';
 
+/** One that failed (its deadline passed) whose pull request has not ended: its merge and its close are told all the same. */
+export const isFailedWithPull = (task: Task): boolean =>
+  task.dropped === null && task.work.stage === 'failed' && livePrs(task).some(pr => needsPollFor(task, pr));
+
 /**
  * Whether nothing GitHub says can change the task any more: it sits in a to-test lane (`verify`) and every PR it links
  * is final (merged with its release seen, or closed). A `shipped` task is NOT settled: it waits for the running

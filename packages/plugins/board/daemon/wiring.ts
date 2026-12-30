@@ -808,6 +808,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     watcher: {
       archived,
       joinedBranches: async () => await merges.branches(),
+      failedTasks: async () => await store.failedWithPulls(),
       board: {
         snapshot: async scope => await service.snapshot(scope),
         recordPullRequests: async (...parameters) => await service.recordPullRequests(...parameters),

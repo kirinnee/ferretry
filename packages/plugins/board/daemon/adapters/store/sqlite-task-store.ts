@@ -315,6 +315,17 @@ export class SqliteTaskStore implements BoardStore, TogetherStore {
     return found;
   }
 
+  /** The tasks that failed while a pull request of theirs is still open: their lane is closed, so no read of the open ones has them. */
+  async failedWithPulls(): Promise<readonly Task[]> {
+    const rows = this.unwrap(
+      await this.db.read<{ card_id: string }>(
+        `SELECT DISTINCT l.card_id FROM card_links l JOIN tasks t ON t.id = l.card_id WHERE l.kind = 'pr' AND l.state IN ('open', 'unknown') AND t.stage = 'failed' AND t.dropped = 0 AND t.archived_at IS NULL LIMIT ${MAX_NEIGHBOURS}`,
+        [],
+      ),
+    );
+    return await this.many(rows.map(row => row.card_id as TaskId));
+  }
+
   async neighbourhood(id: TaskId, options: { readonly tail?: number } = {}): Promise<readonly Task[]> {
     const card = await this.get(id, options).catch((error: unknown) => {
       if (error instanceof CardQuarantinedError)

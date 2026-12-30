@@ -292,7 +292,7 @@ describe('an open one', () => {
     expect(flow.notices.open).toEqual(['&F1 red']);
   });
 
-  it.each(['parked', 'stalled'] as const)(
+  it.each(['parked', 'stalled', 'failed'] as const)(
     'should wait for nobody while its task is %s, and be told when it goes on',
     async stage => {
       const flow = pullFlow([withPulls([7])]);
