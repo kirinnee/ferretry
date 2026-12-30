@@ -1008,7 +1008,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     );
   // The last thing read before the answer is written: where that answer goes. (A helper never gets here: its page is one line.)
   notes.push(
-    'Only what stands on the agenda is guaranteed to reach the owner, this chat may never be read: put your answer on an item (`fy agenda add --file f`, or `put` on an open one) BEFORE you write it here.',
+    'Only what stands on the agenda is guaranteed to reach the owner, this chat may never be read: put your answer on an item (`fy agenda add --file f`, or `put` on an open one) BEFORE you write it here. One that only names items that are open already needs none.',
   );
   lines.push('', ...notes);
   return lines.join('\n');
