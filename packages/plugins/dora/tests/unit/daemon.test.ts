@@ -5,7 +5,7 @@ import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { ferret as ferretCaller, testHost } from '@ferretry/kernel/testing';
 import { fakeBoard } from '@ferretry/plugin-board/contract/testing';
 import { fakeUsage } from '@ferretry/plugin-usage/contract/testing';
-import { type Wish, WishSchema } from '../../contract/index.ts';
+import { type Weeks, WeeksSchema, type Wish, WishSchema } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 import manifest from '../../manifest.ts';
 import { BUILDER, builtTask, LEAD } from '../support/world.ts';
@@ -28,7 +28,18 @@ const world = (board = {}) => {
   };
 };
 
-describe('the one route', () => {
+describe('the two routes', () => {
+  test('a person reads the last weeks of a task’s project; a ferret does not', async () => {
+    const card = async (id: string) => (id === 'F1' ? builtTask('F1') : undefined);
+    const host = await testHost(world({ card, doneSince: async () => ({ tasks: [], cut: false }) }) as never);
+    const answer = await host.request('GET', `${PATH}/weeks`);
+    expect(answer.status).toBe(200);
+    expect(WeeksSchema.parse(answer.json<Weeks>()).weeks).toHaveLength(8);
+    expect((await host.request('GET', `${PATH}/weeks`, { as: ferretCaller('F1') })).status).toBe(403);
+    expect((await host.request('GET', '/v1/dora/tasks/F2/weeks')).status).toBe(404);
+    await host.stop();
+  });
+
   test('a person reads a task’s wish; a ferret does not', async () => {
     const host = await testHost(world() as never);
     const answer = await host.request('GET', PATH);
@@ -57,9 +68,11 @@ describe('the one route', () => {
 test('with Board off it rests: the route says so and nothing else changes', async () => {
   const { uses: _, ...rest } = world();
   const host = await testHost(rest as never);
-  const answer = await host.request('GET', PATH);
-  expect(answer.status).toBe(503);
-  expect(JSON.stringify(answer.json())).toContain('Board is off');
+  for (const path of [PATH, `${PATH}/weeks`]) {
+    const answer = await host.request('GET', path);
+    expect(answer.status).toBe(503);
+    expect(JSON.stringify(answer.json())).toContain('Board is off');
+  }
   await host.stop();
 });
 
@@ -68,6 +81,9 @@ test('it is on by itself, needs no Usage and no Board to stand, stores nothing a
   expect('startsOff' in manifest && manifest.startsOff === true).toBe(false);
   expect(Object.keys(manifest.needs)).toEqual(['ferrets', 'asks']);
   expect(Object.keys(manifest.uses)).toEqual(['board', 'usage']);
-  expect(manifest.actions.routes.map(({ key }) => key)).toEqual(['GET /v1/dora/tasks/:taskId']);
+  expect(manifest.actions.routes.map(({ key }) => key)).toEqual([
+    'GET /v1/dora/tasks/:taskId',
+    'GET /v1/dora/tasks/:taskId/weeks',
+  ]);
   expect(Object.keys(manifest.actions)).toEqual(['routes']);
 });

@@ -205,7 +205,7 @@ describe('one attempt at a time (r4 #1, #2, #3)', () => {
       200,
     );
     const replay = await choose(a.id, a.etag, 'now', 'receipt-first');
-    expect([replay.status, jsonBody(replay)]).toEqual([200, { answered: true }]);
+    expect([replay.status, jsonBody(replay)]).toEqual([200, { answered: true, told: LEAD }]);
   });
 
   test('probe 3: an answered round refuses another agenda’s etag, and an etag of another version, even for the same reply', async () => {

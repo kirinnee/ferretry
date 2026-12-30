@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'bun:test';
-import { REAL_PROVIDER_PRESET_CATALOG } from '@ferretry/plugin-logins/contract/testing';
+import { REAL_PROVIDER_PRESET_CATALOG, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { type ExpressTool, haveOf } from '../../../app/features/express/express-model.ts';
 import {
   FirstFerretFailed,
   finishSignIn,
   freeName,
   getTool,
+  hasWorkingLogin,
   HELLO,
+  isSaved,
   leftWords,
   loginEnvironment,
   sayHello,
@@ -103,6 +105,39 @@ describe('the login it makes', () => {
   it('takes the first free name', () => {
     expect(freeName('glm', new Set(), '-')).toBe('glm');
     expect(freeName('glm', new Set(['glm', 'glm-2']), '-')).toBe('glm-3');
+  });
+});
+
+describe('whether a login works', () => {
+  type Word = 'ready' | 'refresh_due' | 'needs_sign_in' | 'checking';
+  /** A machine with one Claude login in this state. */
+  const standing = (word: Word, more: object = {}) => ({
+    call: (async () => ({
+      format: 1,
+      machine: 'm',
+      logins: [{ ...sampleLogin('claude'), ...more, status: { ...sampleLogin('claude').status, word } }],
+    })) as never,
+  });
+
+  it('counts one that is just being checked, so no second sign-in is prepared beside it', async () => {
+    const works = async (word: Word, more?: object) => await hasWorkingLogin(standing(word, more), 'claude-code');
+    expect([await works('ready'), await works('refresh_due'), await works('checking')]).toEqual([true, true, true]);
+    expect(await works('needs_sign_in')).toBe(false);
+    expect(await hasWorkingLogin(standing('ready'), 'codex')).toBe(false);
+  });
+
+  it('knows a saved one only once the machine has checked it: until then nobody knows', async () => {
+    expect([await isSaved(standing('ready'), 'claude'), await isSaved(standing('refresh_due'), 'claude')]).toEqual([
+      true,
+      true,
+    ]);
+    expect([await isSaved(standing('needs_sign_in'), 'claude'), await isSaved(standing('ready'), 'other')]).toEqual([
+      false,
+      false,
+    ]);
+    expect(await isSaved(standing('checking'), 'claude').catch((cause: Error) => cause.message)).toBe(
+      'This computer is still checking that login. Try again in a moment.',
+    );
   });
 });
 

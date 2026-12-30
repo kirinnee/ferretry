@@ -28,6 +28,12 @@
   font-weight: var(--weight-strong);
   overflow-wrap: anywhere;
 }
+/* The one question of a form that is answered by the press: right over its answers, as high as its words. */
+.fy-ask-one {
+  margin: 0;
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+}
 .fy-ask-form__yesno {
   min-width: 0;
   margin: 0;

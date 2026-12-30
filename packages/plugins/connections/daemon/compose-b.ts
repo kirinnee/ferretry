@@ -22,6 +22,7 @@ import { FileTunnelHolding } from './adapters/tunnel/file-tunnel-holding.ts';
 import { BunConnectorProcesses } from './adapters/tunnel/bun-connector-process.ts';
 import { HostedTunnelProvisioner } from './adapters/tunnel/hosted-tunnel-provisioner.ts';
 import { HostedTunnelService } from './adapters/tunnel/hosted-tunnel-service.ts';
+import { PublicDnsCheck } from './adapters/tunnel/public-dns.ts';
 import { NodeDataChannelEngine } from './adapters/webrtc/node-datachannel-engine.ts';
 import {
   DEFAULT_WEBRTC_ICE_SERVERS,
@@ -185,6 +186,7 @@ export function composeOtherConnections(input: ComposeInput): OtherConnections {
       scheduler,
       random: Math.random,
       publish: input.publishTunnel,
+      resolves: host => new PublicDnsCheck(fetcher).resolves(host),
       notices: {
         step: (what, detail) => kernel.log.info(detail === undefined ? what : `${what} — ${detail}`),
         state: line => kernel.log.info(line),

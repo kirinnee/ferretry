@@ -206,7 +206,7 @@ describe('the Codex model picker preflight', () => {
 
     // Assert
     should(failure).be.instanceOf(CodexPickerDriveError);
-    should(failure).match({ message: /consumed the picker command as a model turn/u });
+    should(failure).match({ message: /took \/model for a message instead of opening its model list/u });
   });
 
   it('should refuse before a single key when the quick row cannot express the target', async () => {
@@ -254,7 +254,11 @@ describe('the Codex model picker preflight', () => {
     const failure = await subject.preflight({ model: 'gpt-5.6-codex', effort: 'medium' }).catch(error => error);
 
     // Assert
-    should(failure).match({ message: /did not reach a model list within 3 observations \(last: idle prompt\)/u });
+    should(failure).match({
+      message:
+        /^Codex did not open its model list, so nothing was changed\. Try again, or type \/model in its terminal\.$/u,
+      cause: '3 looks (last: idle prompt)',
+    });
   });
 });
 
@@ -453,7 +457,7 @@ describe('the Codex model picker drive', () => {
     should(transport.keys).have.length(0);
   });
 
-  it('should refuse a row past the ninth rather than counting arrows to it', async () => {
+  it('should refuse a row past the ninth on a pane that lends no cursor keys', async () => {
     // Arrange
     const transport = new ScriptedPicker([{ visible: DEEP_ROW }, { visible: LEVELS }]);
     const subject = driver(transport);
@@ -487,7 +491,7 @@ describe('the Codex model picker drive', () => {
     const failure = await subject.drive({ model: 'gpt-5.6-codex', effort: 'high' }).catch(error => error);
 
     // Assert
-    should(failure).match({ message: /did not reach the full model list within 3 observations/u });
+    should(failure).match({ message: /did not open its full model list, so nothing was changed/u });
   });
 
   it('should fail when the applied setting never returns to a prompt', async () => {
@@ -499,7 +503,7 @@ describe('the Codex model picker drive', () => {
     const failure = await subject.drive({ model: 'gpt-5.6-codex', effort: 'high' }).catch(error => error);
 
     // Assert
-    should(failure).match({ message: /did not reach the applied setting within 3 observations/u });
+    should(failure).match({ message: /did not show that the change was made\. Look at the model in its terminal/u });
   });
 
   it('should fail when a scope prompt never clears', async () => {
@@ -512,7 +516,7 @@ describe('the Codex model picker drive', () => {
 
     // Assert
     should(failure).match({
-      message: /did not reach the applied setting to return to an idle prompt within 3 observations/u,
+      message: /did not show that the change was made\. Look at the model in its terminal/u,
     });
   });
 
@@ -525,7 +529,9 @@ describe('the Codex model picker drive', () => {
     const failure = await subject.drive({ model: 'gpt-5.6-codex', effort: 'max' }).catch(error => error);
 
     // Assert
-    should(failure).match({ message: /did not reach advanced reasoning choices within 3 observations/u });
+    should(failure).match({
+      message: /did not show the higher reasoning levels of gpt-5\.6-codex, so nothing was changed/u,
+    });
   });
 
   it('should stop the moment the pane dies rather than keep typing into it', async () => {
@@ -537,7 +543,7 @@ describe('the Codex model picker drive', () => {
     const failure = await subject.drive({ model: 'gpt-5.6-codex', effort: 'high' }).catch(error => error);
 
     // Assert
-    should(failure).match({ message: /Codex exited while reaching reasoning choices for gpt-5\.6-codex/u });
+    should(failure).match({ message: /Codex ended before it could show the reasoning levels of gpt-5\.6-codex/u });
   });
 
   it('should surface a transport that refused to send a verified key', async () => {
@@ -567,7 +573,7 @@ describe('the Codex model picker drive', () => {
     const failure = await subject.drive({ model: 'gpt-5.6-codex', effort: 'high' }).catch(error => error);
 
     // Assert
-    should(failure).match({ message: /\(last: Select Model and Effort\)/u });
+    should(failure).match({ cause: /\(last: Select Model and Effort\)/u });
   });
 
   it('should say so when the pane it gave up on showed nothing recognisable', async () => {
@@ -579,7 +585,7 @@ describe('the Codex model picker drive', () => {
     const failure = await subject.drive({ model: 'gpt-5.6-codex', effort: 'high' }).catch(error => error);
 
     // Assert
-    should(failure).match({ message: /\(last: unknown screen\)/u });
+    should(failure).match({ cause: /\(last: unknown screen\)/u });
   });
 });
 
@@ -733,8 +739,8 @@ describe('a Codex 0.166 picker opened before Codex has finished starting', () =>
     // Assert
     should(failure).be.instanceOf(CodexPickerDriveError);
     should(failure).match({
-      message:
-        /did not reach a model list within 3 observations after 5 frames of Codex still starting \(last: Codex still starting\)/u,
+      message: /did not open its model list, so nothing was changed/u,
+      cause: '3 looks after 5 of Codex still starting (last: Codex still starting)',
     });
   });
 
@@ -748,6 +754,6 @@ describe('a Codex 0.166 picker opened before Codex has finished starting', () =>
       .catch(error => error);
 
     // Assert
-    should(failure).match({ message: 'Codex exited while reaching a model list' });
+    should(failure).match({ message: 'Codex ended before it could open its model list' });
   });
 });

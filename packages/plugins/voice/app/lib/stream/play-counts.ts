@@ -9,7 +9,8 @@ const HEARD_GAP_MIN_MS = 30;
  * exactly as far as they made a hole the person could hear. Pure: the player hands it each piece as it is scheduled.
  *
  * What it cannot see is told, never counted as nothing: a piece scheduled while the output was not running (a phone that sleeps, a page
- * the system froze) is `unseen`, and the machine then reports the whole count as "not known".
+ * the system froze) and a piece whose packets would not decode (so nothing of it ever reached the output) are `unseen`, and the machine
+ * then reports the whole count as "not known".
  */
 export class PlayTally {
   private gaps = 0;
@@ -61,6 +62,11 @@ export class PlayTally {
       }
     }
     this.previous = { line, end: Math.max(at + seconds, before?.end ?? 0) };
+  }
+
+  /** A piece of sound whose packets would not decode: it was never scheduled, so the holes cannot be known (a decoder that fails on every packet is never "0 holes"). */
+  undecodable(): void {
+    this.unseen += 1;
   }
 
   /** A stop cut the reply: the sound after it is a new reply, never a hole in the one that was cut. */

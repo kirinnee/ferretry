@@ -67,8 +67,10 @@ const NO_START_MS = 5_000;
 const OVERLOAD_AFTER = 3;
 /** The most audio ever held: a whole turn plus the most it may be behind; a stuck engine call cannot grow it further. */
 const SAMPLES_CAP = Math.round((TURN_MAX_MS / 1000) * SECOND) + BEHIND;
-/** How long a close waits for the last unit to go out. */
+/** How long a close waits for the last unit of a call to go out. */
 const LAST_WORD_MS = 1_000;
+/** A dictation is ONE take whose whole text is the last unit; on a bad line it is worth more waiting than a call's last word. */
+const LAST_WORD_DICTATION_MS = 5_000;
 
 /**
  * One open voice stream: audio in, snapshots out, and the machine deciding when a turn ends and whether to send it.
@@ -1016,7 +1018,7 @@ export class VoiceStream implements SocketHandler {
 
   /**
    * A close throws away whatever still waits in the socket, and a unit sent in the same moment always waits: the close follows once the
-   * socket is empty, {@link LAST_WORD_MS} at most (a device that does not read any more is not waited for).
+   * socket is empty, {@link LAST_WORD_MS} at most, a dictation's {@link LAST_WORD_DICTATION_MS} (a device that does not read any more is not waited for).
    */
   private closeOnceSent(close: { readonly code: number; readonly reason: string }): void {
     const { downstream, clock, log, streamId } = this.parts;
@@ -1042,7 +1044,7 @@ export class VoiceStream implements SocketHandler {
         shut();
       }
     };
-    cancels.push(clock.after(milliseconds(LAST_WORD_MS), shut));
+    cancels.push(clock.after(milliseconds(isDictation(this.start) ? LAST_WORD_DICTATION_MS : LAST_WORD_MS), shut));
     look();
   }
 

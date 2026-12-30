@@ -11,8 +11,8 @@ import type { AskDeckSeam } from '../features/deck/deck-seam.ts';
 import type { AgendaRound, AgendaRoundReply } from '../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { choiceSent, NOT_SURE, refusedLine, type Sent } from '../lib/answer-words.ts';
-import { type Correct, noteAnswered } from '../lib/answered-notice.ts';
-import type { AnswerBody } from '../lib/ask-answer.ts';
+import { answeredNotice, type Correct, noteAnswered } from '../lib/answered-notice.ts';
+import { type AnswerBody, boardOf } from '../lib/ask-answer.ts';
 import { type AnswerOutcome, answerWordsKey, type PostedAnswer } from '../lib/ask-answers.ts';
 import { postNotNeeded } from '../lib/not-needed.ts';
 import { plainTitle } from '../lib/ask-view.ts';
@@ -31,14 +31,16 @@ export const failureWords = (failure: unknown): string =>
   failure instanceof Error && failure.message !== '' ? failure.message : 'The machine did not take that answer.';
 
 /** What a round's reply sent, for "With your ferret: …" (or "Sent to your ferret." for a form). */
-const roundSent = (round: AgendaRound, reply: AgendaRoundReply): Sent | undefined =>
+const roundSent = (round: AgendaRound, reply: AgendaRoundReply, to: string | undefined): Sent | undefined =>
   reply.type === 'choice' && round.action.type === 'choice'
     ? choiceSent(round.action.options.find(option => option.id === reply.choice)?.label)
     : reply.type === 'got-it'
       ? choiceSent('Got it')
       : reply.type === 'form'
         ? { sent: 'form' }
-        : undefined;
+        : reply.type === 'words'
+          ? { sent: 'words', to }
+          : undefined;
 
 /** What goes with an answer beside the press itself. */
 interface Along {
@@ -48,11 +50,9 @@ interface Along {
   readonly keys?: readonly string[] | undefined;
   /** Runs once the press counts, before anything of it is kept or sent. */
   readonly taken?: (() => void) | undefined;
-  /** Typed words went with Send: the page STAYS, for the next line he types is about this item too. Only a press on a button goes on by itself. */
-  readonly stays?: boolean | undefined;
 }
 
-/** A typed answer went and its item is still on screen. */
+/** An item that was answered and that he came back to: what he types there follows the answer. */
 interface Stayed {
   /** Where the one line under it leads; none: back to where the item was opened. */
   readonly title: string | undefined;
@@ -81,6 +81,8 @@ interface GiveAnswerOptions {
   /** Reads the item and its round once more. */
   readonly readAgain: () => void;
   readonly deck?: AskDeckSeam | undefined;
+  /** The name of the ferret typed words go to. */
+  readonly to?: string | undefined;
   readonly words?: AnswerWords | undefined;
   /** `false` while something stands over this screen: a refusal then waits for a screen the owner sees. */
   readonly inSight?: boolean | undefined;
@@ -94,6 +96,7 @@ export function useGiveAnswer({
   leaving,
   readAgain,
   deck,
+  to,
   words,
   inSight = true,
 }: GiveAnswerOptions) {
@@ -103,7 +106,12 @@ export function useGiveAnswer({
   const [phase, setPhase] = useState<AnswerPhase>({ kind: 'idle' });
   /** Which button was pressed, so only that one spins while the answer is on its way. */
   const [pressed, setPressed] = useState<string | null>(null);
-  const [stayed, setStayed] = useState<Stayed | null>(null);
+  const [came] = useState(() => answeredNotice.cameBackTo(daemon, id));
+  const [stayed, setStayed] = useState<Stayed | null>(() => {
+    if (came === undefined) return null;
+    const go = deck === undefined ? leaving() : deck.onward?.();
+    return { title: go?.title, onward: () => go?.() };
+  });
   /** An answer to this very item is on its way from this device (the page was opened again meanwhile): another press would answer it twice. */
   const away = useSyncExternalStore(
     answers.outbox.subscribe,
@@ -114,7 +122,7 @@ export function useGiveAnswer({
   const refusal = refusals.findLast(each => each.daemonId === daemon && each.itemId === id);
   // A NEW open round (rewritten since, or the next one after a reply) starts with nothing pressed and no "Sent" lock; a refusal's
   // words stay until the next press, so the owner can read why the round moved on.
-  const lastEtag = useRef<string | undefined>(undefined);
+  const lastEtag = useRef<string | undefined>(came?.etag);
   useEffect(() => {
     if (roundEtag === undefined) return;
     if (lastEtag.current !== undefined && lastEtag.current !== roundEtag) {
@@ -148,14 +156,14 @@ export function useGiveAnswer({
    * ONE PRESS, ONE ANSWER, NO WAITING: as soon as the answer is on this device the page goes on (the deck's next card, the next item, or
    * back), and the machine hears it behind that. Only where this device can keep nothing the page waits for the machine and says so.
    */
-  const deliver = async (
-    post: () => Promise<PostedAnswer>,
-    said: string,
-    sent: Sent | undefined,
-    stays = false,
-  ): Promise<void> => {
+  const deliver = async (post: () => Promise<PostedAnswer>, said: string, sent: Sent | undefined): Promise<void> => {
     // Asked for before the item leaves its list.
-    const go = deck === undefined ? leaving() : stays ? deck.onward?.() : undefined;
+    const go = deck === undefined ? leaving() : undefined;
+    // The way back is the address the item stands under now; a screen whose address names no item (a chat) has none.
+    const href = `${globalThis.location?.pathname ?? ''}${globalThis.location?.search ?? ''}`;
+    const back = href.split(/[/?&=]/u).includes(id)
+      ? { daemon, ferret: subject === undefined ? undefined : boardOf(subject), ask: id, href, etag: roundEtag }
+      : undefined;
     const title = plainTitle(subject?.title ?? '');
     /** The page he is on now is told when the answer did not arrive after all. */
     const tellIfWrong = (correct: Correct | undefined, outcome: Promise<AnswerOutcome>): void =>
@@ -163,17 +171,6 @@ export function useGiveAnswer({
         ended => ended === 'maybe' && correct?.(refusedLine(title, NOT_SURE)),
         (failure: unknown) => correct?.(refusedLine(title, failureWords(failure))),
       );
-    /** The words went and the item stays, with the way on under it. */
-    const stay = (outcome: Promise<AnswerOutcome>): void => {
-      deck?.onStays?.(id);
-      setStayed({
-        title: go?.title,
-        onward: () => {
-          if (deck === undefined) tellIfWrong(noteAnswered(title, sent), outcome);
-          go?.();
-        },
-      });
-    };
     /** Goes on, and answers how to take back the line it said (a deck says its own). */
     const leave = (): Correct | undefined => {
       if (deck !== undefined) {
@@ -181,7 +178,7 @@ export function useGiveAnswer({
         return undefined;
       }
       // Not needed says its own line, with the Undo.
-      const correct = sent?.sent === 'closed' ? undefined : noteAnswered(title, sent);
+      const correct = sent?.sent === 'closed' ? undefined : noteAnswered(title, sent, back);
       if (here.current) go?.();
       return correct;
     };
@@ -189,29 +186,19 @@ export function useGiveAnswer({
     setPhase({ kind: 'sending' });
     try {
       const posting = post();
-      if (stays) {
-        // AT THE PRESS, not when it is kept: the next line is typed a moment later, into an empty box, and is a further one from its first letter on.
-        const outcome = posting.then(each => each.outcome);
-        // Told below; a page that has gone on is told by `tellIfWrong`.
-        outcome.catch(() => undefined);
-        stay(outcome);
-        words?.went(said);
-      }
       const posted = await posting;
       const landed = (outcome: AnswerOutcome): void => {
         setPhase(outcome === 'undone' ? { kind: 'idle' } : { kind: 'sent', maybe: outcome === 'maybe' });
         readAgain();
       };
       if (posted.kept) {
-        if (!stays) {
-          words?.went(said);
-          // "Answered" was said at the press. The machine did not take it, or nobody knows: the page he is on now says so.
-          tellIfWrong(leave(), posted.outcome);
-          posted.outcome.then(
-            outcome => outcome === 'undone' && deck?.onUndone?.(id),
-            () => undefined,
-          );
-        }
+        words?.went(said);
+        // "Answered" was said at the press. The machine did not take it, or nobody knows: the page he is on now says so.
+        tellIfWrong(leave(), posted.outcome);
+        posted.outcome.then(
+          outcome => outcome === 'undone' && deck?.onUndone?.(id),
+          () => undefined,
+        );
         // For a frame that keeps the page open; a refusal is heard below, as it is after a reload.
         posted.outcome
           .then(outcome => {
@@ -232,16 +219,12 @@ export function useGiveAnswer({
       landed(outcome);
       if (outcome === 'maybe') answers.seen(daemon, id);
       if (outcome === 'sent') {
-        if (!stays) words?.went(said);
+        words?.went(said);
         words?.landed(said);
-        if (!stays) leave();
-      } else {
-        deck?.onUnknown(id);
-        if (stays) comesBack();
-      }
+        leave();
+      } else deck?.onUnknown(id);
     } catch (failure) {
       deck?.onRefused(id);
-      if (stays) comesBack();
       // Nothing is in flight any more: the same button can be pressed again, and what is on screen is read afresh (a rewrite is why an answer is refused).
       setPressed(null);
       setPhase({ kind: 'refused', message: failureWords(failure) });
@@ -250,11 +233,6 @@ export function useGiveAnswer({
     } finally {
       giving.current = false;
     }
-  };
-  /** The words that left the box at the press stand in it again (they are kept under this item), and Send answers the item as before. */
-  const comesBack = (): void => {
-    setStayed(null);
-    words?.back();
   };
   // The machine did not take the last answer to this item (it was refused after the page had gone on, or before a reload): the page says why
   // where the owner reads it, his words and picks are in it again, and from then on he has seen it.
@@ -275,6 +253,7 @@ export function useGiveAnswer({
     answers.seen(daemon, id);
     readAgain();
   }, [refusal?.id, inSight]);
+  useEffect(() => (came === undefined ? undefined : answeredNotice.leftIt), [came]);
   // A page before this one was closed the moment a further line was sent.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per item
   useEffect(() => {
@@ -285,7 +264,7 @@ export function useGiveAnswer({
   const act = async (
     key: string,
     body: AnswerBody,
-    { said = '', keys = [], taken, stays }: Along,
+    { said = '', keys = [], taken }: Along,
     sent?: Sent,
   ): Promise<void> => {
     if (subject === undefined || giving.current) return;
@@ -300,14 +279,13 @@ export function useGiveAnswer({
           : answers.post(daemon, subject, { route: 'act', body }, drafts),
       said,
       sent,
-      stays,
     );
   };
   /** The reply to the round on screen, under that round's etag. `lockHeld`: the deck's lock was taken before this press. */
   const reply = async (
     held: AgendaRound,
     picked: AgendaRoundReply,
-    { said = '', keys = [], taken, stays }: Along,
+    { said = '', keys = [], taken }: Along,
     lockHeld = false,
   ): Promise<void> => {
     if (subject === undefined || giving.current) return;
@@ -317,11 +295,10 @@ export function useGiveAnswer({
     await deliver(
       () => answers.reply(daemon, subject, held, picked, alongWith(keys, said)),
       said,
-      roundSent(held, picked),
-      stays,
+      roundSent(held, picked, to),
     );
   };
-  /** One more line on the item the page stayed on. A refusal is heard by the effect above, which puts the words back. */
+  /** One more line on an answered item he came back to. A refusal is heard by the effect above, which puts the words back. */
   const more = (said: string): void => {
     if (subject === undefined) return;
     setPhase(held => (held.kind === 'refused' ? { kind: 'sent', maybe: false } : held));

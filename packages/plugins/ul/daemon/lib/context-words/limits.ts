@@ -24,4 +24,6 @@ export type ContextWord = {
   readonly meaning: string;
   /** Where it comes from, said in small beside the meaning. */
   readonly from: string;
+  /** The part of the project this word is the language of (`parts:` of a `UL.yaml`), as the file writes the name. */
+  readonly space?: string;
 };

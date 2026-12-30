@@ -16,7 +16,7 @@ import {
   LoginTokenStartResponseSchema,
 } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
-import { Button, SecretInput, useSecretField } from '../ui.ts';
+import { Button, SecretInput, SentValue, takenWords, useSecretField } from '../ui.ts';
 
 const START = 'POST /v1/logins/:loginId/token/start' as const;
 const CODE = 'POST /v1/logins/:loginId/token/code' as const;
@@ -102,13 +102,28 @@ function TokenLoginPanel({ client }: { readonly client: LoginsClient }): ReactEl
             </a>
             , sign in, and copy the code it shows.
           </p>
-          <label htmlFor="token-login-code" className="text-ui">
-            2 · Paste the code
-          </label>
-          <SecretInput id="token-login-code" field={code} className="kt-input w-full font-mono text-meta" required />
-          <Button type="submit" variant="primary" disabled={!code.filled || busy}>
-            {busy ? 'Sending…' : 'Make the token'}
-          </Button>
+          {busy ? (
+            <SentValue
+              label="2 · Paste the code"
+              words={takenWords('Claude')}
+              late="Claude has not answered yet. You can wait; if it says no, the field is here again."
+            />
+          ) : (
+            <>
+              <label htmlFor="token-login-code" className="text-ui">
+                2 · Paste the code
+              </label>
+              <SecretInput
+                id="token-login-code"
+                field={code}
+                className="kt-input w-full font-mono text-meta"
+                required
+              />
+              <Button type="submit" variant="primary" disabled={!code.filled}>
+                Make the token
+              </Button>
+            </>
+          )}
           <p className="m-0 text-meta leading-base text-faint">
             Goes straight to Claude on this machine. Kept nowhere, never shown back. The link works for about ten
             minutes.

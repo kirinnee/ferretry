@@ -88,8 +88,9 @@ describe('Antigravity sign-in flow (fake agy printing the 1.5.32 screens)', () =
     const waiting = f.flow.view();
     expect(waiting).toMatchObject({ state: 'awaiting-code', verificationUrl: LINK });
     expect(f.flow.submit(CODE)).toEqual({ written: true });
+    // The page is told that the code is with agy, never that the sign-in starts again.
+    expect(f.flow.view().state).toBe('confirming');
     expect(f.written).toEqual(['\r', `${CODE}\r`]);
-    expect(f.flow.view().state).toBe('starting');
     f.print('\u001b[2J Describe your next engineering task here...\r\n');
     expect(f.flow.view()).toEqual({ state: 'signed-in' });
     await settle();

@@ -147,8 +147,8 @@ describe('a default that needs a typed word', () => {
 
 describe('the reply a row’s button stands for', () => {
   it('is what the button showed, under the etag it was drawn for', () => {
-    expect(shownReply(GOT_IT)).toEqual({ etag: 'A1.v3', reply: { type: 'got-it' } });
-    expect(shownReply(CHOICE)).toEqual({ etag: 'A1.v3', reply: { type: 'choice', choice: 'approve' } });
+    expect(shownReply(GOT_IT)).toEqual({ round: { etag: 'A1.v3' }, reply: { type: 'got-it' } });
+    expect(shownReply(CHOICE)).toEqual({ round: { etag: 'A1.v3' }, reply: { type: 'choice', choice: 'approve' } });
   });
 
   it('is nothing for an item answered on its own page, or a row with no round', () => {

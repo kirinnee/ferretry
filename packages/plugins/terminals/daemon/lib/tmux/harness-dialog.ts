@@ -34,6 +34,12 @@ const HEADER_LINES = 16;
 /** One row: indent, an optional cursor, an optional digit, the label. */
 const ROW = /^(\s*)(?:([>›❯»▌])\s*)?(?:([1-9])[.)]\s+)?(\S.*)$/u;
 
+/**
+ * A list longer than its window: Codex draws a lone arrow above or below the rows it shows (0.170.0). It is part of the
+ * list, like a blank line. Unknown, it made an open list read as no dialog, and so as an idle prompt.
+ */
+const MORE_ROWS = /^\s*[↑↓]\s*$/u;
+
 /** A key-hint footer: it names Enter or Esc, and what they do. */
 const FOOTER =
   /^(?:press\s+)?(?:enter|esc|[a-z])\b.{0,90}\b(?:confirm|continue|select|skip|cancel|close|go back|review|exit)\b/iu;
@@ -105,7 +111,7 @@ function dialogRows(
   const anchor = rowOf(lines[cursorAt] as string) as Row;
   const numbered = anchor.digit;
   const kindOf = (line: string): 'row' | 'detail' | 'blank' | 'other' => {
-    if (blank(line)) return 'blank';
+    if (blank(line) || MORE_ROWS.test(line)) return 'blank';
     const row = rowOf(line) as Row;
     if (numbered ? row.digit && row.column === anchor.column : row.column === anchor.column && !row.digit) return 'row';
     const indent = line.length - line.trimStart().length;
