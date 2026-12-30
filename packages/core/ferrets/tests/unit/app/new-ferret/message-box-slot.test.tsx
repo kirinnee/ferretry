@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { MESSAGE_BOX_SLOT, type MessageBoxSlotProps, type ChosenFerretAccount } from '@ferretry/core-ferrets/contract';
-import { WithSlotPanels } from '@ferretry/app/testing';
+import { ensureDom, WithSlotPanels } from '@ferretry/app/testing';
 import type { ReactElement, ReactNode } from 'react';
 import type { ReactTestInstance } from 'react-test-renderer';
 import { run, runAsync } from '../support/react.ts';
@@ -26,6 +26,8 @@ const wrapped =
   );
 
 beforeEach(() => {
+  // The page keeps a form in the browser's localStorage: a DOM must stand even when no neighbour file registered one (this file alone).
+  ensureDom();
   holder.props = undefined;
 });
 
