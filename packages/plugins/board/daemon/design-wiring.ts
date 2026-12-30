@@ -53,6 +53,8 @@ export interface DesignWiringPorts {
   readonly door: Pick<BoardDoor, 'raise'>;
   /** Whether a ferret can have an item now (the Agenda is on); with it off only the task's page has the question. */
   readonly items?: () => boolean;
+  /** Told that the question about a task's design is over: what the owner reads on the task ends with it. Never rejects. */
+  readonly over?: (task: TaskId) => Promise<void>;
   readonly tell: TellLead | undefined;
   readonly lines: Pick<LeadLines, 'judge'>;
   /** Starts a ferret on a task nobody leads, whose spec is next. */
@@ -209,7 +211,7 @@ export function designWiring(wiring: DesignWiringPorts) {
       requireMaySay: async (task, judged, caller) => await wiring.spec.requireMaySayDesign(task, judged, caller),
       topicOf: async task => await wiring.spec.topicOf(task),
     },
-    asks: new AsksDesignAsks(wiring.asks, wiring.door, wiring.items),
+    asks: new AsksDesignAsks(wiring.asks, wiring.door, wiring.items, wiring.over),
     move: async (task: Task, to, caller: BoardCaller, requestId) => {
       await wiring.work.move(
         task.id,

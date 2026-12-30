@@ -661,6 +661,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const specs = specWiring({
     door,
     items: () => !agendaOff(),
+    over: async task => await notShown.answered(task, 'spec'),
     ports: workPorts,
     host: service,
     ...{ asks, note },
@@ -698,6 +699,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const designs = designWiring({
     door,
     items: () => !agendaOff(),
+    over: async task => await notShown.answered(task, 'design'),
     designs: designStore,
     ports: workPorts,
     host: service,
@@ -728,6 +730,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     road: async words => await door.look('not-shown', words),
     leave: unread.put,
     over: unread.over,
+    end: unread.end,
     itemsOn: () => !agendaOff(),
     whose: async ({ of }, task) => await (of === 'spec' ? specs : designs).service.whoseYes(task),
     nowMs: () => kernel.clock.nowMs(),
