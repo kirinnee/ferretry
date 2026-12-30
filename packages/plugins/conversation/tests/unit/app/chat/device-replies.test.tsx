@@ -170,6 +170,46 @@ describe('from the press to the transcript', () => {
     expect(chat([old], [DELIVERED], LANDED)).toMatchObject({ drawn: [[ID, SAID]], shown: ['req-1'] });
   });
 
+  test('the ferret is stopped before it is typed: the row stays and says that it waits, through the next try, and is let go only at the end', () => {
+    const ours = reply({ phase: 'sent' });
+    const queued = (over: object) =>
+      ({
+        v: 1,
+        id: ID,
+        sender: 'human',
+        by: { kind: 'owner', feature: 'Asks' },
+        text: SAID,
+        attachmentIds: [],
+        enqueuedAt: at(100),
+        stateAt: at(2_000),
+        revision: 2,
+        ...over,
+      }) as never;
+    const taken = machine({ withdrawn: true });
+    const second = `${ID}~2`;
+    // An hour later as well: it is no note of something that failed.
+    for (const now of [T0 + 5_000, T0 + 3_600_000]) {
+      const stopped = chat([ours], joinQueue([taken], [queued({ state: 'failed' })], new Set(), true), [], now);
+      expect(stopped).toMatchObject({ drawn: [[ID, SAID]], shown: [], held: ['req-1'] });
+      expect(sendReceipt(must(stopped.records[0], 'the row'))).toMatchObject({
+        kind: 'held',
+        name: 'Waits',
+        chip: 'waits, the ferret is stopped',
+      });
+      expect(placeLedgerRows([], stopped.rows, now)[0]?.settled).toBe('fresh');
+    }
+    const again = chat([ours], joinQueue([taken], [queued({ state: 'failed' })]));
+    expect(sendReceipt(must(again.records[0], 'the row'))).toMatchObject({ name: 'Not delivered yet' });
+
+    for (const state of ['queued', 'typing', 'queued'] as const)
+      expect(
+        chat([ours], joinQueue([taken], [queued({ state: 'failed' }), queued({ id: second, state })], new Set(), true)),
+      ).toMatchObject({ drawn: [[second, SAID]], shown: [], held: ['req-1'] });
+    const done = { ...DELIVERED, sendId: second };
+    const end = joinQueue([taken, done], [queued({ state: 'failed' }), queued({ id: second, state: 'delivered' })]);
+    expect(chat([ours], end, LANDED)).toMatchObject({ drawn: [[second, SAID]], shown: ['req-1'] });
+  });
+
   test('the machine sends it again under its next id: that row takes ours too', () => {
     const again = { ...DELIVERED, sendId: `${ID}~2` };
     expect(chat([sent], [again], LANDED)).toMatchObject({ drawn: [[`${ID}~2`, SAID]], shown: ['req-1'] });
