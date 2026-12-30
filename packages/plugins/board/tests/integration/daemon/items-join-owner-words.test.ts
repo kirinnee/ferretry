@@ -5,7 +5,6 @@
  */
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { describe, expect, test } from 'bun:test';
-import { TopicsService } from '../../../../../core/asks/daemon/lib/topics/service.ts';
 import type { Task } from '../../../contract/index.ts';
 import { AsksThreads } from '../../../daemon/adapters/asks.ts';
 import { ConversationLedger } from '../../../daemon/adapters/owner-said.ts';
@@ -143,16 +142,7 @@ describe('a word of the owner counts for no other work after a join (the Board r
   const by = (who: string) => ({ requestId: crypto.randomUUID(), by: who });
   const BELOW = 'fence-ferret';
   /** The store's own service knows no family: here one ferret leads the other, in one project. */
-  const family = (world: OwnerWordsWorld) =>
-    new TopicsService({
-      store: world.asks.rig.store(),
-      asks: world.asks.rig.service(),
-      clock: { now: () => new Date().toISOString() },
-      publish: { changed: () => undefined },
-      activity: (() => 'unavailable') as never,
-      isLeadOf: async (lead: string, ferret: string) => lead === FERRET && ferret === BELOW,
-      projectOf: async () => 'garden',
-    } as never);
+  const family = (world: OwnerWordsWorld) => world.asks.family(FERRET, BELOW);
   const tools = (world: OwnerWordsWorld, topics: OwnerWordsWorld['asks']['topics']) => {
     const asks = new Proxy(world.asks.rig.service().view('board'), {
       get: (target, name) => {

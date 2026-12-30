@@ -254,8 +254,6 @@ export class TopicsService {
     return items.joinedItemSentence(this.#ctx, ...args);
   }
 
-  /** The owner's own write of a topic's word, noted for the Undo of a join. */
-
   /** The topic a number leads to through joins (the END of the chain); the number itself when it was never joined. */
   topicEnd(...args: Rest<typeof joining.endOf>) {
     return joining.endOf(this.#ctx, ...args);
