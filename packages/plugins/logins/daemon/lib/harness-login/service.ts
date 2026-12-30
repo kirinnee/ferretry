@@ -215,6 +215,18 @@ export const NO_USABLE_LOGIN = 'the sign-in finished, but no usable login was fo
 /** What a shell and `env` exit with when the program they were asked for is not there: an npm `codex` on a machine with no Node. */
 const PROGRAM_NOT_FOUND_EXIT = 127;
 
+/**
+ * How long a submitted Codex address may hold the request that carried it. Codex answers only once the provider has, and
+ * nobody is served by a request that waits for that: past this the answer is "finishing", and the flow says the rest.
+ */
+export const HARNESS_LOGIN_DELIVERY_ANSWER_MS = 5_000;
+
+/**
+ * How long Codex may take to end once it has answered the address. It saves the login before it answers, so one that is
+ * still running then has its store looked at instead of being waited for until the window closes.
+ */
+export const HARNESS_LOGIN_ENDING_SECONDS = 5;
+
 /** The harness's program could not be started, with the ending a person reads. */
 class ProgramDidNotStart extends Error {
   constructor(readonly ending: ClaudeLoginFailure & CodexLoginFailure) {
@@ -251,12 +263,19 @@ interface FlowRecord {
   disarmIdle: (() => void) | undefined;
   /** Claude only: ends a flow that never printed its link. */
   disarmLink: (() => void) | undefined;
+  /** Codex only: looks for the saved login when Codex answered the address and did not end. */
+  disarmEnding: (() => void) | undefined;
+  /** Reads this flow's own store. Set once the flow runs. */
+  check: (() => Promise<SignInCheck>) | undefined;
   /**
    * Set when the harness finished cleanly but its store held no usable login: reads that store again,
    * launching nothing. What a `recheck` submission runs, and why the failed flow offers one.
    */
   recheck: (() => Promise<SignInCheck>) | undefined;
 }
+
+/** Codex has the address: the login may be saved already, whatever its program does next. */
+const mayBeSaved = (stage: FlowStage): boolean => isHarness(stage, 'codex') && stage.stage.stage === 'finishing';
 
 const settled = (stage: FlowStage): boolean => stage.stage.stage === 'complete' || stage.stage.stage === 'failed';
 
@@ -368,6 +387,10 @@ export class HarnessLoginService {
         'Claude Code has one way to sign in; choosing a device code or a link applies to Codex only',
       );
     }
+    // Starting over throws the login of this store away (Codex signs out first), so a sign-in whose login is saved by now
+    // is told as the finished one it is.
+    const running = request.restart === true ? this.#running(target.loginId) : undefined;
+    if (running !== undefined && (await this.#savedByNow(running))) return this.#projection(running);
     return this.#launch(target, request.method === 'link', request.restart === true);
   }
 
@@ -460,12 +483,16 @@ export class HarnessLoginService {
     if (decision.decision !== 'deliver') return { outcome: decision.decision, reason: decision.reason };
     // Marked BEFORE the delivery, so a second address sent while this one is in flight is refused.
     record.stage = { harness: 'codex', stage: codexDelivering() };
-    const outcome = await this.options.deliverCallback(decision.delivery);
-    if (outcome === 'delivered') return { outcome: 'accepted', flow: this.#projection(record) };
-    if (outcome === 'refused') {
+    const delivery = this.options.deliverCallback(decision.delivery).then(answered => {
+      if (answered !== 'refused') this.#armEnding(record);
       // Codex said it was not waiting for this and kept waiting, so the screen goes back to the paste box.
-      if (isHarness(record.stage, 'codex') && record.stage.stage.stage === 'finishing')
-        record.stage = { harness: 'codex', stage };
+      else if (mayBeSaved(record.stage)) record.stage = { harness: 'codex', stage };
+      return answered;
+    });
+    const outcome = await this.#answeredBy(delivery);
+    if (outcome === 'delivered' || outcome === 'waiting')
+      return { outcome: 'accepted', flow: this.#projection(record) };
+    if (outcome === 'refused') {
       return {
         outcome: 'refused',
         reason:
@@ -479,6 +506,43 @@ export class HarnessLoginService {
     };
   }
 
+  /** What the delivery came to, or `waiting` once the request that carried the address has been held long enough. */
+  async #answeredBy<T>(delivery: Promise<T>): Promise<T | 'waiting'> {
+    let disarm: () => void = () => undefined;
+    const held = new Promise<'waiting'>(resolve => {
+      disarm = this.options.timer.after(HARNESS_LOGIN_DELIVERY_ANSWER_MS, () => resolve('waiting'));
+    });
+    try {
+      return await Promise.race([delivery, held]);
+    } finally {
+      disarm();
+    }
+  }
+
+  /** Codex has answered the address: if its program has not ended soon after, look for the login it saved. */
+  #armEnding(record: FlowRecord): void {
+    if (!mayBeSaved(record.stage)) return;
+    record.disarmEnding = this.options.timer.after(HARNESS_LOGIN_ENDING_SECONDS * 1_000, () => {
+      record.disarmEnding = undefined;
+      void this.#savedByNow(record);
+    });
+  }
+
+  /**
+   * Whether this flow's login is in its store although Codex has not ended: then the flow is complete, and Codex's
+   * program, which has nothing left to do, is ended. A sign-in out of Codex's own hands is never read this way: only an
+   * address that reached Codex can have saved one, and Codex emptied the store when it began.
+   */
+  async #savedByNow(record: FlowRecord): Promise<boolean> {
+    if (!mayBeSaved(record.stage) || record.check === undefined) return false;
+    const check = await record.check().catch(() => undefined);
+    if (check?.signedIn !== true || !mayBeSaved(record.stage)) return record.stage.stage.stage === 'complete';
+    const child = record.child;
+    this.#finish(record);
+    child?.kill();
+    return true;
+  }
+
   /** Replace a Codex device-code child with the link sign-in, inside this same flow. */
   #switchToLink(record: FlowRecord, stage: CodexLoginStage): void {
     record.stage = { harness: 'codex', stage };
@@ -490,7 +554,8 @@ export class HarnessLoginService {
   /** End this flow and its child. */
   async cancel(flowId: string): Promise<HarnessLoginFlow> {
     const record = this.#require(flowId);
-    this.#end(record, 'this sign-in was cancelled');
+    // A login that is saved by now is not undone by a Cancel, and the answer says so.
+    if (!(await this.#savedByNow(record))) this.#end(record, 'this sign-in was cancelled');
     return this.#projection(record);
   }
 
@@ -625,6 +690,8 @@ export class HarnessLoginService {
       readAt: startedAt,
       disarmIdle: undefined,
       disarmLink: undefined,
+      disarmEnding: undefined,
+      check: undefined,
       recheck: undefined,
     };
     this.#flows.set(record.flowId, record);
@@ -686,6 +753,7 @@ export class HarnessLoginService {
     record: FlowRecord,
     before: { readonly replaced: readonly HarnessLoginChild[]; readonly clearPorts: boolean },
   ): Promise<void> {
+    record.check = async () => await target.check();
     try {
       await this.#gone(before.replaced);
       if (before.clearPorts && !settled(record.stage)) await this.#clearCallbackPorts(record);
@@ -803,6 +871,8 @@ export class HarnessLoginService {
     record.disarmIdle = undefined;
     record.disarmLink?.();
     record.disarmLink = undefined;
+    record.disarmEnding?.();
+    record.disarmEnding = undefined;
     record.stage = completed(record.stage);
     this.options.onSignedIn?.(record.loginId);
   }
@@ -825,6 +895,8 @@ export class HarnessLoginService {
     record.disarmIdle = undefined;
     record.disarmLink?.();
     record.disarmLink = undefined;
+    record.disarmEnding?.();
+    record.disarmEnding = undefined;
     record.child?.kill();
     record.child = undefined;
     record.stage = endedWith(record.stage, failed);
@@ -835,6 +907,17 @@ export class HarnessLoginService {
    * THAT expired, because the host command the ordinary ending names is not what they need next.
    */
   #expire(record: FlowRecord): void {
+    if (mayBeSaved(record.stage) && record.check !== undefined) {
+      void this.#savedByNow(record).then(saved => {
+        if (!saved) this.#runOut(record);
+      });
+      return;
+    }
+    this.#runOut(record);
+  }
+
+  /** The window closed on a sign-in that saved nothing. */
+  #runOut(record: FlowRecord): void {
     const ending = this.#ending(record.stage, 'window');
     if (ending === undefined) this.#end(record, 'this sign-in ran out of time before it finished');
     else this.#endWith(record, ending);

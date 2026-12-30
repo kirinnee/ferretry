@@ -27,6 +27,8 @@ import type {
   HarnessLoginChildSpec,
 } from '../../../daemon/lib/harness-login/ports.ts';
 import {
+  HARNESS_LOGIN_DELIVERY_ANSWER_MS,
+  HARNESS_LOGIN_ENDING_SECONDS,
   HARNESS_LOGIN_IDLE_MINUTES,
   HARNESS_LOGIN_LINK_SECONDS,
   HARNESS_LOGIN_SHUTDOWN_GRACE_MS,
@@ -1854,6 +1856,13 @@ const CALLBACK_ADDRESS = `http://localhost:1455/auth/callback?code=${CALLBACK_CO
 const DEVICE_DISABLED_LINE =
   'Error logging in with device code: device code login is not enabled for this Codex server. Use the browser login or verify the server URL.';
 
+/** Fires the one timer armed for this long and not taken back. */
+function fire(subject: Fixture, milliseconds: number): void {
+  const due = subject.timers.find(timer => timer.milliseconds === milliseconds && !timer.disarmed);
+  if (due === undefined) throw new Error(`no timer is armed for ${milliseconds} ms`);
+  due.run();
+}
+
 /** A Codex link sign-in that has printed its link. */
 async function linkAwaiting(options: FixtureOptions = {}) {
   const subject = fixture(options);
@@ -2068,6 +2077,144 @@ describe('the Codex link sign-in', () => {
     // Assert
     should(actual).match({ outcome: 'unconfirmed', reason: /no longer listening/u });
   });
+
+  it('should answer "finishing" when the provider is slow, and hold the request no longer', async () => {
+    // Arrange
+    const delivery = held<'delivered'>('delivered');
+    const { subject, started, child } = await linkAwaiting({ deliver: async () => await delivery.promise });
+
+    // Act
+    const submitted = subject.service.submit(started.flowId, { code: CALLBACK_ADDRESS });
+    await subject.settle();
+    fire(subject, HARNESS_LOGIN_DELIVERY_ANSWER_MS);
+    const answered = await submitted;
+    delivery.release();
+    subject.logins.add(CODEX_CREDENTIAL);
+    child.exit(0);
+    await subject.settle();
+
+    // Assert
+    should(answered).match({ outcome: 'accepted', flow: { state: 'finishing' } });
+    should(await subject.service.status(started.flowId)).have.property('state', 'complete');
+  });
+
+  it('should go back to waiting when Codex refuses the address after the request was answered', async () => {
+    // Arrange
+    const delivery = held<'refused'>('refused');
+    const { subject, started } = await linkAwaiting({ deliver: async () => await delivery.promise });
+    const submitted = subject.service.submit(started.flowId, { code: CALLBACK_ADDRESS });
+    await subject.settle();
+    fire(subject, HARNESS_LOGIN_DELIVERY_ANSWER_MS);
+    await submitted;
+
+    // Act
+    delivery.release();
+    await subject.settle();
+
+    // Assert
+    should(await subject.service.status(started.flowId)).have.property('state', 'awaiting-callback');
+  });
+
+  it('should complete by the saved login, and end the program, when Codex answered and does not end', async () => {
+    // Arrange
+    const { subject, started, child } = await linkAwaiting();
+    await subject.service.submit(started.flowId, { code: CALLBACK_ADDRESS });
+    subject.logins.add(CODEX_CREDENTIAL);
+
+    // Act
+    fire(subject, HARNESS_LOGIN_ENDING_SECONDS * 1_000);
+    await subject.settle();
+
+    // Assert
+    should(await subject.service.status(started.flowId)).have.property('state', 'complete');
+    should(child.killed).be.true();
+    should(subject.signedIn).deepEqual([CODEX_CREDENTIAL]);
+  });
+
+  it('should keep waiting for Codex when it answered, does not end, and saved nothing', async () => {
+    // Arrange
+    const { subject, started, child } = await linkAwaiting();
+    await subject.service.submit(started.flowId, { code: CALLBACK_ADDRESS });
+
+    // Act
+    fire(subject, HARNESS_LOGIN_ENDING_SECONDS * 1_000);
+    await subject.settle();
+
+    // Assert
+    should(await subject.service.status(started.flowId)).have.property('state', 'finishing');
+    should(child.killed).be.false();
+  });
+
+  it('should answer a Cancel with the finished sign-in when the login is saved by then', async () => {
+    // Arrange
+    const { subject, started, child } = await linkAwaiting();
+    await subject.service.submit(started.flowId, { code: CALLBACK_ADDRESS });
+    subject.logins.add(CODEX_CREDENTIAL);
+
+    // Act
+    const actual = await subject.service.cancel(started.flowId);
+
+    // Assert
+    should(actual).have.property('state', 'complete');
+    should(child.killed).be.true();
+    should(subject.signedIn).deepEqual([CODEX_CREDENTIAL]);
+  });
+
+  it('should not start over a login that is saved by then: the sign-in is told as finished', async () => {
+    // Arrange
+    const { subject, started } = await linkAwaiting();
+    await subject.service.submit(started.flowId, { code: CALLBACK_ADDRESS });
+    subject.logins.add(CODEX_CREDENTIAL);
+
+    // Act
+    const actual = await subject.service.start({ loginId: CODEX_CREDENTIAL, method: 'link', restart: true }, HOST);
+    await subject.settle();
+
+    // Assert
+    should(actual).match({ flowId: started.flowId, state: 'complete' });
+    should(subject.children).have.length(1);
+  });
+
+  it('should start over when the address was sent and nothing is saved', async () => {
+    // Arrange
+    const { subject, started } = await linkAwaiting();
+    await subject.service.submit(started.flowId, { code: CALLBACK_ADDRESS });
+
+    // Act
+    const actual = await subject.service.start({ loginId: CODEX_CREDENTIAL, method: 'link', restart: true }, HOST);
+    await subject.settle();
+
+    // Assert
+    should(actual.flowId).not.equal(started.flowId);
+    should(subject.children).have.length(2);
+  });
+
+  it('should never take a login that was there before the address was sent for the one this sign-in saves', async () => {
+    // Arrange: a login is in the store while the link still waits.
+    const { subject, started } = await linkAwaiting();
+    subject.logins.add(CODEX_CREDENTIAL);
+
+    // Act
+    const actual = await subject.service.cancel(started.flowId);
+
+    // Assert
+    should(actual).match({ state: 'failed', reason: 'this sign-in was cancelled' });
+  });
+
+  for (const saved of [true, false])
+    it(`should look for the saved login before the window ends it, ${saved ? 'and complete' : 'and fail when there is none'}`, async () => {
+      // Arrange
+      const { subject, started } = await linkAwaiting();
+      await subject.service.submit(started.flowId, { code: CALLBACK_ADDRESS });
+      if (saved) subject.logins.add(CODEX_CREDENTIAL);
+
+      // Act
+      subject.timers[0]?.run();
+      await subject.settle();
+
+      // Assert
+      should(await subject.service.status(started.flowId)).have.property('state', saved ? 'complete' : 'failed');
+    });
 
   it('should say Codex could not use the address when it exits after the delivery', async () => {
     // Arrange
