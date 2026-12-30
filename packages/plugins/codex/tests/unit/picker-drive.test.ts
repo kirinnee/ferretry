@@ -573,7 +573,7 @@ describe('the Codex model picker drive', () => {
     const failure = await subject.drive({ model: 'gpt-5.6-codex', effort: 'high' }).catch(error => error);
 
     // Assert
-    should(failure).match({ message: /\(last: Select Model and Effort\)/u });
+    should(failure).match({ cause: /\(last: Select Model and Effort\)/u });
   });
 
   it('should say so when the pane it gave up on showed nothing recognisable', async () => {
@@ -585,7 +585,7 @@ describe('the Codex model picker drive', () => {
     const failure = await subject.drive({ model: 'gpt-5.6-codex', effort: 'high' }).catch(error => error);
 
     // Assert
-    should(failure).match({ message: /\(last: unknown screen\)/u });
+    should(failure).match({ cause: /\(last: unknown screen\)/u });
   });
 });
 
