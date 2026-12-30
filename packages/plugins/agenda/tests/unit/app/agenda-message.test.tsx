@@ -268,19 +268,22 @@ describe('what stays the chat’s own words', () => {
   });
 });
 
-/** An item as the person read it: one question with these labels (their ids are the labels in lower case). */
+/** An item as the person read it: one question with these labels (their ids are c1, c2, ...: short, as the daemon makes them). */
 const itemOf = (labels: readonly string[], question = 'Which bed shall I water first?'): ReplyItem => ({
   id: 'A5',
   title: 'Which bed first',
-  questions: [{ question, choices: labels.map(label => ({ id: label.toLowerCase(), label })) }],
+  questions: [{ question, choices: labels.map((label, at) => ({ id: `c${at + 1}`, label })) }],
 });
+/** The id an item gave one of its choices. */
+const idOf = (item: ReplyItem, label: string): string =>
+  item.questions[0]?.choices.find(choice => choice.label === label)?.id ?? label;
 const BEDS = ['Roses', 'Ferns', 'Both, half a can each', 'Neither'] as const;
 const NINE = ['Roses', 'Ferns', 'Tulips', 'Herbs', 'Front row', 'Back row', 'Both beds', 'Neither', 'Later'] as const;
 const picked = (item: ReplyItem, choice: string, words?: string): string =>
   deliveryText(
     '^A5',
     'Which bed first',
-    { effect: 'choose', choice: choice.toLowerCase(), ...(words === undefined ? {} : { text: words }) },
+    { effect: 'choose', choice: idOf(item, choice), ...(words === undefined ? {} : { text: words }) },
     'host',
     undefined,
     undefined,
@@ -429,26 +432,16 @@ describe('the reply card holds the item: the question, the choices and what was 
     const text = deliveryText(
       '^A7',
       'Plan the planting',
-      { effect: 'choose', values: { a: 'ferns', b: 'frost' } },
+      { effect: 'done', values: { bed: 'Ferns', when: 'After the frost' } },
       'host',
       [
+        { id: 'bed', type: 'one', label: 'Which bed?', name: 'Bed', options: [{ label: 'Roses' }, { label: 'Ferns' }] },
         {
-          id: 'a',
-          kind: 'choice',
-          question: 'Which bed?',
-          options: [
-            { id: 'roses', label: 'Roses' },
-            { id: 'ferns', label: 'Ferns' },
-          ],
-        },
-        {
-          id: 'b',
-          kind: 'choice',
-          question: 'When shall I start?',
-          options: [
-            { id: 'today', label: 'Today' },
-            { id: 'frost', label: 'After the frost' },
-          ],
+          id: 'when',
+          type: 'one',
+          label: 'When shall I start?',
+          name: 'When',
+          options: [{ label: 'Today' }, { label: 'After the frost' }],
         },
       ] as never,
       undefined,
@@ -482,7 +475,7 @@ describe('the reply card holds the item: the question, the choices and what was 
       deliveryText(
         '^A8',
         'Path colour',
-        { effect: 'choose', choice: 'grey' },
+        { effect: 'choose', choice: 'c1' },
         'host',
         undefined,
         undefined,
@@ -505,7 +498,7 @@ describe('the reply card holds the item: the question, the choices and what was 
       deliveryText(
         '^A5',
         'Which bed first',
-        { effect: 'choose', choice: 'ferns', text: 'but only the front row' },
+        { effect: 'choose', choice: 'c2', text: 'but only the front row' },
         'host',
         undefined,
         undefined,
