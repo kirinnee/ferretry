@@ -23,19 +23,19 @@
 import { isNothingPressedLine } from './hung.ts';
 import type { ReplyItem, ReplyQuestion } from './reply-item.ts';
 
-export const ASKED = 'What you asked: ';
-export const CHOICES = 'The choices: ';
+const ASKED = 'What you asked: ';
+const CHOICES = 'The choices: ';
 export const NOTHING_ANSWERED = 'Nothing was answered';
 export const NEEDS_PRESS = ': only a press on the item counts.';
-export const PICKED = ' (picked)';
-export const CHOICE_SEPARATOR = ' | ';
+const PICKED = ' (picked)';
+const CHOICE_SEPARATOR = ' | ';
 /** What stands where a ferret wrote nothing (or only signs that are taken out): the reader would give up on an empty line. */
-export const NO_TEXT = '(no text)';
+const NO_TEXT = '(no text)';
 
 /** The longest question, the most choices, the longest choice shown; the rest is said as shortened. */
-export const MAX_QUESTION = 300;
-export const MAX_CHOICES = 12;
-export const MAX_CHOICE = 60;
+const MAX_QUESTION = 300;
+const MAX_CHOICES = 12;
+const MAX_CHOICE = 60;
 
 const MORE = /^and ([1-9][0-9]*) more$/u;
 
@@ -45,7 +45,7 @@ const MORE = /^and ([1-9][0-9]*) more$/u;
  */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the control signs are exactly what is taken out
 const NOT_ONE_LINE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\s]+/gu;
-export const oneLine = (text: string): string => text.replace(NOT_ONE_LINE, ' ').trim();
+const oneLine = (text: string): string => text.replace(NOT_ONE_LINE, ' ').trim();
 /** {@link oneLine}, and {@link NO_TEXT} when nothing is left. */
 export const lineOf = (text: string): string => {
   const line = oneLine(text);
@@ -132,7 +132,7 @@ interface Fence {
  * masked, a line shortened, signs counted another way) the count does not land: the marker is still ours and comes out, but it counts nothing
  * (`to === from`, `lost`), and the text is read as it stands: our part is cut at its LAST opening line and nothing of a ferret's is the person's.
  */
-export function fenceOf(text: string): Fence | undefined {
+function fenceOf(text: string): Fence | undefined {
   const found = MARKER.exec(text);
   if (found === null) return undefined;
   const end = found.index + found[0].length;

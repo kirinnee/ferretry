@@ -1386,6 +1386,11 @@ never removes a finished item. A bare `done` on a question nobody answered is re
   ("Merge PR 5144?" after a yes to 5143 is a new one), never the likeness two OPEN items are compared by; `--new --reason` passes. A result they pressed Got it on is over and never compared.
 - A part of the machine and a Request keep their way: their next round is the owner's.
 
+**What a ferret is told of an answer holds the item.** The text of an answer or of words about an item carries what the owner read: the question,
+every choice with the pressed one marked, and (for words that answer nothing) `Nothing was answered`. A form has a question per field. The text, its one-line
+rules for what a ferret wrote, the marker that keeps the owner's words whole and the reader are in [reference-standard.md](reference-standard.md#what-a-reply-from-an-item-holds);
+`typedWordsOf` is the one reading of what the owner TYPED.
+
 **Typed words answer an item a ferret raised.** Send on the item's page gives them as the reply `{ type: 'words', text }` (`POST /v1/agendas/:id/answer`, stored as an answer with effect `clarify`),
 so the item sleeps and the ferret gets them once, by the item's own delivery. Three things stay a chat message and leave the item open: a question asked with **Ask** on a part of it, a message whose
 "Reply to" was taken off, and words on what only a press answers (a part of the machine, a Request): the page then says `The answer needs the button.` An answer holds at most 2,048 characters and no file.
