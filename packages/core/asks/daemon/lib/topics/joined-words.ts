@@ -41,7 +41,7 @@ function clip(text: string, max: number): string {
 const refOf = (id: number): string => askReference(idText(id));
 
 /** The owner's day is Pacific. */
-export const pacific = (at: string): string =>
+const pacific = (at: string): string =>
   new Date(at).toLocaleString('en-US', {
     timeZone: 'America/Los_Angeles',
     year: 'numeric',
