@@ -256,12 +256,21 @@ export function AskNeed({
               </strong>{' '}
               {detailOf(choice) === undefined ? null : (
                 <span className="fy-ask-choice__detail">{detailOf(choice)}</span>
-              )}{' '}
-              {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
-            </span>
+              )}
+              {/* The pick with no reason beside it ends the line; with one, the mark and its reason are ONE line under it. */}
+              {choice.recommended === true && choice !== picked ? (
+                <>
+                  {' '}
+                  <span className="fy-ask-choice__mark">My pick</span>
+                </>
+              ) : null}
+            </span>{' '}
             {choice === picked ? (
-              <span className="fy-ask-choice__why" data-ask-recommend="">
-                {reasonWords(why as string, becausePrefix)}
+              <span className="fy-ask-said__pick">
+                <span className="fy-ask-choice__mark">My pick</span>{' '}
+                <span className="fy-ask-choice__why" data-ask-recommend="">
+                  {reasonWords(why as string, becausePrefix)}
+                </span>
               </span>
             ) : null}
           </li>

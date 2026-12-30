@@ -694,6 +694,10 @@
   color: inherit;
   font-size: inherit;
 }
+/* The pick and its reason are one line (wrapping only when they must), not a line for each. */
+.fy-ask-said__pick {
+  display: block;
+}
 .fy-ask-said > li {
   display: flex;
   flex-direction: column;
