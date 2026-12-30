@@ -38,19 +38,20 @@ const fields = [0, 1, 2].map(q => ({
   name: `Bed ${q + 1}`,
   options: LABELS(q).map(label => ({ label })),
 }));
-const slug = (label: string): string =>
-  label
-    .toLowerCase()
-    .normalize('NFKD')
-    .replaceAll(/[^a-z0-9]+/gu, '-')
-    .replaceAll(/^-+|-+$/gu, '')
-    .slice(0, 36);
+label
+  .toLowerCase()
+  .normalize('NFKD')
+  .replaceAll(/[^a-z0-9]+/gu, '-')
+  .replaceAll(/^-+|-+$/gu, '')
+  .slice(0, 36);
 const item: ReplyItem = {
   id: 'A21',
   title: 'Plan the watering for every bed of the garden',
+  // A form's questions carry their FIELD's id, and a choice its option id (here the label itself), so a pick marks only its own question.
   questions: [0, 1, 2].map(q => ({
+    id: `f${q}`,
     question: questionOf(q),
-    choices: LABELS(q).map(label => ({ id: slug(label), label })),
+    choices: LABELS(q).map(label => ({ id: label, label })),
   })),
 };
 const REPLY = deliveryText(
@@ -171,6 +172,14 @@ describe('a long reply drawn from its file', () => {
       ).toBe(2);
       expect(seen.questions, 'three questions on each of the two cards').toBeGreaterThanOrEqual(6);
       if (shots !== '') {
+        // A tall screen for the picture only, so the sticky head does not lie over the long bubble.
+        await cdp.send('Emulation.setDeviceMetricsOverride', {
+          width: 390,
+          height: 3000,
+          deviceScaleFactor: 1,
+          mobile: true,
+        });
+        await page.waitForTimeout(1_500);
         const bubbles = page.locator('.fy-message-user:has(.fy-agenda-msg)');
         const count = await bubbles.count();
         for (const [at, name] of [
