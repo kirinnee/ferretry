@@ -2,7 +2,7 @@
 /**
  * THE ROUTING PROMPT IN EFFECT (docs/pack-mode.md § The routing prompt): the owner's `packs.yaml` routing
  * `prompt` when it has one, and otherwise one RENDERED from the model catalogs in effect — the strongest tier
- * for planning and review, the balanced one for everyday work, the fast one for chores — so a machine that
+ * for review and planning, the balanced one for everyday work, the fast one for chores — so a machine that
  * never wrote one still has one, and it moves with the catalogs (a new Opus, a new GLM) without a release.
  *
  * Also: the editor's vocabulary (every model any catalog lists, with the runtimes here that run it) and the
@@ -145,12 +145,19 @@ function ofTier(models: readonly PackFleetModel[], tier: Tier): readonly PackFle
 const at = (model: PackFleetModel, effort: string | undefined): string =>
   effort === undefined ? model.id : `${model.id} at ${effort}`;
 
+/** What a review runs at: `high`; a model without it, at its highest. */
+const reviewEffort = (model: PackFleetModel): string | undefined =>
+  model.efforts.find(effort => effort === 'high') ?? model.efforts.at(-1);
+
 /**
  * The prompt a machine with none of its own is given, from the models in effect: everyday work first (the balanced tier, so `--auto`
- * takes it first), then planning, review and the
- * hardest code on the strongest tier at its highest effort (another family for a second opinion),
- * chores on the fast tier at its lowest effort, then how to fall back. It names
+ * takes it first), then review on the strongest tier at `high` (another family for a second opinion), planning and the hardest code on
+ * the same model at its highest effort, chores on the fast tier at its lowest effort, then how to fall back. It names
  * models by id, so `--auto` and a ferret can use each word as it stands.
+ *
+ * REVIEW STANDS BEFORE PLANNING on purpose: the start command a ferret copies from `fy recommend` carries the effort of a model's
+ * first mention, and a small review at the highest effort costs more than the change it reads. No "only", "never" or "not" stands in that
+ * line: `mentions.ts` would read them as a word about the model.
  */
 export function defaultPrompt(models: readonly PackFleetModel[], bin: string): string {
   const best = ofTier(models, 'best');
@@ -173,7 +180,8 @@ export function defaultPrompt(models: readonly PackFleetModel[], bin: string): s
     ...(strongest === undefined
       ? []
       : [
-          `- Planning, review and the hardest or most critical code: ${at(strongest, strongest.efforts.at(-1))}${other === undefined ? '' : `; for a second opinion from another family, ${at(other, other.efforts.at(-1))}`}.`,
+          `- Review and checking: ${at(strongest, reviewEffort(strongest))}${reviewEffort(strongest) === strongest.efforts.at(-1) ? '' : ', more when the owner asks for it'}${other === undefined ? '' : `; for a second opinion from another family, ${at(other, reviewEffort(other))}`}.`,
+          `- Planning and the hardest or most critical code: ${at(strongest, strongest.efforts.at(-1))}.`,
         ]),
     ...(fast[0] === undefined ? [] : [`- Mechanical chores and bulk edits: ${at(fast[0], fast[0].efforts[0])}.`]),
     ...(strongest === undefined && balanced.length === 0 && fast.length === 0
