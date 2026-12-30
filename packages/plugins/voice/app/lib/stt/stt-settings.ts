@@ -172,6 +172,13 @@ export interface SttSettings {
    * promise that nothing leaves the device; unpairing a computer takes it out ({@link SttSettingsStore.forgetComputer}).
    */
   readonly dictateOnComputers: readonly string[];
+  /**
+   * The language dictation is heard in (a two-letter code), or `null` for the device's own language. TinyASR must be told it;
+   * Parakeet 110M is English only and ignores it.
+   */
+  readonly language: string | null;
+  /** The person pressed "Not now" on the line that offers the lighter model; it is not shown again on this device. */
+  readonly lighterNotNow: boolean;
 }
 
 export const DEFAULT_STT_SETTINGS: SttSettings = Object.freeze({
@@ -186,6 +193,8 @@ export const DEFAULT_STT_SETTINGS: SttSettings = Object.freeze({
   engine: null,
   afterDictation: 'review',
   dictateOnComputers: Object.freeze([]) as readonly string[],
+  language: null,
+  lighterNotNow: false,
 });
 
 const SHORTCUT_MODIFIERS = ['Meta', 'Control', 'Alt', 'Shift'] as const;
@@ -249,6 +258,10 @@ const parseComputers = (value: unknown): readonly string[] =>
     ? value.slice(-MAX_COMPUTERS)
     : [];
 
+/** A two-letter language code (lowercase), or nothing: the device's own language. */
+const parseLanguage = (value: unknown): string | null =>
+  typeof value === 'string' && /^[a-z]{2}$/u.test(value) ? value : null;
+
 /** Defensive parse. Never throws, always returns a usable record. */
 export const parseSttSettings = (raw: string | null): SttSettings => {
   if (raw === null) return DEFAULT_STT_SETTINGS;
@@ -271,6 +284,9 @@ export const parseSttSettings = (raw: string | null): SttSettings => {
     engine: parseEngine(parsed.engine),
     afterDictation: parseAfterDictation(parsed.afterDictation),
     dictateOnComputers: parseComputers(parsed.dictateOnComputers),
+    language: parseLanguage(parsed.language),
+    lighterNotNow:
+      typeof parsed.lighterNotNow === 'boolean' ? parsed.lighterNotNow : DEFAULT_STT_SETTINGS.lighterNotNow,
   };
 };
 

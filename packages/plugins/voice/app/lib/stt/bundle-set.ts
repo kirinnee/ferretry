@@ -12,6 +12,7 @@ import {
   DownloadSlots,
   type ModelCacheStorage,
   type ModelFetch,
+  ModelInstallError,
   type ModelInstaller,
   type ModelInstallOptions,
   type ModelStorageManager,
@@ -147,4 +148,50 @@ export function runtimeAndModelInstaller(
     ],
     sharedStillNeeded,
   });
+}
+
+/**
+ * AN INSTALL THAT ENDS WITH A TEST — what "installed" means for a model that has to prove it runs here (TinyASR). The inner
+ * install downloads and verifies; then `test` loads the model and listens to a second of quiet. If the test throws, the
+ * install is taken back (the inner Remove, which keeps a runtime another model still needs) and the error is an
+ * `integrity` failure that says so, so a device that never chose never switches to an engine that does not work on it.
+ * Status, size and Remove are the inner install's own.
+ */
+export class TestedInstaller implements ModelInstaller {
+  readonly #inner: ModelInstaller;
+  readonly #name: string;
+  readonly #test: () => Promise<void>;
+
+  constructor(inner: ModelInstaller, name: string, test: () => Promise<void>) {
+    this.#inner = inner;
+    this.#name = name;
+    this.#test = test;
+  }
+
+  get totalBytes(): number {
+    return this.#inner.totalBytes;
+  }
+
+  status(): Promise<ModelStoreStatus> {
+    return this.#inner.status();
+  }
+
+  async install(options?: ModelInstallOptions): Promise<void> {
+    await this.#inner.install(options);
+    try {
+      await this.#test();
+    } catch (error) {
+      await this.#inner.remove().catch(() => undefined);
+      const why = error instanceof Error && error.message.trim() !== '' ? ` (${error.message})` : '';
+      throw new ModelInstallError(
+        'integrity',
+        `${this.#name} did not pass its test on this device, so it was removed${why}.`,
+        { cause: error },
+      );
+    }
+  }
+
+  remove(): Promise<void> {
+    return this.#inner.remove();
+  }
 }

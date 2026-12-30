@@ -11,6 +11,7 @@ import { browserGoogleVoice, type GoogleAssets } from './google-voice.ts';
 import { ON_DEVICE_MODELS, type OnDeviceModel, type SpeechRuntimeId } from './model-catalog.ts';
 import type { OnDeviceVoice } from './on-device-voice.ts';
 import { browserSherpaVoice, type SherpaAssets, type SherpaGlobalLike } from './sherpa-voice.ts';
+import { browserTinyVoice, type TinyAssets, type TinyGlobalLike } from './tiny-voice.ts';
 
 export class OnDeviceVoices {
   readonly #voices: readonly OnDeviceVoice[];
@@ -48,13 +49,22 @@ export interface SpeechAssets {
   readonly sherpa?: SherpaAssets;
   /** The Google transcriber's worker and MediaPipe WebAssembly runtime; absent from a build without them. */
   readonly google?: GoogleAssets;
+  /** The TinyASR worker and its WebAssembly program; absent from a build without them. */
+  readonly tiny?: TinyAssets;
 }
 
 /** Every global the on-device runtimes read. */
-export type SpeechGlobalLike = SherpaGlobalLike;
+export type SpeechGlobalLike = SherpaGlobalLike & TinyGlobalLike;
 
-/** The production registry, bound to this page. */
-export function browserOnDeviceVoices(global: SpeechGlobalLike, assets: SpeechAssets | null): OnDeviceVoices {
+/**
+ * The production registry, bound to this page. `language` answers, at each take, the two-letter language dictation is heard
+ * in (the person's own pick, else the device's); only TinyASR reads it, and without one it is told no language.
+ */
+export function browserOnDeviceVoices(
+  global: SpeechGlobalLike,
+  assets: SpeechAssets | null,
+  language: () => string | null = () => null,
+): OnDeviceVoices {
   // A shared runtime asks the registry at Remove time, once every voice exists.
   let registry: OnDeviceVoices | null = null;
   const runtimeInUse = (model: OnDeviceModel) => (): boolean =>
@@ -62,6 +72,8 @@ export function browserOnDeviceVoices(global: SpeechGlobalLike, assets: SpeechAs
   const voiceFor = (model: OnDeviceModel): OnDeviceVoice => {
     if (model.runtime === 'mediapipe-audio')
       return browserGoogleVoice(global, assets?.google ?? null, runtimeInUse(model));
+    if (model.runtime === 'tinyasr-wasm')
+      return browserTinyVoice(model, global, assets?.tiny ?? null, language, runtimeInUse(model));
     return browserSherpaVoice(model, global, assets?.sherpa ?? null, runtimeInUse(model));
   };
   registry = new OnDeviceVoices(ON_DEVICE_MODELS.map(voiceFor));

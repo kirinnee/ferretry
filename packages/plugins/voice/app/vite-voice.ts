@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * What this app half's build needs from the app shell's Vite config: module speech workers, and the
@@ -15,6 +16,12 @@ import { dirname, join } from 'node:path';
  * the loader fails this build. Resolved from THIS package, which owns the dependency.
  */
 const SHERPA_DIST = dirname(createRequire(import.meta.url).resolve('@sherpaw/asr'));
+
+/**
+ * The TinyASR WebAssembly program this project builds from the maker's pinned source (`lib/stt/tiny-models.ts`), kept as a
+ * finished file in this package and emitted under `/assets/` like the sherpa binary, fetched only by an Install.
+ */
+const TINYASR_WASM = join(dirname(fileURLToPath(import.meta.url)), 'runtime', 'tinyasr.wasm');
 
 /** A module id that asks for a `.wasm` file's bytes (`import bytes from 'x.wasm?bytes'`). */
 const WASM_BYTES = /\.wasm\?bytes$/u;
@@ -37,14 +44,15 @@ const wasmBytes = {
 /**
  * WHAT THE SHELL'S VITE CONFIG TAKES FROM VOICE (the part of today's PWA `vite.config.ts` that was about speech):
  *
- *   - `worker`: a MODULE worker, which the sherpa, Google and Opus workers are built as. Workers are bundled by a build
+ *   - `worker`: a MODULE worker, which the sherpa, Google, TinyASR and Opus workers are built as. Workers are bundled by a build
  *     of their own, so a transform one of them needs is named HERE (`plugins`): {@link wasmBytes}, for the Opus worker.
- *   - `alias`: the sherpa pair names the loader and binary {@link SHERPA_DIST} holds.
+ *   - `alias`: the sherpa pair names the loader and binary {@link SHERPA_DIST} holds; TinyASR's is the one file {@link TINYASR_WASM}.
  */
 export const voiceBuild = {
   worker: { format: 'es' as const, plugins: () => [wasmBytes] },
   alias: [
     { find: /^sherpa-glue$/u, replacement: join(SHERPA_DIST, 'asr-B3QtWJoU.js') },
     { find: /^sherpa-runtime-wasm/u, replacement: join(SHERPA_DIST, 'prebuilt', 'asr.wasm') },
+    { find: /^tinyasr-runtime-wasm/u, replacement: TINYASR_WASM },
   ],
 };

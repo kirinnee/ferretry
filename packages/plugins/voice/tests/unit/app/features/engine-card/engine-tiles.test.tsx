@@ -10,7 +10,7 @@ const props = (overrides: Partial<EngineCardGridProps> = {}): EngineCardGridProp
   onChoose: () => undefined,
   voices: null,
   browserSupport: AVAILABLE_RECOGNITION,
-  deviceClass: 'computer',
+  defaultEngine: 'parakeet-tdt-110m',
   ...overrides,
 });
 

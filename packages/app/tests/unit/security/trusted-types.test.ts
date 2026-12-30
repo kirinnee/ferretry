@@ -207,6 +207,20 @@ describe('isWorkerScriptUrl', () => {
     }
   });
 
+  it('accepts the TinyASR worker the build emits, and its dev-server address', () => {
+    expect(isWorkerScriptUrl('/assets/tiny-worker-CgpPCptw.js')).toBe(true);
+    expect(isWorkerScriptUrl(DEV('tiny'))).toBe(true);
+    for (const url of [
+      '/assets/tiny-worker-.js',
+      '/assets/tiny-worker-abc.js?x=1',
+      'https://evil.test/assets/tiny-worker-abc.js',
+      '/assets/tiny-abc.js',
+      DEV('tiny').replace('?worker_file&type=module', ''),
+    ]) {
+      expect(isWorkerScriptUrl(url)).toBe(false);
+    }
+  });
+
   it('refuses the speech workers this build no longer emits', () => {
     for (const removed of ['parakeet', 'vosk', 'whisper']) {
       expect(isWorkerScriptUrl(`/assets/${removed}-worker-DonRcPBX.js`)).toBe(false);

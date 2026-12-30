@@ -693,14 +693,14 @@ describe('<DictationControl> names the engine that will listen', () => {
   it('dictates with the default for a phone or a computer before any engine is picked', async () => {
     const phone = await mount(
       <StoreProvider store={voicesStore()}>
-        <DictationControl {...controlProps({ settings: settingsWith({ engine: null }), deviceClass: 'phone' })} />
+        <DictationControl {...controlProps({ settings: settingsWith({ engine: null }) })} />
       </StoreProvider>,
     );
     expect(micButton(phone.container).getAttribute('title')).toContain('Parakeet 110M transcribes on this device');
     await phone.unmount();
     const computer = await mount(
       <StoreProvider store={voicesStore()}>
-        <DictationControl {...controlProps({ settings: settingsWith({ engine: null }), deviceClass: 'computer' })} />
+        <DictationControl {...controlProps({ settings: settingsWith({ engine: null }) })} />
       </StoreProvider>,
     );
     expect(micButton(computer.container).getAttribute('title')).toContain('Parakeet 110M transcribes on this device');
@@ -989,7 +989,7 @@ describe('<DictationControl> machine default engine', () => {
     const view = await mount(
       <StoreProvider store={voicesStore()}>
         <DaemonClientProvider client={machineClient('postProcessing:\n  provider: off\n', reads)}>
-          <DictationControl {...controlProps({ settings: settingsWith({ engine: null }), deviceClass: 'phone' })} />
+          <DictationControl {...controlProps({ settings: settingsWith({ engine: null }) })} />
         </DaemonClientProvider>
       </StoreProvider>,
     );
@@ -1002,7 +1002,7 @@ describe('<DictationControl> machine default engine', () => {
     const view = await mount(
       <StoreProvider store={voicesStore()}>
         <DaemonClientProvider client={machineClient('defaultEngine: parakeet\n', [])}>
-          <DictationControl {...controlProps({ settings: settingsWith({ engine: null }), deviceClass: 'phone' })} />
+          <DictationControl {...controlProps({ settings: settingsWith({ engine: null }) })} />
         </DaemonClientProvider>
       </StoreProvider>,
     );

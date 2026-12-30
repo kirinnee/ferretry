@@ -57,17 +57,23 @@ const at = <T>(items: readonly T[], index: number): T => {
 const only = <T>(item: T | undefined): T => at(item === undefined ? [] : [item], 0);
 
 describe('the shipped catalog', () => {
-  it('keeps every pinning rule', () => {
-    should(validateModelCatalog(ON_DEVICE_MODELS)).eql([]);
+  it('keeps every pinning rule (the open pins of TinyASR allowed here, and listed by tiny-models.test.ts)', () => {
+    should(validateModelCatalog(ON_DEVICE_MODELS, SPEECH_RUNTIMES, { allowPending: true })).eql([]);
   });
 
   it('lists the models in the id order Settings shows', () => {
     should(ON_DEVICE_MODELS.map(entry => entry.id)).eql([...ON_DEVICE_MODEL_IDS]);
   });
 
-  it('ships exactly the two on-device engines: Parakeet 110M and Parakeet 0.6B · live', () => {
-    should([...ON_DEVICE_MODEL_IDS]).eql(['parakeet-tdt-110m', 'google-audio-transcriber']);
-    should(Object.keys(SPEECH_RUNTIMES)).eql(['sherpa-onnx', 'mediapipe-audio']);
+  it('ships Parakeet 110M, Parakeet 0.6B · live and the three TinyASR packs', () => {
+    should([...ON_DEVICE_MODEL_IDS]).eql([
+      'parakeet-tdt-110m',
+      'google-audio-transcriber',
+      'tinyasr-en-ru-uk',
+      'tinyasr-en-es-it-pt',
+      'tinyasr-fr-de',
+    ]);
+    should(Object.keys(SPEECH_RUNTIMES)).eql(['sherpa-onnx', 'mediapipe-audio', 'tinyasr-wasm']);
   });
 
   it('keeps Parakeet 110M in its own cache', () => {

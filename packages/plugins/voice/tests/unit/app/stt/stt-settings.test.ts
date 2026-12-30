@@ -129,7 +129,40 @@ describe('parseSttSettings', () => {
       engine: 'parakeet-tdt-110m',
       afterDictation: 'review',
       dictateOnComputers: [],
+      language: null,
+      lighterNotNow: false,
     });
+  });
+
+  it('keeps the dictation language as two lowercase letters, else the device’s own, and never resets for a record without it', () => {
+    should(DEFAULT_STT_SETTINGS.language).equal(null);
+    should(parseSttSettings(stored({ language: 'de' })).language).equal('de');
+    for (const bad of ['DE', 'deu', 'd', '', 7, true, null, ['de']])
+      should(parseSttSettings(stored({ language: bad })).language).equal(null);
+    // A record written before the field existed keeps everything else: format 1 takes the default field by field.
+    const older = parseSttSettings(stored({ engine: 'parakeet-tdt-110m', enhancement: false }));
+    should(older.engine).equal('parakeet-tdt-110m');
+    should(older.enhancement).equal(false);
+    should(older.language).equal(null);
+    should(older.lighterNotNow).equal(false);
+  });
+
+  it('remembers "Not now" on the lighter-model line, and a choice of engine does not clear it', () => {
+    const storage = new MemoryStorage(null);
+    const store = new SttSettingsStore(storage);
+    should(store.get().lighterNotNow).equal(false);
+    store.update({ lighterNotNow: true });
+    should(new SttSettingsStore(storage).get().lighterNotNow).equal(true);
+    store.update({ engine: 'parakeet-tdt-110m' });
+    should(new SttSettingsStore(storage).get().lighterNotNow).equal(true);
+    for (const bad of ['yes', 1, null])
+      should(parseSttSettings(stored({ lighterNotNow: bad })).lighterNotNow).equal(false);
+  });
+
+  it('reads a TinyASR pack id as an engine, and writing no engine at all (pressing Install) leaves it unchosen', () => {
+    should(parseSttSettings(stored({ engine: 'tinyasr-fr-de' })).engine).equal('tinyasr-fr-de');
+    should(parseSttSettings(stored({ engine: 'tinyasr-xx' })).engine).equal(null);
+    should(new SttSettingsStore(new MemoryStorage(null)).get().engine).equal(null);
   });
 
   it('keeps a yes to dictating for each computer by its id, and none of them after any choice of engine', () => {

@@ -40,6 +40,7 @@ import {
 } from './stt/on-device-voices.ts';
 import { DeviceSpeedupKeys, IndexedDbSpeedupKeyRecords } from './stt/speedup-keys.ts';
 import { SttSettingsStore } from './stt/stt-settings.ts';
+import { dictationLanguage } from './stt/tiny-packs.ts';
 import { TranscriptionLog } from './stt/transcription-log.ts';
 import { IndexedDbTranscriptionLogRecords } from './stt/transcription-log-records.ts';
 
@@ -111,7 +112,10 @@ export function createVoiceStore(options: VoiceStoreOptions = {}): VoiceStore {
     options.transcriptionLog ?? new TranscriptionLog(new IndexedDbTranscriptionLogRecords(globalThis.indexedDB));
   void transcriptionLog.hydrate();
   const speechGlobal = globalThis as unknown as SpeechGlobalLike;
-  const voices = options.voices ?? browserOnDeviceVoices(speechGlobal, options.speechAssets ?? null);
+  // The language a take is heard in, read when the take is decoded: the person's own pick, else the device's.
+  const language = (): string | null =>
+    dictationLanguage(stt.get().language, typeof navigator === 'undefined' ? null : navigator.language);
+  const voices = options.voices ?? browserOnDeviceVoices(speechGlobal, options.speechAssets ?? null, language);
   // Reads what is already installed; it never downloads.
   void voices.refresh();
   return { stt, liveVoice, voices, speedupKeys, dictationDebug, transcriptionLog };

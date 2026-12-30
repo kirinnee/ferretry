@@ -25,7 +25,8 @@ import { StepDemo } from '@ferretry/app';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { SttSettings, SttSettingsPatch } from '../../lib/stt/stt-settings.ts';
 import type { BrowserRecognitionSupport } from '../../lib/stt/browser-recognition.ts';
-import { DEFAULT_ON_DEVICE_ENGINE, type DeviceClass } from '../../lib/stt/engine-defaults.ts';
+import { defaultOnDeviceEngine } from '../../lib/stt/engine-defaults.ts';
+import { useDefaultContext } from '../../hooks/use-default-context.ts';
 import type { OnDeviceVoices } from '../../lib/stt/on-device-voices.ts';
 import { EngineCardGrid, type EngineChoice } from '../engine-card/engine-card-grid.tsx';
 import type { StepHost } from '@ferretry/kernel/contract';
@@ -49,7 +50,6 @@ export interface VoiceStepProps {
   update(patch: SttSettingsPatch): void;
   readonly voices: OnDeviceVoices | null;
   readonly browserSupport: BrowserRecognitionSupport;
-  readonly deviceClass: DeviceClass;
   /**
    * Whether the device's store really kept the last write (`SttSettingsStore.persisted`): a browser that denies storage
    * applies the change for this tab and keeps nothing. Read right after `update`; left out, a write is taken as kept.
@@ -72,7 +72,6 @@ export function VoiceStep({
   update,
   voices,
   browserSupport,
-  deviceClass,
   persisted,
   step,
   mic,
@@ -83,7 +82,7 @@ export function VoiceStep({
   // Until a card is pressed the pick is what the device holds, and nothing held yet reads as this device's default, shown
   // chosen so Next accepts it, when this browser can run it (a default that cannot run here is never chosen for anyone).
   const [pressed, setPick] = useState<EngineChoice | null>(null);
-  const defaultEngine = DEFAULT_ON_DEVICE_ENGINE[deviceClass];
+  const defaultEngine = defaultOnDeviceEngine(useDefaultContext(voices, settings));
   const pick = pressed ?? saved ?? (voices?.get(defaultEngine)?.support.available === true ? defaultEngine : null);
   const writer = useRef({ update, persisted });
   writer.current = { update, persisted };
@@ -108,7 +107,7 @@ export function VoiceStep({
         onChoose={setPick}
         voices={voices}
         browserSupport={browserSupport}
-        deviceClass={deviceClass}
+        defaultEngine={defaultEngine}
         brief
         onBusy={label => step?.busy(label)}
       />

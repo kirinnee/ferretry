@@ -38,12 +38,8 @@ import {
   type BrowserRecognitionSupport,
   browserRecognitionProvider,
 } from '../../lib/stt/browser-recognition.ts';
-import {
-  type DeviceClass,
-  type DeviceClassGlobalLike,
-  deviceClassOf,
-  effectiveEngine,
-} from '../../lib/stt/engine-defaults.ts';
+import { effectiveEngine } from '../../lib/stt/engine-defaults.ts';
+import { useDefaultContext } from '../../hooks/use-default-context.ts';
 import { userContextVocabulary } from '../../lib/stt/enhancement.ts';
 import type { OnDeviceVoices } from '../../lib/stt/on-device-voices.ts';
 import {
@@ -173,8 +169,6 @@ export interface DictationSettingsProps {
   readonly voices?: OnDeviceVoices | null;
   /** The clock Try it runs on. Injected by tests; the page's otherwise. */
   readonly trialClock?: TrialClock;
-  /** Phone or computer, for the default engine. Read from the page when omitted. */
-  readonly deviceClass?: DeviceClass;
   /** The paired machine, whose `voice.yaml` default engine an unset device dictates with. Absent: no machine default. */
   readonly daemon?: DaemonConnection;
   /** True only when the connected machine is known to run an older Ferretry (the auto-read note). */
@@ -199,7 +193,6 @@ export function DictationSettings({
   recognitionProvider,
   voices,
   trialClock,
-  deviceClass,
   daemon,
   olderMachine: olderMachineOverride,
   part = 'all',
@@ -207,17 +200,17 @@ export function DictationSettings({
   const machineIsOlder = useMachineIsOlder(useOptionalAppStore(), undefined);
   const olderMachine = olderMachineOverride ?? machineIsOlder;
   const detectedProvider = useMemo(() => browserRecognitionProvider(), []);
-  const pageDeviceClass = useMemo(() => deviceClassOf(globalThis as DeviceClassGlobalLike), []);
   const provider = recognitionProvider ?? detectedProvider;
   const support = recognitionSupport ?? provider.support;
   const contextVoices = useOnDeviceVoices();
   const allVoices = voices === undefined ? contextVoices : voices;
-  const device = deviceClass ?? pageDeviceClass;
+  // What the default engine reads beyond the pick: the language heard and what this device already holds.
+  const defaults = useDefaultContext(allVoices, settings);
   // Until it picks one, this device dictates with the machine's default (the same read the microphone makes).
   const machineEngine = useMachineVoiceEngine(settings.engine === null ? daemon : undefined);
   // Where no engine fits this device the computer dictates for it, by the same rule the microphone follows, and nothing here may say otherwise.
   const computer = listeningComputer(useMachineVoice(daemon?.daemonName), {
-    chosen: effectiveEngine(settings.engine, machineEngine, device),
+    chosen: effectiveEngine(settings.engine, machineEngine, defaults),
     voices: allVoices?.list() ?? [],
     deviceMemoryGb: readDeviceMemoryGb(),
   });
@@ -310,7 +303,11 @@ export function DictationSettings({
                 browserSupport={support}
                 browserProvider={provider}
                 {...(trialClock === undefined ? {} : { clock: trialClock })}
-                deviceClass={device}
+                defaults={defaults}
+                language={settings.language}
+                onLanguage={language => update({ language })}
+                lighterNotNow={settings.lighterNotNow}
+                onLighterNotNow={() => update({ lighterNotNow: true })}
                 machineDefault={machineEngine}
                 computer={computer}
               />

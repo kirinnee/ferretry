@@ -118,7 +118,11 @@ const props = (overrides: Partial<EngineSectionProps> = {}): EngineSectionProps 
   voices: null,
   browserSupport: AVAILABLE_RECOGNITION,
   browserProvider: SHARED_PROVIDER,
-  deviceClass: 'computer',
+  defaults: { language: 'en', held: { classic: true, light: false } },
+  language: null,
+  onLanguage: () => undefined,
+  lighterNotNow: false,
+  onLighterNotNow: () => undefined,
   ...overrides,
 });
 
@@ -308,11 +312,13 @@ describe('the engine sentences', () => {
   });
 
   it('names what a device dictates with until it chooses, and says so while nothing is chosen', async () => {
-    expect(defaultEngineNote('phone')).toContain('Parakeet 110M');
-    const view = await mount(<EngineSection {...props({ deviceClass: 'phone' })} />);
-    expect(view.container.textContent).toContain(defaultEngineNote('phone'));
+    expect(defaultEngineNote({ language: 'en', held: { classic: true, light: false } })).toContain('Parakeet 110M');
+    const view = await mount(<EngineSection {...props()} />);
+    expect(view.container.textContent).toContain(
+      defaultEngineNote({ language: 'en', held: { classic: true, light: false } }),
+    );
     expect(view.container.querySelector('[data-engine="parakeet-tdt-110m"]')?.textContent).toContain('Default');
-    await view.render(<EngineSection {...props({ deviceClass: 'computer', value: 'browser' })} />);
+    await view.render(<EngineSection {...props({ value: 'browser' })} />);
     expect(view.container.textContent).not.toContain('Nothing chosen yet');
     await view.unmount();
   });

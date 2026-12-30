@@ -234,6 +234,21 @@ describe('isDeferredReleaseFile for the MediaPipe runtime', () => {
   });
 });
 
+describe('isDeferredReleaseFile for the TinyASR program', () => {
+  it('defers the WebAssembly program only an install of a TinyASR pack fetches, and nothing near it', () => {
+    should(isDeferredReleaseFile('assets/tinyasr-DLjbsNtP.wasm')).be.true();
+    // The worker's script is the app's own and must start offline, so it is not deferred; neither is a look-alike path.
+    for (const path of [
+      'assets/tiny-worker-BTR2B3u1.js',
+      'assets/tinyasr-.wasm',
+      'assets/tinyasr-a.b.wasm',
+      'tinyasr-DLjbsNtP.wasm',
+      'assets/tinyasr-DLjbsNtP.js',
+    ])
+      should(isDeferredReleaseFile(path)).be.false();
+  });
+});
+
 describe('releasePathForRequest with a directory rewrite target', () => {
   const files = { 'index.html': HASH, 'app/index.html': HASH };
 

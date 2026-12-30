@@ -23,15 +23,17 @@ import {
   type GoogleCatalogModel,
 } from './google-transcriber-model.ts';
 import { SHERPA_MODELS, SHERPA_RUNTIME, type SherpaCatalogModel } from './sherpa-models.ts';
+import { TINY_PACK_IDS } from './tiny-packs.ts';
+import { PENDING_SHA256, TINY_MODELS, TINYASR_RUNTIME, type TinyCatalogModel } from './tiny-models.ts';
 
 /** Every on-device model id, in the order Settings lists them. Each is also a dictation engine id. */
-export const ON_DEVICE_MODEL_IDS = ['parakeet-tdt-110m', 'google-audio-transcriber'] as const;
+export const ON_DEVICE_MODEL_IDS = ['parakeet-tdt-110m', 'google-audio-transcriber', ...TINY_PACK_IDS] as const;
 export type OnDeviceModelId = (typeof ON_DEVICE_MODEL_IDS)[number];
 
 /** The programs a model can run on. */
-export type SpeechRuntimeId = 'sherpa-onnx' | 'mediapipe-audio';
+export type SpeechRuntimeId = 'sherpa-onnx' | 'mediapipe-audio' | 'tinyasr-wasm';
 
-type SpeechModelFamily = 'parakeet' | 'google';
+type SpeechModelFamily = 'parakeet' | 'google' | 'tinyasr';
 
 /** A runtime's one binary: pinned like a model file, its URL known only once the build has run. */
 export interface SpeechRuntime {
@@ -51,6 +53,7 @@ export interface SpeechRuntime {
 export const SPEECH_RUNTIMES: Readonly<Record<SpeechRuntimeId, SpeechRuntime>> = {
   'sherpa-onnx': SHERPA_RUNTIME,
   'mediapipe-audio': MEDIAPIPE_AUDIO_RUNTIME,
+  'tinyasr-wasm': TINYASR_RUNTIME,
 };
 
 /**
@@ -82,7 +85,12 @@ export interface OnDeviceModelBase {
   readonly streaming: boolean;
   /** True when it can show Parakeet-style near-live words (`near-live.ts`) by re-reading a window. */
   /** Where the files come from: the repository and the one commit they are pinned at. */
-  readonly source: { readonly repository: string; readonly revision: string };
+  readonly source: {
+    readonly repository: string;
+    readonly revision: string;
+    /** Where the repository lives: Hugging Face when absent, else GitHub (files at `raw.githubusercontent.com/<repository>/<commit>/`). */
+    readonly host?: 'github';
+  };
   /** The model's own files. The runtime's binary is {@link SpeechRuntime.file}. */
   readonly files: readonly PinnedFile[];
   /** The model's Cache Storage bundle. */
@@ -95,10 +103,10 @@ export interface OnDeviceModelBase {
   readonly measured?: MeasuredNumbers;
 }
 
-export type OnDeviceModel = SherpaCatalogModel | GoogleCatalogModel;
+export type OnDeviceModel = SherpaCatalogModel | GoogleCatalogModel | TinyCatalogModel;
 
 /** Every model, in {@link ON_DEVICE_MODEL_IDS} order. */
-export const ON_DEVICE_MODELS: readonly OnDeviceModel[] = [...SHERPA_MODELS, GOOGLE_TRANSCRIBER_MODEL];
+export const ON_DEVICE_MODELS: readonly OnDeviceModel[] = [...SHERPA_MODELS, GOOGLE_TRANSCRIBER_MODEL, ...TINY_MODELS];
 
 /** The catalog entry for an id, or `null` for anything else (including `browser`). */
 export const onDeviceModel = (id: string | null | undefined): OnDeviceModel | null =>
@@ -134,6 +142,20 @@ const SHA256 = /^[0-9a-f]{64}$/u;
 const COMMIT = /^[0-9a-f]{40}$/u;
 const CACHE = /^fy:voice:[a-z][a-z0-9-]{0,63}$/u;
 
+/** Where an entry's files are pinned: the repository at one commit, on Hugging Face or (`host: 'github'`) GitHub. */
+export const pinnedBaseOf = (source: OnDeviceModelBase['source']): string =>
+  source.host === 'github'
+    ? `https://raw.githubusercontent.com/${source.repository}/${source.revision}/`
+    : `https://huggingface.co/${source.repository}/resolve/${source.revision}/`;
+
+export interface CatalogRules {
+  /**
+   * Let a hash that is still the pending placeholder (`PENDING_SHA256`) pass. Only a suite that names the pins it expects
+   * to be open sets it; the shipped catalog is held to every rule without it.
+   */
+  readonly allowPending?: boolean;
+}
+
 /**
  * Every rule a catalog entry must keep, as sentences naming the entry. Empty means the catalog is
  * sound. Pure: the unit suite runs it over {@link ON_DEVICE_MODELS} and over broken copies.
@@ -141,8 +163,13 @@ const CACHE = /^fy:voice:[a-z][a-z0-9-]{0,63}$/u;
 export function validateModelCatalog(
   models: readonly OnDeviceModel[],
   runtimes: Readonly<Record<string, SpeechRuntime>> = SPEECH_RUNTIMES,
+  rules: CatalogRules = {},
 ): string[] {
   const problems: string[] = [];
+  const pending = (sha256: string, what: string): void => {
+    if (sha256 === PENDING_SHA256 && rules.allowPending !== true)
+      problems.push(`${what}: the SHA-256 is still the pending placeholder.`);
+  };
   const seen = { ids: new Set<string>(), caches: new Set<string>(), roots: new Set<string>() };
   const once = (set: Set<string>, value: string, what: string, id: string): void => {
     if (set.has(value)) problems.push(`${id}: ${what} ${value} is used twice.`);
@@ -150,6 +177,7 @@ export function validateModelCatalog(
   };
   for (const runtime of Object.values(runtimes)) {
     if (!SHA256.test(runtime.file.sha256)) problems.push(`${runtime.id}: the runtime's SHA-256 is not 64 hex digits.`);
+    pending(runtime.file.sha256, `${runtime.id}: the runtime`);
     if (!Number.isSafeInteger(runtime.file.bytes) || runtime.file.bytes <= 0)
       problems.push(`${runtime.id}: the runtime's size is not a positive whole number of bytes.`);
     if (runtime.shared !== null) {
@@ -172,13 +200,14 @@ export function validateModelCatalog(
     if (model.languages.length === 0) problems.push(`${id}: it names no language.`);
     if (model.files.length === 0) problems.push(`${id}: it pins no files.`);
     const roles = new Set<string>();
-    const pinnedBase = `https://huggingface.co/${model.source.repository}/resolve/${model.source.revision}/`;
+    const pinnedBase = pinnedBaseOf(model.source);
     for (const file of model.files) {
       if (roles.has(file.role)) problems.push(`${id}: role ${file.role} is used twice.`);
       roles.add(file.role);
       if (!file.url.startsWith(pinnedBase) || file.url.length === pinnedBase.length)
         problems.push(`${id}: ${file.role} is not pinned at ${model.source.repository}@${model.source.revision}.`);
       if (!SHA256.test(file.sha256)) problems.push(`${id}: ${file.role}'s SHA-256 is not 64 hex digits.`);
+      pending(file.sha256, `${id}: ${file.role}`);
       if (!Number.isSafeInteger(file.bytes) || file.bytes <= 0)
         problems.push(`${id}: ${file.role}'s size is not a positive whole number of bytes.`);
     }

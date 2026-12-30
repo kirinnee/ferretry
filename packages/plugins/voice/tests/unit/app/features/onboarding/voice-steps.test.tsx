@@ -96,7 +96,6 @@ const voiceProps = (overrides: Partial<VoiceStepProps> = {}): VoiceStepProps => 
   update: () => undefined,
   voices: voicesThatRun(true),
   browserSupport: AVAILABLE_RECOGNITION,
-  deviceClass: 'computer',
   ...overrides,
 });
 
@@ -126,7 +125,7 @@ describe('<VoiceStep>', () => {
   });
 
   it('puts Parakeet 110M first on a phone, as it does on a computer', async () => {
-    const view = await mount(<VoiceStep {...voiceProps({ deviceClass: 'phone' })} />);
+    const view = await mount(<VoiceStep {...voiceProps()} />);
     expect(engines(view.container)[0]).toBe('parakeet-tdt-110m');
     await view.unmount();
   });

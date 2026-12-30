@@ -20,6 +20,11 @@
 
 import { modelDownloadBytes, type OnDeviceModel, type OnDeviceModelId } from '../../lib/stt/model-catalog.ts';
 import { formatMegabytes } from '../../lib/stt/model-store.ts';
+import { TINY_PACK_IDS } from '../../lib/stt/tiny-packs.ts';
+
+/** A TinyASR pack's table row, the same for the three packs. */
+const forTiny = <T>(value: T): Readonly<Record<(typeof TINY_PACK_IDS)[number], T>> =>
+  Object.fromEntries(TINY_PACK_IDS.map(id => [id, value])) as Record<(typeof TINY_PACK_IDS)[number], T>;
 
 /** What was measured for one engine, copied from `research-numbers.ts`. */
 export interface EngineMeasure {
@@ -37,7 +42,8 @@ export const SIZE_FULL_BYTES = 700_000_000;
 /** Every non-empty bar is at least this long, so a small value is still a visible bar. */
 export const MIN_BAR = 0.05;
 
-export const ENGINE_MEASURES: Readonly<Record<OnDeviceModelId, EngineMeasure>> = {
+/** TinyASR has no row: it was measured by another yardstick (single words and sentences), so it draws the Size bar only until it has the same one. */
+export const ENGINE_MEASURES: Readonly<Partial<Record<OnDeviceModelId, EngineMeasure>>> = {
   'parakeet-tdt-110m': { stopToTextSeconds: 1.7, keyTerms: 27 },
   'google-audio-transcriber': { stopToTextSeconds: 8.2 },
 };
@@ -46,6 +52,7 @@ export const ENGINE_MEASURES: Readonly<Record<OnDeviceModelId, EngineMeasure>> =
 export const ENGINE_LINES: Readonly<Record<OnDeviceModelId, string>> = {
   'parakeet-tdt-110m': 'NVIDIA model, sherpa-onnx engine, on this device',
   'google-audio-transcriber': 'NVIDIA model, Google MediaPipe engine, on this device',
+  ...forTiny('Needs less power, makes more mistakes'),
 };
 
 /**
@@ -56,6 +63,7 @@ export const ENGINE_LINES: Readonly<Record<OnDeviceModelId, string>> = {
 export const ENGINE_BRIEF_LINES: Readonly<Record<OnDeviceModelId, string>> = {
   'parakeet-tdt-110m': '',
   'google-audio-transcriber': '',
+  ...forTiny('Needs less power, makes more mistakes'),
 };
 
 /** One bar: its label, how long it is (0–1), and the words beside it. */
@@ -83,9 +91,17 @@ const seconds = (value: number): string => `${value.toFixed(1)} s`;
 export function engineBars(model: OnDeviceModel): readonly EngineBar[] {
   const measure = ENGINE_MEASURES[model.id];
   const bytes = modelDownloadBytes(model);
-  const keyTerms = measure.keyTerms;
+  const keyTerms = measure?.keyTerms;
   return [
-    { label: 'Speed', value: speedValue(measure.stopToTextSeconds), text: seconds(measure.stopToTextSeconds) },
+    ...(measure === undefined
+      ? []
+      : [
+          {
+            label: 'Speed',
+            value: speedValue(measure.stopToTextSeconds),
+            text: seconds(measure.stopToTextSeconds),
+          } as const,
+        ]),
     ...(keyTerms === undefined
       ? []
       : [
