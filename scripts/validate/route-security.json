@@ -6072,6 +6072,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/tidy",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/tidy/worktrees/:project",
       "minimum": "operator",
       "caller": "any",
@@ -12932,6 +12940,23 @@
     {
       "table": "route",
       "key": "POST /v1/topics/:id/close",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/topics/:id/delete",
       "minimum": "operator",
       "caller": "any",
       "capability": {

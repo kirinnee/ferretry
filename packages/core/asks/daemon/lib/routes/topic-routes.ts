@@ -1,4 +1,5 @@
 import {
+  ApiError,
   type ApiResponse,
   type CallContext,
   NoEffectError,
@@ -187,6 +188,28 @@ export function topicRoutes(
     'POST /v1/topics/:id/open': guarded(async call =>
       jsonResponse(await service.openTopic(actorId(call), pathId(call) as never)),
     ),
+    // What ferrets tidied up by themselves, newest first, each with whether Undo can still take it back.
+    'GET /v1/tidy': guarded(async call => {
+      const ask = queryValue(call.request, 'ask');
+      const limit = queryValue(call.request, 'limit');
+      const number = ask === undefined ? undefined : Number(ask.replace(/^[A-Za-z#]+/u, ''));
+      if (number !== undefined && !Number.isSafeInteger(number))
+        throw new ApiError(400, `ask must be the number of a topic, as A12: "${ask ?? ''}" is not`, 'invalid');
+      const count = limit === undefined ? undefined : Number(limit);
+      if (count !== undefined && !(Number.isSafeInteger(count) && count > 0))
+        throw new ApiError(400, `limit must be a whole number above 0: "${limit ?? ''}" is not`, 'invalid');
+      return jsonResponse(
+        await service.tidyLines({
+          ...(number === undefined ? {} : { ask: number }),
+          ...(count === undefined ? {} : { limit: count }),
+        }),
+      );
+    }),
+    // A lead ferret deletes a topic of its own (or of a ferret below it), the owner any: out of every list at once, back for 30 days.
+    'POST /v1/topics/:id/delete': guarded(async call => {
+      const body = await parseBody(call.request, TopicCloseSchema);
+      return jsonResponse(await service.deleteTopic(actorId(call), pathId(call) as never, body.why));
+    }),
     'PUT /v1/topics/:id': guarded(async call => {
       const body = await parseBody(call.request, TopicReplaceSchema);
       headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });
