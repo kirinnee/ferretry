@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
-import type { RaiseMeta } from '@ferretry/core-asks/contract/v2';
+import { AskAnsweredV2, type RaiseMeta } from '@ferretry/core-asks/contract/v2';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { requiredSections, triageDepth, UNREAD_KIND } from '../../../contract/index.ts';
@@ -394,6 +394,51 @@ describe('a plan no item shows', () => {
   test('a task a person holds: its question stands on no item, and the task’s page has it', async () => {
     const w = await world('device:phone');
     expect(w.metas.get(w.question.id)?.onItemOnly).toBe(true);
+    await w.host.stop();
+  });
+});
+
+describe('the line on the task ends in the very act that answers the plan', () => {
+  type W = Awaited<ReturnType<typeof world>>;
+  const PLAN = `A spec waits for your yes. Approve is on this page.`;
+  const onTheAgenda = async (w: W, choice: string, words?: string) => {
+    await w.ownerAnswer(w.question.id, choice, words, 'host', undefined, w.question.version);
+    const answer = w.asks.answers.filter(each => each.ask === w.question.id).at(-1);
+    w.host.emit(AskAnsweredV2, { ask: w.question.id as never, answerId: answer?.answerId as never, raiser: 'board' });
+    await w.host.settle();
+  };
+  const ANSWERS: readonly (readonly [string, (w: W) => Promise<void>])[] = [
+    [
+      'Approve on its page',
+      async w => {
+        const sent = await w.host.request('POST', `/v1/board/tasks/${w.id}/spec/approve`, {
+          ...{ body: { version: 1 }, headers: as('owner') },
+        });
+        expect(sent.status === 200 ? 'ok' : sent.body).toBe('ok');
+        expect((await w.store.get(w.id as never))?.work.spec?.approved).toBeDefined();
+      },
+    ],
+    ['Approve on the agenda', async w => await onTheAgenda(w, 'approve')],
+    ['Change it', async w => await onTheAgenda(w, 'change', 'make it smaller')],
+    ['Not now', async w => await onTheAgenda(w, 'not-now')],
+    [
+      'a new version of its ferret',
+      async w => {
+        const sent = await w.host.request('PUT', `/v1/board/tasks/${w.id}/spec`, {
+          ...{ body: { markdown: SPEC.replace('said', 'said again') }, headers: as(`ferret:${LEAD}`) },
+        });
+        expect(sent.status === 200 ? 'ok' : sent.body).toBe('ok');
+      },
+    ],
+  ];
+  test.each(ANSWERS)('%s', async (_name, answer) => {
+    const w = await world();
+    await w.later(11);
+    await w.later(11);
+    expect((await w.waits()).map(block => block.note)).toEqual([PLAN]);
+    // No look of the clock comes in between.
+    await answer(w);
+    expect(await w.waits()).toEqual([]);
     await w.host.stop();
   });
 });

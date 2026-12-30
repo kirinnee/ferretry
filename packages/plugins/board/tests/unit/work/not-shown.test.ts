@@ -59,6 +59,8 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
   const looks: RoadWord[][] = [];
   const left: string[] = [];
   const over: { readonly still: string[]; readonly marks: string[] }[] = [];
+  const ended: string[] = [];
+  const line: { now?: string; fails?: true } = {};
   const warned: string[] = [];
   const ports: NotShownPorts = {
     questions: {
@@ -83,11 +85,16 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
           'something else',
         ].filter(mine),
       }),
+    line: async () => line.now,
+    end: async (task, why) => {
+      if (line.fails) throw new Error('the board is busy');
+      ended.push(`${task}: ${why}`);
+    },
     itemsOn: () => held.itemsOn,
     nowMs: () => held.now,
     warn: message => void warned.push(message),
   };
-  return { rule: new NotShown(ports), held, looks, left, over, warned, ports };
+  return { rule: new NotShown(ports), held, looks, left, over, ended, line, warned, ports };
 };
 
 describe('the road for a plan nobody shows', () => {
@@ -376,5 +383,34 @@ describe('the road for a plan nobody shows', () => {
     w.held.now = at(0.5);
     await w.rule.look();
     expect(w.looks[0]?.[0]).toMatchObject({ forNobody: true });
+  });
+});
+
+describe('the line on the task when the question is answered', () => {
+  const HIS = 'A spec waits for your yes. Approve is on this page.';
+  const LEADS = 'A spec waits for a yes, and no ferret runs that could say it. Approve is on this page.';
+  test.each([HIS, LEADS])('ends with the answer: %s', async now => {
+    const w = world([]);
+    w.line.now = now;
+    await w.rule.answered('F3' as TaskId, 'spec');
+    expect(w.ended).toEqual(['F3: it was answered']);
+  });
+
+  test('any other line stays, one about the design while the plan is answered too, and none is no fault', async () => {
+    const w = world([]);
+    for (const now of [undefined, 'Nova finished it.', HIS.replace('spec', 'design')]) {
+      Object.assign(w.line, { now });
+      await w.rule.answered('F3' as TaskId, 'spec');
+    }
+    expect([w.ended, w.warned]).toEqual([[], []]);
+  });
+
+  test('an end that fails is said, and does not fail the yes: the next look takes the line off', async () => {
+    const w = world([]);
+    Object.assign(w.line, { now: HIS, fails: true });
+    await w.rule.answered('F3' as TaskId, 'spec');
+    expect(w.warned).toEqual([expect.stringContaining('the board is busy')]);
+    await w.rule.look();
+    expect(w.over.at(-1)).toMatchObject({ still: [], marks: expect.arrayContaining([HIS]) });
   });
 });
