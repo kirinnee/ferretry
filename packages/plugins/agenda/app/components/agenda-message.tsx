@@ -26,7 +26,7 @@ import { type MouseEvent, useId, useState } from 'react';
 import { browserClipboardWriter, type ClipboardWriter, CopyButton, Markdown, useReferenceSurface } from '../shell.ts';
 
 /** One question the reply was about, as the one reader (`readOwnerReply`) gives it back: its choices, the pressed one marked. */
-export type AskedQuestion = AskedPart;
+type AskedQuestion = AskedPart;
 
 /** More than this many choices, or any one this long (letters), and the card folds them. */
 const FOLD_OVER = 6;
