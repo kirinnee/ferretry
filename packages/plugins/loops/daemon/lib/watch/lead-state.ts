@@ -85,7 +85,7 @@ export const leadWallsOf =
   };
 
 /** How many steps up the lineage of a ferret are followed: a chain longer than this is no lineage. */
-export const MAX_LINEAGE_DEPTH = 16;
+const MAX_LINEAGE_DEPTH = 16;
 
 /** Whether this ferret IS one of the holders or started one of them, however far down within {@link MAX_LINEAGE_DEPTH}: `parentOf` names who started a ferret. */
 export const lineageHolds = async (

@@ -1,12 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import {
-  leadAliveOf,
-  leadModeOf,
-  leadWallsOf,
-  lineageHolds,
-  MAX_LINEAGE_DEPTH,
-} from '../../daemon/lib/watch/lead-state.ts';
+import { leadAliveOf, leadModeOf, leadWallsOf, lineageHolds } from '../../daemon/lib/watch/lead-state.ts';
 
 const lead = 'oak' as FerretId;
 const command = { probe: { kind: 'command', target: 'true', timeoutSec: 10 } } as const;
@@ -210,7 +204,7 @@ describe('who holds a task: the ferret, or one it started, however far down', ()
   test('a chain longer than the bound is no lineage', async () => {
     const chain = async (id: string) => (id === 'top' ? undefined : String(Number(id) + 1));
     const start = String(0);
-    expect(await lineageHolds([start], String(MAX_LINEAGE_DEPTH), chain)).toBe(true);
-    expect(await lineageHolds([start], String(MAX_LINEAGE_DEPTH + 1), chain)).toBe(false);
+    expect(await lineageHolds([start], String(16), chain)).toBe(true);
+    expect(await lineageHolds([start], String(17), chain)).toBe(false);
   });
 });
