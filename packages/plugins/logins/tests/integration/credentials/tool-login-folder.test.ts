@@ -1,6 +1,6 @@
 /** The folder of an own account on a REAL disk, through the kernel's real roots: whose file is lent, and what makes it refuse. */
 import { afterEach, expect, test } from 'bun:test';
-import { link, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ensureInternalRootBases, nodeFs, rootsPortFor } from '@ferretry/kernel/host';
@@ -119,11 +119,24 @@ test('removed: exactly its own folder; a link inside goes as a link, and a neigh
   expect(await w.folders.clear('kiro', 'work')).toBe(true);
 });
 
+test('a folder that cannot be taken away is said to be still there, and it is', async () => {
+  const w = await world();
+  await w.folders.lend('kiro', 'work');
+  await chmod(w.base, 0o500);
+  try {
+    expect(await w.folders.clear('kiro', 'work')).toBe(false);
+  } finally {
+    await chmod(w.base, 0o700);
+  }
+  expect(await readdir(w.base)).toContain('kiro.work');
+});
+
 test('a tool that takes no own accounts, and a name that is no plain id, get nothing', async () => {
   const w = await world();
   expect(await w.folders.lend('codex', 'work')).toBeUndefined();
   for (const id of ['../work', 'a.b', 'A', '']) {
     expect(await w.folders.lend('kiro', id)).toBeUndefined();
+    expect(await w.folders.clear('kiro', id)).toBe(false);
     await expect(w.folders.make('kiro', id)).rejects.toThrow('plain tool and id');
   }
 });
