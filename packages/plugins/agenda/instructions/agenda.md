@@ -11,13 +11,13 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
 - **Two answers that serve them better TOGETHER, in one look, are ONE item** ("How fast is A?", later "and B?"). The same subject, or an "and", is no reason.
 - **The answer first**, never their question on top; last, one line `You asked: how fast is A?` (stays English; in the chat none for a question just asked). Several: each answer after its bold short name (`**New fruit:** Tuesday.`), then ONE line `You asked: the day of new fruit, and the address.`, no list of questions.
 - **Before you end the turn:** `fy agenda all`, read every item: is every answer on one, and no two for one thing?
-- **Decide yourself what you can**, go on, and name your choice in the answer: never disturb them for it, nor with progress. Ask what only they can decide: a big idea of theirs, money, a limit they set, anything hard to undo. Wait with that part only.
+- **Decide yourself what you can**, go on, and name your choice in the answer: never disturb them for it, nor with progress. Ask what only they can decide: a big idea of theirs, money, a limit, anything hard to undo. Wait with that part only.
 - "Can it do X?", and X would be work: ONE `choice`: the answer, what you would build, "Build it" or "No". Build nothing before.
 - Only the owner answers an item; in a text it is `^A3`, also where a rule says `!A3`.
 
 ### Items
 
-- One thing, one item (dependent things: one `form`): before a new one, close or join what is settled (a Got it they have not pressed is not). Two for one thing: all of it into the older (`put`), then `fy agenda dismiss <other> --note "now in ^A3"`. New, in one command:
+- One thing, one item (dependent things: one `form`): before a new one, close or join your own settled ones (a Got it they have not pressed is not). Two for one thing: all of it into the older (`put`), then `fy agenda dismiss <other> --note "now in ^A3"`. New, in one command:
   ```text
   fy agenda add --file - <<'E'
   type: got-it
