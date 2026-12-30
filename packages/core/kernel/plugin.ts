@@ -16,7 +16,8 @@ import {
   SessionModes,
   spokenPlugin,
   MemoryBudgets,
-  ConfigAskSides,
+  ConfigAskTitles,
+  ConfigAskLists,
   SyncObjects,
   WORK_PLUGINS,
 } from './contract/index.ts';
@@ -534,7 +535,8 @@ export default definePlugin({
       { hook: DoctorChecks },
       { hook: SyncObjects },
       { hook: MemoryBudgets },
-      { hook: ConfigAskSides },
+      { hook: ConfigAskTitles },
+      { hook: ConfigAskLists },
     ],
   },
 });

@@ -50,16 +50,35 @@ export interface MemoryBudget {
 }
 export const MemoryBudgets = defineHook('memory.budget', { mode: 'contribute', item: z.custom<MemoryBudget>() });
 
+/** The one key `config.ask-title` and `config.ask-list` are provided under: the folder of project settings. */
+export const CONFIG_ASK_ITEMS = 'projects';
+
 /**
- * What a settings ask about ONE item of a folder of settings files (a project's settings file) needs from the plugin that knows the names,
- * beyond the file: what a person calls the item, and a list kept OUTSIDE the file that the same ask may change in the same yes (the Git
- * accounts a project uses). Names and the write only: a name for a person, never a key, a login or a value of the plugin's own.
+ * WHAT A PERSON CALLS ONE ITEM of a folder of settings files, whose file is named by a number (a project's settings file), so that a settings ask
+ * shows the project by its name and handle and never by its number. The plugin that owns the items gives it (Projects). Alone it is enough for an
+ * ask about the file's own settings.
  */
-export interface ConfigAskSide {
-  /** The item as a person knows it ("Ferretry (+ferretry)"), and the names its outside list holds now; `undefined`: nobody knows that item. */
-  read(item: string): Promise<{ readonly title: string; readonly now: readonly string[] } | undefined>;
+export interface ConfigAskTitle {
+  /** The item as a person knows it ("Ferretry (+ferretry)"); `undefined`: nobody knows that item. */
+  read(item: string): Promise<string | undefined>;
+}
+export const ConfigAskTitles = defineHook('config.ask-title', {
+  mode: 'provide',
+  key: z.literal(CONFIG_ASK_ITEMS),
+  value: z.custom<ConfigAskTitle>(),
+  takers: ['projects'],
+});
+
+/**
+ * A LIST KEPT OUTSIDE THE FILE that the same ask may change in the same yes (the Git accounts a project uses), given by the plugin that keeps it
+ * (Git accounts). Names for a person, `refs` for the write; no login, key or value of the plugin's own. With no provider an ask that carries such a
+ * list is refused in one sentence and nothing is done; an ask about the file alone does not need it.
+ */
+export interface ConfigAskList {
+  /** What the list holds now: the names a person reads, and the refs as they stand (`write` is told them). `undefined`: nobody knows that item. */
+  read(item: string): Promise<{ readonly names: readonly string[]; readonly refs: readonly string[] } | undefined>;
   /**
-   * What the outside list would hold if it were set to `wished`: the names it would show, and the `refs` `write` takes; or the one sentence that
+   * What the list would hold if it were set to `wished`: the names it would show, and the `refs` `write` takes; or the one sentence that
    * refuses it (a name nobody knows). Writes nothing.
    */
   after(
@@ -69,24 +88,20 @@ export interface ConfigAskSide {
     | { readonly ok: true; readonly names: readonly string[]; readonly refs: readonly string[] }
     | { readonly ok: false; readonly sentence: string }
   >;
-  /** Puts the list in (the `refs` `after` gave). A refusal is a sentence, never a throw. */
+  /**
+   * Puts `refs` in, ONLY IF the list still holds `was` (the refs `read` gave when the person was shown it): else nothing is written and the
+   * sentence says it moved. A refusal is a sentence, never a throw.
+   */
   write(
     item: string,
     refs: readonly string[],
+    was: readonly string[],
   ): Promise<{ readonly ok: true } | { readonly ok: false; readonly sentence: string }>;
 }
-
-/** The one key `config.ask-side` is provided under: the folder of project settings. */
-export const CONFIG_ASK_SIDE_KEY = 'projects';
-
-/**
- * Git accounts, which knows the accounts and the project each is linked to, gives the settings ask its side of one project. Nothing is asked of
- * it until a ferret's ask names such an item. With no provider such an ask is refused (it cannot be shown whole), never done in part.
- */
-export const ConfigAskSides = defineHook('config.ask-side', {
+export const ConfigAskLists = defineHook('config.ask-list', {
   mode: 'provide',
-  key: z.literal(CONFIG_ASK_SIDE_KEY),
-  value: z.custom<ConfigAskSide>(),
+  key: z.literal(CONFIG_ASK_ITEMS),
+  value: z.custom<ConfigAskList>(),
   takers: ['git-accounts'],
 });
 
