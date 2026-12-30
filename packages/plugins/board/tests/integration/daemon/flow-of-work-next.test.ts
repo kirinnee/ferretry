@@ -514,6 +514,12 @@ describe('7. a design that waits holds the next tasks', () => {
     expect((await w.flow(answered)).stage).toBe('done');
     expect((await w.flow(answered)).next).toHaveLength(2);
     expect(await w.everything()).toHaveLength(3);
+    // Done, and the question stands: the task says that its design waits, and his yes still counts.
+    const waits = async () => ((await w.view(answered)).worldBlocks ?? []).filter(each => each.freedAt === undefined);
+    expect(await waits()).toMatchObject([{ freedBy: 'design-approval' }]);
+    await saysYes(w, answered);
+    expect(await waits()).toEqual([]);
+    expect((await w.flow(answered)).stage).toBe('done');
     const signalled = await w.discovery('Water times, again');
     await design(w, signalled);
     okay(await w.send('ferret:f1', `/${signalled}`, { action: 'focus' }));

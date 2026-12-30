@@ -17,7 +17,7 @@ import { browserStorage, type FoldStorage } from './board-list-folds.ts';
 import type { BoardModel } from './board-model.ts';
 import { type BoardListRow, listRows } from './board-view.ts';
 import { categoryOfWorkLane, STAGE_LABEL } from './board-work-lanes.ts';
-import { goesOnWords } from './discovery-links.ts';
+import { designStillWaits, goesOnWords } from './discovery-links.ts';
 
 export const NEEDS_YOU = 'Needs you';
 export const DONE = workLaneName('done');
@@ -88,7 +88,7 @@ export interface TableChoices {
 }
 const NO_CHOICES: TableChoices = { mine: true, kind: null, status: null };
 
-const rank = (task: TaskView): number => (needsYou(task) ? -1 : ORDER.indexOf(laneOf(task)));
+const rank = (task: TaskView): number => (needsYou(task) || designStillWaits(task) ? -1 : ORDER.indexOf(laneOf(task)));
 
 const touchedAt = (task: TaskView): string => task.lastTouchedAt ?? task.createdAt;
 
