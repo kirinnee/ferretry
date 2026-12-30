@@ -490,7 +490,7 @@ describe('a press of Undo while the passkey is asked for', () => {
     };
     const view = await mount(<Holder />);
     await press(view.container, '[data-ferret-undo-press]');
-    expect(view.container.textContent).toContain('Putting it back');
+    expect(view.container.textContent, view.container.textContent ?? '').toContain('Putting it back');
     // The seconds ran out while the finger was on the key: the machine lists no Undo any more (it holds this one for the press, but a list may be read late).
     const { undo: _gone, ...without } = more;
     await interact(() => hand(without));

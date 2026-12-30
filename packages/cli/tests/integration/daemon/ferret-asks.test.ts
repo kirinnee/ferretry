@@ -203,7 +203,12 @@ describe('a ferret asks for a setting', () => {
     });
     expect(JSON.parse(kept.text), kept.text).toMatchObject({ outcome: 'kept' });
     expect(look()).toContain('dusk');
-    const written = await lines();
+    // The line is written a moment after the answer is sent.
+    let written = await lines();
+    for (let tries = 0; tries < 20 && !written.some(line => line.detail?.outcome === 'kept'); tries += 1) {
+      await Bun.sleep(100);
+      written = await lines();
+    }
     expect(
       written.find(line => line.detail?.outcome === 'kept'),
       JSON.stringify(written.filter(line => String(line.detail?.action ?? '').startsWith('ferret-ask'))),

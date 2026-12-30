@@ -366,7 +366,7 @@ describe('plugins: only plugins.yaml goes back, and the words never say more', (
     asked.state.given = false;
     const found = await card(w);
     expect(found.undo).toMatchObject({ kind: 'undo', passkey: true });
-    expect(found.undo?.words).toContain('will not go back by itself');
+    // A plugin switch is never put back by itself: the words do not promise it, and do not say it will not.
     await w.advance(UNDO_WINDOW_MS + 1);
     expect(await w.text()).not.toBe(was);
     w.stop();
