@@ -23,6 +23,7 @@ import {
   WARDEN_STATE,
   WARDEN_STOPS,
   WARDEN_STOP_CHAINS,
+  WARDEN_SETUP_ANSWER,
 } from '../../contract/index.ts';
 
 const WARDEN_STATE_FILES: readonly StateFileDef[] = [
@@ -37,6 +38,7 @@ const WARDEN_STATE_FILES: readonly StateFileDef[] = [
   WARDEN_APPROVED_WAITS,
   WARDEN_STOPS,
   WARDEN_STOP_CHAINS,
+  WARDEN_SETUP_ANSWER,
 ];
 
 /**

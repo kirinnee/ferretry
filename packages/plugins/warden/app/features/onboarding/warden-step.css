@@ -127,3 +127,68 @@
 [data-warden-key-row] .fy-vs-body {
   padding-inline: 0;
 }
+
+/* The Jev key and the LLM Warden's three choices, under the cards. */
+.wd-key,
+.wd-llm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 60ch;
+  min-width: 0;
+}
+.wd-key__lead {
+  color: var(--fg);
+  font-weight: 600;
+  margin: 0;
+}
+.wd-key__line,
+.wd-llm__line {
+  color: var(--muted);
+  font-size: var(--font-size-meta, 0.875em);
+  line-height: var(--leading-base);
+  margin: 0;
+}
+.wd-key__line[data-tone='warn'],
+.wd-llm__line[data-tone='warn'] {
+  color: var(--warn);
+}
+.wd-key__line a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.wd-key__saved {
+  align-items: center;
+  color: var(--ok);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+.wd-key__form {
+  align-items: stretch;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wd-key__input {
+  flex: 1 1 14rem;
+  min-height: 44px;
+  min-width: 0;
+}
+.wd-llm__field {
+  color: var(--fg);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-meta, 0.875em);
+  gap: 4px;
+}
+.wd-llm__field select,
+.wd-llm__field input {
+  min-height: 44px;
+  min-width: 0;
+}
+.wd-step [data-warden-actions] {
+  flex-direction: row;
+  flex-wrap: wrap;
+}

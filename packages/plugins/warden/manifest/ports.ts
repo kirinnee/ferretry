@@ -12,6 +12,7 @@ import {
   WARDEN_ONE_PRESS,
   WARDEN_STOPS,
   WARDEN_STOP_CHAINS,
+  WARDEN_SETUP_ANSWER,
 } from '../contract/index.ts';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { TidyPort } from '@ferretry/plugin-tidy/contract';
@@ -79,6 +80,7 @@ export const state = [
   WARDEN_ONE_PRESS,
   WARDEN_STOPS,
   WARDEN_STOP_CHAINS,
+  WARDEN_SETUP_ANSWER,
 ];
 
 export const network = ['api.typesafe.ai', ...PROVIDER_HOSTS] as const;

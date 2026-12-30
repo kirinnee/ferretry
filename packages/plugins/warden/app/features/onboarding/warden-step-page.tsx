@@ -1,55 +1,77 @@
 /**
- * "Let the Warden watch your ferrets?" — the Warden's one first-run page. Three stacked cards (the shell's ChoiceCards):
- * Rules only (free), + Jev, + LLM investigation, the demo on the right (`StepDemo`), and, once a card that uses Jev is
- * picked, Voice's own Jev key row right under the cards (`keyRow`: the page mounts it and never holds the value).
+ * "Let the Warden watch your ferrets?" — the Warden's first-run page, drawn in the setup rail (Advanced) and, for a machine set
+ * up before, as the one quiet offer (`offer`: no step host, its own buttons). Three stacked cards (the shell's ChoiceCards),
+ * each with one line of what it is FOR; the full one is marked "Recommended" and nothing that costs money is picked for the
+ * person. Under the cards, for the cards that need them:
+ *   - the Jev key, asked HERE whether Voice is on or off (`JevKeyField`: masked, to the secret store only, never a file);
+ *   - the LLM Warden's account, small model and daily limit (`LlmSection`);
+ *   - one plain line when the machine may hold the change for the owner (`heldLine`).
+ * "Skip" is always there: the Warden goes on with rules. No dead end.
  *
- * Choosing writes nothing. The page registers what Next must SAVE (`step.commit`, contract rule 8): `warden.yaml`'s
- * `enabled` and the two layers, and, when the Jev key is stored but not named in it, naming it IN THE SAME WRITE
- * (`nameJevKey`): one write of the file, so a failure leaves nothing half-saved. What the kernel HOLDS for the owner is
- * said once in the footer line, and the next Next goes on. A Jev answer with no key
- * saved asks ONCE, in the footer line, "Go on without a Jev key?": Next again says yes. The page is skipped
- * (`already-set`) when `warden.yaml` is already on the machine, so it never writes over what is saved.
+ * Choosing writes nothing. The page registers what Next must SAVE (`step.commit`, contract rule 8): ONLY the keys the answer
+ * owns (`patchFor`), and, when the Jev key is stored but not named in it, naming it IN THE SAME WRITE (`nameJevKey`). What the
+ * kernel HOLDS for the owner is said once in the footer line. A Jev answer with no key asks ONCE, in the footer line, "Go on
+ * without a Jev key?": Next again says yes. A person's answer (Save, Skip, No) is recorded in the machine's own record
+ * (`setup-answer`): `warden.yaml` cannot say it, because the setup's default writes that file too.
  */
 import { ChoiceList, StepDemo } from '@ferretry/app';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import type { StepHost } from '@ferretry/kernel/contract';
-import type { SpeedupsView } from '../../lib/speedups.ts';
-import type { WardenClient } from '../../lib/warden-client.ts';
-import { ActionButton, Button } from '../../ui.ts';
 import { isStepUpRefusal } from '@ferretry/app/ui';
-import { jevKeyStatus } from '../warden/warden-config-card.tsx';
+import type { StepHost } from '@ferretry/kernel/contract';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { WardenSetupAnswer } from '../../../contract/setup-answer.ts';
+import type { PickerAccount } from '../../lib/account-picker.ts';
+import type { JevStored } from '../../lib/jev-key.ts';
+import type { SetupAnswerRead } from '../../lib/setup-answer.ts';
+import type { WardenClient } from '../../lib/warden-client.ts';
+import type { WardenConfig } from '../../wire.ts';
+import { ActionButton, Button } from '../../ui.ts';
+import { JevKeyField } from './jev-key-field.tsx';
+import { LlmSection, type LlmDraft, startingDraft, usableAccounts } from './llm-section.tsx';
 import { WardenDemo } from './warden-demo.tsx';
 import {
+  choiceLine,
   choiceOf,
+  choiceSpends,
+  heldLine,
+  parseDailyLimit,
   patchFor,
   WARDEN_CHOICES,
   type WardenChoice,
   type WardenFileRead,
+  type WardenLlmPick,
   wardenFileExists,
 } from './warden-step-model.ts';
 import './warden-step.css';
 
-/** What the page reads and writes, so a test hands its own: the Warden's routes, `warden.yaml` as written, the Jev key. */
+/** What the page reads and writes, so a test hands its own: the Warden's routes, `warden.yaml` as written, the key, the accounts, the record. */
 export interface WardenStepDeps {
   readonly client: WardenClient;
   readonly readFile: () => Promise<WardenFileRead>;
-  readonly readKey: () => Promise<SpeedupsView | 'off'>;
+  /** Whether the Jev key is stored (and named), from the secret store: independent of Voice. */
+  readonly readKey: (named: 'named' | 'not_named' | undefined) => Promise<JevStored>;
+  /** Files the key in the secret store. The value is never kept. */
+  readonly putKey: (value: string) => Promise<void>;
+  /** Where to get a key, when the machine says. */
+  readonly keyUrl?: string | undefined;
+  /** This machine's runtimes, or `off`. */
+  readonly readAccounts: () => Promise<readonly PickerAccount[] | 'off'>;
+  readonly readAnswer: () => Promise<SetupAnswerRead | 'unreadable'>;
+  readonly writeAnswer: (answer: WardenSetupAnswer) => Promise<void>;
 }
 
 export interface WardenStepPageProps {
   readonly deps: WardenStepDeps;
   readonly step?: StepHost | undefined;
-  /** Voice's Jev key row, drawn under the cards while a card that uses Jev is picked. The page never sees what is typed in it. */
-  readonly keyRow?: ReactNode;
+  /** The one quiet offer: no step host; the page draws its own Save, Skip and No thanks, and calls `onClose` when it is over. */
+  readonly offer?: { readonly onClose: () => void } | undefined;
 }
 
 const reasonOf = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
-/** What Next says, once, when Jev is picked and no key is saved: the answer to it is Next again. */
-const noKeyQuestion = (rowDrawn: boolean): string =>
-  rowDrawn
-    ? 'No Jev key yet. Go on without one? Press Next to say yes, or paste a key above.'
-    : 'No Jev key yet, and this page has no place to add one. Go on without one? Press Next to say yes.';
+/** What Next says, once, when Jev is picked and no key is saved: the answer to it is Next again (or Skip). */
+const NO_KEY_QUESTION = 'No Jev key yet. Go on without one? Press Next to say yes, paste a key above, or press Skip.';
+const NO_KEY_QUESTION_OFFER =
+  'No Jev key yet. Press Save again to go on without one, paste a key above, or press Skip.';
 
 /** What the page says when the machine wants a passkey for the save (the shell's own words for a step-up). */
 const STEP_UP_LINE = 'Part of this page needs you to confirm it’s you.';
@@ -59,47 +81,55 @@ const STEP_UP_PRESS = 'Confirm it’s you';
 const heldNotice = (held: readonly string[]): string =>
   `Waiting for your approval: ${held.join(' ')} Press Next to go on.`;
 
-export function WardenStepPage({ deps, step, keyRow }: WardenStepPageProps) {
+interface Loaded {
+  readonly config: WardenConfig;
+  readonly fresh: boolean;
+  readonly accounts: readonly PickerAccount[] | 'off';
+}
+
+export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
   const [choice, setChoice] = useState<WardenChoice | null>(null);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [stored, setStored] = useState<JevStored>('unknown');
+  const [llm, setLlm] = useState<LlmDraft>({ agent: null, model: '', limit: '2' });
   const [failed, setFailed] = useState<string | null>(null);
-  /** Whether the last save was refused for want of the passkey step-up: the line and its one button are drawn. */
+  const [line, setLine] = useState<string | null>(null);
   const [stepUp, setStepUp] = useState(false);
-  /** What the page registered for Next to save (the same function the shell's footer runs); `confirm` runs it too. */
   const commit = useRef<(() => Promise<void>) | null>(null);
-  /**
-   * The ONE save in flight, whoever started it (the footer's Next or "Confirm it's you"): both run `commit`, which joins
-   * this promise instead of starting a second write, and Confirm is ignored (and drawn disabled) while it is set.
-   */
   const inflight = useRef<Promise<void> | null>(null);
   const [saving, setSaving] = useState(false);
-  /** What a "Confirm it's you" save was refused with, when the footer does not already say it. */
   const [confirmError, setConfirmError] = useState<string | null>(null);
-  /** Whether the person was already asked about going on without a Jev key (the next Next is their yes). */
   const asked = useRef(false);
-  /** Whether the last save was held for the owner and said so (the next Next goes on and does not write again). */
   const heldSaid = useRef(false);
-  /** The slot under the cards: empty when no key row is placed (Voice off), so the question does not point at it. */
-  const rowSlot = useRef<HTMLDivElement>(null);
+  /** Whether the person pressed Skip: the answer recorded is then `skipped`. */
+  const skipping = useRef(false);
 
   const load = useCallback(async (): Promise<void> => {
     setFailed(null);
     try {
-      // A file that cannot be read is NOT a file that is not there: the page says so rather than offer to write over it.
-      const [file, view] = await Promise.all([deps.readFile(), deps.client.config()]);
-      if (wardenFileExists(file)) {
+      const [file, view, accounts, answer] = await Promise.all([
+        deps.readFile(),
+        deps.client.config(),
+        deps.readAccounts().catch((): 'off' => 'off'),
+        deps.readAnswer(),
+      ]);
+      // In the setup rail, a person who answered before is not asked again. (The offer is only mounted when nobody did.)
+      if (offer === undefined && (answer === 'saved' || answer === 'skipped' || answer === 'declined')) {
         step?.skip('already-set');
         return;
       }
+      setLoaded({ config: view.config, fresh: !wardenFileExists(file), accounts });
+      setStored(await deps.readKey(view.jevKey));
       setChoice(choiceOf(view.config));
+      setLlm(startingDraft(accounts === 'off' ? [] : accounts, view.config.caps.investigationUsdPerDay));
       step?.ready();
     } catch (cause) {
       setFailed(reasonOf(cause));
-      // Ready, so nobody waits for a page that has nothing to ask; but with no save the setup would record it done with nothing
-      // written. What could not be read is not set: the save says so, and the step is left for later.
+      // What could not be read is not set: the save says so, and the step is left for later.
       step?.commit(() => Promise.reject(new Error(reasonOf(cause))));
       step?.ready();
     }
-  }, [deps, step]);
+  }, [deps, step, offer]);
 
   const started = useRef(false);
   useEffect(() => {
@@ -108,10 +138,21 @@ export function WardenStepPage({ deps, step, keyRow }: WardenStepPageProps) {
     void load();
   }, [load]);
 
-  // What Next saves follows the pick.
+  /** The key the person saves: filed, then read again, so the row and the next save know it is there. */
+  const saveKey = useCallback(
+    async (value: string): Promise<void> => {
+      await deps.putKey(value);
+      const view = await deps.client.config();
+      setStored(await deps.readKey(view.jevKey));
+      asked.current = false;
+      setLine(null);
+    },
+    [deps],
+  );
+
+  // What Next (or the offer's Save) writes follows the pick.
   useEffect(() => {
-    if (choice === null || step === undefined) return;
-    /** What the kernel held for the owner is said, not dropped: the footer shows it and the next Next goes on. */
+    if (choice === null || loaded === null) return;
     const said = (view: { readonly held?: readonly string[] | undefined }): void => {
       if (view.held === undefined || view.held.length === 0) return;
       heldSaid.current = true;
@@ -119,33 +160,47 @@ export function WardenStepPage({ deps, step, keyRow }: WardenStepPageProps) {
     };
     const save = async (): Promise<void> => {
       if (heldSaid.current) return;
-      if (choice !== 'rules') {
-        // The key is read fresh: it may have been saved in the row since the page loaded.
-        const [view, speedups] = await Promise.all([deps.client.config(), deps.readKey().catch(() => null)]);
-        const key = jevKeyStatus(speedups, view.jevKey);
-        if (key.state === 'missing' && !asked.current) {
-          asked.current = true;
-          throw new Error(noKeyQuestion((rowSlot.current?.childElementCount ?? 0) > 0));
-        }
-        // Stored but not named: the Warden spends nothing until `warden.yaml` names it, and this Next is the person's yes.
-        // Naming rides the SAME write as the answer: one write, so a failure leaves no file with only half of it.
-        said(await deps.client.updateConfig(patchFor(choice), { nameJevKey: key.state === 'not_named' }));
-        return;
+      const answer: WardenSetupAnswer = skipping.current ? 'skipped' : 'saved';
+      let pick: WardenLlmPick | undefined;
+      if (choice === 'llm') {
+        const account = usableAccounts(loaded.accounts === 'off' ? [] : loaded.accounts).find(
+          candidate => candidate.wrapper === llm.agent,
+        );
+        const limit = parseDailyLimit(llm.limit);
+        if (account === undefined)
+          throw new Error('There is no account to investigate with. Press Skip to go on with rules.');
+        if (!limit.ok) throw new Error(limit.why);
+        pick = { agent: account.wrapper, ...(llm.model === '' ? {} : { model: llm.model }), dailyUsd: limit.usd };
       }
-      said(await deps.client.updateConfig(patchFor(choice)));
+      let nameKey = false;
+      if (choiceSpends(choice)) {
+        // The key is read fresh: it may have been saved in the row since the page loaded.
+        const view = await deps.client.config();
+        const key = await deps.readKey(view.jevKey);
+        if (key === 'missing' && !asked.current) {
+          asked.current = true;
+          throw new Error(offer === undefined ? NO_KEY_QUESTION : NO_KEY_QUESTION_OFFER);
+        }
+        nameKey = key === 'not_named';
+      }
+      const result = await deps.client.updateConfig(
+        patchFor(choice, { base: loaded.config, fresh: loaded.fresh, llm: pick }),
+        { nameJevKey: nameKey },
+      );
+      // The person's answer is the machine's record; a record that could not be written costs only a second offer.
+      await deps.writeAnswer(answer).catch(() => undefined);
+      said(result);
     };
     const attempt = async (): Promise<void> => {
       try {
         await save();
         setStepUp(false);
       } catch (cause) {
-        // A refusal for want of the passkey is said in the shell's own words, and the unlock is offered: never the raw error.
         if (!isStepUpRefusal(cause)) throw cause;
         setStepUp(true);
         throw new Error(STEP_UP_LINE);
       }
     };
-    // One guard for every caller: a save already in flight is joined, never repeated (one write of the file).
     const registered = (): Promise<void> => {
       if (inflight.current !== null) return inflight.current;
       setSaving(true);
@@ -159,34 +214,48 @@ export function WardenStepPage({ deps, step, keyRow }: WardenStepPageProps) {
       return run;
     };
     commit.current = registered;
-    step.commit(registered);
-  }, [choice, deps, step]);
+    step?.commit(registered);
+  }, [choice, loaded, llm, deps, step, offer]);
 
-  /**
-   * "Confirm it's you": the person's own press of Next. `step.next()` only navigates (the shell's footer Next is what saves),
-   * so this runs the SAME registered save the footer runs, under the same `busy('Saving…')`, and on success does what the
-   * footer does after a save: `done()` then `next()`. A refusal stays on the page, so a declined passkey writes nothing and
-   * does not advance.
-   */
+  /** The person's own press of Next (the offer's Save): the same registered save, then on. */
   const confirm = useCallback(async (): Promise<void> => {
     const run = commit.current;
-    // A save already in flight (the footer's Next, or an earlier Confirm) is the one save: this press does nothing.
-    if (run === null || step === undefined || inflight.current !== null) return;
+    if (run === null || inflight.current !== null) return;
     setConfirmError(null);
-    step.busy('Saving…');
+    step?.busy('Saving…');
     try {
       await run();
     } catch (cause) {
-      // The footer already says the passkey sentence; any other refusal is said here, as it is.
       const said = reasonOf(cause);
-      setConfirmError(said === STEP_UP_LINE ? null : said);
-      step.busy(null);
+      if (said === STEP_UP_LINE) setConfirmError(null);
+      else {
+        setConfirmError(said);
+        setLine(said);
+      }
+      step?.busy(null);
       return;
     }
-    step.busy(null);
-    step.done();
-    step.next();
-  }, [step]);
+    step?.busy(null);
+    step?.done();
+    step?.next();
+    offer?.onClose();
+  }, [step, offer]);
+
+  /** Skip: rules only, recorded as skipped. Never a dead end, whatever is missing. */
+  const skip = useCallback(async (): Promise<void> => {
+    skipping.current = true;
+    heldSaid.current = false;
+    asked.current = true;
+    setChoice('rules');
+    // The save follows the pick on the next render; wait for it to be registered.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await confirm();
+  }, [confirm]);
+
+  const decline = useCallback(async (): Promise<void> => {
+    await deps.writeAnswer('declined').catch(() => undefined);
+    offer?.onClose();
+  }, [deps, offer]);
 
   if (failed !== null)
     return (
@@ -201,7 +270,13 @@ export function WardenStepPage({ deps, step, keyRow }: WardenStepPageProps) {
         </div>
       </div>
     );
-  if (choice === null) return null;
+  if (choice === null || loaded === null) return null;
+
+  const dailyUsd = (() => {
+    const parsed = parseDailyLimit(llm.limit);
+    return parsed.ok ? parsed.usd : undefined;
+  })();
+  const held = heldLine(choice, loaded.fresh ? undefined : loaded.config, dailyUsd);
 
   return (
     <div className="wd-step" data-onboarding-step="warden.warden">
@@ -212,7 +287,12 @@ export function WardenStepPage({ deps, step, keyRow }: WardenStepPageProps) {
           {
             id: 'warden',
             label: 'How the Warden helps',
-            options: WARDEN_CHOICES.map(({ id, title, line }) => ({ id, title, value: line })),
+            options: WARDEN_CHOICES.map(copy => ({
+              id: copy.id,
+              title: copy.title,
+              value: choiceLine(copy),
+              ...(copy.recommended === true ? { badge: 'Recommended' } : {}),
+            })),
           },
         ]}
         value={choice}
@@ -220,23 +300,30 @@ export function WardenStepPage({ deps, step, keyRow }: WardenStepPageProps) {
           // A new pick starts the key question over.
           asked.current = false;
           heldSaid.current = false;
+          skipping.current = false;
           setStepUp(false);
           setConfirmError(null);
+          setLine(null);
           setChoice(next as WardenChoice);
         }}
       />
       <StepDemo>
         <WardenDemo key={choice} choice={choice} />
       </StepDemo>
-      {choice === 'rules' ? null : (
-        <div data-warden-key-row="" ref={rowSlot}>
-          {keyRow}
-        </div>
+      {choiceSpends(choice) ? <JevKeyField stored={stored} keyUrl={deps.keyUrl} onSave={saveKey} /> : null}
+      {choice === 'llm' ? <LlmSection accounts={loaded.accounts} draft={llm} onChange={setLlm} /> : null}
+      {held === undefined ? null : (
+        <p className="wd-step__line" data-warden-held="">
+          {held}
+        </p>
+      )}
+      {line === null ? null : (
+        <p role="alert" className="wd-step__line">
+          {line}
+        </p>
       )}
       {stepUp ? (
         <div className="wd-step__note" data-warden-unlock="">
-          {/* The sentence is the footer's (the commit's error); this is its one action: the person's own press of Next, which
-              runs the registered save again (and so the machine asks for the passkey) and goes on only once it is written. */}
           <Button variant="primary" busy={saving} busyLabel="Saving…" onClick={() => void confirm()}>
             {STEP_UP_PRESS}
           </Button>
@@ -244,6 +331,23 @@ export function WardenStepPage({ deps, step, keyRow }: WardenStepPageProps) {
             <p role="alert" className="wd-step__line">
               {confirmError}
             </p>
+          )}
+        </div>
+      ) : null}
+      {choiceSpends(choice) || offer !== undefined ? (
+        <div className="wd-step__note" data-warden-actions="">
+          {offer === undefined ? null : (
+            <Button variant="primary" busy={saving} busyLabel="Saving…" onClick={() => void confirm()}>
+              Save
+            </Button>
+          )}
+          <Button variant="quiet" onClick={() => void skip()}>
+            Skip: rules only
+          </Button>
+          {offer === undefined ? null : (
+            <Button variant="quiet" onClick={() => void decline()}>
+              No thanks
+            </Button>
           )}
         </div>
       ) : null}

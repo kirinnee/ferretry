@@ -258,7 +258,7 @@ export default definePlugin({
     offers: [{ hook: WardenDialogRulesClaude }, { hook: WardenDialogRulesCodex }],
   },
 
-  // One daemon-side page; its group is the plugin title. The id stays `warden` so an answer recorded before r10 still counts.
+  // One daemon-side page, ASKED in the setup rail (it answered itself before, so nobody saw it); its group is the plugin title. The id stays `warden` so an answer recorded before r10 still counts.
   onboarding: [
     {
       id: 'warden',
@@ -267,7 +267,6 @@ export default definePlugin({
       side: 'daemon',
       group: 'Warden',
       stepHost: true,
-      asked: false,
     },
   ],
   // What waits for the owner is asked, not only thought; WHERE they read is said by the agenda's text (or the chat's, Asks). `role: 'lead'`: a helper
