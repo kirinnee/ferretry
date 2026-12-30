@@ -364,15 +364,21 @@ describe('Enter sends unless the reader chose a row', () => {
       },
     );
 
-    test.each(['#fff', '~zz'])(
-      '%j matches no topic or loop, so no menu is there at all (not "Nothing matches yet"), and Enter sends',
-      async text => {
+    test.each([
+      ['#fff', '#harbour'],
+      ['~zz', '~nightly'],
+    ])(
+      '%j matches no topic or loop, so the menu that %j opened by its title is gone (not "Nothing matches yet"), and Enter sends',
+      async (text, title) => {
         const sent: string[] = [];
-        const view = composerFor(`ferret-none-${text.length}-${text}-${String(phone)}`, sent, phone);
+        const view = composerFor(`ferret-none-${text.length}-${String(phone)}`, sent, phone);
+        // A menu that never comes would say nothing about one that goes.
+        type(view, title);
+        await settleUntil(() => options(view).length > 0, `the ${title} rows`, runAsync);
+        expect(view.root.findAllByProps({ className: 'fy-ac-pop' })).toHaveLength(1);
         type(view, text);
         // Let the catalog read answer: an answer with no row must leave nothing on the screen.
         await clock.wait(200);
-        expect(client.calls.map(call => call.query.prefix)).toContain(text.slice(0, 1));
         expect(view.root.findAllByProps({ className: 'fy-ac-pop' })).toHaveLength(0);
         expect(JSON.stringify(view.toJSON())).not.toContain('Nothing matches yet');
         expect(textarea(view).props['aria-expanded']).not.toBe(true);

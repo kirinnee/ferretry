@@ -10,7 +10,11 @@ type FailedMoves = z.infer<typeof FailedMovesSchema>;
 
 /** Keep Ferrets' typed preflight result across the Warden's throwing move port. */
 export class MovePreflightRefusal extends Error {
-  constructor(readonly refusal: MoveFailure) {
+  constructor(
+    readonly refusal: MoveFailure,
+    /** The live pane had been let go when it was refused: the ferret may stand still, which somebody must hear of. */
+    readonly paneLetGo = false,
+  ) {
     super(refusal.reason);
   }
 }
@@ -192,9 +196,76 @@ export function recordEpisode(memory: AutoMoveMemory, subject: AutoMoveSubject, 
   }));
 }
 
-export function retryPending(memory: AutoMoveMemory, subject: AutoMoveSubject, nowMs: number): boolean {
+/** How long a ferret may be found at work and its jobs' wait still go on: a message to a full login meets the limit there in moments. */
+export const WORKED_THROUGH_MS = 3 * 60_000;
+
+/** For how long a ferret may be at work on a full login before its refused move is a failure like any other: a turn there meets the limit in moments. */
+const AT_WORK_MS = 10 * 60_000;
+/** Two such refusals further apart than this are of two turns: more than the longest time between two looks. */
+const AT_WORK_GAP_MS = 20 * 60_000;
+
+/**
+ * A move at the limit that was refused because a turn of the ferret was running (a message is tried on the full login first): that is "not
+ * now" and no failure. `undefined` where it is one: another reason, or a turn that has run too long, so that a stuck one is not kept silent.
+ * The wait for its jobs goes on as it was BEFORE the try, for the first moments: while a turn runs no job is proved to be left behind, so
+ * the look saw none and took the wait for over.
+ */
+export function refusedAtWork(
+  memory: AutoMoveMemory,
+  before: AutoMoveMemory,
+  subject: AutoMoveSubject,
+  nowMs: number,
+  error: unknown,
+): AutoMoveMemory | undefined {
+  if (!(error instanceof MovePreflightRefusal) || error.refusal.atWork !== true || error.paneLetGo) return undefined;
+  const key = autoMoveHoldKey(subject, 'at_work');
+  const { atWork, asked } = sessionMemory(before, subject.id);
+  const since = atWork?.key === key && nowMs - atWork.last < AT_WORK_GAP_MS ? atWork.since : nowMs;
+  if (nowMs - since >= AT_WORK_MS) return undefined;
+  return withSession(memory, subject.id, entry => ({
+    ...entry,
+    ...(asked === undefined || nowMs - since >= WORKED_THROUGH_MS ? {} : { asked }),
+    atWork: { key, since, last: nowMs },
+  }));
+}
+
+/** The pause of a refused move BEFORE the limit: its own key, so it never keeps the limit's rule (or an owner's Yes) waiting. */
+const NEAR_RETRY = 'near_retry';
+
+export function retryPending(
+  memory: AutoMoveMemory,
+  subject: AutoMoveSubject,
+  nowMs: number,
+  approved = false,
+): boolean {
   const retry = sessionMemory(memory, subject.id).retry;
-  return retry?.key === autoMoveHoldKey(subject, 'retry') && nowMs < retry.after;
+  if (retry === undefined || nowMs >= retry.after) return false;
+  return (
+    retry.key === autoMoveHoldKey(subject, 'retry') ||
+    (subject.near !== undefined && !approved && retry.key === autoMoveHoldKey(subject, NEAR_RETRY))
+  );
+}
+
+/**
+ * Whether a refused move before the limit is nobody's business: Ferrets refused it before it touched anything, and no other login
+ * would change that (a helper of the ferret's still runs, say). Nothing is wrong with the ferret, it works on where it is.
+ */
+export const refusedUntouched = (error: unknown): error is MovePreflightRefusal =>
+  error instanceof MovePreflightRefusal && !error.paneLetGo && !anotherLoginMayTakeIt(error);
+
+/** Its pause: a look, or an hour when the same move is refused for good. Nothing else is remembered, so the limit's rule finds no trace. */
+export function nearRetryLater(
+  memory: AutoMoveMemory,
+  subject: AutoMoveSubject,
+  nowMs: number,
+  config: WardenConfig,
+  error: unknown,
+): AutoMoveMemory {
+  const pause = moveNeverSucceeds(error) ? MAX_PAUSE_MS : sweepIntervalMs(config);
+  return withSession(memory, subject.id, entry => ({
+    ...entry,
+    retry: { key: autoMoveHoldKey(subject, NEAR_RETRY), after: nowMs + pause },
+  }));
 }
 
 export function retryLater(

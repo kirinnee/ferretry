@@ -16,13 +16,17 @@ const EVERYTHING: Required<AutoMoveSessionMemory> = {
   held: 'rate_limited|a|owner',
   retry: { key: 'rate_limited|a|retry', after: NOW - 1 },
   failedMoves: { key: 'rate_limited|a|1', logins: ['b'], count: 1 },
+  atWork: { key: 'rate_limited|a|at_work', since: NOW, last: NOW },
   launchReadHold: { key: 'rate_limited|a|launch_unread', looks: 1, since: NOW, told: false },
   proposed: { at: THEN, trigger: 'rate_limited', from: 'a' },
   resumed: THEN,
   waiting: THEN,
 };
 /** What is over once the ferret stands at no limit and on another login (its explained No went with the old stay). Every other field stays. */
-const OVER = ['vetoTold', 'asked', 'held', 'retry', 'failedMoves', 'launchReadHold', 'proposed', 'resumed', 'waiting'];
+const OVER = [
+  ...['vetoTold', 'asked', 'atWork', 'held', 'retry', 'failedMoves', 'launchReadHold', 'proposed', 'resumed'],
+  'waiting',
+];
 
 describe('what is remembered of a ferret when its marks end', () => {
   it('takes out by name what is over, and keeps every other field', () => {

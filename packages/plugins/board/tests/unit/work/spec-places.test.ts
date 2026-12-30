@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import type { PlacePlan, PlacePlanLine, PlaceSaid } from '@ferretry/core-asks/contract';
 import should from 'should';
 import type { TaskId, TriageRecord } from '../../../contract/index.ts';
@@ -14,6 +15,10 @@ import { boardTask } from '../../support/board.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
+/** The sentences as they are really sent, and what the chat makes of each: its own rows read this same file, so another wording here is seen there. */
+const LINES = JSON.parse(
+  readFileSync(new URL('../../../../conversation/tests/support/told-lines.json', import.meta.url), 'utf8'),
+) as Record<string, { readonly message: string }>;
 const F1 = 'F1' as TaskId;
 const OWNER = { kind: 'owner' } as const;
 const STAYS = { text: 'Stays on the shelf Tea' };
@@ -171,5 +176,38 @@ describe('what other plugins say after the owner’s yes', () => {
     should(said).have.length(0);
     should(told[0]).containEql('smaller');
     should(told[0]).not.containEql('never');
+  });
+});
+
+describe('the line to its ferret, which the chat reads', () => {
+  const plan = async (sentences: readonly string[] = []) => {
+    const made = rig([], sentences);
+    await made.wiring.service.write(F1, { markdown: spec(made.record) }, OWNER);
+    return made;
+  };
+
+  it('should be the sentences the chat’s rows are written over', async () => {
+    const yes = await plan();
+    await yes.wiring.service.approve(F1, {}, OWNER);
+    const words = await plan();
+    await words.wiring.service.approve(F1, { note: 'With a list.\n\nAnd in red.' }, OWNER);
+    const change = await plan();
+    await change.wiring.service.change(F1, { version: 1, text: 'Smaller. Write a new version. Please!' }, OWNER, 'r1');
+    const park = await plan();
+    await park.wiring.service.park(F1, { version: 1, note: 'After the rain' }, OWNER, 'r1');
+    for (const [name, { told }] of [
+      ['a yes to a plan', yes],
+      ['a yes to a plan with words', words],
+      ['a change of a plan', change],
+      ['a plan put aside with words', park],
+    ] as const)
+      should(told).eql([LINES[name]?.message]);
+  });
+
+  it('should end with the owner’s words, and what another plugin says stands before them', async () => {
+    const { told, wiring } = await plan(['Do not leave the shelf Tea.']);
+    await wiring.service.approve(F1, { note: 'In red.' }, OWNER);
+    should(told[0]).containEql(' Do not leave the shelf Tea. They wrote something with the yes');
+    should(told[0]).endWith('> In red.');
   });
 });

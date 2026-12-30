@@ -242,11 +242,14 @@ describe('app half: the screen and the Settings tab', () => {
       { slot: 'ferret.toolbar', id: 'ferret-why', order: 21 },
       { slot: 'ferrets.actions-row', id: 'ask-warden-row', order: 90 },
       { slot: 'onboarding.step', id: 'onboarding-step', order: 60 },
+      { slot: 'onboarding.step', id: 'onboarding-offer', order: 61 },
     ]);
     expect(Object.keys(half.panels)).toEqual(manifest.ui.panels.map(panel => panel.id));
-    for (const panel of Object.values(half.panels)) {
-      // The first-run step draws only for its own subject, so every panel is asked as that step.
-      expectSuspends(panel as unknown as FunctionComponent<unknown>, { subject: 'warden.warden' });
+    for (const [id, panel] of Object.entries(half.panels)) {
+      // The first-run step and its closing-page card draw only for their own subjects, so each is asked as its own.
+      expectSuspends(panel as unknown as FunctionComponent<unknown>, {
+        subject: id === 'onboarding-offer' ? 'warden.offer' : 'warden.warden',
+      });
     }
   });
 

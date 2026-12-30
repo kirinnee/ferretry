@@ -1,10 +1,11 @@
 import { HOUR_MS } from './auto-move-words.ts';
-import { sameEpisode } from './move-retry.ts';
+import { sameEpisode, WORKED_THROUGH_MS } from './move-retry.ts';
 import { proposalOfKey } from './move-proposal.ts';
 import { instantMs, isoFromMs } from './time.ts';
 import {
   type LoginEndRecord,
   type AutoMoveMemory,
+  type AutoMoveSessionMemory,
   type AutoMoveSubject,
   endKey,
   loginYesKey,
@@ -30,6 +31,34 @@ export function parkEnded(subject: AutoMoveSubject, memory: AutoMoveMemory, nowM
   return withEnd(memory, key, endRecord(subject, 'parked', undefined, nowMs));
 }
 
+/** Two readings of one reset time differ by a second or less. */
+const sameReset = (one: number | undefined, other: number | undefined): boolean =>
+  one !== undefined && other !== undefined && Math.abs(one - other) < 60_000;
+
+/**
+ * What is left of the wait for a ferret's jobs. A message is tried on the full login first, so a look can find the ferret at work and at no
+ * limit: the wait outlives that for a short while, and goes on only under the SAME limit (its trigger and its known reset). Anything else
+ * begins it anew: a job that was started since must have its whole time.
+ */
+function jobsWaitAfter(
+  asked: AutoMoveSessionMemory['asked'],
+  subject: AutoMoveSubject | undefined,
+  login: string | undefined,
+  nowMs: number,
+): AutoMoveSessionMemory['asked'] {
+  if (asked === undefined || asked.from !== (subject?.agent ?? login)) return undefined;
+  const { away, ...wait } = asked;
+  if (subject === undefined) {
+    const since = away ?? nowMs;
+    const goesOn = asked.reset !== undefined && nowMs < asked.reset && nowMs - since < WORKED_THROUGH_MS;
+    return goesOn ? { ...wait, away: since } : undefined;
+  }
+  const same = sameReset(asked.reset, subject.resetAt);
+  // Never seen at work: only a limit KNOWN to be another one (it came between two looks) ends the wait.
+  if (away === undefined) return same || asked.reset === undefined || subject.resetAt === undefined ? asked : undefined;
+  return same && asked.trigger === subject.trigger && nowMs - away < WORKED_THROUGH_MS ? wait : undefined;
+}
+
 /**
  * A ferret that is no longer a candidate — its limit reset, it was moved, it finished — has no episode left:
  * whatever it was asked or held for is over, so a new limit tomorrow is told about afresh.
@@ -45,7 +74,11 @@ export function settle(
   let next = memory;
   for (const [id, session] of Object.entries(memory.sessions)) {
     const subject = current.get(id);
-    const askedStill = session.asked !== undefined && subject !== undefined && session.asked.from === subject.agent;
+    const asked = jobsWaitAfter(session.asked, subject, loginOf.get(id), nowMs);
+    const atWorkStill =
+      session.atWork !== undefined &&
+      subject !== undefined &&
+      session.atWork.key.startsWith(`${subject.trigger}|${subject.agent}|`);
     // Logins that could not be read say nothing about an ended login: what was held for one stands until they can.
     const heldStill =
       session.held !== undefined &&
@@ -68,7 +101,8 @@ export function settle(
     const waitingStill =
       session.waiting !== undefined && subject?.resetAt !== undefined && isoFromMs(subject.resetAt) === session.waiting;
     if (
-      askedStill === (session.asked !== undefined) &&
+      asked === session.asked &&
+      atWorkStill === (session.atWork !== undefined) &&
       heldStill === (session.held !== undefined) &&
       failedStill === (session.failedMoves !== undefined) &&
       proposedStill === (session.proposed !== undefined) &&
@@ -81,10 +115,22 @@ export function settle(
     next = withSession(next, id, entry => {
       // Named here is what can be OVER; whatever else is remembered of the ferret stays (its moves, its stay, the jobs it must still hear of).
       // The count of launches that could not be read begins anew with every mark that ends.
-      const { asked, held, failedMoves, proposed, resumed, waiting, retry, launchReadHold: _count, ...stays } = entry;
+      const {
+        asked: _asked,
+        atWork,
+        held,
+        failedMoves,
+        proposed,
+        resumed,
+        waiting,
+        retry,
+        launchReadHold: _count,
+        ...stays
+      } = entry;
       return {
         ...stays,
-        ...(askedStill && asked !== undefined ? { asked } : {}),
+        ...(asked === undefined ? {} : { asked }),
+        ...(atWorkStill && atWork !== undefined ? { atWork } : {}),
         ...(heldStill && held !== undefined ? { held } : {}),
         ...(failedStill && failedMoves !== undefined ? { failedMoves } : {}),
         ...(proposedStill && proposed !== undefined ? { proposed } : {}),

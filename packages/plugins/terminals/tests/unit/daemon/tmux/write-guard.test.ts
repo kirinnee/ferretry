@@ -24,6 +24,13 @@ describe('the write guard’s screen conditions', () => {
       should(guardedWriteArguments('%1', { ...BASE, onScreenRows: [row] }, 'send-keys -t %1 Enter')).equal(undefined);
   });
 
+  it('should ask for how a row begins, with nothing or a gap after it, and refuse the same rows', () => {
+    should(condition({ onScreenRowStart: 'ctrl+c again' })).containEql(
+      '#{C/r:^[[:space:]│|]*ctrl\\+c again([[:space:]]*|[[:space:]][[:space:]].*)$}',
+    );
+    should(guardedWriteArguments('%1', { ...BASE, onScreenRowStart: ' ' }, 'send-keys -t %1 Enter')).equal(undefined);
+  });
+
   it('should add nothing for no rows', () => {
     should(condition({ onScreenRows: [] })).not.containEql('C/r');
   });

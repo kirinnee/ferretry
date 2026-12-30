@@ -131,6 +131,8 @@ export const WardenAutoMoveConfigSchema = z.strictObject({
   minHeadroomPercent: z.number().int().min(0).max(90),
   /** A login whose tightest fresh window is used this much has its idle ferrets moved at turn end; 100 = off (only a usage limit moves one). */
   nearLimitPercent: z.number().int().min(50).max(100),
+  /** The same for its WORKING ferrets, moved at a break between two steps; 100 = off (only a usage limit moves a working one). */
+  nearLimitWorkingPercent: z.number().int().min(50).max(100),
 });
 /**
  * ON by default (owner ruling 2026-11-15, !A527; v4 shipped it off): a ferret that runs out of tokens is moved to a login with
@@ -144,9 +146,10 @@ export const DEFAULT_WARDEN_AUTO_MOVE = {
   targets: [],
   forceStopBackground: true,
   waitMinutes: 5,
-  maxMovesPerHour: 1,
+  maxMovesPerHour: 3,
   minHeadroomPercent: 20,
   nearLimitPercent: 95,
+  nearLimitWorkingPercent: 98,
 } as const;
 
 /**
@@ -185,14 +188,15 @@ export const WardenConfigSchema = z.strictObject(ConfigShape);
 export type WardenConfig = z.infer<typeof WardenConfigSchema>;
 
 /**
- * What a machine's answer may leave out and the page still opens: the near-limit number, which a machine that predates it does not send. The
- * page offers no field for it for now, so it says nothing about it; the default stands in the parsed config (never written back).
+ * What a machine's answer may leave out and the page still opens: the two near-limit numbers, which a machine that predates them does not send.
+ * The page offers no field for them for now, so it says nothing about them; the defaults stand in the parsed config (never written back).
  */
 const withNearLimitDefault = (answer: unknown): unknown => {
   if (typeof answer !== 'object' || answer === null || !('autoMove' in answer)) return answer;
   const moving = (answer as { autoMove: unknown }).autoMove;
-  if (typeof moving !== 'object' || moving === null || 'nearLimitPercent' in moving) return answer;
-  return { ...answer, autoMove: { ...moving, nearLimitPercent: DEFAULT_WARDEN_AUTO_MOVE.nearLimitPercent } };
+  if (typeof moving !== 'object' || moving === null) return answer;
+  const { nearLimitPercent, nearLimitWorkingPercent } = DEFAULT_WARDEN_AUTO_MOVE;
+  return { ...answer, autoMove: { nearLimitPercent, nearLimitWorkingPercent, ...moving } };
 };
 const WardenConfigAnsweredSchema = z.preprocess(withNearLimitDefault, WardenConfigSchema);
 /**
@@ -513,6 +517,11 @@ function autoMoveLoosens(was: WardenConfig, now: WardenConfig): readonly string[
     ...(after.nearLimitPercent < before.nearLimitPercent
       ? [
           `A ferret is moved off a login once it is ${String(after.nearLimitPercent)}% used (was ${String(before.nearLimitPercent)}%)`,
+        ]
+      : []),
+    ...(after.nearLimitWorkingPercent < before.nearLimitWorkingPercent
+      ? [
+          `A working ferret is moved off a login once it is ${String(after.nearLimitWorkingPercent)}% used (was ${String(before.nearLimitWorkingPercent)}%)`,
         ]
       : []),
     ...(after.minHeadroomPercent < before.minHeadroomPercent
@@ -1000,6 +1009,11 @@ export const WardenConfigViewSchema = z.strictObject({
    * fact about a reference, never the key. Absent from a daemon that predates it: the card then says what it did.
    */
   jevKey: z.enum(['named', 'not_named']).optional(),
+  /**
+   * `true` while `warden.yaml` is there, does not check, and no good older copy is in effect: the machine then runs on its own fail-closed
+   * numbers (`config` holds them), so a screen must not show them as the owner's. Absent otherwise (a file that reads, or a kept good copy).
+   */
+  unreadable: z.literal(true).optional(),
   /** On a save that also moved login marks: every file it meant to write and which are in effect (`one-press.ts`). */
   onePress: OnePressReportSchema.optional(),
 });

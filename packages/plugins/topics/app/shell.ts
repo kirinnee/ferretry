@@ -31,7 +31,6 @@ export {
   TopicMark,
   topicAddress,
   useLiveRead,
-  useOverlayOwnChat,
   usePluginOff,
   useQuoteSource,
   useRouter,

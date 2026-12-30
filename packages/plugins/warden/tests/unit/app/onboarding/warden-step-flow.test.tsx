@@ -79,7 +79,11 @@ function machine(declines: number, hold?: Promise<void>) {
       },
     }),
     readFile: async () => ({ exists: false }),
-    readKey: async () => 'off',
+    readKey: async () => 'unknown',
+    putKey: async () => undefined,
+    readAccounts: async () => [],
+    readAnswer: async () => 'none',
+    writeAnswer: async () => undefined,
   };
   return { client, deps, answers, attempts, written };
 }
@@ -101,7 +105,7 @@ async function openFlow(declines: number, hold?: Promise<void>) {
       (panel): PlacedPanel => ({
         plugin: 'warden',
         id: panel.id,
-        view: props => <WardenStepPage deps={gone.deps} step={(props as PanelProps).step} keyRow={null} />,
+        view: props => <WardenStepPage deps={gone.deps} step={(props as PanelProps).step} />,
       }),
     );
   const onboardingScreens = must(
