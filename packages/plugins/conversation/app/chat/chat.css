@@ -56,7 +56,7 @@
   border-top: var(--stroke) solid var(--border);
   bottom: 0;
   left: 0;
-  max-height: 70%;
+  max-height: 100%;
   overflow-y: auto;
   padding: var(--flow-3) var(--flow-4);
   position: absolute;
@@ -66,9 +66,15 @@
 .fy-transcript-lift:empty {
   display: none;
 }
-/* In a low chat the strip rolls, so what must stay whole comes first: the line and the buttons; the longer words under them are what rolls. */
-.fy-transcript-lift [data-ferret-undo-words] {
-  order: 2;
+/* In a low chat the strip rolls, so what must stay whole stands still: the row of buttons is held at the strip's foot (its own surface behind it, the strip's
+   own padding under it), the line with the seconds stays first, and only the longer words between them roll. */
+.fy-transcript-lift [data-ferret-undo] > :last-child {
+  background: var(--surface);
+  bottom: 0;
+  margin-bottom: calc(-1 * var(--flow-3));
+  padding-bottom: var(--flow-3);
+  position: sticky;
+  z-index: 1;
 }
 .fy-transcript-content {
   display: flex;
