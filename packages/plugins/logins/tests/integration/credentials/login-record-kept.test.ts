@@ -34,7 +34,27 @@ const CLAUDE = {
   claudeAiOauth: { accessToken: 'a-TESTONLY', refreshToken: 'r-TESTONLY', expiresAt: NOW + 48 * HOUR },
 };
 
-async function world() {
+const jwt = (claims: unknown) => `fixture.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.fixture`;
+const CODEX = {
+  tokens: {
+    access_token: jwt({ exp: NOW / 1_000 + 3_600 }),
+    refresh_token: 'r-TESTONLY',
+    id_token: jwt({ email: 'codex@example.test' }),
+    account_id: 'fixture-account',
+  },
+  last_refresh: new Date(NOW).toISOString(),
+};
+const DEVICE_CODE = [
+  '1. Open this link in your browser and sign in to your account',
+  '   https://auth.openai.com/codex/device',
+  '2. Enter this one-time code (expires in 15 minutes)',
+  '   0IER-FFQW6',
+  '',
+].join('\n');
+const CLAUDE_PATH = '/api/oauth/usage';
+const CODEX_PATH = '/backend-api/wham/usage';
+
+async function world(options: { readonly signsIn?: () => Promise<void> } = {}) {
   const fyHome = await mkdtemp(join(tmpdir(), 'logins-record-'));
   homes.push(fyHome);
   const base = join(fyHome, 'state', 'logins', 'credentials');
@@ -54,20 +74,39 @@ async function world() {
     { harnessFiles: ['.credentials.json', 'auth.json'], ownerHome: () => userHome },
   );
   const asked: string[] = [];
-  let answer: unknown = {
-    five_hour: { utilization: 96, resets_at: new Date(NOW + HOUR).toISOString() },
-    seven_day: { utilization: 41, resets_at: new Date(NOW + 72 * HOUR).toISOString() },
-  };
+  /** What the maker answers for each usage address; no entry is a 404 (a key that may not read usage). */
+  const answers = new Map<string, unknown>([
+    [
+      CLAUDE_PATH,
+      {
+        five_hour: { utilization: 96, resets_at: new Date(NOW + HOUR).toISOString() },
+        seven_day: { utilization: 41, resets_at: new Date(NOW + 72 * HOUR).toISOString() },
+      },
+    ],
+  ]);
   const posted: HousekeepingRequest[] = [];
   const daemon = buildLoginsDaemon();
-  const noChild = (): ChildHandle => {
-    throw new Error('no program is started in this row');
+  const child = (): ChildHandle => {
+    if (options.signsIn === undefined) throw new Error('no program is started in this row');
+    return {
+      pid: 7,
+      pipes: [],
+      closePipes: () => undefined,
+      stdout: new Response(DEVICE_CODE).body,
+      stderr: new Response('').body,
+      write: () => undefined,
+      kill: () => undefined,
+      exited: (async () => {
+        await options.signsIn?.();
+        return 0;
+      })(),
+    } as unknown as ChildHandle;
   };
   const wired = implementDaemon(daemon.manifest, {
     build: context => {
       if (daemon.build === undefined) throw new Error('missing build');
       const workers = inProcessHousekeeping({ root: roots.root('credentials'), fetch: context.kernel.fetch }, posted);
-      const spawn = { ...context.kernel.spawn, start: noChild };
+      const spawn = { ...context.kernel.spawn, start: child };
       return daemon.build({ ...context, kernel: { ...context.kernel, roots, workers, spawn } });
     },
   });
@@ -76,11 +115,17 @@ async function world() {
     ownerHome: userHome,
     plugins: [wired],
     fakes: { gate: new FakeGate(), vault: emptyVault() },
-    config: { logins: { work: { harness: 'claude-code', store: 'ferretry' } } },
+    config: {
+      logins: {
+        work: { harness: 'claude-code', store: 'ferretry' },
+        ...(options.signsIn === undefined ? {} : { codex: { harness: 'codex', store: 'ferretry' } }),
+      },
+    },
     gate: new StandInAdmission(() => ownerStanding('ui')),
     clock,
     fetch: url => {
-      if (url.pathname !== '/api/oauth/usage') return new Response('', { status: 404 });
+      const answer = answers.get(url.pathname);
+      if (answer === undefined) return new Response('', { status: 404 });
       asked.push(url.pathname);
       return Response.json(answer);
     },
@@ -94,8 +139,13 @@ async function world() {
     put,
     asked,
     login,
-    says: (next: unknown) => {
-      answer = next;
+    answers,
+    until: async (done: () => boolean | Promise<boolean>, what: string) => {
+      for (let attempt = 0; attempt < 2_000; attempt += 1) {
+        if (await done()) return;
+        await Bun.sleep(1);
+      }
+      throw new Error(`never: ${what}`);
     },
   };
 }
@@ -142,6 +192,60 @@ describe('a window that refilled since the read (case A)', () => {
       const words = (usageBars(login as never, NOW + 9 * HOUR) ?? []).map(usageBarText);
       expect(words[0]).toBe('5h: reset since, not read again');
       expect(words.join(' ')).not.toContain('96% used');
+    } finally {
+      await (again ?? w.host).stop();
+    }
+  });
+});
+
+describe('a number is not another account’s (the entry goes with its login)', () => {
+  test('a login removed and added again under the same name, by a key that cannot read usage, shows no number, over a restart too', async () => {
+    const w = await world();
+    await w.put('work/.credentials.json', CLAUDE);
+    let again: TestHost | undefined;
+    try {
+      await w.host.request('POST', '/v1/logins/work/check', { body: {} });
+      expect((await w.login(w.host, 'work'))?.usage.fiveHour.usedPercent).toBe(96);
+
+      w.host.setConfig('logins', {});
+      await w.host.settle();
+      w.answers.delete(CLAUDE_PATH);
+      w.host.setConfig('logins', { work: { harness: 'claude-code', store: 'ferretry' } });
+      await w.host.settle();
+      await Bun.sleep(50);
+      expect((await w.login(w.host, 'work'))?.usage).toMatchObject({ fiveHour: {}, weekly: {} });
+
+      again = await w.host.restart();
+      await again.settle();
+      expect((await w.login(again, 'work'))?.usage).toMatchObject({ fiveHour: {}, weekly: {} });
+    } finally {
+      await (again ?? w.host).stop();
+    }
+  });
+
+  test('a sign-in that is finished again, as another account that cannot be read, shows no number, over a restart too', async () => {
+    let written: () => Promise<void> = async () => undefined;
+    const w = await world({ signsIn: () => written() });
+    written = () => w.put('codex/auth.json', CODEX);
+    let again: TestHost | undefined;
+    try {
+      w.answers.set(CODEX_PATH, { rate_limit: { primary_window: { used_percent: 37, limit_window_seconds: 18_000 } } });
+      expect((await w.host.request('POST', '/v1/logins/sign-in', { body: { loginId: 'codex' } })).status).toBe(200);
+      await w.until(
+        async () => (await w.login(w.host, 'codex'))?.usage.fiveHour.usedPercent === 37,
+        'the first number',
+      );
+
+      w.answers.delete(CODEX_PATH);
+      expect((await w.host.request('POST', '/v1/logins/sign-in', { body: { loginId: 'codex' } })).status).toBe(200);
+      await w.until(
+        async () => (await w.login(w.host, 'codex'))?.usage.fiveHour.usedPercent === undefined,
+        'the number of the account before goes',
+      );
+
+      again = await w.host.restart();
+      await again.settle();
+      expect((await w.login(again, 'codex'))?.usage).toMatchObject({ fiveHour: {}, weekly: {} });
     } finally {
       await (again ?? w.host).stop();
     }

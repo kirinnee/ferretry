@@ -55,6 +55,17 @@ describe('the login record file over the real state port', () => {
     should((await again.read('b'))?.readBy).equal('codex-usage');
   });
 
+  it('forgets one login and keeps the others, over the same file', async () => {
+    const first = start();
+    await first.store.write('a', READ);
+    await first.store.write('b', READ);
+    await first.store.forget('a');
+    await first.store.forget('never-read');
+    const again = start(first.disk).store;
+    should(await again.read('a')).equal(undefined);
+    should(await again.read('b')).deepEqual(READ);
+  });
+
   it('passes a disk fault on and never writes over a file of a newer Ferretry', async () => {
     const broken = createMemoryHostFs();
     broken.seed(PATH, '{ not json');

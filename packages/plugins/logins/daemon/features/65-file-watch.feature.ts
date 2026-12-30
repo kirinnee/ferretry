@@ -26,6 +26,8 @@ export default {
         // login's list goes with it. A refresh never throws and a provider that is down keeps the last list.
         if (change === 'removed') {
           void built(late.modelLists, 'model lists').forget(id);
+          // Its last number goes with it: the same name added again may be another account.
+          void late.status?.forgetRecord(id);
           // The sign-in counter never resets: a removed login's number moves up, so the same id added again is a new sign-in.
           void late.health?.health.onRemoved(id).catch(() => undefined);
         } else void built(late.modelLists, 'model lists').refresh(id, { force: true });

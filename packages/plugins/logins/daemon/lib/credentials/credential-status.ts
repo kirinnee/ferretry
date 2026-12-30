@@ -848,14 +848,15 @@ export interface RecordedReading {
 export interface CredentialRecordStore {
   read(id: string): Promise<RecordedReading | undefined>;
   write(id: string, reading: RecordedReading): Promise<void>;
+  /** The login's kept number goes (it was removed, or signed in again). */
+  forget(id: string): Promise<void>;
 }
 
-/** A free read, as the record keeps it; `undefined` for a reading that did not come from a free read. */
-function recordedReadingOf(reading: CredentialUsageReading): RecordedReading | undefined {
-  if (reading.source !== 'anthropic-usage' && reading.source !== 'codex-usage') return undefined;
+/** A free read, as the record keeps it. */
+function recordedReadingOf(reading: CredentialUsageReading, readBy: RecordedReading['readBy']): RecordedReading {
   return {
     readAt: reading.at,
-    readBy: reading.source,
+    readBy,
     ...(reading.fiveHour === undefined ? {} : { fiveHour: reading.fiveHour }),
     ...(reading.weekly === undefined ? {} : { weekly: reading.weekly }),
   };
@@ -1246,11 +1247,11 @@ export class CredentialStatusService {
     const result = read?.result ?? { usageBased: true, ok: false, credentialSignal: 'inconclusive' };
     const at = this.ports.now();
     const head = (await this.ports.heads.read(id)) ?? {};
-    const usage = activeUsageReading(
-      byHarness(resolution.harness, { claude: () => 'anthropic-usage', codex: () => 'codex-usage' }),
-      result,
-      at,
-    );
+    const source = byHarness(resolution.harness, {
+      claude: () => 'anthropic-usage' as const,
+      codex: () => 'codex-usage' as const,
+    });
+    const usage = activeUsageReading(source, result, at);
     let next: CredentialStatusHead = usage === undefined ? head : { ...head, activeUsage: usage };
     // Codex's usage read is NOT login evidence (it answers for a stale token): it never touches the
     // conclusion. Claude's is the proof, pinned to the digest of the very material whose token it sent —
@@ -1260,8 +1261,8 @@ export class CredentialStatusService {
     }
     await this.ports.heads.write(id, next);
     // The number is kept on disk too, so a restart of the daemon does not empty it. A record that cannot be written changes nothing here.
-    const recorded = usage === undefined ? undefined : recordedReadingOf(usage);
-    if (recorded !== undefined) await this.ports.record?.write(id, recorded).catch(() => undefined);
+    if (usage !== undefined)
+      await this.ports.record?.write(id, recordedReadingOf(usage, source)).catch(() => undefined);
     // A real read that finds the same window LOWER than the stored passive number takes its place (a limit reset by hand).
     if (usage !== undefined && this.ports.rebasePassiveUsage !== undefined) {
       const rebased = rebasedPassiveUsage(await this.#passive(subject), usage);
@@ -1460,6 +1461,21 @@ export class CredentialStatusService {
       return await this.ports.secretNames?.();
     } catch {
       return undefined;
+    }
+  }
+
+  /**
+   * The number of a login that was removed, or that was signed in again (perhaps as another account, by a key that may not read usage),
+   * is not that login's any more: the kept record and the free read held in memory both go, so a page never shows one account's
+   * percent for another. Never rejects.
+   */
+  async forgetRecord(id: string): Promise<void> {
+    await this.ports.record?.forget(id).catch(() => undefined);
+    try {
+      const { activeUsage, ...rest } = (await this.ports.heads.read(id)) ?? {};
+      if (activeUsage !== undefined) await this.ports.heads.write(id, rest);
+    } catch {
+      // a head that cannot be rewritten stays; the next free read replaces its number
     }
   }
 

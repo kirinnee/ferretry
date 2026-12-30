@@ -17,6 +17,7 @@ import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import { configDef } from './config-def.ts';
+import { LoginRecordStateSchema } from './record-state.ts';
 import { modelCatalogLoosens } from './model-loosening.ts';
 import type { RenewNowAnswer, RenewNowOptions } from './renew-now.ts';
 import { budgetNote, budgetRefusal } from './budget-place.ts';
@@ -51,7 +52,6 @@ import {
   type ModelPriceCatalog,
   ModelsStateSchema,
   PassiveAssignmentsStateSchema,
-  LoginRecordStateSchema,
   QuotaHistoryStateSchema,
   type ProviderPresetCatalog,
   LOGIN_NAME,

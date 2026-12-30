@@ -1,6 +1,7 @@
 import type { StatePort } from '@ferretry/kernel/contract';
 import { StoreDamagedError } from '@ferretry/kernel/worker-db';
-import { LOGINS_RECORD, type LoginRecordState } from '../../../contract/index.ts';
+import { LOGINS_RECORD } from '../../../contract/index.ts';
+import type { LoginRecordState } from '../../../contract/record-state.ts';
 import type { CredentialRecordStore, RecordedReading } from '../../lib/credentials/credential-status.ts';
 
 /** The damage that is only a number's: a file that does not parse, has the wrong shape or is too old to read. */
@@ -29,6 +30,16 @@ export class StateLoginRecord implements CredentialRecordStore {
   async write(id: string, reading: RecordedReading): Promise<void> {
     const held = await this.#held();
     held.set(id, reading);
+    await this.#queue(held);
+  }
+
+  /** The login's number goes: it was removed, or signed in again (maybe as another account), so what was read is not its number. */
+  async forget(id: string): Promise<void> {
+    const held = await this.#held();
+    if (held.delete(id)) await this.#queue(held);
+  }
+
+  async #queue(held: ReadonlyMap<string, RecordedReading>): Promise<void> {
     const turn = this.#writes.then(async () => await this.#save(held));
     this.#writes = turn.catch(() => undefined);
     await turn;
