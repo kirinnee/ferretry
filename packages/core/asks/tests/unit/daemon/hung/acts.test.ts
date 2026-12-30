@@ -325,6 +325,39 @@ describe('one question for one plan: an item that is about the task has its yes,
     await write([], linked('F1'));
     expect(await topics.loneYes(WREN)).toBeUndefined();
   });
+  test('another ferret leads the task now: the question goes over to its item, and no door opens for anybody else', async () => {
+    const [JAY, KEY] = ['f-jay', 'board.spec:F1:v1'];
+    const leads = async (ferret: string, alsoOn?: readonly string[]) =>
+      await rig.service().leadsNow('board', KEY, { ferret, ...(alsoOn === undefined ? {} : { alsoOn }) });
+    const [old, theirs] = [await write([], linked('F1')), await write([], linked('F1'), JAY)];
+    const question = await ask('F1');
+    // Put off on the old item: under a new lead it is asked again.
+    await words(old, 'Which letters?');
+    expect(await leads(JAY)).toBe(true);
+    expect([await acts(old), (await acts(theirs)).map(act => [act.id, act.state])]).toEqual([[], [[question, 'open']]]);
+    expect((await topics.readAgenda(question, { existing: false }))?.on).toBe(theirs);
+    // Said again it is nothing; and back, with the one above beside it: that item keeps it while the lead has none.
+    expect(await leads(JAY)).toBe(false);
+    expect(await leads('f-finch', [JAY])).toBe(true);
+    expect((await acts(theirs)).map(act => act.id)).toEqual([question]);
+    // Nobody of them has an item: it stands alone, and goes onto the next one the new lead writes.
+    expect(await leads('f-owl')).toBe(true);
+    expect(await inbox()).toContain(question);
+    const next = await write([], linked('F1'), 'f-owl');
+    expect((await acts(next)).map(act => act.id)).toEqual([question]);
+    // One that is over, one nobody raised, and one that is the yes to nothing stay as they are.
+    await approve(question);
+    expect(await leads(JAY)).toBe(false);
+    expect(await rig.service().leadsNow('board', 'board.spec:F404:v1', { ferret: JAY })).toBe(false);
+    expect(await states(next)).toEqual([['F1', 1, 'ended']]);
+  });
+  test('seen on an item only stays so under another lead', async () => {
+    const question = await ask('F1', 1, WREN, undefined, { onItemOnly: true });
+    await rig.service().leadsNow('board', 'board.spec:F1:v1', { ferret: 'f-jay' });
+    expect(await inbox()).toEqual([]);
+    const host = await write([], linked('F1'), 'f-jay');
+    expect((await acts(host)).map(act => act.id)).toEqual([question]);
+  });
   test('answered, or put off, in the moment the plan comes: the yes is never lost', async () => {
     const answered = await write([], linked('F1'));
     await reply(answered, { type: 'got-it' });

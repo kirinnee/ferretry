@@ -197,6 +197,15 @@ export interface AsksApiV2 {
     ferret?: string,
   ): Promise<AskId>;
   /**
+   * Another ferret leads the work an open question is about: from now on the question stands on an item of `leads.ferret`, else on one of `leads.alsoOn`
+   * (nearest first, as when it was raised), and leaves the item of whoever led it before, in one write. It is found by the raiser's own key. Nothing is asked and
+   * nothing is closed, and saying it again changes nothing, so a clock may call it. Answers whether anything changed: not for a question that is over.
+   */
+  leadsNow?(
+    raiseKey: string,
+    leads: { readonly ferret: string; readonly alsoOn?: readonly string[] },
+  ): Promise<boolean>;
+  /**
    * A task, a watch or an agenda has been put on this topic: a topic that was archived is open again (nothing was deleted), and any
    * other topic, or an id that is no topic, is left as it is. Owners of work call it AFTER the thing is stored. Absent on a build with no topics.
    */
