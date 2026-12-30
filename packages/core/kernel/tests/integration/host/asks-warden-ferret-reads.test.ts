@@ -139,13 +139,13 @@ const world = async () => {
   // Two different questions: the daemon refuses one that looks like a question already open.
   const PLAIN_WORDS: Record<string, readonly [string, string, string, string]> = {
     'plain-1': [
-      'about the hat colour',
+      'the hat colour',
       'The hats come in red or green',
       'Red costs less this week',
       'Green was asked for last year',
     ],
     'plain-2': [
-      'about the ladder height',
+      'the ladder height',
       'Two ladders reach the roof',
       'The tall one needs a second person',
       'The short one stops below the gutter',
@@ -157,7 +157,7 @@ const world = async () => {
       headers: { [CALLER_HEADER]: ferret, 'x-fy-request-id': crypto.randomUUID() },
       body: {
         action: 'add',
-        subject: `Plain note ${topic}`,
+        subject: `Plain note: ${topic}`,
         why,
         howToResolve: remedy,
         premise,
