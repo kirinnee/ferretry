@@ -85,10 +85,19 @@ describe('fy notice ls', () => {
 
   test('prints the lines or the JSON', async () => {
     const { client, out, output } = rig({ at: AT, notices: [notice()] });
-    await listNotices(client, output, { json: false });
-    await listNotices(client, output, { json: true });
+    const nobodyAsks = { ferrets: async () => await Promise.reject(new Error('asked for names')) };
+    await listNotices(client, output, nobodyAsks, { json: false });
+    await listNotices(client, output, nobodyAsks, { json: true });
     expect(out[0]).toContain('two checks fail.');
     expect(JSON.parse(out[1] ?? '').notices).toHaveLength(1);
+  });
+
+  test('names the lead that was told, by its id where the names cannot be read', async () => {
+    const told = [{ step: 'lead' as const, to: 'lead-1', at: AT, sendId: 's' }];
+    const { client, out, output } = rig({ at: AT, notices: [notice({ told })] });
+    await listNotices(client, output, { ferrets: async () => [{ id: 'lead-1', name: 'wren' }] }, { json: false });
+    await listNotices(client, output, { ferrets: () => Promise.reject(new Error('down')) }, { json: false });
+    expect(out.map(line => /its lead (\S+) was told/u.exec(line)?.[1])).toEqual(['wren', 'lead-1']);
   });
 });
 
