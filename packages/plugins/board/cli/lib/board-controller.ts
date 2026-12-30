@@ -336,6 +336,7 @@ export class BoardController {
           'Related tasks — prefer adding to one (a note, nothing created):',
           ...this.deps.related.lines(tasks).map(line => `  ${line}`),
           `  ${binary} task new … --related F12`,
+          `  the new one is about the same thing after all: ${binary} task merge <it> --into F12 --why "<why>"`,
         ].join('\n'),
       );
     }
