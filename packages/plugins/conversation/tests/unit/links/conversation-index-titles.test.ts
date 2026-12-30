@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { deliveryText, optionIds, type ReplyItem } from '@ferretry/core-asks/contract/v2';
 import { LinkListingSchema } from '../../../contract/index.ts';
 import {
   ConversationIndex,
@@ -801,5 +802,49 @@ describe('incomplete reads recompute titles on retry', () => {
     expect(sqlite.database.query('SELECT ferret_title, ferret_title_owner FROM conv').all()).toEqual([
       { ferret_title: renamed, ferret_title_owner: 1 },
     ]);
+  });
+});
+
+/**
+ * A REPLY TO AN ITEM IN THE LIST ROW: replyLineOf never cuts or folds a ferret's label or title, so the index masks the whole value first and
+ * cuts after. A made-up value in a pressed choice's label across letter 60, in the item's title, or in words typed in a form's box leaves no
+ * prefix in the preview, the latest or any stored cell.
+ */
+describe('a reply to an item leaves no part of a masked value in the list row', () => {
+  const VALUE = `zq-made-up-value-${'x'.repeat(90)}`;
+  const masking = vault({ LABELVALUE: VALUE });
+  const itemOf = (title: string, label: string): ReplyItem => ({
+    id: 'A5',
+    title,
+    questions: [{ question: 'Which bed first?', choices: [{ id: optionIds([label])[0] ?? '', label }] }],
+  });
+  const pressed = (item: ReplyItem): string => {
+    const choice = item.questions[0]?.choices[0];
+    return deliveryText('^A5', item.title, { effect: 'choose', choice: choice?.id ?? '' }, 'host', undefined, undefined, choice?.label, item);
+  };
+  const leaks = (text: string): string[] => [VALUE, VALUE.slice(0, 20), VALUE.slice(-20)].filter(part => text.includes(part));
+
+  // The index takes a masked value out of a row (it leaves no marker), so what stays is the line without it, and no prefix of it.
+  test.each([
+    ['a label across letter 60', itemOf('Which bed first', `Use the key ${VALUE} please`), 'Picked "Use the key please": Which bed first'],
+    ['the item’s title', itemOf(`Key ${VALUE}`, 'Ferns'), 'Picked "Ferns": Key'],
+  ])('%s: the preview and the latest keep nothing of it, stored or shown', async (_name, item, line) => {
+    const { index, owner, stored } = setup({ scrubbing: masking });
+    owner.set(pathOf(A), `${talk(pressed(item))}${talk(pressed(item), '2026-02-01T09:20:00.000Z')}`);
+    await index.refresh();
+    const row = index.query().conversations[0]?.row;
+    expect(leaks(stored())).toEqual([]);
+    expect(leaks(JSON.stringify(index.query().conversations))).toEqual([]);
+    expect(row?.preview).toBe(line);
+    expect(row?.latest ?? line).toBe(line);
+  });
+
+  test('words typed in a form’s box with the value in them are masked whole', async () => {
+    const { index, owner, stored } = setup({ scrubbing: masking });
+    const form = `The owner answered ^A6 (Plan the planting): done\n1. Bed: Front row\nIn the message box: use ${VALUE} for the tap`;
+    owner.set(pathOf(A), talk(form));
+    await index.refresh();
+    expect(leaks(stored())).toEqual([]);
+    expect(index.query().conversations[0]?.row.preview).toBe('use for the tap');
   });
 });
