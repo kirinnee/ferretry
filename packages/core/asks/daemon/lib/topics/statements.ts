@@ -116,10 +116,19 @@ export function insertObject(input: {
   readonly at: string;
   /** The raise key this object is found by (a one-off request's), unique per raiser. */
   readonly raiseKey?: string;
+  /** The same commit closes it: it is made standing with an item of another ferret. */
+  readonly closesAtOnce?: boolean;
 }): Statement[] {
   const { id, write, at } = input;
   return [
-    insertAsk({ id, input: asRaise(write, input), raiser: input.raiser, raiseKey: input.raiseKey ?? null, at }),
+    insertAsk({
+      id,
+      input: asRaise(write, input),
+      raiser: input.raiser,
+      raiseKey: input.raiseKey ?? null,
+      at,
+      closesAtOnce: input.closesAtOnce,
+    }),
     {
       sql: 'UPDATE asks SET wording = ?, waiting = ? WHERE id = ?',
       params: [wordingOfObject(write), write.kind === 'topic' ? 'ferret' : 'owner', id],
