@@ -757,7 +757,7 @@ export class SpecService {
     return done.response;
   }
 
-  /** The owner's "Not now" on one version of the spec: the task is parked, once per answer, and the question about it is over. */
+  /** The owner's "Not now" on one version of the spec, once per answer: the question about it is over, and its lead is told. The task stays where it stands. */
   async park(
     id: TaskId,
     request: { readonly version: number; readonly note?: string },
@@ -773,16 +773,8 @@ export class SpecService {
         context,
       );
       const decided = await this.decide(held, held.work?.spec?.markdown ?? '');
-      const reason = 'the owner said not now to its spec';
-      const moved = stagedWork(held, { stage: 'parked', reason }, context.now, await waitingOn(held, this.ports));
-      if (!moved.ok) throw new BoardError(moved.error.code, moved.error.message);
-      const lane = workLaneOfTask({ work: moved.value.work, assignee: held.assignee }) ?? 'new';
-      const parked = withEvent(
-        freeSpecDecision({ ...held, work: moved.value.work, laneId: lane }, context.now),
-        { type: 'staged', from: moved.value.from, to: moved.value.to, reason, lane },
-        context,
-      );
-      return this.waiting(parked, decided, context, false);
+      const text = `the owner said not now to spec version ${String(request.version)}`;
+      return this.waiting(withEvent(held, { type: 'note', text }, context), decided, context, false);
     });
     // The owner said not now: the question was answered, and the Log says what came of it (not now), never "answered".
     await this.asks.withdraw(specEntry(done.task.id, request.version), 'not-now').catch(() => undefined);

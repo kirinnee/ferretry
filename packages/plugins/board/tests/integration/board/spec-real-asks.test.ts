@@ -349,7 +349,23 @@ const rigged = async (
     if (found === undefined) throw new Error(`no agenda ${key}`);
     return found.id;
   };
-  return { made, world, wiring, hooked, drain, reply, agendas, agendaOf, notes, view, lead, warned, options, left, unread };
+  return {
+    made,
+    world,
+    wiring,
+    hooked,
+    drain,
+    reply,
+    agendas,
+    agendaOf,
+    notes,
+    view,
+    lead,
+    warned,
+    options,
+    left,
+    unread,
+  };
 };
 
 describe('the topic’s word, through real Asks', () => {
@@ -629,9 +645,9 @@ describe('how the owner’s answer to a spec reads in the topic Log (review 4042
     expect(read?.closedAs).toBe('answered');
   });
 
-  test('Not now: the row says not now, not "answered"; the task is parked', async () => {
+  test('Not now: the row says not now, not "answered"; the task stays where it stands', async () => {
     const { world, recorded, now } = await answered(id(33), 'not-now');
-    expect(world.store.cards.get(id(33))?.work?.stage).toBe('parked');
+    expect(world.store.cards.get(id(33))?.work?.stage).toBe('spec');
     expect(now).toMatchObject({ state: 'answered', closeReason: 'not-now', closedAt: recorded?.closedAt });
   });
 
@@ -1022,12 +1038,12 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     ]);
   });
 
-  test('Not now: the lead is told it is parked and not to go on', async () => {
+  test('Not now: the lead is told not to go on, and to put it aside', async () => {
     const { reply, drain, agenda } = await raised(id(63), 'lead-63');
     await reply(agenda, 'not-now');
     await drain();
     expect((await toldAbout(id(63))).map(line => line.text)).toEqual([
-      'The owner parked &F63 for now: do not go on with it until the owner asks for it.',
+      'The owner said not now to the spec of &F63 (version 1): do not go on with it until the owner asks for it, and put it aside (fy task stage F63 parked).',
     ]);
   });
 
@@ -1079,7 +1095,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     await reply(agenda, 'not-now', 'After the fair.');
     await drain();
     expect((await toldAbout(id(413))).map(line => line.text)).toEqual([
-      'The owner parked &F413 for now: do not go on with it until the owner asks for it. They wrote with it:\n> After the fair.',
+      'The owner said not now to the spec of &F413 (version 1): do not go on with it until the owner asks for it, and put it aside (fy task stage F413 parked). They wrote with it:\n> After the fair.',
     ]);
     expect(world.store.cards.get(id(413))?.clarifications.map(each => each.source)).toEqual([
       'written with the "Not now" to spec version 1',
@@ -1587,7 +1603,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     {
       choice: 'not-now',
       first: 89,
-      text: 'The owner parked &F89 for now: do not go on with it until the owner asks for it.',
+      text: 'The owner said not now to the spec of &F89 (version 1): do not go on with it until the owner asks for it, and put it aside (fy task stage F89 parked).',
       words: undefined,
     },
   ] as const;

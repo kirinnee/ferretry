@@ -2,16 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { BoardError, BoardService } from '../../../daemon/lib/board/index.ts';
 import { skipArchived } from '../../../daemon/lib/board/archived.ts';
-import {
-  boardTask,
-  FakeFocus,
-  MemoryBoardStore,
-  PROJECT,
-  OTHER_PROJECT,
-  liveSession,
-  rosterOf,
-  world,
-} from './support.ts';
+import { boardTask, FakeFocus, MemoryBoardStore, PROJECT, OTHER_PROJECT, world } from './support.ts';
 import { workTask } from '../../support/work.ts';
 
 /**
@@ -67,27 +58,6 @@ describe('an archived project’s board', () => {
     archived = false;
     await service.act('F1', request, owner);
     should(ports.store.cards.get('F1')?.projectId).equal(OTHER_PROJECT);
-  });
-
-  it('leaves an ended ferret’s card with it until unarchive', async () => {
-    // Arrange
-    let archived = true;
-    const task = boardTask({ owner: 'lead', assignee: 'child', laneId: 'doing' });
-    const ports = world({
-      store: new MemoryBoardStore([task]),
-      archived: async () => (archived ? 'old-site' : undefined),
-    });
-    const service = new BoardService(ports);
-    const roster = rosterOf([liveSession('lead'), liveSession('child', { lead: 'lead', status: 'stopped' })]);
-    const settle = async <T>(work: (fresh: typeof roster) => Promise<T>) => await work(roster);
-    // Act / Assert
-    await should(service.returnToLead('F1', { lead: 'lead', from: 'child' }, settle, 'ended')).be.rejectedWith(
-      /is archived.*Unarchive/u,
-    );
-    should(ports.store.writes).be.empty();
-    archived = false;
-    should(await service.returnToLead('F1', { lead: 'lead', from: 'child' }, settle, 'ended')).be.true();
-    should(ports.store.cards.get('F1')?.assignee).equal('lead');
   });
 
   it('refuses a change to one of its tasks, leaves the task where it was, and says how to undo it', async () => {

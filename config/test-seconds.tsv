@@ -2547,7 +2547,6 @@ unit	0.1	packages/plugins/board/tests/unit/app/work-task-detail.test.tsx
 unit	0.0	packages/plugins/board/tests/unit/board/activity.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/adopt.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/agenda-context.test.ts
-unit	0.0	packages/plugins/board/tests/unit/board/alert-sends.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/archived-board.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/archived-settle.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/ask-links.test.ts
@@ -2574,7 +2573,6 @@ unit	0.0	packages/plugins/board/tests/unit/board/kick-after-archive.test.ts
 unit	0.1	packages/plugins/board/tests/unit/board/machine-id.test.ts
 unit	0.1	packages/plugins/board/tests/unit/board/merge-gate-port.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/merge-gate.test.ts
-unit	0.0	packages/plugins/board/tests/unit/board/notice-route.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/opt-in.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/origin.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/owner-asks.test.ts
@@ -2586,7 +2584,6 @@ unit	0.0	packages/plugins/board/tests/unit/board/query.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/queue-view.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/retention-offer.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/retention.test.ts
-unit	0.0	packages/plugins/board/tests/unit/board/return-to-lead.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/roster-reads.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/section-followups.test.ts
 unit	0.0	packages/plugins/board/tests/unit/board/service-fix1.test.ts
@@ -7215,7 +7212,6 @@ int	0.0	packages/plugins/board/tests/integration/daemon/newer-file-words.test.ts
 int	0.1	packages/plugins/board/tests/integration/daemon/planning-skill-home.test.ts
 int	0.3	packages/plugins/board/tests/integration/daemon/project-needs-route.test.ts
 int	0.9	packages/plugins/board/tests/integration/daemon/project-needs.test.ts
-int	0.0	packages/plugins/board/tests/integration/daemon/reminder-queue.test.ts
 int	0.1	packages/plugins/board/tests/integration/daemon/retention-offer.test.ts
 int	0.0	packages/plugins/board/tests/integration/daemon/scheduled-ferrets.test.ts
 int	0.8	packages/plugins/board/tests/integration/daemon/spec-moves.test.ts

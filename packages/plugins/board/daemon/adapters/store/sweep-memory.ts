@@ -9,9 +9,8 @@ import {
 } from '../../lib/board/index.ts';
 
 /**
- * The board sweep's memory (`state/board/sweep.json`): what the last tick saw and when each card was nudged. Damage reads
- * as a fresh start — every card a baseline again, no nudge remembered — and is reported once per read: losing it costs
- * at most one early nudge per stale card.
+ * The board sweep's memory (`state/board/sweep.json`): what the last tick saw and what it said. Damage reads as a fresh start, every task a
+ * baseline again, and is reported once per read: losing it costs at most one line that a lead reads twice.
  */
 export class KernelSweepMemory implements SweepMemoryStore {
   constructor(

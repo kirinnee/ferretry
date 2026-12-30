@@ -175,6 +175,10 @@ export const heldInNew = (task: Task, chain: readonly Task[]): NewHold | undefin
 export const waitsSentence = (task: Pick<Task, 'id'>, why: string): string =>
   `${formatTaskRef(task)} stays in Triage: ${why}. Start it with \`fy new --task ${task.id} …\` once what it waits for is finished.`;
 
+/** What the lead that triaged or moved a task reads of the `parts` under it that may begin now. */
+export const partsSentence = (parts: readonly Pick<Task, 'id'>[]): string =>
+  `May begin now, under it: ${parts.map(each => `\`fy task stage ${each.id} work\``).join(', ')}.`;
+
 /** Why a start or claim on an UNTRIAGED `task` is held (nobody triaged it, nor a task it is a part of), else `undefined`. */
 export const holdSentence = (task: Task, chain: readonly Task[], helper = false): string | undefined => {
   const held = isUntriaged(task) ? heldInNew(task, chain) : undefined;

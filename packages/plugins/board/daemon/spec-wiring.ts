@@ -25,7 +25,9 @@ import {
   AsksSpecAsks,
   SPEC_APPROVE,
   SPEC_CHANGE,
-  SPEC_NOT_NOW, type SpecDoor } from './adapters/spec-asks.ts';
+  SPEC_NOT_NOW,
+  type SpecDoor,
+} from './adapters/spec-asks.ts';
 import { AsksSpecTopics } from './adapters/spec-topics.ts';
 import { BoardError, BoardUnavailableError } from './lib/board/index.ts';
 import {
@@ -161,7 +163,8 @@ const decisionLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noL
         : `The owner approved ${plan}: go on with it.`
     }${finish}${also}`;
   }
-  if (told.verb === 'park') return `The owner parked ${ref} for now: do not go on with it until the owner asks for it.`;
+  if (told.verb === 'park')
+    return `The owner said not now to ${plan}: do not go on with it until the owner asks for it, and put it aside (fy task stage ${told.task.id} parked).`;
   const words = (told.words ?? '').trim();
   return words === ''
     ? `The owner wants changes to ${plan} but wrote no words: ask the owner what to change, then write a new version.`
@@ -284,7 +287,7 @@ export function specWiring(wiring: SpecWiringPorts) {
   };
 
   /**
-   * The owner's choice on a spec: Approve says the yes, Change tells the task, Not now parks it. Each is one task write stamped with
+   * The owner's choice on a spec: Approve says the yes, Change tells the task, Not now tells the task. Each is one task write stamped with
    * the answer id, so the same answer from the hook, the feed or a retry is one write. Before the answer is recorded (the hook) it
    * writes nothing: it only says whether the version is still waiting for a yes.
    */

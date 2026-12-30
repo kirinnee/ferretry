@@ -86,7 +86,7 @@ import {
   heldAboveSentence,
   isTinyReady,
   tinyPromotion,
-  waitsSentence,
+  partsSentence,
 } from './triage-first.ts';
 import { lessThanTheWish, recordOf } from './triage-given.ts';
 import { withAnswer } from './answer-rules.ts';
@@ -255,8 +255,8 @@ export class WorkService {
   constructor(
     private readonly ports: WorkPorts,
     private readonly host: WorkHost,
-    /** Told when a task a helper holds under his ask could not start after the triage (it waits on another task): to its holder, with why. */
-    private readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>,
+    /** Told of a task a ferret holds that may begin now, because the owner moved the task above it: to its lead. */
+    private readonly partFree?: (task: Task) => Promise<void>,
     /** Asked before a move is written, once the caller may make it, so what the review gate says is true. A throw refuses it; an answer: the owner said to begin without a plan, and what is left to do once that is written. */
     private readonly beforeMove?: (
       id: TaskId,
@@ -497,9 +497,11 @@ export class WorkService {
     if (replayed || done === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
     await this.host.afterWrite(caller, done.task, [done.task.projectId]);
     for (const made of done.born) await this.host.afterWrite({ kind: 'daemon' }, made, [made.projectId]);
-    // Whatever the size, the tasks a helper holds under it were waiting for this triage: they are its parts, and start now.
-    await this.startHeldUnder(done.task);
-    return done.response;
+    // Whatever the size, the tasks a ferret holds under it were waiting for this triage: they are its parts, and may begin now.
+    const parts = await this.sayParts(done.task, caller);
+    return parts === undefined
+      ? done.response
+      : { ...done.response, next: [done.response.next, parts].filter(Boolean).join(' ') };
   }
 
   /** The move to its spec that a triage makes by itself ({@link planPromotion}), unless a design has to be agreed before. */
@@ -932,14 +934,17 @@ export class WorkService {
     await onHisWord?.(next.task);
     await this.host.afterWrite(caller, next.task, [next.task.projectId]);
     if (undone !== undefined) await this.tellWaiting(next.task, request.reason);
-    // What waited in Triage under it begins with it.
-    if (next.task.work.stage === 'work' && standsAt(standing) !== 'work') await this.startHeldUnder(next.task);
+    // What waited in Triage under it may begin now.
+    const parts =
+      next.task.work.stage === 'work' && standsAt(standing) !== 'work'
+        ? await this.sayParts(next.task, caller)
+        : undefined;
     // The drop took its questions back. Here a ferret takes its own drop back (`stage-correction.ts`); a person brings a task back with the Board's own action.
     const back = standing.dropped !== null && next.task.dropped === null;
     const design = back ? await this.plans?.back?.(id, caller) : undefined;
     const asked = ferret && next.task.work.stage === 'spec' ? await this.plans?.arrived(id, caller) : undefined;
-    if (asked === undefined && design === undefined) return next.response;
-    return { ...next.response, next: [next.response.next, design, asked].filter(Boolean).join(' ') };
+    if (asked === undefined && design === undefined && parts === undefined) return next.response;
+    return { ...next.response, next: [next.response.next, design, asked, parts].filter(Boolean).join(' ') };
   }
 
   /**
@@ -1184,24 +1189,18 @@ export class WorkService {
   }
 
   /**
-   * A task was just triaged: the tasks a helper already holds under it, which stayed in Triage while it was untriaged (also from before the update),
-   * are its parts and start now. Best effort: the triage is already written.
+   * The tasks a ferret holds under `top` that stayed in Triage for it and may begin now. The Board begins none of them: the lead that gave the command reads
+   * them in its answer, and after a press of the owner's the lead of each hears it. One that still waits on another task is named when that wait is over.
    */
-  private async startHeldUnder(top: Task): Promise<void> {
-    for (const child of await this.treeUnder(top)) {
-      if (child.assignee === null || (!isUntriaged(child) && !isTinyReady(child))) continue;
-      const start = isUntriaged(child)
-        ? this.quickStart(child.id, { kind: 'daemon' })
-        : this.moveOnce(
-            child.id,
-            { stage: 'work', reason: 'the task above it is at work' },
-            { kind: 'ferret', ferret: child.assignee },
-          );
-      await start.catch(async (error: unknown) => {
-        const why = error instanceof BoardError ? error.message : 'it could not be started';
-        await this.startRefused?.(child, child.assignee ?? '', waitsSentence(child, why)).catch(() => undefined);
-      });
-    }
+  private async sayParts(top: Task, caller: BoardCaller): Promise<string | undefined> {
+    const free: Task[] = [];
+    for (const child of await this.treeUnder(top))
+      if (child.assignee !== null && (isUntriaged(child) || isTinyReady(child)))
+        if ((await waitingOn(child, this.ports)).length === 0) free.push(child);
+    if (free.length === 0) return undefined;
+    if (caller.kind === 'ferret') return partsSentence(free);
+    for (const child of free) await this.partFree?.(child);
+    return undefined;
   }
 
   /** The record as the stage rules judge it. */
