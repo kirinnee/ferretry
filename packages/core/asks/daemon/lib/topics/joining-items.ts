@@ -104,7 +104,9 @@ interface ItemJoinFact {
   readonly at: string;
   readonly until: string;
   readonly moved: Moved;
-  /** An older build asked its question with another ferret's, and that was answered or ended there. */
+  /** An older build asked its question with another ferret's. */
+  readonly stood: boolean;
+  /** And that was answered or ended there. */
   readonly over: boolean;
 }
 
@@ -123,6 +125,7 @@ async function joinOf(
     at: fact.at,
     until: fact.until,
     moved: fact.moved as Moved,
+    stood: fact.stands !== undefined,
     over: fact.stands?.done === true,
   };
 }
@@ -768,8 +771,8 @@ export async function unjoinItem(ctx: TopicsContext, by: string, ref: AskRef): P
     if (ferret !== undefined && join.by === 'owner')
       throw new AskForbiddenError(`the join of ${refOf(id)} was made by the owner: only the owner takes it back`);
     const into = await sideOf(ctx, join.into);
-    // Its own item that it joined itself comes back whoever holds the other one now.
-    const own = ferret !== undefined && leadOf(from.row) === ferret && join.by === ferret;
+    // Its own item comes back whoever holds the other one now: one that it joined itself, and one that an older build asked with another ferret's.
+    const own = ferret !== undefined && leadOf(from.row) === ferret && (fact?.stood === true || join.by === ferret);
     if (!own) await mayJoin(ctx, by, into.row);
     const further = await joinOf(ctx, into.row);
     if (fact !== undefined && further !== undefined)

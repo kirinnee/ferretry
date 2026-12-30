@@ -197,6 +197,18 @@ describe("a question that stood with another ferret's opens again at its own fer
     expect(await stateOf(theirs)).toBe('open');
   });
 
+  test('one the pass leaves closed is taken back by its own ferret, also when the other ferret had joined it', async () => {
+    const theirs = await item('theo');
+    const mine = await item('mara');
+    await join('theo', mine, theirs);
+    await answer(theirs);
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('archived');
+    expect(await refusal(undo('theo', mine))).toContain('an item belongs to its ferret');
+    expect(await undo('mara', mine)).toMatchObject({ undone: true });
+    expect(await stateOf(mine)).toBe('open');
+  });
+
   test('an Undo that comes after the pass is refused: the join is used up', async () => {
     const { mine } = await pair();
     await pass();
