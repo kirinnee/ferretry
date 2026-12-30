@@ -181,6 +181,26 @@ export const insertOffers = (
     : []),
 ];
 
+/** The offers of one question, as they stand. */
+export const planOffersOf = (question: number): Plan => ({
+  sql: `SELECT raise_key AS key FROM raise_keys WHERE raiser = '${OFFERED}' AND ask_id = ?1 LIMIT 50`,
+  params: [question],
+});
+
+/** Other ferrets lead the work now: the offers are written anew, and the item of a ferret that is none of them lets go of the question, which rests no more. */
+export function offerAnew(offer: Omit<Parameters<typeof insertOffers>[0], 'inner'>, question: number): readonly Statement[] {
+  const theirs = JSON.stringify([offer.ferret, ...offer.also]);
+  const left = `EXISTS (SELECT 1 FROM raise_keys o JOIN asks i ON i.id = o.ask_id WHERE o.raiser = '${ON}' AND o.raise_key = CAST(?1 AS TEXT) AND i.from_ferret NOT IN (SELECT value FROM json_each(?2)))`;
+  return [
+    { sql: `UPDATE asks SET about_kind = 'ferret', about_ref = ?2 WHERE id = ?1 AND state = 'open'`, params: [question, offer.ferret] },
+    { sql: `DELETE FROM raise_keys WHERE raiser = '${RESTS}' AND raise_key = CAST(?1 AS TEXT) AND ${left}`, params: [question, theirs] },
+    { sql: `DELETE FROM raise_keys WHERE raiser = '${HOLDS}' AND ask_id = ?1 AND ${left}`, params: [question, theirs] },
+    { sql: `DELETE FROM raise_keys WHERE raiser = '${ON}' AND raise_key = CAST(?1 AS TEXT) AND ${left}`, params: [question, theirs] },
+    { sql: `DELETE FROM raise_keys WHERE raiser = '${OFFERED}' AND ask_id = ?1`, params: [question] },
+    ...insertOffers({ ...offer, inner: false }, question),
+  ];
+}
+
 /** The questions of an item that changed hands may move to another item: they are read before the write, so that they are placed again in it. */
 export const planHeldOpen = (item: number): Plan => ({
   sql: `SELECT h.ask_id AS id FROM raise_keys h JOIN asks q ON q.id = h.ask_id WHERE ${held('?1')} AND q.state = 'open' LIMIT 200`,
