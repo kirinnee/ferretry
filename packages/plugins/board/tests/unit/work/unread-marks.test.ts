@@ -1,0 +1,71 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { type NonCardBlock, type Task, toReadOf, TO_READ_PREFIX, UNREAD_KIND, unreadOf } from '../../../contract/index.ts';
+import { putWorldBlock } from '../../../daemon/lib/work/blocks-service.ts';
+import { inLines, unreadWiring } from '../../../daemon/unread-wiring.ts';
+import { workTask } from '../../support/work.ts';
+
+const AT = (minute: number): string => `2026-12-24T10:${String(minute).padStart(2, '0')}:00.000Z`;
+const line = (text: string, minute: number, kind = 'daemon') =>
+  ({ type: 'note', text, at: AT(minute), actor: kind === 'daemon' ? { kind } : { kind, ferret: 'f1' }, seq: minute }) as never;
+
+describe('what the owner has not read on a task', () => {
+  it('should be one entry however many results are behind it, and all of their words are found from its first instant', () => {
+    const task = workTask({ stage: 'done' }, { id: 'F1' });
+    const first = putWorldBlock(task, { kind: UNREAD_KIND, note: 'one', freedBy: undefined, nudgeAt: undefined }, AT(1));
+    const other: NonCardBlock = { kind: 'event', on: null, freedBy: 'by-hand', since: AT(0), note: 'rain' } as never;
+    const held = { ...task, worldBlocks: [other, ...first.worldBlocks] } as Task;
+    const second = putWorldBlock(held, { kind: UNREAD_KIND, note: 'two', freedBy: undefined, nudgeAt: undefined }, AT(9));
+    should(second.worldBlocks.map(({ kind, note, since }) => [kind, note, since])).eql([
+      ['event', 'rain', AT(0)],
+      [UNREAD_KIND, 'two', AT(1)],
+    ]);
+    const story = {
+      ...workTask({ stage: 'done' }, { id: 'F1' }),
+      worldBlocks: second.worldBlocks,
+      history: [
+        line(`${TO_READ_PREFIX}an older one, read long ago`, 0),
+        line(`${TO_READ_PREFIX}the first`, 1),
+        line(`${TO_READ_PREFIX}written by a ferret`, 2, 'ferret'),
+        line('told Nova: something', 3),
+        line(`${TO_READ_PREFIX}the second`, 9),
+      ],
+    } as unknown as Task;
+    should(toReadOf(story)).eql(['the first', 'the second']);
+    should(toReadOf({ ...story, worldBlocks: [] })).eql([]);
+    should(unreadOf({ worldBlocks: undefined })).be.undefined();
+  });
+
+  it('should keep long words whole over several lines, cut between two words where there are any', () => {
+    should(inLines('  a few words ', 100)).eql(['a few words']);
+    should(inLines('', 100)).eql([]);
+    const words = Array.from({ length: 60 }, (_, at) => `word${String(at)}`).join(' ');
+    const lines = inLines(words, 100);
+    should(lines.every(each => each.length <= 100)).be.true();
+    should(lines.join(' ')).equal(words);
+    should(inLines('x'.repeat(250), 100).map(each => each.length)).eql([100, 100, 50]);
+  });
+
+  it('should put the entry before the words, each once, and end with its reason', async () => {
+    const acts: unknown[][] = [];
+    let story = '';
+    const marks = unreadWiring({
+      found: { all: async () => ['F7' as never] },
+      story: { has: async (_task, { begins }) => begins === story },
+      act: async (...given) => void acts.push(given),
+    });
+    await marks.put('F1' as never, 'Nobody told you.', 'It is done. '.repeat(200), 'result:F1:1');
+    should(acts[0]).eql(['F1', { action: 'block', kind: UNREAD_KIND, reason: 'Nobody told you.' }]);
+    should(acts).have.length(3);
+    should(acts.slice(1).every(([, act]) => (act as { text: string }).text.startsWith(TO_READ_PREFIX))).be.true();
+    should(new Set(acts.slice(1).map(([, , key]) => key)).size).equal(2);
+    await marks.end('F1' as never, 'an item tells the owner');
+    should(acts.at(-1)).eql(['F1', { action: 'unblock', kind: UNREAD_KIND, reason: 'an item tells the owner' }]);
+    should(await marks.tasks()).eql(['F7']);
+    should(await marks.hisWords('F1' as never, AT(1))).be.false();
+    for (const begins of [`${TO_READ_PREFIX}You wrote: `, `${TO_READ_PREFIX}You pressed "`]) {
+      story = begins;
+      should(await marks.hisWords('F1' as never, AT(1))).be.true();
+    }
+  });
+});

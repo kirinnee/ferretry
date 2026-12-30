@@ -217,6 +217,8 @@ export interface BadgeFacts {
   readonly dangling: boolean;
   /** An open ask on it waits for the owner. */
   readonly asksOwner: boolean;
+  /** There is something on it he has not read: a result nobody told him. The one thing that waits for him on a finished task too. */
+  readonly unread?: boolean | undefined;
   /**
    * Built, proven or done with nobody else having looked: `not-reviewed` (a make task no round passed). A quick task wears no such word (owner, 24 Dec 9:47 PM: a task that is tiny IS tiny).
    * Absent when it was reviewed, when it is not built, or when whether it was cannot be told (Loops off, the marks unreadable).
@@ -224,14 +226,14 @@ export interface BadgeFacts {
   readonly review?: 'not-reviewed' | undefined;
 }
 
-/** The badges a task wears, in `WORK_BADGES` order. A finished task wears no deadline, blocked or needs-you badge. */
+/** The badges a task wears, in `WORK_BADGES` order. A finished task wears no deadline or blocked badge, and needs-you only for what he has not read. */
 export const workBadges = (facts: BadgeFacts): readonly WorkBadge[] => {
   const finished = facts.dropped || (facts.stage !== null && workLaneOf(facts.stage, IDLE) === 'done');
   const wanted: Readonly<Record<WorkBadge, boolean>> = {
     blocked: !finished && facts.blocked,
     dangling: !finished && facts.dangling,
     stalled: facts.stage === 'stalled',
-    'needs-you': !finished && facts.asksOwner,
+    'needs-you': (!finished && facts.asksOwner) || (!facts.dropped && facts.unread === true),
     deadline: !finished && facts.hasDeadline,
     'not-reviewed': facts.review === 'not-reviewed',
     failed: facts.stage === 'failed',
