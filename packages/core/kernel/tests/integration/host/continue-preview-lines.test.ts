@@ -96,18 +96,27 @@ const AT = '2026-11-14T09:30:00.000Z';
 const BEFORE = 'made-up-value-before-the-cut';
 const ACROSS = 'made-up-value-across-the-280th-letter';
 const BROKEN = 'made-up-value-with\nits-line-break-inside';
+// The same kinds of place in the FERRET's own answers, and a value with a line break across the cut.
+const ANSWER_ACROSS = 'made-up-answer-value-across-the-cut';
+const BROKEN_ACROSS = 'made-up-value-broken\nacross-the-cut-too';
 
 const record = (value: Record<string, unknown>) => `${JSON.stringify(value)}\n`;
-const exchange = (words: string): string =>
+const exchange = ([words, answer]: readonly [string, string]): string =>
   record({ type: 'user', cwd: '/work/a', timestamp: AT, message: { role: 'user', content: words } }) +
-  record({ type: 'assistant', cwd: '/work/a', timestamp: AT, message: { role: 'assistant', content: 'ok' } });
+  record({ type: 'assistant', cwd: '/work/a', timestamp: AT, message: { role: 'assistant', content: answer } });
 
-const MESSAGES = [`control ${BEFORE} end`, `${'a'.repeat(262)} ${ACROSS} tail`, `before ${BROKEN} after`] as const;
+/** Four exchanges (the preview shows four): a person's message and the ferret's answer each. */
+const EXCHANGES: readonly (readonly [string, string])[] = [
+  [`control ${BEFORE} end`, 'ok'],
+  [`${'a'.repeat(262)} ${ACROSS} tail`, 'ok'],
+  [`before ${BROKEN} after`, `${'b'.repeat(264)} ${BROKEN_ACROSS} tail`],
+  [`${'c'.repeat(262)} ${BROKEN_ACROSS} tail`, `${'d'.repeat(262)} ${ANSWER_ACROSS} tail`],
+];
 
 describe('the preview of a conversation to continue', () => {
   test('a value is masked whole in a line: before the 280th letter, across it and with a line break inside', async () => {
     const tree = new Tree();
-    tree.put(`projects/-work-a/${ID}.jsonl`, MESSAGES.map(exchange).join(''));
+    tree.put(`projects/-work-a/${ID}.jsonl`, EXCHANGES.map(exchange).join(''));
     const host = await testHost({
       plugins: [
         real('ferrets'),
@@ -120,7 +129,7 @@ describe('the preview of a conversation to continue', () => {
       gate: new StandInAdmission(() => ownerStanding()),
       fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
       everyDirectory: true,
-      secrets: [BEFORE, ACROSS, BROKEN],
+      secrets: [BEFORE, ACROSS, BROKEN, ANSWER_ACROSS, BROKEN_ACROSS],
     });
     // The listing makes the index read the history; it is asked until the conversation is in it (the clock is driven).
     let matched = 0;
@@ -137,14 +146,16 @@ describe('the preview of a conversation to continue', () => {
     expect(matched, 'the history of the fake harness is listed').toBeGreaterThan(0);
     const preview = await host.request('GET', `/v1/links/conversations/claude-code/${ID}/preview`);
     expect(preview.status).toBe(200);
-    const said = preview
-      .json<{ messages: readonly { role: string; text: string }[] }>()
-      .messages.filter(message => message.role === 'user')
-      .map(message => message.text);
-    expect(said).toHaveLength(3);
-    const shown = said.join('\n');
+    const said = preview.json<{ messages: readonly { role: string; text: string }[] }>().messages;
+    // Both the person's messages and the ferret's own answers are lines of the preview.
+    expect(said.map(message => message.role)).toEqual([
+      'user', 'assistant', 'user', 'assistant', 'user', 'assistant', 'user', 'assistant',
+    ]);
+    const shown = said.map(message => message.text).join('\n');
     // No value, and no first or last part of one, is anywhere in the answer.
-    for (const value of [BEFORE, ACROSS, BROKEN.replace('\n', ' '), BROKEN]) {
+    for (const value of [BEFORE, ACROSS, BROKEN, ANSWER_ACROSS, BROKEN_ACROSS]) {
+      // A value with a line break inside is no longer known once the break is folded: it is looked for in both spellings.
+      if (value.includes('\n')) for (const half of value.split('\n')) expect(shown).not.toContain(half);
       for (const part of [value, value.slice(0, 12), value.slice(-12)]) expect(shown).not.toContain(part);
     }
     expect(preview.body).not.toContain('made-up-value');
