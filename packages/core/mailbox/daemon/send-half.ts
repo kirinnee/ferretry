@@ -11,6 +11,7 @@ import {
   AGENT_ORIGIN,
   type FerretsApi,
   type FerretTurnAuthor,
+  isGuestMessage,
   type QueueOutcome,
 } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
@@ -862,6 +863,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
       ? (await turnsOf(ferret))?.writeQueued
       : undefined;
     if (filing === undefined) {
+      // A guest's words are never typed: with nowhere to write them the busy refusal stands.
+      if (isGuestMessage(text)) return undefined;
       // Typed as it is. A turn pointer the row names (the pane turned busy after the document was written) is not what
       // goes into the queue, so the row says what does.
       if (sent.path === 'direct') return { typed: text, path: 'native-inline' };
@@ -872,7 +875,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     }
     const file = await filing(sendId, text).catch(() => undefined);
     if (file === undefined) return undefined;
-    const pointer = queuedPayloadInstruction(file);
+    const pointer = queuedPayloadInstruction(file, text);
     const revised = await ledger
       .revise(ferret, sendId, { path: 'native-file', matchText: pointer, payloadFile: file })
       .catch(() => undefined);

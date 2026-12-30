@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import should from 'should';
 import {
   assignedTaskDocument,
+  guestFrame,
   messageWithAttachments,
   queuedMessageInstruction,
   turnFileInstruction,
@@ -80,7 +81,7 @@ describe('a word beside the prompt, for the model alone', () => {
 });
 
 describe('the file a prompt points at', () => {
-  it('is opened from the ferret’s own folders, for both of the daemon’s own sentences', () => {
+  it('is opened from the ferret’s own folders, for each of the daemon’s own sentences', () => {
     const s = session();
     const turn = s.put('turns/turn-001.md', assignedTaskDocument('Plant beans.\n\nWater them.'));
     should(openHandoff(turnFileInstruction(turn), s.folders)).eql({
@@ -90,6 +91,9 @@ describe('the file a prompt points at', () => {
     mkdirSync(join(s.own, 'channel'));
     const queued = s.put('channel/queued-ab_1.md', 'A long message.\n');
     should(openHandoff(queuedMessageInstruction(queued), s.folders)).eql({ role: 'user', content: 'A long message.' });
+    const words = guestFrame('Anna’s phone', 'hello');
+    const guest = s.put('channel/queued-ab_2.md', `${words}\n`);
+    should(openHandoff(queuedMessageInstruction(guest, words), s.folders)).eql({ role: 'user', content: words });
   });
 
   it('is left as it was typed when it is anywhere else, not there, empty, too long, or not the whole message', () => {

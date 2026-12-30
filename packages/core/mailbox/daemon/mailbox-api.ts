@@ -14,6 +14,7 @@ import {
 } from '../contract/index.ts';
 import type { MountRoute } from './lib/api.ts';
 import { messageWithAttachments } from './lib/attachments-delivery.ts';
+import { guestSend, refuseGuestCommand } from './lib/guest-send.ts';
 import { sessionSendRoutes, SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import { SendsPager } from './lib/delivery/sends-pager.ts';
 import { lapSince, type SendLaps, SLOW_SEND_MS, timeInto } from './send-timing.ts';
@@ -226,12 +227,15 @@ export function sendRoutes(
           readonly message: string;
           readonly sendId: string;
           readonly senderSessionId?: string | undefined;
+          /** The device this comes from is a guest's: its words are framed, recorded and held as one's. */
+          readonly guest?: { readonly device: string } | undefined;
         },
       ) => {
         const kept = await keptSend(parseSessionId(id), request.sendId);
         if (kept !== undefined) return kept;
         // Asked before the text is prepared: a refused send runs no `message.before-send` transform.
         mayGo(request);
+        if (request.guest !== undefined) refuseGuestCommand(request.message);
         const delivered = await deliverAttachments(
           parseSessionId(id),
           request.attachmentIds,
@@ -240,11 +244,17 @@ export function sendRoutes(
         );
         // The names this message gave its files were used once, by the copies written just now and the paths in the text: nothing
         // after the intake (the queue, the send log, a retry) carries them, so the stored lines keep their shape.
-        const { attachmentNames: _names, ...unnamed } = request;
-        return await submit(parseSessionId(id), {
-          ...unnamed,
-          message: messageWithAttachments(await prepared(id, request.message), delivered),
-        });
+        const { attachmentNames: _names, guest, ...unnamed } = request;
+        const words = await prepared(id, request.message);
+        // The files a guest sends stand under the frame, where the daemon names every file.
+        if (guest !== undefined) {
+          const framed = guestSend({ ...unnamed, guest, message: words });
+          return await submit(parseSessionId(id), {
+            ...framed,
+            message: messageWithAttachments(framed.message, delivered),
+          });
+        }
+        return await submit(parseSessionId(id), { ...unnamed, message: messageWithAttachments(words, delivered) });
       },
       interrupt: async (id: string, cause?: InterruptCause, by?: 'ferret') =>
         await interruptFerret(id, cause, by === undefined),

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
-import type { LedgerRecord } from '../../../contract/index.ts';
+import { guestFrame, type LedgerRecord } from '../../../contract/index.ts';
 import { nativeAdmission } from '../../../daemon/lib/attempts/native-admission.ts';
 import { rig } from './support.ts';
 
@@ -62,6 +62,19 @@ test('no view, host, identity capability or ordinary transport eligibility keeps
   expect(await nativeAdmission({ ...input, harness: {} })).toBeUndefined();
   for (const patch of [{ path: 'revive' }, { passive: true }, { held: true }] satisfies Partial<LedgerRecord>[])
     expect(await nativeAdmission({ ...input, row: { ...input.row, ...patch } })).toBeUndefined();
+});
+
+test('a guest’s words are admitted to no native road, whoever the row says they are from', async () => {
+  const input = world();
+  const message = guestFrame('Anna’s phone', 'hello');
+  expect(await nativeAdmission({ ...input, row: { ...input.row, message } })).toBeUndefined();
+  const protocol = {
+    ...input,
+    harness: { ...input.harness, deliveryChannel: async () => 'app-server' as const },
+    row: { ...input.row, path: 'native-inline' as const },
+  };
+  expect(await nativeAdmission(protocol)).toBe('app-server');
+  expect(await nativeAdmission({ ...protocol, row: { ...protocol.row, message } })).toBeUndefined();
 });
 
 test('app-server follows the current launch channel for human and peer input, while typed waits for stage B', async () => {

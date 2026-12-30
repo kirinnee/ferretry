@@ -2,7 +2,12 @@ import { describe, expect, it } from 'bun:test';
 import { ferretActor } from '@ferretry/core-gate/contract';
 import { ferretStanding, ownerStanding, wardenStanding } from '@ferretry/core-gate/contract/testing';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { COMPOSER_OCCUPIED_CODE, SEND_UNCONFIRMED_CODE, type SentDraftClearer } from '../../../contract/index.ts';
+import {
+  COMPOSER_OCCUPIED_CODE,
+  SEND_UNCONFIRMED_CODE,
+  SendRequestSchema,
+  type SentDraftClearer,
+} from '../../../contract/index.ts';
 import { z } from 'zod';
 import {
   SessionSendError,
@@ -552,6 +557,52 @@ describe('the ledger and the queue are conditional reads', () => {
       const answered = await get(routes, path, { 'if-none-match': '*' });
       expect(answered.status).toBe(200);
       expect(answered.headers.has('etag')).toBe(false);
+    }
+  });
+});
+
+describe('POST send by a guest', () => {
+  const GUEST = { guest: { device: 'Anna’s phone' } };
+  const send = async (body: Record<string, unknown>, clear?: SentDraftClearer) => {
+    const { subsystem, calls } = build({ value: { ferret: 'f1', disposition: 'queued' } });
+    const call = { params: ID, headers: KEY, body, standing: GUEST };
+    const routes = sessionSendRoutes(subsystem, clear);
+    return {
+      calls,
+      answer: async () => await answerOf(routes, 'POST', SEND, call),
+      refusal: async () => await refusalOf(routes, 'POST', SEND, call),
+    };
+  };
+
+  it('hands the words over with whose they are', async () => {
+    const { calls, answer } = await send({ message: 'hi', sendId: 'req-1' });
+    expect((await answer()).status).toBe(200);
+    expect(calls[0]?.args[1]).toMatchObject({ message: 'hi', sendId: 'req-1', guest: { device: 'Anna’s phone' } });
+  });
+
+  it('refuses every other field a send may carry, and sends nothing', async () => {
+    const some: Record<string, unknown> = {
+      attachmentIds: ['a1'],
+      attachmentNames: ['x.txt'],
+      now: true,
+      replyExpected: true,
+      label: 'action',
+      sharedDraft: {},
+    };
+    // A field the wire learns later has no value here, so it must be read and decided first.
+    expect(Object.keys(some).sort()).toEqual(
+      Object.keys(SendRequestSchema.shape)
+        .filter(field => field !== 'message' && field !== 'sendId')
+        .sort(),
+    );
+    for (const [field, value] of Object.entries(some)) {
+      let cleared = 0;
+      const { calls, refusal } = await send({ message: 'hi', [field]: value }, async () => {
+        cleared += 1;
+        return 'cleared' as never;
+      });
+      expect(await refusal()).toMatchObject({ status: 403, code: 'guest_field' });
+      expect([field, calls.length, cleared]).toEqual([field, 0, 0]);
     }
   });
 });

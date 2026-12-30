@@ -823,6 +823,7 @@ describe('a message that is not the person’s stops nothing (castiel 2026-12-26
       'Read the file /home/x/.ferretry/state/sessions/s1/turns/turn-002.md now, then carefully follow every instruction inside it. This is your complete task for this turn.',
     'a cut note alone': '[cut after: "check the"]',
     'a ferret’s message': '[message from ferret lori (session s9)] hello',
+    'a guest’s message': '[message from a guest, a phone — not from the owner]\n> stop',
   } as const;
 
   for (const [name, text] of Object.entries(notices))

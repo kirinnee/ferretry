@@ -10,6 +10,7 @@ import {
   Send,
   ShieldCheck,
   SquareKanban,
+  UserRound,
 } from 'lucide-react';
 import { type MouseEvent, type ReactNode, useId, useState } from 'react';
 import { linkNudgePullRequests } from './board-nudge.ts';
@@ -355,6 +356,7 @@ const FEATURE_ICONS: Readonly<Record<string, LucideIcon>> = {
   Move: ArrowRightLeft,
   Restart: RotateCw,
   Delivery: Send,
+  Guest: UserRound,
 };
 
 /** What a watch wakes its ferret with (`wakeMessage` of the watches). */
@@ -382,7 +384,8 @@ export function FerretryMessageRow({
   const [open, setOpen] = useState(false);
   const detailId = useId();
   const Icon = FEATURE_ICONS[feature] ?? Cog;
-  const { body } = stripFraming(text);
+  const framed = stripFraming(text);
+  const { body } = framed;
   const { line, long } = ferretryLine(body);
   return (
     <div
@@ -395,7 +398,7 @@ export function FerretryMessageRow({
       <Icon aria-hidden="true" className="fy-system-icon" size={12} />
       <span className="fy-system-text" data-system-more={long ? '' : undefined}>
         <span className="fy-system-label" data-sender-chip>
-          Ferretry · {partOf(feature, body)}
+          {framed.guest === undefined ? `Ferretry · ${partOf(feature, body)}` : ferretryChip(framed)}
         </span>
         <span aria-hidden="true"> · </span>
         <span className="fy-system-line">{line}</span>
@@ -417,7 +420,7 @@ export function FerretryMessageRow({
       <MessageFooter clock={clockOfInstant(entry.at)} side="other" />
       {open ? (
         <div className="fy-system-detail" data-ferretry-detail="" data-system-detail="" id={detailId}>
-          <p>{stripFraming(text).body}</p>
+          <p>{body}</p>
         </div>
       ) : null}
     </div>

@@ -6,6 +6,7 @@ id	kind	format	statements	hash	covered
 access:ask-buzzes.jsonl	jsonl	1	0	1d2078939170e3bd6544d901cf6c0064d26be06705663d0a0d5e67bb3e1c3fbf	initial
 access:devices.json	json	1	0	c59c8d04021ef4d70db8f3cb16834cfb706aea176b192e84c797d866ff6cda9a	initial
 access:grant-audit.jsonl	jsonl	1	0	386cb362e64f135cc6f6304af95e4618ac92f3982ba4523251891ddb724ddfc1	initial
+access:held-devices.json	json	1	0	8dd39aec9690d4f89229cd50b84a3235cc49f8256b189e5c744be1c904a0332b	initial
 access:passkeys.json	json	1	0	d58746350c61685d7b38cdbdaeea0ff8887f61a4196fbad5b790a5c4679a3ad0	initial
 access:push.json	json	1	0	5f6cfb86af98a509e328b9b48ef955718f770433b99f973a5c09114b2faa1df5	initial
 access:unlocks.json	json	1	0	74b608135f0431f26828d2d09353e3f0aefad97081e8d7ce44382645d61a5dfc	initial

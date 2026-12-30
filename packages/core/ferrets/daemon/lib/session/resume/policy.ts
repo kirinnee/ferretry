@@ -15,8 +15,8 @@ export function resumeTurnDocument(prompt: string, settings: SessionResumeSettin
 }
 
 /** What is typed into the replacement terminal so the agent picks the new turn up. */
-export function resumeTurnInstruction(turnFile: string): string {
-  return turnFileInstruction(turnFile);
+export function resumeTurnInstruction(turnFile: string, prompt?: string): string {
+  return turnFileInstruction(turnFile, prompt);
 }
 
 /**

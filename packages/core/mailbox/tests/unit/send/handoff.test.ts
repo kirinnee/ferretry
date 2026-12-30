@@ -127,6 +127,11 @@ describe('the section a start with files appends to its opening message', () => 
     });
   });
 
+  it('should write a kind of another shape as unknown, on one line', () => {
+    const line = openingFileLine({ ...stored, mime: 'text/plain\nand more words' });
+    should(line).equal(`- \`garden.jpg\` — application/octet-stream, 2048 bytes — ${stored.file}`);
+  });
+
   it('should skip a file’s extracted-text line, and leave a text whole when a line has no written shape', () => {
     const lines = [openingFileLine(stored), '  - extracted text: /state/x.txt (10 characters)'];
     should(parseMessageAttachments(`Words\n${section(lines)}`).files).deepEqual([

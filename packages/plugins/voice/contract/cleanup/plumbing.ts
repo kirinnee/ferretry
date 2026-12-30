@@ -1,3 +1,5 @@
+import { fileOfGuestInstruction } from '@ferretry/core-ferrets/contract';
+
 /**
  * Recognisers for Ferretry's own plumbing messages, so a dictation cleanup never reads them as something a person
  * said. These are READ-ONLY copies of the three recognisers the conversation transcript uses (the `[ferretry]` notice
@@ -34,9 +36,10 @@ const between = (text: string, head: string, tail: string): string | null =>
 /** A hand-off pointer, recognised only as the WHOLE message. */
 export function parseHandoffPointer(text: string): { readonly kind: 'turn' | 'queued'; readonly path: string } | null {
   const trimmed = text.trim();
-  const turnPath = between(trimmed, TURN_POINTER_HEAD, TURN_POINTER_TAIL);
+  const guestPath = fileOfGuestInstruction(trimmed) ?? null;
+  const turnPath = guestPath ?? between(trimmed, TURN_POINTER_HEAD, TURN_POINTER_TAIL);
   if (turnPath !== null && TURN_FILE.test(turnPath)) return { kind: 'turn', path: turnPath };
-  const queuedPath = between(trimmed, QUEUED_POINTER_HEAD, QUEUED_POINTER_TAIL);
+  const queuedPath = guestPath ?? between(trimmed, QUEUED_POINTER_HEAD, QUEUED_POINTER_TAIL);
   if (queuedPath !== null && QUEUED_FILE.test(queuedPath)) return { kind: 'queued', path: queuedPath };
   return null;
 }

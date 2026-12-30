@@ -92,6 +92,7 @@ describe('queueRowOf', () => {
     expect(named('agent', { kind: 'ferret' })).toBe('A ferret');
     expect(named('daemon', { kind: 'ferretry', feature: 'Board' })).toBe('Ferretry · Board');
     expect(named('daemon', { kind: 'ferretry' })).toBe('Ferretry');
+    expect(named('daemon', { kind: 'ferretry', feature: 'Guest', name: 'Anna’s phone' })).toBe('Guest · Anna’s phone');
   });
 });
 

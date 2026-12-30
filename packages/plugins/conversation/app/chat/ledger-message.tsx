@@ -158,13 +158,15 @@ export function LedgerMessage({
     chipFromSender(record.queue?.by, displayCallsign) ??
     (from
       ? displayCallsign(from.name)
-      : framed.ferretry || framed.feature !== undefined
+      : framed.ferretry || framed.feature !== undefined || framed.guest !== undefined
         ? ferretryChip(framed)
         : undefined);
   const boundary = ledgerPlacementCopy(placement);
   return (
     <div className="kt-bubble-row" data-ledger-placement={placement}>
-      <span className="sr-only">{from ? `${displayCallsign(from.name)} sent:` : 'You said:'}</span>
+      <span className="sr-only">
+        {from ? `${displayCallsign(from.name)} sent:` : framed.guest === undefined ? 'You said:' : 'A guest said:'}
+      </span>
       <div className="kt-bubble">
         {/* No "You" header: the bubble's alignment already says who sent it. A teammate's message
             keeps its sender's name, because alignment cannot. */}

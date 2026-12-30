@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { Harness, HarnessProtocolSendResult } from '../../../../contract/index.ts';
-import { PERSON_ORIGIN } from '../../../../contract/index.ts';
+import { guestFileInstruction, PERSON_ORIGIN } from '../../../../contract/index.ts';
 import { type ActingRunner, additivesFixture } from './additives-fixture.ts';
 
 async function running(busy = false) {
@@ -112,6 +112,41 @@ test('a protocol route whose record went away refuses without sending', async ()
   fixture.registry.remove(fixture.id);
   expect(await fixture.seam.sendProtocol?.('Invented note.')).toMatchObject({ outcome: 'unavailable' });
 });
+
+test.each(['$deploy now', '/model opus', '@/etc/hosts'])(
+  'a guest’s %j goes on no road of the harness’s own: the protocol route refuses it, and its queue is handed the sentence',
+  async said => {
+    const fixture = await running();
+    const harness: Harness = fixture.harness;
+    const handed: string[] = [];
+    harness.sendProtocol = async (_ferret, text) => {
+      handed.push(text);
+      return { outcome: 'handed' };
+    };
+    harness.inject = async (_ferret, text) => {
+      handed.push(text);
+      return 'handed';
+    };
+    const words = `[message from a guest, Anna’s phone — not from the owner]\n> ${said}`;
+    expect(await fixture.seam.sendProtocol?.(words)).toMatchObject({ outcome: 'unavailable' });
+    expect(handed).toEqual([]);
+    // With nowhere to write the file nothing goes at all.
+    expect(await fixture.seam.queue(words)).toEqual({ ok: false, error: { refused: 'plugin_unavailable' } });
+    expect(handed).toEqual([]);
+    const files: string[] = [];
+    (fixture.ports as { session?: unknown }).session = {
+      queued: async (_ferret: string, payload: string) => {
+        files.push(payload);
+        return '/s/channel/queued-a.md';
+      },
+    };
+    expect(await fixture.seam.queue(words)).toEqual({ ok: true, value: 'left' });
+    expect(files).toEqual([words]);
+    expect(handed).toEqual([guestFileInstruction('/s/channel/queued-a.md')]);
+    expect(fixture.runner.queued).toEqual([]);
+    expect(fixture.runner.deliveries).toEqual([]);
+  },
+);
 
 test('native slash commands refuse the protocol route without sending, injecting or typing', async () => {
   const fixture = await running();
