@@ -169,6 +169,34 @@ describe('an item that was made', () => {
     expect(await page()).not.toContain('stands with');
   });
 
+  it('what a ferret found goes to the question of another that needs it: the owner has one item, and its ferret hears that they did not say whether they read it', async () => {
+    const till = await file('till.yaml', asks('Till for the shop', 'Which till fits the shop?', 'Buying list'));
+    const theirs = itemIn(await ran('fx-gale', 'agenda', 'add', '--file', till));
+    const found = await file(
+      'tills.yaml',
+      'type: got-it\nnewTopic: Counter\ntitle: Tills for the shop\noverview:\n  - { label: Context, text: "Three tills fit the counter." }\nnow: "> Find a till for the shop.\\n\\nThree of them fit the counter, and all three print."\ntabs: not-needed\nafter: Tell me your town and I can work out a cost per order.\n',
+    );
+    const before = allOpen();
+    const stopped = await daemon.fy('fx-heron', ['agenda', 'add', '--file', found]);
+    const command = /needs it to answer there\? fy (.+? --reason) "<why>"/u.exec(stopped.err + stopped.out)?.[1] ?? '';
+    expect(command).toBe(`agenda add --file <the same file> --same-as ${theirs} --reason`);
+    await ran(
+      'fx-heron',
+      'agenda',
+      'add',
+      '--file',
+      found,
+      '--same-as',
+      theirs,
+      '--reason',
+      'it needs the three tills',
+    );
+    expect(allOpen()).toEqual(before);
+    expect((await daemon.call('GET', `/v1/agendas/${theirs}`)).text).toContain('Three of them fit the counter');
+    await answered(theirs, 'the small one');
+    expect(sentTo('nobody knows whether they read it')).toEqual(['fx-heron']);
+  });
+
   it('the owner puts away all a ferret has, its joined question too: the answer on the other one is told to that ferret alone and starts nobody', async () => {
     const roof = await file('roof.yaml', asks('Paint of the roof', 'Which paint goes on the roof?'));
     const theirs = itemIn(await ran('fx-gale', 'agenda', 'add', '--file', roof));

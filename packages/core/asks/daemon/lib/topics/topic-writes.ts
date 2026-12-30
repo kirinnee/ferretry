@@ -17,7 +17,7 @@ import {
   requireOwnerOrRaiser,
   topicReference,
 } from '../../../contract/v2/index.ts';
-import { type NearCandidate, type NearVerdict, nearItems, nearRefusal } from '../near.ts';
+import { type Joins, type NearCandidate, type NearVerdict, nearItems, nearRefusal } from '../near.ts';
 import { idText } from '../store/rows.ts';
 import { projectionOfTopic, isExisting, keepingGoal } from './existing.ts';
 import { type ObjectWrite, projectionOf } from './statements.ts';
@@ -27,6 +27,7 @@ import type { TopicsContext } from './context.ts';
 import { maskedTexts, newestOfNeighbours, ofNeighbours, OTHERS_READ } from './neighbours.ts';
 import { howItStands, standing } from './other-questions.ts';
 import { mayStand } from './joining-items.ts';
+import { standsWith } from './standing-items.ts';
 import { TOLD_SQL } from '../../find/plans.ts';
 
 export async function createTopic(
@@ -114,7 +115,7 @@ export const topicRefusal = async (
 const TELLS_SQL = `SELECT ${TOLD_SQL} AS tells FROM ask_objects o WHERE o.ask_id = ? LIMIT 1`;
 
 /**
- * The open ones of another living ferret that a new item of this `type` could stand with: of its kind, and none the join refuses. One that cannot be
+ * The open ones of another living ferret that a new item of this `type` could stand with: by the join's rule of kinds, and none it refuses. One that cannot be
  * asked about is none: the refusal is what counts, and it stands without the way.
  */
 const withJoins = async (
@@ -127,14 +128,15 @@ const withJoins = async (
       const { item, own } = verdict;
       if (own || item.page !== true || item.answered === true || item.gone !== undefined) return verdict;
       const id = numberOf(item.id);
-      const tells = type === 'got-it';
-      const takes = async (): Promise<boolean> => {
+      const mine = type === 'got-it' ? 'tells' : 'asks';
+      const joins = async (): Promise<Joins | undefined> => {
         const [kind] = await ctx.deps.store.rows<{ tells: number }>({ sql: TELLS_SQL, params: [id] });
-        return (kind?.tells === 1) === tells && (await mayStand(ctx, id));
+        const theirs = kind?.tells === 1 ? 'tells' : 'asks';
+        if (kind === undefined || !standsWith(mine, theirs) || !(await mayStand(ctx, id))) return undefined;
+        return mine === theirs ? mine : 'found';
       };
-      return (await takes().catch(() => false))
-        ? { ...verdict, item: { ...item, joins: tells ? 'tells' : 'asks' } }
-        : verdict;
+      const way = await joins().catch((): undefined => undefined);
+      return way === undefined ? verdict : { ...verdict, item: { ...item, joins: way } };
     }),
   );
 

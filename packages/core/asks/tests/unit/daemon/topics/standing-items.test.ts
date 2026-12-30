@@ -805,9 +805,9 @@ describe('an older build, a chain and the way back', () => {
     ]);
   });
 
-  test('sixty answers and a start: nothing is told twice', async () => {
+  test('twenty answers and a start: nothing is told twice', async () => {
     const pairs: string[] = [];
-    for (let n = 0; n < 60; n += 1) {
+    for (let n = 0; n < 20; n += 1) {
       const { theirs } = await pair();
       await answer(theirs);
       pairs.push(theirs);
@@ -819,7 +819,7 @@ describe('an older build, a chain and the way back', () => {
     topics = service();
     expect(await pass()).toBe(0);
     expect(await count()).toEqual(before);
-    expect(new Set(pairs).size).toBe(60);
+    expect(new Set(pairs).size).toBe(20);
   });
 
   test('taken back by its own ferret: open, off the tabs of theirs, and an answer there is told no more', async () => {

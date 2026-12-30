@@ -156,20 +156,24 @@ describe('the answer to a new item', () => {
     expect((await add(agentIn('elm-attic'), { title: 'Boxes on the stairs' })).beside).toBeUndefined();
   });
 
-  test('a question stands beside questions, and one that only tells beside those that only tell', async () => {
+  test('a question stands beside questions alone, and one that only tells beside both', async () => {
     const told = await add(agentIn('amber-forge'), { title: 'Stones were turned', tells: true });
     const asked = await add(agentIn('birch-forge'), { title: 'Wheel in the brook' });
     expect(asked.beside).toBeUndefined();
     const ids = (made: { beside?: OpenBeside }) => made.beside?.items.map(each => each.id);
     expect(ids(await add(agentIn('cedar-forge'), { title: 'Flour sacks' }))).toEqual([asked.id]);
-    expect(ids(await add(agentIn('cedar-forge'), { title: 'Sieve was mended', tells: true }))).toEqual([told.id]);
+    expect(ids(await add(agentIn('cedar-forge'), { title: 'Sieve was mended', tells: true }))?.toSorted()).toEqual(
+      [asked.id, told.id].toSorted(),
+    );
   });
 
   test('a to-do of one step asks for something, though it is stored with a Got it', async () => {
     const key = await add(agentIn('amber-lock'), { title: 'Key into the box', steps: ['Put the key into the box'] });
     const next = await add(agentIn('birch-lock'), { title: 'Lid of the drum', steps: ['Close the lid'] });
     expect(next.beside?.items.map(each => each.id)).toEqual([key.id]);
-    expect((await add(agentIn('cedar-lock'), { title: 'Hinges were oiled', tells: true })).beside).toBeUndefined();
+    await add(agentIn('cedar-lock'), { title: 'Hinges were oiled', tells: true });
+    const last = await add(agentIn('dove-lock'), { title: 'Bolt on the gate', steps: ['Shut the bolt'] });
+    expect(last.beside?.items.map(each => each.id)).toEqual([next.id, key.id]);
   });
 
   test('names only what the join takes: none about money, and an item about money gets no list', async () => {
@@ -184,7 +188,7 @@ describe('the answer to a new item', () => {
     ).toBeUndefined();
   });
 
-  test('a refusal names the way to join only where the join takes theirs: not the other kind, not money', async () => {
+  test('a refusal names the way to join only where the join takes theirs: no question to one that tells, not money', async () => {
     const stopped = async (yard: string, theirs: Omit<Item, 'title'>, mine: Omit<Item, 'title'>): Promise<string> => {
       const made = await add(agentIn(`amber-${yard}`), { ...theirs, title: 'Paint for the back fence' });
       const refused = await post(agentIn(`birch-${yard}`), { ...mine, title: 'Paint of the back fence' });
@@ -196,9 +200,11 @@ describe('the answer to a new item', () => {
     const way = '--same-as A0 --reason';
     expect(await stopped('shed', {}, {})).toContain(way);
     expect(await stopped('barn', { tells: true }, { tells: true })).toContain(way);
+    const found = await stopped('nook', {}, { tells: true });
+    expect(found).toContain(way);
+    expect(found).toContain('Does what you found belong to that question');
     for (const [yard, theirs, mine] of [
       ['loft', { tells: true }, {}],
-      ['nook', {}, { tells: true }],
       ['vault', { after: 'I pay 90 dollars for it.' }, {}],
     ] as const) {
       const said = await stopped(yard, theirs, mine);
@@ -270,7 +276,7 @@ describe('the answer to a new item', () => {
       `Would ONE answer of the owner settle yours and one of these? Then: fy agenda merge ${mine.id} --into <its number> --same --why "<reason>"`,
     );
     expect(openBesideText(mine.id, mine.beside as OpenBeside, true)).toContain(
-      `Is one of these about the very same thing, so that the owner reads it in one place and presses once? Then: fy agenda merge ${mine.id} --into <its number> --same --why`,
+      `Does what you found belong to one of these, so that the owner needs it to answer there, or reads both in one place? Then: fy agenda merge ${mine.id} --into <its number> --same --why`,
     );
     expect(openBesideText('A9', { ...(mine.beside as OpenBeside), more: true })).toContain('(18 or more)');
     console.log('LETTERS', printed.length);

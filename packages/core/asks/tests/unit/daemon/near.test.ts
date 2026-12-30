@@ -284,7 +284,7 @@ describe('near items: the refusal', () => {
         '2. ^A9 «Fence height» (yours, answered by the owner)',
         '   what came of it goes on it: fy agenda done A9 --result "<what came out>"',
         "3. ^A20 «Fence wood» (bob's, open)",
-        '   the same question? fy agenda add --file <the same file> --same-as A20 --reason "<why>": your words stand on ^A20 whole, and the answer reaches you too',
+        '   The same question? fy agenda add --file <the same file> --same-as A20 --reason "<why>": your words stand on ^A20 whole, and the answer reaches you too',
         'If yours is another thing: add the item file again with --new --reason "<why it is another>".',
       ].join('\n'),
     );
@@ -301,7 +301,11 @@ describe('near items: the refusal', () => {
       'The same thing? fy agenda add --file <the same file> --same-as A20 --reason "<why>": your words stand on ^A20 whole, and what the owner says reaches you too. Another thing? Add',
     );
     should(said([told, verdict('A21', 'Fence nails')])).containEql(
-      '\n   the same thing? fy agenda add --file <the same file> --same-as A20 --reason "<why>"',
+      '\n   The same thing? fy agenda add --file <the same file> --same-as A20 --reason "<why>"',
+    );
+    // What was found is brought to a question, when it is needed there.
+    should(said([verdict('A20', 'Fence wood', { from: 'bob', ask: 'Which wood?', joins: 'found' })])).containEql(
+      'Does what you found belong to that question, so that the owner needs it to answer there? fy agenda add --file <the same file> --same-as A20 --reason "<why>": your words stand on ^A20 whole, and what the owner says reaches you too. Another thing? Add the item file again with --new --reason',
     );
     const never = [
       verdict('A21', 'Fence nails', { from: 'bob' }),

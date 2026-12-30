@@ -34,9 +34,14 @@ export interface NearCandidate extends NearText {
   readonly answered?: boolean;
   /** The ferret that raised it does not run (`how`: it is stopped, or has ended): a message does not start it, so the sentences name the living ferret `above` it, or nobody. */
   readonly gone?: { readonly how: string; readonly above?: string };
-  /** By the join's own rules the new one could stand with it, both a question (`asks`) or both only telling (`tells`): only then is the command for it named. */
-  readonly joins?: 'asks' | 'tells';
+  /**
+   * By the join's own rules the new one could stand with it: both a question (`asks`), both only telling (`tells`), or the new one brings what it found to
+   * a question (`found`). Only then is the command for it named.
+   */
+  readonly joins?: Joins;
 }
+
+export type Joins = 'asks' | 'tells' | 'found';
 
 /** The new item. */
 export interface NearNew extends NearText {
@@ -240,12 +245,23 @@ const onTheirs = (id: string, door: 'item' | 'old'): string =>
     ? `put the item on it: \`topic: ${id}\` instead of \`newTopic:\``
     : `your items may stand on it: \`topic: ${id}\``;
 
+/** What a ferret asks itself before it joins, what it hears then, and how one of its own is called. A finding of other work must not lie buried in a tab. */
+const JOIN_WORDS: Readonly<Record<Joins, { readonly ask: string; readonly hears: string; readonly other: string }>> = {
+  asks: { ask: 'The same question?', hears: 'the answer', other: 'Another question?' },
+  tells: { ask: 'The same thing?', hears: 'what the owner says', other: 'Another thing?' },
+  found: {
+    ask: 'Does what you found belong to that question, so that the owner needs it to answer there?',
+    hears: 'what the owner says',
+    other: 'Another thing?',
+  },
+};
+
 /**
  * The way to one answer for two ferrets: ONE command, whole. Added first and joined after, the second step was left out and the owner had two; told
  * only to write to the other ferret, it did that and made nothing.
  */
-const sameAs = (ref: string, joins: 'asks' | 'tells', binary: string): string =>
-  `${binary} agenda add --file <the same file> --same-as ${bare(ref)} --reason "<why>": your words stand on ${ref} whole, and ${joins === 'tells' ? 'what the owner says' : 'the answer'} reaches you too`;
+const sameAs = (ref: string, joins: Joins, binary: string): string =>
+  `${JOIN_WORDS[joins].ask} ${binary} agenda add --file <the same file> --same-as ${bare(ref)} --reason "<why>": your words stand on ${ref} whole, and ${JOIN_WORDS[joins].hears} reaches you too`;
 
 /**
  * The refusal sentence for one. Own item: the command that rewrites it. Another ferret's: whose it is, the way to join it and to tell that
@@ -281,7 +297,7 @@ export function nearSentence(verdict: NearVerdict, ref: string, words: NearWords
     return `This looks like ${what}, and it is ${theirs}: you cannot rewrite it. If yours is needed all the same: ${again} with --new --reason "<why>".`;
   const { joins } = verdict.item;
   if (joins !== undefined)
-    return `This looks like ${what}, and it is ${theirs}: you cannot rewrite it. The same ${joins === 'tells' ? 'thing' : 'question'}? ${sameAs(ref, joins, binary)}. ${joins === 'tells' ? 'Another thing' : 'Another question'}? ${upper(again)} with --new --reason "<why>".`;
+    return `This looks like ${what}, and it is ${theirs}: you cannot rewrite it. ${sameAs(ref, joins, binary)}. ${JOIN_WORDS[joins].other} ${upper(again)} with --new --reason "<why>".`;
   return `This looks like ${what}, and it is ${theirs}: you cannot rewrite it. T${tell}. If yours is different: ${again} with --new --reason "<why>".`;
 }
 
@@ -310,7 +326,7 @@ export function nearRefusal(
       ? noun === 'topic'
         ? onTheirs(id, door)
         : item.joins !== undefined
-          ? `the same ${item.joins === 'tells' ? 'thing' : 'question'}? ${sameAs(ref, item.joins, binary)}`
+          ? sameAs(ref, item.joins, binary)
           : item.gone !== undefined
             ? `you cannot rewrite it, and its ferret ${item.gone.how}${item.gone.above === undefined ? '' : `, tell ${item.gone.above}, who is above it: ${binary} send ${item.gone.above} "…"`}`
             : `you cannot rewrite it, tell them: ${binary} send ${item.from ?? '<ferret>'} "…"`
