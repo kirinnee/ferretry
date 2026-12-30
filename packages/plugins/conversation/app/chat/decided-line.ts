@@ -43,10 +43,10 @@ const noteOf = (text: string): string =>
 /** The comments as the Board lists them, up to the line for the ferret; all there is when that line was cut off. */
 const listOf = (text: string): string => (text.split(FOOT)[0] ?? '').trim();
 
-/** The words of a "change it": between the head and what the Board adds, or all there is when that was cut off. */
-const changeOf = (rest: string, next: string): string => {
+/** The words of a "change it": between the head and what the Board adds. That was cut off with a long line (`cut`): then all there is is theirs. */
+const changeOf = (rest: string, next: string, cut: boolean): string => {
   if (!rest.startsWith(': ')) return '';
-  const end = rest.lastIndexOf(next);
+  const end = cut ? -1 : rest.lastIndexOf(next);
   return rest.slice(2, end < 0 ? undefined : end).trim();
 };
 
@@ -74,7 +74,11 @@ const boardLine = (message: string): string | undefined => {
     did === 'wants changes to'
       ? headed(
           `You asked for changes to ${thing}`,
-          changeOf(rest.slice(0, comments?.index), what === 'design' ? NEXT.design : NEXT.spec),
+          changeOf(
+            rest.slice(0, comments?.index),
+            what === 'design' ? NEXT.design : NEXT.spec,
+            comments === null && text !== whole,
+          ),
         )
       : headed(
           did === 'approved'

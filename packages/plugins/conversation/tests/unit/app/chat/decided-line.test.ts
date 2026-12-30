@@ -48,8 +48,8 @@ describe('what the owner decided or wrote', () => {
     expect(decidedLine(send({ message: cutAfter('a yes to a plan with words', '> With a list.') }))).toBe(
       'You approved the plan of &F1:\n\nWith a list.…',
     );
-    expect(decidedLine(send({ message: cutAfter('a change of a plan', 'Smaller.') }))).toBe(
-      'You asked for changes to the plan of &F1:\n\nSmaller.…',
+    expect(decidedLine(send({ message: cutAfter('a change of a plan', 'version. Plea') }))).toBe(
+      'You asked for changes to the plan of &F1:\n\nSmaller. Write a new version. Plea…',
     );
     expect(decidedLine(send({ message: cutAfter('comments on a design', 'Paint it green.') }))).toBe(
       'You wrote 2 comments on the design of &F1:\n\n1. &F1/start, at “the red door”: Paint it green.…',
