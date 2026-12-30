@@ -114,3 +114,5 @@
 65.0	packages/plugins/runtimes/tests/sit/move-at-the-limit.sit.test.ts
 # limit-question: one run on a test server (42.3 s; Dec 30), most of it the start of a real daemon with two logins. The first GitHub round replaces it.
 42.3	packages/plugins/runtimes/tests/sit/limit-question.sit.test.ts
+# move-to-a-rested-login: an estimate by move-at-the-limit (one real daemon with two logins, 11 s of waiting). The first GitHub round replaces it.
+60.0	packages/plugins/runtimes/tests/sit/move-to-a-rested-login.sit.test.ts

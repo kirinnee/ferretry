@@ -36,7 +36,13 @@ import type {
 import { parseWardenEscalationSourceRef } from './lib/escalation.ts';
 import type { AutoMoveSessionMemory } from './lib/auto-move.ts';
 import type { OldNotice } from './lib/old-notices.ts';
-import { type MoveProposal, type MoveProposalWords, proposalKey, proposalOfKey } from './lib/move-proposal.ts';
+import {
+  askedForANumber,
+  type MoveProposal,
+  type MoveProposalWords,
+  proposalKey,
+  proposalOfKey,
+} from './lib/move-proposal.ts';
 
 /** The reason the Warden closes a notice with: one that closed any other way was the owner's own decision. */
 const WARDEN_CLOSE_REASON = 'source-gone';
@@ -429,6 +435,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
           askId: full.id,
           raiseKey: full.raiseKey,
           ...(full.context === undefined ? {} : { because: full.context.split('\n', 1)[0] ?? full.context }),
+          ...(askedForANumber(full.context) ? { reading: 'no fresh reading' } : {}),
           at: full.at,
           from,
           trigger: proposal.trigger,

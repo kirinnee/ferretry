@@ -79,13 +79,19 @@ export const HOUR_MARK = '-hour';
 export const askedInTheHour = (raiseKey: string | undefined): boolean =>
   /-hour(-w\d+)?$/u.test(proposalOfKey(raiseKey)?.episode ?? '');
 
+/** Why it is asked when only the number of the new login was missing. The first sentence is what {@link askedForANumber} knows it by. */
+const NO_NUMBER = 'The new login has no fresh usage reading, so the Warden needs your approval.';
+
+/** Whether the question with these details was asked only because nothing was known of the room of the new login. */
+export const askedForANumber = (details: string | undefined): boolean => details?.includes(NO_NUMBER) === true;
+
 /** Why the Warden asks at all, as one line of the details. */
 const askedLine = (reading: string | undefined, why: AskedWhy | undefined): string => {
   if (why?.code === 'hour')
     return why.from === undefined
       ? 'Automatic moves begin one hour after the notice about them. Without an answer the Warden decides by itself from then on.'
       : `Automatic moves begin ${pacificOf(why.from)}. Without an answer the Warden decides by itself from then on.`;
-  if (reading !== undefined) return 'The new login has no fresh usage reading, so the Warden needs your approval.';
+  if (reading !== undefined) return `${NO_NUMBER} If that is known before you answer, it decides by itself.`;
   return why?.code === 'address'
     ? 'The two logins go to different addresses, so the Warden asks you before a conversation goes from one to the other.'
     : 'The Warden moves a ferret by itself only between two logins that both have "Allow automatic moves" on, and here one has it off.';

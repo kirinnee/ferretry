@@ -38,6 +38,8 @@ class TwoLoginsModel extends ScriptedModel {
   script: Script = () => undefined;
   /** The login a ferret is on, for the tool that does not say it. */
   onLogin: (ferret: string) => Promise<LoginName | undefined> = async () => undefined;
+  /** What the tool does with its own sign-in before it asks: one whose short token has ended is renewed. */
+  renews: (login: LoginName) => Promise<void> = async () => undefined;
 
   constructor(private readonly used: ReadonlyMap<LoginName, number>) {
     super();
@@ -47,6 +49,7 @@ class TwoLoginsModel extends ScriptedModel {
     const login = LOGINS.find(each => store.split(path.sep).includes(each)) ?? (await this.onLogin(ferret));
     const asked: Asked = { ferret, login, latest: messages.at(-1) ?? '', called };
     this.asked.push(asked);
+    if (login !== undefined) await this.renews(login);
     // No model answers at once: the harness's report that a turn began is sent beside the turn.
     await Bun.sleep(300);
     const reply = (await this.script(asked)) ?? { say: `answer ${String(this.asked.length)}` };
@@ -70,18 +73,29 @@ export class TwoLoginsWorld {
     private readonly used: Map<LoginName, number>,
     /** The logins the maker was asked about, in order. */
     readonly makerAsked: readonly LoginName[],
+    /** The logins whose short token has ended: the maker refuses it, as in life. */
+    private readonly rested: Set<LoginName>,
+    /** The logins the maker refused a number of, in order. */
+    readonly makerRefused: readonly LoginName[],
     private readonly ends: readonly (() => Promise<void>)[],
   ) {}
 
-  static async start(tool: Tool): Promise<TwoLoginsWorld> {
+  /** `rested`: a login that has not been used for so long that its short token has ended before Ferretry ever read a number of it. */
+  static async start(tool: Tool, more: { readonly rested?: LoginName } = {}): Promise<TwoLoginsWorld> {
     const used = new Map<LoginName, number>(LOGINS.map(login => [login, 10]));
     const makerAsked: LoginName[] = [];
+    const rested = new Set<LoginName>(more.rested === undefined ? [] : [more.rested]);
+    const makerRefused: LoginName[] = [];
     const maker = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
       fetch: request => {
         const login = LOGINS.find(each => request.headers.get('authorization') === `Bearer made-up-${each}`);
         if (login === undefined) return new Response('{}', { status: 401 });
+        if (rested.has(login)) {
+          makerRefused.push(login);
+          return Response.json({ type: 'error', error: { type: 'authentication_error' } }, { status: 401 });
+        }
         makerAsked.push(login);
         return Response.json({
           five_hour: { utilization: used.get(login) ?? 0, resets_at: new Date(RESET_MS).toISOString() },
@@ -100,10 +114,13 @@ export class TwoLoginsWorld {
         backgroundDelaySeconds: 0,
         makerAt: `http://127.0.0.1:${String(maker.port)}`,
       });
-      const world = new TwoLoginsWorld(over, tool, model, used, makerAsked, [
+      const world = new TwoLoginsWorld(over, tool, model, used, makerAsked, rested, makerRefused, [
         async () => await over.daemon.stop(),
         ...ends,
       ]);
+      model.renews = async login => {
+        if (rested.delete(login)) await world.#signIn(login);
+      };
       model.onLogin = async ferret => (ferret === '' ? undefined : await world.loginOf(ferret));
       try {
         await world.#addLogins();
@@ -136,6 +153,12 @@ export class TwoLoginsWorld {
       await writeFile(stamp, '0');
   }
 
+  /** The login has not been used for hours: its short token has ended, and the one that renews it is still good. */
+  async rests(login: LoginName): Promise<void> {
+    this.rested.add(login);
+    await this.#signIn(login);
+  }
+
   async ok(method: string, route: string, body?: unknown, requestId?: string): Promise<any> {
     const answer = await this.daemon.call(method, route, body, requestId);
     if (answer.status >= 300)
@@ -149,8 +172,7 @@ export class TwoLoginsWorld {
       await this.#change('/v1/logins/changes', { kind: 'login.add', id: login, harness: this.tool });
       // Said in words: between logins nobody answered for, the Warden only asks during the first hour.
       await this.#change('/v1/logins/changes', { kind: 'login.auto-move', id: login, allowed: true });
-      const store = path.join(this.daemon.home, 'state/logins/credentials', login);
-      await this.#signIn(login, store);
+      await this.#signIn(login);
       const change = { kind: 'runtime.put', name: runtimeOf(login), credential: login, profile };
       await this.#change('/v1/runtimes/proposals', { change: { ...change, create: true, addAnother: true } });
     }
@@ -169,7 +191,8 @@ export class TwoLoginsWorld {
   }
 
   /** The made-up sign-in of a login, as the tool itself would have left it there. */
-  async #signIn(login: LoginName, store: string): Promise<void> {
+  async #signIn(login: LoginName): Promise<void> {
+    const store = path.join(this.daemon.home, 'state/logins/credentials', login);
     await mkdir(path.join(store, 'sign-in'), { recursive: true, mode: 0o700 });
     if (this.tool === 'codex')
       await writeFile(path.join(store, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: `made-up-${login}` }), {
@@ -182,7 +205,7 @@ export class TwoLoginsWorld {
           claudeAiOauth: {
             accessToken: `made-up-${login}`,
             refreshToken: `made-up-refresh-${login}`,
-            expiresAt: Date.now() + 8 * HOUR_MS,
+            expiresAt: Date.now() + (this.rested.has(login) ? -1 : 8) * HOUR_MS,
             scopes: ['user:inference', 'user:profile'],
           },
         }),
