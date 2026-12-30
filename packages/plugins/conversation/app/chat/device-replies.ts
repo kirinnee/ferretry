@@ -78,17 +78,21 @@ const ownRow = (reply: DeviceReply, sendId: string): LedgerSendRecord => ({
 
 export interface JoinedReplies {
   readonly rows: readonly LedgerSendRecord[];
-  /** The replies whose machine row the chat shows: this device may let them go. */
+  /** The replies whose machine row the chat shows for good: this device may let them go. */
   readonly shown: readonly string[];
   /** The replies the machine still holds in a row the chat does not show by itself (it waits for the ferret's turn). */
   readonly held: readonly string[];
 }
 
-/** Puts this device's replies beside the rows a ferret shows. `machineShown`: the ids whose machine row stands in the chat by itself. */
+/**
+ * Puts this device's replies beside the rows a ferret shows. `machineShown`: the ids whose machine row stands in the chat by itself; `landed`: those of
+ * them that stay (`machineLandedIds`).
+ */
 export const joinDeviceReplies = (
   rows: readonly LedgerSendRecord[],
   replies: readonly DeviceReply[],
   machineShown: ReadonlySet<string>,
+  landed: ReadonlySet<string> = machineShown,
 ): JoinedReplies => {
   if (replies.length === 0) return { rows, shown: [], held: [] };
   const known = byFirstId(rows);
@@ -112,7 +116,8 @@ export const joinDeviceReplies = (
       continue;
     }
     if (machines.some(row => machineShown.has(row.sendId))) {
-      shown.push(reply.key);
+      if (machines.some(row => landed.has(row.sendId))) shown.push(reply.key);
+      else held.push(reply.key);
       continue;
     }
     kept.add(latest.sendId);
@@ -143,6 +148,7 @@ export function useDeviceReplies(
   ferret: string,
   rows: readonly LedgerSendRecord[],
   machineShown: ReadonlySet<string>,
+  landed: ReadonlySet<string> = machineShown,
 ): readonly LedgerSendRecord[] {
   const provided = useAppHook(daemon, CONVERSATION_DEVICE_REPLIES_HOOK);
   const hook = isConversationDeviceReplies(provided) ? provided : undefined;
@@ -157,7 +163,10 @@ export function useDeviceReplies(
     [hook, ferret],
   );
   const replies = useSyncExternalStore(subscribe, read, nothing);
-  const joined = useMemo(() => joinDeviceReplies(rows, replies, machineShown), [rows, replies, machineShown]);
+  const joined = useMemo(
+    () => joinDeviceReplies(rows, replies, machineShown, landed),
+    [rows, replies, machineShown, landed],
+  );
   useEffect(() => {
     if (joined.shown.length > 0) hook?.confirm(ferret, joined.shown);
     hook?.held(ferret, joined.held);
