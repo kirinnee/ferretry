@@ -19,9 +19,14 @@ const MAX_GENERATIONS = 16;
  * The live autonomous ferret to tell about `sessionId`: its parent, else that parent's parent when it has finished or
  * is gone from the machine's records, and so on. `undefined` when the line ends at the owner: no parent, a record
  * that is no longer held (its own parent is unknowable), an interactive ferret (the owner's own chat, where a message
- * would land in the middle of their conversation), or a loop.
+ * would land in the middle of their conversation), or a loop. With `chats` an interactive ferret is a lead like any other: what is said
+ * is about its own work, and it decides how that goes on.
  */
-export function leadOf(sessionId: string, fleet: ReadonlyMap<string, WardenSessionView>): string | undefined {
+export function leadOf(
+  sessionId: string,
+  fleet: ReadonlyMap<string, WardenSessionView>,
+  chats = false,
+): string | undefined {
   const seen = new Set<string>([sessionId]);
   let current = fleet.get(sessionId);
   for (let generation = 0; generation < MAX_GENERATIONS; generation += 1) {
@@ -30,7 +35,7 @@ export function leadOf(sessionId: string, fleet: ReadonlyMap<string, WardenSessi
     seen.add(parent);
     const lead = fleet.get(parent);
     if (lead === undefined) return undefined;
-    if (!isTerminalStatus(lead.state.status)) return lead.config.mode === 'auto' ? parent : undefined;
+    if (!isTerminalStatus(lead.state.status)) return chats || lead.config.mode === 'auto' ? parent : undefined;
     current = lead;
   }
   return undefined;

@@ -501,3 +501,39 @@ describe('an item the Board raised before', () => {
     await w.host.stop();
   });
 });
+
+describe('a task nobody works on, as the Warden asks for them', () => {
+  const named = async (w: World) => {
+    // No look of the Board between: its words would start the ferret again.
+    await w.host.clock.advance(6 * MINUTE);
+    return (await w.board().orphanedCards()).cards.map(card => card.id as string);
+  };
+
+  test('one at work whose ferret ended is named; one whose plan waits for a yes is not, for there is nothing to work on yet', async () => {
+    const atWork = await world();
+    await atWork.put({ kind: 'make', stage: 'work', triage: triage() });
+    await atWork.store.write(
+      atWork.id as never,
+      async current => ({ task: { ...current, assignee: FERRET } as never, result: undefined }) as never,
+    );
+    stopped(atWork, FERRET, 'nova', undefined);
+    expect(await named(atWork)).toEqual([atWork.id]);
+    await atWork.host.stop();
+    for (const sends of [sendsPlan, sendsDesign]) {
+      const w = await world();
+      await sends(w);
+      stopped(w, FERRET, 'nova', undefined);
+      expect(await named(w)).toEqual([]);
+      await w.host.stop();
+    }
+  });
+
+  test('a plan the owner wants changed waits for a ferret again, so it is named', async () => {
+    const w = await world();
+    await sendsPlan(w);
+    await w.asksChange('make it blue');
+    stopped(w, FERRET, 'nova', undefined);
+    expect(await named(w)).toEqual([w.id]);
+    await w.host.stop();
+  });
+});
