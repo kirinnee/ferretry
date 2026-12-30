@@ -45,7 +45,7 @@ export function carriesQuestion(send: Pick<NudgeSend, 'message' | 'agenda'>, ite
 export function askedBackNudgeMessage(items: readonly Pick<PendingAsk, 'id' | 'title'>[], binary: string): string {
   const named = items.map(item => `${ASK_REFERENCE_SIGIL}${item.id} «${item.title}»`).join(', ');
   const first = items[0]?.id ?? 'A1';
-  return `${AGENDA_NUDGE_MARK} The owner asked you something on ${named} and waits on your answer. Answer it ON the item: \`${binary} agenda reply ${ASK_REFERENCE_SIGIL}${first} "<your answer>"\` (the question and its options stay as they are), or finish it with \`${binary} agenda done ${ASK_REFERENCE_SIGIL}${first}\` when his words settle it. If you do neither, it goes back to them.`;
+  return `${AGENDA_NUDGE_MARK} The owner asked you something on ${named} and waits on your answer. Answer it ON the item: \`${binary} agenda reply ${ASK_REFERENCE_SIGIL}${first} "<your answer>"\` (the question and its options stay as they are), or finish it with \`${binary} agenda done ${ASK_REFERENCE_SIGIL}${first}\` when his words settle it. If you do neither, it goes back to the owner.`;
 }
 
 /** What the watch reads and does. */
@@ -121,18 +121,20 @@ export class AskedBackWatch {
     }
     const due = fresh.filter(ask => remindersOf(sends, ask).length < MOST_REMINDERS);
     if (due.length > 0 && (await this.ports.mayRemind(ferret))) {
-      const first = due[0] as PendingAsk;
-      try {
-        await this.ports.send(
-          ferret,
-          `${reminderIdOf(first)}-${String(remindersOf(sends, first).length + 1)}`,
-          askedBackNudgeMessage(due, this.binary),
-        );
-        for (const ask of fresh) this.#reminded.set(keyOf(ask), now);
-        moved = true;
-      } catch (error) {
-        // A reminder that was refused (the ferret is stopped, or its line was not free) was never given: it starts no clock, and the item comes back after the hour from his question.
-        this.ports.failed(first.id, error);
+      // One line for each item, each with its own mark in the ledger: after a restart the ledger knows exactly which was reminded.
+      for (const ask of due) {
+        try {
+          await this.ports.send(
+            ferret,
+            `${reminderIdOf(ask)}-${String(remindersOf(sends, ask).length + 1)}`,
+            askedBackNudgeMessage([ask], this.binary),
+          );
+          this.#reminded.set(keyOf(ask), now);
+          moved = true;
+        } catch (error) {
+          // A reminder that was refused (the ferret is stopped, or its line was not free) was never given: it starts no clock, and the item comes back after the hour from his question.
+          this.ports.failed(ask.id, error);
+        }
       }
     } else for (const ask of fresh) this.#reminded.set(keyOf(ask), now);
     return moved;

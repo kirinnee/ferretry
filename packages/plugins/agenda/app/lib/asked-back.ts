@@ -5,12 +5,14 @@ import { z } from 'zod';
  * small schema of its own: a daemon that does not say it gives nothing, and the item is drawn as it always was. A shape that does not fit is no key at all.
  */
 const WordsAt = z.object({ words: z.string(), at: z.string() });
+const AnswerRead = z.object({ by: z.string(), name: z.string().optional(), words: z.string(), at: z.string() });
 
 const AskedBackSchema = z.object({
   words: z.string().min(1),
   at: z.string(),
   count: z.number().int().min(1),
-  earlier: z.array(WordsAt).optional(),
+  /** The older questions, newest first, each with the answer of its own place when the ferret gave it. */
+  earlier: z.array(WordsAt.extend({ answer: AnswerRead.optional() })).optional(),
   answer: z
     .object({
       by: z.string(),

@@ -84,6 +84,24 @@ describe('a question back, at the end of the ferret’s turns', () => {
     expect(w.back).toEqual([]);
   });
 
+  test('several items: one line for each, each with its own mark, so a restart knows which was reminded', async () => {
+    const two: PendingAsk = { id: 'A4', title: 'Pick a colour', ferret: 'f-wren', askedAt: ASKED };
+    const w = world({ pending: [ASK, two], sends: [told(START + 1_000), told(START + 1_000, 'A4')] });
+    w.state.now = START + 30_000;
+    expect(await w.watch.turnEnded('f-wren')).toBe(true);
+    const ms = String(Date.parse(ASKED));
+    expect(w.sent.map(each => each.id)).toEqual([
+      `${ASKED_BACK_ID_PREFIX}f-wren-A3-${ms}-1`,
+      `${ASKED_BACK_ID_PREFIX}f-wren-A4-${ms}-1`,
+    ]);
+    expect(w.sent.map(each => each.message.includes('^A3'))).toEqual([true, false]);
+    // After a restart each knows it was reminded once: nothing more goes before the second turn end that may.
+    const again = w.watchOf();
+    w.state.now = START + 5 * MIN;
+    expect(await again.turnEnded('f-wren')).toBe(false);
+    expect(w.sent).toHaveLength(2);
+  });
+
   test('turn ends before it was handed the question count for nothing, and turn ends a minute apart give nothing back', async () => {
     const early = world({ sends: [] });
     expect(await early.watch.turnEnded('f-wren')).toBe(false);

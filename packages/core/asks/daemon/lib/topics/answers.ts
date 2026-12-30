@@ -104,7 +104,7 @@ export async function answerAgenda(
     // Words alone that ask something back do not end the item: it stays open and waits on its ferret, who answers on it (`asked-back.ts`).
     const answer = late
       ? { effect: 'ask-again' as const, text: late, version }
-      : parsed.reply.type === 'words' && holdsQuestion(parsed.reply.text)
+      : parsed.reply.type === 'words' && isOwner(by) && holdsQuestion(parsed.reply.text)
         ? { effect: 'needs-info' as const, text: parsed.reply.text, version }
         : answerOfReply(parsed.reply, version);
     return await ctx.deps.asks.answerAgenda(caller, ref, answer, parsed.etag, meta, check);

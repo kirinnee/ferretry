@@ -81,17 +81,44 @@ describe('what he asked back', () => {
     expect(root.querySelector('[data-ask-asked-lost]')).toBeNull();
   });
 
-  it('says how many earlier questions stand in History', async () => {
+  it('keeps the newest three pairs open, in the order of time, and the rest in History', async () => {
+    const answer = (words: string) => ({ by: 'f-wren', words, at: 'z' });
     const asked = {
       ...ASKED,
-      count: 3,
+      words: 'five',
+      count: 5,
       earlier: [
-        { words: 'two', at: 'a' },
-        { words: 'one', at: 'b' },
+        { words: 'four', at: 'd', answer: answer('answer four') },
+        { words: 'three', at: 'c', answer: answer('answer three') },
+        { words: 'two', at: 'b', answer: answer('answer two') },
+        { words: 'one', at: 'a', answer: answer('answer one') },
       ],
     };
     const root = await draw(<AskAskedBack asked={asked} docKey="k" ferret="f-wren" names={NAMES} waits />);
     expect(root.querySelector('[data-ask-asked-earlier]')?.textContent).toBe('2 earlier questions are in History');
-    expect(root.querySelector('[data-ask-asked]')?.getAttribute('data-ask-asked')).toBe('3');
+    expect([...root.querySelectorAll('.fy-ask-asked__line')].map(each => each.textContent)).toEqual([
+      'You asked: three',
+      'Wren answered: answer three',
+      'You asked: four',
+      'Wren answered: answer four',
+      'You asked: five',
+    ]);
+    expect(root.querySelector('[data-ask-asked]')?.getAttribute('data-ask-asked')).toBe('5');
+  });
+
+  it('says which question the ferret has when an answer to an earlier one stands: never an answer under a question written after it', async () => {
+    const asked = {
+      ...ASKED,
+      words: 'Is it waterproof?',
+      count: 2,
+      earlier: [{ words: 'Is it warm?', at: 'a', answer: { by: 'f-wren', words: 'Very warm.', at: 'b' } }],
+    };
+    const root = await draw(<AskAskedBack asked={asked} docKey="k" ferret="f-wren" names={NAMES} waits />);
+    expect([...root.querySelectorAll('.fy-ask-asked__line')].map(each => each.textContent)).toEqual([
+      'You asked: Is it warm?',
+      'Wren answered: Very warm.',
+      'You asked: Is it waterproof?',
+    ]);
+    expect(root.querySelector('[data-ask-asked-waits]')?.textContent).toContain('Wren has your second question');
   });
 });

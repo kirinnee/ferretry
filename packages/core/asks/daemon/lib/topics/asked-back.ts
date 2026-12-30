@@ -61,7 +61,7 @@ interface MessageDb {
 /** The questions back of the stand an item is in: the acts after his last answer that was no question back, oldest first. */
 const planStand = (id: number): Plan => ({
   sql: `SELECT seq, by, at, answer_json FROM ask_acts
-        WHERE ask_id = ? AND effect = 'needs-info'
+        WHERE ask_id = ? AND effect = 'needs-info' AND (by = 'host' OR by LIKE 'device:%')
           AND seq > COALESCE((SELECT max(seq) FROM ask_acts WHERE ask_id = ? AND effect <> 'needs-info'), 0)
         ORDER BY seq LIMIT ${String(STAND_READ)}`,
   params: [id, id],
@@ -79,6 +79,14 @@ export interface AskedWords {
   readonly at: string;
 }
 
+/** What the ferret answered on the item. */
+export interface AnswerRead {
+  readonly by: string;
+  readonly name?: string;
+  readonly words: string;
+  readonly at: string;
+}
+
 /**
  * What a read of an item says of the questions back on it. Beside `agenda`, never inside it: a reader that knows no such key draws the item as it
  * always did. Absent: none stands.
@@ -89,7 +97,8 @@ export interface AskedBack {
   readonly at: string;
   /** How many questions stand (the older ones, newest first, are `earlier`). */
   readonly count: number;
-  readonly earlier?: readonly AskedWords[];
+  /** The older questions, newest first, each with the answer of its own place when the ferret gave it. */
+  readonly earlier?: readonly (AskedWords & { readonly answer?: AnswerRead })[];
   /** The ferret's answer on the item, when it came after the newest question. */
   readonly answer?: {
     readonly by: string;
@@ -125,25 +134,59 @@ async function standOf(ctx: TopicsContext, id: number): Promise<Stand | undefine
   return { asked, lines };
 }
 
-/** The ferret's lines after the newest question: its answer, or the daemon's give-back. */
-const answerAfter = (
-  stand: Stand,
-  row: AskDb,
-): { by: string; words: string; at: string; lost: boolean; stopped: boolean } | undefined => {
+/** One line of the ferret that answers a question of the stand, or the daemon's give-back. */
+interface Said {
+  readonly by: string;
+  readonly words: string;
+  readonly at: string;
+}
+
+/**
+ * How the stand is answered. His questions and the ferret's lines go in pairs in the order of time: each question takes the first line of the ferret
+ * written at or after it that no earlier question took, so an answer written before a question is never read as the answer to it. A line of the program
+ * that is not the give-back (a join) is no answer. A late answer after a give-back is still taken.
+ */
+interface Settled {
+  /** For each question of the stand, oldest first: the answer it got, when it got one. */
+  readonly pairs: readonly (Said | undefined)[];
+  /** The daemon's give-back after the newest question, when no answer came for it. */
+  readonly lost?: Said & { readonly stopped: boolean };
+  /** Questions without an answer yet. */
+  readonly pending: number;
+}
+
+const settle = (stand: Stand, row: AskDb): Settled => {
+  const ferret = row.from_ferret ?? row.raiser;
+  const lines = stand.lines
+    .filter(each => !isOwner(each.who) && each.who !== 'asks' && each.who !== 'daemon')
+    .map(each => ({ by: each.who, words: each.text, at: each.at }));
+  let next = 0;
+  const pairs = stand.asked.map(question => {
+    // Lines older than the question are no answer to it, and none that stands before a taken one is taken after it.
+    while (next < lines.length && (lines[next] as Said).at < question.at) next += 1;
+    const line = lines[next];
+    if (line === undefined) return undefined;
+    next += 1;
+    return line;
+  });
   const newest = stand.asked.at(-1);
-  if (newest === undefined) return undefined;
-  const line = stand.lines.findLast(each => each.at >= newest.at && !isOwner(each.who) && each.who !== 'asks');
-  if (line === undefined) return undefined;
-  const stopped = line.who === 'daemon' && line.text.endsWith(STOPPED_TAIL);
-  const lost = stopped || (line.who === 'daemon' && line.text.startsWith(NO_ANSWER_LEAD));
-  // A line of the program that is not the give-back (a join) is not the ferret's answer.
-  if (line.who === 'daemon' && !lost) return undefined;
+  const after = (end: string): MessageDb | undefined =>
+    stand.lines.findLast(
+      each => each.who === 'daemon' && newest !== undefined && each.at >= newest.at && each.text.endsWith(end),
+    );
+  const stopped = after(STOPPED_TAIL);
+  const gone = stand.lines.findLast(
+    each =>
+      each.who === 'daemon' && newest !== undefined && each.at >= newest.at && each.text.startsWith(NO_ANSWER_LEAD),
+  );
+  const line = stopped ?? gone;
+  const pending = pairs.filter(each => each === undefined).length;
   return {
-    by: line.who === 'daemon' ? (row.from_ferret ?? row.raiser) : line.who,
-    words: line.text,
-    at: line.at,
-    lost,
-    stopped,
+    pairs,
+    pending,
+    ...(line === undefined || pairs.at(-1) !== undefined
+      ? {}
+      : { lost: { by: ferret, words: line.text, at: line.at, stopped: stopped !== undefined } }),
   };
 };
 
@@ -152,13 +195,24 @@ export async function askedOfRead(ctx: TopicsContext, row: AskDb): Promise<{ rea
   if (row.kind !== 'agenda' || row.state !== 'open') return {};
   const stand = await standOf(ctx, row.id);
   if (stand === undefined) return {};
+  const settled = settle(stand, row);
   const newest = stand.asked.at(-1) as AskedWords;
-  const answer = answerAfter(stand, row);
-  const name = answer === undefined ? undefined : await ctx.deps.nameOf?.(answer.by);
-  const earlier = stand.asked
-    .slice(0, -1)
-    .reverse()
-    .map(({ words, at }) => ({ words, at }));
+  const at = stand.asked.length - 1;
+  // His newest question is answered by the answer of its own place; a give-back stands for the one nobody answered.
+  const given = settled.pairs[at];
+  const answer: Said | undefined = given ?? settled.lost;
+  const nameOf = async (by: string): Promise<string | undefined> => await ctx.deps.nameOf?.(by);
+  const named = async (said: Said): Promise<{ by: string; name?: string; words: string; at: string }> => {
+    const name = await nameOf(said.by);
+    return { by: said.by, ...(name === undefined ? {} : { name }), words: said.words, at: said.at };
+  };
+  const earlier = await Promise.all(
+    stand.asked.slice(0, -1).map(async ({ words, at: askedAt }, place) => {
+      const said = settled.pairs[place];
+      return { words, at: askedAt, ...(said === undefined ? {} : { answer: await named(said) }) };
+    }),
+  );
+  earlier.reverse();
   return {
     asked: {
       words: newest.words,
@@ -169,36 +223,47 @@ export async function askedOfRead(ctx: TopicsContext, row: AskDb): Promise<{ rea
         ? {}
         : {
             answer: {
-              by: answer.by,
-              ...(name === undefined ? {} : { name }),
-              words: answer.words,
-              at: answer.at,
-              ...(answer.lost ? { lost: true as const } : {}),
-              ...(answer.stopped ? { stopped: true as const } : {}),
+              ...(await named(answer)),
+              ...(given === undefined && settled.lost !== undefined
+                ? { lost: true as const, ...(settled.lost.stopped ? { stopped: true as const } : {}) }
+                : {}),
             },
           }),
     },
   };
 }
 
-/** The items (of one ferret, or of every one) that wait on an answer to a question back: open, waiting on it, a question of the stand after its last line. */
+/** The items (of one ferret, or of every one) with a question of the stand that nobody has answered yet: open, from a ferret, a question after his last answer. */
 const planPending = (ferret: string | undefined): Plan => ({
-  sql: `SELECT a.id AS id, a.title AS title, a.from_ferret AS ferret,
-          (SELECT max(c.at) FROM ask_acts c WHERE c.ask_id = a.id AND c.effect = 'needs-info'
-             AND c.seq > COALESCE((SELECT max(o.seq) FROM ask_acts o WHERE o.ask_id = a.id AND o.effect <> 'needs-info'), 0)) AS asked_at
-        FROM asks a
-        WHERE a.kind = 'agenda' AND a.state = 'open' AND a.waiting = 'ferret' AND a.raised_by = 'agent' AND a.from_ferret IS NOT NULL${ferret === undefined ? '' : ' AND a.from_ferret = ?'}
-          AND asked_at IS NOT NULL
-        ORDER BY asked_at LIMIT 200`,
+  sql: `SELECT a.id AS id FROM asks a
+        WHERE a.kind = 'agenda' AND a.state = 'open' AND a.raised_by = 'agent' AND a.from_ferret IS NOT NULL${ferret === undefined ? '' : ' AND a.from_ferret = ?'}
+          AND EXISTS (SELECT 1 FROM ask_acts c WHERE c.ask_id = a.id AND c.effect = 'needs-info' AND (c.by = 'host' OR c.by LIKE 'device:%')
+             AND c.seq > COALESCE((SELECT max(o.seq) FROM ask_acts o WHERE o.ask_id = a.id AND o.effect <> 'needs-info'), 0))
+        ORDER BY a.id LIMIT 200`,
   params: ferret === undefined ? [] : [ferret],
 });
 
+/**
+ * The questions the ferret still owes an answer, oldest first: also one that came after its first answer (the owner asks twice), when the item is back with
+ * him. The newest question's time names it; one the daemon gave back is with the owner and is not listed.
+ */
 export async function pendingAsks(ctx: TopicsContext, ferret?: string): Promise<readonly PendingAsk[]> {
-  const rows = await ctx.deps.store.rows<{ id: number; title: string; ferret: string; asked_at: string }>(
-    planPending(ferret),
-  );
-  // The ferret's line after the question gives the turn to the owner (`waiting: owner`): such a row is not listed.
-  return rows.map(row => ({ id: idText(row.id), title: row.title, ferret: row.ferret, askedAt: row.asked_at }));
+  const rows = await ctx.deps.store.rows<{ id: number }>(planPending(ferret));
+  const found: PendingAsk[] = [];
+  for (const { id } of rows) {
+    const row = await ctx.deps.store.ask(id);
+    const stand = row === undefined ? undefined : await standOf(ctx, id);
+    if (row === undefined || stand === undefined || row.from_ferret === null) continue;
+    const settled = settle(stand, row);
+    if (settled.pending === 0 || settled.lost !== undefined) continue;
+    found.push({
+      id: idText(id),
+      title: row.title,
+      ferret: row.from_ferret,
+      askedAt: (stand.asked.at(-1) as AskedWords).at,
+    });
+  }
+  return found.sort((left, right) => left.askedAt.localeCompare(right.askedAt));
 }
 
 /** The sentence a reply on an item that is not waiting for one is refused with. */
@@ -248,10 +313,9 @@ export async function replyToAsked(
         );
       if (row.state !== 'open') throw new AskRefusedError(`${ref} is ${row.state}: it takes no reply`, 'closed');
       // Asked and not answered on the item yet, or given back by the daemon for want of an answer: the ferret's late answer is still taken, and the item comes to him again.
+      // One answer for each question: two questions that came before the ferret wrote are answered by two replies, in order.
       const stand = await standOf(ctx, row.id);
-      const settled = stand === undefined ? undefined : answerAfter(stand, row);
-      if (stand === undefined || (settled !== undefined && !settled.lost))
-        throw new AskRefusedError(NOT_ASKED(ref), 'invalid');
+      if (stand === undefined || settle(stand, row).pending === 0) throw new AskRefusedError(NOT_ASKED(ref), 'invalid');
       const at = clock.now();
       const result = { etag: etagOf(idText(row.id), row.version + 1) };
       const done = await store.commit({
@@ -290,16 +354,20 @@ export async function giveBack(ctx: TopicsContext, ref: AskRef, seen: string, wh
     const { store, clock } = ctx.deps;
     if ((await store.seen('asks', requestId)) !== undefined) return false;
     const row = await store.ask(numberOf(ref));
-    if (row === undefined || row.kind !== 'agenda' || row.state !== 'open' || row.waiting !== 'ferret') return false;
+    if (row === undefined || row.kind !== 'agenda' || row.state !== 'open' || row.waiting === 'snoozed') return false;
     const stand = await standOf(ctx, row.id);
-    if (stand === undefined || answerAfter(stand, row) !== undefined) return false;
+    if (stand === undefined) return false;
+    const settled = settle(stand, row);
+    // Nothing to answer, or already given back for the newest question: nothing to do (a question that came in this very moment is looked at next).
+    if (settled.pending === 0 || settled.lost !== undefined || stand.asked.at(-1)?.at !== seen) return false;
     const ferret = row.from_ferret ?? row.raiser;
     const name = (await ctx.deps.nameOf?.(ferret)) ?? 'the ferret';
     const at = clock.now();
     const done = await store.commit({
       request: { caller: 'asks', requestId, digest, result: '{}' },
       statements: [
-        moveAsk(row.id, row.version, { waiting: 'owner' }),
+        // An item that waits on the ferret comes back to the owner; one that is with him already (the ferret answered his first question, not the second) stays.
+        ...(row.waiting === 'ferret' ? [moveAsk(row.id, row.version, { waiting: 'owner' })] : []),
         insertMessage(row.id, 'daemon', why === 'stopped' ? STOPPED_LINE(name) : NO_ANSWER_LINE(name), at),
         { sql: 'UPDATE ask_objects SET updated_at = ? WHERE ask_id = ?', params: [at, row.id], expectChanges: 1 },
         wakeHung(row.id),

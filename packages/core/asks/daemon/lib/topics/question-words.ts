@@ -14,7 +14,7 @@ const QUOTED_LINE = /^[ \t]*>.*$/gmu;
 const LINK = /!?\[[^\]\n]*\]\([^)\n]*\)/gu;
 const ADDRESS = /<?\b(?:https?|ftp):\/\/[^\s>]*>?/giu;
 /** A word character, a mark or two of closing, then the mark: and what follows it ends the sentence. */
-const SENTENCE_END = /[\p{L}\p{N}][)"'\]*_»”’]*\?+(?=[\s)"'\]*_»”’]|$)/u;
+const SENTENCE_END = /[\p{L}\p{N}][)"'\]*_»”’]*[ \t]?\?+(?=[\s)"'\]*_»”’]|$)/u;
 
 /** Whether `words` hold a question outside code, quoted lines, links and addresses. */
 export function holdsQuestion(words: string): boolean {

@@ -48,7 +48,7 @@ interface Read {
   readonly asked?: {
     readonly words: string;
     readonly count: number;
-    readonly earlier?: readonly { readonly words: string }[];
+    readonly earlier?: readonly { readonly words: string; readonly answer?: { readonly words: string } }[];
     readonly answer?: {
       readonly by: string;
       readonly name?: string;
@@ -295,5 +295,127 @@ describe('a ferret that never answers', () => {
     expect([after.state, after.waiting]).toEqual(['open', 'owner']);
     expect(after.asked?.answer).toMatchObject({ words: 'Yes, 2 kW.' });
     expect(after.asked?.answer?.lost).toBeUndefined();
+  });
+});
+
+describe('two questions before the ferret writes', () => {
+  const answers = async (id: string) => {
+    const standing = (await read(id)).asked;
+    return [
+      ...(standing?.earlier ?? []).map(each => [each.words, each.answer?.words]).reverse(),
+      [standing?.words, standing?.answer?.words],
+    ];
+  };
+
+  test('Q1 Q2 A1 A2: both answers are taken and each stands under its own question, in order', async () => {
+    const id = await itemOf('Pick a hat');
+    await words(id, 'Is it warm?');
+    await words(id, 'Is it waterproof?');
+    expect((await reply(id, 'Very warm.')).status).toBe(200);
+    // The turn is his at each answer; the second question still stands without an answer.
+    expect((await read(id)).waiting).toBe('owner');
+    expect(await answers(id)).toEqual([
+      ['Is it warm?', 'Very warm.'],
+      ['Is it waterproof?', undefined],
+    ]);
+    expect((await pendingOn(id)).map(each => each.id)).toEqual([id]);
+    expect((await reply(id, 'Not at all.')).status).toBe(200);
+    expect(await answers(id)).toEqual([
+      ['Is it warm?', 'Very warm.'],
+      ['Is it waterproof?', 'Not at all.'],
+    ]);
+    expect(await pendingOn(id)).toEqual([]);
+  });
+
+  test('Q1 A1 and then another answer is refused as it always was; the same with a give-back before the answer', async () => {
+    const id = await itemOf('Pick a coat');
+    await words(id, 'Is it long?');
+    expect((await reply(id, 'To the knee.')).status).toBe(200);
+    expect((await reply(id, 'To the knee, I said.')).status).toBe(400);
+    const gone = await itemOf('Pick a cap');
+    await words(gone, 'Is it red?');
+    const seen = (await pendingOn(gone))[0]?.askedAt as string;
+    expect(await topics.giveBackAsked(gone as never, seen)).toBe(true);
+    expect((await reply(gone, 'It is blue.')).status).toBe(200);
+    expect((await reply(gone, 'It is blue, I said.')).status).toBe(400);
+  });
+
+  test('Q1 Q2 A1 and then his press ends it: the second answer is refused', async () => {
+    const id = await itemOf('Pick a bag');
+    await words(id, 'Is it big?');
+    await words(id, 'Is it light?');
+    expect((await reply(id, 'Big.')).status).toBe(200);
+    await press(id, 'small-one');
+    expect((await read(id)).state).toBe('answered');
+    expect((await reply(id, 'Light.')).status).toBe(409);
+  });
+
+  test('a give-back that saw an older question than the newest is not made: the new question is looked at next', async () => {
+    const id = await itemOf('Pick a pen');
+    await words(id, 'Is it blue?');
+    const first = (await pendingOn(id))[0]?.askedAt as string;
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await words(id, 'Is it refillable?');
+    expect(await topics.giveBackAsked(id as never, first)).toBe(false);
+    expect((await read(id)).waiting).toBe('ferret');
+  });
+});
+
+describe('only the owner’s words are a question back', () => {
+  test('a request that ran out of time writes an act of its own: the page says nothing was asked, nothing is pending, and a reply is refused', async () => {
+    const id = await itemOf('Pick a rake');
+    const number = Number(id.slice(1));
+    const at = NOW();
+    const done = await rig.store().commit({
+      request: { caller: 'asks', requestId: `expired-${id}`, digest: 'x', result: '{}' },
+      statements: [
+        {
+          sql: `INSERT INTO ask_acts (answer_id, seq, ask_id, raiser, raise_key, by, effect, answer_json, at)
+                VALUES (?, (SELECT value + 1 FROM counters WHERE name = 'owner-seq'), ?, 'requests', 'k', 'asks', 'needs-info', ?, ?)`,
+          params: [
+            `expired-${id}`,
+            number,
+            JSON.stringify({ effect: 'needs-info', text: 'expired: park was used' }),
+            at,
+          ],
+          expectChanges: 1,
+        },
+        { sql: "UPDATE counters SET value = value + 1 WHERE name = 'owner-seq'", params: [], expectChanges: 1 },
+      ],
+    });
+    expect(done.ok).toBe(true);
+    expect((await read(id)).asked).toBeUndefined();
+    expect(await pendingOn(id)).toEqual([]);
+    expect((await reply(id, 'Here you are.')).status).toBe(400);
+  });
+});
+
+describe('a list row of a question back', () => {
+  test('on an item that stands on a Got it, it waits on its ferret and is no new answer; the ferret’s answer gives it back', async () => {
+    const wren = agentIn(WREN);
+    const topic = await made('/v1/topics', wren, {
+      topic: { title: 'Why so slow', premise: 'Slow.', context: '', tabs: [] },
+    });
+    const id = await made('/v1/agendas', wren, {
+      item: itemFile({
+        topic,
+        title: 'The page is slow',
+        type: 'got-it',
+        about: 'The page takes six seconds.',
+        context: 'The shop page takes six seconds to open on a phone and the cause is not found yet.',
+        where: 'The slow part is found: the pictures load before the text and nothing is changed yet.',
+        need: 'Read it and press Got it.',
+        tabs: 'not-needed',
+        after: 'It will be fixed.',
+      }),
+    });
+    await words(id, 'Why so slow?');
+    const rowOf = async () =>
+      (await rig.service().find('owner', { in: 'me', limit: 200 })).rows.find(each => String(each.id) === id);
+    const row = await rowOf();
+    expect(row?.waiting).toBe('ferret');
+    expect(row?.gotIt).toBeUndefined();
+    expect((await reply(id, 'The pictures load first.')).status).toBe(200);
+    expect((await rowOf())?.waiting).toBe('owner');
   });
 });
