@@ -85,16 +85,6 @@ export const press = async (root: ParentNode, selector: string): Promise<void> =
   await flush();
 };
 
-/** Types into a React textarea the way a person does: the native setter, then an input event. */
-export const typeInto = async (root: ParentNode, selector: string, text: string): Promise<void> => {
-  const node = root.querySelector(selector) as HTMLTextAreaElement | null;
-  if (node === null) throw new Error(`nothing matches ${selector}`);
-  await interact(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(node, text);
-    node.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-};
-
 const boxes: (() => void)[] = [];
 
 /** A message box that stands on the item's page (machine, ferret f1, item A6) with these words in it; `over` adds what a real box may hold. */
