@@ -239,14 +239,11 @@ export class MemoryBoardStore implements BoardStore {
     return this.find(id);
   }
 
+  /** Who dropped each task, as the row beside the drop would say (the real store writes it with the drop); none unless a test says. */
+  readonly droppers = new Map<TaskId, DroppedBy>();
+
   async droppedBy(id: TaskId): Promise<DroppedBy | undefined> {
-    const task = this.find(id);
-    const actor = task?.dropped === null ? undefined : task?.history.findLast(event => event.type === 'dropped')?.actor;
-    return actor === undefined
-      ? undefined
-      : actor.kind === 'ferret'
-        ? { kind: 'ferret', ferret: actor.ferret }
-        : { kind: actor.kind };
+    return this.find(id)?.dropped === null ? undefined : this.droppers.get(id);
   }
 
   async many(ids: readonly TaskId[]): Promise<readonly Task[]> {

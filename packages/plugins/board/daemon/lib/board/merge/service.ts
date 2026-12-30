@@ -332,6 +332,11 @@ export class TaskMerges {
     return stands ? await board.card(id) : await board.act(id);
   }
 
+  /** Whether the task stands joined into another: a join that stands, taken back or not yet past its day. */
+  async standsJoined(id: TaskId): Promise<boolean> {
+    return (await this.ports.records.of(id))?.stands === true;
+  }
+
   /** Whether the ferret came to this task with one that was joined into it, and does not hold it itself: it adds to it, and ends it by nothing. */
   async cameAlong(id: TaskId, ferret: string): Promise<boolean> {
     const seen = new Set<TaskId>();

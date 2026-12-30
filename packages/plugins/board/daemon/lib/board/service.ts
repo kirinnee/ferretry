@@ -61,6 +61,7 @@ import { gateAfterReconcile, readMergeGate, type GateReads, type StackReconciler
 import { BoardError, BoardUnavailableError } from './errors.ts';
 import { blockedBy, BoardIndex, restCategory, taskCategory } from './graph.ts';
 import { ancestorsOf } from './lineage.ts';
+import { dropperOf } from '../work/who-dropped.ts';
 import { requireLicence } from './licence.ts';
 import { decideAskedBy } from './origin.ts';
 import { WORK_OFF_REFUSAL } from './work-off.ts';
@@ -153,6 +154,8 @@ export interface BoardServiceDependencies {
   readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
   /** Whether a ferret came to the task with another one that was joined into it (`merge/service.ts`): it notes and links there, and its done ends nothing. Absent: none did. */
   readonly cameAlong?: (id: TaskId, ferret: string) => Promise<boolean>;
+  /** Whether the task stands joined into another (`merge/service.ts`): a ferret does not bring it back, only the Undo of its join does. Absent: none is. */
+  readonly joined?: (id: TaskId) => Promise<boolean>;
   readonly changes: BoardChangeSink;
   readonly clock: BoardClock;
   readonly diagnostics: BoardDiagnostics;
@@ -1064,7 +1067,11 @@ export class BoardService {
         : null;
     const hidden = await this.settledForHiding(task, request, context.standing);
     // A ferret that dropped the task, or a lead above it, brings it back: the act is judged as a person's, and the story names the ferret.
-    const lifted = request.action === 'bring-back' && (await this.mayBringBack(caller, task, context));
+    const lifted = request.action === 'bring-back' && caller.kind === 'ferret' && task.dropped !== null;
+    if (lifted) {
+      const refused = await this.dropRefusal(caller, task);
+      if (refused !== undefined) throw new BoardError('forbidden', refused);
+    }
     try {
       return applyAction(
         hidden,
@@ -1099,34 +1106,39 @@ export class BoardService {
   }
 
   /**
-   * A ferret's bring back (the owner's own goes the old way). The ferret that dropped the task, or a lead above that one, may; what the OWNER dropped, only
-   * the owner brings back. A drop nobody wrote down (an older one, or the daemon's own) is brought back by a ferret that leads the task. The refusal says whom.
-   * Who dropped it is read from where it is kept for good, never from the story, which is a window.
+   * WHETHER A FERRET MAY TAKE THIS TASK OUT OF ITS DROP, as the sentence that refuses it (`undefined`: it may). ONE function for both doors, the bring back and
+   * the stage move of a lead, so that the two never say different things. The ferret that dropped it, or a lead above that one, may. What the OWNER dropped,
+   * only the owner brings back; so does a drop nobody can name any more (the row is missing and the story no longer holds the drop: it may be one the owner made
+   * before the row was kept). A drop of the daemon's own is brought back by a ferret that leads the task. A task that was JOINED into another does not come
+   * back by this door at all: only the Undo of its join does. Who dropped it is read from where it is kept for good, and only then from the story.
    */
-  private async mayBringBack(
-    caller: BoardCaller,
-    task: Task,
-    context: { readonly standing: BoardStanding; readonly helper: boolean },
-  ): Promise<boolean> {
-    if (caller.kind !== 'ferret' || task.dropped === null) return false;
+  async dropRefusal(caller: BoardCaller, task: Task): Promise<string | undefined> {
+    if (caller.kind !== 'ferret' || task.dropped === null) return undefined;
     const ref = formatTaskRef(task);
-    const by = await this.ports.store.droppedBy(task.id);
-    if (by?.kind === 'owner')
-      throw new BoardError('forbidden', `${ref} was dropped by the owner: only the owner brings it back`);
-    if (by?.kind === 'ferret') {
-      if (by.ferret === caller.ferret || (await ancestorsOf(by.ferret, this.ports.parents)).includes(caller.ferret))
-        return true;
-      const name = await this.ports.names.nameOf(by.ferret);
-      throw new BoardError(
-        'forbidden',
-        `${ref} was dropped by ${name}: only ${name}, a lead above them or the owner brings it back`,
-      );
+    if ((await this.ports.joined?.(task.id)) === true)
+      return `${ref} was joined into another task: only the Undo of the join takes it back (fy task merge --undo ${task.id})`;
+    const dropper = dropperOf(task, await this.ports.store.droppedBy(task.id));
+    switch (dropper.kind) {
+      case 'owner':
+        return `${ref} was dropped by the owner: only the owner brings it back (on its page, or fy task bring-back ${task.id})`;
+      case 'unknown':
+        return `${ref} was dropped and nothing says by whom any more: only the owner brings it back (on its page, or fy task bring-back ${task.id})`;
+      case 'ferret': {
+        if (
+          dropper.ferret === caller.ferret ||
+          (await ancestorsOf(dropper.ferret, this.ports.parents)).includes(caller.ferret)
+        )
+          return undefined;
+        const name = await this.ports.names.nameOf(dropper.ferret);
+        return `${ref} was dropped by ${name}: only ${name}, a lead above them or the owner brings it back`;
+      }
+      case 'daemon': {
+        const standing = await this.standing(caller, task);
+        const helpers = this.ports.helpers ?? NO_HELPERS;
+        if (await leadsTask(standing, async () => await isHelper(helpers, caller.ferret))) return undefined;
+        return `${ref} was dropped by the board itself: only a lead of the task or the owner brings it back`;
+      }
     }
-    if (await leadsTask(context.standing, async () => context.helper)) return true;
-    throw new BoardError(
-      'forbidden',
-      `${ref} was dropped and nobody wrote down who dropped it: only a lead of the task or the owner brings it back`,
-    );
   }
 
   /**
