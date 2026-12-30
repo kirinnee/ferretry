@@ -65,6 +65,7 @@ const ALTERED_DEVICE_CONTROLS: DeviceControls = {
   density: 'compact',
   groupNeedsYou: false,
   showStopped: true,
+  listTag: 'garden',
   chatWidth: 'readable',
   composerEnterKey: 'send',
   composerPhoneEnterKey: 'send',
@@ -119,6 +120,7 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
       groupNeedsYou: true,
       // A payload written before "Show stopped" was kept per device lists no stopped ferrets.
       showStopped: false,
+      listTag: null,
       // A payload written before the composer fields existed opens suggestions
       // with the @ ladder, offers $ skills and keeps Vim keys off — no version bump.
       suggestionKeys: 'ladder',

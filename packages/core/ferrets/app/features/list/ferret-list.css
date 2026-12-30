@@ -651,6 +651,40 @@
 .fy-sbar__dir {
   order: 9;
 }
+/* The tags of a ferret: one unit of at most two small words and how many more there are, after the marks and before the folder. It takes
+   at most half of the line, so it stays beside the title, and its words give way (each ellipsizes) before one is lost. */
+.fy-sbar__tags {
+  display: flex;
+  order: 7;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
+  align-items: center;
+  gap: 4px;
+}
+.fy-sbar__more-tags {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+.fy-sbar__tag {
+  flex: 0 1 auto;
+  min-width: 4ch;
+  max-width: 12ch;
+  overflow: hidden;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The first tag gives no room to the second: while the list is held to a tag, the first one is that tag. */
+.fy-sbar__tag:first-child {
+  flex-shrink: 0;
+}
 /* The browser-page mark is a dot in a row (its words are its accessible name and its tooltip): the compact mark fits where "Browser page" would not. */
 .fy-sbar__marks .fy-browser-opened-mark {
   font-size: 0;
@@ -662,6 +696,7 @@
   padding-block: 2px;
 }
 [data-sbar-density='compact'] .fy-sbar__dir,
+[data-sbar-density='compact'] .fy-sbar__tags,
 [data-sbar-density='compact'] .fy-sbar__marks {
   display: none;
 }
