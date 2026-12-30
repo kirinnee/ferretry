@@ -1146,6 +1146,27 @@ describe('daemon setup › how the Warden helps', () => {
     expect(result.report.join('\n')).toContain('Nothing to change.');
   });
 
+  test('LLM on with an EMPTY list is the machine’s default login: Enter all the way changes nothing, and with no runtime that can launch there is no raw error', async () => {
+    const on = wardenConfig({ jevKey: 'named', layers: { jev: true, llm: true }, accounts: [] });
+    const base = {
+      [W.file]: { exists: true },
+      [W.secrets]: { secrets: [{ name: 'JEV_API_KEY' }] },
+      [W.config]: on,
+    };
+    const withRuntime = await run({ answers: ['y', '', '', '', ''], secrets: [''], routes: base });
+    expect(withRuntime.asked).toContain("The LLM Warden uses this machine's default login. Keep that? [Y/n]");
+    expect(withRuntime.bodies(W.patch)).toEqual([]);
+    const none = await run({
+      answers: ['y', '', ''],
+      secrets: [''],
+      routes: { ...base, [W.runtimes]: catalogOf() },
+    });
+    expect(none.code).toBe(0);
+    expect(none.warn.join('\n')).not.toContain('undefined');
+    expect(none.report.join('\n')).toContain("uses this machine's default login");
+    expect(none.bodies(W.patch)).toEqual([]);
+  });
+
   test('an account the machine names that cannot launch now is kept as it is, never swapped for another', async () => {
     const result = await run({
       answers: ['y', '', ''],

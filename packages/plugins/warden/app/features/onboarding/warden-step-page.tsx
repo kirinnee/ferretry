@@ -26,7 +26,7 @@ import type { WardenClient } from '../../lib/warden-client.ts';
 import type { WardenConfig } from '../../wire.ts';
 import { ActionButton, Button } from '../../ui.ts';
 import { JevKeyField } from './jev-key-field.tsx';
-import { LlmSection, type LlmDraft, startingDraft, usableAccounts } from './llm-section.tsx';
+import { LlmSection, MACHINE_DEFAULT, type LlmDraft, startingDraft, usableAccounts } from './llm-section.tsx';
 import { WardenDemo } from './warden-demo.tsx';
 import {
   choiceLine,
@@ -35,7 +35,6 @@ import {
   heldLine,
   parseDailyLimit,
   patchFor,
-  restoreOf,
   WARDEN_CHOICES,
   type WardenChoice,
   type WardenFileRead,
@@ -59,7 +58,7 @@ export interface WardenStepDeps {
   readonly readAnswer: () => Promise<SetupAnswerRead | 'unreadable'>;
   readonly writeAnswer: (answer: WardenSetupAnswer) => Promise<void>;
   /** Whether a save that turns something on will ask this device for a passkey now (read when a paid choice is picked). Absent: nothing is said before the press. */
-  readonly readPasskeyAsked?: (() => Promise<boolean>) | undefined;
+  readonly readPasskeyAsked?: (() => Promise<{ readonly asked: boolean; readonly seen: string }>) | undefined;
   /** How long a save may wait for the machine before the page says so and gives Next back (a passkey tap takes a while). Tests shorten it. */
   readonly saveWaitMs?: number | undefined;
   /** How soon a save that has not answered says what it may be waiting for. Tests shorten it. */
@@ -149,22 +148,17 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
   const [skipAsked, setSkipAsked] = useState(false);
   const [waiting, setWaiting] = useState<string | null>(null);
   const [passkeyAsked, setPasskeyAsked] = useState(false);
+  const [passkeySeen, setPasskeySeen] = useState<string | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const asked = useRef(false);
   const heldSaid = useRef(false);
   /** Whether the person pressed Skip: the answer recorded is then `skipped`. */
   const skipping = useRef(false);
-  /** Writes sent and not yet answered; the machine may answer one long after the page has gone (it can wait for a passkey). */
-  const writes = useRef(0);
-  /** The person said no (Skip, or left the page) while a write was open: if it lands later, the old settings are written back, once. */
-  const leftBehind = useRef(false);
-  const restored = useRef(false);
-  useEffect(
-    () => () => {
-      if (writes.current > 0) leftBehind.current = true;
-    },
-    [],
-  );
+  /**
+   * The save in flight can be taken back BEFORE it is sent: Skip and No thanks abort it. The request a passkey holds is the same request
+   * when the passkey comes, so a late yes after an abort sends nothing. Leaving the page aborts nothing: a Save is a Save.
+   */
+  const sendAbort = useRef<AbortController | null>(null);
 
   const load = useCallback(async (): Promise<void> => {
     setFailed(null);
@@ -188,6 +182,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
           accounts === 'off' ? [] : accounts,
           view.config.caps.investigationUsdPerDay,
           view.config.accounts,
+          view.config.layers.llm,
         ),
       );
       step?.ready();
@@ -205,7 +200,11 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
     if (choice === null || !choiceSpends(choice) || readAhead === undefined) return;
     let live = true;
     void readAhead().then(
-      asked => live && setPasskeyAsked(asked),
+      ahead => {
+        if (!live) return;
+        setPasskeyAsked(ahead.asked);
+        setPasskeySeen(ahead.seen);
+      },
       () => undefined,
     );
     return () => {
@@ -240,7 +239,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       heldSaid.current = true;
       throw new Error(heldNotice(view.held));
     };
-    const save = async (): Promise<void> => {
+    const save = async (signal: AbortSignal): Promise<void> => {
       if (heldSaid.current) return;
       const answer: WardenSetupAnswer = skipping.current ? 'skipped' : 'saved';
       let pick: WardenLlmPick | undefined;
@@ -251,11 +250,16 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
         const limit = parseDailyLimit(llm.limit);
         // The account the machine already names stands even when it cannot run now: it is kept, never swapped.
         const kept = llm.agent !== null && loaded.config.accounts[0]?.agent === llm.agent;
-        if (account === undefined && !kept)
-          throw new Error('There is no account to investigate with. Press Skip to go on with rules.');
+        const byDefault = llm.agent === MACHINE_DEFAULT;
+        if (account === undefined && !kept && !byDefault)
+          throw new Error(
+            loaded.fresh
+              ? 'There is no account to investigate with. Press Skip to go on with rules.'
+              : 'There is no account to investigate with. Press Skip to leave things as they are.',
+          );
         if (!limit.ok) throw new Error(limit.why);
         pick = {
-          agent: account?.wrapper ?? (llm.agent as string),
+          agent: byDefault ? undefined : (account?.wrapper ?? (llm.agent as string)),
           ...(llm.model === '' ? {} : { model: llm.model }),
           dailyUsd: limit.usd,
         };
@@ -274,33 +278,22 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       const patch = patchFor(choice, { base: loaded.config, fresh: loaded.fresh, llm: pick });
       // A page opened and saved untouched writes nothing new: no change and no key to name is no request.
       const nothing = Object.keys(patch).length === 0 && !nameKey;
-      const result = nothing
-        ? {}
-        : await (async () => {
-            const writing = deps.client.updateConfig(patch, { nameJevKey: nameKey });
-            writes.current += 1;
-            // The write is not cancelled by a Skip or by leaving: when it lands AFTER one, what stood before is written back once.
-            const landed = (): void => {
-              writes.current -= 1;
-              if (leftBehind.current && !restored.current) {
-                restored.current = true;
-                void deps.client.updateConfig(restoreOf(loaded)).catch(() => undefined);
-              }
-            };
-            void writing.then(landed, landed);
-            return await writing;
-          })();
-      // The person said no while this write was open: what it did is written back above, and no answer of "saved" replaces their "skipped".
-      if (leftBehind.current) return;
+      // The person said no while the key was being read: nothing is sent, so no passkey is asked for what they skipped.
+      if (signal.aborted) return;
+      const result = nothing ? {} : await deps.client.updateConfig(patch, { nameJevKey: nameKey, signal });
+      // And no "saved" replaces a "skipped" that came while the write was held.
+      if (signal.aborted) return;
       // The person's answer is the machine's record; a record that could not be written costs only a second offer.
       await deps.writeAnswer(answer).catch(() => undefined);
       said(result);
     };
-    const attempt = async (): Promise<void> => {
+    const attempt = async (signal: AbortSignal): Promise<void> => {
       try {
-        await save();
+        await save(signal);
         setStepUp(false);
       } catch (cause) {
+        // A save the person skipped ends quietly: it is not an error to show on the page they have left.
+        if (signal.aborted) return;
         if (!isStepUpRefusal(cause)) throw cause;
         // Said on the page itself, not only in the thrown text: a person who pressed Cancel in the passkey dialog must read why nothing was saved.
         setLine(NOTHING_SAVED);
@@ -311,7 +304,9 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
     const registered = (): Promise<void> => {
       if (inflight.current !== null) return inflight.current;
       setSaving(true);
-      const run = answeredWithin(attempt(), deps.saveWaitMs ?? SAVE_WAIT_MS);
+      const controller = new AbortController();
+      sendAbort.current = controller;
+      const run = answeredWithin(attempt(controller.signal), deps.saveWaitMs ?? SAVE_WAIT_MS);
       inflight.current = run;
       // No answer yet: say what it may be waiting for, and show the wait on Next.
       let noticed = false;
@@ -327,6 +322,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
           step?.busy(null);
         }
         if (inflight.current === run) inflight.current = null;
+        if (sendAbort.current === controller) sendAbort.current = null;
         setSaving(false);
       };
       run.then(clear, clear);
@@ -363,14 +359,14 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
   /**
    * Skip: recorded as skipped, and never a dead end, whatever is missing or still open. On a machine WITH a `warden.yaml` it writes the
    * record alone (what the file says stays); only without a file are the rules written. A save that is still open is not waited for
-   * (it may be waiting for a passkey): it is left behind, and when it lands after this Skip the old settings are written back.
+   * (it may be waiting for a passkey): it is ABORTED, so what it had not yet sent is never sent, and nothing is written back.
    */
   const skip = useCallback((): void => {
     skipping.current = true;
     heldSaid.current = false;
     asked.current = true;
-    if (writes.current > 0 || inflight.current !== null) {
-      leftBehind.current = true;
+    sendAbort.current?.abort();
+    if (inflight.current !== null) {
       void (async () => {
         await deps.writeAnswer('skipped').catch(() => undefined);
         step?.busy(null);
@@ -400,6 +396,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
   }, [skipAsked, choice, loaded, confirm]);
 
   const decline = useCallback(async (): Promise<void> => {
+    sendAbort.current?.abort();
     await deps.writeAnswer('declined').catch(() => undefined);
     offer?.onClose();
   }, [deps, offer]);
@@ -460,7 +457,9 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
         </StepDemo>
       ) : null}
       {choiceSpends(choice) ? <JevKeyField stored={stored} keyUrl={deps.keyUrl} onSave={saveKey} /> : null}
-      {choice === 'llm' ? <LlmSection accounts={loaded.accounts} draft={llm} onChange={setLlm} /> : null}
+      {choice === 'llm' ? (
+        <LlmSection accounts={loaded.accounts} draft={llm} onChange={setLlm} keeps={!loaded.fresh} />
+      ) : null}
       {!loaded.fresh && !loaded.config.enabled ? (
         <p className="wd-step__line" data-warden-off="">
           The Warden is switched off on this machine. Saving here turns it on.
@@ -471,6 +470,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
           {held}
         </p>
       )}
+      {passkeySeen === null ? null : <span hidden data-warden-grants={passkeySeen} />}
       {passkeyAsked && choiceSpends(choice) ? (
         <p role="status" className="wd-step__line" data-warden-passkey-ahead="">
           {PASSKEY_AHEAD}
@@ -510,7 +510,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       ) : choiceSpends(choice) ? (
         <div className="wd-step__note" data-warden-actions="">
           <Button variant="quiet" onClick={skip}>
-            Skip: rules only
+            {loaded.fresh ? 'Skip: rules only' : 'Skip: change nothing'}
           </Button>
         </div>
       ) : null}

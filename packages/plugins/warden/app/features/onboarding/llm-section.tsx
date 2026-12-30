@@ -18,6 +18,9 @@ export interface LlmDraft {
   readonly limit: string;
 }
 
+/** The draft's `agent` when no account is named: the investigation uses the machine's own default login. */
+export const MACHINE_DEFAULT = '';
+
 /** The accounts that can run an investigation now. */
 export const usableAccounts = (accounts: readonly PickerAccount[]): readonly PickerAccount[] =>
   accounts.filter(account => account.available);
@@ -31,9 +34,12 @@ export const startingDraft = (
   accounts: readonly PickerAccount[],
   dailyUsd: number,
   configured: readonly { readonly agent: string; readonly model?: string | undefined }[] = [],
+  llmOn = false,
 ): LlmDraft => {
   const own = configured[0];
   if (own !== undefined) return { agent: own.agent, model: own.model ?? '', limit: String(dailyUsd) };
+  // The LLM layer is ON with no list: the investigation runs on the machine's own default login. That stands; nothing is suggested over it.
+  if (llmOn) return { agent: MACHINE_DEFAULT, model: '', limit: String(dailyUsd) };
   const first = usableAccounts(accounts)[0];
   return {
     agent: first?.wrapper ?? null,
@@ -53,15 +59,20 @@ export interface LlmSectionProps {
   readonly accounts: readonly PickerAccount[] | 'off';
   readonly draft: LlmDraft;
   readonly onChange: (next: LlmDraft) => void;
+  /** There is a warden.yaml: Skip leaves it as it is (it does not go on with rules). */
+  readonly keeps?: boolean;
 }
 
-export function LlmSection({ accounts, draft, onChange }: LlmSectionProps) {
+export function LlmSection({ accounts, draft, onChange, keeps = false }: LlmSectionProps) {
   const ids = { account: useId(), model: useId(), limit: useId() };
   const usable = accounts === 'off' ? [] : usableAccounts(accounts);
   // An account the machine already names that cannot run now is SHOWN, never swapped for another.
+  const byDefault = draft.agent === MACHINE_DEFAULT;
   const kept =
-    draft.agent !== null && !usable.some(candidate => candidate.wrapper === draft.agent) ? draft.agent : null;
-  if (usable.length === 0 && kept === null)
+    draft.agent !== null && !byDefault && !usable.some(candidate => candidate.wrapper === draft.agent)
+      ? draft.agent
+      : null;
+  if (usable.length === 0 && kept === null && !byDefault)
     return (
       <div className="wd-llm" data-warden-llm="none">
         <p className="wd-llm__line" data-tone="warn">
@@ -71,10 +82,13 @@ export function LlmSection({ accounts, draft, onChange }: LlmSectionProps) {
       </div>
     );
   const account =
-    kept === null ? (usable.find(candidate => candidate.wrapper === draft.agent) ?? usable[0]) : undefined;
+    kept === null && !byDefault
+      ? (usable.find(candidate => candidate.wrapper === draft.agent) ?? usable[0])
+      : undefined;
   const suggested = account === undefined ? undefined : suggestSmallModel(account.models);
   const limit = parseDailyLimit(draft.limit);
   const accountOptions: readonly SelectOption[] = [
+    ...(byDefault ? [{ value: MACHINE_DEFAULT, label: 'This machine’s default login' }] : []),
     ...(kept === null ? [] : [{ value: kept, label: `${kept} (cannot run now)` }]),
     ...usable.map(candidate => ({
       value: candidate.wrapper,
@@ -99,7 +113,7 @@ export function LlmSection({ accounts, draft, onChange }: LlmSectionProps) {
         <SelectBox
           id={ids.account}
           label="Account"
-          value={kept ?? account?.wrapper ?? ''}
+          value={kept ?? (byDefault ? MACHINE_DEFAULT : (account?.wrapper ?? ''))}
           options={accountOptions}
           onChange={next => onChange(withAccount(draft, usable, next))}
         />

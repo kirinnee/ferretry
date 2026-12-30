@@ -29,11 +29,20 @@ export const readGrants = async (client: Pick<PluginClient, 'call'>): Promise<Gr
  * on the host, and no recent step-up is held. Read BEFORE the press so the page can say it at once; `false` when it cannot be read (the
  * save then says what happened, as before). It cannot say whether the device HAS a passkey: only that one will be asked for.
  */
-export const readPasskeyAsked = async (client: Pick<PluginClient, 'call'>): Promise<boolean> => {
+export interface PasskeyAhead {
+  readonly asked: boolean;
+  /** The three facts the answer rests on (booleans only), for the page's own marker: an owner can read WHY a line is or is not there. */
+  readonly seen: string;
+}
+
+export const readPasskeyAsked = async (client: Pick<PluginClient, 'call'>): Promise<PasskeyAhead> => {
   try {
     const view = GrantsViewSchema.parse(await client.call<unknown>(GRANTS_ROUTE, { quiet: true }));
-    return view.governed && !view.hostLocal && !view.steppedUp;
+    return {
+      asked: view.governed && !view.hostLocal && !view.steppedUp,
+      seen: `governed=${String(view.governed)} host=${String(view.hostLocal)} steppedUp=${String(view.steppedUp)}`,
+    };
   } catch {
-    return false;
+    return { asked: false, seen: 'unreadable' };
   }
 };

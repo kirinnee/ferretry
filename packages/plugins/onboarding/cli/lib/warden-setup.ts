@@ -264,7 +264,8 @@ async function askLlm(
   accounts: readonly RuntimeView[],
   currentLimit: number,
   configured: WardenAccount | undefined,
-): Promise<{ account: WardenAccount; limit: number }> {
+  llmOn: boolean,
+): Promise<{ account: WardenAccount | undefined; limit: number }> {
   const askLimit = async (): Promise<number> =>
     await askUntil(
       prompt,
@@ -274,6 +275,26 @@ async function askLlm(
       'Please answer a number above 0 and up to 100.',
       currentLimit,
     );
+  // The LLM layer is ON and no list is named: the investigation runs on the machine's own default login. That stands (an empty list is not "nobody chose").
+  if (configured === undefined && llmOn) {
+    if (accounts.length === 0) {
+      say("The LLM Warden uses this machine's default login, and no other account can run now. It stays as it is.");
+      return { account: undefined, limit: await askLimit() };
+    }
+    const keepDefault = await askUntil<boolean>(
+      prompt,
+      say,
+      "The LLM Warden uses this machine's default login. Keep that? [Y/n]",
+      answer => {
+        const word = answer.trim().toLowerCase();
+        if (word === '' || word === 'y' || word === 'yes') return true;
+        return word === 'n' || word === 'no' ? false : undefined;
+      },
+      'Please answer y or n.',
+      true,
+    );
+    if (keepDefault) return { account: undefined, limit: await askLimit() };
+  }
   if (configured !== undefined && !accounts.some(runtime => runtime.wrapper === configured.agent)) {
     say(`The account ${configured.agent} cannot run now. It stays as it is: nothing is swapped.`);
     return { account: configured, limit: await askLimit() };
@@ -419,7 +440,14 @@ export async function askWarden(deps: SetupDeps, prompt: OnboardPrompt, flags: S
     }
     const llm =
       choice === 'llm'
-        ? await askLlm(prompt, say, accounts, caps.investigationUsdPerDay, view.config.accounts[0])
+        ? await askLlm(
+            prompt,
+            say,
+            accounts,
+            caps.investigationUsdPerDay,
+            view.config.accounts[0],
+            view.config.layers.llm,
+          )
         : undefined;
 
     const patch = buildPatch({

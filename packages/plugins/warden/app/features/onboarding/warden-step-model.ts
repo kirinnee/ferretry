@@ -68,7 +68,8 @@ export const choiceSpends = (choice: WardenChoice): boolean => choice !== 'rules
 
 /** What the person chose for the LLM Warden: the runtime (`agent`), its model (absent = the runtime's own default) and the daily limit. */
 export interface WardenLlmPick {
-  readonly agent: string;
+  /** Absent: the machine's own default login stands (nothing is written for the account). */
+  readonly agent?: string | undefined;
   readonly model?: string | undefined;
   /** US dollars a day (`caps.investigationUsdPerDay`). */
   readonly dailyUsd: number;
@@ -122,31 +123,17 @@ export const patchFor = (choice: WardenChoice, input: PatchInput = {}): WardenCo
     ...(sameLayers ? {} : { layers: { ...LAYERS[choice] } }),
   };
   if (choice !== 'llm' || llm === undefined) return patch as WardenConfigPatch;
-  const chosen: WardenAccount = llm.model === undefined ? { agent: llm.agent } : { agent: llm.agent, model: llm.model };
-  const accounts = [chosen, ...(base?.accounts ?? []).filter(account => account.agent !== llm.agent)];
-  if (base === undefined || !sameAccounts(accounts, base.accounts)) patch.accounts = accounts;
+  if (llm.agent !== undefined) {
+    const chosen: WardenAccount =
+      llm.model === undefined ? { agent: llm.agent } : { agent: llm.agent, model: llm.model };
+    const accounts = [chosen, ...(base?.accounts ?? []).filter(account => account.agent !== llm.agent)];
+    if (base === undefined || !sameAccounts(accounts, base.accounts)) patch.accounts = accounts;
+  }
   if (base === undefined || base.caps.investigationUsdPerDay !== llm.dailyUsd) {
     patch.caps = { investigationUsdPerDay: llm.dailyUsd };
   }
   return patch as WardenConfigPatch;
 };
-
-/**
- * What puts the machine back as the page found it: the layers (always), and the accounts and the investigation cap an LLM save may
- * have changed. With no file the page found the free answer, so that is what is written back. Used once, when a save that was open
- * lands after the person said no.
- */
-export const restoreOf = (found: {
-  readonly config: Pick<WardenConfig, 'enabled' | 'accounts' | 'caps' | 'layers'>;
-  readonly fresh: boolean;
-}): WardenConfigPatch =>
-  (found.fresh
-    ? { layers: { ...LAYERS.rules } }
-    : {
-        layers: { jev: found.config.layers.jev, llm: found.config.layers.llm },
-        accounts: found.config.accounts,
-        caps: { investigationUsdPerDay: found.config.caps.investigationUsdPerDay },
-      }) as WardenConfigPatch;
 
 /** Which card the settings in effect already spell: the highest layer that is on. */
 export const choiceOf = (config: Pick<WardenConfig, 'layers'>): WardenChoice =>

@@ -73,6 +73,8 @@ interface Scene {
   readonly keyUrl?: string;
   /** The machine never answers the save: the page's own wait is shortened to `saveWaitMs`. */
   readonly hang?: boolean;
+  /** The key read answers only when this settles (the save is still reading it when Skip is pressed). */
+  readonly keySlow?: Promise<void>;
   /** The save answers only when this settles. */
   readonly slow?: Promise<void>;
   readonly saveWaitMs?: number;
@@ -103,6 +105,8 @@ const open = async (scene: Scene = {}) => {
       updateConfig: async (patch, opts) => {
         if (scene.hang === true) return new Promise<never>(() => undefined);
         if (scene.slow !== undefined) await scene.slow;
+        // As the real client: a request whose signal aborted while the passkey was awaited is not sent when the yes comes.
+        opts?.signal?.throwIfAborted();
         if (scene.refuse !== undefined && !(scene.stepUpOnce === true && refusals > 0)) {
           refusals += 1;
           throw typeof scene.refuse === 'string' ? new Error(scene.refuse) : scene.refuse;
@@ -118,7 +122,10 @@ const open = async (scene: Scene = {}) => {
       if (scene.unreadable === true) throw new Error('The file could not be read.');
       return fileReply(scene.exists ?? false);
     },
-    readKey: async () => stored,
+    readKey: async () => {
+      if (scene.keySlow !== undefined) await scene.keySlow;
+      return stored;
+    },
     putKey: async value => {
       keys.push(value);
       stored = 'not_named';
@@ -126,7 +133,14 @@ const open = async (scene: Scene = {}) => {
     ...(scene.keyUrl === undefined ? {} : { keyUrl: scene.keyUrl }),
     ...(scene.saveWaitMs === undefined ? {} : { saveWaitMs: scene.saveWaitMs }),
     ...(scene.noticeMs === undefined ? {} : { noticeMs: scene.noticeMs }),
-    ...(scene.passkeyAsked === undefined ? {} : { readPasskeyAsked: async () => scene.passkeyAsked === true }),
+    ...(scene.passkeyAsked === undefined
+      ? {}
+      : {
+          readPasskeyAsked: async () => ({
+            asked: scene.passkeyAsked === true,
+            seen: 'governed=true host=false steppedUp=false',
+          }),
+        }),
     readAccounts: async () => scene.accounts ?? [account('larch-work'), account('larch-home')],
     readAnswer: async () => scene.answer ?? 'none',
     writeAnswer: async answer => void answers.push(answer),
@@ -636,7 +650,27 @@ describe('Skip is never a dead end', () => {
     expect(run.events.slice(-2)).toEqual(['done', 'next']);
   });
 
-  it('is never dropped by a save that is still open, and a write that lands after it is written back', async () => {
+  it('(a) pressed while the save still reads the key: nothing is sent, so no passkey is asked for what was skipped', async () => {
+    let release: () => void = () => undefined;
+    const { page, run, patches, answers } = await open({
+      exists: true,
+      stored: 'set',
+      keySlow: new Promise<void>(resolve => (release = resolve)),
+    });
+    await pick(page, 'jev');
+    const pending = run.runCommit().catch(() => undefined);
+    await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
+    await press(page, 'Skip');
+    expect(answers).toEqual(['skipped']);
+    expect(run.events.slice(-2)).toEqual(['done', 'next']);
+    release();
+    await interact(() => pending);
+    await settle();
+    expect(patches).toEqual([]);
+    expect(answers).toEqual(['skipped']);
+  });
+
+  it('(b) pressed while the write waits for a passkey: the late yes sends nothing, and nothing is written back', async () => {
     let release: () => void = () => undefined;
     const { page, run, patches, answers } = await open({
       exists: true,
@@ -647,15 +681,31 @@ describe('Skip is never a dead end', () => {
     const pending = run.runCommit().catch(() => undefined);
     await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
     await press(page, 'Skip');
-    // Skip did not wait for the old write, and the person is on their way.
     expect(answers).toEqual(['skipped']);
     expect(run.events.slice(-2)).toEqual(['done', 'next']);
     release();
     await interact(() => pending);
     await settle();
-    // The old write landed (Jev on), then the rules were written once more: the file says rules.
-    expect(patches.length).toBe(2);
-    expect(patches.at(-1)?.layers).toEqual({ jev: false, llm: false });
+    expect(patches).toEqual([]);
+    expect(answers).toEqual(['skipped']);
+  });
+
+  it('(c) leaving the page is no no: a Save pressed and the page closed still lands, and nothing is undone', async () => {
+    let release: () => void = () => undefined;
+    const { page, run, patches, answers } = await open({
+      exists: true,
+      stored: 'set',
+      slow: new Promise<void>(resolve => (release = resolve)),
+    });
+    await pick(page, 'jev');
+    const pending = run.runCommit().catch(() => undefined);
+    await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
+    await page.unmount();
+    mounted.length = 0;
+    release();
+    await pending;
+    expect(patches).toEqual([{ layers: { jev: true, llm: false } }]);
+    expect(answers).toEqual(['saved']);
   });
 });
 
@@ -684,6 +734,29 @@ describe('a machine that already has settings', () => {
     expect(page.container.querySelector('[data-warden-llm-kept]')?.textContent).toContain('cannot run now');
     await interact(() => run.runCommit());
     expect(patches).toEqual([]);
+  });
+
+  it('with the LLM on and an EMPTY list it keeps the machine’s default login: nothing is suggested over it, and untouched writes nothing', async () => {
+    const { page, run, patches } = await open(own({ config: { layers: { jev: true, llm: true }, accounts: [] } }));
+    expect(boxes(page)[0]?.textContent).toContain('This machine’s default login');
+    await interact(() => run.runCommit());
+    expect(patches).toEqual([]);
+  });
+
+  it('with the LLM off, a machine with an empty list is still given the suggestion (the usual first choice)', async () => {
+    const { page } = await open(own({ config: { layers: { jev: true, llm: false }, accounts: [] } }));
+    await pick(page, 'llm');
+    expect(boxes(page)[0]?.textContent).toContain('Work');
+  });
+
+  it('on a machine with a file the Skip button says it changes nothing; without a file it says rules only', async () => {
+    const withFile = await open(own());
+    expect(withFile.page.container.querySelector('[data-warden-actions] button')?.textContent).toBe(
+      'Skip: change nothing',
+    );
+    const none = await open();
+    await pick(none.page, 'jev');
+    expect(none.page.container.querySelector('[data-warden-actions] button')?.textContent).toBe('Skip: rules only');
   });
 
   it('says that a file which switches the Warden off will be turned on by saving', async () => {
