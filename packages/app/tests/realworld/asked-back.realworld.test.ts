@@ -283,7 +283,9 @@ test('ask-forgotten: the ferret never answers; after the hour the item comes bac
   if (phone === undefined) throw new Error('a window is needed');
   await phone.goto(itemUrl(item));
   await phone.locator('[data-ask-page]').first().waitFor({ timeout: 90_000 });
+  await phone.locator('[data-answer]').first().waitFor({ timeout: 90_000 });
   const before = await options(phone);
+  expect(before.length).toBeGreaterThan(1);
   await typeAndSend(phone, item, 'Is the long one sturdier?');
   await shows(phone, item, '[data-ask-asked-you]');
   await shot(phone, '4-forgotten-asked');
@@ -308,7 +310,11 @@ test('ask-forgotten: the ferret never answers; after the hour the item comes bac
   const line = await phone.locator('[data-ask-asked-lost], [data-ask-asked-stopped]').first().innerText();
   say(`forgotten line: ${line}`);
   expect(line.length).toBeGreaterThan(10);
-  expect(await options(phone), 'the same options').toEqual(before);
+  const after = await options(phone);
+  say(
+    `options before: ${JSON.stringify(before)} after: ${JSON.stringify(after)} raw: ${JSON.stringify(await phone.locator('[data-answer]').allInnerTexts())}`,
+  );
+  expect(after, 'the same options').toEqual(before);
   expect(await phone.locator('[data-ask-asked-you]').innerText()).toContain('You asked: Is the long one sturdier?');
   await shot(phone, '5-forgotten-back');
   const desk = windows[1]?.page;
