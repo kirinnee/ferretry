@@ -266,15 +266,11 @@ describe('a lead is refused nothing', () => {
       }
   });
 
-  test('a yes that was used, a stop of its loop, open parts, a proof: named, one line', async () => {
+  test('a yes that was used, open parts, a proof: named, one line', async () => {
     const act = { kind: 'act' as const, triage: triage({ kind: 'act' }), spec: APPROVED_SPEC };
     const again = world({ ...act, stage: 'done' });
     expect((await again.say('work')).next).toBe('Moved without a new yes from the owner.');
     expect(again.task().work.spec?.approved).toBeUndefined();
-    const hold = { by: 'rounds', ask: 'A9', words: 'six rounds and no pass', since: NOW } as never;
-    const held = world({ stage: 'stalled', resumeTo: 'work', spec: APPROVED_SPEC, ownerHold: hold });
-    expect((await held.say('work')).next).toContain('the owner’s answer to the stop of its loop (six rounds');
-    expect(held.task().work.ownerHold).toBeUndefined();
     const decided = correctedWork(
       workTask({ stage: 'built', triage: triage(), spec: APPROVED_SPEC }),
       { stage: 'done', reason: WHY },
@@ -748,17 +744,12 @@ describe('what a step back leaves behind', () => {
   });
 });
 
-describe('held for the owner', () => {
-  const HOLD = { by: 'rounds', ask: 'A9', words: 'six rounds and no pass', since: NOW } as never;
-
-  test('aside it keeps the hold; the owner’s choice lets it go, and a lead goes on without one and says so', async () => {
-    const w = world({ stage: 'stalled', resumeTo: 'work', spec: APPROVED_SPEC, ownerHold: HOLD });
-    await w.say('parked');
-    expect(w.task().work).toMatchObject({ stage: 'parked', resumeTo: 'work', ownerHold: HOLD });
-    await w.work.hold(ID, { ask: 'A9', choice: 'more-rounds' } as never, OWNER);
-    expect(w.stage()).toBe('work');
-    expect(w.task().work.ownerHold).toBeUndefined();
-  });
+test('a hold an earlier build left on a task is no hold: its lead moves it on, and it is gone with the move', async () => {
+  const hold = { by: 'rounds', ask: 'loops.trip:F1:g1:3', words: 'six rounds and no pass', since: NOW } as never;
+  const w = world({ stage: 'stalled', resumeTo: 'work', spec: APPROVED_SPEC, ownerHold: hold });
+  expect((await w.say('work')).next).toBeUndefined();
+  expect(w.stage()).toBe('work');
+  expect(w.task().work.ownerHold).toBeUndefined();
 });
 
 test('failed, parked and on again: it goes with the yes it had, and nothing is taken off', async () => {

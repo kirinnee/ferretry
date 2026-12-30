@@ -107,7 +107,6 @@ describe('nothing begins', () => {
     ['a task somebody is on', ready({ assignee: 'wren' })],
     ['a task with no yes', ready({ work: { kind: 'make', stage: 'spec' } })],
     ['a dropped task', ready({ dropped: { reason: 'no' } })],
-    ['a task held for the owner', ready({ work: { kind: 'make', stage: 'work', ownerHold: { by: 'rounds' } } })],
   ])('on %s', async (_name, task) => {
     const w = world([opener(5), edit(6)], { task });
     await w.begins.look('nova');

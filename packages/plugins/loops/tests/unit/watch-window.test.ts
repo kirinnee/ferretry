@@ -218,7 +218,7 @@ const deliveryRig = async (
 
 const proven: BoardTold = {
   kind: 'told',
-  answer: { watch: 'done', proof: 'proven', proved: 'F1', reason: '&F1 is proven and done.' },
+  answer: { proof: 'proves', proved: 'F1', reason: 'It proves &F1 (next: fy task stage F1 done).' },
 };
 
 describe('WindowEnds: a task that ended since', () => {
@@ -251,7 +251,7 @@ describe('WindowEnds: the board, then the lead', () => {
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]).toMatchObject({ lead: 'fy-lead', sendId: 'watch-end:F2:1' });
     expect(r.sent[0]?.message).toBe(
-      'Watch F2: the window passed quiet (3 of 3 expected checks). &F1 is proven and done.',
+      'Watch F2: the window passed quiet (3 of 3 expected checks). It proves &F1 (next: fy task stage F1 done).',
     );
     expect(endRows(r)).toEqual([]);
     await r.ends.deliver();
@@ -270,7 +270,9 @@ describe('WindowEnds: the board, then the lead', () => {
 
     await r.ends.deliver();
     expect(r.sent).toEqual([]);
-    expect(endRows(r)).toEqual([expect.objectContaining({ board_reason: '&F1 is proven and done.' })]);
+    expect(endRows(r)).toEqual([
+      expect.objectContaining({ board_reason: 'It proves &F1 (next: fy task stage F1 done).' }),
+    ]);
 
     r.leadBack();
     await r.ends.deliver();
@@ -312,18 +314,18 @@ describe('WindowEnds: the board, then the lead', () => {
     await r.ends.deliver();
 
     expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]?.message).toContain('The board refused to move the tasks');
+    expect(r.sent[0]?.message).toContain('The board cannot say what it proves');
     expect(r.sent[0]?.message).toContain('could not be reached for an hour');
   });
 
   test('a board that refuses, or has no window verb, is reported to the lead in words, never as a proof', async () => {
     const refused = await deliveryRig({ tell: async () => ({ kind: 'refused', reason: 'Old project is archived' }) });
     await refused.ends.deliver();
-    expect(refused.sent[0]?.message).toContain('The board refused to move the tasks: Old project is archived.');
+    expect(refused.sent[0]?.message).toContain('The board cannot say what it proves: Old project is archived.');
 
     const unsupported = await deliveryRig({ tell: async () => ({ kind: 'unsupported' }) });
     await unsupported.ends.deliver();
-    expect(unsupported.sent[0]?.message).toContain('cannot move tasks from a window end here');
+    expect(unsupported.sent[0]?.message).toContain('does not say here what it proves');
   });
 
   test('an end nobody is to be told of still tells the board, then goes', async () => {
@@ -406,7 +408,7 @@ describe('WindowEnds: the board, then the lead', () => {
 });
 
 describe('windowBoard: the adapter over the Board port', () => {
-  const answered = { watch: 'done', proof: 'none', reason: 'x' } as const;
+  const answered = { proof: 'none', reason: 'x' } as const;
   const end = { state: 'stopped', canProve: false, checks: 1, expected: 2 } as const;
 
   test('it asks the board and carries back its answer or its refusal', async () => {

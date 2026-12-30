@@ -270,8 +270,6 @@ export const stagedWork = (
   now: string,
   waiting: readonly Waiting[] = [],
   holds: Holds = NO_HOLDS,
-  /** The owner's disposition is in (the owner moves it): a held task may go back to a phase. */
-  lifted = false,
 ): BoardResult<StageChange, WorkRefusal> => {
   const work = task.work;
   if (work === undefined) return refuse(`&${task.id} has not been triaged: write its triage first (fy task triage)`);
@@ -341,12 +339,6 @@ export const stagedWork = (
       `&${task.id} is vague: it does not reach spec until its scoping ${holds.scoping.map(each => formatTaskRef(each)).join(', ')} is done`,
       'blocked-by',
     );
-  // The rounds stopped this task: only the owner's disposition sends it back to a phase (a park keeps the hold below).
-  if (work.ownerHold !== undefined && isPhase(to) && !lifted)
-    return refuse(
-      `&${task.id} is held for the owner: the rounds stopped it (${work.ownerHold.words}). Only the owner's choice sends it back to ${to}`,
-      'blocked-by',
-    );
   if (NEEDS_UNBLOCKED.includes(to) && waiting.length > 0)
     return refuse(
       `&${task.id} cannot start ${to} while it waits on ${waiting.map(each => formatTaskRef(each.ref)).join(', ')}`,
@@ -367,7 +359,7 @@ export const stagedWork = (
       return refuse(`a ${kindWord(work.kind)} is done after it is built (and proven, when the spec says so)`);
   }
   // A live proof is only ever on a built task, and a move always leaves the stage it stood at: the proof ends with it.
-  const { proof: _ends, resumeTo: _returned, milestones: _old, ownerHold: held, ...kept } = work;
+  const { proof: _ends, resumeTo: _returned, milestones: _old, ownerHold: _held, ...kept } = work;
   // A done its helper signalled was about the change without a plan.
   const { doneSignalledAt: _signalled, ...unsignalled } = kept;
   const rest = planned ? unsignalled : kept;
@@ -380,8 +372,6 @@ export const stagedWork = (
     discovery,
     ...(Object.keys(milestones).length === 0 ? {} : { milestones }),
     ...(parkedFrom === undefined ? {} : { resumeTo: parkedFrom }),
-    // A park keeps the hold (parking is no disposition); every other move to a phase was lifted by the owner.
-    ...(to === 'parked' && held !== undefined ? { ownerHold: held } : {}),
   };
   return boardOk({ work: next, from, to, reason });
 };

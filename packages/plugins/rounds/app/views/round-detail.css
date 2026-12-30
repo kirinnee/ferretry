@@ -67,12 +67,6 @@
   overflow-wrap: anywhere;
 }
 
-/* A link is a real tap target on a phone: the shared floor, centred on its text. */
-.fy-round-detail__link {
-  display: inline-flex;
-  min-height: var(--target-floor, 36px);
-  align-items: center;
-}
 /* A badge keeps its own size: the row's `overflow-wrap: anywhere` lets a flex item shrink to nothing, so the text ran over it. */
 .fy-round-detail__list .kt-badge {
   flex: none;

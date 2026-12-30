@@ -1,8 +1,8 @@
 /**
  * HOW A WATCH WINDOW ENDED (E14): the pure half. Part D's `windowState` and `expectedChecks` say where the window stands and
  * whether it may prove; this file only reads them at the moment a watch ends and finds the words the lead is told. It decides
- * nothing about a task: the BOARD is told the facts and moves the tasks (`BoardApi.work.windowEnded`), so a watch itself never
- * acts beyond a message.
+ * nothing about a task: the BOARD is told the facts and answers what they prove (`BoardApi.work.windowEnded`), and nothing
+ * is moved: the lead reads it.
  */
 import { type Instant } from '@ferretry/std';
 import { expectedChecks, type WatchSpec, type WatchStats, windowState } from '../../../contract/index.ts';

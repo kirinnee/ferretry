@@ -1567,7 +1567,7 @@ said in plain words where it stands, never a secret value. The daemon lints for 
 refusal — with one exception below. Agents close their own items as soon as the reason is gone: an open item
 whose blocker has cleared is a bug.
 
-**What the program itself raises about a task** (a plan that waits, a stopped loop, a watch) names the task by its
+**What the program itself raises about a task** (a plan that waits, a watch) names the task by its
 title and holds no id, no command, no path and no file name: the item links the task, the names of files and commits are in the task's
 history, and what to type where a surface has no buttons is on the task's own page and in `fy task --help`. `checkItemWords`
 (`packages/core/asks/contract/testing/notice-words.ts`) runs on every such item in the tests, and `scripts/gen/tests/notice-raisers.test.ts` refuses a raiser of the

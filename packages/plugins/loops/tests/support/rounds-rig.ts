@@ -28,15 +28,16 @@ import { LoopsStore } from '../../daemon/lib/store.ts';
 import { facts, HEAD_0 } from './rounds-facts.ts';
 import { world } from './world.ts';
 
-/** Everything the runner reaches, as plain fakes a test steers: the clock, the head, CI, the ferrets and the lead's inbox. The owner's item is NOT here: the owner-items reconcile raises it. */
+/** Everything the runner reaches, as plain fakes a test steers: the clock, the head, CI, the ferrets and the lead's inbox. */
 export class Fakes {
   now = 1_000_000;
   task: TaskFacts | undefined = facts();
   /** The owner's words the Board says the task comes from. */
   words: OwnerWords = { wish: undefined, part: undefined, unread: undefined };
   head: Result<string, string> = ok(HEAD_0);
-  moved: { task: string; sha: string }[] = [];
-  moveResult: { moved: true } | { moved: false; reason: string } = { moved: true };
+  /** The passes the Board was told of, and what it answers. */
+  passes: { task: string; sha: string }[] = [];
+  passResult: { readonly refused?: string } = {};
   notes: string[] = [];
   started: { requestId: string; runtime: string; prompt: string; lead: string; folder: string }[] = [];
   /** requestId -> ferret id: a replay of a start answers the SAME ferret, as the real one does. */
@@ -81,24 +82,15 @@ export class Fakes {
       if (this.noLoop === 'throws') throw new Error('the Board is off');
       return this.noLoop?.words;
     },
-    built: async (task, sha) => {
-      this.moved.push({ task, sha });
-      return this.moveResult;
+    passed: async (task, sha) => {
+      this.passes.push({ task, sha });
+      return this.passResult;
     },
-    stage: async (task, trip) => {
-      this.staged.push({ task, stage: trip.stage, reason: trip.words, ask: trip.ask });
-      return this.stageResult;
-    },
-    hold: async () => this.held,
+    about: async () => undefined,
     note: async (_task, _by, text) => {
       this.notes.push(text);
     },
   };
-  /** The Board's stage moves a breaker trip asked for, and what the Board answers (E2 is not merged: the real adapter says no). */
-  staged: { task: string; stage: 'stalled' | 'failed'; reason: string; ask: string }[] = [];
-  stageResult: { moved: true } | { moved: false; reason: string } = { moved: true };
-  /** What the Board's `hold` port answers (the runner does not read it; the owner-items reconcile does). */
-  held: Awaited<ReturnType<RoundBoard['hold']>> = undefined;
   ferrets: RoundFerrets = {
     start: async request => {
       if (this.startRefusal !== undefined) return err(this.startRefusal);

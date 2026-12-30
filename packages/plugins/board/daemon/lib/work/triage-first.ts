@@ -191,13 +191,12 @@ const PUT_OFF: readonly string[] = ['parked', 'stalled'];
 
 /**
  * The task as its triage takes it: one that never began and has no record goes back to Triage first, so the command every refusal names works from there
- * too. So does one whose plan nobody has begun to write: until then its triage may still be said better. One that is held for the owner stays where it is.
+ * too. So does one whose plan nobody has begun to write: until then its triage may still be said better.
  */
 export const readyForTriage = (task: Task): Task => {
-  const { stage, triage, ownerHold, spec } = task.work;
-  if (task.dropped === null && ownerHold === undefined && isPlanOwed(task))
-    return { ...task, work: { ...task.work, stage: 'triage' } };
-  if (task.dropped !== null || triage !== undefined || ownerHold !== undefined || spec !== undefined) return task;
+  const { stage, triage, spec } = task.work;
+  if (task.dropped === null && isPlanOwed(task)) return { ...task, work: { ...task.work, stage: 'triage' } };
+  if (task.dropped !== null || triage !== undefined || spec !== undefined) return task;
   if (!PUT_OFF.includes(stage) || rank(standsAt(task)) >= rank('work')) return task;
   const { resumeTo: _from, ...work } = task.work;
   return { ...task, work: { ...work, stage: 'triage' } };

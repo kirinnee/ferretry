@@ -10,8 +10,6 @@ import {
   WorkAnswerRequestSchema,
   type WorkApproveRequest,
   WorkApproveRequestSchema,
-  type WorkHoldRequest,
-  WorkHoldRequestSchema,
   type WorkMoveResponse,
   type WorkSpecRequest,
   WorkSpecRequestSchema,
@@ -42,7 +40,6 @@ export interface WorkSubsystem {
   onMerge(id: TaskId, request: OnMergeRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   move(id: TaskId, request: WorkStageRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   /** The owner's disposition of a stop the rounds made (more rounds, a new spec, drop it): one guarded write. */
-  hold(id: TaskId, request: WorkHoldRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   writeSpec(id: TaskId, request: WorkSpecRequest, caller: BoardCaller, requestId?: string): Promise<WorkSpecResponse>;
   approve(id: TaskId, request: WorkApproveRequest, caller: BoardCaller, requestId?: string): Promise<WorkSpecResponse>;
   /** Where approval stands now (nothing written): the label and the button of a screen. */
@@ -64,7 +61,6 @@ type WorkRoutes = {
     | 'POST /v1/board/tasks/:taskId/unknown'
     | 'POST /v1/board/tasks/:taskId/on-merge'
     | 'POST /v1/board/tasks/:taskId/stage'
-    | 'POST /v1/board/tasks/:taskId/hold'
     | 'PUT /v1/board/tasks/:taskId/spec'
     | 'POST /v1/board/tasks/:taskId/spec/approve'
     | 'GET /v1/board/tasks/:taskId/spec'
@@ -106,7 +102,6 @@ export const workSubsystem = (
   unknown: (id, request, caller, requestId) => answers.unknown(id, request, caller, requestId),
   onMerge: (id, request, caller, requestId) => onMerge.say(id, request, caller, requestId),
   move: (id, request, caller, requestId) => work.move(id, request, caller, requestId),
-  hold: (id, request, caller, requestId) => work.hold(id, request, caller, requestId),
   writeSpec: (id, request, caller, requestId) => spec.write(id, request, caller, requestId),
   approve: (id, request, caller, requestId) => spec.approve(id, request, caller, requestId),
   specState: (id, caller) => spec.approvalState(id, caller),
@@ -177,12 +172,6 @@ export function workRoutes(work: WorkSubsystem): WorkRoutes {
       const id = pathTaskId(call);
       const request = await parseBody(call, OnMergeRequestSchema);
       return await answer(async () => workWire(await work.onMerge(id, request, caller, requestIdOf(call))));
-    },
-    'POST /v1/board/tasks/:taskId/hold': async call => {
-      const caller = boardAnswerer(call);
-      const id = pathTaskId(call);
-      const request = await parseBody(call, WorkHoldRequestSchema);
-      return await answer(async () => workWire(await work.hold(id, request, caller, requestIdOf(call))));
     },
     'PUT /v1/board/tasks/:taskId/spec': async call => {
       const caller = boardCaller(call);

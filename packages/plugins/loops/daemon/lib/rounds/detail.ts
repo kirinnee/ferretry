@@ -10,7 +10,6 @@ import {
 } from '../../../contract/index.ts';
 import type { RoundRecord } from '../round-store.ts';
 import type { NeedsLedger } from './assess.ts';
-import { tripAsk } from './breaker.ts';
 import type { DesignDecision } from './design-store.ts';
 import type { PendingEntry } from './ledger.ts';
 import { currentVerdicts } from './snapshot.ts';
@@ -28,7 +27,6 @@ export interface DetailFacts {
   readonly queue: VerifyQueue;
   readonly decision: PendingEntry | undefined;
   readonly watch: WatchRow | null;
-  readonly askId: string | null;
   /** The judge's last "another round" of this run generation: its round, the head it judged and its reasons. */
   readonly recorded?: { readonly round: number; readonly head: string; readonly reasons: readonly string[] };
   /** The run's design review once it answered (step back after round 3). */
@@ -73,23 +71,6 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
                       outcome: 'waiting' as const,
                       reason: input.judgement ?? 'waiting for the runner to record its judgement',
                     };
-  const board =
-    decision?.built == null ? { moved: false } : (JSON.parse(decision.built) as { moved: boolean; reason?: string });
-  const ask =
-    run?.state === 'tripped' &&
-    message?.type === 'trip' &&
-    decision !== undefined &&
-    board.moved &&
-    message.stage === 'stalled'
-      ? tripAsk({
-          task: decision.task,
-          generation: decision.generation,
-          round: decision.round,
-          outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
-          choices: message.choices,
-          board,
-        })
-      : null;
   const current = ledger.rounds.at(-1);
   const verify = (current?.verify ?? []).filter(
     finding =>
@@ -133,15 +114,6 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
     rulings: ledger.rulings,
     judge,
     headStatus,
-    breaker:
-      ask === null
-        ? null
-        : {
-            choices: [...ask.options],
-            askKey: ask.key,
-            askId: input.askId,
-            hold: null,
-          },
     stepBack:
       input.stepBack === undefined
         ? null
