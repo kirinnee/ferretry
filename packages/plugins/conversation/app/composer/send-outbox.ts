@@ -9,9 +9,9 @@
 // the queue message id and answers a repeat from its first record. So an outbox that is unsure whether a
 // request arrived (a lost answer, a reload mid-send) just sends again: a retry never types a message twice.
 //
-// IN ORDER, PER FERRET. A ferret's entries leave one at a time, oldest first, and an entry that cannot
-// leave holds the ones behind it: the reader typed them in that order, and the ferret should read them so.
-// Ferrets are independent of each other.
+// IN ORDER, PER FERRET. A ferret's entries leave one at a time, oldest first, and one that waits for a connection
+// holds the ones behind it: the reader typed them in that order, and the ferret should read them so. One that was
+// REFUSED holds nothing: it stays as "Not sent" for the person, and the next one goes. Ferrets are independent of each other.
 
 import { RECORD_FORMAT } from '@ferretry/app';
 import { ownWordsOf } from '@ferretry/core-asks/contract/v2';
@@ -204,6 +204,12 @@ const isWaitingFailure = (error: unknown): boolean => {
   return error.name === 'TypeError' && FETCH_NETWORK_FAILURE.test(error.message.trim());
 };
 
+/** A refusal about this DEVICE, not the message: the machine wants its passkey first, and the person did not give it. */
+const isLockRefusal = (error: unknown): boolean => {
+  const code = (error as { readonly code?: unknown } | null | undefined)?.code;
+  return code === 'unlock_required' || code === 'grant_step_up_required';
+};
+
 const reasonOf = (error: unknown): string =>
   error instanceof Error && error.message !== '' ? error.message : 'the machine refused it';
 
@@ -289,6 +295,10 @@ export class SendOutbox {
   readonly #listeners = new Set<() => void>();
   /** The drain running for a ferret, so a second ask joins it instead of racing it. */
   readonly #flights = new Map<string, Promise<void>>();
+  /** The ferrets whose drain just ended with a refusal. */
+  readonly #refusals = new Set<string>();
+  /** Machines that wanted their passkey and did not get it: nothing asks for it again by itself, until the machine recovers or the person sends. */
+  readonly #locked = new Set<string>();
   /** The id each ferret's drain is sending right now. */
   readonly #sending = new Map<string, string>();
   readonly #outcomes = new Map<string, OutboxOutcome>();
@@ -381,6 +391,7 @@ export class SendOutbox {
     /** Settles once the entry has left the outbox: sent, refused and taken back, or cancelled. */
     readonly gone: Promise<void>;
   } {
+    this.#locked.delete(input.daemonId);
     const entry = this.#insert(input, browserOffline() ? 'waiting' : 'sending');
     const kept = this.#persist(entry);
     const clear = input.sharedDraft instanceof Promise ? input.sharedDraft : undefined;
@@ -478,14 +489,21 @@ export class SendOutbox {
     await this.#persist(next);
   }
 
-  /** Sends one ferret's entries in order, stopping at the first that cannot leave. */
+  /**
+   * Sends one ferret's entries in order, stopping at the first that waits for a connection. One that was REFUSED never holds the ones
+   * behind it: it stays for the person, and a page loaded anew may keep one nobody can see here (the machine has it on record, and that
+   * row is the one the chat draws), so whatever stood behind it would never leave.
+   */
   drain(daemonId: string, ferretId: string, via?: OutboxVia): Promise<void> {
     const key = ferretKey(daemonId, ferretId);
     const running = this.#flights.get(key);
     if (running !== undefined) return running;
     const flight = this.#drainFerret(daemonId, ferretId, via).finally(() => {
       this.#flights.delete(key);
-      this.#scheduleRetry();
+      // This flight ended with a refusal, so its sender hears it now; what stands behind goes at once, in a flight of its own.
+      const refused = this.#refusals.delete(key) && !this.#locked.has(daemonId);
+      if (refused && this.#next(daemonId, ferretId) !== undefined) void this.drain(daemonId, ferretId);
+      else this.#scheduleRetry();
     });
     this.#flights.set(key, flight);
     return flight;
@@ -495,12 +513,14 @@ export class SendOutbox {
   async drainAll(): Promise<void> {
     await this.load();
     const ferrets = new Map<string, OutboxEntry>();
-    for (const entry of this.#snapshot) ferrets.set(ferretKey(entry.daemonId, entry.ferretId), entry);
+    for (const entry of this.#snapshot)
+      if (!this.#locked.has(entry.daemonId)) ferrets.set(ferretKey(entry.daemonId, entry.ferretId), entry);
     await Promise.all([...ferrets.values()].map(entry => this.drain(entry.daemonId, entry.ferretId)));
   }
 
   /** Tries only one machine's ferrets — what a reconnect of that machine asks for. */
   async drainDaemon(daemonId: string): Promise<void> {
+    this.#locked.delete(daemonId);
     await this.load();
     const ferrets = new Set(this.entriesFor(daemonId).map(entry => entry.ferretId));
     await Promise.all([...ferrets].map(ferretId => this.drain(daemonId, ferretId)));
@@ -566,13 +586,19 @@ export class SendOutbox {
     return this.#entries.get(id);
   }
 
+  /** The oldest entry of a ferret that may leave. */
+  #next(daemonId: string, ferretId: string): OutboxEntry | undefined {
+    return this.#snapshot.find(
+      entry => entry.daemonId === daemonId && entry.ferretId === ferretId && entry.refused !== true,
+    );
+  }
+
   async #drainFerret(daemonId: string, ferretId: string, via?: OutboxVia): Promise<void> {
     const key = ferretKey(daemonId, ferretId);
     await this.load();
     for (;;) {
-      const head = this.#snapshot.find(entry => entry.daemonId === daemonId && entry.ferretId === ferretId);
+      const head = this.#next(daemonId, ferretId);
       if (head === undefined) return;
-      if (head.refused === true) return;
       // Another tab's entry, or one a reload found, still has its clear being worked out by the one that made it.
       if (head.holdUntil !== undefined && !this.#preparing.has(head.id)) {
         if (head.holdUntil > this.#clock()) return;
@@ -595,8 +621,7 @@ export class SendOutbox {
       const preparing = this.#preparing.get(head.id);
       if (preparing !== undefined) await preparing;
       const next = this.#entries.get(head.id);
-      if (next === undefined) continue;
-      if (next.refused === true) return;
+      if (next === undefined || next.refused === true) continue;
       this.#sending.set(key, next.id);
       let proceed: boolean;
       try {
@@ -604,7 +629,10 @@ export class SendOutbox {
       } finally {
         this.#sending.delete(key);
       }
-      if (!proceed) return;
+      if (!proceed) {
+        if (this.#entries.get(next.id)?.refused === true) this.#refusals.add(key);
+        return;
+      }
     }
   }
 
@@ -676,6 +704,7 @@ export class SendOutbox {
       await this.#backend.delete(current.id).catch(() => undefined);
       return true;
     } catch (error) {
+      if (isLockRefusal(error)) this.#locked.add(entry.daemonId);
       return await this.#hold(
         current,
         isWaitingFailure(error)
@@ -797,7 +826,7 @@ export class SendOutbox {
   #scheduleRetry(): void {
     // A drain in flight looks again itself when it ends: what it is sending is not "waiting" yet.
     if (this.#timer !== null || this.#flights.size > 0) return;
-    const waiting = this.#snapshot.filter(entry => entry.refused !== true);
+    const waiting = this.#snapshot.filter(entry => entry.refused !== true && !this.#locked.has(entry.daemonId));
     if (waiting.length === 0) return;
     // An entry only held for the page that made it goes when its hold ends, not at the back-off's random moment after it.
     const now = this.#clock();

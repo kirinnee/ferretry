@@ -194,11 +194,15 @@ this page, which is still how a message reaches the pane.
   be sent, and the file goes into the outbox entry (IndexedDB keeps the `Blob`). A refusal with a reason (too
   large, a type nothing reads) still fails on the chip. Attachments are uploaded during the drain, before the
   send; a failed upload keeps the message in the outbox with the plain reason
-  (`attachmentErrorMessage`) and holds the ones behind it. Only a failure that never reached the machine counts
+  (`attachmentErrorMessage`). Only a failure that never reached the machine counts
   as waiting — the typed client's transport error, a deadline, a carrier with no route, a 408/429/5xx, or a bare
   fetch's own network `TypeError` ("Failed to fetch", "NetworkError when attempting to fetch resource.", "Load
   failed"). A message the machine refuses outright, or one that hit a bug in the app (any other error), is shown
-  as **Not sent** and not retried. **Edit** and **Cancel** act on the outbox copy locally; once the message has
+  as **Not sent** and not retried. **Only a message that waits for the connection holds the ones behind it**: a
+  refused one stays with its words and the next one goes at once, also when an earlier page left the refused one
+  behind. The one refusal that is about the device, not the message (the machine wants its passkey and did not get
+  it), stops the round without asking again: the rest goes when the machine is unlocked, or with the person's next
+  send. **Edit** and **Cancel** act on the outbox copy locally; once the message has
   left they fall through to the daemon queue's PATCH/DELETE. The `now` flag rides the outbox untouched, and so
   do the Agenda items a reply is about (the composer's "re" chips, `referencesOf`): they are stored beside the
   words and sent as the `^A3` prefix on every attempt, so a reply that leaves after a reload is still about its

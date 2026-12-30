@@ -232,19 +232,158 @@ describe('SendOutbox', () => {
     expect(outbox.snapshot()).toEqual([]);
   });
 
-  test('a machine that answers "no" refuses the message: it stays, stops its session, and a cancel frees it', async () => {
+  test('a machine that answers "no" refuses the message: it stays for the person, and the next one goes by itself', async () => {
     const host = machine({ failWith: () => new DaemonCallError(422, `http_${422}`, 'the message is too long') });
     const outbox = outboxOver(new MemoryOutboxBackend(), host);
     const first = await outbox.submit(input('too long'));
     expect(first.outcome).toMatchObject({ kind: 'refused' });
-    await outbox.submit(input('behind it'));
     expect(outbox.snapshot()[0]).toMatchObject({ refused: true });
     host.state.failWith = undefined;
-    await outbox.drainAll();
-    expect(host.received).toEqual([]);
-    expect(await outbox.cancel(first.entry.id)).toBe('cancelled');
-    await outbox.drainAll();
+    expect((await outbox.submit(input('behind it'))).outcome.kind).toBe('sent');
     expect(host.received.map(call => call.message)).toEqual(['behind it']);
+    // The refused one was not sent again: it waits for the person, who may take it back.
+    expect(outbox.snapshot().map(entry => entry.message)).toEqual(['too long']);
+    expect(await outbox.cancel(first.entry.id)).toBe('cancelled');
+    expect(outbox.snapshot()).toEqual([]);
+  });
+
+  test('a message the machine was not sure of, kept by a page that is gone, does not hold the next one', async () => {
+    const host = machine({ failWith: () => new DaemonCallError(409, 'send_unconfirmed', 'not sure') });
+    const backend = new MemoryOutboxBackend();
+    const kept = await outboxOver(backend, host).submit(input('not sure of this one'));
+    // The page is loaded anew: the row it finds is a refused one, and nobody is left to take it away.
+    const again = outboxOver(backend, host);
+    await again.load();
+    expect(again.snapshot()[0]).toMatchObject({ id: kept.entry.id, refused: true });
+    host.state.failWith = undefined;
+    expect((await again.submit({ ...input('the next one'), id: 'next' })).outcome.kind).toBe('sent');
+    expect(host.received.map(call => call.message)).toEqual(['the next one']);
+  });
+
+  test('two messages kept by a page that is gone: the refused one stays, the one behind it goes by itself', async () => {
+    const backend = new MemoryOutboxBackend();
+    const host = machine({ up: false });
+    const before = outboxOver(backend, host);
+    await before.submit(input('first'));
+    await before.submit({ ...input('second'), id: 'second' });
+    for (const row of await backend.all()) if (row.message === 'first') await backend.put({ ...row, refused: true });
+    host.state.up = true;
+    const after = outboxOver(backend, host);
+    await after.drainAll();
+    expect(host.received.map(call => call.message)).toEqual(['second']);
+    expect(after.snapshot().map(entry => entry.message)).toEqual(['first']);
+  });
+
+  test('what was tapped while a message was on its way to a refusal leaves at once, and only once', async () => {
+    let refuse: ((error: unknown) => void) | undefined;
+    const got: string[] = [];
+    const host = machine();
+    host.sender.send = async (_ferretId, { message }) => {
+      if (message === 'refused') return await new Promise((_resolve, reject) => (refuse = reject));
+      got.push(message);
+      return { disposition: 'queued' };
+    };
+    const outbox = outboxOver(new MemoryOutboxBackend(), host);
+    const first = outbox.submit(input('refused'));
+    const second = outbox.submit({ ...input('behind it'), id: 'behind' });
+    while (refuse === undefined) await Promise.resolve();
+    refuse(new DaemonCallError(409, 'send_unconfirmed', 'not sure'));
+    // The sender of the refused one hears it without waiting for the other.
+    expect((await first).outcome.kind).toBe('refused');
+    await second;
+    await outbox.drainAll();
+    expect(got).toEqual(['behind it']);
+    expect(outbox.snapshot().map(entry => entry.message)).toEqual(['refused']);
+  });
+
+  test('two refused in a row, both seen, the others go in their order, and nothing goes twice', async () => {
+    const host = machine();
+    const take = host.sender.send;
+    const tried: string[] = [];
+    host.sender.send = async (ferretId, sent, id) => {
+      tried.push(sent.message);
+      if (sent.message.startsWith('no')) throw new DaemonCallError(422, 'http_422', 'no');
+      return await take(ferretId, sent, id);
+    };
+    let up = false;
+    const timers: (() => void)[] = [];
+    const outbox = outboxOver(new MemoryOutboxBackend(), host, { reachable: () => up, timers });
+    for (const words of ['one', 'no two', 'no three', 'four', 'five']) await outbox.submit(input(words));
+    // Away: nothing is tried, the refused ones to be are not known yet, and all wait in their order.
+    expect(tried).toEqual([]);
+    up = true;
+    await outbox.drainAll();
+    while (outbox.snapshot().some(entry => entry.refused !== true)) await Promise.resolve();
+    await outbox.drainAll();
+    expect(tried).toEqual(['one', 'no two', 'no three', 'four', 'five']);
+    expect(host.received.map(call => call.message)).toEqual(['one', 'four', 'five']);
+    expect(outbox.snapshot().map(entry => [entry.message, entry.refused])).toEqual([
+      ['no two', true],
+      ['no three', true],
+    ]);
+  });
+
+  test('a refused one in front while the net is away: the next waits for the connection, then goes', async () => {
+    const backend = new MemoryOutboxBackend();
+    const host = machine({ failWith: () => new DaemonCallError(422, 'http_422', 'no') });
+    let up = true;
+    const outbox = outboxOver(backend, host, { reachable: () => up });
+    await outbox.submit(input('refused'));
+    host.state.failWith = undefined;
+    up = false;
+    expect((await outbox.submit(input('typed on a train'))).outcome).toEqual({
+      kind: 'waiting',
+      reason: WAITING_REASON,
+    });
+    up = true;
+    await outbox.drainAll();
+    expect(host.received.map(call => call.message)).toEqual(['typed on a train']);
+  });
+
+  test('a machine that wants its passkey is asked once: what stands behind waits until it is unlocked or the person sends', async () => {
+    for (const code of ['unlock_required', 'grant_step_up_required']) {
+      let locked = true;
+      const host = machine();
+      const take = host.sender.send;
+      let asked = 0;
+      host.sender.send = async (...sent) => {
+        if (!locked) return await take(...sent);
+        asked += 1;
+        throw new DaemonCallError(401, code, 'This machine wants its unlock first.');
+      };
+      let up = false;
+      const timers: (() => void)[] = [];
+      const outbox = outboxOver(new MemoryOutboxBackend(), host, { reachable: () => up, timers });
+      for (const words of ['one', 'two', 'three']) await outbox.submit(input(words));
+      up = true;
+      await outbox.drainAll();
+      // The timers of before, and the browser coming online, ask nothing.
+      for (const run of timers) run();
+      await outbox.drainAll();
+      expect(asked).toBe(1);
+      expect(outbox.snapshot().map(entry => entry.refused === true)).toEqual([true, false, false]);
+      locked = false;
+      await outbox.drainDaemon('d1');
+      expect(host.received.map(call => call.message)).toEqual(['two', 'three']);
+    }
+  });
+
+  test('the person sending again after a refused unlock takes the waiting ones along', async () => {
+    let locked = true;
+    const host = machine();
+    const take = host.sender.send;
+    host.sender.send = async (...sent) => {
+      if (locked) throw new DaemonCallError(401, 'unlock_required', 'This machine wants its unlock first.');
+      return await take(...sent);
+    };
+    let up = false;
+    const outbox = outboxOver(new MemoryOutboxBackend(), host, { reachable: () => up });
+    for (const words of ['one', 'two']) await outbox.submit(input(words));
+    up = true;
+    await outbox.drainAll();
+    locked = false;
+    await outbox.submit(input('three'));
+    expect(host.received.map(call => call.message)).toEqual(['two', 'three']);
   });
 
   test('an edit lifts a refusal so the message is tried again', async () => {
