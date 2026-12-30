@@ -98,7 +98,7 @@ export const listGroups = (models: readonly BoardModel[]): readonly ListGroup[] 
     totals.set(WAITS_FOR_YOU, (totals.get(WAITS_FOR_YOU) ?? 0) + 1);
     totals.set(row.laneId, (totals.get(row.laneId) ?? 0) - 1);
   }
-  // A closed task never waits, so only a page of an open stage can hold one that is not read yet.
+  // A finished task that waits is on the first page of its lane or asks in Asks, so only a further page of an open stage is said to hold one that is not here yet.
   const moreOpen = models.some(model =>
     model.groups.some(group => group.lanes.some(lane => lane.more && lane.category !== 'closed')),
   );

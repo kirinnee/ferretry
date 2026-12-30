@@ -344,8 +344,7 @@ joined by a ferret above both only when both projects are known and the same; th
   away, so the old number keeps leading for as long as the fact stands.
 - **The word is never widened.** The joined topic goes on by itself only if every topic in it did, by the owner's answer; otherwise it asks. An Undo
   works the word out anew: what the target had before, narrowed by every topic still joined into it. A word the owner gave since the join stays,
-  even when it is the same word again. The question about how a joined topic runs ends with the join (one line); the Board asks about the topic it
-  stands on now, and again after an Undo.
+  even when it is the same word again. An open question about how a joined topic runs, asked by an older build, ends with the join (one line).
 - **Undo, for 30 days.** Items that are still on the target go back; tabs the join added come off unless they were edited since (an edited one
   stays and says so); the topic is open or closed as it was; what came in after the join stays. The owner's own join is the owner's alone to take back.
   Undo goes backwards: a target that was itself joined into another says `undo #T4 into #T2 first`, and a target something was joined into cannot be deleted

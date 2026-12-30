@@ -1228,14 +1228,14 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
     `#`, which no caller can use), so an older program shows each question alone, as it always did.
 - **A yes has one place.** A spec or a design that waits for the owner is only read in every item but the one that asks: there it says "Version 4
   waits for your yes in ^A10" with the way to it, or, after "Not now", that it waits on the page of the task.
-- **The yes to a spec is given in its item.** The Board raises one item for one version of a spec (raise key `board.spec:F12:v4`; a design:
+- **The yes to a spec is given in its item.** The Board stores one question for one version of a spec, and it is seen on an item of the ferret that leads the task (raise key `board.spec:F12:v4`; a design:
   `board.design:F12:v2`). The whole text stands in the tab that is **open**, drawn by the Board in that slot with `approve: 'host'` (no button of its
   own), and **Approve**, **Change it** and **Not now** of the item are the answer of the task: one press, no second item. They stand at the bottom of the page like every answer; the slot's `answers` tells the Board's view that they are the yes to this document, so it says there whom the yes starts. The item opens on Now, Approve waits until the document was opened and stood there whole, and one line over the buttons opens it, with the text right under the head. Where the Board's view
   shows another version, or none, the item's own copy (its tabs `plan`, `plan-2`, …) stands instead: always the version asked about. A design's item holds no copy: it
   stays with the Board's view, which reads again. Approve can be pressed only once that text stands on the page whole (`whole` of `onSpec`; [board.md](board.md)) and no newer version is known; the machine takes the yes for the version in the key alone, so one
   that comes too late is refused. On another tab the item then says
   "Open the spec first" with the way to it, and a copy on more than one tab says how many of its pages were read; neither holds the yes back. The page of an item whose spec was rewritten says so and leads to the item of the new version.
-- **Whose chat it is in.** An item the program raises about a ferret's work (the yes to a spec or a design, built work nobody looked at, a job's result, a
+- **Whose chat it is in.** An item the program raises about a ferret's work (the yes to a spec or a design; before the Board stopped raising them also a job's result, built work nobody looked at and a
   ferret that stopped) is ABOUT the ferret that leads the task (`about: { kind: 'ferret' }`), so that ferret's list, number, chat and `fy agenda show` have it.
   It is never `from` it: who may answer goes by `from`, and the yes is the owner's alone. With no ferret to name (a day limit, a topic's autonomy, a
   person's own task) it is about the machine. Every 30 seconds, and once at the start, an open item whose task has another lead by now is moved to that
@@ -1561,7 +1561,7 @@ said in plain words where it stands, never a secret value. The daemon lints for 
 refusal — with one exception below. Agents close their own items as soon as the reason is gone: an open item
 whose blocker has cleared is a bug.
 
-**What the program itself raises about a task** (a plan that waits, work nobody looked at, a stopped loop, a watch) names the task by its
+**What the program itself raises about a task** (a plan that waits, a stopped loop, a watch) names the task by its
 title and holds no id, no command, no path and no file name: the item links the task, the names of files and commits are in the task's
 history, and what to type where a surface has no buttons is on the task's own page and in `fy task --help`. `checkItemWords`
 (`packages/core/asks/contract/testing/notice-words.ts`) runs on every such item in the tests, and `scripts/gen/tests/notice-raisers.test.ts` refuses a raiser of the

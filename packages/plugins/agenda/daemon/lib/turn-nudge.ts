@@ -62,7 +62,7 @@ export interface FinishedTurn {
   readonly handled: readonly string[];
   /** The turn ran at least one tool call: it did something, whatever it said. */
   readonly worked: boolean;
-  /** A tool call of the turn moved a task to built or done: the Board tells the owner of that itself. */
+  /** A tool call of the turn moved a task to built or done: the Board asks for that result itself when no item tells it. */
   readonly staged: boolean;
 }
 
@@ -104,7 +104,7 @@ const handles = (event: TranscriptEvent, id: string): boolean =>
     'u',
   ).test(JSON.stringify(event.call.input));
 
-/** A command that moves a task to built or done: the Board tells the owner of that result itself, so the check leaves a silent turn of it alone. */
+/** A command that moves a task to built or done: the Board asks for that result itself when no item tells it, so the check leaves a silent turn of it alone. */
 const STAGING_COMMAND = /\btask\s+stage\s+\S+\s+(?:built|done)\b/u;
 const stagesTask = (event: TranscriptEvent): boolean =>
   event.kind === 'tool-call' && STAGING_COMMAND.test(JSON.stringify(event.call.input));
@@ -464,7 +464,7 @@ export function attentionNudge(
   const toRaise = asks.length > 0 && turn.raised < asks.length;
   const raise = toRaise ? agendaNudgeMessage(asks, turn.raised, subject, binary) : undefined;
   if (left.length === 0 && raise === undefined && turn.reply === '')
-    // No word at all: only a turn the owner opened, that wrote nothing on the agenda, sent no notice and moved no task to built or done (then the Board's own item comes).
+    // No word at all: only a turn the owner opened, that wrote nothing on the agenda, sent no notice and moved no task to built or done (then the Board asks for that result).
     return byOwner && turn.worked && turn.wrote === 0 && turn.raised === 0 && !turn.noticed && !turn.staged
       ? { asks: [], message: silentNudgeMessage(binary) }
       : undefined;
