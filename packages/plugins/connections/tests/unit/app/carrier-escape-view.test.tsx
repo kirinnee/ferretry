@@ -28,6 +28,8 @@ const reconnecting: ConnectionHealthState = {
 // The words hold whichever the outage is: the machine off or asleep, or this device's network blocking the tunnel.
 for (const cause of ['unknown', 'daemon-unreachable', 'relay-unreachable'] as const)
   test(`a device view under WithoutShell offers the escape for a machine in an outage (${cause}), and the button goes to Relay`, async () => {
+    // One object: a store whose snapshot is a new object on every read loops forever.
+    const outage: ConnectionHealthState = { ...reconnecting, cause };
     const harness = deviceViewHarness({ plugin: 'connections', fragments: [] });
     harness.setPaired([DAEMON]);
     let stored: string | null = JSON.stringify({ [DAEMON]: 'tunnel' });
@@ -56,7 +58,7 @@ for (const cause of ['unknown', 'daemon-unreachable', 'relay-unreachable'] as co
     const { Harness } = harness;
     const Escape = carrierEscapeView(() => ({
       preferences,
-      health: { state: () => ({ ...reconnecting, cause }), subscribe: () => () => undefined },
+      health: { state: () => outage, subscribe: () => () => undefined },
       daemons: daemons as never,
     }));
     view = await mount(

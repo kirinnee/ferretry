@@ -67,7 +67,7 @@ test('a tunnel this device cannot open is NOT kept: the way stays as it was, and
   expect(chosen).toEqual([]);
   const said = view.container.querySelector('[data-tunnel-check="failed"]')?.textContent ?? '';
   expect(said).toContain('Tunnel only was not kept.');
-  expect(said).toContain('this device cannot open abc.tunnel.example');
+  expect(said).toContain('This device cannot open abc.tunnel.example');
   expect(said).toContain('Your connection stays as it was.');
 });
 
