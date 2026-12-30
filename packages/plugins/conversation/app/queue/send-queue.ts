@@ -261,11 +261,31 @@ const answerThatWaits = (
   return { ...synthesize(message), answerWaits: ferretStopped ? 'stopped' : 'again' };
 };
 
-/** The rows without an answer whose next try is there: that one stands for it, so it is never there twice. */
-const withoutTriedAgain = (rows: readonly LedgerSendRecord[]): readonly LedgerSendRecord[] => {
-  if (!rows.some(row => row.answerWaits !== undefined)) return rows;
+/** The time of the oldest ENDED message the page of the queue holds: an ended one from before it has left the page by its age. */
+const endedSince = (queue: readonly QueuedMessage[]): number =>
+  Math.min(
+    ...queue
+      .filter(message => !isQueueWaiting(message.state) && message.state !== 'unconfirmed')
+      .map(message => Date.parse(message.enqueuedAt)),
+  );
+
+/**
+ * The rows without an answer whose next try stands for it, so it is never there twice. The machine gives an answer that ended with its ferret for good
+ * (its ledger row counts as open), but its message and its next try only among the newest of the queue: one that is older than all of those was tried
+ * again long ago. Only its age proves that: a queue read a moment before the ledger does not hold an answer that really waits either.
+ */
+const withoutTriedAgain = (
+  rows: readonly LedgerSendRecord[],
+  queue: readonly QueuedMessage[],
+): readonly LedgerSendRecord[] => {
   const ids = new Set(rows.map(row => row.sendId));
-  return rows.filter(row => row.answerWaits === undefined || !ids.has(nextTryOf(row.sendId)));
+  const triedAgain = (row: LedgerSendRecord): boolean => {
+    if (row.answerWaits !== undefined) return ids.has(nextTryOf(row.sendId));
+    if (!isSessionEndedTimeout(row) || row.queue !== undefined || row.by?.feature !== ANSWERS) return false;
+    const since = endedSince(queue);
+    return Number.isFinite(since) && Date.parse(row.acceptedAt) < since;
+  };
+  return rows.some(triedAgain) ? rows.filter(row => !triedAgain(row)) : rows;
 };
 
 /** Takes the pieces of a ledger row that contradict "the agent has it" off a row that arrived. */
@@ -350,7 +370,7 @@ export const joinQueue = (
   for (const message of queue)
     if (!seen.has(message.id))
       joined.push(answerThatWaits(undefined, message, takenBack, ferretStopped) ?? synthesize(message));
-  return withoutTriedAgain(joined);
+  return withoutTriedAgain(joined, queue);
 };
 
 /**
