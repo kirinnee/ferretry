@@ -14,6 +14,11 @@ export interface StartAdmission {
   /** Trusted harness fork output; the public start request has no such field. */
   readonly spendFromOffset?: number;
   readonly ferret?: FerretId;
+  /**
+   * Trusted, set by the fork service: the ferret this start is CUT FROM. A fork runs as the person but works in the old ferret's folder,
+   * so it takes the stamp of that ferret (none if it has none) and never reads the folder.
+   */
+  readonly stampFrom?: FerretId;
   /** Set by the service itself, never by a caller: this start waits in the line for the machine (`StartLine`) instead of launching. */
   readonly queue?: QueueWaitingFor;
   /** Set by the service itself: a waiting start whose turn came; only a decision from this process can be reused. */

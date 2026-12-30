@@ -11,7 +11,7 @@ import {
   ProjectRemoved,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
-import { kernelFolders } from './adapters/folders.ts';
+import { kernelExactCommonDirectory, kernelFolders } from './adapters/folders.ts';
 import { kernelStore } from './adapters/store.ts';
 import { type FileIndexDeps, filesRoutes } from './features/files/index.ts';
 import type { FerretChange } from './features/files/refresh.ts';
@@ -169,6 +169,7 @@ export const implementProjects = (
             id => kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),
             folder => machine.gitCommonDirectory(folder),
             () => machine.home(),
+            kernelExactCommonDirectory(kernel),
           ),
           // ONE instruction for a ferret in a project folder with no repository of its own, or in a linked worktree (never required).
           'launch.parts': () => [

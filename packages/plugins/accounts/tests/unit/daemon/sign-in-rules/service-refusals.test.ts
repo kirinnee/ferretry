@@ -177,10 +177,10 @@ describe('stage refusals', () => {
       ...DRAFT,
       scope: { kind: 'session', session: 'mvv6b4qw-49d0158d' },
     });
-    should(project.does).containEql('for ferrets in board project 6a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d');
+    should(project.does).containEql('for every ferret of Maple');
     should(project.rows).containEql({
       label: 'Who',
-      value: 'Ferrets in board project 6a1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+      value: 'Every ferret of Maple',
     });
     should(session.does).containEql("for one session's ferrets");
     should(session.rows).containEql({ label: 'Who', value: 'Session mvv6b4qw-49d0158d' });

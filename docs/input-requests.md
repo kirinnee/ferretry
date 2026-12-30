@@ -1863,6 +1863,30 @@ or nothing is typed:
 
 ### Standing rule fills: a sign-in the owner approved for any ferret
 
+An older rule for one project asks once before it can fill for newly started ferrets of that project. The Request names
+the site and project; until you answer and confirm Allow with your passkey, the ordinary sign-in request still asks each
+time. Allow signs the same rule again, with the same fields, pins, limits and end date. If less than an hour remains,
+renew it in Accounts instead; renewal gives it a new end date. No is kept for that revision: Accounts says “Asks each
+time for new ferrets of <project>” and offers “Allow it” to open the same passkey step later. An unanswered Request lasts
+15 minutes and can be asked again only a day after it expires. One Request is shared across devices and ferrets; the
+first answer wins. New project approvals explicitly say “for every ferret of <project>” and sign `projectFill: true` in
+the rule body. No unsigned list can allow a fill. Session rules, any-ferret rules and saved project secrets keep their
+existing behavior. Newly approved project rules live in their own file. For those rules: if you go back to an older
+version, saved sign-in rules ask again until you update. Rules left in the original file stay readable by that version.
+
+Both files keep format 1. A start, load, sweep or read moves nothing. A counted use keeps its ordinary usage write in
+the rule’s own file. An approval writes the newly signed project rule before removing its older copy; a restart sees
+only the higher revision. Revoke, narrowing and codes-off remove any stale old copy first. Damage in one file leaves
+the other file’s rules available. A write that would replace damaged data asks the adapter to preserve it first; this
+build cannot copy it through the kernel state port, so that write refuses and the damaged original stays untouched.
+
+If an older build made a different rule for the same sign-in, its original-file rule wins here. The same precedence
+keeps the merged store within 64 rules. A log line names each project-file rule left out; the next rule-file write
+removes that omitted copy before changing the original file, so revoking its winner cannot expose it after a crash.
+Two cross-version limits remain: making and revoking a rule entirely on the older build can expose the project file's
+rule again here; damage to an original file holding a later rule can leave the project's older rule in force until the
+original file is readable again. An older build cannot record those decisions in the project file it does not know.
+
 > **Needs `sign-in-rules.1`, which this build reports** now that the app draws the rule sheet and its inputs (R3c-6). A
 > daemon that did not report it would leave every sign-in a rule would cover as a normal input (invariant 32). How a rule
 > is made, pinned, suspended and revoked is [secrets › Standing sign-in rules](secrets.md#standing-sign-in-rules).
