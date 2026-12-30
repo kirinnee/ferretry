@@ -9,8 +9,6 @@ import { lazyDb } from './lib/lazy-db.ts';
 import { buildRoundsHalf } from './lib/rounds-half.ts';
 import { loopReferenceProvider } from './lib/reference-menu.ts';
 import { boardAdapter, ferretsAdapter } from './lib/rounds/adapters.ts';
-import { RunStore } from './lib/rounds/run-store.ts';
-import { LoopsStore } from './lib/store.ts';
 import { buildWatches } from './lib/watch/wiring.ts';
 import { watchRoutes } from './watch-routes.ts';
 
@@ -61,10 +59,8 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         asks: ports.asks,
         conversation: ports.conversation,
         watches: watches.service,
-        runs: new RunStore(new LoopsStore(db), db),
         board: boardAdapter(ports.board),
         ferrets: ferretsAdapter(needs.ferrets),
-        loopsOn: () => half !== undefined,
       });
       kickItems = ownerItems.kick;
 

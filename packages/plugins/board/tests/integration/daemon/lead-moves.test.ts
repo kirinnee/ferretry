@@ -141,10 +141,12 @@ describe('a lead says done', () => {
     await w.host.stop();
   });
 
-  test('a plan the owner answered "not now" stays parked, and the lead reads the command that ends it', async () => {
+  test('a plan the owner answered "not now" is put aside by its lead, stays there, and the lead reads the command that ends it', async () => {
     const w = await world();
     const id = await askedAbout(w);
     await answered(w, id, 'not-now');
+    expect((await w.flow(id)).stage).toBe('spec');
+    okay(await w.stage(id, 'parked'));
     await w.done('f1', 'the plan is written');
     expect((await w.flow(id)).stage).toBe('parked');
     expect(await story(w, id)).toContain('its done moved nothing: it is parked');

@@ -15,19 +15,21 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startOnFreePort } from '../../../../core/kernel/testing/free-port.ts';
 import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
-import { SHOWN_COMMANDS, SHOWN_FOR, type ShownCommand } from '../../contract/shown-commands.ts';
+import { SHOWN_COMMANDS, SHOWN_FOR } from '../../contract/shown-commands.ts';
+import { taskStageBuilt } from '../../daemon/lib/rounds/stage-command.ts';
+
+/** In the table still, and shown by nothing any more: what the owner's choice about a stopped loop typed. */
+const { taskStageWork: _work, taskDrop: _drop, taskSupersede: _supersede, ...STILL_SHOWN } = SHOWN_COMMANDS;
+const COMMANDS = { ...STILL_SHOWN, taskStageBuilt } as const;
+const FOR = { ...SHOWN_FOR, taskStageBuilt: 'holder' } as const;
+type ShownCommand = keyof typeof COMMANDS;
 
 /** The keys `type()` really ran; the last test says they are all of the table's. */
 const RAN = new Set<ShownCommand>();
 
-/** Who types: the person at the machine, the lead (holder of every task here), or the second ferret (owner of the supersede task). */
-type Actor = 'owner' | 'lead' | 'second';
-const SECOND_ID = 'mwbn0002-5e55c4ee';
-const SECOND_NAME = 'Bea';
-const ACTOR_OF = { owner: 'owner', lead: 'lead', holder: 'lead', 'owner-ferret': 'second' } as const satisfies Record<
-  string,
-  Actor
->;
+/** Who types: the person at the machine, or the lead (holder of every task here). */
+type Actor = 'owner' | 'lead';
+const ACTOR_OF = { owner: 'owner', lead: 'lead', holder: 'lead' } as const satisfies Record<string, Actor>;
 
 const ROOT = path.resolve(import.meta.dir, '../../../../..');
 const STAMP = '2026-12-23T00:00:00.000Z';
@@ -80,21 +82,17 @@ let admin = '';
 let env: Record<string, string> = {};
 let logs = '';
 /** The real id of each seeded task (the daemon issues them; `F12` is only the example the texts use). */
-const ids: Record<'round' | 'stage' | 'drop' | 'supersede' | 'watch', string> = {
+const ids: Record<'round' | 'stage' | 'watch', string> = {
   round: '',
   stage: '',
-  drop: '',
-  supersede: '',
   watch: '',
 };
 
-/** Five unrelated tasks: the Board refuses a task that looks like one it already has. */
+/** Three unrelated tasks: the Board refuses a task that looks like one it already has. */
 const TITLES = {
   watch: 'Polish the cedar bench',
   round: 'Paint the harbour fence',
   stage: 'Tune the brass clock',
-  drop: 'Mend the orchard gate',
-  supersede: 'Sweep the lantern tower',
 } as const;
 
 const OWNER_CONFIG: Readonly<Record<string, string>> = {
@@ -121,32 +119,26 @@ async function plant(): Promise<void> {
     await mkdir(path.dirname(path.join(home, 'config', file)), { recursive: true });
     await writeFile(path.join(home, 'config', file), text);
   }
-  // The lead and a second ferret (the owner of the supersede task): records as a daemon that had started them left them (the shape the
-  // realworld rigs plant), working in `leadFolder`.
-  for (const [id, name] of [
-    [LEAD_ID, LEAD_NAME],
-    [SECOND_ID, SECOND_NAME],
-  ] as const) {
-    const folder = path.join(home, 'state', 'ferrets', id);
-    await mkdir(folder, { recursive: true, mode: 0o700 });
-    await writeFile(
-      path.join(folder, 'ferret.json'),
-      `${JSON.stringify({
-        format: 1,
-        id,
-        name,
-        role: 'lead',
-        harness: 'claude-code',
-        runner: 'tmux',
-        runtime: RUNTIME,
-        folder: leadFolder,
-        state: 'stopped',
-        createdAt: STAMP,
-        stateAt: STAMP,
-      })}\n`,
-      { mode: 0o600 },
-    );
-  }
+  // The lead: a record as a daemon that had started it left it (the shape the realworld rigs plant), working in `leadFolder`.
+  const folder = path.join(home, 'state', 'ferrets', LEAD_ID);
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+  await writeFile(
+    path.join(folder, 'ferret.json'),
+    `${JSON.stringify({
+      format: 1,
+      id: LEAD_ID,
+      name: LEAD_NAME,
+      role: 'lead',
+      harness: 'claude-code',
+      runner: 'tmux',
+      runtime: RUNTIME,
+      folder: leadFolder,
+      state: 'stopped',
+      createdAt: STAMP,
+      stateAt: STAMP,
+    })}\n`,
+    { mode: 0o600 },
+  );
 }
 
 /** Another program can take the picked port before fyd binds it: then once more on a fresh one. Any other failure is red at once. */
@@ -237,7 +229,7 @@ async function stop(): Promise<void> {
 async function fy(args: readonly string[], as: Actor = 'owner') {
   const cli = Bun.spawn([process.execPath, path.join(ROOT, 'packages/cli/bin/fy.ts'), ...args], {
     cwd: temp,
-    env: { ...env, FY_TOKEN: admin, ...(as === 'owner' ? {} : { FY_SESSION_ID: as === 'lead' ? LEAD_ID : SECOND_ID }) },
+    env: { ...env, FY_TOKEN: admin, ...(as === 'owner' ? {} : { FY_SESSION_ID: LEAD_ID }) },
     stdout: 'pipe',
     stderr: 'pipe',
     timeout: 60_000,
@@ -256,14 +248,13 @@ const words = (line: string): string[] =>
 
 /** The shown line for `key` and the task, its placeholders filled with real values; nothing may stay in angle brackets. */
 const filled = (key: ShownCommand, task: string, digest?: string): string => {
-  const line = SHOWN_COMMANDS[key](task)
+  const line = COMMANDS[key](task)
     .replaceAll('<path>', leadFolder)
     .replaceAll('<builder-runtime>', RUNTIME)
     .replaceAll('<reviewer-runtime>', RUNTIME2)
     .replaceAll('<command>', 'true')
     .replaceAll('<name>', LEAD_NAME)
     .replaceAll('<why>', 'not needed any more')
-    .replaceAll('<what changed>', 'sort the oak ledger instead')
     .replaceAll('<issue>', 'iss-1')
     .replaceAll('<digest>', digest ?? '<digest>');
   expect(line, `${key} still holds a placeholder`).not.toMatch(/<[^>]+>/u);
@@ -282,8 +273,8 @@ async function type(
 ) {
   RAN.add(key);
   const line = `${filled(key, task, options.digest)}${options.also ?? ''}`;
-  const answer = await fy(words(line).slice(1), ACTOR_OF[SHOWN_FOR[key]]);
-  const said = `${line} (as ${SHOWN_FOR[key]}) exited ${String(answer.code)}: ${answer.err}${answer.out}`;
+  const answer = await fy(words(line).slice(1), ACTOR_OF[FOR[key]]);
+  const said = `${line} (as ${FOR[key]}) exited ${String(answer.code)}: ${answer.err}${answer.out}`;
   if (options.refusal !== undefined && answer.code !== 0) {
     expect(answer.code, said).toBe(1);
     expect(`${answer.err}${answer.out}`, said).toMatch(options.refusal);
@@ -306,14 +297,12 @@ async function owner(args: readonly string[]): Promise<void> {
 
 /**
  * Moves the seeded tasks to the state their command acts on, with the Board's own owner commands (triage, spec, approve, stage)
- * on the running daemon. The stalled-with-an-owner-hold state itself cannot be reached by a command (only a tripped round makes it;
- * the unit tests of the hold route prove it), so `task stage … work` runs on a task the owner PARKED (a real resume target) and
- * `task drop` on a task still open.
+ * on the running daemon.
  */
 async function advance(): Promise<void> {
   const spec = await file('pine-spec.md', SPEC);
   const triage = ['--kind', 'make', '--size', 'small', '--risk', 'low'];
-  for (const id of [ids.round, ids.stage, ids.supersede]) {
+  for (const id of [ids.round, ids.stage]) {
     const triaged = await fy(['task', 'triage', id, ...triage], id === ids.round ? 'lead' : 'owner');
     if (triaged.code !== 0)
       throw new Error(`fy task triage answered ${String(triaged.code)}: ${triaged.err}${triaged.out}`);
@@ -321,9 +310,6 @@ async function advance(): Promise<void> {
     await owner(['task', 'spec', id, '--file', spec]);
     await owner(['task', 'approve', id]);
   }
-  // parked from work: the stage move records where it resumes (`resumeTo`).
-  for (const id of [ids.stage, ids.supersede])
-    await owner(['task', 'stage', id, 'parked', '--reason', 'waiting on the oak ledger']);
 }
 
 beforeAll(async () => {
@@ -343,9 +329,8 @@ beforeAll(async () => {
   const made = await fy(['topic', 'new', '--file', page], 'lead');
   const topic = /#(T\d+)/u.exec(made.out)?.[1];
   if (topic === undefined) throw new Error(`fy topic new answered ${String(made.code)}: ${made.err}${made.out}`);
-  // Five real tasks through the real `fy task new`; the ids are the daemon's.
+  // Three real tasks through the real `fy task new`; the ids are the daemon's.
   for (const key of Object.keys(ids) as (keyof typeof ids)[]) {
-    // The supersede task is made by the second ferret, so it is that ferret's task (its owner); the lead holds it (the assignee).
     const made = await fy(
       [
         'task',
@@ -363,7 +348,7 @@ beforeAll(async () => {
         ...(key === 'watch' ? ['--thread', topic] : []),
         '--json',
       ],
-      key === 'supersede' ? 'second' : key === 'watch' ? 'lead' : 'owner',
+      key === 'watch' ? 'lead' : 'owner',
     );
     if (made.code !== 0)
       throw new Error(
@@ -392,9 +377,7 @@ describe('every command Loops shows runs against a real daemon', () => {
     const shown = await type('watchShow', ids.watch);
     expect(shown.out).toContain('WAITING FOR THE OWNER');
     // The status line itself names the approve command, with the digest it printed on its last line.
-    expect(shown.out).toContain(
-      SHOWN_COMMANDS.watchApprove(ids.watch, /digest: ([0-9a-f]+)/u.exec(shown.out)?.[1] ?? '?'),
-    );
+    expect(shown.out).toContain(COMMANDS.watchApprove(ids.watch, /digest: ([0-9a-f]+)/u.exec(shown.out)?.[1] ?? '?'));
   }, 90_000);
 
   test('watch approve: the unreadable-card fallback (with the real digest) approves the watch', async () => {
@@ -428,16 +411,10 @@ describe('every command Loops shows runs against a real daemon', () => {
     await type('roundShow', ids.round);
   }, 90_000);
 
-  test('task stage work: the owner’s More rounds on a task the rounds stopped', async () => {
-    await type('taskStageWork', ids.stage);
+  test('task stage built: the lead moves the task whose rounds passed', async () => {
+    await type('taskStageBuilt', ids.stage);
     const after = await fy(['task', 'show', ids.stage, '--json']);
-    expect(stageOf(after.out)).toBe('work');
-  }, 90_000);
-
-  test('task drop: drops a task the rounds stopped', async () => {
-    await type('taskDrop', ids.drop);
-    const after = await fy(['task', 'show', ids.drop, '--json']);
-    expect(stageOf(after.out)).toBe('dropped');
+    expect(stageOf(after.out)).toBe('built');
   }, 90_000);
 
   // DECLARED GAP: no issue can be seeded without a live reviewer: the command's syntax is proved, its success is not. It is typed as the lead
@@ -457,22 +434,12 @@ describe('every command Loops shows runs against a real daemon', () => {
     await type('loopHalt', ids.round);
   }, 90_000);
 
-  test('task supersede: the holder (the lead) is refused, then the task’s owner ferret writes the new spec', async () => {
-    // The rule is pinned once: a helper does not supersede a spec.
-    const refused = await fy(['task', 'supersede', ids.supersede, '--words', 'sort the oak ledger instead'], 'lead');
-    expect(refused.code).not.toBe(0);
-    expect(`${refused.err}${refused.out}`).toContain('a helper does not supersede');
-    await type('taskSupersede', ids.supersede);
-    const after = await fy(['task', 'show', ids.supersede, '--json']);
-    expect(stageOf(after.out)).toBe('spec');
-  }, 90_000);
-
   test('resume: the lead names a ferret and the daemon takes it up (its login is not signed in here, so the launch itself is refused)', async () => {
     await type('ferretResume', ids.round, { refusal: /was not started: Login claude-you needs sign-in/u });
   }, 90_000);
 
   test('every key of the table was run, as the one it is for', () => {
-    expect([...RAN].map(String).sort()).toEqual(Object.keys(SHOWN_COMMANDS).sort());
+    expect([...RAN].map(String).sort()).toEqual(Object.keys(COMMANDS).sort());
   });
 });
 

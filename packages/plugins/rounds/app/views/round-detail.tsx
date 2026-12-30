@@ -1,6 +1,5 @@
-import { AskIdSchema, askBuzzPath } from '@ferretry/core-asks/contract/v2';
-import { useOptionalRouter, useRead } from '@ferretry/app';
-import { Button, RouteLink, useNow } from '@ferretry/app/ui';
+import { useRead } from '@ferretry/app';
+import { Button, useNow } from '@ferretry/app/ui';
 import { endpointsClient, type PanelProps, type PluginClient } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import {
@@ -64,24 +63,6 @@ export const inMachine = (path: string): string => {
   return match === null ? path : `/d/${match[1]}${path}`;
 };
 
-/** The breaker's agenda item on THIS machine: a tap goes through the shell's router (a plain `RouteLink` with no router is inert). */
-function InboxLink({ askId }: { readonly askId: string }): ReactNode {
-  const router = useOptionalRouter();
-  return (
-    <RouteLink
-      className="fy-round-detail__link"
-      onNavigate={to => router?.navigate(to)}
-      to={inMachine(askBuzzPath('', AskIdSchema.parse(askId.slice(1))))}
-    >
-      {askId}
-    </RouteLink>
-  );
-}
-
-/** A sentence with `commands` in backticks: the commands are set in code, and no backtick is shown. */
-const commandWords = (sentence: string): ReactNode =>
-  sentence.split('`').map((part, index) => (index % 2 === 1 ? <code key={part}>{part}</code> : part));
-
 /** The panel's read-only sections; a task with neither rounds nor a watch contributes no DOM. */
 export function RoundDetailSections({
   detail,
@@ -91,7 +72,7 @@ export function RoundDetailSections({
   readonly now: number;
 }): ReactNode {
   if (detail.run === null && detail.round === null && detail.watch === null) return null;
-  const { run, round, watch, judge, breaker } = detail;
+  const { run, round, watch, judge } = detail;
   return (
     <div className="fy-round-detail">
       {run === null && round === null ? null : (
@@ -173,31 +154,6 @@ export function RoundDetailSections({
                   <p>Now: {judge.waiting}</p>
                 </>
               ) : null}
-            </section>
-          )}
-          {breaker === null ? null : (
-            <section aria-label="Breaker choices">
-              <h4 className="fy-round-detail__subheading">The breaker needs a choice</h4>
-              <p>
-                {breaker.askId === null ? (
-                  'The item for your choice is being raised.'
-                ) : (
-                  <>
-                    Choose on the item on your agenda <InboxLink askId={breaker.askId} />.
-                  </>
-                )}
-              </p>
-              {breaker.hold === null ? null : <p data-hold="">{commandWords(breaker.hold)}</p>}
-              <ul className="fy-round-detail__list">
-                {breaker.choices.map(choice => (
-                  <li key={choice.choice}>
-                    <span>
-                      <strong>{choice.label}</strong>
-                      <span className="fy-round-detail__quiet">{choice.description}</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
             </section>
           )}
         </section>

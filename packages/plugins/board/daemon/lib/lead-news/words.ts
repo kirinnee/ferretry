@@ -33,6 +33,10 @@ export const begunLine = (task: Named): string =>
 export const helperDoneLine = (task: Pick<Task, 'id' | 'links' | 'work'>, helper: string): string =>
   `${helper} says ${formatTaskRef(task)} is done${livePrs(task).some(prStillOpen) ? ', and its pull request is still open' : ''} (next: ${move(task, 'done')}).`;
 
+/** A helper ended with no done, and the task is still its own: its lead takes it or hands it on. */
+export const helperLeftLine = (task: Named, helper: string): string =>
+  `${helper} has ended and still has ${formatTaskRef(task)} (next: fy task claim ${task.id}).`;
+
 /** Its lead's own done moved nothing. */
 export const staysLine = (task: Named, { why, next }: DoneStays): string =>
   `${formatTaskRef(task)} is still open after your done: ${why} (next: ${next}).`;
@@ -46,6 +50,10 @@ export const helperOnLine = (task: Named, helper: string, held: Pick<NewHold, 'k
   held.kind === 'waits'
     ? `${helper} started on ${formatTaskRef(task)}, which stays in Triage while it waits for another task (next, once that is finished: ${move(task, 'work')}).`
     : `${helper} started on ${formatTaskRef(task)}. ${held.sentence}`;
+
+/** The task above it went on, and nothing holds this one any more. */
+export const partFreeLine = (task: Named): string =>
+  `${formatTaskRef(task)} may begin now (next: ${move(task, 'work')}).`;
 
 /** The Board gives a task no ferret by itself; `why` is the reason in its story. */
 export const waitsLine = (task: Named, why: string): string => `${formatTaskRef(task)} waits: ${why}.`;
