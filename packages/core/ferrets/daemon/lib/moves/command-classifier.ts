@@ -68,8 +68,9 @@ function splitSegments(command: string): readonly string[] {
 /**
  * The commands of a program as a shell counts them: what stands in quotes is a word of its command (`fy job run -- 'cd x && make'` is
  * ONE). `undefined` where this simple reading could be wrong: a quote left open, a comment, a here-document, `$'…'`, a command inside another.
+ * With `|` among the joints, the stages of a pipeline are told apart too.
  */
-function commandsOf(program: string): readonly string[] | undefined {
+function commandsOf(program: string, joints = /[;&\n]/u): readonly string[] | undefined {
   const parts: string[] = [];
   let part = '';
   let quote = '';
@@ -88,8 +89,8 @@ function commandsOf(program: string): readonly string[] | undefined {
       part += mark;
     } else if (mark === '#' || program.startsWith('<<', at)) {
       return undefined;
-    } else if (/[;&\n]/u.test(mark) || program.startsWith('||', at)) {
-      if (mark === '|') at++;
+    } else if (joints.test(mark) || program.startsWith('||', at)) {
+      if (program.startsWith('||', at)) at++;
       parts.push(part);
       part = '';
     } else {
@@ -472,39 +473,75 @@ function shellProgram(argv: string): string | undefined {
   return programText(argv.slice(flag.index + flag[0].length).trim());
 }
 
+/** The calls a shell is asked about. */
+export interface CallsBelow {
+  readonly isCall: (command: string) => boolean;
+  /** What a call begins, by name; `undefined` for one that begins nothing. */
+  readonly starts: (command: string) => string | undefined;
+  /** The names of those that are PROVED to run below the shell. */
+  readonly running: readonly string[];
+}
+
+/** The one call that asks for the move and is known to run. */
+const THE_MOVE: CallsBelow = {
+  isCall: isMoveRequest,
+  starts: command => (isMoveRequest(command) ? 'move' : undefined),
+  running: ['move'],
+};
+
+const strungTogether = /\|\||&&|[;&\n]/;
+
 /**
- * What a shell that was running a move request would still be doing besides it: the shell's program with the `fy` call's
- * segment taken out, classified as usual. `safe_to_kill` means nothing else is lost (`fy ferret move me`, `cd x && fy ferret move me`);
+ * Every command of a shell's program, those of the shells inside it too; `undefined` when one cannot be read. A pipeline's stages are separate
+ * processes, each judged on its own by the gate, so a single `|` does not split here: only what `;`, `&&`, `||`, `&` or a newline
+ * string together is the shell's own work.
+ */
+function commandsWithin(argv: string, reading: CommandReading): readonly string[] | undefined {
+  const program = shellProgram(argv);
+  if (program === undefined || program === '' || (reading === 'lossy' && program.includes(LOSSY_MARK)))
+    return undefined;
+  const text = program.replace(harmlessRedirect, '');
+  const found: string[] = [];
+  for (const part of commandsOf(text) ?? text.split(strungTogether)) {
+    const command = part.trim();
+    // A nested `sh -c "fy ferret move me"` is the same question one shell deeper.
+    const inner = shellProgram(command) === undefined ? [command] : commandsWithin(command, reading);
+    if (inner === undefined) return undefined;
+    found.push(...inner.filter(Boolean));
+  }
+  return found;
+}
+
+/**
+ * Whether a call that begins something has not begun: more of that name stand in the commands than run. Every stage of a pipeline is a call of
+ * its own, as each is a process of its own; and one that runs and stands in none of the commands (a hook started it) proves nothing about them.
+ */
+function hasCallToStart(commands: readonly string[], { starts, running }: CallsBelow): boolean {
+  const called = commands
+    .flatMap(command => commandsOf(command, /[;&\n|]/u) ?? command.split('|'))
+    .map(starts)
+    .filter(name => name !== undefined);
+  const count = (names: readonly string[], wanted: string): number => names.filter(name => name === wanted).length;
+  return called.some(name => count(called, name) > count(running, name));
+}
+
+/**
+ * What a shell that was running a move request would still be doing besides it: the shell's program with the `fy` call taken out,
+ * classified as usual. `safe_to_kill` means nothing else is lost (`fy ferret move me`, `cd x && fy ferret move me`);
  * `git stash && fy ferret move me && git stash pop` or a `while …; do …; fy ferret move me; done` loop is not.
+ * A call that has not begun yet ({@link hasCallToStart}) would be lost with the shell too.
  * A shell whose program cannot be read (a script file, a lossy text with a possible newline) is `unknown`.
  */
 export function classifyAroundMoveRequest(
   argv: string,
   reading: CommandReading = 'lossy',
-  isCall: (segment: string) => boolean = isMoveRequest,
+  calls: CallsBelow = THE_MOVE,
 ): InflightVerdict {
-  const program = shellProgram(argv);
-  if (program === undefined || program === '' || (reading === 'lossy' && program.includes(LOSSY_MARK)))
-    return 'unknown';
-  // A pipeline's stages are separate processes, each judged on its own by the gate, so a single `|` does not split here:
-  // only the commands strung together with `;`, `&&`, `||`, `&` or a newline are the shell's own work.
-  const read = program.replace(harmlessRedirect, '');
-  const strung = /\|\||&&|[;&\n]/;
-  const rest = (commandsOf(read) ?? read.split(strung))
-    .map(command => command.trim())
-    .filter(command => !isCall(command))
-    // A shell inside is asked the same question whole; any other command is judged piece by piece, whatever its quotes hold.
-    .flatMap(command => (shellProgram(command) === undefined ? command.split(strung) : [command]))
-    .map(segment => segment.trim())
-    .filter(segment => segment !== '' && !isCall(segment));
+  const commands = commandsWithin(argv, reading);
+  if (commands === undefined || hasCallToStart(commands, calls)) return 'unknown';
+  // Any other command is judged piece by piece, whatever its quotes hold.
+  const rest = commands.filter(command => !calls.isCall(command)).flatMap(command => splitSegments(command));
   return rest.length === 0
     ? 'safe_to_kill'
-    : worstVerdict(
-        rest.map(segment =>
-          // A nested `sh -c "fy ferret move me"` is the same question one shell deeper.
-          shellProgram(segment) === undefined
-            ? classifySegment(segment, reading === 'lossy')
-            : classifyAroundMoveRequest(segment, reading, isCall),
-        ),
-      );
+    : worstVerdict(rest.map(segment => classifySegment(segment, reading === 'lossy')));
 }

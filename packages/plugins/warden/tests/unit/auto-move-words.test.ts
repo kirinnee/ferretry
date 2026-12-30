@@ -90,6 +90,16 @@ describe('what a moved ferret is told of the jobs that were stopped for it', () 
     ]);
   });
 
+  it('should not hand back a line that would start a job twice that it had kept and that still runs', () => {
+    // Act
+    const words = move("fy job run --name a -- make && fy job run --name b -- 'make b'");
+
+    // Assert
+    should(words.split('\n').slice(1)).eql([
+      "- what is left of 'fy job run --name a -- make && fy job run --name b -- '\\''make b'\\''' (a job it had kept may still run: `fy job ls` shows it, so do not start that one twice)",
+    ]);
+  });
+
   it('should only tell of a job that waits for a person, never say that it was started again or has to be', () => {
     // Act
     const words = move('gh auth login --web');

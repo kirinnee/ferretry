@@ -181,6 +181,51 @@ describe('an attachment to a kept job, as the gate sees it', () => {
       should(verdicts('/bin/bash ./all.sh -c fy job attach build', call)).deepEqual([undefined, false]);
     });
 
+    it('should not know a shell with a second kept job to start, and know one whose kept jobs all run', () => {
+      const run = (name: string) => `fy job run --name ${name} -- 'make ${name}'`;
+      const known = (command: string, ...below: string[]) => {
+        const calls = below.map((argv, at) => row(6002 + at, 6001, argv));
+        const all = calls.map(({ pid }) => ({ pid, jobId: `abc123abc${String(pid)}`, jobName: 'one' }));
+        return [claudeShell(command), claudeShell(command, 'bash', ''), codex(command)].map(
+          shell => gateInflight(report(inventory(pane(row(6001, 5001, shell), ...calls), all))).proceed,
+        );
+      };
+      const [HELD, FREE] = [
+        [false, false, false],
+        [true, true, true],
+      ];
+      const nested = (command: string) => `bash -c "${command}"`;
+      for (const joined of [' && ', '; ', ' || ', '\n', ' & '])
+        for (const shape of [(command: string) => command, nested])
+          should(known(shape(run('a') + joined + run('b')), 'fy job run --name a')).deepEqual(HELD);
+      should(known(`fy job attach a; ${run('b')}`, 'fy job attach a')).deepEqual(HELD);
+      should(known(`${nested(run('a'))}; ${nested(run('b'))}`, 'fy job run --name a')).deepEqual(HELD);
+      // Two run below it, but one of them only looks on: the third call is still to come.
+      should(known(`fy job attach a & ${run('b')} && ${run('c')}`, 'fy job attach a', 'fy job run --name b')).deepEqual(
+        HELD,
+      );
+
+      should(known(`${run('a')} & ${run('b')}`, 'fy job run --name a', 'fy job run --name b')).deepEqual(FREE);
+      // Each stage of a pipe is a call of its own, and all of them run at once.
+      const [a, b] = ['fy job run --name a -- make a', 'fy job run --name b -- make b'];
+      should(known(`${run('a')} | ${run('b')} && ${run('c')}`, a, b)).deepEqual(HELD);
+      should(known(`${run('a')} | ${run('b')}`, a, b)).deepEqual(FREE);
+      // One that a hook of the person started stands in no command of the shell.
+      should(known(`${run('a')} && ${run('b')}`, a, 'fy job run --name hook -- watch')).deepEqual(HELD);
+      should(known(`${run('a')} && ${run('a')}`, a)).deepEqual(HELD);
+      should(known("fy job run --name 'a' -- make", 'fy job run --name=a -- make')).deepEqual(FREE);
+      // Without a name it is known by the job's own command; a pipe in that command is no stage of the shell's.
+      const [make, test] = ["fy job run -- 'make | tee log'", 'fy job run -- "bun test"'];
+      should(known(make, 'fy job run -- make | tee log')).deepEqual(FREE);
+      should(known(`${make} && ${test}`, 'fy job run -- make | tee log')).deepEqual(HELD);
+      should(known(`${make} && ${test}`, 'fy job run -- make | tee log', 'fy job run -- watch')).deepEqual(HELD);
+      // A name is enough: the shell has put the value where the variable stood.
+      should(known('fy job run --name a -- "cd $DIR && make"', 'fy job run --name a -- cd /w && make')).deepEqual(FREE);
+      should(known('fy job run -- "cd $DIR && make"', 'fy job run -- cd /w && make')).deepEqual(HELD);
+      // One that waits to look at a job again loses a view, not the job.
+      should(known(`${run('a')}; fy job attach b`, 'fy job run --name a')).deepEqual(FREE);
+    });
+
     it('should not know a shell with another program below it: beside the kept job, behind a pipe, or after the kept one ended', () => {
       const shell = claudeShell('fy job run --name build -- make');
       should(verdicts(shell, call, row(6003, 6001, 'make install'))).deepEqual([undefined, false]);

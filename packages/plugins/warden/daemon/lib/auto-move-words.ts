@@ -48,11 +48,15 @@ const jobName = (job: AgentJob): string => {
     .slice(0, 24);
   return stem === '' ? 'job' : stem;
 };
+/** A command that keeps jobs by itself, one after the other: the first lives on, so the whole line is not the one to give back. */
+const KEEPS_ITS_OWN = /\bjob run\b/u;
 /** The line that starts a stopped job again, where it outlives the next move. Started with the mask in it, a command would run with the mask. */
 const startAgain = (job: StoppedJob): string =>
   (job.command.length > COMMAND_MAX
     ? `fy job run --name ${jobName(job)} -- '<its command>' (it began with ${quoted(job.command.slice(0, 120))})`
-    : `fy job run --name ${jobName(job)} -- ${quoted(job.command)}`) +
+    : KEEPS_ITS_OWN.test(job.command)
+      ? `what is left of ${quoted(job.command)} (a job it had kept may still run: \`fy job ls\` shows it, so do not start that one twice)`
+      : `fy job run --name ${jobName(job)} -- ${quoted(job.command)}`) +
   (job.masked === true ? ' (a secret in it is not shown: write it as you did)' : '');
 
 const list = (jobs: readonly StoppedJob[]): string => jobs.map(job => `- ${startAgain(job)}`).join('\n');
