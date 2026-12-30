@@ -395,6 +395,37 @@ describe('while another tab is on show', () => {
     expect([events.size, heard.size]).toEqual([0, 0]);
     expect(quietClient({ call: async () => ({}) }, shown).subscribe).toBeUndefined();
   });
+
+  it('hears that the event stream came back only once it is shown, however often it went meanwhile', () => {
+    const { store, show, heard } = tabs('chat');
+    const lines = new Set<(live: boolean) => void>();
+    const client = {
+      call: async () => ({}),
+      subscribe: () => () => undefined,
+      feed: {
+        isLive: () => true,
+        subscribeLive: (listener: (live: boolean) => void) => {
+          lines.add(listener);
+          return () => void lines.delete(listener);
+        },
+      },
+    };
+    const shown = { now: () => store.active() === 'topics.topic', subscribe: store.subscribe };
+    const { feed } = quietClient(client as never, shown);
+    const told: boolean[] = [];
+    const off = feed?.subscribeLive(live => told.push(live)) as () => void;
+    const say = (live: boolean) => {
+      for (const line of [...lines]) line(live);
+    };
+    for (const live of [false, true, false, true]) say(live);
+    expect([feed?.isLive(), told]).toEqual([true, []]);
+    show('topics.topic');
+    expect(told).toEqual([true]);
+    say(false);
+    expect(told).toEqual([true, false]);
+    off();
+    expect([lines.size, heard.size]).toEqual([0, 0]);
+  });
 });
 
 describe('the cards of one ferret', () => {

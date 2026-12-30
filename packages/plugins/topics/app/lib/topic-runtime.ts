@@ -3,8 +3,8 @@ import { daemonOfClient } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { TopicCall } from '../../contract/index.ts';
 
-/** The machine's client, with its events where the shell hands them. */
-export type TopicClient = TopicCall & Partial<Pick<PluginClient, 'subscribe'>>;
+/** The machine's client, with its events, and whether they come at all, where the shell hands them. */
+export type TopicClient = TopicCall & Partial<Pick<PluginClient, 'subscribe' | 'feed'>>;
 
 export interface TopicRuntime {
   readonly client: TopicClient;
