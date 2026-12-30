@@ -79,8 +79,6 @@ export interface ItemsDeps {
     waiting(): Promise<readonly WatchFacts[]>;
     /** One watch, or `undefined` when the task has none. */
     read(task: string): Promise<WatchFacts | undefined>;
-    /** A waiting watch starts by itself when the rules of a start without a yes hold: `true` when it did. */
-    startAlone(task: string): Promise<boolean>;
     /** A person dismissed the question of this waiting watch: a start without a yes stays closed to it. */
     turnedAway(task: string): Promise<void>;
   };
@@ -219,12 +217,8 @@ export class OwnerItems {
     );
     for (const watch of waiting) {
       await this.each('a watch item could not be raised', watch.task, async () => {
-        // An older watch that waits starts by itself when the rules of a start without a yes hold (and its question was never refused): the open
-        // question then closes in the pass that follows, so no late press meets a watch that runs.
-        if (!(await this.refused(asks, watch)) && (await this.deps.watches.startAlone(watch.task))) {
-          this.#again = true;
-          return;
-        }
+        // A question the owner turned away (No, Not needed) bars the watch for a ferret for good: written here, where it is seen.
+        await this.refused(asks, watch);
         // A digest that comes BACK (the folder went elsewhere and returned) is asked again under a new key: an item Loops itself closed is
         // never reopened. One the owner dismissed is never asked again.
         for (let time = 1; time <= MAX_ASKED; time += 1) {
@@ -305,7 +299,7 @@ export class OwnerItems {
     }
   }
 
-  /** Whether the owner refused this watch's question ("Not needed" or a dismissed item): a watch he turned away never starts by itself. */
+  /** Whether the owner refused this watch's question ("Not needed" or a dismissed item): a watch he turned away is barred for a ferret, only he starts it again. */
   private async refused(asks: ItemsAsks, watch: WatchFacts): Promise<boolean> {
     for (let time = 1; ; time += 1) {
       const known = await this.known(asks, watchAskKey(watch.task, watch.digest, time));

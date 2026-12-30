@@ -86,8 +86,6 @@ export const itemsRig = () => {
     /** What the session of every lead is, when a test says so. */
     leadState: undefined as 'alive' | 'ended' | 'waiting' | 'unknown' | undefined,
     asksOff: false,
-    /** A waiting watch that starts by itself: the test sets what happens to the row. */
-    startAlone: undefined as ((task: string) => Promise<boolean>) | undefined,
   };
   const told: { ferret: string; sendId: string; message: string }[] = [];
   const warnings: string[] = [];
@@ -99,7 +97,6 @@ export const itemsRig = () => {
           w => w.state === 'active' && w.approval === 'pending' && w.folder !== undefined,
         ),
       read: async task => world.watches.get(task),
-      startAlone: async task => (await world.startAlone?.(task)) ?? false,
       turnedAway: async () => undefined,
     },
     board: { about: async task => world.tasks.get(task) },

@@ -252,7 +252,7 @@ export function itemProblems(item: ItemBase): readonly (readonly [path: string, 
         'now',
         'now has one paragraph: say first what this is and how it stands, then an empty line, then what they do',
       ]);
-    else if (needOf(item.now) === undefined)
+    else if (needOf(item.now, item.type) === undefined)
       problems.push([
         'now',
         'now ends in a list, a quote or a drawing: end it with one plain sentence that says what they do',
