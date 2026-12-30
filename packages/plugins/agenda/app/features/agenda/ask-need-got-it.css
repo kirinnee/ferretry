@@ -32,7 +32,7 @@
   display: none;
 }
 /* A NOTICE rolls, and its Got it (and the ways) stay at the foot of the window, in the flow at the end: the last line is never under it. */
-.fy-ask-sheet[data-ask-notice] section[data-ask-answers] {
+.fy-ask-sheet[data-ask-notice] section[data-asks-nothing] {
   position: sticky;
   bottom: 0;
   z-index: 2;
