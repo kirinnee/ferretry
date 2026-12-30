@@ -910,3 +910,34 @@ describe('an open question of another ferret goes along and is still answered to
     expect(await stateOf(item)).toBe('open');
   });
 });
+
+describe('what the owner said about the word stands over every join before it', () => {
+  const setWord = async (id: AskId, word: 'own' | 'ask') =>
+    await raw("UPDATE ask_objects SET body_json = json_set(body_json, '$.autonomy', ?) WHERE ask_id = ?", [
+      word,
+      number(id),
+    ]);
+
+  for (const order of ['T9 first', 'T11 first'] as const)
+    test(`T4 goes on by itself, T9 asks and is joined, the owner says ask himself, T11 goes on by itself and is joined: undoing ${order} never gives T4 its own word back`, async () => {
+      const t4 = await made();
+      const t9 = await made();
+      const t11 = await made();
+      await setWord(t4, 'own');
+      await setWord(t9, 'ask');
+      await setWord(t11, 'own');
+      tick += 1;
+      await topics.joinTopics('host', t4, { from: [t9] });
+      expect((await bodyOf(t4)).autonomy).toBe('ask');
+      // The owner says ask on T4 himself: the word is the same, only the note shows that he spoke.
+      tick += 1;
+      await topics.noteOwnerWord(t4);
+      tick += 1;
+      await topics.joinTopics('host', t4, { from: [t11] });
+      for (const id of order === 'T9 first' ? [t9, t11] : [t11, t9]) {
+        tick += 1;
+        await topics.unjoinTopic('host', id);
+        expect((await bodyOf(t4)).autonomy).toBe('ask');
+      }
+    });
+});
