@@ -683,7 +683,16 @@ export function AskPage({
     if (standsOn !== undefined && deck === undefined) onItem?.({ ...subject, id: standsOn });
   }, [opened, id, standsOn, deck, onItem, subject]);
   /** What is approved on this item: one thing at the bottom, several each in its own tab (`item/item-acts.tsx`). */
-  const acts = useItemActs(runtime, round.kind === 'ready' ? round.round : undefined, readAgain);
+  const acts = useItemActs(runtime, round.kind === 'ready' ? round.round : undefined, readAgain, {
+    holds: () => boxHolds(composer()) ?? (composer()?.messageWith === undefined ? tooLong(words()) : undefined),
+    stands: () => words() !== '' || composer()?.holdsMore?.() === true,
+    // The program keeps the words of a yes and opens no file: with a file in the box all of it follows as a message.
+    take: inAnswer => goingAlong(inAnswer && composer()?.holdsMore?.() !== true),
+    went: said => {
+      if (text.trim() === said) setText(() => '');
+      else emptyBoxOf(composer(), true, said);
+    },
+  });
   const act = round.kind !== 'ready' ? undefined : bottomAct(acts);
   /** The Requests it shows. One alone: its card stands under "Now" and its own buttons at the bottom, whatever tab is open. */
   const requests = itemRequestsOf(round.kind === 'ready' ? round.round : undefined, acts);
