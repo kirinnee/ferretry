@@ -22,6 +22,7 @@ import * as closing from './closing.ts';
 import * as joining from './joining.ts';
 import * as items from './joining-items.ts';
 import * as standing from './standing-pass.ts';
+import * as reopening from './reopen-pass.ts';
 import * as ending from './end-standing.ts';
 import * as deleting from './deleting.ts';
 import * as tidy from './tidy.ts';
@@ -300,6 +301,11 @@ export class TopicsService {
   /** What is due for the questions that stand with another's: told, or open again. */
   standingPass(...args: Rest<typeof standing.standingPass>) {
     return standing.standingPass(this.#ctx, ...args);
+  }
+
+  /** What is joined already between ferrets that are not one above the other is open again at its own ferret, once. */
+  reopenPass(...args: Rest<typeof reopening.reopenPass>) {
+    return reopening.reopenPass(this.#ctx, ...args);
   }
 
   reconcileArchivedTopics(...args: Rest<typeof lifecycle.reconcileArchivedTopics>) {
