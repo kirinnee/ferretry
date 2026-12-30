@@ -185,4 +185,65 @@ describe('registerNotices', () => {
     expect((await asks.find({ in: 'machine-own', type: ['notice'], state: ['open'] })).rows).toHaveLength(1);
     expect(stored.raised).toEqual({ 'claude-4': 3 });
   });
+
+  /** Two logins nobody answered for, the job, and a clock whose wait the test ends itself. */
+  const twoLogins = () => {
+    const asks = freshAsks();
+    const jobs: { run: (signal: AbortSignal) => Promise<void> }[] = [];
+    const kicked: string[] = [];
+    const late: (() => void)[] = [];
+    const held: { state: NoticesState } = { state: EMPTY };
+    const context = {
+      kernel: {
+        clock: {
+          nowMs: () => T0,
+          after: (_delay: unknown, fn: () => void) => {
+            late.push(fn);
+            return () => {};
+          },
+        },
+        jobs: { add: (job: (typeof jobs)[number]) => void jobs.push(job), kick: (id: string) => void kicked.push(id) },
+        log: { warn: () => {} },
+        state: {
+          read: async () => ({ ok: true, value: held.state }),
+          update: async (_file: unknown, fn: (current: NoticesState | undefined) => NoticesState) => {
+            held.state = fn(held.state);
+            return { ok: true, value: held.state };
+          },
+        },
+      },
+      uses: { asks: { current: () => asks } },
+    } as unknown as LoginsDaemonContext;
+    const rows = ['home', 'work'].map(id => ({ id, place: 'codex openai ', moves: 'unset' as const }));
+    const { movesHeldByJobs } = registerNotices(context, { rows: async () => rows }, async () => false);
+    return {
+      ...{ held, kicked, late, movesHeldByJobs },
+      look: async () => await jobs[0]?.run(new AbortController().signal),
+    };
+  };
+
+  it('looks again at once when it is told whom to ask about background jobs', async () => {
+    const w = twoLogins();
+    await w.look();
+    expect(w.held.state.raised).toEqual({});
+    w.movesHeldByJobs(async () => true);
+    expect(w.kicked).toEqual(['logins.notices']);
+    await w.look();
+    expect(w.held.state.raised).toEqual({ 'moves:allowed': T0, 'moves:jobs': T0 });
+  });
+
+  it('stands at the second look when nobody brings an answer, and at the end of a short wait when the answer never comes', async () => {
+    const off = twoLogins();
+    await off.look();
+    await off.look();
+    expect(off.held.state.raised).toEqual({ 'moves:allowed': T0 });
+
+    const silent = twoLogins();
+    silent.movesHeldByJobs(async () => await new Promise<boolean>(() => {}));
+    const look = silent.look();
+    for (let turn = 0; turn < 1_000 && silent.late.length === 0; turn += 1) await Promise.resolve();
+    silent.late[0]?.();
+    await look;
+    expect(silent.held.state.raised).toEqual({ 'moves:allowed': T0 });
+  });
 });

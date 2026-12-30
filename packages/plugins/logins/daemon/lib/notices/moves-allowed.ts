@@ -21,6 +21,8 @@ import { type LoginWords, ZONE } from './wording.ts';
 
 /** The name it is remembered by, beside the logins': no login's id has a colon. Its number is the instant the line stood. */
 export const MOVES_ALLOWED_MEMORY = 'moves:allowed';
+/** The same for the one thing more it can say: `warden.yaml` still holds a "no" to stopping the background jobs that are in the way. */
+export const JOBS_HOLD_MEMORY = 'moves:jobs';
 /** Remembered once on a computer that had no login at all when this build first looked: nobody was using one, so there is no hour to wait. */
 export const MOVES_FRESH_MEMORY = 'moves:fresh';
 
@@ -70,17 +72,25 @@ export const movePlace = (login: LoginView, address: string): string => {
 const NAMED = 20;
 const NAME_LENGTH = 60;
 
+/** The box's own words on the Warden's page. */
+const JOBS_HOLD_WAY =
+  'To change that, open Settings › Warden and tick "Stop its background jobs if they are in the way".';
+
+type MovesRow = Pick<LoginNoticeRow, 'id' | 'label' | 'place' | 'moves'>;
+
+/** The allowed logins, and whether another one is there that a ferret on this one could really go to. */
+function allowedLogins(rows: readonly MovesRow[]) {
+  const allowed = rows.filter(row => row.moves !== undefined && row.place !== undefined);
+  const swaps = (row: MovesRow): boolean => allowed.some(other => other !== row && other.place === row.place);
+  return { allowed, swaps };
+}
+
 /**
  * What the line says, or `undefined` where there is nothing to say: no login that nobody answered for has another allowed one to swap with. `from` is when
- * the moves begin; absent on a computer set up fresh, where nothing was switched off before either.
+ * the moves begin; absent on a computer set up fresh, where nothing was switched off before either. `jobsHold` adds that jobs still hold a move.
  */
-export function movesAllowedWords(
-  rows: readonly Pick<LoginNoticeRow, 'id' | 'label' | 'place' | 'moves'>[],
-  from?: number,
-): LoginWords | undefined {
-  const allowed = rows.filter(row => row.moves !== undefined && row.place !== undefined);
-  const swaps = (row: (typeof allowed)[number]): boolean =>
-    allowed.some(other => other !== row && other.place === row.place);
+export function movesAllowedWords(rows: readonly MovesRow[], from?: number, jobsHold = false): LoginWords | undefined {
+  const { allowed, swaps } = allowedLogins(rows);
   const unanswered = allowed.filter(row => row.moves === 'unset' && row.place?.includes(` ${ALONE}`) !== true);
   const now = unanswered.filter(swaps);
   if (now.length === 0) return undefined;
@@ -103,6 +113,21 @@ export function movesAllowedWords(
         : ['The same holds for these, once there is another login for them to swap with:', ...named(later)]),
       ...(from === undefined ? [] : ['If you had switched one off before, switch it off once more.']),
       'To keep a login out, for example one of a company, open it in Settings › Logins and turn off "Allow automatic moves".',
+      ...(jobsHold ? [`Background jobs still hold a move on this computer. ${JOBS_HOLD_WAY}`] : []),
     ].join('\n'),
+  };
+}
+
+/**
+ * The same quiet line with the jobs alone: every login was answered for, or the logins were named before. Nothing where no ferret can move
+ * by itself: the jobs then hold nothing.
+ */
+export function jobsHoldWords(rows: readonly MovesRow[]): LoginWords | undefined {
+  const { allowed, swaps } = allowedLogins(rows);
+  if (!allowed.some(swaps)) return undefined;
+  return {
+    subject: 'Background jobs still hold a move',
+    why: 'Nothing to do. The Warden may move a ferret to another login, but not stop its background jobs: your settings say no, so the ferret waits.',
+    context: JOBS_HOLD_WAY,
   };
 }

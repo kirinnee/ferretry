@@ -3,6 +3,7 @@ import { fakeWarden, wardenConformance } from '../../contract/testing/index.ts';
 import {
   DEFAULT_WARDEN_CONFIG,
   effectiveWardenConfig,
+  jobsHoldMoves,
   MIN_WARDEN_STALE_AFTER_MS,
   WardenAnomalyKindSchema,
   WardenConfigSchema,
@@ -239,5 +240,26 @@ describe('warden loosening (§7.2)', () => {
     expect(wardenLoosens(undefined, { accounts: [{ agent: 'a' }] })).toEqual([
       'Investigations may also run on the login a',
     ]);
+  });
+});
+
+describe('a "no" to stopping background jobs, as the file holds it', () => {
+  /** The section as the app of version 4 wrote it whole, the day one key of it was changed. */
+  const whole: WardenFile['autoMove'] = {
+    ...{ enabled: true, when: ['rate_limited'], targets: [], forceStopBackground: false, waitMinutes: 10 },
+    ...{ maxMovesPerHour: 1, minHeadroomPercent: 20 },
+  };
+
+  test('holds a move only where it is written and moving is on; a file that says nothing holds none', () => {
+    expect(jobsHoldMoves({ autoMove: whole })).toBe(true);
+    expect(jobsHoldMoves({ autoMove: { forceStopBackground: false } })).toBe(true);
+    for (const file of [
+      {},
+      { autoMove: { enabled: true } },
+      { autoMove: { forceStopBackground: true } },
+      { autoMove: { ...whole, enabled: false } },
+      { enabled: false, autoMove: whole },
+    ] satisfies WardenFile[])
+      expect(jobsHoldMoves(file), JSON.stringify(file)).toBe(false);
   });
 });

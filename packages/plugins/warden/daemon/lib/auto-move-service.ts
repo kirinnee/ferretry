@@ -2574,10 +2574,7 @@ export class WardenAutoMoveService {
       if (gate.kind === 'propose') {
         if (subject.near !== undefined && nearAsked(memory, subject)) return { answer: { memory, moved: false } };
         return {
-          answer: await this.propose(
-            ...([subject, config, gate.target, memory, nowMs, because] as const),
-            ...([gate.reading, gate.why] as const),
-          ),
+          answer: await this.propose(subject, config, gate.target, memory, nowMs, because, gate.reading, gate.why),
         };
       }
       return { gate };
