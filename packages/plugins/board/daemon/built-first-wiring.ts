@@ -35,7 +35,7 @@ import { WorkEnds, type WorkEndsPorts } from './lib/work/work-ends.ts';
 import { leaveNote } from './lib/work/owner-go.ts';
 import type { RoundsHere } from './lib/work/no-rounds.ts';
 import { finished } from './lib/work/no-rounds.ts';
-import { NO_ROUNDS_REASON, type ReviewStanding, roundStartLine } from './lib/work/review-gate.ts';
+import { type ReviewStanding, roundStartLine } from './lib/work/review-gate.ts';
 import { besideWarning, type HisPress, hisPressFor, type SaidBeside, smallAndSafe } from './lib/work/his-press.ts';
 import { specEntry } from './lib/work/spec-service.ts';
 import type { WorkPorts } from './lib/work/stage-service.ts';
@@ -217,6 +217,11 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     nowMs: () => needs.kernel.clock.nowMs(),
     cases: async () => (await needs.store.read('all')).cards,
     skipped: async ferret => (await needs.focus.skipOf(ferret)) !== null,
+    runs: async ferret => {
+      const id = FerretIdSchema.safeParse(ferret);
+      const record = id.success ? await needs.ferrets.get(id.data) : undefined;
+      return record !== undefined && record.state !== 'stopped';
+    },
     tail: needs.tail,
     leads,
     get: read,
@@ -238,11 +243,14 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
         .replace('<reviewer-runtime>', placeholder => reviewer ?? placeholder);
     },
     items: {
+      /**
+       * A PLAIN NOTICE, raised only for a lead that has stopped (one that runs is told, never asked): there is nothing to press, since a lead is
+       * held back by nothing and its owner has nothing to decide for it. It says what stands, and where the owner can look.
+       */
       raise: async (entry, task, kind, name, facts) => {
         const plan = kind === 'before';
-        const none = facts.noRounds;
-        // Loops off: what is missing is a plan, and nothing here may offer a second look.
-        const off = none === 'off';
+        // Loops off: what is missing is a plan, and nothing here may say a second look is possible.
+        const off = facts.noRounds === 'off';
         await needs.unreviewed.asks.raise(entry, {
           task,
           topic: await needs.unreviewed.topicOf(task),
@@ -252,31 +260,16 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
             plan
               ? `${name} changed files in its folder, but the task has no plan${off ? ' yet' : ' you said yes to'}.`
               : 'Your yes to the plan stands, but its rounds were never started.',
-            facts.stopped === true
-              ? `${name} has stopped, so the Board could not send it back. What was written is still there: leave it as it is, or have a plan written for your yes.`
-              : `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
+            `${name} has stopped, so the Board could not send it back. What was written is still there.`,
           ]
             // As a list: the page runs plain lines together.
             .map(line => `- ${line}`)
             .join('\n'),
           whereWeAre: `${inWords(task)} stands where it was${off ? '' : ', and nobody else is looking at it'}.`,
-          presses: [
-            {
-              id: REVIEW_IT,
-              label: off ? 'Have it planned' : 'Have it reviewed',
-              detail: plan
-                ? off
-                  ? 'You get a short plan for your yes, then it is finished.'
-                  : none === undefined
-                    ? 'You get a short plan for your yes, then somebody else builds and checks it.'
-                    : `You get a short plan for your yes. No review can run here: ${NO_ROUNDS_REASON[none]}.`
-                : 'Somebody else builds it from the plan and checks it.',
-            },
-            { id: LEAVE_OPEN, label: 'Leave it', detail: 'Nothing moves, and nothing is taken back.' },
-          ],
-          recommended: REVIEW_IT,
-          why: off ? 'A plan says what is built before you say yes.' : 'Only the ferret that wrote it has seen it.',
-          after: facts.stopped === true ? 'Your answer is kept on the task.' : `${name} is told what you pressed.`,
+          presses: [],
+          recommended: '',
+          why: '',
+          after: `Nothing is asked of you. Start ${name} again from its page, or ask another ferret to take the task over.`,
         });
       },
       state: async entry => await needs.unreviewed.asks.state(entry),

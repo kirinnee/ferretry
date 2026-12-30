@@ -76,6 +76,12 @@ const RECENT_MS = 60 * 60_000;
 const GRACE_MS = 30_000;
 /** However busy its ferret is, the Board tells the owner once this long has passed since the job finished (a lead whose turns never leave a quiet half minute). */
 const UPPER_MS = 30 * 60_000;
+/** The ferret is told once that no item of its own tells the owner; this long after, with none, the owner gets the Board's plain notice. */
+const FERRET_FIRST_MS = 10 * 60_000;
+
+/** What the ferret is told once, before the owner is told anything: where the result goes is its own choice. */
+const noItemWords = (task: Task): string =>
+  `${formatTaskRef(task)} is finished, and no item of yours tells the owner. Put the result on an item that names ${formatTaskRef(task)} (its links, or its words) as you would for anything he should read. If none does in 10 minutes, the Board sends him one plain notice.`;
 
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -84,6 +90,8 @@ export class ResultService {
   private started = false;
   /** When each ferret's last turn ended: the Board only notes it. */
   private readonly ended = new Map<string, number>();
+  /** When the ferret was told that no item of its own tells the owner, for each result (the entry): nothing is stored, a restart tells again once. */
+  private readonly toldAt = new Map<string, number>();
 
   constructor(private readonly ports: ResultPorts) {}
 
@@ -155,6 +163,9 @@ export class ResultService {
       if (notCommitted === true) await this.sayNotCommitted(told, ferret, entry);
       return true;
     }
+    // The ferret decides where the result goes: it is told once, and only when it did nothing in ten minutes (or cannot be reached) the owner
+    // gets the Board's plain notice. A ferret that puts the result on its own item meanwhile settles it: `toldIn` finds that item.
+    if (!(await this.ferretHadItsWord(task, entry))) return false;
     const answer = task.work.kind === 'find-out' ? task.work.answer : undefined;
     const words = answer?.text ?? closingWords(task, finish, await this.ports.lastWords(ferret));
     const by = await this.ports.nameOf(ferret);
@@ -171,6 +182,26 @@ export class ResultService {
       },
       task,
     );
+    return true;
+  }
+
+  /**
+   * Whether the owner may be told now: the ferret has had its word. The first look tells it (once, by the entry) and waits; a ferret that
+   * cannot be told (stopped for good, gone, or the send fails) is passed at once, and any other is given ten minutes.
+   */
+  private async ferretHadItsWord(task: Task, entry: string): Promise<boolean> {
+    const at = this.toldAt.get(entry);
+    if (at !== undefined) {
+      const done = this.ports.now() - at >= FERRET_FIRST_MS;
+      if (done) this.toldAt.delete(entry);
+      return done;
+    }
+    this.toldAt.set(entry, this.ports.now());
+    const outcome = await this.ports
+      .tell(task, noItemWords(task), `result-ask-${entry}`)
+      .catch(() => 'stopped' as const);
+    if (outcome !== 'stopped') return false;
+    this.toldAt.delete(entry);
     return true;
   }
 

@@ -300,32 +300,81 @@ const rigged = async (
   return { made, world, wiring, hooked, drain, reply, agendas, agendaOf, notes, view, lead, warned, options };
 };
 
+/** The question the Board used to ask about how a topic runs, raised by hand: the way it still stands in an agenda from before. */
+const oldQuestion = async (view: AsksApiV2, topic: string): Promise<void> => {
+  const raise = view.raiseAgenda;
+  if (raise === undefined) throw new Error('no agenda');
+  await raise.call(
+    view,
+    {
+      agenda: {
+        title: 'How should this topic run?',
+        topic: topic as never,
+        premise:
+          'Work on this topic needs one answer, once.\nShould its ferrets keep experimenting, or ask you every time?',
+        context: 'It holds for the whole topic until you change it.',
+        whereWeAre: 'No answer yet: a ferret’s spec to build something on this topic waits for your yes.',
+        rounds: [
+          {
+            action: {
+              type: 'choice',
+              options: [
+                { id: 'own', label: 'Keep going on its own', detail: 'Specs a ferret thought of run on.' },
+                {
+                  id: 'ask',
+                  label: 'Ask me every time',
+                  detail: 'Every spec to build something on this topic comes to you.',
+                },
+              ],
+              recommended: 'ask',
+              why: 'Choose whether each spec needs your yes.',
+            },
+            after: 'Your pick is the topic’s word from then on.',
+          },
+        ],
+        links: { tasks: [], artifacts: [] },
+      },
+      urgency: 1,
+    },
+    { requestId: crypto.randomUUID(), raiseKey: `board.autonomy:${topic}` },
+  );
+};
+
 describe('the topic’s word, through real Asks', () => {
-  test('answering the autonomy agenda sets the topic’s word, and an agent spec on that topic then runs on with no ask', async () => {
-    const { made, world, wiring, hooked, drain, reply, agendas, agendaOf } = await rigged([
+  test('nothing asks for it any more, and a question from before closes with a word on the Board’s clock', async () => {
+    const { made, wiring, agendas } = await rigged([
       { id: id(1), askedBy: 'agent' },
       { id: id(2), askedBy: 'agent' },
     ]);
 
-    // Two tasks on one UNANSWERED topic: each plan comes to the owner (the topic asks every time), and the topic's question is NOT asked with them.
+    // Two tasks on one UNANSWERED topic: each plan comes to the owner (the topic asks every time), and the topic's question is NOT asked.
     await wiring.service.write(id(1), { markdown: spec() }, OWNER);
     await wiring.service.write(id(2), { markdown: spec() }, OWNER);
-    const raised = await agendas();
-    expect(raised.map(each => each.key).sort()).toEqual(['board.spec:F1:v1', 'board.spec:F2:v1'].sort());
-    expect(raised.find(each => each.key === 'board.spec:F1:v1')?.links).toEqual(['F1']);
-    expect(raised.find(each => each.key === 'board.spec:F2:v1')?.links).toEqual(['F2']);
-    // The owner's yes to the FIRST plan asks nothing more; his yes to the SECOND raises the topic's question, once, as its own item.
     await wiring.service.approve(id(1), { version: 1 }, OWNER);
-    expect((await agendas()).some(each => each.key === `board.autonomy:${made.id}`)).toBe(false);
     await wiring.service.approve(id(2), { version: 1 }, OWNER);
-    expect((await agendas()).find(each => each.key === `board.autonomy:${made.id}`)?.links).toEqual([]);
+    expect((await agendas()).some(each => each.key === `board.autonomy:${made.id}`)).toBe(false);
     expect((await fields.topicFields(made.id))?.autonomy).toBeUndefined();
-    // The question names the topic as it was called when it was asked.
-    const question = await agendaOf(`board.autonomy:${made.id}`);
-    const asked = await topics.readAgenda(question as never, { existing: false });
-    expect(asked?.agenda.premise).toStartWith(
-      `Work on the topic “${(await fields.topicFields(made.id))?.title}” needs one answer`,
-    );
+  });
+
+  test('a question from before is closed by the clock, not answered: no word is written for the owner', async () => {
+    const { made, view, wiring, agendas, agendaOf } = await rigged([{ id: id(5), askedBy: 'agent' }]);
+    await oldQuestion(view, made.id);
+    const open = await agendaOf(`board.autonomy:${made.id}`);
+    expect((await rig.service().show(open as never))?.state).toBe('open');
+
+    await wiring.service.tidyAutonomy();
+
+    const closed = await rig.service().show(open as never);
+    expect(closed?.state).not.toBe('open');
+    expect(closed?.closeReason).toBe('withdrawn');
+    expect((await fields.topicFields(made.id))?.autonomy).toBeUndefined();
+  });
+
+  test('answering a question from before still sets the topic’s word, and an agent spec on that topic then runs on with no ask', async () => {
+    const { made, world, wiring, hooked, drain, reply, agendas, agendaOf, view } = await rigged([
+      { id: id(1), askedBy: 'agent' },
+    ]);
+    await oldQuestion(view, made.id);
 
     await reply(await agendaOf(`board.autonomy:${made.id}`), 'own');
 
@@ -353,14 +402,8 @@ describe('the topic’s word, through real Asks', () => {
   });
 
   test('the answer is recorded even though the board writes the word only afterwards: the probe that was refused', async () => {
-    const { made, wiring, reply, agendaOf, drain } = await rigged([
-      { id: id(4), askedBy: 'agent' },
-      { id: id(41), askedBy: 'agent' },
-    ]);
-    await wiring.service.write(id(4), { markdown: spec() }, OWNER);
-    await wiring.service.write(id(41), { markdown: spec() }, OWNER);
-    await wiring.service.approve(id(4), { version: 1 }, OWNER);
-    await wiring.service.approve(id(41), { version: 1 }, OWNER);
+    const { made, reply, agendaOf, drain, view } = await rigged([{ id: id(4), askedBy: 'agent' }]);
+    await oldQuestion(view, made.id);
 
     // Before the fix the board called `setTopicAutonomy` from inside its apply hook, found no recorded answer and refused the owner.
     const failure = await reply(await agendaOf(`board.autonomy:${made.id}`), 'ask').then(

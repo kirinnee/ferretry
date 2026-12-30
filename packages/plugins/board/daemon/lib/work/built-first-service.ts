@@ -1,15 +1,17 @@
 /**
- * SENT BACK, TWICE AT MOST, THEN THE OWNER (docs/board.md "Built before the task is at work"). At the end of a lead's turn that
- * changed files of its project while its task has no plan, or a plan and no rounds, the lead reads one message with the next steps.
- * A turn that such a message opened and that left the task where it was is the next time. After the second the OWNER gets ONE item:
- * have it reviewed, or leave it. Nothing is ever taken back or deleted.
+ * SENT BACK, TWICE AT MOST (docs/board.md "Built before the task is at work"). At the end of a lead's turn that changed files of its
+ * project while its task has no plan, or a plan and no rounds, the lead reads one message with the next steps. A turn that such a message
+ * opened and that left the task where it was is the next time. After the second the Board says no more: a lead is held back by nothing, and
+ * if it wants the owner's word it asks on its own item in its own words. Only a lead that has STOPPED leaves the owner a plain notice (below).
+ * Nothing is ever taken back or deleted.
  *
  * THE COUNT IS THE TASK'S HISTORY: every message leaves a line there, written before it is sent, so a restart forgets nothing, the
  * owner can read it, and one turn end seen twice is one message (a turn that began before the last line was judged already).
  *
  * A FERRET THAT HAS STOPPED CANNOT BE SENT BACK: a Board message never starts one (that stays), so there is no second try to wait for. The
- * owner is asked AT ONCE, without counting, and the same on the Board's clock for a ferret that stopped after the first message. One
- * item per change, kept in the item's own entry, so a restart and a second look never ask twice.
+ * owner gets a PLAIN NOTICE (no press: nobody has anything to decide) AT ONCE, without counting, and the same on the Board's clock for a ferret
+ * that stopped after the first message. One notice per change, kept in the item's own entry, so a restart and a second look never say it twice.
+ * What stands open from before (an item with two presses) closes on the clock as soon as its lead runs, and is answered as it always was.
  *
  * NEVER for a helper or a round role: they have a lead, and their work is looked at there. Silence when unsure: whatever cannot be
  * read says nothing.
@@ -82,6 +84,8 @@ export interface BuiltFirstPorts {
   /** The open tasks: the Board's clock looks at the ones a ferret left after a message. */
   readonly cases: () => Promise<readonly Task[]>;
   readonly skipped: (ferret: string) => Promise<boolean>;
+  /** Whether the ferret runs this moment (it exists and is not stopped); a ferret that cannot be read does not. */
+  readonly runs: (ferret: string) => Promise<boolean>;
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
   /** Whether the opener only points at the file that holds a message whose send id starts with `prefix`. */
   readonly pointsAt: (ferret: string, opener: string, prefix: string) => Promise<boolean>;
@@ -158,7 +162,9 @@ export class BuiltFirstService {
       // The send itself found it stopped: there is no second try, so the owner has it now, unless the Board may not start it (the owner's stop).
       if (outcome === 'stopped' && most === MAX_TOLD && (await this.stoppedFor(ferret)) !== undefined)
         await this.askOwner(task, kind, who.name, { ...facts, stopped: true });
-    } else if (most === MAX_TOLD) await this.askOwner(task, kind, who.name, facts);
+    }
+    // Told twice and nothing came of it: a lead that runs is held back by nothing, and the Board says no more (no item, no push). It asks
+    // the owner on its own item if it wants his word.
     return true;
   }
 
@@ -272,7 +278,13 @@ export class BuiltFirstService {
         if (asked === undefined) continue;
         const task = await this.ports.get(asked.id);
         if (task !== undefined && builtFirstOf(task) === asked.kind) {
-          if (asked.kind === 'before' || (await this.ports.started(asked.id)) !== true) continue;
+          const stillOpen = asked.kind === 'before' || (await this.ports.started(asked.id)) !== true;
+          // Its lead runs: it decides, and an item of the Board's about it is no longer asked. A lead that has stopped keeps its notice.
+          if (stillOpen && !(await this.ports.runs(task.assignee ?? task.owner).catch(() => false))) continue;
+          if (stillOpen) {
+            await item.close('The task’s own ferret decides this now, so nothing waits for your answer.');
+            continue;
+          }
         }
         await item.close('The task moved on, so this needs no answer any more.');
       }
