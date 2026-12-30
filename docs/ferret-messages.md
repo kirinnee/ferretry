@@ -239,6 +239,12 @@ item or from the ledger record) is never the owner's bubble: it is one compact s
 "Board" as the sender, the sentence as it is, and the task (`&F412`) and the PR (`PR #930`, when the task links
 it) as links (`BoardNudgeRow`, `packages/pwa/src/components/agent-message-rows.tsx`).
 
+**What the owner decided.** The answer to a plan or a design reaches the ferret through Asks, for the owner, as a sentence of the Board's with the
+next step and its command in it. On the owner's side of the chat it reads what they did and nothing they did not write: "You approved the plan of
+&F1", and under it the words they typed with it (`packages/plugins/conversation/app/chat/decided-line.ts`; Copy gives the same). Whose line it is
+comes from the id of the send (`tell:board:…`), never from its words. Any other line a part of Ferretry sends for the owner (`tell:…`) is no
+decision this knows, so it is the quiet "Ferretry · Agenda" row and never a bubble.
+
 ## The Warden and the board
 
 The Warden reads the board (`board-design.md` §3.4). Its orphaned-task message is a plain sentence, from
