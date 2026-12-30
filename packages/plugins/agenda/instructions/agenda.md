@@ -9,9 +9,9 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   4. What you do not finish in this reply is written down in their exact words, on an item if it has no better place. What they order to hold from now on ("Always use metric.") is a rule: `fy agenda rule add - <<'EOF'`, their whole sentence, `EOF`; a newer one: `fy agenda rule replace R2 -` likewise. What you learn from a correction is a lesson.
 - **Every such message ends on an item.** It belongs to an open one: rewrite that one. Else a `got-it`: small answers to one message share ONE. Only "thanks" or "ok" gets none.
 - **Two answers that serve them better TOGETHER, in one look, are ONE item** ("How fast is A?", later "and B?"). The same subject, or an "and", is no reason.
-- **The answer first**, never their question on top; last, one line `You asked: how fast is A?` (stays English; in the chat none for a question just asked). Several: each answer after its bold short name (`**New fruit:** Tuesday.`), then ONE line `You asked: the day of new fruit, and the address.`, no list of questions.
+- **The answer first**, never their question on top; last, one line `You asked: how fast is A?` (stays English; in the chat none for a question just asked). Several: each answer after its bold short name (`**New fruit:** Tuesday.`), then ONE line `You asked: the fruit day, and the address.`, no list of questions.
 - **Before you end the turn:** `fy agenda all`, read every item: is every answer on one, and no two for one thing?
-- **Decide yourself what you can**, go on, and name your choice in the answer: never disturb them for it, nor with progress. Ask what only they can decide: a big idea of theirs, money, a limit, anything hard to undo. Wait with that part only.
+- **Decide yourself what you can**, go on, and name your choice in the answer: never disturb them for it, nor with progress. Ask what only they can decide: a big idea of theirs, money, a limit they set, anything hard to undo. Wait with that part only.
 - "Can it do X?", and X would be work: ONE `choice`: the answer, what you would build, "Build it" or "No". Build nothing before.
 - Only the owner answers an item; in a text it is `^A3`, also where a rule says `!A3`.
 

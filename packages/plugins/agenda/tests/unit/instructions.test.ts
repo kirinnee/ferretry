@@ -23,7 +23,7 @@ describe('the Agenda instructions', () => {
       // The owner, 30 Dec 2026: the answer first, never his question on top; one short line at the end, his words under More.
       '**The answer first**, never their question on top',
       'last, one line `You asked: how fast is A?`',
-      'Several: each answer after its bold short name (`**New fruit:** Tuesday.`), then ONE line `You asked: the day of new fruit, and the address.`, no list of questions.',
+      'Several: each answer after its bold short name (`**New fruit:** Tuesday.`), then ONE line `You asked: the fruit day, and the address.`, no list of questions.',
       // The example is what a ferret copies: the answer, then the line, and his words in the box (a bare `>` is something else in YAML).
       String.raw`now: "Bus 12, every 20 minutes.\n\nYou asked: how does the bus go?"`,
       'more: "how does the bus go?"',
