@@ -207,6 +207,37 @@ describe('a restart of the daemon (every update restarts it)', () => {
     expect(await w.watchOf().sweep()).toBe(1);
   });
 
+  test('a reminder that was refused is not counted as given: no clock starts, and the item comes back after the hour from his question', async () => {
+    const refused: string[] = [];
+    const w = world();
+    const ports = {
+      pending: async () => w.state.pending,
+      giveBack: async (item: string, seen: string, why?: 'stopped') => {
+        w.back.push(`${item}@${seen}${why === undefined ? '' : ` ${why}`}`);
+        w.state.pending = [];
+        return true;
+      },
+      sends: async () => w.state.sends,
+      running: async () => true,
+      mayRemind: async () => true,
+      send: async () => {
+        throw new Error('stopped');
+      },
+      now: () => w.state.now,
+      failed: (subject: string) => void refused.push(subject),
+    };
+    const watch = new AskedBackWatch(ports, 'fy');
+    w.state.now = START + 30_000;
+    expect(await watch.turnEnded('f-wren')).toBe(false);
+    expect(refused).toEqual(['A3']);
+    w.state.now = START + BACK_AFTER_REMINDER_MS + 60_000;
+    expect(await watch.turnEnded('f-wren')).toBe(false);
+    expect(w.back).toEqual([]);
+    w.state.now = START + NEVER_RUNS_MS;
+    expect(await watch.sweep()).toBe(1);
+    expect(w.back).toEqual([`A3@${ASKED}`]);
+  });
+
   test('never a third reminder, whatever restarts', async () => {
     const w = world({
       sends: [

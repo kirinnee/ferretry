@@ -114,7 +114,6 @@ export class AskedBackWatch {
           send => carriesQuestion(send, ask.id) && Date.parse(send.acceptedAt) >= Date.parse(ask.askedAt) - 1_000,
         );
         if (!handed) continue;
-        this.#reminded.set(keyOf(ask), now);
         fresh.push(ask);
       } else if (now - since >= BACK_AFTER_REMINDER_MS) {
         moved = (await this.ports.giveBack(ask.id, ask.askedAt)) || moved;
@@ -123,13 +122,19 @@ export class AskedBackWatch {
     const due = fresh.filter(ask => remindersOf(sends, ask).length < MOST_REMINDERS);
     if (due.length > 0 && (await this.ports.mayRemind(ferret))) {
       const first = due[0] as PendingAsk;
-      await this.ports.send(
-        ferret,
-        `${reminderIdOf(first)}-${String(remindersOf(sends, first).length + 1)}`,
-        askedBackNudgeMessage(due, this.binary),
-      );
-      moved = true;
-    }
+      try {
+        await this.ports.send(
+          ferret,
+          `${reminderIdOf(first)}-${String(remindersOf(sends, first).length + 1)}`,
+          askedBackNudgeMessage(due, this.binary),
+        );
+        for (const ask of fresh) this.#reminded.set(keyOf(ask), now);
+        moved = true;
+      } catch (error) {
+        // A reminder that was refused (the ferret is stopped, or its line was not free) was never given: it starts no clock, and the item comes back after the hour from his question.
+        this.ports.failed(first.id, error);
+      }
+    } else for (const ask of fresh) this.#reminded.set(keyOf(ask), now);
     return moved;
   }
 
