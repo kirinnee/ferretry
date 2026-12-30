@@ -2,7 +2,7 @@ import { isHarnessCommand, isHarnessWords, isStatusLineWords, isToolsServerWords
 import { classifyProcessArgv } from './command-classifier.ts';
 import { shellHeads } from './command-tables.ts';
 import type { ProcRow } from './process-table.ts';
-import type { InflightVerdict } from './verdict.ts';
+import { type InflightVerdict, verdictBlocksMove } from './verdict.ts';
 
 /** Why a process in the pane's tree is the agent's own and therefore restarts with its CLI. */
 type KnownProcessKind =
@@ -38,7 +38,15 @@ export interface ProcessLines {
   readonly stdout?: string | undefined;
   /** Every line its PARENT holds: the proof of who is at the other end. */
   readonly parentHolds?: ReadonlySet<string> | undefined;
+  /** Whether it carries {@link CLAUDE_CALL_VARIABLE}; absent where that could not be read. */
+  readonly claudeCall?: boolean | undefined;
 }
+
+/**
+ * Claude Code gives this variable to every command of the agent (a call, one in the background, a monitor) and to none of the servers it
+ * keeps for itself. A Claude that was itself started by a call hands it on to its servers too: they then count as work.
+ */
+export const CLAUDE_CALL_VARIABLE = 'CLAUDE_CODE_CHILD_SESSION';
 
 export interface Provenance {
   /** The pane's own pid: everything the harness starts is below it. */
@@ -133,15 +141,77 @@ const verdictOf = (row: ProcRow): InflightVerdict =>
   row.command === undefined ? classifyProcessArgv(row.argv, 'lossy') : classifyProcessArgv(row.command, 'exact');
 
 /**
- * Whether the harness above a row is one whose way with a command's lines was LOOKED AT: Claude and Codex, which never give a command
- * both. Another harness may start its commands with a pipe on either side, so there two lines prove nothing. A program between the row
- * and the harness that has another name (a package's wrapped binary) is passed over.
+ * The harness above a row, when it is one whose way with a command was LOOKED AT: Claude, which marks each command it runs, and Codex,
+ * which never gives one both lines. Another harness may start its commands with a pipe on either side and no mark, so there two lines
+ * prove nothing. A program between the row and the harness that has another name (a package's wrapped binary) is passed over.
  */
-function isBelowClaudeOrCodex(row: ProcRow, provenance: Provenance, byPid: ReadonlyMap<number, ProcRow>): boolean {
-  const named = (words: readonly string[]): boolean => isHarnessCli(words) && /claude|codex/u.test(program(words));
-  for (let above = byPid.get(row.ppid); above !== undefined; above = byPid.get(above.ppid))
-    if (named(wordsOf(above))) return true;
+function harnessLookedAt(
+  row: ProcRow,
+  provenance: Provenance,
+  byPid: ReadonlyMap<number, ProcRow>,
+): 'claude' | 'codex' | undefined {
+  const named = (words: readonly string[]): 'claude' | 'codex' | undefined => {
+    if (!isHarnessCli(words)) return undefined;
+    const name = /claude|codex/u.exec(program(words))?.[0];
+    return name === 'claude' || name === 'codex' ? name : undefined;
+  };
+  for (let above = byPid.get(row.ppid); above !== undefined; above = byPid.get(above.ppid)) {
+    const found = named(wordsOf(above));
+    if (found !== undefined) return found;
+  }
   return named(tokensOf(provenance.rootArgv ?? ''));
+}
+
+/** The words with which a package manager fetches a program and runs it through a shell of its own (`npm exec x` opens `sh -c x`). */
+const PACKAGE_STARTERS: Readonly<Record<string, readonly string[] | undefined>> = {
+  npx: [],
+  'npx-cli': [],
+  pnpx: [],
+  bunx: [],
+  npm: ['exec', 'x'],
+  'npm-cli': ['exec', 'x'],
+  pnpm: ['dlx', 'exec'],
+  yarn: ['dlx', 'exec'],
+  bun: ['x'],
+};
+
+/** Whether a row is a package manager starting ONE program: the shells below it are that program's own, not commands for the ferret. */
+function startsAPackage(row: ProcRow | undefined): boolean {
+  if (row === undefined) return false;
+  const words = wordsOf(row);
+  // `bun x` is the runtime itself; everywhere else the runtime runs the manager's script.
+  const target = basename(words[0] ?? '') === 'bun' && words[1] === 'x' ? 'bun' : stem(program(words));
+  const verbs = PACKAGE_STARTERS[target];
+  if (verbs === undefined) return false;
+  if (verbs.length === 0) return true;
+  const at = target === 'bun' ? 0 : words.indexOf(program(words));
+  const verb = words.slice(at + 1).find(word => !word.startsWith('-'));
+  return verb !== undefined && verbs.includes(verb);
+}
+
+/** A shell that waits for commands and runs none of its own: what stands below it is a command somebody gave it. */
+const isIdleShell = (row: ProcRow | undefined): boolean =>
+  row !== undefined && isShell(row.argv) && verdictOf(row) === 'safe_to_kill';
+
+/**
+ * Whether what a tool server started is work FOR THE FERRET, which its server must not hide: anything that would leave something half
+ * done, and whatever a SHELL runs that the gate would hold for anywhere else, a script nobody knows included. A shell handed one
+ * command often gives its place to it: `bash -c './release.sh'` stands in the table as `/bin/sh ./release.sh`, so a shell that runs a
+ * file is a command like one that was handed text. A program with no shell to be seen that nobody knows cannot be told from the
+ * server's own helper (a browser), also when a shell gave it its place: it stays the server's.
+ */
+function isWorkOfTheFerret(
+  row: ProcRow,
+  parent: ProcRow | undefined,
+  provenance: Provenance,
+  startsItself: boolean,
+): boolean {
+  const verdict = verdictOf(row);
+  if (verdict === 'destructive_to_interrupt') return true;
+  if (!verdictBlocksMove(verdict) || startsItself) return false;
+  // A package puts a script before our own client, so the fresh tools server below an old one can be a shell.
+  if (isToolsServerWords(wordsOf(row), provenance.binaryName, provenance.toolsServerArguments)) return false;
+  return isShell(row.argv) || isIdleShell(parent);
 }
 
 /** No harness lets a hook run longer than this unless the person says so; a program that has is no hook. */
@@ -161,12 +231,14 @@ function isAtTheOtherEnd(link: string | undefined, parentHolds: ReadonlySet<stri
 
 /**
  * A program the harness TALKS TO, by the evidence of its two lines: a tool server hears the harness on its standard input and
- * answers on its standard output, so the harness itself holds the other end of both. A command of the agent's never has both: Claude writes a
- * call's output to a file, Codex gives it a terminal or no input at all ({@link isBelowClaudeOrCodex}: no other harness was looked at, and
- * below one nothing is known by its lines). That matters because a shell often gives its place to
+ * answers on its standard output, so the harness itself holds the other end of both. A command of the agent's seldom has both: Codex
+ * gives it a terminal or no input at all, Claude mostly writes its output to a file ({@link harnessLookedAt}: no other harness was
+ * looked at, and below one nothing is known by its lines). That matters because a shell often gives its place to
  * the last command it runs, so "a child of the harness that is no shell" is just as often a `git push`, and the last program of a
  * `make | tee log` hears another program, not the harness. A wrong yes would end a job without a word: in doubt it is a job.
  *
+ * - Below Claude the lines are not enough: a monitor's command can have both. So it must also be free of the mark Claude gives to
+ *   every command ({@link CLAUDE_CALL_VARIABLE}), and where that cannot be read it is a job.
  * - The one that holds BOTH lines the pane's own process was started with is the agent itself behind its launcher. With only the
  *   first of them it is a command that was given no input of its own: work.
  * - A shell handed a command is a call or a hook, never a server.
@@ -180,7 +252,8 @@ function byItsLines(
 ): KnownProcess | undefined {
   const own = provenance.lines?.get(row.pid);
   if (own === undefined || !isLine(own.stdin) || !isLine(own.stdout)) return undefined;
-  if (!isBelowClaudeOrCodex(row, provenance, byPid)) return undefined;
+  const harness = harnessLookedAt(row, provenance, byPid);
+  if (harness === undefined || (harness === 'claude' && own.claudeCall !== false)) return undefined;
   const pane = provenance.lines?.get(provenance.rootPid);
   if (own.stdin === pane?.stdin) return own.stdout === pane?.stdout ? HARNESS : undefined;
   // The pane's own shell is no harness: what it is joined to is a pipeline.
@@ -216,8 +289,8 @@ function launchers(
  * A name alone never qualifies: the row must also be a child of the pane or of a harness (a CLI the pane runs). A `codex` the agent
  * launched through a tool call is parented by that shell and stays unclassified — work the agent started is not the
  * harness's own. A child of a recognised helper (the `node` an `npx` server spawns, a browser) is inherited, because it was started on
- * the helper's behalf. A tool server can also run a command FOR THE FERRET (an apply, a push, a publish), so a child that would leave
- * something half done is not hidden by its parent: it stands for itself.
+ * the helper's behalf. A tool server can also run a command FOR THE FERRET (an apply, a push, a script nobody knows), so such a child
+ * is not hidden by its parent: it stands for itself, and so does what it starts ({@link isWorkOfTheFerret}).
  *
  * THE TOOLS SERVER IS THE EXCEPTION: `fy mcp serve` is recognised below ANY program that is no shell. Only a harness starts one, so
  * one below a harness nobody recognised (a wrapper's, or one the agent started) is that harness's, never a job of its own; what
@@ -233,10 +306,15 @@ export function identifyKnownProcesses(
   const known = new Map<number, KnownProcess>();
   const byPid = new Map(rows.map(row => [row.pid, row]));
   const carrying = launchers(rows, provenance, byPid);
+  // The shells between a package manager and the program it starts: `sh -c search-mcp`, and the script `.bin/search-mcp` below it.
+  const starting = new Set<number>();
   for (const row of rows) {
     const parent = known.get(row.ppid);
     if (parent !== undefined && parent.kind !== 'harness') {
-      if (!RUN_COMMANDS.has(parent.kind) || verdictOf(row) !== 'destructive_to_interrupt') known.set(row.pid, parent);
+      const above = byPid.get(row.ppid);
+      if (isShell(row.argv) && (starting.has(row.ppid) || startsAPackage(above))) starting.add(row.pid);
+      if (!RUN_COMMANDS.has(parent.kind) || !isWorkOfTheFerret(row, above, provenance, starting.has(row.pid)))
+        known.set(row.pid, parent);
       continue;
     }
     if (row.ppid === provenance.rootPid || parent?.kind === 'harness') {

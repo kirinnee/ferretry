@@ -95,6 +95,12 @@ export interface HostFactsPort {
    * and nothing else.
    */
   procWorkingDirectory(pid: number): Promise<string | undefined>;
+  /**
+   * Whether the process was STARTED with a variable of this name (`/proc/<pid>/environ`): yes or no, never a value and never another
+   * name, so no secret of a process leaves this read. `undefined` when it cannot be known: the process is gone or another user's, it
+   * shows no environment, or the host has no procfs. A name that is not one refuses, like a pid that is not a whole number.
+   */
+  procHasVariable(pid: number, name: string): Promise<boolean | undefined>;
   /** `/sys/fs/cgroup/<path>/<file>`; `path` is relative (`''` is the root). */
   cgroupFile(path: string, file: CgroupFile): Promise<string>;
   /** `readdir /sys/fs/cgroup/<path>`. */
