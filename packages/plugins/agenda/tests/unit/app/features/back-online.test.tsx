@@ -85,9 +85,8 @@ const reads = (table: ReturnType<typeof tableOf>, since: number): { ask: number;
   };
 };
 
-/** The same machine with an event stream that can go away and come back, as the shell's feed does. */
-const withFeed = (table: ReturnType<typeof tableOf>) => {
-  let live = true;
+/** The same machine with an event stream that can go away and come back, as the shell's feed does; `live`: it is open from the start. */
+const withFeed = (table: ReturnType<typeof tableOf>, live = true) => {
   const listeners = new Set<(on: boolean) => void>();
   Object.assign(table.runtime.client, {
     feed: {
@@ -202,6 +201,42 @@ describe('an agenda item answered elsewhere while this device was offline', () =
     go(true);
     await afterTheReturn();
     expect(reads(table, since)).toEqual({ ask: 1, round: 1 });
+  });
+});
+
+describe('an event stream that opens for the first time after the page was read', () => {
+  /** What the page asks once the stream is open: for the first time, or again after a cut. */
+  const opening = async (first: boolean, bump: boolean): Promise<ReturnType<typeof reads>> => {
+    const table = setup(false);
+    const { runtime, go } = withFeed(table, !first);
+    const root = await open(runtime);
+    expect(offersTheForm(root)).toBe(true);
+    if (!first) go(false);
+    answeredElsewhere(table, bump);
+    const since = table.world.daemon.asked.length;
+    go(true);
+    await afterTheReturn();
+    expect(offersTheForm(root), root.textContent?.slice(0, 120) ?? '').toBe(false);
+    await mounted?.unmount();
+    mounted = null;
+    return reads(table, since);
+  };
+  for (const bump of [true, false])
+    it(`what changed in between is read, with as many reads as a return takes (the ask's version moves: ${bump})`, async () => {
+      const first = await opening(true, bump);
+      expect(first.ask).toBe(1);
+      expect(first).toEqual(await opening(false, bump));
+    });
+
+  it('a page opened while it is open reads nothing more for that', async () => {
+    const table = setup(false);
+    const { runtime, go } = withFeed(table, false);
+    go(true);
+    await afterTheReturn();
+    await open(runtime);
+    const since = table.world.daemon.asked.length;
+    await afterTheReturn();
+    expect(reads(table, since)).toEqual({ ask: 0, round: 0 });
   });
 });
 

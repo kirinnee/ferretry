@@ -76,10 +76,13 @@ function SignedOutRequestCard({ why, onOpen }: { readonly why: string; readonly 
       <p className="m-0 min-w-0 break-words text-cell text-muted" data-git-signed-out-why="">
         {why}
       </p>
+      {/* It only opens a page: there at once. */}
       <RequestButtons>
-        <Button data-git-signed-out-open="" onClick={onOpen} type="button">
-          Open GitHub sign-in
-        </Button>
+        {() => (
+          <Button data-request-at-once="" data-git-signed-out-open="" onClick={onOpen} type="button">
+            Open GitHub sign-in
+          </Button>
+        )}
       </RequestButtons>
     </div>
   );

@@ -52,6 +52,7 @@ import {
   isRequestOnScreen,
   publishRequestCards,
   publishRequestFeed,
+  noteEarlyPress,
   noteRequestPress,
   openRequest,
   RequestBody,
@@ -645,7 +646,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       const { left, right, top, bottom } = button.getBoundingClientRect();
       return event.clientX >= left && event.clientX < right && event.clientY >= top && event.clientY < bottom;
     });
-    if (isUnder) setEarly(count => count + 1);
+    if (!isUnder) return;
+    noteEarlyPress();
+    setEarly(count => count + 1);
   };
   /** Later stands where Next stood: the second tap on Next puts nothing off. */
   const nextAt = useRef(Number.NEGATIVE_INFINITY);
