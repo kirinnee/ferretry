@@ -328,7 +328,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     tick: settledTick,
     dismiss: dismissSends,
     setExpanded: expandSend,
-  } = useSendView(joinedSends);
+  } = useSendView(joinedSends, undefined, entries);
   /**
    * THE GROWING REPLY: the transcript's rows with the reply draft as the last assistant row while the transcript does not
    * cover it, and the message that covered it stamped with the draft's row id (`reply-draft.ts`). One call decides both, so the

@@ -108,6 +108,11 @@ describe('a send that has landed in the transcript before the daemon confirmed i
     expect(ids(lands(1_000), { ...own, from: 'mv-2' }, 1_100)).toContain('t');
     expect(ids(lands(1_000), { ...own, fate: 'delivered', fateAt: iso(900) }, 1_100)).toContain('t');
     expect(ids(lands(1_000), own, -300_000)).toContain('t');
+    // One that says it waits cannot have become it: stuck before the box, or in the queue for a reason. "Queued" with none may be a moment old.
+    expect(ids(lands(1_000), { ...own, stuckAt: iso(500) }, 1_100)).toContain('t');
+    const queue = { state: 'queued', stateAt: iso(0), revision: 1 } as const;
+    expect(ids(lands(1_000), { ...own, queue: { ...queue, waitReason: 'busy' } }, 1_100)).toContain('t');
+    expect(ids(lands(1_000), { ...own, queue }, 1_100)).toEqual([sendRowId('send-1')]);
     expect(ids(user('u', 'other words', 1_000), own, 1_100)).toContain('u');
   });
 

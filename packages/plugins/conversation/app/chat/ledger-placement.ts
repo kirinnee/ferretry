@@ -440,25 +440,51 @@ const stillLanding = (
 
 /** How long a row that landed through a turn file may wait to be told whose it is. */
 const UNNAMED_ROW_MS = 3_000;
+/** How far this device's clock may be behind the machine's for such a row to wait at all. */
+const UNNAMED_AHEAD_MS = 1_000;
 
 /**
- * A row that has JUST landed through a turn file, while a message of the reader's is on its way and the ledger has not said yet which turn that one
- * became. The pointer names a turn and no send, so nobody can say yet whether this is that message: drawn now it would stand beside the message's own
- * bubble, twice for a moment. The next ledger read says it. Bounded by the row's own age, so a row is never kept back for longer than that.
+ * Could this send have become a turn the ledger has not told of yet? Not one that says it waits: stuck before the ferret's box, or in the queue for a
+ * reason. A queue read that is a moment old still says "queued" of one that was just typed, and names no reason.
  */
-const notNamedYet = (entry: TranscriptEntry, records: readonly LedgerSendRecord[], nowMs: number): boolean =>
-  entry.kind === 'user' &&
-  entry.handoff?.kind === 'turn' &&
-  entry.at !== undefined &&
-  Math.abs(nowMs - entry.at) < UNNAMED_ROW_MS &&
-  records.some(
+const mayHaveLanded = (record: LedgerSendRecord): boolean =>
+  travelling(record) &&
+  record.turn === undefined &&
+  record.path === undefined &&
+  record.stuckAt === undefined &&
+  record.queue?.waitReason === undefined &&
+  isOwnSend(record);
+
+/**
+ * Until when a row that has JUST landed through a turn file is kept back, or `undefined`: a message of the reader's is on its way and the ledger has
+ * not said yet which turn that one became. The pointer names a turn and no send, so nobody can say yet whether this is that message: drawn now it
+ * would stand beside the message's own bubble, twice for a moment. The next ledger read says it. The row's own age bounds it.
+ */
+const unnamedUntil = (
+  entry: TranscriptEntry,
+  records: readonly LedgerSendRecord[],
+  nowMs: number,
+): number | undefined => {
+  const at = entry.at;
+  if (entry.kind !== 'user' || entry.handoff?.kind !== 'turn' || at === undefined) return undefined;
+  if (nowMs < at - UNNAMED_AHEAD_MS || nowMs >= at + UNNAMED_ROW_MS) return undefined;
+  const waits = records.some(
     record =>
-      travelling(record) &&
-      record.turn === undefined &&
-      record.path === undefined &&
-      isOwnSend(record) &&
-      (instant(record.acceptedAt) ?? Number.POSITIVE_INFINITY) - RECORD_CLOCK_SLACK_MS <= (entry.at ?? 0),
+      mayHaveLanded(record) && (instant(record.acceptedAt) ?? Number.POSITIVE_INFINITY) - RECORD_CLOCK_SLACK_MS <= at,
   );
+  return waits ? at + UNNAMED_ROW_MS : undefined;
+};
+
+/** The next instant a row that is kept back shows by itself, though nothing new is read: the chat is drawn anew then. */
+export const nextUnnamedRow = (
+  entries: readonly TranscriptEntry[],
+  records: readonly LedgerSendRecord[],
+  nowMs: number,
+): number | undefined => {
+  if (!records.some(mayHaveLanded)) return undefined;
+  const times = entries.flatMap(entry => unnamedUntil(entry, records, nowMs) ?? []);
+  return times.length === 0 ? undefined : Math.min(...times);
+};
 
 /** A send drawn as a bubble of its own. */
 const ownBubble = (record: LedgerSendRecord): TranscriptEntry => ({
@@ -551,7 +577,7 @@ export const placeLedgerRows = (
       }));
     }
     const send = worn.get(index);
-    if (send === undefined) return notNamedYet(entry, unplaced, nowMs) ? [] : [entry];
+    if (send === undefined) return unnamedUntil(entry, unplaced, nowMs) === undefined ? [entry] : [];
     // What could not be cut out was still read here: above the answer to it, never at the end of the conversation.
     return [{ ...entry, id: sendRowId(send.sendId), send }, ...(kept.get(index) ?? []).map(ownBubble)];
   });
