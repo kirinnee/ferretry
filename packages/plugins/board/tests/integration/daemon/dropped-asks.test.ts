@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
-import { requiredSections, type Task, type TaskId, triageDepth } from '../../../contract/index.ts';
+import { requiredSections, type Task, type TaskId, triageDepth, workSpecOf } from '../../../contract/index.ts';
 import { DroppedAsks } from '../../../daemon/adapters/dropped-asks.ts';
 import { boardTask } from '../../support/board.ts';
 import { triage } from '../../unit/work/fixtures.ts';
@@ -199,6 +199,13 @@ describe('the questions a dropped task leaves', () => {
       { id: 'A1', at: 4 },
       { id: 'A2', at: 4 },
     ]);
+  });
+
+  test('a task that went on past a plan without a yes: the question about the plan goes, its design keeps its own', async () => {
+    const { service, closed } = played({ A1: 'board.spec:F3:v1', A2: 'board.design:F3:v1' });
+    const work = { kind: 'make', stage: 'work', spec: workSpecOf({ version: 1, markdown: '## Goal\n\nit is said\n' }) };
+    await service(undefined).over(boardTask({ id: 'F3' as TaskId, work: work as never }));
+    expect(closed).toEqual([{ id: 'A1', at: 4 }]);
   });
 
   test('a task that stands, or is not there, keeps its question', async () => {
