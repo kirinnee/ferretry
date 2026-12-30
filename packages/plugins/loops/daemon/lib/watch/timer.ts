@@ -24,7 +24,7 @@ import { endFacts } from './window-end.ts';
 import type { WindowEnds } from './window-ends.ts';
 import { countsForTick, DAY_MS, once, plan, settle } from './step.ts';
 import type { UnsentWake, WatchRecord, WatchStore } from './store.ts';
-import { pacificTime, type WakeSender, wakeMessage, wakeSendId } from './wake.ts';
+import { pacificTime, restartLine, type WakeSender, wakeMessage, wakeSendId } from './wake.ts';
 
 const WATCH_LIST_LIMIT = 200;
 /** A wake that still cannot be sent after this long is dropped: a lead told a day late is told nothing useful. */
@@ -421,15 +421,46 @@ export class WatchTimer {
       // Not known just now (the setting cannot be read) is no check this time and NOTHING written: only a sure "asks" stops it.
       if (mode === 'unknown') return false;
       if (mode !== 'free') {
-        this.deps.warn('a look at GitHub is stopped: the setting for reading GitHub no longer allows it', {
-          task: row.task,
-        });
+        await this.endStanding(
+          row,
+          "the owner's setting for reading GitHub no longer allows this look, so it is ended. If you still need it, ask the owner to switch it on, then start it again:",
+        );
         return false;
       }
     }
     if (this.approvedNow(row) !== undefined) return true;
-    this.deps.warn('a watch started by its ferret has moved its place: it waits', { task: row.task });
+    await this.endStanding(
+      row,
+      'your folder moved, so this watch is ended. It is the same ferret with the same rights: start it anew for the new folder:',
+    );
     return false;
+  }
+
+  /**
+   * A watch that can no longer run and would stand still saying nothing ENDS: it is stopped (the Board is told it was stopped, nothing is proved) and its ferret
+   * is told ONCE why, with the command that starts it anew.
+   */
+  private async endStanding(row: WatchRecord, why: string): Promise<void> {
+    const now = this.deps.clock.now();
+    const stopped = stopWatch(row.stats, now);
+    this.deps.warn('a watch started by its ferret can no longer run: it is ended', { task: row.task });
+    const facts = endFacts(row.spec, now, stopped, true);
+    const done = await this.deps.store.finish(
+      row.task,
+      row,
+      'stopped',
+      stopped,
+      facts === undefined ? undefined : { facts, lead: row.lead, notify: false, at: now },
+    );
+    if (done !== 'done') return;
+    this.abort(row.task);
+    await this.deps.wake
+      .send(
+        row.lead as FerretId,
+        `watch-still:${row.task}:${String(row.generation)}`,
+        wakeMessage(row.task, `${why} ${restartLine(row.task, row.spec)}`),
+      )
+      .catch(() => false);
   }
 
   /** Whether the person's setting still allows this watch to read (only a look at GitHub is asked; what cannot be read is no). */

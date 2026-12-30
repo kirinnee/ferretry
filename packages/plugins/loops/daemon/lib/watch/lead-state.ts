@@ -53,3 +53,29 @@ export const leadAliveOf =
       return 'unknown';
     }
   };
+
+/**
+ * Whether the lead's runtime has WALLS the check does not run inside: its commands are judged or sandboxed when typed, and the daemon spawns the check outside
+ * them. Claude's own judge sees the whole command with the watch's command in it, so it has none; a runtime that runs anything unasked (skip, and launched so)
+ * has no walls to be outside of. Every other runtime on Auto (Codex) has them, and what cannot be read is read as walls: a watch waits as it always did.
+ */
+export const leadWallsOf =
+  (
+    ferrets: Pick<FerretsApi, 'get' | 'launchDrift'>,
+    runtimes: () => Pick<RuntimesApi, 'catalog'> | undefined,
+  ): ((lead: FerretId) => Promise<boolean>) =>
+  async lead => {
+    try {
+      const catalog = runtimes();
+      const record = await ferrets.get(lead);
+      if (catalog === undefined || record === undefined || record.runtime === undefined) return true;
+      const view = (await catalog.catalog()).find(each => each.name === record.runtime || each.id === record.runtime);
+      if (view === undefined) return true;
+      if (view.harness === 'claude-code') return false;
+      if (view.fixedLayer?.agentPermissions !== 'skip') return true;
+      const drift = await ferrets.launchDrift?.(lead);
+      return !(drift === 'current' || drift === 'other');
+    } catch {
+      return true;
+    }
+  };

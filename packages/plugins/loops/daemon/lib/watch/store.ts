@@ -300,25 +300,17 @@ export class WatchStore {
   }
 
   /**
-   * Takes back a yes the watch gave ITSELF (`approved_by = 'self'`), only while it is still this start of it: the watch waits, and the owner is
-   * asked once, as for any watch that was never approved. A yes the OWNER gave is never taken back here. `stale`: nothing was withdrawn.
+   * The generations of this task whose yes was taken back by an older build (a ferret's mode had changed): such a row is written `barred` just as a person's
+   * refusal is, and only a person's stop or refusal bars a ferret now. Read from the requests that older build left (nothing writes one any more).
    */
-  async withdraw(task: string, generation: number): Promise<'withdrawn' | 'stale'> {
-    const answer = await this.stamped(
-      SELF_CALLER,
-      `withdraw:${task}:${String(generation)}`,
-      { op: 'withdraw', task, generation },
-      [
-        {
-          sql: `UPDATE watches SET approved_digest = NULL, approved_by = '${BARRED}'
-                  WHERE task = ? AND state = 'active' AND generation = ? AND approved_by = 'self'`,
-          params: [task, generation],
-          expectChanges: 1,
-        },
-      ],
-      task,
+  async withdrawnGenerations(task: string): Promise<readonly number[]> {
+    const rows = unwrap(
+      await this.db.read<{ id: string }>(
+        'SELECT request_id AS id FROM requests WHERE caller = ? AND request_id LIKE ? LIMIT 50',
+        [SELF_CALLER, `withdraw:${task}:%`],
+      ),
     );
-    return answer === 'stale' ? 'stale' : 'withdrawn';
+    return rows.map(row => Number(row.id.slice(row.id.lastIndexOf(':') + 1))).filter(Number.isInteger);
   }
 
   /**

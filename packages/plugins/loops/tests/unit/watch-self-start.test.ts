@@ -9,6 +9,7 @@ import type { Asker } from '../../daemon/lib/watch/approval.ts';
 import { WatchService } from '../../daemon/lib/watch/service.ts';
 import type { GithubReader } from '../../daemon/lib/watch/probes.ts';
 import type { WatchStore } from '../../daemon/lib/watch/store.ts';
+import { requestDigest, SELF_CALLER } from '@ferretry/kernel/worker-db';
 import { quiet, spec, T0, timerRig } from '../support/watch-rig.ts';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -24,7 +25,12 @@ const OWNER: Asker = {
 };
 
 async function rig(
-  options: { owned?: (task: string) => boolean; wrap?: (store: WatchStore) => WatchStore; github?: GithubReader } = {},
+  options: {
+    owned?: (task: string) => boolean;
+    wrap?: (store: WatchStore) => WatchStore;
+    github?: GithubReader;
+    walled?: boolean;
+  } = {},
 ) {
   const r = await timerRig();
   const changed: string[] = [];
@@ -39,6 +45,7 @@ async function rig(
     taskIsOwnedBy: async task => options.owned?.(task) ?? true,
     abort: () => undefined,
     started: () => undefined,
+    walled: async () => options.walled ?? false,
     tell: async (lead, _sendId, message) => (told.push({ lead, message }), true),
     changed: task => void changed.push(task),
     taskEnd: r.taskEnd,
@@ -332,13 +339,29 @@ describe('the checks of a pull request of the project start at once, while the p
     expect(await r.store.get('F1')).toBeUndefined();
   });
 
-  test('a look that the setting stops later is not run: the watch stays and goes on when it allows again', async () => {
+  test('a look that the setting stops later ENDS: stopped, and its ferret is told once why, with the command that starts it anew', async () => {
     const r = await rig({ github: reader(true) });
     await r.start('F1', look(), true, 0, 'self');
     r.setMode('ask');
     await r.fire();
     expect(r.ran).toEqual([]);
-    expect(await standing(r, 'F1')).toEqual({ approved: true, by: 'self' });
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+    expect(r.woke).toHaveLength(1);
+    expect(r.woke[0]?.message).toContain('ask the owner to switch it on');
+    expect(r.woke[0]?.message).toContain('fy watch start F1');
+    r.time.advance(60_000);
+    await r.fire();
+    expect(r.woke).toHaveLength(1);
+  });
+
+  test('a setting that cannot be read just now ends nothing: no check this time, and it goes on when it can be read', async () => {
+    const r = await rig({ github: reader(true) });
+    await r.start('F1', look(), true, 0, 'self');
+    r.setMode('unknown');
+    await r.fire();
+    expect(r.ran).toEqual([]);
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    expect(r.woke).toEqual([]);
   });
 });
 
@@ -388,6 +411,84 @@ describe('what is told and checked about a watch that began on its own', () => {
     r.setAlive('alive');
     r.setMode('ask');
     expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe(true);
+  });
+});
+
+describe('a watch that cannot run says so once, and ends', () => {
+  test('the lead’s folder moved (a new worktree): the watch ends, its ferret is told ONCE with the command to start it anew, nothing runs', async () => {
+    const r = await rig();
+    await r.start('F1', within(), true, 0, 'self');
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+    r.folder.current = '/another-folder';
+    r.time.advance(60_000);
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+    expect(r.woke).toHaveLength(1);
+    expect(r.woke[0]?.message).toContain('start it anew for the new folder');
+    expect(r.woke[0]?.message).toContain('fy watch start F1 --probe command');
+    r.time.advance(60_000);
+    await r.fire();
+    expect(r.woke).toHaveLength(1);
+  });
+
+  test('the watch a person started is not ended by a moved folder: it waits for the person as before', async () => {
+    const r = await rig();
+    await r.start('F1', within(), true, 0, 'owner');
+    r.folder.current = '/another-folder';
+    await r.fire();
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    expect(r.woke).toEqual([]);
+  });
+});
+
+describe('only a person’s stop bars a ferret', () => {
+  test('a row an older build barred when a mode changed does not bar: the ferret starts again', async () => {
+    const r = await rig();
+    await r.start('F1', within(), true, 0, 'self');
+    // what the older build wrote when a ferret's mode changed: the yes taken back and the row barred, by the machine
+    await r.db.mutate({
+      request: {
+        caller: SELF_CALLER,
+        requestId: 'withdraw:F1:1',
+        digest: requestDigest({ op: 'withdraw' }),
+        result: '{"ok":true}',
+      },
+      statements: [{ sql: "UPDATE watches SET approved_digest = NULL, approved_by = 'barred' WHERE task = 'F1'" }],
+      changes: [{ entity: 'watch', id: 'F1', tombstone: false }],
+    });
+    await r.service.stop(FERRET.caller, 'F1');
+    await r.service.start(FERRET, 'q2', 'F1', { spec: within() });
+    expect(await standing(r, 'F1')).toEqual({ approved: true, by: 'self' });
+  });
+
+  test('a person’s stop bars it, as before', async () => {
+    const r = await rig();
+    await r.service.start(FERRET, 'q1', 'F1', { spec: within() });
+    await r.service.stop({ kind: 'owner' }, 'F1');
+    await expect(r.service.start(FERRET, 'q2', 'F1', { spec: within() })).rejects.toThrow(
+      'only the owner starts it again',
+    );
+  });
+});
+
+describe('a runtime with walls keeps the question of today until the check runs inside them', () => {
+  test('a ferret whose runtime has walls starts a watch that WAITS for the owner; one without walls starts at once', async () => {
+    const walled = await rig({ walled: true });
+    await walled.service.start(FERRET, 'q1', 'F1', { spec: within() });
+    expect(await standing(walled, 'F1')).toEqual({ approved: false, by: null });
+    const open = await rig({ walled: false });
+    await open.service.start(FERRET, 'q1', 'F1', { spec: within() });
+    expect(await standing(open, 'F1')).toEqual({ approved: true, by: 'self' });
+  });
+
+  test('an older waiting watch of such a ferret keeps its question: not retired, nobody told', async () => {
+    const r = await rig({ walled: true });
+    await r.start('F1', within(), false, 0, 'self');
+    expect(await r.service.startAlone('F1')).toBe(false);
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    expect(r.told).toEqual([]);
   });
 });
 

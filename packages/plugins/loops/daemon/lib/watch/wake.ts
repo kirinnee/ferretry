@@ -6,6 +6,7 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import { epochMs } from '@ferretry/std';
+import type { WatchSpec } from '../../../contract/index.ts';
 
 /** `9:02 AM`, in the owner's zone: Pacific time (the owner's standing rule). */
 export const pacificTime = (at: Instant): string =>
@@ -20,3 +21,7 @@ export interface WakeSender {
 
 export const wakeMessage = (task: string, line: string): string => `Watch ${task}: ${line}`;
 export const wakeSendId = (task: string, tick: Instant): string => `watch:${task}:${String(epochMs(tick))}`;
+
+/** The command that starts a watch anew, as a ferret types it (its own runtime asks for it as for any command). Facts only: the probe's own words and the pace. */
+export const restartLine = (task: string, spec: WatchSpec): string =>
+  `fy watch start ${task} --probe ${spec.probe.kind} --target "${spec.probe.target}" --every ${String(spec.everySec)}`;

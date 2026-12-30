@@ -29,7 +29,7 @@ import { type Asker, approvalHolds, bindingDigest, GH_HINT, mayApprove, namesGh 
 import type { WatchSpec } from '../../../contract/index.ts';
 import type { GithubReader } from './probes.ts';
 import { endFacts } from './window-end.ts';
-import { wakeMessage } from './wake.ts';
+import { restartLine, wakeMessage } from './wake.ts';
 import { DAY_MS } from './step.ts';
 import type { WatchRecord, WatchStore } from './store.ts';
 
@@ -37,7 +37,7 @@ import type { WatchRecord, WatchStore } from './store.ts';
 const retiredWords = (task: string, spec: WatchSpec): string =>
   wakeMessage(
     task,
-    `it waited for a yes that never came, so it did not run, and it is stopped now. Start it again if you still need it: fy watch start ${task} --probe ${spec.probe.kind} --target "${spec.probe.target}" --every ${String(spec.everySec)} (your own runtime asks as for any command).`,
+    `it waited for a yes that never came, so it did not run, and it is stopped now. Start it again if you still need it (it then starts at once, and your own runtime asks as for any command): ${restartLine(task, spec)}`,
   );
 
 const RECENT = 20;
@@ -68,6 +68,11 @@ export interface WatchServiceDeps {
    * ferrets it started, however far down). A Board that cannot be read is no.
    */
   readonly taskIsOwnedBy: (task: string, ferret: FerretId) => Promise<boolean>;
+  /**
+   * Whether the lead's runtime has WALLS the check runs outside of (Codex on Auto; see `leadWallsOf`). Such a ferret's watch does not simply start yet: it waits, and the
+   * owner is asked as ever, until the check runs inside the same walls or the owner is asked once in true words at the start. Absent: no walls.
+   */
+  readonly walled?: (lead: FerretId) => Promise<boolean>;
   /** Tells a ferret one line once (the same road a watch's wake goes): `false` when it could not be sent. */
   readonly tell?: (lead: FerretId, sendId: string, message: string) => Promise<boolean>;
   /** Kills the probe in flight for a stopped watch. */
@@ -127,9 +132,14 @@ export class WatchService {
     } else {
       if (folder === undefined)
         throw new ApiError(409, "the lead's folder cannot be read now, so no watch can start on it", 'unavailable');
-      const refusal = await this.refusalFor(caller.ferret, lead.id, task, spec, earlier?.approvedBy === BARRED);
+      // Only a person's stop or refusal bars a ferret: a row an older build barred when a mode changed is not that.
+      const barred =
+        earlier?.approvedBy === BARRED &&
+        !(await this.deps.store.withdrawnGenerations(task)).includes(earlier.generation);
+      const refusal = await this.refusalFor(caller.ferret, lead.id, task, spec, barred);
       if (refusal !== undefined) throw new ApiError(403, refusal, 'forbidden');
-      approvedBy = 'self';
+      // A runtime with walls keeps the question of today (stored waiting, the owner asked) until the check runs inside the same walls.
+      approvedBy = (await this.deps.walled?.(lead.id).catch(() => true)) === true ? null : 'self';
     }
     const placed = await this.deps.store.start(callerKey(caller), requestId, {
       task,
@@ -171,9 +181,9 @@ export class WatchService {
       return `${task} is not a task of yours or of a ferret below you, so you cannot start a watch on it`;
     if (spec.probe.kind === 'github') {
       if (!(await this.deps.github?.own?.(spec.probe.target, lead).catch(() => false)))
-        return 'a look at GitHub starts only on a repository of this project: use the repository of this project, or a command';
+        return 'a look at GitHub starts only on a repository of this project: use the repository of this project';
       if ((await this.deps.leadMode(lead, spec).catch(() => 'unknown' as const)) !== 'free')
-        return "the owner's setting for reading GitHub does not allow a look now: ask the owner, or use a command";
+        return "the owner's setting for reading GitHub does not allow a look now: ask the owner to switch it on";
     }
     return undefined;
   }
@@ -195,6 +205,8 @@ export class WatchService {
       row.creator !== row.lead
     )
       return false;
+    // A runtime with walls keeps its question until the check runs inside them: it is not retired.
+    if ((await this.deps.walled?.(row.lead as FerretId).catch(() => true)) === true) return false;
     const now = this.deps.clock.now();
     if ((await this.deps.store.finish(task, row, 'stopped', stopWatch(row.stats, now))) !== 'done') return false;
     this.deps.abort(task);

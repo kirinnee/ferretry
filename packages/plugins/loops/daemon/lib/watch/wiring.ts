@@ -19,7 +19,7 @@ import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG, type WatchDecisionApi } from '../
 import { leadStandingOf } from '../lead-standing.ts';
 import type { ApprovedWatch } from './approval.ts';
 import { WatchFilters } from './filters.ts';
-import { leadAliveOf, leadModeOf } from './lead-state.ts';
+import { leadAliveOf, leadModeOf, leadWallsOf } from './lead-state.ts';
 import { ProbeRunner } from './probes.ts';
 import { WatchService } from './service.ts';
 import { WatchStore } from './store.ts';
@@ -172,6 +172,7 @@ export function buildWatches(input: {
     folderOf,
     abort: task => timer.abort(task),
     tell: (lead, sendId, message) => wake.send(lead, sendId, message),
+    walled: leadWallsOf(ferrets, input.runtimes),
     taskEnd: task => taskEndOf(input.board, task),
     started: input.started,
     changed: input.changed,
