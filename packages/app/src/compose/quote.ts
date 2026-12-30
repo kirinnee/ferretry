@@ -187,7 +187,7 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
   /** The draft the composer currently holds. */
   readonly draft: () => string;
   /**
-   * When what stands in it was begun: the empty box took its first letter by the hand of the person HERE (`performance.now()`). `undefined`: not known, for
+   * When what stands in it was begun: the empty box took its first letter, or the first words spoken into it, from the person HERE (`performance.now()`). `undefined`: not known, for
    * the words came from another device, from the program or from before this page was opened.
    */
   readonly begunAt?: () => number | undefined;

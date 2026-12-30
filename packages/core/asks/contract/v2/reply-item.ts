@@ -54,6 +54,9 @@ export interface WaitingItem {
   readonly needsPress?: boolean | undefined;
 }
 
+/** The most letters the questions and choices of several items take in one message: every one of them is read by the ferret, which wrote them itself. */
+const WAITING_TEXT_ROOM = 6_000;
+
 /** What one of several items asked, each line with the item's sign; its title where it has no question this screen has read. */
 const askedOfEach = ({ item, needsPress }: WaitingItem): readonly string[] => {
   const sign = `${ASK_REFERENCE_SIGIL}${item.id}${needsPress === true ? ' (only a press on it counts)' : ''}`;
@@ -63,6 +66,18 @@ const askedOfEach = ({ item, needsPress }: WaitingItem): readonly string[] => {
     questions: questions.map(each => ({ ...each, question: `${sign}: ${lineOf(each.question)}` })),
   });
 };
+
+/** What several items asked, in their order, until the room is full; from there on each by its sign and title alone. The first always stands whole. */
+function askedOfAll(items: readonly WaitingItem[]): readonly string[] {
+  let room = WAITING_TEXT_ROOM;
+  let full = false;
+  return items.flatMap((each, at) => {
+    const lines = askedOfEach(each);
+    room -= lines.join('\n').length + 1;
+    full ||= at > 0 && room < 0;
+    return full ? askedOfEach({ ...each, item: { ...each.item, questions: [] } }) : lines;
+  });
+}
 
 /**
  * Words written while items wait, which this device does not take for the answer of one: a reply that names them all, each with its question and choices.
@@ -74,7 +89,7 @@ export function aboutWaitingText(items: readonly [WaitingItem, ...WaitingItem[]]
   if (one && first.needsPress === true) return aboutItemText(first.item, words, { needsPress: true });
   const named = items.map(({ item }) => `${ASK_REFERENCE_SIGIL}${item.id} (${titleOf(item)})`);
   const head = `The owner wrote about ${named.join(', ')} (${one ? IF_THE_ANSWER : WHICH_ONE}):`;
-  const asked = one ? askedLines(first.item) : items.flatMap(askedOfEach);
+  const asked = one ? askedLines(first.item) : askedOfAll(items);
   return [head, fencedWords(words), '', ...asked, `${NOTHING_ANSWERED}.`].join('\n');
 }
 

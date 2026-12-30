@@ -257,6 +257,11 @@ function Answers({
         .filter(({ label }, at) => !['context', 'where'].includes(toneOf(label, at)))
         .map(card => card.text),
       ready?.agenda.rounds.at(-1)?.after,
+      // What a choice of a form means, and what a step of a to-do says more.
+      ...(ready?.action.type === 'form' ? ready.action.fields : []).flatMap(field =>
+        (field.options ?? []).map(option => option.description),
+      ),
+      ...(ready === undefined ? [] : (itemPageOf(ready)?.steps ?? [])).map(step => step.detail),
     ]);
   const hidden =
     !answersHere ||
@@ -287,7 +292,7 @@ function Answers({
         question,
         ...each.map(choice => choice.label),
       ]),
-      ...(itemPageOf(ready)?.steps ?? []).flatMap(step => [step.text, step.detail ?? '']),
+      ...(itemPageOf(ready)?.steps ?? []).map(step => step.text),
     ].some(titleSaysHeavy);
   useEffect(() => {
     if (!alone || asked === undefined) cameAt.delete(awayKey);

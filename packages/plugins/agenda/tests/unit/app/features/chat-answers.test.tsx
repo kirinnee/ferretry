@@ -889,13 +889,31 @@ describe('what is typed in the chat’s box', () => {
     action: deletes,
     agenda: { ...roundOf().agenda, rounds: [{ action: deletes }] },
   };
+  const means = {
+    type: 'form',
+    fields: [
+      {
+        id: 'how',
+        label: 'What first?',
+        type: 'one',
+        options: [{ label: 'Tidy up', description: 'It deletes the backups.' }, { label: 'Look' }],
+      },
+    ],
+  };
+  const FORM_MEANS = { ...roundOf(), action: means, agenda: { ...roundOf().agenda, rounds: [{ action: means }] } };
+  const STEP_COSTS = {
+    type: 'todo',
+    steps: [{ id: 'one', text: 'Take the bigger plan', detail: 'It costs $20 a month.' }],
+  };
   const STEPS = { type: 'todo', steps: [{ id: 'one', text: 'Delete the old list' }] };
   const HEAVY: readonly (readonly [string, AskFull, Record<string, unknown>])[] = [
     ['its title deletes', agenda(1, { title: 'Delete the backups?' }), roundOf()],
     ['its question deletes', agenda(1), roundOf({ page: { type: 'choice', need: 'Shall I delete the old branch?' } })],
     ['an answer buys', agenda(1), roundOf({}, { options: [{ id: 'buy', label: 'Buy it' }] })],
     ['a field of its form deletes', agenda(1, { title: 'Two things about the old pictures' }), FORM_DELETES],
+    ['a choice of its form means deleting', agenda(1, { title: 'Two things about the old pictures' }), FORM_MEANS],
     ['a step of its to-do deletes', agenda(1), roundOf({ page: STEPS }, { type: 'got-it' })],
+    ['a step of its to-do costs money', agenda(1), roundOf({ page: STEP_COSTS }, { type: 'got-it' })],
   ];
   for (const [name, ask, round] of HEAVY)
     it(`goes with the item and answers nothing by itself where ${name}: it stays open, and the ferret reads what was meant`, async () => {
@@ -978,6 +996,23 @@ describe('what is typed in the chat’s box', () => {
       await mounted?.unmount();
       release?.();
     }
+  });
+
+  it('asks for what could not be read again when he begins anew or half a minute later, never at each letter', async () => {
+    const many = Array.from({ length: 25 }, (_, at) => agenda(at + 1));
+    const none = Object.fromEntries(many.map(({ id }) => [id, undefined]));
+    const { type, settle, reads } = await over({ draft: '' }, many, none);
+    for (const words of ['t', 'te', 'ten', 'ten ', 'ten l', 'ten le', 'ten let', 'ten lett', 'ten lette', 'ten letter'])
+      await type(words);
+    // Drawn anew for another reason too.
+    expect(reads()).toBe(25);
+    await type('');
+    await type('a');
+    expect(reads()).toBe(25);
+    clock.advance(31_000);
+    await type('an');
+    await settle();
+    expect(reads()).toBe(25);
   });
 
   it('names an item by its title until it was read', async () => {

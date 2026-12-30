@@ -3,8 +3,8 @@
  * in one press. Awake with one field filled and an empty box; asleep with nothing at all; Enter never sends a form nobody touched.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { composerQuoteTarget, writeMdComposePref } from '@ferretry/app';
-import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { composerQuoteTarget, useComposerDraft, writeMdComposePref } from '@ferretry/app';
+import { ensureDom, interact, type Mounted, mount, must, WithSlotPanels } from '@ferretry/app/testing';
 import { extrasOf } from '../../../../app/composer/answer-extras.ts';
 import type { FormFields } from '../../../../app/composer/app-draft-note.tsx';
 import { forgetAttachmentShelves } from '../../../../app/composer/attachment-shelf.ts';
@@ -200,6 +200,36 @@ describe('when the words in the box were begun', () => {
     expect(s.target().begunAt?.(), 'the box was emptied').toBeUndefined();
     await write(s, 'n');
     expect(must(s.target().begunAt?.(), 'a time')).toBeGreaterThan(begun);
+  });
+
+  test('is the first words spoken into the empty box, like a first letter', async () => {
+    writeMdComposePref('off');
+    const Mic = () => {
+      const box = useComposerDraft();
+      return (
+        <button data-mic="" onClick={() => box?.onDraftChange({ text: 'the ferns', caret: 9 })} type="button">
+          mic
+        </button>
+      );
+    };
+    mounted = await mount(
+      withClient(
+        <WithSlotPanels slots={{ 'composer.tools': [{ plugin: 'voice', id: 'dictation', view: () => <Mic /> }] }}>
+          <Composer
+            api={{ send: async () => ({}) as never }}
+            daemon={daemon}
+            draftStore={new DaemonDraftStore(new MemoryStorage())}
+            ferretId="zoe"
+          />
+        </WithSlotPanels>,
+      ),
+    );
+    const target = () => must(composerQuoteTarget(daemonFerretScope(daemon, 'zoe')), 'the box');
+    expect(target().begunAt?.()).toBeUndefined();
+    const before = performance.now();
+    await interact(() => must(mounted?.container.querySelector<HTMLElement>('[data-mic]'), 'the mic').click());
+    expect(target().draft()).toBe('the ferns');
+    expect(must(target().begunAt?.(), 'a time')).toBeGreaterThanOrEqual(before);
   });
 
   test('is not known for words that somebody else put there, nor while a file stood in the box first', async () => {

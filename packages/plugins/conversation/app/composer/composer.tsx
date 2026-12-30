@@ -859,12 +859,15 @@ export function Composer({
   draftRef.current = draft;
   // Every file the box shows, the ones another of the owner's devices put in it included.
   const extras = useAnswerExtras(sharedItems, location, setLocation);
-  /** When the words in the empty box of this session were begun by hand here; see `ComposerQuoteTarget.begunAt`. */
+  /** When the words in the empty box of this session were begun here, typed or spoken; see `ComposerQuoteTarget.begunAt`. */
   const begun = useRef<{ readonly key: string; readonly at: number } | undefined>(undefined);
-  const beganBy = (next: string): void => {
-    if (draftRef.current.trim() === '' && next.trim() !== '' && !extras.holds)
-      begun.current = { key: scopeKey, at: performance.now() };
-  };
+  const beganBy = useCallback(
+    (next: string): void => {
+      if (draftRef.current.trim() === '' && next.trim() !== '' && !extras.target.holdsMore())
+        begun.current = { key: scopeKeyNow.current, at: performance.now() };
+    },
+    [extras.target],
+  );
   useEffect(() => {
     if (draft.trim() === '') begun.current = undefined;
   }, [draft]);
@@ -1416,6 +1419,7 @@ export function Composer({
       // BEFORE the text lands, not after: spoken words are inserted at the caret,
       // and a normal-mode caret sits ON a character rather than between two.
       setVim(initialVimState);
+      beganBy(result.text);
       setDraft(result.text);
       requestAnimationFrame(() => {
         const input = inputRef.current;
@@ -1437,7 +1441,7 @@ export function Composer({
         syncAutocompleteSelection.current({ start: result.caret, end: result.caret });
       });
     },
-    [setDraft],
+    [setDraft, beganBy],
   );
 
   /**

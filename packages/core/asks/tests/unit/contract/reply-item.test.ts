@@ -29,6 +29,8 @@ const BEDS: ReplyItem = {
     },
   ],
 };
+/** The most letters that the questions and choices of several items take. */
+const WAITING_TEXT_ROOM = 6_000;
 const CHOSE = { effect: 'choose', choice: 'ferns', text: 'but only the front row' } as const;
 
 describe('the text of a reply that holds the item', () => {
@@ -122,6 +124,38 @@ describe('words written while items wait', () => {
         'What you asked: ^A12 (only a press on it counts): Allow the push (to main)?',
         'Nothing was answered.',
       ].join('\n'),
+    );
+  });
+
+  test('of many: questions and choices until the room is full, then sign and title alone, and every item is still named', () => {
+    const long = (n: number, letters: number, needsPress = false) => ({
+      item: { id: `A${n}`, title: `Bed ${n}`, questions: [{ question: 'q'.repeat(letters), choices: [] }] },
+      ...(needsPress ? { needsPress: true } : {}),
+    });
+    /** The letters of a line beside its question: "What you asked: ^A1: " and the end of the line. */
+    const line = (letters: number, n: number) => letters - `What you asked: ^A${n}: `.length - 1;
+    const half = WAITING_TEXT_ROOM / 2;
+    const texts = (second: number) =>
+      aboutWaitingText([long(1, line(half, 1)), long(2, line(second, 2)), long(3, 1, true)], 'hello').split('\n');
+    const whole = texts(half);
+    expect(whole[4]).toHaveLength(half - 1);
+    expect(whole.slice(5)).toEqual(['What you asked: ^A3 (only a press on it counts): Bed 3', 'Nothing was answered.']);
+    expect(
+      texts(half + 1).slice(4),
+      'one letter too many: the second goes by its title, and so does what follows',
+    ).toEqual([
+      'What you asked: ^A2: Bed 2',
+      'What you asked: ^A3 (only a press on it counts): Bed 3',
+      'Nothing was answered.',
+    ]);
+    const many = Array.from({ length: 25 }, (_, at) => long(at + 1, 1_200)) as unknown as Parameters<
+      typeof aboutWaitingText
+    >[0];
+    const text = aboutWaitingText(many, 'hello');
+    expect(text.length).toBeLessThan(WAITING_TEXT_ROOM + 25 * 60 + 300);
+    expect(readOwnerReply(text)?.parts[0]?.items.map(({ id }) => id)).toEqual(many.map(({ item }) => item.id));
+    expect(aboutWaitingText([long(1, 9_000), long(2, 1)], 'hello').length, 'the first stands whole').toBeGreaterThan(
+      9_000,
     );
   });
 
@@ -950,7 +984,7 @@ describe('a burst whose first words were shortened on the way', () => {
       BEDS,
     );
     // the words were shortened by more letters than our part is long
-    const shortened = first.replace(new RegExp('\\n\\nfinal line: x{300}', 'u'), '');
+    const shortened = first.replace(/\n\nfinal line: x{300}/u, '');
     const burst = `${shortened}\n\n${second}`;
     const parts = readOwnerReply(burst)?.parts;
     expect(parts).toHaveLength(2);
