@@ -45,7 +45,8 @@ describe('the old task', () => {
     const old = w.get('F8');
     expect(old.dropped).toEqual({ reason: 'joined into &F2: the same work', at: NOW });
     expect(old.work.stage).toBe('dropped');
-    expect({ ...still(old), dropped: null, work: before.work, laneId: before.laneId }).toEqual(still(before));
+    const back: unknown = { ...still(old), dropped: null, work: before.work, laneId: before.laneId };
+    expect(back).toEqual(still(before));
     expect(old.history.slice(0, before.history.length)).toEqual(before.history);
     expect(w.moved).toEqual([`F8 ${before.laneId} ${old.laneId}`]);
     expect(w.after.toSorted()).toEqual(['F2', 'F8']);

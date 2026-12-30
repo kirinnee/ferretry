@@ -32,6 +32,7 @@ describe('a ferret that came with a joined task', () => {
       { type: 'note', text: 'The bed is dug.', actor: { kind: 'ferret', ferret: 'stranger' } },
       'feat/beans',
     ]);
+    await came.service.act(F2, { action: 'focus' }, HELPER);
     const other = rig(false);
     expect(await refusal(other.service.act(F2, link, HELPER))).toStartWith('forbidden: ');
     expect(other.asked).toEqual(['F2 stranger']);

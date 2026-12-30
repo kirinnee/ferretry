@@ -125,11 +125,12 @@ describe('what came to a task', () => {
     const { sent, button, press, part } = await open({ taskId: 'F2' });
     await press('Undo');
     expect(sent).toEqual([['F8', { action: 'bring-back' }]]);
-    expect([part('from'), button('Undo')]).toEqual([null, undefined]);
+    // Never compare a node itself: printing one on red walks the whole page.
+    expect([part('from'), button('Undo') === undefined]).toEqual([null, true]);
   });
 
   it('has no Undo after its 30 days', async () => {
     const { button, part } = await open({ taskId: 'F2', now: Date.parse('2026-09-02T10:00:00.000Z') });
-    expect([part('from')?.includes('Bean bed'), button('Undo')]).toEqual([true, undefined]);
+    expect([part('from')?.includes('Bean bed'), button('Undo') === undefined]).toEqual([true, true]);
   });
 });

@@ -1,5 +1,6 @@
 /** Tasks about one thing are joined, and parted again, over the real Board half, its real file and the real `fy` (docs/board.md § Joining tasks). */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { requiredSections, type Task, triageDepth } from '../../../contract/index.ts';
 import { triage } from '../../unit/work/fixtures.ts';
@@ -25,6 +26,7 @@ const SPEC = [
 ].join('\n');
 
 interface Seen {
+  readonly openAsks?: readonly unknown[];
   readonly joinedInto?: { readonly id: string; readonly by: string; readonly why: string; readonly first?: string };
   readonly joinedFrom?: readonly {
     readonly id: string;
@@ -63,7 +65,7 @@ type Row = Readonly<Record<string, unknown>>;
 const dump = async (w: World): Promise<ReadonlyMap<string, readonly Row[]>> => {
   const rows = async (sql: string): Promise<readonly Row[]> => {
     const read = await w.db.read<Row>(sql);
-    if (!read.ok) throw new Error(read.error.message);
+    if (!read.ok) throw new Error(JSON.stringify(read.error));
     return read.value;
   };
   const tables = (await rows("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")).map(row =>
@@ -192,14 +194,14 @@ describe('a yes of the owner', () => {
     const { w, old, into } = await two();
     const [joined, said] = await Promise.all([
       join(w, [old], into),
-      w.send('owner', `/${old}`, { action: 'clarify', text: 'Only runner beans.' }),
+      w.send('owner', `/${old}`, { action: 'clarify', text: 'Only runner beans.', source: 'chat, Monday' }),
     ]);
     okay(joined);
     okay(said);
     const holds = async (id: string) => JSON.stringify((await w.get(id))?.clarifications).includes('runner beans');
     expect([await holds(old), await holds(into)].filter(Boolean)).toHaveLength(1);
     // From now on they go to the task that goes on.
-    okay(await w.send('owner', `/${old}`, { action: 'clarify', text: 'And peas.' }));
+    okay(await w.send('owner', `/${old}`, { action: 'clarify', text: 'And peas.', source: 'chat, Tuesday' }));
     expect(JSON.stringify((await w.get(into))?.clarifications)).toContain('And peas.');
     await w.host.stop();
   });
@@ -369,7 +371,7 @@ describe('who may, over the roads a ferret has', () => {
 describe('questions that name the old number', () => {
   test('stand on the task that goes on while the join stands', async () => {
     const { w, old, into } = await two();
-    const asked = async (id: string) => (await page(w, id)).openAsks.length;
+    const asked = async (id: string) => (await page(w, id)).openAsks?.length ?? 0;
     await w.asks.view('f1').raise(
       {
         ...{
@@ -383,7 +385,8 @@ describe('questions that name the old number', () => {
       } as never,
       { requestId: 'own-1' },
     );
-    await w.observe('ferret.changed', { ferret: 'f1', state: 'idle', change: 'state' });
+    w.host.emit(AsksChangedV2, { ask: 'A1' as never } as never);
+    await w.host.settle();
     const there = await asked(old);
     expect(there).toBe(1);
     okay(await join(w, [old], into));

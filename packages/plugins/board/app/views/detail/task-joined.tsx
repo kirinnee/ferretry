@@ -6,6 +6,7 @@
 import { TextLink } from '@ferretry/app/ui';
 import type { ReactNode } from 'react';
 import { formatTaskRef, type JoinedFrom, type TaskId, type TaskView } from '../../../contract/index.ts';
+import type { DaemonBoardStore } from '../../lib/board-store.ts';
 import { ageLabel } from '../../lib/board-present.ts';
 import { written } from '../../lib/board-detail.ts';
 import { DetailSection, Prose } from './board-detail-sections.tsx';
@@ -98,8 +99,11 @@ const Entry = ({
 /** What came to this task, an entry for each. */
 export function CameWith({
   task,
+  store,
+  machine,
   ...rest
-}: Omit<TaskBringBackProps, 'task' | 'words'> & {
+}: Omit<TaskBringBackProps, 'task' | 'words' | 'after' | 'store'> & {
+  readonly store: Pick<DaemonBoardStore, 'act' | 'reconcile'>;
   readonly task: TaskView;
   readonly now: number;
   readonly onItself: ShowItself;
@@ -108,7 +112,14 @@ export function CameWith({
   return all.length === 0 ? null : (
     <DetailSection count={all.length} id="joined" title="Joined into this">
       {all.map(from => (
-        <Entry from={from} key={from.id} {...rest} />
+        <Entry
+          key={from.id}
+          {...rest}
+          after={() => void store.reconcile(machine.daemonId, [task.id])}
+          from={from}
+          machine={machine}
+          store={store}
+        />
       ))}
     </DetailSection>
   );

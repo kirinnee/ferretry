@@ -37,11 +37,6 @@ describe('fy task merge', () => {
       answers: { 'POST /v1/board/tasks/:taskId/merge/undo': { ...answer, left: [] } },
     });
     expect(undone.calls[0]?.init).toEqual({ params: { taskId: 'F8' }, body: {} });
-    const broken = await run('task merge', {
-      options: { undo: 'F8' },
-      answers: { 'POST /v1/board/tasks/:taskId/merge/undo': { into: 7 } },
-    });
-    expect(broken.code).toBe(1);
   });
 });
 

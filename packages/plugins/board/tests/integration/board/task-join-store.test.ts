@@ -22,7 +22,7 @@ const world = async (tasks: readonly Task[]) => {
   const w = joinWorld([], { store: rig.store as never, records });
   const rows = async (sql: string) => {
     const found = await rig.db.read<Record<string, unknown>>(sql);
-    if (!found.ok) throw new Error(found.error.message);
+    if (!found.ok) throw new Error(JSON.stringify(found.error));
     return found.value;
   };
   return { ...w, rig, records, rows };
@@ -148,7 +148,10 @@ describe('the one write of several tasks', () => {
     // One of them is not as it may be: the other is not stored either.
     const broken = write(held => [
       noted(held.get('F8' as TaskId) as Task, 'alone'),
-      { ...(held.get('F2' as TaskId) as Task), history: [] },
+      {
+        ...(held.get('F2' as TaskId) as Task),
+        history: task('F2', { title: 'x' }).history.map(each => ({ ...each, at: '2026-01-01T00:00:00.000Z' })),
+      },
     ]);
     expect(broken).rejects.toThrow('rewrote history');
     await broken.catch(() => undefined);
@@ -176,7 +179,7 @@ describe('the one write of several tasks', () => {
         return { task: noted(current as Task, 'one'), result: 'one' };
       }),
     ]);
-    expect([seen, late.result]).toEqual([['both', 'one, on 2'], 'one']);
+    expect([seen, late]).toEqual([['both', 'one, on 2'], 'one']);
   });
 
   test('forty parts and a hundred that wait go in one write, and come back in one', async () => {

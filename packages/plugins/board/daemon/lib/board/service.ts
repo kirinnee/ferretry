@@ -1059,10 +1059,10 @@ export class BoardService {
       readsOpenBoard(request),
     );
     // A note of a ferret its owner or its holder started is taken: a reviewer on the side reports like any helper. One that came with a task that
-    // was joined into this one notes and links here what it did there.
+    // was joined into this one notes and links here what it did there, and stands on it.
     const reports =
       (request.action === 'note' && known.standing === 'reader' && (await this.startedBy(caller, task))) ||
-      ((request.action === 'note' || request.action === 'link') &&
+      ((request.action === 'note' || request.action === 'link' || request.action === 'focus') &&
         caller.kind === 'ferret' &&
         !mayDo(request.action, known.standing) &&
         (await this.ports.cameAlong?.(task.id, caller.ferret)) === true);
