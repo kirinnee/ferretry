@@ -13,6 +13,8 @@ export function conversationSend(conversation: Pick<ConversationApi, 'send'>): S
       { kind: 'owner' },
       { message, sendId, ...(options?.now === true ? { now: true } : {}) },
     );
-    return sent.ok ? { ok: true } : { ok: false, code: 'send_refused' };
+    if (!sent.ok) return { ok: false, code: 'send_refused' };
+    // Kept, and typed by itself later; but nobody may ever deal with that text, so the person is told.
+    return sent.value.waitReason === 'draft' ? { ok: true, behindBox: true } : { ok: true };
   };
 }

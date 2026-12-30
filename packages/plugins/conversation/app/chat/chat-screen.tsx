@@ -46,6 +46,7 @@ import {
 } from '../composer/seam.ts';
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { QueueActionsContext } from '../queue/queue-actions-context.tsx';
+import { firstBehindBox, HeldBoxContext, heldBoxOf } from './held-box.tsx';
 import { joinOutbox, joinQueue, queueActions } from '../queue/send-queue.ts';
 import { takenBackIds } from '../queue/taken-back.ts';
 import { isNotSent, sendNotSentAgain, withoutSentAgain } from '../queue/not-sent.ts';
@@ -368,6 +369,12 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     () => queueActions(client, ferretId, refreshSends, outbox ?? undefined, queueWatcher(refreshControl)),
     [client, ferretId, refreshSends, outbox],
   );
+  /** The text in the ferret's own box that messages wait behind: it stands under the oldest of them. */
+  const behindBox = useMemo(() => firstBehindBox(joinedSends), [joinedSends]);
+  const heldBox = useMemo(
+    () => heldBoxOf(client, ferretId, behindBox, refreshSends),
+    [client, ferretId, behindBox, refreshSends],
+  );
 
   // The pane a pinned composer talks to is this ferret while its chat is on screen. Under an agenda item it is the ITEM's own box:
   // words quoted there must never land in the chat the item covers.
@@ -459,6 +466,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
         )}
         {drawn !== null ? (
           <QueueActionsContext.Provider value={queueActionsValue}>
+            <HeldBoxContext.Provider value={heldBox}>
             <ChatTurnContext.Provider value={chatTurn}>
               <SessionChatPage
                 chatWidth={controls.chatWidth}
@@ -491,6 +499,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
                 session={drawn}
               />
             </ChatTurnContext.Provider>
+            </HeldBoxContext.Provider>
           </QueueActionsContext.Provider>
         ) : locked ? null : (
           <p className="fy-shell-line fy-shell-line--info" data-session-opening="">
