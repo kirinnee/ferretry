@@ -146,18 +146,36 @@ describe('a save over a warden.yaml that does not check', () => {
     should(text()).equal(before);
   });
 
-  it("should keep the owner's other lines of the section in the file when a good older copy is in effect", async () => {
+  it("should keep the owner's other lines of the section in the file when a good older copy is in effect, for a save that tightens", async () => {
+    const { store, text } = await home({
+      text: 'caps:\n  jevUsdPerDay: 0.5\n  aKeyOfALaterRelease: 1\n',
+      kept: { text: 'enabled: true\ncaps:\n  jevUsdPerDay: 0.5\n', checks: true },
+    });
+
+    await store.write(
+      { ...DEFAULT_WARDEN_CONFIG, caps: { ...DEFAULT_WARDEN_CONFIG.caps, jevUsdPerDay: 0.25 } },
+      { caps: { jevUsdPerDay: 0.25 } },
+      {},
+    );
+
+    const after = text() ?? '';
+    should(after).containEql('aKeyOfALaterRelease: 1');
+    should(after).containEql('jevUsdPerDay: 0.25');
+  });
+
+  it("should refuse a save that loosens, with the file's own problem, and leave the file as it is", async () => {
     const { store, text } = await home({
       text: 'layers:\n  llm: true\n  aKeyOfALaterRelease: 1\n',
       kept: { text: 'enabled: true\nlayers:\n  jev: false\n  llm: false\n', checks: true },
     });
+    const before = text();
 
-    await store.write(LAYERS(true), { layers: { jev: true } }, {});
+    await store.write(LAYERS(true), { layers: { jev: true } }, {}).then(
+      () => should.fail(undefined, undefined, 'the save was made'),
+      (cause: unknown) => should(String(cause)).containEql('aKeyOfALaterRelease'),
+    );
 
-    const after = text() ?? '';
-    should(after).containEql('aKeyOfALaterRelease: 1');
-    should(after).containEql('llm: true');
-    should(after).containEql('jev: true');
+    should(text()).equal(before);
   });
 });
 

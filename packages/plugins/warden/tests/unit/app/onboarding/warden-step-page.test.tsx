@@ -81,8 +81,6 @@ interface Scene {
   readonly noticeMs?: number;
   /** What the machine says about the passkey before a press; absent: the page asks nothing. */
   readonly passkeyAsked?: boolean;
-  /** Whether the device holds a passkey (absent: unknown). */
-  readonly hasPasskey?: boolean;
 }
 
 const open = async (scene: Scene = {}) => {
@@ -147,7 +145,6 @@ const open = async (scene: Scene = {}) => {
       : {
           readPasskeyAsked: async () => ({
             asked: scene.passkeyAsked === true,
-            hasPasskey: scene.hasPasskey,
             seen: 'governed=true host=false steppedUp=false',
           }),
         }),
@@ -582,19 +579,6 @@ describe('the passkey is said BEFORE the press', () => {
     expect(page.container.querySelector('[data-warden-passkey-ahead]')).toBeNull();
   });
 
-  it('says which sentence fits: no passkey yet (the way is Next, then Add a passkey), or a passkey to confirm with', async () => {
-    const none = await open({ passkeyAsked: true, hasPasskey: false });
-    await pick(none.page, 'jev');
-    await settle();
-    expect(none.page.container.querySelector('[data-warden-passkey-ahead]')?.textContent).toContain('no passkey yet');
-    const has = await open({ passkeyAsked: true, hasPasskey: true });
-    await pick(has.page, 'jev');
-    await settle();
-    expect(has.page.container.querySelector('[data-warden-passkey-ahead]')?.textContent).toContain(
-      'confirm with your passkey',
-    );
-  });
-
   it('says nothing when no passkey will be asked, or when that cannot be read', async () => {
     for (const passkeyAsked of [false, undefined]) {
       const { page } = await open(passkeyAsked === undefined ? {} : { passkeyAsked });
@@ -898,6 +882,7 @@ describe('a machine that already has settings', () => {
 
   it('Skip on a machine that had no file, when a broken one came meanwhile, records the answer alone', async () => {
     const { page, patches, answers, breakFile } = await open({ exists: false });
+    await pick(page, 'jev');
     breakFile();
     await press(page, 'Skip');
     await settle();
@@ -911,7 +896,6 @@ describe('a machine that already has settings', () => {
       exists: true,
       badFile: true,
       passkeyAsked: true,
-      hasPasskey: false,
       config: { caps: failClosed },
     });
     await pick(page, 'jev');

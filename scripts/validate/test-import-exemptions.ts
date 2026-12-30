@@ -17,6 +17,7 @@ import { secureCopyOriginExemption } from './secure-copy-origin-exemption.ts';
 import { modelSwitchOwnerPathExemption } from './model-switch-owner-path-exemption.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { registryRunInstalledExemption } from './registry-run-installed-exemption.ts';
+import { wardenSettingsRouteExemption } from './warden-settings-route-exemption.ts';
 import { registryRunPublishExemption } from './registry-run-publish-exemption.ts';
 import { registryRunNpmExemption } from './registry-run-npm-exemption.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
@@ -470,6 +471,7 @@ const ROWS: readonly Row[] = [
 
   // The exemptions named in their own files, each with its own reason.
   ({ edge }) => registryRunInstalledExemption(edge), // Exact registry proof seam
+  ({ edge }) => wardenSettingsRouteExemption(edge), // The Warden settings answer over a real daemon's route
   ({ edge }) => registryRunPublishExemption(edge), // Exact registry proof seam
   ({ edge }) => registryRunNpmExemption(edge), // Exact registry proof seam
   ({ edge }) => importPasskeyProofExemption(edge), // The exact-selection import passkey proof over real halves
