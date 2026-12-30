@@ -4,6 +4,7 @@ import { CONVERSATION_EXCHANGE_COUNT } from '../../../contract/index.ts';
 
 type ConversationExchangeMessage = LinkPreview['messages'][number];
 import { parseHandoffPointer, parseMessageAttachments, readHandoffDocument } from '@ferretry/core-mailbox/contract';
+import { replyLineOf } from '../../../contract/reply-line.ts';
 import { readVoiceMessage } from '../../../contract/voice-markers.ts';
 import { isOwnerMessage } from '../../reader/lib/transcript/owner.ts';
 import type { TranscriptEvent } from '../../reader/lib/transcript/types.ts';
@@ -184,7 +185,8 @@ export function spokenSources(
   return events.flatMap(event => {
     if (!isOwnerMessage(event)) return [];
     const source = spokenSource(event.text, documents);
-    return source === undefined ? [] : [source.slice(0, SOURCE_TEXT_MAX)];
+    // A reply to an agenda item is the short line of what the owner did, not the whole text a ferret is told (`replyLineOf`).
+    return source === undefined ? [] : [replyLineOf(source).slice(0, SOURCE_TEXT_MAX)];
   });
 }
 
@@ -298,7 +300,9 @@ export function recentExchanges(
   for (const event of events) {
     if (event.kind !== 'message' || event.inputSource === 'harness') continue;
     if (event.role === 'user') {
-      const spoken = spokenSource(event.text, documents);
+      // A reply to an agenda item is the short line of what the owner did (`replyLineOf`), whole: the line maker folds and cuts it.
+      const source = spokenSource(event.text, documents);
+      const spoken = source === undefined ? undefined : replyLineOf(source);
       if (spoken !== undefined && collapse(spoken) !== '') messages.push({ role: 'user', text: spoken });
       continue;
     }
