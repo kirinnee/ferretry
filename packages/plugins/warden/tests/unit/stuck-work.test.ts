@@ -603,14 +603,14 @@ describe('stuck work: what a lead is told, and what the owner reads', () => {
     const long = 'The page of a task shows the last three rounds of its checks with who did them';
     const memory = memoryOf({ 'task:F1': { since: at(0) }, 'task:F2': { since: at(0) } }, at(-600));
     const tasks = [stale('F1', { title: long }), stale('F2', { title: long })];
-    const who = (status: 'stopped' | 'idle', name?: string) => {
+    const who = (status: 'stopped' | 'awaiting_user', name?: string) => {
       const view = session({ id: 'worker', status });
       return name === undefined ? view : named(view, name);
     };
     const titled = (view: WardenSessionView) => plan({ minutes: 5 * PERIOD, tasks, memory, fleet: [view] }).list;
 
     // Act
-    const working = titled(who('idle', 'alvina'));
+    const working = titled(who('awaiting_user', 'alvina'));
     const ended = titled(who('stopped', 'alvina'));
     const nameless = titled(who('stopped'));
 
