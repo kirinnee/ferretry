@@ -264,7 +264,7 @@ export function AskNeed({
                   <span className="fy-ask-choice__mark">My pick</span>
                 </>
               ) : null}
-            </span>
+            </span>{' '}
             {choice === picked ? (
               <span className="fy-ask-said__pick">
                 <span className="fy-ask-choice__mark">My pick</span>{' '}
