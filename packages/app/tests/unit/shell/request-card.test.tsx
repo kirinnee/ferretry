@@ -1206,6 +1206,45 @@ describe('a card whose answers stand in its own text (a chat, a list)', () => {
       expect(page.find(look)?.textContent).toBe('See the request');
     });
 
+  /** Whether this stands under the mark of the first line, so that a card without it in sight gives no yes. */
+  const isUnderMark = (root: HTMLElement, selector: string): boolean => {
+    const mark = root.querySelector('[data-request-start]') as HTMLElement;
+    const line = root.querySelector(selector) as HTMLElement;
+    return (mark.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  };
+
+  for (const surface of ['chat', 'item'] as const)
+    it(`begins at its heading in the ${surface}: what is asked may stand there alone`, async () => {
+      list([cardOf({ title: 'Four lines on a phone' })]);
+      const page = await here({ surface });
+      expect(isUnderMark(page.root, 'h3')).toBe(true);
+      // The rest of it in sight, the upper edge of the heading not.
+      await interact(() => sees(1, 'end'));
+      await wait(3 * SECOND);
+      expect(page.find('[data-yes]') === null).toBe(true);
+      const went: Element[] = [];
+      const mark = page.find('[data-request-start]') as HTMLElement;
+      mark.scrollIntoView = () => void went.push(mark);
+      await page.press(look);
+      expect(went).toHaveLength(1);
+    });
+
+  it('begins above the line that says that the request changed', async () => {
+    const page = await inChat();
+    await interact(() => sees(1));
+    await interact(() => list([cardOf({ version: '2' })]));
+    expect(isUnderMark(page.root, '[data-request-changed]')).toBe(true);
+    await interact(() => sees(1, 'end'));
+    await wait(3 * SECOND);
+    expect(page.find('[data-yes]') === null).toBe(true);
+  });
+
+  it('draws no heading of its own in a list, whose row says it', async () => {
+    list([cardOf()]);
+    const page = await here({ surface: 'list' });
+    expect([page.find('h3') === null, page.find('[data-request-start]') === null]).toEqual([true, false]);
+  });
+
   it('gives no yes in a chat that rolled to its end, however long it stands there: its first line was never in sight', async () => {
     const page = await inChat();
     await interact(() => sees(1, 'end'));

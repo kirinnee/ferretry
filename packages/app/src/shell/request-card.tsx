@@ -223,6 +223,7 @@ const TOO_SOON_WORDS = 'Too soon, not sent. Press again.';
 export function RequestBody({
   card,
   surface,
+  head,
   live: given,
   stillMs,
   early = 0,
@@ -234,6 +235,8 @@ export function RequestBody({
 }: {
   readonly card: RequestCard;
   readonly surface: RequestSurface;
+  /** What stands over the kind's own drawing (its heading): the first line that must have been in sight. */
+  readonly head?: ReactNode;
   readonly live?: boolean;
   readonly stillMs?: number;
   /** Counts the presses on it that its host held back itself, because it had just come: the card says so. */
@@ -380,6 +383,7 @@ export function RequestBody({
     >
       <div inert={isOver || (isWindow && !live)} ref={body}>
         <span aria-hidden="true" className="-mb-px block h-px scroll-mt-16" data-request-start="" ref={start} />
+        {head}
         <Reading.Provider value={tell}>
           <EndPlace.Provider value={setKindEnd}>
             <RowPlace.Provider value={rowPlace}>
@@ -583,22 +587,28 @@ export function RequestHere({
       data-request-left={left ? '' : undefined}
       ref={box}
     >
-      {surface === 'list' ? null : (
-        <h3 className="m-0 min-w-0 break-words text-ui font-semibold text-fg">{card.title}</h3>
-      )}
-      {locked ? (
-        <p className="m-0 text-ui leading-base text-warn" data-request-locked="" role="status">
-          This machine is locked, so what you see here may be out of date. Press Unlock at the top of this machine’s
-          page.
-        </p>
-      ) : null}
-      {changed ? (
-        <p className="m-0 text-ui leading-base text-warn" data-request-changed="" role="status">
-          The request changed. This is the new one.
-        </p>
-      ) : null}
       <RequestBody
         buttonsAt={buttonsAt}
+        head={
+          surface === 'list' && !locked && !changed ? null : (
+            <div className="mb-3 flex min-w-0 flex-col gap-3">
+              {surface === 'list' ? null : (
+                <h3 className="m-0 min-w-0 break-words text-ui font-semibold text-fg">{card.title}</h3>
+              )}
+              {locked ? (
+                <p className="m-0 text-ui leading-base text-warn" data-request-locked="" role="status">
+                  This machine is locked, so what you see here may be out of date. Press Unlock at the top of this
+                  machine’s page.
+                </p>
+              ) : null}
+              {changed ? (
+                <p className="m-0 text-ui leading-base text-warn" data-request-changed="" role="status">
+                  The request changed. This is the new one.
+                </p>
+              ) : null}
+            </div>
+          )
+        }
         card={card}
         // Another version is another card: what was read of the old one does not count for the new.
         key={version}
