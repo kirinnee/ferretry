@@ -66,6 +66,7 @@ import {
   InMemoryReceipts,
   LATER_DEFAULT_DAYS,
   answerCursor,
+  askReference,
   checkRaiseAuthority,
   digestOf,
   HUNG_ACTS_READ,
@@ -133,7 +134,9 @@ import {
   planDismissers,
   planFeed,
   planLastVersion,
+  OWNER_SPOKE,
   planNearOwn,
+  planOwnerSpoke,
   planVersion,
 } from './store/queries.ts';
 import { type AskDb, idNumber, idText, type ItemFacts, toFull } from './store/rows.ts';
@@ -796,6 +799,8 @@ export class AsksService {
           // answer or close, its raiser ends it with `end`); every other reason is the owner's or the raiser's.
           if (closing.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(row), this.#deps.lineage))) {
             if (!isOwner(by) && (await this.#ownerHolds(row))) throw new AskForbiddenError(LEAD_CANNOT_CLOSE);
+            if (!isOwner(by) && by !== row.raiser && (await this.#deps.store.one(planOwnerSpoke(row.id))) !== undefined)
+              throw new AskForbiddenError(`${askReference(idText(row.id))} ${OWNER_SPOKE}`);
             return;
           }
           requireOwnerOrRaiser(by, row.raiser);

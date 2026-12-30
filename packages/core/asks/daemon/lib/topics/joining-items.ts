@@ -49,6 +49,7 @@ import { receiptKey, replyPayload } from '../agenda-answers.ts';
 import { openActsSql, planOpenActs } from '../hung/statements.ts';
 import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
+import { OWNER_SPOKE, planOwnerSpoke } from '../store/queries.ts';
 import { insertMessage } from '../store/statements.ts';
 import type { Told } from '../service.ts';
 import type { TopicsContext } from './context.ts';
@@ -236,6 +237,12 @@ async function requireOneProject(ctx: TopicsContext, by: string, from: AskDb, in
     throw new AskForbiddenError(
       `${refOf(from.id)} and ${refOf(into.id)} are not known to be in one project: only the owner joins items of two projects`,
     );
+}
+
+/** What the owner wrote or answered on an item was said to its ferret: no lead takes that item from it. */
+async function refuseOwnersWords(ctx: TopicsContext, by: string, row: AskDb): Promise<void> {
+  if (isOwner(by) || leadOf(row) === by || (await ctx.deps.store.one(planOwnerSpoke(row.id))) === undefined) return;
+  throw new AskForbiddenError(`${refOf(row.id)} ${OWNER_SPOKE}`);
 }
 
 /** What the owner put away themselves, only the owner touches. */
@@ -687,6 +694,7 @@ async function allowed(
   await requireOneProject(ctx, by, from, into);
   await refuseOwnersClose(ctx, by, from);
   await refuseOwnersClose(ctx, by, into);
+  await refuseOwnersWords(ctx, by, from);
   // A yes is given to its words as they stand: nothing is added to a question of the program, nor to what a lead made a Request.
   if (into.raised_by === 'daemon' || isRequest(target))
     throw new AskRefusedError(
@@ -769,8 +777,9 @@ export async function unjoinItem(ctx: TopicsContext, by: string, ref: AskRef): P
     if (ferret !== undefined && join.by === 'owner')
       throw new AskForbiddenError(`the join of ${refOf(id)} was made by the owner: only the owner takes it back`);
     const into = await sideOf(ctx, join.into);
-    // Its own question that stood with another ferret's comes back without a word to that ferret's side.
-    if (ferret !== undefined && fact?.stands !== true) await mayJoin(ctx, by, into.row);
+    // Its own question that stood with another ferret's, or that it joined itself, comes back whoever holds the other one now.
+    const own = ferret !== undefined && leadOf(from.row) === ferret && (fact?.stands === true || join.by === ferret);
+    if (!own) await mayJoin(ctx, by, into.row);
     const further = await joinOf(ctx, into.row);
     if (fact !== undefined && further !== undefined)
       throw new AskRefusedError(`undo ${refOf(into.row.id)} into ${refOf(further.into)} first`, 'invalid');
