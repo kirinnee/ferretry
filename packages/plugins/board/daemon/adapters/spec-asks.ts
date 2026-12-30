@@ -41,6 +41,8 @@ const NO_REASONS: ReadonlySet<string> = new Set(['changes-asked', 'not-now', 're
 
 /** Between an entry and the id of the item whose place the new one took: a raise key is used once, so the second item of one version has its own. */
 const AFTER = ':after-';
+/** Between a topic's question and its later round (asked again after a join of the topic was taken back): `:r2`, `:r3` … */
+const ROUND = ':r';
 
 /** The same act is the same request id, so a retry is a replay and never a second agenda. */
 const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
@@ -132,7 +134,11 @@ export class AsksSpecAsks implements SpecAsks {
 
   async autonomy(draft: AutonomyDraft): Promise<void> {
     const topic = draft.title === undefined ? undefined : wholeName(draft.title, AUTONOMY_TOPIC);
-    await this.raise(autonomyEntry(draft.topic), undefined, {
+    // The question a join ended is no asking, and Asks takes a raise key once: the next round has a key of its own (`:r2`, `:r3` …), numbered by
+    // the rounds that stand, so two raises at one moment meet on ONE key.
+    const entry = autonomyEntry(draft.topic);
+    const earlier = await this.rows(entry, ['open', 'answered', 'dismissed', 'archived']);
+    await this.raise(earlier.length === 0 ? entry : `${entry}${ROUND}${String(earlier.length + 1)}`, undefined, {
       agenda: {
         title: 'How should this topic run?',
         topic: AskIdSchema.parse(draft.topic.id),
@@ -186,8 +192,8 @@ export class AsksSpecAsks implements SpecAsks {
   async raised(entry: string): Promise<boolean> {
     for (const row of await this.rows(entry, ['open', 'answered', 'dismissed', 'archived'])) {
       if (row.state === 'open' || row.state === 'answered') return true;
-      // A question a join withdrew (it was about the joined topic alone) is no asking. Asks takes a raise key once, so after an Undo the same key
-      // answers with the ended question and nothing new is asked: the topic stays on "ask me every time", the safe side.
+      // A question a join withdrew (it was about the joined topic alone) is no asking: after an Undo the topic is asked again, as its next round.
+      // One the owner answered, dismissed or closed stays the last word, and is asked no more.
       if ((await this.asks.show(row.id))?.closeReason !== 'superseded') return true;
     }
     return false;
@@ -227,7 +233,11 @@ export class AsksSpecAsks implements SpecAsks {
     const key = boardKeyOf(entry);
     const own = await this.asks.find({ key, state });
     const later = await this.asks.find({ keyPrefix: `${key}${AFTER}`, state });
-    return [...own.rows, ...later.rows];
+    // The later rounds of a topic's question (`:r2` …) are the same question asked again.
+    const rounds = entry.startsWith('autonomy:')
+      ? await this.asks.find({ keyPrefix: `${key}${ROUND}`, state })
+      : { rows: [] };
+    return [...own.rows, ...later.rows, ...rounds.rows];
   }
 
   /** `ferret`: whose chat has the question, and whose item it stands on when one shows the spec; the key alone says what the yes is for. */

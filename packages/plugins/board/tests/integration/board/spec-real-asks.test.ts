@@ -370,22 +370,24 @@ describe('the topic’s word, through real Asks', () => {
     expect((await agendas()).some(each => each.key === 'board.spec:F3:v1')).toBe(false);
   });
 
-  test('a join ends the question about the joined topic’s word; after the Undo it is not asked a second time under the key it ended under, and the topic stays on "ask me every time"', async () => {
-    const { made, world, wiring } = await rigged([
+  test('a join ends the question about the joined topic’s word, each Undo asks it again as the next round, once, and an answer to a later round counts', async () => {
+    const { made, world, wiring, reply, agendaOf, drain } = await rigged([
       { id: id(97), askedBy: 'agent' },
       { id: id(971), askedBy: 'agent' },
     ]);
-    const asked = async (topic: string) =>
-      await rig.store().rows<{ id: number }>({
-        sql: 'SELECT id FROM asks WHERE raise_key = ? LIMIT 5',
-        params: [`board.autonomy:${topic}`],
-      });
+    const open = async (key: string) =>
+      (
+        await rig.store().rows<{ id: number }>({
+          sql: "SELECT id FROM asks WHERE raise_key = ? AND state = 'open' LIMIT 5",
+          params: [key],
+        })
+      ).length;
+    const word = `board.autonomy:${made.id}`;
     await wiring.service.write(id(97), { markdown: spec() }, OWNER);
     await wiring.service.write(id(971), { markdown: spec() }, OWNER);
     await wiring.service.approve(id(97), { version: 1 }, OWNER);
     await wiring.service.approve(id(971), { version: 1 }, OWNER);
-    const first = await asked(made.id);
-    expect(first).toHaveLength(1);
+    expect(await open(word)).toBe(1);
 
     const other = (
       await topics.createTopic(
@@ -394,34 +396,45 @@ describe('the topic’s word, through real Asks', () => {
         { ...meta(), by: 'host' },
       )
     ).id;
-    await topics.joinTopics('host', other, { from: [made.id] });
-    // The question was about the joined topic alone: it ended with the join, as superseded.
-    expect((await rig.service().show(`A${String(first[0]?.id)}` as never))?.closeReason).toBe('superseded');
+    // One more plan on that topic, written and approved after the Undo that follows.
+    const plan = async (n: number) => {
+      world.store.cards.set(
+        id(n),
+        boardTask({
+          id: id(n),
+          askedBy: 'agent',
+          work: { kind: 'make', stage: 'spec', triage: triage(), topic: { ferret: 'lead', id: made.id } },
+        }),
+      );
+      await wiring.service.write(id(n), { markdown: spec() }, OWNER);
+      // A plan on that topic still comes to the owner: nothing lets it go on by itself.
+      expect(await open(`board.spec:F${String(n)}:v1`)).toBe(1);
+      await wiring.service.approve(id(n), { version: 1 }, OWNER);
+    };
 
+    await topics.joinTopics('host', other, { from: [made.id] });
+    // The question was about the joined topic alone: it ended with the join.
+    expect(await open(word)).toBe(0);
     await topics.unjoinTopic('host', made.id);
-    world.store.cards.set(
-      id(972),
-      boardTask({
-        id: id(972),
-        askedBy: 'agent',
-        work: { kind: 'make', stage: 'spec', triage: triage(), topic: { ferret: 'lead', id: made.id } },
-      }),
-    );
-    await wiring.service.write(id(972), { markdown: spec() }, OWNER);
-    // A plan on that topic still comes to the owner: nothing lets it go on by itself.
-    const plans = await rig.store().rows<{ id: number }>({
-      sql: "SELECT id FROM asks WHERE raise_key = ? AND state = 'open' LIMIT 5",
-      params: ['board.spec:F972:v1'],
-    });
-    expect(plans).toHaveLength(1);
-    await wiring.service.approve(id(972), { version: 1 }, OWNER);
-    // An ended question is no asking, but Asks takes a raise key once: nothing new is asked, no yes is made up, and the topic keeps its safe word.
-    const open = await rig.store().rows<{ id: number }>({
-      sql: "SELECT id FROM asks WHERE raise_key = ? AND state = 'open' LIMIT 5",
-      params: [`board.autonomy:${made.id}`],
-    });
-    expect(open).toHaveLength(0);
+    await plan(972);
+    // Asked again as the next round, under a key of its own; a further plan asks nothing more.
+    expect(await open(`${word}:r2`)).toBe(1);
+    await plan(973);
+    expect(await open(`${word}:r2`)).toBe(1);
+    expect(await open(`${word}:r3`)).toBe(0);
     expect((await fields.topicFields(made.id))?.autonomy).toBeUndefined();
+
+    // Joined and taken back again: the second round ends with the join, and the third is asked.
+    await topics.joinTopics('host', other, { from: [made.id] });
+    expect(await open(`${word}:r2`)).toBe(0);
+    await topics.unjoinTopic('host', made.id);
+    await plan(974);
+    expect(await open(`${word}:r3`)).toBe(1);
+
+    // The owner's answer to a later round is the topic's word.
+    await reply(await agendaOf(`${word}:r3`), 'own');
+    await drain();
+    expect((await fields.topicFields(made.id))?.autonomy).toBe('own');
   });
 
   test('the answer is recorded even though the board writes the word only afterwards: the probe that was refused', async () => {

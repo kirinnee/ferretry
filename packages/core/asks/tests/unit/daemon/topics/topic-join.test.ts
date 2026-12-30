@@ -4,6 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { AgendaCreate, AskId } from '../../../../contract/v2/index.ts';
+import { oneOffTopicKey } from '../../../../contract/v2/topics.ts';
 import { TopicFieldsService } from '../../../../daemon/lib/topics/fields.ts';
 import { wakeTopic } from '../../../../daemon/lib/topics/statements.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -1323,5 +1324,55 @@ describe('what a join does when something around it fails or is not there', () =
     tick += 1;
     await topics.unjoinTopic('host', from);
     expect(await stateOf(from)).toBe('open');
+  });
+});
+
+describe('the question about a topic’s word has rounds, and a one-off topic that was joined is led to its end', () => {
+  test('a join ends every round of the question that is open, the first and the later ones', async () => {
+    const into = await made();
+    const from = await made();
+    const first = await topics.raiseAgenda('board', agenda(from, 'choice'), {
+      ...meta(),
+      raiseKey: `board.autonomy:${from}`,
+    });
+    const again = await topics.raiseAgenda('board', agenda(from, 'choice'), {
+      ...meta(),
+      raiseKey: `board.autonomy:${from}:r2`,
+    });
+    expect([await stateOf(first), await stateOf(again)]).toEqual(['open', 'open']);
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [from] });
+    for (const ended of [first, again]) {
+      expect(await stateOf(ended)).not.toBe('open');
+      expect((await rig.store().ask(number(ended)))?.close_reason).toBe('superseded');
+    }
+    await topics.unjoinTopic('host', from);
+  });
+
+  test('a one-off topic that a stopped create left alone and that was joined meanwhile is not written again: the retry goes to the end of the chain', async () => {
+    const into = await made();
+    const left = (
+      await topics.createTopic(
+        'asks',
+        { topic: { title: 'One off', premise: 'The first words.', tabs: [] } },
+        meta(),
+        oneOffTopicKey('code:join-1'),
+      )
+    ).id;
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [left] });
+    const before = await rig.store().ask(number(left));
+    tick += 1;
+    const done = await topics.oneOff('asks', {
+      key: 'code:join-1',
+      title: 'One off, other words',
+      premise: 'The retry words it differently.',
+      after: 'Go on.',
+    });
+    expect(done.topic).toBe(into);
+    // The joined topic was not written: its version, its state and its join stand.
+    expect((await rig.store().ask(number(left)))?.version).toBe(before?.version);
+    expect(await topics.topicEnd(number(left))).toBe(number(into));
+    await topics.unjoinTopic('host', left);
   });
 });

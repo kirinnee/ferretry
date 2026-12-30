@@ -442,24 +442,34 @@ export async function joinedIntoRefusal(ctx: TopicsContext, topic: number): Prom
   return undefined;
 }
 
+/** How many rounds of a topic's question are looked at (each join and Undo that was asked again is one). */
+const MAX_ROUNDS = 50;
+
 /**
  * The owner was asked, on a topic, how it runs (`board.autonomy:T9`): that question was about T9 alone. A join withdraws it with one line (the
  * Board asks about the topic it now stands on); an answer to it must never become an answer for the other topic. A failure to withdraw never undoes the join.
  */
 async function withdrawWordQuestion(ctx: TopicsContext, topic: number): Promise<void> {
   try {
-    const asked = await ctx.deps.store.keyed('board', `board.autonomy:${idText(topic)}`);
-    if (asked?.state !== 'open') return;
-    await ctx.deps.asks.closeIfRevision(
-      'board',
-      idText(asked.id),
-      asked.version,
-      {
-        reason: 'superseded',
-        note: `${text(topic)} was joined into another topic: you are asked about the topic it stands on now`,
-      },
-      { requestId: `join-withdraw:${String(asked.id)}:v${String(asked.version)}` },
-    );
+    // Every round of the question (the first, and `:r2` … asked after an Undo): the one that is open ends.
+    for (let round = 1; round <= MAX_ROUNDS; round += 1) {
+      const asked = await ctx.deps.store.keyed(
+        'board',
+        round === 1 ? `board.autonomy:${idText(topic)}` : `board.autonomy:${idText(topic)}:r${String(round)}`,
+      );
+      if (asked === undefined) return;
+      if (asked.state !== 'open') continue;
+      await ctx.deps.asks.closeIfRevision(
+        'board',
+        idText(asked.id),
+        asked.version,
+        {
+          reason: 'superseded',
+          note: `${text(topic)} was joined into another topic: you are asked about the topic it stands on now`,
+        },
+        { requestId: `join-withdraw:${String(asked.id)}:v${String(asked.version)}` },
+      );
+    }
   } catch {
     // The question stays; the Board withdraws it the next time it asks for the topic.
   }
