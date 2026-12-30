@@ -14,7 +14,7 @@ import { type AskRef, AskForbiddenError, AskRefusedError, digestOf } from '../..
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { unwrap } from '../store/ports.ts';
 import { idText } from '../store/rows.ts';
-import { type ClosedFact, closedFactStatement, closedOf, mayTidy } from './closing.ts';
+import { type ClosedFact, closedFactStatement, closedOf, DELETING, mayTidy } from './closing.ts';
 import type { TopicsContext } from './context.ts';
 import { mark, numberOf } from './service-parts.ts';
 import { joinedIntoRefusal } from './joining.ts';
@@ -40,7 +40,7 @@ export async function deleteTopic(
 ): Promise<{ readonly deleted: boolean }> {
   const row = await ctx.deps.store.ask(numberOf(ref));
   if (row?.kind !== 'topic') throw new AskRefusedError(`${ref} is no topic`, 'not-found');
-  const ferret = await mayTidy(ctx, by, row, 'Deleting a topic', why);
+  const ferret = await mayTidy(ctx, by, row, DELETING, why);
   if ((await tidyFactOf(ctx, row.id))?.kind === 'deleted') return { deleted: false };
   // What the owner closed himself, a ferret does not delete: the delete would move the version and end his close, and a ferret could then open it.
   if (
