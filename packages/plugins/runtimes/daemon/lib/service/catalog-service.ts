@@ -344,6 +344,8 @@ export interface FleetCatalogServiceDeps {
   readonly acceptsAutoPermissionMode: boolean;
   /** The model catalogs and presets in effect (docs/model-catalog.md): what each runtime offers and pins. */
   modelCatalogs?(): Promise<ModelCatalogSources>;
+  /** The providers Logins has a preset for, by which an import recognises where the person's own tool runs. Absent: none. */
+  providers?(): Promise<readonly KitProviderRow[]>;
   /** Where Logins keeps each Ferretry-kept login (`LoginsApi.launchStores`): how a wrapper and a home reach its sign-in. */
   loginStores?(): Promise<readonly LoginLaunchStore[]>;
   /** What the store of each signed-in login holds (`LoginsApi.signInKinds`): whether an address of a profile counts beside it. */

@@ -69,6 +69,7 @@ import {
 import { credentialHarnesses, credentialHarnessKeys } from '../shared/halves.ts';
 import { ferretryHarnessKeys } from '../provider-plan/index.ts';
 import type { FleetUsageWindow } from './usage.ts';
+import type { UntriedLogins } from './untried.ts';
 import { type HarnessKind, harnessKey, isHarness, isKind } from '../shared/harness.ts';
 import type { LocatedProgram } from '../shared/located-program.ts';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
@@ -434,6 +435,11 @@ const REASON_SENTENCES: Readonly<Record<CredentialStatusReason, string>> = {
   check_in_flight: 'A check is running now.',
 };
 
+/** A login a setup import took over, before anything answered on it: it may start a ferret, and nobody has seen it work. */
+const NOT_TRIED_LABEL = 'Not tried yet';
+const NOT_TRIED_SENTENCE =
+  'This login was taken over from your own settings. Nothing has answered on it yet: the first answer of a ferret, or a Test that passes, makes it Ready.';
+
 const instant = (milliseconds: number): Instant => instantFromEpochMs(Math.trunc(milliseconds));
 
 /** A login's `disabled` block as the wire carries it. */
@@ -588,6 +594,8 @@ export interface FleetCredentialsServiceDeps {
    * list is shared only by the callers that ask while it is being made.
    */
   readonly listCache?: CredentialListCache;
+  /** The logins taken over that nothing has answered on yet. */
+  readonly untried?: Pick<UntriedLogins, 'has' | 'settle' | 'tried'>;
   /**
    * The runtimes to show per login, once the list's rows exist (`LoginUsers.listed`: files plus the runtimes derived from
    * ready logins). Absent, or throwing: each row keeps the runtimes the files name.
@@ -667,6 +675,7 @@ export class FleetCredentialsService {
    */
   async list(options: CredentialViewOptions = {}): Promise<LoginList> {
     const catalog = await this.deps.catalog.entries();
+    await this.deps.untried?.settle();
     const view = JSON.stringify(options);
     // Only the NAMES (never a value), read once and handed to the rows, so the key and the list agree.
     const held = await this.#heldNames(catalog.entries);
@@ -678,6 +687,7 @@ export class FleetCredentialsService {
       held === undefined ? null : [...held].sort(),
       // A mark taken away, or a file that broke, changes what the Warden may do at once: never answered from a kept list.
       catalog.entries.map(entry => this.#marked(entry.id, entry.credential)),
+      catalog.entries.filter(entry => this.deps.untried?.has(entry.id) === true).map(entry => entry.id),
     ]);
     const kept = this.#lists.get(view);
     const cache = this.deps.listCache;
@@ -1098,6 +1108,8 @@ export class FleetCredentialsService {
               (entry.credential.opencode !== undefined || preset.opencode !== undefined),
           }),
     });
+    const untried =
+      status.word === 'ready' && entry.credential.store === 'environment' && this.deps.untried?.has(entry.id) === true;
     return LoginViewSchema.parse({
       id: entry.id,
       harness: harnessKey(entry.credential.harness),
@@ -1120,9 +1132,9 @@ export class FleetCredentialsService {
       sharedWithTerminal: entry.credential.store === 'host',
       status: {
         word: status.word,
-        label: credentialStatusLabel(status.word, entry.credential.store),
-        reason: status.reason,
-        explanation: REASON_SENTENCES[status.reason],
+        label: untried ? NOT_TRIED_LABEL : credentialStatusLabel(status.word, entry.credential.store),
+        reason: untried ? 'not_checked_yet' : status.reason,
+        explanation: untried ? NOT_TRIED_SENTENCE : REASON_SENTENCES[status.reason],
         ...(status.since === undefined ? {} : { since: instant(status.since) }),
         ...(status.lastCheckedAt === undefined ? {} : { lastCheckedAt: instant(status.lastCheckedAt) }),
         lastCheckInconclusive: status.lastCheckInconclusive,

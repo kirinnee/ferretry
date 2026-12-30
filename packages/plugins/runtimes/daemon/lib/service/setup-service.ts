@@ -418,6 +418,7 @@ export class FleetSetupService {
       ...(reading.format === 'none' ? {} : { existing: reading.model }),
       ...(await this.#recordOption()),
       starters: starterModelsOf(await this.deps.catalog.modelCatalogs?.()),
+      providers: (await this.deps.catalog.providers?.()) ?? [],
       digest: text => this.deps.digest(text),
     });
     return {
@@ -428,6 +429,7 @@ export class FleetSetupService {
         harness: harnessKey(harness.harness),
         installed: harness.installed,
         account: { ...harness.account },
+        ...(harness.runsOn === undefined ? {} : { runsOn: { ...harness.runsOn } }),
         ...(harness.instructions === undefined ? {} : { instructions: { ...harness.instructions } }),
         ...(harness.settings === undefined ? {} : { settings: { ...harness.settings } }),
         mcpServers: [...harness.mcpServers],
@@ -746,6 +748,7 @@ export class FleetSetupService {
       ...(existing === undefined ? {} : { existing }),
       ...(await this.#recordOption()),
       starters: starterModelsOf(await this.deps.catalog.modelCatalogs?.()),
+      providers: (await this.deps.catalog.providers?.()) ?? [],
       existingSecrets,
       addDuplicates: change.addDuplicates === true ? installed : [],
       tickedEnv: tickedEnvOf(change),
@@ -845,7 +848,9 @@ export class FleetSetupService {
       ...Object.entries(plan.credentials).map(([id, credential]) =>
         credential.store === 'host'
           ? `Login ${id}: shared with ${credential.harness} in your terminal — signing out in one signs out both.`
-          : `Login ${id}: a new ${displayNameOf(credential.harness)} login that needs sign-in.`,
+          : credential.store === 'environment'
+            ? `Login ${id}: ${credential.label ?? 'taken over from your settings'}. Not tried yet.`
+            : `Login ${id}: a new ${displayNameOf(credential.harness)} login that needs sign-in.`,
       ),
       ...(plan.components.length > 0 ? [`Adds ${plural(plan.components.length, 'part')} of your setup.`] : []),
       ...(handed.length === 0

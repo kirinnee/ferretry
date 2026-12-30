@@ -83,6 +83,29 @@ export interface KitImportedEnvironment {
   readonly minted: { readonly name: string; readonly secretName: string }[];
 }
 
+/** One provider the harness may run on, by the clues its preset declares (Logins' presets): names only. */
+export interface KitProviderRow {
+  readonly id: string;
+  readonly label: string;
+  readonly detect: {
+    readonly hosts: readonly string[];
+    readonly variables: readonly string[];
+    readonly keyPrefixes: readonly string[];
+  };
+}
+
+/** Where the person's own harness really runs, when its settings send it somewhere else than a sign-in. Names, never a value. */
+export interface KitFoundProvider {
+  /** The provider preset; absent for a gateway of the person's own. */
+  readonly preset?: string;
+  /** "Amazon Bedrock", or the gateway's host. */
+  readonly name: string;
+  /** What tells it apart: "profile acme". */
+  readonly detail?: string;
+  /** It has an address and no key among what an import takes: the key comes from a command, or there is none. */
+  readonly lacksKey?: 'command' | 'none';
+}
+
 /** Shared import services with the harness's mutable settings copy; secret handling remains in Runtimes. */
 export interface KitHarvestInput {
   readonly rest: Record<string, unknown>;
@@ -91,6 +114,8 @@ export interface KitHarvestInput {
   readonly parsedEnv?: unknown;
   /** A separate hooks document the host keeps, already parsed; present only when the host read one and it parsed. */
   readonly hooks?: { readonly source: string; readonly document: KitSettingsObject };
+  /** The providers this machine knows, for `runsOn`. */
+  readonly providers: readonly KitProviderRow[];
   readonly skippedEnv: boolean;
   readonly skippedModelSet: boolean;
   /** The mode every ferret of this harness runs in now: a host setting is said only when it is tighter than this one. */
@@ -107,6 +132,8 @@ export interface KitHarvestParts {
   readonly envImport?: KitImportedEnvironment;
   readonly modelEnvironment?: KitSettingsObject;
   readonly mcpSource: string;
+  /** Where the harness's own settings send it; absent when they send it nowhere. */
+  readonly runsOn?: KitFoundProvider;
   /** Named profiles the host's settings declare (names and the two keys an import would keep): shown, never imported. */
   readonly profileHints?: readonly { readonly name: string; readonly model?: string; readonly effort?: string }[];
 }

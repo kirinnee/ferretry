@@ -37,6 +37,8 @@ export interface LoginEnvImportDeps {
   readonly files: () => ReadonlyMap<string, LoginFile>;
   /** The disk etag and state of one login file now (`ConfigPort.etag` and `fileState`). */
   readonly look: (id: string) => Promise<LoginFileLook>;
+  /** Notes a login this import made for a provider: nothing has answered on it yet. */
+  readonly untried?: (id: string) => Promise<void>;
   /** Writes keys of one login's own file, only if the disk still has `ifMatch` (`ConfigPort.writeAsCaller` over Logins' own def). */
   readonly write: (
     id: string,
@@ -104,7 +106,14 @@ export class LoginEnvImport implements LoginEnvImportApi {
       const secrets = standingRefusal(request.caller, 'secrets');
       if (secrets !== undefined) return { outcome: 'refused', reason: secrets };
     }
-    const answer = await this.deps.write(request.login, { env }, look.etag);
+    const preset = file.store === 'environment' && file.preset === undefined ? request.takenOver?.preset : undefined;
+    // Before the write: a login that could not be noted would call itself Ready.
+    if (request.takenOver !== undefined) await this.deps.untried?.(request.login);
+    const answer = await this.deps.write(
+      request.login,
+      { env, ...(preset === undefined ? {} : { preset }) },
+      look.etag,
+    );
     if (answer.kind === 'refused') {
       // The config layer names a key and a rule, never a value; this masks the values and key-shaped names it was given all the same.
       const first = masked(answer.issues[0]?.message, Object.keys(plan.env), Object.values(plan.env));

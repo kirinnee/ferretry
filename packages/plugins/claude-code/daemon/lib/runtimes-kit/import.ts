@@ -1,6 +1,7 @@
 import { isAbsolute, join } from 'node:path';
 import { commandSettingsStay, filesStay, permissionStays } from '@ferretry/plugin-runtimes/contract';
 import { commandSettingsOf } from '../../features/host-import/settings-document.ts';
+import { runsOn } from './runs-on.ts';
 import type {
   KitHarvestInput,
   KitHarvestParts,
@@ -105,11 +106,14 @@ function harvest(input: KitHarvestInput): KitHarvestParts {
     ...commandSettingsStay(commandSettingsOf(rest)),
     ...(tighter === undefined ? [] : [permissionStays('Your permission mode', [tighter], input.permissionMode)]),
   ];
+  // Read before the environment is taken out; left out by the person, it is not taken over either.
+  const provider = input.skippedEnv ? undefined : runsOn(rest, input.parsedEnv, input.providers);
   const claudeEnv = input.skippedEnv ? undefined : input.importEnvironment(rest.env, 'env.', importSetup.settingsFile);
   delete rest.env;
   return {
     hooks: counted,
     leftBehind,
+    ...(provider === undefined ? {} : { runsOn: provider }),
     envImport: claudeEnv,
     modelEnvironment:
       !input.skippedEnv && !input.skippedModelSet && isRecord(input.parsedEnv) ? input.parsedEnv : undefined,

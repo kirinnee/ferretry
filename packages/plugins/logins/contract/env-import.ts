@@ -75,6 +75,12 @@ export interface LoginEnvImportRequest {
   readonly minted: readonly MintedVariable[];
   /** GitHub token variables the person ticked; they come in unticked by default. */
   readonly ticked?: readonly string[];
+  /**
+   * The login was made by this import because the harness's own settings send it to a provider: the provider's preset, when there is one,
+   * is written beside the variables (what its Test, its quota and its name come from), and the login counts as not tried until an answer
+   * came back on it.
+   */
+  readonly takenOver?: { readonly preset?: string };
 }
 
 /** What an import of variables did, in names and words only. */

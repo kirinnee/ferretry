@@ -51,7 +51,12 @@ import type { AdapterHost } from './adapters/ports.ts';
 import { refuseBeforeWriting, runtimesConfigFiles } from './adapters/runtimes-config-files.ts';
 import { fleetMounts, harnessMounts, rootHostFiles } from './adapters/root-host-files.ts';
 import { SkillLinks } from './adapters/skill-link.ts';
-import { loginsLaunchStores, loginsModelCatalogs, loginsStoreKinds } from './adapters/model-sources.ts';
+import {
+  loginsLaunchStores,
+  loginsModelCatalogs,
+  loginsProviders,
+  loginsStoreKinds,
+} from './adapters/model-sources.ts';
 import { openWindows } from './adapters/open-windows.ts';
 import { fileFleetSetupDeps } from './adapters/setup-files.ts';
 import { unavailableSharedHistory } from './adapters/shared-history-unavailable.ts';
@@ -536,6 +541,7 @@ export function fileAssembly(
     modelCatalogs: loginsModelCatalogs(ctx.needs.logins, sentence => {
       ctx.kernel.log.warn(sentence);
     }),
+    providers: loginsProviders(ctx.needs.logins),
     // Where Logins keeps each Ferretry-kept login, read live: how a person-run wrapper is signed in (the ferret launch hook's own projection).
     loginStores: loginsLaunchStores(ctx.needs.logins),
     signInKinds: loginsStoreKinds(ctx.needs.logins),

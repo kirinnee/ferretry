@@ -38,7 +38,9 @@ import { GITHUB_TOKEN_NAMES, maskedVariableName, nameLooksLikeKey } from '@ferre
 import {
   importItemId,
   importNamedItemId,
+  type KitFoundProvider,
   type KitImportedEnvironment as EnvImport,
+  type KitProviderRow,
   type RuntimesHarnessKit,
 } from '../../../contract/index.ts';
 import { countedThing, HOOKS_STAY, type LeftBehind } from '../../../contract/left-behind.ts';
@@ -235,6 +237,7 @@ export interface HarnessImportPreview {
   readonly harness: HarnessKind;
   readonly installed: boolean;
   readonly account: HostLogin;
+  readonly runsOn?: KitFoundProvider;
   readonly instructions?: { readonly name: string; readonly source: string; readonly bytes: number };
   /** Settings found: how many, and how many hooks the host has (counted, never imported). */
   readonly settings?: { readonly source: string; readonly count: number; readonly hooks: number };
@@ -323,6 +326,8 @@ export interface ImportOptions {
   readonly addDuplicates?: readonly HarnessKind[];
   /** The model each harness starts with when the host names none: the catalog default, from whoever holds Logins' catalogs. */
   readonly starters?: StarterModels;
+  /** The providers this machine knows (Logins' presets), by which a harness that runs on one is recognised. Absent: none is. */
+  readonly providers?: readonly KitProviderRow[];
   /** A content digest. Equal inputs give equal outputs; that is all that is asked of it. */
   readonly digest: (text: string) => string;
 }
@@ -425,6 +430,8 @@ interface LoginEnvMinted {
  * files, in two lists so a Vault reference only ever comes from a key the apply filed itself.
  */
 export interface ImportedLoginEnv {
+  /** The login is made by this import for the provider the harness runs on: its preset, when there is one. */
+  readonly takenOver?: { readonly preset?: string };
   readonly harness: HarnessKind;
   /** The login the apply selected or created for this harness. */
   readonly login: string;
@@ -668,6 +675,8 @@ export interface HarnessHarvest {
   /** The harness's own `env` for its login (r9 A8), when it has any and the person did not leave it out. */
   readonly loginEnv?: { readonly plain: readonly LoginEnvPlain[]; readonly minted: readonly LoginEnvMinted[] };
   readonly problems: readonly string[];
+  /** The provider the harness's own settings send it to: its login is then one of variables, not the terminal's sign-in. */
+  readonly runsOn?: KitFoundProvider;
   /** Whether anything at all was found, which decides Default or Starter (E5). */
   readonly found: boolean;
 }
@@ -694,6 +703,7 @@ export function harvest(
   ticked: ReadonlySet<string>,
   starters: StarterModels,
   kit: RuntimesHarnessKit | undefined,
+  providers: readonly KitProviderRow[] = [],
 ): HarnessHarvest {
   const { harness } = scan;
   const key = harnessKeyOfKind(harness);
@@ -732,6 +742,7 @@ export function harvest(
     ...(hooksDocument === undefined || scan.hooks === undefined
       ? {}
       : { hooks: { source: scan.hooks.source, document: hooksDocument } }),
+    providers,
     skippedEnv: skipped('env'),
     skippedModelSet: skipped('model-set'),
     permissionMode: permissionModeOf(kit),
@@ -888,6 +899,7 @@ export function harvest(
       ? {}
       : { loginEnv: { plain: envImport.plain, minted: envImport.minted } }),
     problems,
+    ...(taken.runsOn === undefined ? {} : { runsOn: taken.runsOn }),
     found: instructions !== undefined || settings !== undefined || mcp.length > 0 || skills.length > 0,
   };
 }
@@ -1142,8 +1154,16 @@ export function harnessCandidates(entry: HarnessHarvest): Candidate[] {
   return candidates;
 }
 
-/** What a harness's login becomes: a pointer to the person's own (`host`), or an empty slot. */
-export function credentialOf(harness: HarnessKind, login: HostLogin): Credential {
+/** What a person knows such a login by: "Amazon Bedrock · acme", or the gateway's host. */
+export const runsOnLabel = ({ preset, name, detail }: KitFoundProvider): string =>
+  preset === undefined || detail === undefined ? name : `${name} · ${detail.replace(/^profile /u, '')}`;
+
+/**
+ * What a harness's login becomes: one of variables where its own settings send it to a provider, else a pointer to the person's own
+ * (`host`), or an empty slot.
+ */
+export function credentialOf(harness: HarnessKind, login: HostLogin, runsOn?: KitFoundProvider): Credential {
+  if (runsOn !== undefined) return { harness, store: 'environment' };
   return login.state === 'not-shareable' ? { harness, store: 'ferretry' } : { harness, store: 'host' };
 }
 

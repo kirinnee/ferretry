@@ -35,6 +35,8 @@ export type {
   KitImportedEnvironment,
   KitHarvestInput,
   KitHarvestParts,
+  KitProviderRow,
+  KitFoundProvider,
 } from './harness-kit-host.ts';
 
 /** A settings or config document as a plain object (a parsed `settings.json` / `config.toml`). */

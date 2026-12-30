@@ -54,7 +54,11 @@ const scanAtTheDoor = (call: Parameters<typeof mayReadEmail>[0], scan: z.infer<t
     ? scan
     : {
         ...scan,
-        harnesses: scan.harnesses.map(({ account: { email: _email, ...account }, ...rest }) => ({ ...rest, account })),
+        harnesses: scan.harnesses.map(({ account: { email: _email, ...account }, runsOn, ...rest }) => {
+          // A profile's name can be a person's or a customer's, like an email; that it runs on Bedrock is not.
+          const { detail: _detail, ...where } = runsOn ?? { name: '' };
+          return { ...rest, account, ...(runsOn === undefined ? {} : { runsOn: where }) };
+        }),
       };
 const bundleAtTheDoor = (call: Parameters<typeof mayReadEmail>[0], bundle: z.infer<typeof CloneBundleSchema>) =>
   mayReadEmail(call)

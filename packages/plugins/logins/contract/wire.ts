@@ -1724,6 +1724,9 @@ export const PassiveAssignmentsStateSchema = z.strictObject({
 });
 export type PassiveAssignmentsState = z.infer<typeof PassiveAssignmentsStateSchema>;
 
+/** State (state/logins/untried.json): the logins a setup import took over and nothing has answered on yet. Ids only. */
+export const UntriedLoginsStateSchema = z.strictObject({ format: z.literal(1), logins: z.array(NonEmpty) });
+
 // ── State (state/logins/quota-history.json) and the answer of GET /v1/logins/burn ───────────────────────────────────
 
 /**

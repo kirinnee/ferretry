@@ -192,6 +192,8 @@ export interface FileFleetCatalogOptions {
   readonly loginChanges: FleetCatalogServiceDeps['loginChanges'];
   /** The model catalogs and presets in effect (Logins'): what each runtime offers and what an apply pins. Absent: none. */
   readonly modelCatalogs?: FleetCatalogServiceDeps['modelCatalogs'];
+  /** The providers Logins has a preset for. Absent: an import recognises none. */
+  readonly providers?: FleetCatalogServiceDeps['providers'];
   /** Where Logins keeps each Ferretry-kept login: how a person-run wrapper is signed in. Absent: no Ferretry-kept login is reachable. */
   readonly loginStores?: FleetCatalogServiceDeps['loginStores'];
   /** What the store of each signed-in login holds, and `fy` by its full path for the launch files. */
@@ -360,6 +362,7 @@ export function fileFleetCatalogDeps(options: FileFleetCatalogOptions): FleetCat
     credentials: options.credentials,
     loginChanges: options.loginChanges,
     ...(options.modelCatalogs === undefined ? {} : { modelCatalogs: options.modelCatalogs }),
+    ...(options.providers === undefined ? {} : { providers: options.providers }),
     ...(options.loginStores === undefined ? {} : { loginStores: options.loginStores }),
     ...(options.signInKinds === undefined ? {} : { signInKinds: options.signInKinds }),
     ...(options.fyProgram === undefined ? {} : { fyProgram: options.fyProgram }),

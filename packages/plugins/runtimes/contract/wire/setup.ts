@@ -136,10 +136,25 @@ export const HostLoginSchema = z.strictObject({
 export type HostLogin = z.infer<typeof HostLoginSchema>;
 
 /** What the first run found for one harness (§4.3 steps 2 and 3). */
+/** Where the person's own tool really runs, when its settings send it to a provider instead of a sign-in. Names, never a value. */
+export const RunsOnSchema = z.strictObject({
+  /** The provider's preset; absent for a gateway of the person's own. */
+  preset: NonEmptyStringSchema.max(64).optional(),
+  /** "Amazon Bedrock", or the gateway's host. */
+  name: NonEmptyStringSchema.max(253),
+  /** What tells it apart: "profile acme". Left out for a caller who may not read a login's email. */
+  detail: NonEmptyStringSchema.max(80).optional(),
+  /** Its key is not among what an import takes: it comes from a command, or there is none. */
+  lacksKey: z.enum(['command', 'none']).optional(),
+});
+export type RunsOn = z.infer<typeof RunsOnSchema>;
+
 export const HarnessScanSchema = z.strictObject({
   harness: HarnessKeySchema,
   installed: z.boolean(),
   account: HostLoginSchema,
+  /** The tool needs no sign-in: its own settings send it here. */
+  runsOn: RunsOnSchema.optional(),
   instructions: z
     .strictObject({ name: NonEmptyStringSchema, source: NonEmptyStringSchema, bytes: NonNegativeIntegerSchema })
     .optional(),

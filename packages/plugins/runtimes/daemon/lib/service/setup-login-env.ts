@@ -185,6 +185,7 @@ export async function importLoginEnvs(
         plain: env.plain,
         minted: env.minted.filter(entry => filed.has(entry.secretName)),
         ticked: plan.tickedEnv ?? [],
+        ...(env.takenOver === undefined ? {} : { takenOver: env.takenOver }),
       });
     } catch (error) {
       caller?.left?.('refused');
@@ -219,7 +220,9 @@ export function loginEnvPlanOf(
   change: object,
   plan: {
     readonly loginEnvs: readonly ImportedLoginEnv[];
-    readonly credentials: Readonly<Record<string, { readonly harness: HarnessKind; readonly store: string }>>;
+    readonly credentials: Readonly<
+      Record<string, { readonly harness: HarnessKind; readonly store: string; readonly label?: string }>
+    >;
   },
   digest: (text: string) => string,
 ): { readonly fields: Omit<LoginEnvPlan, 'secrets'>; readonly digests: readonly string[] } {
@@ -227,11 +230,12 @@ export function loginEnvPlanOf(
     id,
     harness: credential.harness,
     store: credential.store,
+    ...(credential.label === undefined ? {} : { label: credential.label }),
   }));
   return {
     fields: { loginEnvs: plan.loginEnvs, tickedEnv: tickedEnvOf(change), newLogins },
     digests: plan.loginEnvs.map(env =>
-      digest(`${env.harness}\n${env.login}\n${JSON.stringify([env.plain, env.minted])}`),
+      digest(`${env.harness}\n${env.login}\n${JSON.stringify([env.plain, env.minted, env.takenOver ?? null])}`),
     ),
   };
 }

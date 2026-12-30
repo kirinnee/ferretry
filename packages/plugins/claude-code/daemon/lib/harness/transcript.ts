@@ -166,6 +166,8 @@ export function parseEntry(line: string, offset = 0): TranscriptEntry | undefine
     role: tool && text === undefined ? 'tool' : role,
     ...(text === undefined ? {} : { text }),
     ...(wrapped?.sendId === undefined ? {} : { data: channelData(wrapped.sendId) }),
+    // Claude Code's own words in a reply's place (an API error, a limit): no model answered.
+    ...(role === 'assistant' && message?.model === NO_MODEL ? { data: { synthetic: true } } : {}),
     ...(Object.keys(identity).length === 0 ? {} : { tools: identity }),
   };
 }

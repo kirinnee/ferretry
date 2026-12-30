@@ -19,6 +19,7 @@ export default {
         etag: await config.etag(LOGINS_CONFIG, id),
         state: config.fileState(LOGINS_CONFIG, id).state,
       }),
+      untried: async id => await f.late.untried?.add(id),
       write: (id, patch, ifMatch) => config.writeAsCaller(LOGINS_CONFIG, id, { patch }, { ifMatch }),
     });
     return {

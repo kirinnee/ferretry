@@ -10,6 +10,8 @@ import { LOGINS_CONFIG, LoginChanged, LoginsBudget, LoginsQuota, LoginsUsedBy } 
 import type { LoginId } from '../../contract/index.ts';
 import { CREDENTIAL_LIST_FRESH_MS, FleetCredentialsService } from '../lib/credentials/credentials-service.ts';
 import { CredentialStatusService } from '../lib/credentials/credential-status.ts';
+import { UntriedLogins } from '../lib/credentials/untried.ts';
+import { answersOf, untriedStore } from '../adapters/credentials/untried-logins.ts';
 import { loginFoldersCheck } from '../lib/credentials/credential-folder.ts';
 import { loginRoutes } from '../lib/routes/logins.ts';
 import { registeredTools } from '../lib/registered-tools.ts';
@@ -68,7 +70,13 @@ export default {
           ),
       }),
     );
+    const untried = new UntriedLogins(
+      untriedStore(kernel.state),
+      answersOf(() => f.uses.ferrets.current()),
+    );
+    late.untried = untried;
     const credentials = new FleetCredentialsService({
+      untried,
       catalog,
       status,
       email: async source => await store.email(source),
@@ -90,7 +98,11 @@ export default {
         catalog: () => built(late.presets, 'presets').catalog(),
         presets: () => built(late.presets, 'presets').presets(),
         secretNames: vaultNames,
-        test: (subject, consent) => built(late.providerProbe, 'provider probe').test(subject, consent),
+        test: async (subject, consent) => {
+          const tested = await built(late.providerProbe, 'provider probe').test(subject, consent);
+          if (tested.ok && untried.has(subject.id)) await untried.tried(subject.id).catch(() => undefined);
+          return tested;
+        },
       },
       listCache: { now: () => clock.nowMs(), freshMs: CREDENTIAL_LIST_FRESH_MS },
       // A row carries the sign-in counter and the ended level the health job holds.

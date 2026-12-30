@@ -6,6 +6,7 @@ import type { OwnedLoginStore } from '../adapters/credentials/owned-store.ts';
 import type { loginFiles } from '../lib/config.ts';
 import type { CredentialStatusService } from '../lib/credentials/credential-status.ts';
 import type { FleetCredentialsService } from '../lib/credentials/credentials-service.ts';
+import type { UntriedLogins } from '../lib/credentials/untried.ts';
 import type { HarnessLoginService } from '../lib/harness-login/service.ts';
 import type { RegisteredHealth } from '../lib/health/index.ts';
 import type { ModelListService } from '../lib/model-lists/service.ts';
@@ -50,6 +51,8 @@ export interface LoginsContribution extends KernelContribution<SharedLoginsApi> 
  * from a feature whose file name sorts after the owner's. `built()` refuses loudly when nobody assigned it yet.
  */
 interface LateBindings {
+  /** The logins an import took over that nothing has answered on yet (the `credentials` feature). */
+  untried?: UntriedLogins;
   /** Machine presets over the built-ins (the `models` feature). */
   presets?: ProviderPresetService;
   /** The model catalogs in effect (the `models` feature). */

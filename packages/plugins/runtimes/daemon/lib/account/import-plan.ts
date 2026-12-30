@@ -79,6 +79,17 @@ const importedHarnesses = (scans: readonly HostHarnessScan[], include?: readonly
       (include === undefined || include.includes(harness)),
   );
 
+/** Where the harness runs and what an import makes of it, in one note. */
+const runsOnNote = (harness: HarnessKind, { name, detail, lacksKey }: KitFoundProvider): string => {
+  const where = `${displayNameOf(harness)} runs on ${name}${detail === undefined ? '' : ` (${detail})`}, so it needs no sign-in of its own.`;
+  if (lacksKey === undefined) return where;
+  return `${where} ${
+    lacksKey === 'command'
+      ? 'Its key comes from a command, and Ferretry does not copy that'
+      : 'No key for it was found in its settings'
+  }: add the key to the login afterwards, in Settings, Logins.`;
+};
+
 function previewOf(
   scan: HostHarnessScan,
   entry: HarnessHarvest | undefined,
@@ -103,6 +114,7 @@ function previewOf(
   }
   return {
     ...base,
+    ...(entry.runsOn === undefined ? {} : { runsOn: entry.runsOn }),
     ...(scan.instructions.kind === 'text' && entry.instructions !== undefined
       ? {
           instructions: {
@@ -210,6 +222,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
       ticked,
       options.starters ?? NO_STARTERS,
       kits.get(harness),
+      options.providers,
     ),
   );
   const harvestOf = (harness: HarnessKind) => harvests.find(entry => entry.harness === harness);
@@ -229,13 +242,16 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
     const scan = scans.find(each => each.harness === entry.harness) as HostHarnessScan;
     notes.push({
       harness: entry.harness,
-      text: loginNote(entry.harness, scan.login, kits.get(entry.harness)),
+      text:
+        entry.runsOn === undefined
+          ? loginNote(entry.harness, scan.login, kits.get(entry.harness))
+          : runsOnNote(entry.harness, entry.runsOn),
     });
     for (const left of entry.leftBehind) notes.push({ harness: entry.harness, text: leftBehindText(left) });
     if (entry.secretKeys.length > 0) {
       notes.push({
         harness: entry.harness,
-        text: `${String(entry.secretKeys.length)} secret value${entry.secretKeys.length === 1 ? '' : 's'} went to Ferretry's secret store and ${entry.secretKeys.length === 1 ? 'is' : 'are'} never shown: ${entry.secretKeys.join(', ')}.`,
+        text: `${String(entry.secretKeys.length)} secret value${entry.secretKeys.length === 1 ? ' goes' : 's go'} to Ferretry's secret store and ${entry.secretKeys.length === 1 ? 'is' : 'are'} never shown: ${entry.secretKeys.join(', ')}.`,
       });
     }
   }
@@ -474,7 +490,8 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
   for (const harness of imported) {
     if (skillsOnly) continue;
     const scan = scans.find(each => each.harness === harness) as HostHarnessScan;
-    const wanted = credentialOf(harness, scan.login);
+    const runsOn = harvestOf(harness)?.runsOn;
+    const wanted = credentialOf(harness, scan.login, runsOn);
     const reuse =
       wanted.store === 'host'
         ? Object.entries(existing?.credentials ?? {}).find(
@@ -492,13 +509,36 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
     const credentialId =
       earlier?.credential ??
       reuse ??
-      freeName(harnessNamed(harness, 'you'), candidate => existing?.credentials[candidate] !== undefined);
-    if (earlier === undefined && reuse === undefined) credentials[credentialId] = wanted;
+      freeName(
+        harnessNamed(harness, runsOn === undefined ? 'you' : (runsOn.preset ?? 'gateway')),
+        candidate => existing?.credentials[candidate] !== undefined,
+      );
+    const made = earlier === undefined && reuse === undefined;
+    if (made) {
+      const label = runsOn === undefined ? undefined : runsOnLabel(runsOn);
+      // Logins refuses a name another login of the tool has: this one then goes by its id.
+      const others = Object.values(existing?.credentials ?? {}).filter(other => other.harness === harness);
+      const free =
+        label !== undefined &&
+        !labelTaken(
+          others.map(other => other.label),
+          label,
+        );
+      credentials[credentialId] = free ? { ...wanted, label } : wanted;
+    }
     const env = importedBefore.has(harness) ? undefined : harvestOf(harness)?.loginEnv;
     if (env !== undefined) {
       // An unticked GitHub token never got here: it was left out of the harvest, before any secret was claimed.
       for (const entry of env.minted) keptSecrets.add(entry.secretName);
-      loginEnvs.push({ harness, login: credentialId, plain: env.plain, minted: env.minted });
+      loginEnvs.push({
+        ...(made && runsOn !== undefined
+          ? { takenOver: runsOn.preset === undefined ? {} : { preset: runsOn.preset } }
+          : {}),
+        harness,
+        login: credentialId,
+        plain: env.plain,
+        minted: env.minted,
+      });
     }
     const profileName = profileOf[harness];
     if (profileName === undefined) continue;

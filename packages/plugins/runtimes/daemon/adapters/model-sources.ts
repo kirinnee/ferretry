@@ -40,6 +40,16 @@ export function loginsModelCatalogs(
   };
 }
 
+/** The clues of every provider Logins has a preset for, read live. When Logins cannot answer, an import recognises no provider. */
+export const loginsProviders =
+  (logins: Pick<LoginsApi, 'presets'>): (() => Promise<readonly KitProviderRow[]>) =>
+  async () =>
+    await logins.presets().then(
+      ({ presets }) =>
+        presets.flatMap(({ id, label, detect }) => (detect === undefined ? [] : [{ id, label, detect }])),
+      () => [],
+    );
+
 /**
  * What the store of each signed-in login holds, read live (`LoginsApi.signInKinds`). When Logins cannot answer, no login has a word, which
  * is a store nobody can read: what hangs on it waits, and everything else is published.

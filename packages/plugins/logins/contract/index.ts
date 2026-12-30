@@ -51,6 +51,7 @@ import {
   type ModelPriceCatalog,
   ModelsStateSchema,
   PassiveAssignmentsStateSchema,
+  UntriedLoginsStateSchema,
   QuotaHistoryStateSchema,
   type ProviderPresetCatalog,
   LOGIN_NAME,
@@ -91,6 +92,7 @@ export { modelCatalogLoosens } from './model-loosening.ts';
 export * from './notices-state.ts';
 export * from './slots.ts';
 export * from './env-import.ts';
+export { detectProvider } from './detect.ts';
 export { hasTokenShape, nameLooksLikeKey, storedEnvironmentIssue } from './secret-shape.ts';
 
 /** The five login kinds this plugin takes under Ferrets' `logins` hook (§4.4). */
@@ -394,6 +396,19 @@ export const LOGINS_PASSIVE_ASSIGNMENTS = defineState({
   store: 'json',
   format: 1,
   schema: PassiveAssignmentsStateSchema,
+});
+
+/** The logins a setup import took over and nothing has answered on yet: they say "Not tried yet", never Ready. */
+export const LOGINS_UNTRIED = defineState({
+  name: 'untried',
+  path: 'untried.json',
+  store: 'json',
+  format: 1,
+  onDamaged: {
+    narrower:
+      'a damaged list reads as none held, so a login taken over says Ready before it was tried; it starts the same',
+  },
+  schema: UntriedLoginsStateSchema,
 });
 
 /** What the daemon keeps of each login's week so the Status page can say how fast it is spent (ids, instants and percentages only). */
