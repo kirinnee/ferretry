@@ -27,6 +27,8 @@ import {
   isStoredUntil,
   kindOfUntil,
   openNonCardBlocks,
+  UNREAD_KIND,
+  unreadOf,
   EXTERNAL_WAIT_KIND,
   MAX_NON_CARD_BLOCKS,
 } from '../../../contract/index.ts';
@@ -99,6 +101,21 @@ export const putExternalWait = (
  * waiting on a TASK, so they are not kinds of the world.
  */
 export const putWorldBlock = (task: Task, input: WorldBlockInput, now: string): WorldBlockWrite<BlockedEvent> => {
+  // What he has not read yet is ONE entry, however many results are behind it: the words stand in the story, and it keeps its first instant so that all of them are found.
+  if (input.kind === UNREAD_KIND) {
+    const unread = {
+      kind: UNREAD_KIND,
+      on: null,
+      freedBy: BY_HAND_EVENT,
+      since: unreadOf(task)?.since ?? now,
+      note: input.note,
+    } as const;
+    return {
+      worldBlocks: [...activeBlocks(task).filter(block => block.kind !== UNREAD_KIND), unread],
+      clearsExternal: false,
+      event: { type: 'blocked', kind: input.kind, reason: input.note },
+    };
+  }
   if (isStoredUntil(input.kind))
     throw new BoardError(
       'invalid',
