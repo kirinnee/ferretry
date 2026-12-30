@@ -42,7 +42,9 @@ const FOLDERS: Record<string, string | { readonly homeOnly: true } | undefined> 
 /** A link spelled inside the shop that really leads into the blog. */
 const REAL: Record<string, string> = { '/work/shop/link-to-blog': '/work/blog' };
 
-function fixture(options: { ask?: (folder: string) => Promise<string | undefined>; giveUp?: boolean } = {}) {
+function fixture(
+  options: { ask?: (folder: string) => Promise<string | undefined>; giveUp?: boolean; onAfter?: () => () => void } = {},
+) {
   let next = 0;
   const asked: string[] = [];
   const registry = new FerretRegistry([]);
@@ -69,7 +71,7 @@ function fixture(options: { ask?: (folder: string) => Promise<string | undefined
     // The kernel clock's `after`: a unit that wants the give-up fires it at once; every other row never reaches the deadline.
     after: (_delay: number, fire: () => void) => {
       if (options.giveUp === true) queueMicrotask(fire);
-      return () => {};
+      return options.onAfter?.() ?? (() => {});
     },
     projectOfFolder:
       options.ask ??
@@ -131,6 +133,25 @@ describe('the owner starts a lead: the project that owns its folder, by the one 
     expect(failing.stamp(lead)).toBeUndefined();
     const notice = failing.registry.detailsOf(lead)?.notice ?? '';
     expect(notice.match(/No project could be noted/gu)).toHaveLength(1);
+  });
+
+  test('a SLOW answer that comes before the deadline (a git slower than the old 3 seconds) still stamps, once, and the deadline is let go', async () => {
+    let release: (project: string) => void = () => {};
+    let cancelled = 0;
+    const f = fixture({
+      ask: () => new Promise<string>(resolve => (release = resolve)),
+      onAfter: () => () => {
+        cancelled += 1;
+      },
+    });
+    const started = f.start({ folder: '/work/shop', by: 'owner' }, PERSON_ORIGIN);
+    for (let turns = 0; turns < 50; turns += 1) await Promise.resolve();
+    release(SHOP);
+    const lead = await started;
+    expect(f.stamp(lead)).toBe(SHOP);
+    expect(cancelled).toBe(1);
+    // One question, one ferret: a slow git starts no second ferret.
+    expect(f.registry.list().length).toBe(1);
   });
 
   test('a question that never answers is given up after a few seconds, and the ferret still starts', async () => {

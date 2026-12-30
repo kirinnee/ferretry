@@ -70,7 +70,7 @@ fy secret rm STRIPE_KEY --project <project-id>
     none). A tie, nobody, Unfiled, or a folder that only the owner's HOME project covers (below the home folder, in no repository
     or folder that project names itself) gives no stamp. Git must SAY there is no repository (its own "not a git repository",
     exit 128); a git that fails, is missing or is too slow is "not known", never "no repository", so it gives none, not the
-    project of the path. The question has 3 seconds; no answer gives none, for good.
+    project of the path. The question has 15 seconds (the start waits only when git or Projects is slow, before anything of the ferret runs); no answer gives none, for good.
   - **Every other start never reads a folder**: a helper (a parent named, even by the owner), a loop round, a Board or Warden
     or daemon start, a fork (it is cut from a ferret's conversation and takes THAT ferret's stamp) take the OWN stamp of the ferret
     they belong to, none when that has none. A helper told ANOTHER project's folder is of its lead's project. A ferret moved in from another machine gets none; a start that names another machine is made there, by that

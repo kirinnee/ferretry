@@ -206,7 +206,7 @@ const DEFAULT_STOP_REASON = 'stopped by client';
 
 /** Everything the service reaches outside its own memory. The daemon half binds these to kernel ports. */
 /** How long the owner's start waits for Projects to name the project of its folder before it is stamped with none. */
-const PROJECT_STAMP_WAIT_MS = 3000;
+const PROJECT_STAMP_WAIT_MS = 15_000;
 
 const RELOCATED_SAID =
   "This ferret was moved here from another machine, so no project was noted for it: it reads only the machine's secrets and sign-in rules. Start a new ferret in the project's folder to give it the project's.";

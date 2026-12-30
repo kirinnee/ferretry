@@ -92,7 +92,7 @@ afterAll(async () => {
 const lines = async (): Promise<string[]> =>
   (await readFile(results, 'utf8').catch(() => '')).split('\n').filter(line => line !== '');
 const until = async (count: number): Promise<string[]> => {
-  for (const end = Date.now() + 120_000; Date.now() < end; await Bun.sleep(500)) {
+  for (const end = Date.now() + 240_000; Date.now() < end; await Bun.sleep(500)) {
     const got = await lines();
     if (got.length >= count) return got;
   }
