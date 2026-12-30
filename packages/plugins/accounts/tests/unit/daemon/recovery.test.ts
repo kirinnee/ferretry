@@ -504,6 +504,34 @@ describe('the sign-in turn Accounts gives Browsers', () => {
   });
 });
 
+describe('the saved sign-in a page a ferret opened itself may be offered', () => {
+  const ask = { ferret: 'f1', identity: 'work', origin: 'https://plain.example' };
+  const deps = {
+    links: { links: async () => [] },
+    accounts: { list: async () => WORLD },
+    audit: async () => undefined,
+    providerHosts: {},
+  };
+
+  it('should hand the question on with the browser profile, and give back the one sign-in it names', async () => {
+    const asked: unknown[] = [];
+    const recovery = new IdentityRecovery({
+      ...deps,
+      savedFor: async question => {
+        asked.push(question);
+        return SI(3);
+      },
+    });
+
+    should(await recovery.savedFor(ask)).equal(SI(3));
+    should(asked).eql([{ ferret: 'f1', profile: 'work', origin: 'https://plain.example' }]);
+  });
+
+  it('should name none when nobody can answer the question', async () => {
+    should(await new IdentityRecovery(deps).savedFor(ask)).equal(undefined);
+  });
+});
+
 describe('a session that ran out: the whole sign-in as one request', () => {
   const form = page('plain.example', {
     passwordForm: true,
