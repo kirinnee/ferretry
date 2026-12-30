@@ -437,6 +437,53 @@ describe('the topic’s word, through real Asks', () => {
     expect((await fields.topicFields(made.id))?.autonomy).toBe('own');
   });
 
+  test('a question about a topic’s word that the owner dismissed stays the last word: after a join and its Undo, a new plan asks nothing more', async () => {
+    const { made, world, wiring, agendaOf } = await rigged([
+      { id: id(98), askedBy: 'agent' },
+      { id: id(981), askedBy: 'agent' },
+    ]);
+    const word = `board.autonomy:${made.id}`;
+    const count = async () =>
+      (
+        await rig
+          .store()
+          .rows<{ id: number }>({ sql: 'SELECT id FROM asks WHERE raise_key LIKE ? LIMIT 20', params: [`${word}%`] })
+      ).length;
+    await wiring.service.write(id(98), { markdown: spec() }, OWNER);
+    await wiring.service.approve(id(98), { version: 1 }, OWNER);
+    expect(await count()).toBe(1);
+    await rig
+      .service()
+      .close(
+        'host',
+        (await agendaOf(word)) as never,
+        { reason: 'dismissed' },
+        { requestId: crypto.randomUUID(), by: 'host' },
+      );
+
+    const other = (
+      await topics.createTopic(
+        'asks',
+        { topic: { title: 'Garden', premise: 'Garden.', tabs: [] } },
+        { ...meta(), by: 'host' },
+      )
+    ).id;
+    await topics.joinTopics('host', other, { from: [made.id] });
+    await topics.unjoinTopic('host', made.id);
+    world.store.cards.set(
+      id(981),
+      boardTask({
+        id: id(981),
+        askedBy: 'agent',
+        work: { kind: 'make', stage: 'spec', triage: triage(), topic: { ferret: 'lead', id: made.id } },
+      }),
+    );
+    await wiring.service.write(id(981), { markdown: spec() }, OWNER);
+    await wiring.service.approve(id(981), { version: 1 }, OWNER);
+    // The owner's dismissal is the last word: no second round is asked.
+    expect(await count()).toBe(1);
+  });
+
   test('the answer is recorded even though the board writes the word only afterwards: the probe that was refused', async () => {
     const { made, wiring, reply, agendaOf, drain } = await rigged([
       { id: id(4), askedBy: 'agent' },

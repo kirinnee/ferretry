@@ -1375,4 +1375,32 @@ describe('the question about a topic’s word has rounds, and a one-off topic th
     expect(await topics.topicEnd(number(left))).toBe(number(into));
     await topics.unjoinTopic('host', left);
   });
+
+  test('a one-off topic that was joined into a topic the owner has closed since: the retry is not written to the joined one, and it is told', async () => {
+    const into = await made();
+    const left = (
+      await topics.createTopic(
+        'asks',
+        { topic: { title: 'One off', premise: 'The first words.', tabs: [] } },
+        meta(),
+        oneOffTopicKey('code:join-2'),
+      )
+    ).id;
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [left] });
+    tick += 1;
+    await topics.closeTopic('host', into, 'done');
+    const before = await rig.store().ask(number(left));
+    tick += 1;
+    const outcome = await topics
+      .oneOff('asks', { key: 'code:join-2', title: 'One off', premise: 'Other words.', after: 'Go on.' })
+      .then(
+        done => ({ done }),
+        (error: unknown) => ({ said: error instanceof Error ? error.message : String(error) }),
+      );
+    // Never in silence: either it is refused with a sentence, or the question is on a topic that is open to the owner again.
+    if ('said' in outcome) expect(outcome.said.length).toBeGreaterThan(10);
+    else expect(await stateOf(outcome.done.topic as AskId)).toBe('open');
+    expect((await rig.store().ask(number(left)))?.version).toBe(before?.version);
+  });
 });
