@@ -16,6 +16,12 @@ afterEach(async () => {
 const TASK = 'GET /v1/board/tasks/:taskId';
 const HOLD_ROUTE = 'POST /v1/board/tasks/:taskId/hold';
 
+/** Lets go of the card on the page, so the next draw starts clean (a row that draws twice). */
+const reset = async (): Promise<void> => {
+  await mounted?.unmount();
+  mounted = null;
+};
+
 const draw = async (client: ReturnType<typeof fakeClient>['client'], raiseKey = heldAskKey('F12', 1, 3)) => {
   const Card = loopsAskRenderer(client);
   mounted = await mount(
@@ -138,16 +144,14 @@ describe('the stopped-loop card of ask:loops', () => {
       'No message box is open here, so a choice goes without words.',
     );
     inBox('');
-    await mounted?.unmount();
-    mounted = null;
+    await reset();
     const again = await draw(client);
     expect(again.querySelector('[data-held-box="empty"]')?.textContent).toBe(
       'Words you type in the message box go with your choice.',
     );
     dropBoxes();
     inBox('go on, but keep the pine tests');
-    await mounted?.unmount();
-    mounted = null;
+    await reset();
     const filled = await draw(client);
     expect(filled.querySelector('[data-held-box="words"]')?.textContent).toBe(
       'The words in the message box go with your choice.',
@@ -177,8 +181,7 @@ describe('the stopped-loop card of ask:loops', () => {
     expect(box.draft()).toBe(long);
     dropBoxes();
     inBox('words', { unseen: () => 'The box is under the chat. Open it first.' });
-    await mounted?.unmount();
-    mounted = null;
+    await reset();
     const unseen = await draw(client);
     expect(unseen.querySelector('[data-held-box="held"]')?.textContent).toBe(
       'The box is under the chat. Open it first.',
