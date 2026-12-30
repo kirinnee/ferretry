@@ -9,6 +9,9 @@
  *   - it shows a working line while a turn runs and a ready prompt (`> `) when it is over;
  *   - what is typed stands in its box until a key sends it, a pasted text of several lines as one message (`typed-box.ts`), and is drawn again
  *     with every new screen;
+ *   - a message sent to it while a turn runs is taken in at that turn's next step: the command's result is written, then the message as the
+ *     attachment Claude writes (`queued_command`), then the model is asked again. A turn with no further step leaves it to a turn of its own.
+ *     Measured on 2.1.353; whether `UserPromptSubmit` runs for such a message is not, so it is not run;
  *   - it writes both sides into the transcript at the path of this launch, a command it runs as a tool call before and its result after;
  *   - work it left in the background starts a turn of its own when it ends. No `UserPromptSubmit` is run for that turn: nobody
  *     submitted anything (what the real one does there is not measured).
@@ -61,23 +64,47 @@ const background = new Set<string>();
 let last: string | null = null;
 
 const acts = new ClaudeActs();
+/** One line of the transcript. New at every start too, as Claude's are: a record whose uuid came before proves nothing about a later message. */
+async function write(row: Readonly<Record<string, unknown>>): Promise<void> {
+  const uuid = crypto.randomUUID();
+  const line = { uuid, parentUuid: last, sessionId: session, timestamp: new Date().toISOString(), ...row };
+  last = uuid;
+  await appendFile(transcript, `${JSON.stringify(line)}\n`);
+}
+
 async function record(
   role: 'user' | 'assistant',
   content: readonly unknown[],
   stop = 'end_turn',
   about: Readonly<Record<string, unknown>> = {},
 ): Promise<void> {
-  // New at every start too, as Claude's are: a record whose uuid came before proves nothing about a later message.
-  const uuid = crypto.randomUUID();
   const message = {
     role,
     content,
     ...(role === 'assistant' ? { model, stop_reason: stop, usage: { input_tokens: 10, output_tokens: 1 } } : {}),
   };
-  const timestamp = new Date().toISOString();
-  const row = { type: role, uuid, parentUuid: last, sessionId: session, timestamp, message, ...about };
-  last = uuid;
-  await appendFile(transcript, `${JSON.stringify(row)}\n`);
+  await write({ type: role, message, ...about });
+}
+
+/** What was typed and sent, or told by the tool itself, and is in no turn yet. */
+interface Waiting {
+  readonly message: string;
+  readonly submitted: boolean;
+  readonly typedAt: string;
+}
+const waiting: Waiting[] = [];
+
+/** Takes into the running turn what was sent to it meanwhile; whether there was anything. */
+async function takeIn(): Promise<boolean> {
+  const sent = waiting.filter(each => each.submitted);
+  for (const each of sent) {
+    waiting.splice(waiting.indexOf(each), 1);
+    messages.push(each.message);
+    const origin = { kind: 'human' };
+    const attachment = { type: 'queued_command', prompt: each.message, commandMode: 'prompt', origin };
+    await write({ type: 'attachment', attachment: { ...attachment, timestamp: each.typedAt } });
+  }
+  return sent.length > 0;
 }
 
 /** Runs the command hooks of one event as Claude does: the JSON on stdin, and the turn waits for each to exit. */
@@ -125,7 +152,7 @@ async function turn(message: string, submitted: boolean): Promise<void> {
   if (submitted) await runHooks('UserPromptSubmit', { prompt: message });
   draw('✻ Working… (1s · esc to interrupt)\n');
   let said = '';
-  for (let called = false; said === ''; called = true) {
+  for (let called = false; said === ''; ) {
     const answer = await fetch(`http://127.0.0.1:${port}/`, {
       method: 'POST',
       body: JSON.stringify({
@@ -158,6 +185,8 @@ async function turn(message: string, submitted: boolean): Promise<void> {
         { type: 'tool_result', tool_use_id: id, content: `exit ${String(code)}`, is_error: code !== 0 },
       ]);
     }
+    // A message that came in is the newest thing said: no call was made since.
+    if (said === '') called = !(await takeIn());
   }
   await record('assistant', [{ type: 'text', text: said }]);
   await runHooks('Stop', {
@@ -169,10 +198,17 @@ async function turn(message: string, submitted: boolean): Promise<void> {
   draw(`● ${said}\n\n> `);
 }
 
-/** One turn at a time: a message typed meanwhile waits for the end of the turn before it. */
+/** One turn at a time: what the turn before it did not take in at a step has a turn of its own. */
 let queue: Promise<void> = Promise.resolve();
 const next = (message: string, submitted: boolean): void => {
-  queue = queue.then(async () => await turn(message, submitted));
+  const told: Waiting = { message, submitted, typedAt: new Date().toISOString() };
+  waiting.push(told);
+  queue = queue.then(async () => {
+    const at = waiting.indexOf(told);
+    if (at === -1) return;
+    waiting.splice(at, 1);
+    await turn(message, submitted);
+  });
 };
 
 function leave(command: string): void {

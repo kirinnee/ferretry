@@ -39,6 +39,8 @@ export interface FreshDaemon {
     body?: unknown,
     /** The request's own id, where a route ties it to one in the body (a message's `sendId`). */
     requestId?: string,
+    /** The program that calls, by its own word: the owner's `fy` says `cli`. A call that says nothing passes for a page of a browser. */
+    client?: string,
   ) => Promise<{ status: number; text: string; json: any }>;
   readonly stop: () => Promise<void>;
   /**
@@ -299,13 +301,14 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
     logs: () => logs,
     stop,
     restart,
-    call: async (method, route, body, requestId = crypto.randomUUID()) => {
+    call: async (method, route, body, requestId = crypto.randomUUID(), client) => {
       const response = await fetch(`${url}${route}`, {
         method,
         headers: {
           authorization: `Bearer ${admin}`,
           'content-type': 'application/json',
           'x-fy-request-id': requestId,
+          ...(client === undefined ? {} : { 'x-ferretry-client': client }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
