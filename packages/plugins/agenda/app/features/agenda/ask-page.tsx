@@ -456,6 +456,7 @@ export function AskPage({
     leaving: () => onAnswering?.() ?? onBack,
     readAgain,
     deck,
+    to: subject === undefined ? undefined : ferretLabel(names, askFromOf(subject, names)?.ferret),
     words: {
       went: said => emptyBox(said),
       landed: said => setText(typed => (typed.trim() === said ? '' : typed)),
@@ -735,16 +736,10 @@ export function AskPage({
     if (!away) wentAlong.current = undefined;
     wasAway.current = away;
   });
-  const give = async (
-    key: string,
-    body: ReturnType<AskAnswer['body']>,
-    said = '',
-    sent?: Sent,
-    stays = false,
-  ): Promise<void> => {
+  const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', sent?: Sent): Promise<void> => {
     // An older form's picks (its key is the form's own), and what an open round keeps: Not needed, Skip and every other act end it for good.
     const keys = [`${daemon}/${id}/form`, ...(readyRound === undefined ? [] : roundKeys(readyRound))];
-    await giveAct(key, body, { said, keys, stays, taken: () => setHint(null) }, sent);
+    await giveAct(key, body, { said, keys, taken: () => setHint(null) }, sent);
   };
   /** The version of what is asked that stands on the screen: an answer the box gives is for this one and no other. */
   const askedAt = roundRead?.etag ?? (shown === undefined ? undefined : `v${String(shown.version)}`);
@@ -793,14 +788,8 @@ export function AskPage({
   /**
    * ONE SEND TAKES EVERYTHING (Kirin, 2026-12-26): what a ferret asked is answered with the pick or the fields AND the typed words AND the files,
    * whichever of them he pressed. `without`: he said to leave the words. What a part of the program asks takes the press alone, but for the answers it says take words.
-   * `byArrow`: Send of the message box, not a button: with words in it the page stays, for the next line belongs to this item too.
    */
-  const choose = async (
-    held: AgendaRound,
-    picked: AgendaRoundReply,
-    without = false,
-    byArrow = false,
-  ): Promise<void> => {
+  const choose = async (held: AgendaRound, picked: AgendaRoundReply, without = false): Promise<void> => {
     if (giving.current) {
       working(false);
       return;
@@ -838,7 +827,6 @@ export function AskPage({
       {
         said,
         keys,
-        stays: byArrow && said !== undefined,
         taken: () => {
           deckHeld.current = false;
           setHint(null);
@@ -859,7 +847,7 @@ export function AskPage({
     else void choose(held, { type: 'choice', choice });
   };
   /** An older form's answer, with the words and the files; the sentence why nothing was sent, when nothing was. */
-  const sendOlderForm = (reply: FormReply, byArrow = false): string | undefined => {
+  const sendOlderForm = (reply: FormReply): string | undefined => {
     if (shown === undefined || olderForm.state !== 'ready') return undefined;
     const held = heldBack();
     if (held !== undefined) return held;
@@ -868,7 +856,7 @@ export function AskPage({
     if (Object.keys(reply.values).length === 0 && said === '') return undefined;
     const made = formAnswer(shown, olderForm.fields, reply, said);
     if ('over' in made) return `Too long by ${made.over} characters: shorten your words, nothing was sent.`;
-    void give('form', made.body, said, { sent: 'form' }, byArrow && said !== '');
+    void give('form', made.body, said, { sent: 'form' });
     return undefined;
   };
   // What he typed for an earlier round and never sent stands in this one again, before its form is first drawn; on a closed item it is among the
@@ -987,7 +975,7 @@ export function AskPage({
     tabs.state !== 'reading' &&
     later?.busy !== true;
   const who = ferretLabel(names, ferret);
-  /** Typed words went and the page stays: where they are. A refusal and a doubt say it in their own words. */
+  /** He came back to an item he answered: where his answer is. A refusal and a doubt say it in their own words. */
   const stayedSays =
     stayed === null || phase.kind === 'refused' || (phase.kind === 'sent' && phase.maybe)
       ? undefined
@@ -1673,7 +1661,6 @@ export function AskPage({
                             throw new Error('Fill in a field or write something first.');
                           const refused = sendOlderForm(
                             filled?.type === 'form' ? filled : { type: 'form', values: {} },
-                            true,
                           );
                           if (refused !== undefined) throw new Error(refused);
                           return;
@@ -1681,9 +1668,10 @@ export function AskPage({
                         if (said === '' && filled === undefined) throw new Error('Write your answer first.');
                         const over = tooLong(said);
                         if (over !== undefined) throw new Error(over);
-                        if (inWords !== undefined) void give(inWords.key, inWords.body(said), said, undefined, true);
+                        if (inWords !== undefined)
+                          void give(inWords.key, inWords.body(said), said, { sent: 'words', to: who });
                         else if (readyRound !== undefined)
-                          void choose(readyRound, filled ?? { type: 'words', text: said }, false, true);
+                          void choose(readyRound, filled ?? { type: 'words', text: said });
                       },
                     }
                   : {}),
@@ -1824,7 +1812,7 @@ export function AskPage({
               />
             ) : null}
             {one === undefined ? null : (
-              <p className="fy-ask-form__label" data-one-question="">
+              <p className="fy-ask-one" data-one-question="">
                 {one.label}
               </p>
             )}
@@ -1940,7 +1928,7 @@ export function AskPage({
       </div>
     );
   const belowLine = answersBelow === undefined || askedLine !== null ? null : <AnswersBelow below={answersBelow} />;
-  /** The words went and the item stays: what became of them, and the one way on. */
+  /** He came back to an item he answered: where the answer is, and the one way on. */
   const stayedLine =
     stayed === null ? null : (
       <div className="fy-dock-stays" data-dock-stays="">

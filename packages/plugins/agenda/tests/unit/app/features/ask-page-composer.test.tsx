@@ -815,23 +815,21 @@ describe('the composer under an open ask', () => {
     box.draft = 'Sunday Table';
     await interact(() => (box.props.answerForm as () => void)());
     expect(root.textContent).toContain('Sending…');
-    expect(() => (box.props.answerForm as () => void)()).toThrow('Write something first.');
+    expect(() => (box.props.answerForm as () => void)()).toThrow('on its way');
     release();
     await spin();
     expect(posts()).toHaveLength(1);
     expect(box.draft).toBe('');
   });
 
-  it('the page stays on Send, leaves once at a press on the way on, and the machine’s yes later moves nothing', async () => {
-    const { root, world, box } = await open({ type: 'reply' });
+  it('the page leaves at Send, once, and the machine’s yes later moves nothing', async () => {
+    const { world, box } = await open({ type: 'reply' });
     let release: () => void = () => undefined;
     const held = new Promise<void>(resolve => (release = resolve));
     world.daemon.routes = { 'POST /v1/ferrets/:ferretId/agenda': () => held.then(() => ({})) };
     box.draft = 'Sunday Table';
     await interact(() => (box.props.answerForm as () => void)());
     await spin();
-    expect(box.closed).toBe(0);
-    await click(root, '[data-ask-onward]');
     expect(box.closed).toBe(1);
     await mounted?.unmount();
     mounted = null;
@@ -1724,7 +1722,7 @@ describe('words typed on an item a ferret raised', () => {
       (box.props.answerForm as () => void)();
     });
 
-  it('are its answer: sent once to the item, the box is empty and the page stays', async () => {
+  it('are its answer: sent once to the item, the box is empty and the page goes on', async () => {
     const { root, box, posts, type } = await open(ITEM, undefined, colour());
     expect(root.textContent).not.toMatch(/message box below|own words/u);
     await type('Green, but only the outside.');
@@ -1737,7 +1735,7 @@ describe('words typed on an item a ferret raised', () => {
       ],
     ]);
     expect(box.draft).toBe('');
-    expect(box.closed).toBe(0);
+    expect(box.closed).toBe(1);
   });
 
   it('stay a message while a part is asked about, and an answer again when the owner says so', async () => {
