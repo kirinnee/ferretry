@@ -1744,7 +1744,7 @@ export type QuotaHistoryState = z.infer<typeof QuotaHistoryStateSchema>;
 
 /**
  * `GET /v1/logins/burn`: per maker, the climbs of its logins' weeks of the last 15 days weighed to ONE Ultra week (points x the
- * login's size in credits / 10; a credit is a week of Pro, for Codex a week of Plus), and, in a unit of their own, the climbs of the logins
+ * login's size in credits / 10; a credit is a week of a 20-dollar plan, the same at both makers: Claude Pro, Codex Plus), and, in a unit of their own, the climbs of the logins
  * whose size is not known (named, never guessed: percent of each one's own week). The viewer's quarter hours, hours and days are drawn from these by the viewer, in the viewer's own zone.
  */
 export const LoginBurnSchema = z.strictObject({
