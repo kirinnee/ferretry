@@ -346,6 +346,7 @@ describe('plugins: only plugins.yaml goes back, and the words never say more', (
     expect(found?.undo?.words).toContain('Nothing has started yet');
     await w.advance(UNDO_WINDOW_MS + 1);
     expect(await w.text()).toBe(was);
+    expect(w.returned).toEqual([{ ask: found?.id, names: ['layouts'], outcome: 'returned' }]);
     w.stop();
   });
 
