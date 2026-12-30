@@ -211,7 +211,8 @@ describe('permission panel: no Allow until the first line and the end each stood
     const view = await open(panel(LONG));
     await interact(() => sees('first'));
     await interact(() => sees('end'));
-    await wait(1_500);
+    // In a chat a button stands twice as long as elsewhere (a second) after it came free.
+    await wait(2_500);
     const allow = must(yes(view.container), 'Allow');
     allow.focus();
     await interact(() => {
@@ -227,7 +228,7 @@ describe('permission panel: no Allow until the first line and the end each stood
     const view = await open(panel('ls'));
     await interact(() => sees('first'));
     await interact(() => sees('end'));
-    await wait(1_500);
+    await wait(2_500);
     expect(look(view.container)).toBeNull();
     await interact(() => must(yes(view.container), 'Allow').click());
     await wait(50);

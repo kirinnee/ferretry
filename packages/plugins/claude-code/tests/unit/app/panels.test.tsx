@@ -123,7 +123,7 @@ const draw = async (client: PluginClient, id: 'permission-request' | 'harness-di
   await arrived(view, `the ${id} panel`);
   await settle();
   // The Allow rows come once the request stood in sight: a first draw is slower than the rest.
-  await settle();
+  for (let again = 0; again < 4; again += 1) await settle();
   return view.container;
 };
 

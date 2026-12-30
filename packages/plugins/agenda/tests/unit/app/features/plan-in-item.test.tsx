@@ -4,7 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { forgetStoodPress, STOOD_STILL } from '@ferretry/app';
+import { forgetStoodPress, noteRequestPress, STOOD_STILL } from '@ferretry/app';
 import {
   ensureDom,
   interact,
@@ -308,6 +308,22 @@ describe('the plan in its item', () => {
     await click(root, '[data-answer="approve"]');
     expect(answers()).toHaveLength(1);
     expect(answers()[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'choice', choice: 'approve' } });
+  });
+
+  it('says "Too soon" over the answers for a press that came a moment after another, sends nothing, and the next calm press sends', async () => {
+    const { root, yes, answers } = await open();
+    const words = (): string => root.querySelector('[data-plan-too-soon]')?.textContent ?? 'no line';
+    expect(words()).toBe('');
+    await rest();
+    // Another yes was pressed just now, anywhere: this one comes under the same finger.
+    noteRequestPress();
+    await interact(() => yes()?.click());
+    await spin();
+    expect(answers()).toHaveLength(0);
+    expect(words()).toBe('Too soon, not sent. Press again.');
+    await rest();
+    await click(root, '[data-answer="approve"]');
+    expect(answers()).toHaveLength(1);
   });
 
   it('holds the yes until the text is on the screen; Change it is free all the while', async () => {
