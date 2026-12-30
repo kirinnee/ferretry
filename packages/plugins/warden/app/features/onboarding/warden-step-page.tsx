@@ -69,9 +69,10 @@ export interface WardenStepPageProps {
 const reasonOf = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
 /** What Next says, once, when Jev is picked and no key is saved: the answer to it is Next again (or Skip). */
-const NO_KEY_QUESTION = 'No Jev key yet. Go on without one? Press Next to say yes, paste a key above, or press Skip.';
+const NO_KEY_QUESTION =
+  'No Jev key yet. Press Next again to save what you chose: Jev stays off until a key is there. Or paste a key above, or press Skip.';
 const NO_KEY_QUESTION_OFFER =
-  'No Jev key yet. Press Save again to go on without one, paste a key above, or choose Rules only.';
+  'No Jev key yet. Press Save again to save what you chose: Jev stays off until a key is there. Or paste a key above, or choose Rules only.';
 
 /** What the page says when the machine wants a passkey for the save (the shell's own words for a step-up). */
 const STEP_UP_LINE = 'Part of this page needs you to confirm it’s you.';

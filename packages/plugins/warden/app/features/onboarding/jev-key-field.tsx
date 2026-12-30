@@ -14,7 +14,7 @@ import { ActionButton } from '../../ui.ts';
 
 /** What leaves the machine when Jev is on: the words of the settings page, which are true (see `wardenPrivacyNote`). */
 export const JEV_SENDS =
-  'About a ferret that looks stuck, the end of its screen and a short note from the Warden go to TypeSafe AI (Jev), with every stored secret masked.';
+  'Only for a ferret that looks stuck: the last lines of its screen and a short note from the Warden go to TypeSafe AI (Jev), with every stored secret masked. Nothing else goes.';
 
 /** Where a key comes from, in one line. */
 export const JEV_WHERE = 'Get a Jev key from TypeSafe AI.';
@@ -88,7 +88,7 @@ export function JevKeyField({ stored, keyUrl, onSave }: JevKeyFieldProps) {
             field={key}
             aria-label={present ? 'Replace the Jev key' : 'Jev key'}
             className="kt-input wd-key__input"
-            placeholder="paste it here: it is masked and never shown again"
+            placeholder="Paste the key"
           />
           <ActionButton onAction={save} busyLabel="Saving…" disabled={!ready}>
             Save the key
@@ -98,7 +98,8 @@ export function JevKeyField({ stored, keyUrl, onSave }: JevKeyFieldProps) {
       <details className="wd-key__sends" data-warden-sends="">
         <summary>What is sent?</summary>
         <p className="wd-key__line">
-          {JEV_SENDS} The key stays in this machine’s secret store, never in a file, and is not shown again.
+          {JEV_SENDS} The key itself stays in Ferretry’s safe on this machine: never in a file, never sent, never shown
+          again.
         </p>
       </details>
       {tooShort ? (

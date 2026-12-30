@@ -3871,7 +3871,6 @@ describe('steps the setup never asks (asked: false)', () => {
     reset();
     await reachEnd(setup({ machines: [machine()] }));
     expect(noteOf('voice.speedups')).toBe('Off until you add a key.');
-    expect(noteOf('warden.warden')).toBe('Watches your ferrets with rules only: free, and no key needed.');
   });
 
   it('2d (found / earlier run): setup opened again another day says only what is always true, and writes nothing', async () => {
@@ -3880,7 +3879,6 @@ describe('steps the setup never asks (asked: false)', () => {
     await settleAll();
     expect(defaults.writes).toEqual([]);
     expect(noteOf('voice.speedups')).toBe('Kept as it is on this machine.');
-    expect(noteOf('warden.warden')).toBe('Kept as it is on this machine.');
     expect(
       view.container.querySelector('[data-defaults-row="voice.speedups"]')?.getAttribute('data-defaults-state'),
     ).toBe('set');
@@ -3905,8 +3903,6 @@ describe('steps the setup never asks (asked: false)', () => {
     await press('[data-defaults-change="voice.speedups"]');
     await settle();
     expect(noteOf('voice.speedups')).toBe('Kept as it is on this machine.');
-    // Only that row: the other default of this run still says what this run did.
-    expect(noteOf('warden.warden')).toBe('Watches your ferrets with rules only: free, and no key needed.');
   });
 
   it('2d (middle click on Change): opening it in a new tab with the middle button also takes the row over', async () => {

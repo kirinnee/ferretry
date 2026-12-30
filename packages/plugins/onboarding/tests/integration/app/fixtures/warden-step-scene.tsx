@@ -113,7 +113,7 @@ const common = {
 function Scene(): ReactNode {
   if (scene === 'offer')
     return (
-      <div className="fy-sf-slot" style={{ padding: 16, maxWidth: 720, margin: '0 auto' }} data-offer-frame="">
+      <div style={{ padding: 16, maxWidth: 720, margin: '0 auto' }} data-offer-frame="">
         <h2 style={{ margin: '0 0 12px' }}>Want the Warden to work harder?</h2>
         <WardenStepPage deps={deps} offer={{ onClose: noop }} />
       </div>

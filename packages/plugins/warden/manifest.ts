@@ -230,6 +230,8 @@ export default definePlugin({
       panel(ACTIONS_ROW_SLOT, { id: 'ask-warden-row', order: 90 }),
       // The first-run step's body (the setup flow offers this slot): one simple page, not the Settings tab.
       panel('onboarding.step', { id: 'onboarding-step', order: 60 }),
+      // The same offer as one card on the setup's closing page (subject `warden.offer`): Express keeps its one press.
+      panel('onboarding.step', { id: 'onboarding-offer', order: 61 }),
     ],
     settings: [settingsTab('warden', { icon: 'shield', group: 'supervision', label: 'Warden', order: 60 })],
   },

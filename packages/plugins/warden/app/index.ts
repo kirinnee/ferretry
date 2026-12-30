@@ -42,6 +42,11 @@ export default provideToShell(
           viewOf<PanelProps>('warden-onboarding', 'createWardenOnboarding', client),
         ),
       },
+      // The offer card on the setup's closing page, only for its own subject.
+      'onboarding-offer': forSubject(
+        'warden.offer',
+        viewOf<PanelProps>('warden-offer', 'createWardenOfferCard', client),
+      ),
       settings: { warden: viewOf<SettingsProps>('warden-settings', 'createWardenSettings', client) },
     }),
   }),

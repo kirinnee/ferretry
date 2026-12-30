@@ -273,9 +273,11 @@ describe('the Jev key on the page', () => {
     // The long words about what is sent fold away behind one line.
     expect(row.querySelector('[data-warden-sends] summary')?.textContent).toBe('What is sent?');
     expect(row.querySelector('[data-warden-sends]')?.textContent).toContain(
-      'the end of its screen and a short note from the Warden go to TypeSafe AI (Jev), with every stored secret masked',
+      'the last lines of its screen and a short note from the Warden go to TypeSafe AI (Jev), with every stored secret masked',
     );
+    expect(row.textContent).toContain('stays in Ferretry’s safe on this machine');
     expect(row.textContent).toContain('never in a file');
+    expect(row.querySelector('input')?.getAttribute('placeholder')).toBe('Paste the key');
     expect(row.querySelector('input')?.getAttribute('type')).toBe('password');
     await pick(page, 'llm');
     expect(page.container.querySelector('[data-warden-key]')).not.toBeNull();
@@ -296,7 +298,9 @@ describe('the Jev key on the page', () => {
     await typeKey(page, FAKE_KEY);
     await press(page, 'Save the key');
     expect(keys).toEqual([FAKE_KEY]);
-    expect(must(page.container.querySelector<HTMLInputElement>('[data-warden-key] input'), 'field').value).toBe('');
+    // The key is saved, so the field is gone and nothing of the key is left on the page.
+    expect(page.container.querySelector('[data-warden-key] input')).toBeNull();
+    expect(page.container.querySelector('[data-warden-key-saved]')).not.toBeNull();
     expect(page.container.textContent).not.toContain(FAKE_KEY);
     expect(page.container.innerHTML).not.toContain(FAKE_KEY);
   });
@@ -347,7 +351,7 @@ describe('the Jev key on the page', () => {
   it('asks ONCE, before writing, when no key is saved; the next Next says yes, and a Skip never asks', async () => {
     const { page, run, patches } = await open();
     await pick(page, 'jev');
-    await expect(interact(() => run.runCommit())).rejects.toThrow('Go on without one?');
+    await expect(interact(() => run.runCommit())).rejects.toThrow('Jev stays off until a key is there');
     expect(patches).toEqual([]);
     await interact(() => run.runCommit());
     expect(patches).toEqual([{ enabled: true, layers: { jev: true, llm: false } }]);
@@ -356,7 +360,7 @@ describe('the Jev key on the page', () => {
   it('asks again after a new pick, and not at all once a key was saved meanwhile', async () => {
     const { page, run, patches, setStored, options } = await open();
     await pick(page, 'jev');
-    await expect(interact(() => run.runCommit())).rejects.toThrow('Go on without one?');
+    await expect(interact(() => run.runCommit())).rejects.toThrow('Jev stays off until a key is there');
     setStored('not_named');
     await interact(() => run.runCommit());
     expect(patches).toEqual([{ enabled: true, layers: { jev: true, llm: false } }]);

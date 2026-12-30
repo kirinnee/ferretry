@@ -207,3 +207,11 @@
     min-height: 72px;
   }
 }
+
+/* A price is never cut off: the shared card keeps two lines, these cards let the sentence and its price wrap whole. */
+.wd-step .fy-cl__value {
+  -webkit-line-clamp: unset;
+  display: block;
+  line-clamp: unset;
+  overflow: visible;
+}

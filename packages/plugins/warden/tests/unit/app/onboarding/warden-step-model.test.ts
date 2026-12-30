@@ -81,7 +81,7 @@ describe('the Warden step answers', () => {
     const patch = patchFor('llm', { base: wardenConfig({ accounts: [] }), llm: { agent: 'larch', dailyUsd: 5 } });
     expect(Object.keys(patch).sort()).toEqual(['accounts', 'caps', 'layers']);
     expect(JSON.stringify(patch)).not.toContain('secret');
-    expect(JSON.stringify(patch)).not.toContain('jev"');
+    expect(JSON.stringify(patch)).not.toContain('JEV_API_KEY');
   });
 
   it('writes an account with no model when the person leaves the model to the account', () => {
