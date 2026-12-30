@@ -558,23 +558,28 @@ describe('before a model is loaded', () => {
       return may;
     };
 
-    test('the codec goes at once when hearing was let in and its program has no number yet; speaking and the lock still wait', async () => {
+    test('nobody waits when hearing was let in and its program has no number yet: not the codec, not speaking, not the lock', async () => {
       for (const room of [{ bytes: 9 * GB }, undefined]) {
         const w = world(room);
         w.state.streams = 1;
         const loaded = await w.keeper.take('google');
         expect(await opensNow(w)).toBe(true);
         expect(w.state.logged).toEqual([]);
-        let spoke = false;
-        const speaking = w.keeper.take('reply-native').then(() => {
-          spoke = true;
-        });
-        await Bun.sleep(5);
-        expect(spoke).toBe(false);
-        await w.clock.advance(seconds(5));
-        await speaking;
+        // The clock stands still: whoever waited here would wait for good.
+        expect(await w.refusal('reply-native')).toBe('let in');
+        expect(await w.refusal('speaker')).toBe('let in');
         loaded();
       }
+    });
+
+    test('speaking that need not wait is still given only what hearing leaves', async () => {
+      const w = world({ bytes: FOUR });
+      w.state.streams = 1;
+      const loaded = await w.keeper.take('native');
+      expect(await w.refusal('reply-native')).toStartWith('no_memory');
+      expect(await w.refusal('speaker')).toStartWith('no_memory');
+      expect(w.state.logged).toEqual(['voice.room.refused', 'voice.room.refused']);
+      loaded();
     });
 
     test('a hearing that failed to load, was cancelled or lost its program is no answer for the next one', async () => {

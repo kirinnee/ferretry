@@ -168,7 +168,7 @@ export class RoomKeeper {
 
   /** Room for one model, or a refusal in one sentence. The answer is called when the load is over, whichever way it ended. */
   async take(model: VoiceModel, fastByInstall = false, test?: TestWait): Promise<() => void> {
-    if (!hears(model)) await this.waitForHearing(false);
+    if (!hears(model)) await this.hearingAnswered();
     if (test === undefined) return await this.ask(model, fastByInstall);
     let said = false;
     try {
@@ -210,16 +210,12 @@ export class RoomKeeper {
    * program is only being started and has no number yet ({@link comes}).
    */
   async hearingAnswered(): Promise<void> {
-    await this.waitForHearing(true);
-  }
-
-  private async waitForHearing(comingCounts: boolean): Promise<void> {
     const { clock, streams, hostPid, settled } = this.parts;
     if ((streams?.() ?? 0) === 0 && clock.nowMs() - this.callAt >= OPENS_FOR) return;
     const { downloading } = await settled();
     const pid = hostPid();
     if (pid !== undefined && (!downloading || pid === this.usedPid) && this.present(true).some(hears)) return;
-    if (comingCounts && pid === undefined && this.comes()) return;
+    if (pid === undefined && this.comes()) return;
     const late = Promise.withResolvers<void>();
     const cancel = clock.after(HEARING_WAIT, late.resolve);
     const answered = await Promise.race([this.hearing.promise.then(() => true), late.promise.then(() => false)]);
