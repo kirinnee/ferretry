@@ -29,8 +29,9 @@ shape has nothing to say, and the log names it. So a place is **no lock**: a rul
 
 ## What Board does with it
 
-- **A plan.** While a version is written, Board asks for `planLines` and stores them at the end of the plan's own text, under
-  `## Also in this plan`. The owner reads them there, the yes covers them, and a reviewer reads them. A line with `decision: true` ends in
+- **A plan.** While a version is written, Board asks for `planLines` and stores them in the plan's own text, under
+  `## Where it stands`, right behind `## Goal` (at the end when the plan has no goal). A stored plan keeps the old heading `## Also in this plan`: a
+  new version takes it out and writes the new one, never both. The owner reads them there, the yes covers them, and a reviewer reads them. A line with `decision: true` ends in
   `(new)`: it counts as a new decision, so the plan goes to the owner (after the owner's "Build it" it is noted as decided on the way, like a decision the
   plan makes itself). The lines are fixed from then on. For the next version the section is written anew: a plugin with nothing to say takes its
   old lines back. A plan with no room for them is stored without them. A ferret's own rows under that
