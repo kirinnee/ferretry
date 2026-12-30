@@ -56,6 +56,7 @@ export function registerNotices(
     reader,
     memory: new StateNoticeMemory(state),
     nowMs: () => clock.nowMs(),
+    daemonId: context.kernel.identity.daemonId,
     ...computer,
     warn: (message, fields) => log.warn(message, fields),
     subscriptionReminders: SUBSCRIPTION_REMINDERS_ENABLED,
