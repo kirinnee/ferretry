@@ -30,10 +30,15 @@ function handClock() {
 function chromeThatEnds() {
   const asked: string[] = [];
   const listeners = new Set<() => void>();
+  let connected = true;
   return {
     asked,
+    over: () => {
+      connected = false;
+    },
     listeners,
     chrome: {
+      isConnected: () => connected,
       send: async () => void asked.push('Browser.close'),
       onGone: (done: () => void) => {
         listeners.add(done);
@@ -77,10 +82,22 @@ describe('asking Chrome to close itself', () => {
     should(world.listeners.size).equal(0);
   });
 
+  it('should finish at once, ask nothing and start no timer for a Chrome that is already gone (it sent its end before anyone listened)', async () => {
+    const clock = handClock();
+    const world = chromeThatEnds();
+    world.over();
+
+    should(await askChromeToClose(world.chrome, clock.after)).equal('gone');
+    should(world.asked).eql([]);
+    should(clock.live()).equal(0);
+    should(world.listeners.size).equal(0);
+  });
+
   it('should treat a Chrome whose connection is already over, or that cannot be asked, as unanswered at the bound and never throw', async () => {
     const clock = handClock();
     const asking = askChromeToClose(
       {
+        isConnected: () => true,
         send: async () => {
           throw new Error('the connection is closed');
         },
@@ -99,6 +116,7 @@ describe('asking Chrome to close itself', () => {
     const clock = handClock();
     const asking = askChromeToClose(
       {
+        isConnected: () => true,
         send: () => {
           throw new Error('not connected');
         },

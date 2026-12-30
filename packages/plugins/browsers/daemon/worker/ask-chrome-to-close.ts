@@ -7,6 +7,8 @@
  * back once the connection to Chrome is over (Chrome ended), and `after` is a timer that returns its own cancel.
  */
 export interface ChromeToClose {
+  /** Whether the connection to Chrome is still up: a Chrome that already ended sent its end before anyone listened, and has nothing to be asked. */
+  readonly isConnected: () => boolean;
   /** Puts `Browser.close` to Chrome. Its own answer is not waited for: a Chrome that ends cannot always answer. */
   readonly send: () => Promise<unknown>;
   /** Calls `done` once, when the connection to Chrome is over; returns the way to stop listening. */
@@ -22,6 +24,7 @@ export async function askChromeToClose(
   after: (ms: number, run: () => void) => () => void,
   boundMs: number = ASK_CHROME_TO_CLOSE_MS,
 ): Promise<'gone' | 'unanswered'> {
+  if (!chrome.isConnected()) return 'gone';
   let stopListening = (): void => undefined;
   let cancel = (): void => undefined;
   try {

@@ -1466,6 +1466,7 @@ async function askConnectedChromeToClose(): Promise<void> {
   if (connected === undefined || session === undefined) return;
   await askChromeToClose(
     {
+      isConnected: () => connected.isConnected(),
       send: async () => await session.send('Browser.close'),
       onGone: done => {
         connected.once('disconnected', done);
