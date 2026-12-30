@@ -232,6 +232,48 @@ describe('a start', () => {
     expect(await news(w)).toContain(`fy task triage ${id}`);
     await w.host.stop();
   });
+
+  test('a helper handed the wish itself gets it, untriaged as it is: its lead reads the command, and the helper is told to triage nothing', async () => {
+    const w = await world();
+    const id = await w.wish('Garden water', 'The garden gets water at six.');
+    expect(await w.admits({ by: 'ferret', parent: 'f1', card: id })).toEqual({ allow: true });
+    await w.started('n1', { by: 'ferret', parent: 'f1', card: id, brief: 'Lay the pipe.' });
+    expect(w.ferrets.stops).toEqual([]);
+    expect(await w.get(id)).toMatchObject({ owner: 'f1', assignee: 'n1', work: { stage: 'triage' } });
+    expect(await w.heard('n1')).toBe('');
+    expect(await news(w)).toMatch(
+      new RegExp(
+        `^Since your last turn: \\S+ started on &${id}\\. &${id} is not triaged yet, .*fy task triage ${id} `,
+        'u',
+      ),
+    );
+    expect(await news(w)).toBe('');
+    okay(await w.triages(id, { size: 'tiny' }));
+    expect(await w.get(id)).toMatchObject({ assignee: 'n1', work: { stage: 'work' } });
+    await w.host.stop();
+  });
+
+  test('one on a part that waits for another task goes through too, and the lead reads what comes after the wait', async () => {
+    const w = await world();
+    const top = await planned(w);
+    const first = await planned(w);
+    const id = await w.own('Lay the pipe', 'Lay the pipe', { parent: { id: top } });
+    okay(await w.send('ferret:f1', `/${id}`, { action: 'depend', task: { id: first }, until: 'done-after' }));
+    expect(await w.admits({ by: 'ferret', parent: 'f1', card: id })).toEqual({ allow: true });
+    await w.started('n1', { by: 'ferret', parent: 'f1', card: id, brief: 'Lay the pipe.' });
+    expect(w.ferrets.stops).toEqual([]);
+    expect(await w.get(id)).toMatchObject({ assignee: 'n1', work: { stage: 'triage' } });
+    expect(await news(w)).toContain(`started on &${id}, which stays in Triage while it waits for another task`);
+    await w.host.stop();
+  });
+
+  test('a lead takes its own wish back before anybody triaged it', async () => {
+    const w = await world();
+    const id = await w.wish('Garden water', 'The garden gets water at six.', { assignee: 'h1' });
+    okay(await w.send('ferret:f1', `/${id}`, { action: 'claim' }));
+    expect(await w.get(id)).toMatchObject({ assignee: 'f1', work: { stage: 'triage' } });
+    await w.host.stop();
+  });
 });
 
 test('the owner’s "no plan" is a mark on the task: it stands however long the story gets', async () => {
@@ -278,6 +320,8 @@ test('the Board starts nobody by itself on a task with no yes: it waits, and its
     top(),
     child('F2', { kind: 'make', triage: unsaid, spec: { ...PLAN, bytes: 32 } as never }),
     child('F3', { kind: 'make', triage: unsaid, spec: { ...YES, bytes: 32 } as never }),
+    // What a lead's own move to work leaves of a wish nobody triaged.
+    child('F4', { kind: 'make', triage: undefined, spec: undefined }),
   ])
     await w.store.write(task.id, async () => ({ task, result: null }));
   for (let beat = 0; beat < 3; beat += 1) {
@@ -285,9 +329,9 @@ test('the Board starts nobody by itself on a task with no yes: it waits, and its
     await w.host.settle();
   }
   expect(w.ferrets.starts.map(start => start.title)).toEqual(['Work &F3']);
-  expect(await news(w, (await w.store.get('F2' as never))?.owner)).toContain(
-    '&F2 waits: the owner has not said yes to its plan',
-  );
+  const told = await news(w, (await w.store.get('F2' as never))?.owner);
+  expect(told).toContain('&F2 waits: the owner has not said yes to its plan');
+  expect(told).toContain('&F4 waits: nobody triaged it');
   expect(w.everyAsk().filter(ask => ask.raiseKey?.includes('F2') === true)).toEqual([]);
   await w.host.stop();
 });
