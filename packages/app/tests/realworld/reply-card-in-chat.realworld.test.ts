@@ -172,7 +172,15 @@ beforeAll(async () => {
     timeout: 240_000,
     polling: 500,
   });
+  // The chat is opened on the plain ferret first: the reply must read before anything of ours is written, so a failure says which half failed.
+  await page.goto(chatUrl(world));
+  const ready = await page
+    .waitForFunction(() => (document.body?.innerText ?? '').includes('Ready.'), null, { timeout: 90_000 })
+    .then(() => true)
+    .catch(() => false);
+  console.log(`READY drawn before the owner's replies: ${ready}`);
   world.talk?.transcript.appendOwner(STATES.map(state => state.text));
+  console.log(`OWNER replies written, transcript ${world.talk?.transcript.size()} bytes`);
 });
 
 afterAll(async () => {
