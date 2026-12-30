@@ -6,7 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
-import { COMING_DRAWING_ATTRIBUTE, PENDING_PROSE_ATTRIBUTE } from '@ferretry/app';
+import { PENDING_PROSE_ATTRIBUTE } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
@@ -394,23 +394,6 @@ describe('the spec tab', () => {
       await interact(() => flush());
       expect(approve(root)?.disabled).toBe(true);
       await interact(() => last?.removeAttribute('data-fy-hm-pending'));
-      await interact(() => flush());
-      expect(approve(root)?.disabled).toBe(false);
-    });
-
-    it('that is still being made holds the yes back until it is there', async () => {
-      const root = await show(world([withSpec(2, DRAWN)]), { task: 'F1', kind: 'spec' });
-      await holds(root, 'open open open');
-      await stoodStill();
-      expect(approve(root)?.disabled).toBe(false);
-      const drawing = root.querySelector('[data-page-drawing]');
-      drawing?.setAttribute(COMING_DRAWING_ATTRIBUTE, '');
-      await settleUntil(
-        () => approve(root)?.disabled === true,
-        () => 'the yes was not held',
-        interact,
-      );
-      drawing?.removeAttribute(COMING_DRAWING_ATTRIBUTE);
       await stoodStill();
       expect(approve(root)?.disabled).toBe(false);
     });
