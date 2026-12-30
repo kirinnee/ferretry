@@ -1,8 +1,18 @@
 import type { StatePort } from '@ferretry/kernel/contract';
-import { MODES, NOTICES, NUDGES, REST_NUDGES, type RestNudgesFile, SEEN } from '../../contract/index.ts';
+import {
+  MODES,
+  NOTICES,
+  NUDGES,
+  REST_NUDGES,
+  type RestNudgesFile,
+  SEEN,
+  WAITS,
+  type WaitsFile,
+} from '../../contract/index.ts';
 import { pruneRecords, type RestNudgeRecord, type RestNudgeStore } from '../lib/rest-nudge.ts';
 import type { NudgeMark, NudgeStore } from '../lib/turn-nudge.ts';
 import type { NoticesStore } from '../lib/notices.ts';
+import type { WaitsStore } from '../lib/waits.ts';
 import type { SeenStore } from '../lib/seen.ts';
 import { emptySeen } from '../lib/seen.ts';
 
@@ -34,6 +44,21 @@ export class StateNoticesStore implements NoticesStore {
 
   async update(change: Parameters<NoticesStore['update']>[0]): Promise<void> {
     const result = await this.state.update(NOTICES, current => change(current));
+    if (!result.ok) throw new Error(result.error.sentence);
+  }
+}
+
+/** `state/agenda/waits.json`. A damaged file reads as no waits: every item still comes back at the time beside it. */
+export class StateWaitsStore implements WaitsStore {
+  constructor(private readonly state: StatePort) {}
+
+  async read(): Promise<WaitsFile> {
+    const read = await this.state.read(WAITS);
+    return (read.ok ? read.value : undefined) ?? { waits: [], backs: [] };
+  }
+
+  async update(change: (current: WaitsFile) => WaitsFile): Promise<void> {
+    const result = await this.state.update(WAITS, current => change(current ?? { waits: [], backs: [] }));
     if (!result.ok) throw new Error(result.error.sentence);
   }
 }

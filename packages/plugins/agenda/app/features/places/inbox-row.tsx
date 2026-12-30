@@ -29,6 +29,8 @@ export interface InboxRowProps {
   /** What the machine said when it refused the last answer to this row. */
   readonly refused: string | undefined;
   readonly held: boolean;
+  /** What a row that is put off waits for, in words ("pull request 41 is merged"); its page names the last time too. */
+  readonly waitsFor?: string | undefined;
   readonly onOpen: (row: AskRow) => void;
   readonly onOpenTopic: (topic: AskRow) => void;
   readonly onAnswer: (row: AskRow) => void;
@@ -43,6 +45,7 @@ export function InboxRow({
   answer,
   refused,
   held,
+  waitsFor,
   onOpen,
   onOpenTopic,
   onAnswer,
@@ -74,7 +77,7 @@ export function InboxRow({
           </span>
         </button>
         <span className="fy-ask-row__meta fy-inbox-row__meta">
-          {state ? <RowStateBadge from={from} row={row} /> : null}
+          {state ? <RowStateBadge from={from} row={row} waitsFor={waitsFor} /> : null}
           {from === undefined ? null : <span className="fy-ask-row__from">{from}</span>}
           <span className="fy-ask-row__age">{askAge(row.at)}</span>
           {over === undefined ? null : (

@@ -1488,6 +1488,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/agenda/waits",
+      "minimum": "operator",
+      "caller": "person",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/agenda/waits/:ask",
+      "minimum": "operator",
+      "caller": "person",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/agendas",
       "minimum": "operator",
       "caller": "any",
@@ -13583,6 +13599,23 @@
       "demand": {
         "capability": "secrets",
         "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "PUT /v1/agenda/waits/:ask",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
       }
     },
     {
