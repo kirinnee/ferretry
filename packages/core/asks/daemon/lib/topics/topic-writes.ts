@@ -24,7 +24,6 @@ import { type ObjectWrite, projectionOf } from './statements.ts';
 import { numberOf, whoOf } from './service-parts.ts';
 import { fitsOrRefuse, objectOf, createdOf, replacedOf, replacedExistingOf } from './write-parts.ts';
 import type { TopicsContext } from './context.ts';
-import { OTHERS_READ } from './neighbours.ts';
 
 export async function createTopic(
   ctx: TopicsContext,
@@ -90,8 +89,6 @@ const TOPICS_READ = 'SELECT id, title, why, raiser FROM asks WHERE';
 const OPEN_TOPICS = "kind = 'topic' AND state = 'open' AND raised_by = 'agent' AND raise_key IS NULL";
 /** The open topics `by` raised, newest first (index `asks_raiser`). */
 export const OWN_TOPICS_SQL = `${TOPICS_READ} raiser = ? AND ${OPEN_TOPICS} ORDER BY id DESC LIMIT 50`;
-/** The newest open topics of every other ferret (index `asks_topics`, which holds topics alone, in this order: no scan and no sort). */
-export const OTHER_TOPICS_SQL = `${TOPICS_READ} ${OPEN_TOPICS} AND raiser <> ? ORDER BY id DESC LIMIT ${String(OTHERS_READ)}`;
 
 /** An open topic as these reads give it. */
 interface TopicRow {
@@ -100,10 +97,6 @@ interface TopicRow {
   readonly why: string;
   readonly raiser: string;
 }
-
-/** The newest open topics of every other ferret, whatever its project. */
-export const othersTopics = async (ctx: TopicsContext, by: string): Promise<readonly TopicRow[]> =>
-  await ctx.deps.store.rows<TopicRow>({ sql: OTHER_TOPICS_SQL, params: [by] });
 
 /** What a near check compares a new topic of `by` with: its own open ones, at most 50, newest first. An item and a topic belong to their ferret. */
 export async function nearTopics(ctx: TopicsContext, by: string): Promise<readonly NearCandidate[]> {

@@ -1332,7 +1332,7 @@ two titles that differ in exactly one meaningful word on each side are allowed u
 ferret's raises (and one task's, and one topic's) go one at a time, so a lost response is replayed and two at once cannot both pass.
 
 **An item on another ferret's topic.** A lead ferret may put its OWN item on a topic of another ferret (`topic: T5`) when it chooses to, as long as the topic is open and a
-ferret of the same project made it; nothing tells it to. **Which project a ferret works in has one answer**, for this, for the line of others' topics, and for whose topics a lead tidies: the project its record names, else the one the Board finds for the folder in its record. A helper answers its root lead's project, and only when its own is the same, because the lead chooses its folder. Outside every project, with the Board off, or when it cannot be read, a ferret is in no project and shares none. The topic's text stays its lead's, a plugin's topic takes nobody's item, and neither a sub-ferret nor a ferret with no project puts one. `fy topic ls` lists the topics of every project, so the refusal for one of another project says so and names `newTopic:`. A task made from such an item (`fy task new --thread`) stands on no topic: what the owner said about how a topic runs was said to its lead. The item stays its maker's: the owner's answer goes
+ferret of the same project made it; nothing tells it to. **Which project a ferret works in has one answer**, for this and for whose topics a lead tidies: the project its record names, else the one the Board finds for the folder in its record. A helper answers its root lead's project, and only when its own is the same, because the lead chooses its folder. Outside every project, with the Board off, or when it cannot be read, a ferret is in no project and shares none. The topic's text stays its lead's, a plugin's topic takes nobody's item, and neither a sub-ferret nor a ferret with no project puts one. `fy topic ls` lists the topics of every project, so the refusal for one of another project says so and names `newTopic:`. A task made from such an item (`fy task new --thread`) stands on no topic: what the owner said about how a topic runs was said to its lead. The item stays its maker's: the owner's answer goes
 to that ferret alone, `fy topic show` and `fy topic items` say whose it is, and the lead's own page names it as nothing for the lead to do.
 
 **The same thing in other words** is told too (`alikeTo`, `packages/std/src/looks-alike.ts`): "New wood for the garden fence" finds "Garden fence posts". The words are
@@ -1340,16 +1340,8 @@ compared by their stems ("fences", "fencing"), light words ("new", "approve") le
 its title or the first 300 characters of its ask, and at least two words are shared. Titles that name different numbers never do. The table of pairs the number rests on is the
 unit test: 13 of 15 same things are found, 2 of 15 different ones are told for nothing. One the owner answered is never told for its likeness alone.
 
-The refusal names **three at most**, the best ones, the ferret's own first: number, title, first line, whose it is, and the one command that puts the words there. With
+The refusal names **three at most**, the best ones: number, title, first line, and the one command that puts the words there. With
 `--new --reason` the same command goes through and nothing is asked again. A new task is told by the same judge ([board.md](board.md#every-wish-gets-its-task)).
-
-**What else is open is told after an item is made.** Two questions that one answer settles are often in words no rule finds alike ("Pay of the driver", "Van and wheels"),
-so the maker is asked, and nothing is refused: the answer to an `add` carries `beside`, and `fy` prints it under its own line. It lists the open items of the OTHER ferrets of the
-maker's project that wait for the owner, a question beside questions and one that only tells (`got-it`) beside those that only tell: how many, and fifteen at most, each on one line with its number, title, whose it is and the owner's words quoted in it (else its first
-box), 60 characters of each, a saved secret masked. The likely ones stand first (the same words compared, the owner's quoted ones too), then the newest; that order is all the score
-does. What stands in it is what the join takes, asked by the join's own checks: never one about money, deleting something or going public, a plan or one a right hangs on, nor one with no room
-for another tab, and an item the join would refuse gets no list. A message that brought several wishes is quoted by several different items, so equal quotes alone say nothing. Nothing is told to the owner, to a ferret in no project,
-or with nothing open beside it. After `--new` it is told too: for a ferret that was refused for the very item it could join, that is the only way on; and a list that cannot be made leaves the item as it is.
 
 ### Headers are one short line
 
@@ -1482,6 +1474,8 @@ leads to the other. The shape is the one of
   the other's topic when that is another open one (a ferret's own item only when it names its task and the owner has said nothing on it yet, so no word of theirs counts for other work), the two name each other (`beside` on both reads), and the answer of the command says so. Their version does not move, so a press on its way still
   counts. `--same` says that both ask the same: then an open question of the ferret's own closes as withdrawn, never as answered, and stands whole in the tab (or of a ferret below it); only while the other still waits for
   the owner, else it stays open.
+- **An item the owner wrote on, or answered, stays with its ferret.** A lead above it may join or dismiss its helper's items, but not one that holds words of the owner: they were said to that ferret. Only that
+  ferret and the owner join or close it. A bare press on a Got it holds no words.
 - **What an older build joined between two ferrets** (A9 of one lead into A7 of another; `standing-items.ts`, `standing-pass.ts`) is made no more, by no command. What stands so is answered to both until it is over.
   - **When the owner puts away all the ferret of A9 has** (they stop it, or clear the list): the standing ends too (`end-standing.ts`, counted with the items). What is said on A7 is then not told to it and starts nobody, and A9 does not open again by itself; its tab stays.
   - **What the ferret of A9 hears.** The very text the ferret of A7 gets, in the same commit, under a line that says whose item it is and that it is no yes for its own tasks, plans or topics. It is

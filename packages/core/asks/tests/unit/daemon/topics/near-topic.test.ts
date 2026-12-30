@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
-import { OTHER_TOPICS_SQL, OWN_TOPICS_SQL } from '../../../../daemon/lib/topics/topic-writes.ts';
+import { OWN_TOPICS_SQL } from '../../../../daemon/lib/topics/topic-writes.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
 
@@ -75,7 +75,7 @@ describe('a ferret’s new topic that repeats one of its own open topics', () =>
 });
 
 describe('the open topics are read by an index', () => {
-  test('the own topics by their raiser, the other ferrets’ newest by the index of topics: no scan, no sort', async () => {
+  test('the own topics by their raiser: no scan, no sort', async () => {
     const plan = async (sql: string): Promise<string> => {
       const answered = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, ['f-near-1']);
       if (!answered.ok) throw new Error('the plan was not read');
@@ -83,9 +83,7 @@ describe('the open topics are read by an index', () => {
     };
     const own = await plan(OWN_TOPICS_SQL);
     expect(own).toContain('SEARCH asks USING INDEX asks_raiser');
-    const others = await plan(OTHER_TOPICS_SQL);
-    expect(others).toContain('SEARCH asks USING INDEX asks_topics');
-    expect(own + others).not.toMatch(/SCAN|TEMP B-TREE/u);
+    expect(own).not.toMatch(/SCAN|TEMP B-TREE/u);
   });
 });
 
@@ -147,8 +145,6 @@ describe('while a ferret’s topics or its agenda are off, nothing is compared',
     PLACES.topics = true;
     expect((await add('/v1/topics', topic)).status).toBe(400);
     expect(read).toContain(OWN_TOPICS_SQL);
-    // Never the topics of the others.
-    expect(read).not.toContain(OTHER_TOPICS_SQL);
   });
 
   test('agenda off: an item is refused unread', async () => {

@@ -302,7 +302,6 @@ export function topicRoutes(
                 topics: own.topics,
                 ...(own.unread.length === 0 ? {} : { topicsUnread: own.unread }),
                 ...(own.more ? { topicsMore: true } : {}),
-                ...(own.others === undefined ? {} : { othersTopics: own.others }),
               }),
         });
       }
