@@ -167,10 +167,11 @@ export class UpdateDoorStore {
       this.#set({ phase: this.#view.door === undefined ? 'closed' : this.#view.phase });
       this.#again(WAITING_EVERY_MS);
     }
-    // Somebody pressed on another device, or this page was loaded again in the middle.
+    // Somebody pressed on another device, or this page was loaded again in the middle. Never ours: while this page follows its own
+    // press the `updating` phase is handled above, so an update found running here began after ours ended (or without one).
     else if (door.running) {
       this.#before = door.last?.ended;
-      this.#updating(door, this.#view.ours);
+      this.#updating(door, false);
     } else if (this.#updatedElsewhere(door)) {
       this.#set({ door, phase: 'done', note: undefined });
       this.#again(WAITING_EVERY_MS);

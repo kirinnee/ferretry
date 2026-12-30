@@ -239,6 +239,31 @@ describe('updated from somewhere else while this page stands open', () => {
     expect(store.view()).toMatchObject({ phase: 'open', door: { behind: true } });
   });
 
+  test('its own update ended, then another device starts one: that one is not ours, so the words never say "Downloading"', async () => {
+    const { store, world, look } = page(door());
+    await settle();
+    await store.press();
+    expect(store.view()).toMatchObject({ phase: 'updating', ours: true });
+    world.answer = door({ running: false, behind: false, last: { ok: true, ended: 'ours' } });
+    await look();
+    expect(store.view()).toMatchObject({ phase: 'done', ours: true });
+    world.answer = door({ running: true, behind: true, last: { ok: true, ended: 'ours' } });
+    await look(30_000);
+    expect(store.view()).toMatchObject({ phase: 'updating', ours: false });
+  });
+
+  test('its own update failed, then another device starts one: that one is not ours either', async () => {
+    const { store, world, look } = page(door());
+    await settle();
+    await store.press();
+    world.answer = door({ running: false, behind: true, last: { ok: false, ended: 'ours' } });
+    await look();
+    expect(store.view()).toMatchObject({ phase: 'failed', ours: true });
+    world.answer = door({ running: true, behind: true, last: { ok: false, ended: 'ours' } });
+    await look(30_000);
+    expect(store.view()).toMatchObject({ phase: 'updating', ours: false });
+  });
+
   test('left: neither the clock nor the front asks any more', async () => {
     const { world, look, leave, front } = page(door());
     await settle();
