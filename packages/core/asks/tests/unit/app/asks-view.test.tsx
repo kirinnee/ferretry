@@ -147,7 +147,7 @@ describe("a ferret's own asks, above its composer", () => {
     expect(mounted.container.querySelector('[data-ask]')).toBeNull();
   });
 
-  it('a question answered in words has no field and no Send of its own: the message box is the answer', async () => {
+  it('sends typed words as an open-question answer', async () => {
     // Arrange
     const w = await world();
     await w.raise('f1', REPLY);
@@ -157,14 +157,23 @@ describe("a ferret's own asks, above its composer", () => {
       </WithAppHooks>,
     );
     await settle();
-
-    // Assert: nothing to type into and nothing to press here; the card says where the answer goes, and nothing was sent.
-    expect(mounted.container.querySelector('textarea')).toBeNull();
-    expect([...mounted.container.querySelectorAll('button')].map(each => each.textContent?.trim())).not.toContain(
-      'Send answer',
+    const box = must(mounted.container.querySelector('textarea'), 'the reply box');
+    const send = must(
+      [...mounted.container.querySelectorAll('button')].find(each => each.textContent?.trim() === 'Send answer'),
+      'the send button',
     );
-    expect(mounted.container.querySelector('[data-ask-reply]')?.textContent).toContain('message box below');
-    expect(await w.answers('f1')).toEqual([]);
+    expect(send.disabled).toBe(true);
+
+    // Act
+    await interact(() => {
+      const set = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+      set?.call(box, '  Aurora  ');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await press(mounted.container, 'Send answer');
+
+    // Assert
+    expect(await w.answers('f1')).toEqual([{ kind: 'open-question', answer: 'Aurora' }]);
   });
 
   it('sends Approve and Deny as a permission answer', async () => {
@@ -275,12 +284,6 @@ describe('The Inbox without an Agenda', () => {
     const links = [...root.querySelectorAll('a[data-ask-ferret]')].map(link => link.getAttribute('href'));
     expect(links).toContain('/d/alpha/ferrets/f2/chat');
     expect(root.querySelector('[data-ask="f2/A2"] button')?.textContent).toBe('Approve');
-    // A question answered in words has no field here: one way to the ferret's message box, and only on that kind of ask.
-    const answers = [...root.querySelectorAll('a[data-ask-answer]')];
-    expect(
-      answers.map(link => [link.getAttribute('data-ask-answer'), link.textContent, link.getAttribute('href')]),
-    ).toEqual([['f1/A3', 'Answer', '/d/alpha/ferrets/f1/chat']]);
-    expect(root.querySelector('textarea')).toBeNull();
   });
 
   it('answers an ask of any ferret on that ferret’s own route', async () => {

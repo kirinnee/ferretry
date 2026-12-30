@@ -5,7 +5,7 @@
  *
  * It holds no copy of the ask: the list above re-reads after an answer and the card goes with it.
  */
-import { Button } from '@ferretry/app/ui';
+import { Button, Textarea } from '@ferretry/app/ui';
 import { type ReactNode, useId, useState } from 'react';
 import type { AgendaResponse } from '../../../contract/index.ts';
 import { hasOpenTaskAsk } from '../../../contract/index.ts';
@@ -17,6 +17,7 @@ import {
   headingOf,
   headlineOf,
   permissionResponse,
+  replyResponse,
   sinceLabel,
 } from './asks-model.ts';
 
@@ -25,11 +26,6 @@ export interface AskCardProps {
   readonly answer: (ask: WaitingAsk, response: AgendaResponse | undefined) => Promise<void>;
   /** Draws the ferret's name above the question (the list across ferrets); a ferret's own chat leaves it off. */
   readonly ferretLink?: ReactNode;
-  /**
-   * Where a question answered in words is answered: the way to the ferret's message box (the list across ferrets). Left off in a ferret's
-   * own chat, where its box stands right below. There is no field and no Send on this card: replying in the box IS the answer.
-   */
-  readonly answerLink?: ReactNode;
 }
 
 /** Whether a line only repeats words already on the card. */
@@ -41,11 +37,12 @@ const fullDateOf = (instant: string): string => {
   return Number.isNaN(at.getTime()) ? '' : at.toLocaleString([], { dateStyle: 'full', timeStyle: 'short' });
 };
 
-export function AskCard({ ask, answer, ferretLink, answerLink }: AskCardProps) {
+export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
   const { item } = ask;
   const control = controlOf(item);
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [text, setText] = useState('');
   const headingId = useId();
   const title = headingOf(item);
   const since = sinceLabel(item.waitingSince, new Date());
@@ -62,6 +59,7 @@ export function AskCard({ ask, answer, ferretLink, answerLink }: AskCardProps) {
     );
   };
 
+  const reply = replyResponse(text);
   const pressOf = `${ask.ferret.id}/${item.id}`;
   const version = item.askVersion ?? 1;
   return (
@@ -148,14 +146,35 @@ export function AskCard({ ask, answer, ferretLink, answerLink }: AskCardProps) {
         </div>
       ) : null}
       {control.kind === 'reply' ? (
-        <div className="flex min-w-0 flex-col gap-2" data-ask-reply="">
-          <p className="m-0 min-w-0 break-words text-cell leading-base text-muted">
-            {answerLink === undefined
-              ? 'Answer in your own words in the message box below. Sending it there is the answer.'
-              : 'Answer in your own words in the message box on the ferret’s page. Sending it there is the answer.'}
-          </p>
-          {answerLink}
-        </div>
+        <form
+          className="flex min-w-0 flex-col gap-2"
+          data-press-of={pressOf}
+          data-press-version={version}
+          onSubmit={event => {
+            event.preventDefault();
+            if (reply !== undefined) send('reply', reply);
+          }}
+        >
+          <Textarea
+            aria-label={`Your answer to ${title}`}
+            className="min-h-[88px] w-full"
+            disabled={busy !== null}
+            onChange={event => setText(event.target.value)}
+            placeholder="Type your answer"
+            value={text}
+          />
+          <Button
+            busy={busy === 'reply'}
+            // Words typed into THIS card: its Send may be pressed the moment they stand there.
+            data-press-at-once=""
+            className="min-h-[44px] w-full"
+            disabled={reply === undefined || busy !== null}
+            type="submit"
+            variant="primary"
+          >
+            Send answer
+          </Button>
+        </form>
       ) : null}
       {control.kind === 'cancel' ? (
         <div className="flex min-w-0 flex-wrap gap-2" data-press-of={pressOf} data-press-version={version}>

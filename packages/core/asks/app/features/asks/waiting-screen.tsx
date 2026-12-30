@@ -11,7 +11,6 @@ import { useEffect } from 'react';
 import { AGENDA_PLUGIN, AGENDA_PROVIDES } from './agenda-on.ts';
 import { type AsksClient, readEveryBoard } from './asks-api.ts';
 import { callsignWords } from '../requests/requests-who.ts';
-import { controlOf } from './asks-model.ts';
 import { RequestRows } from './requests-rows.tsx';
 import { useAsks } from './use-asks.ts';
 import { useQuestions } from './use-questions.ts';
@@ -78,18 +77,6 @@ function Everything({ client, daemon }: WaitingScreenProps) {
             {callsignWords(ask.ferret.name)}
           </RouteLink>
         )}
-        answerLink={ask =>
-          controlOf(ask.item).kind === 'reply' ? (
-            <RouteLink
-              className="kt-btn min-h-[44px] w-full justify-center"
-              data-ask-answer={`${ask.ferret.id}/${ask.item.id}`}
-              to={`${home}/ferrets/${encodeURIComponent(ask.ferret.id)}/chat`}
-              {...(router === null ? {} : { onNavigate: router.navigate })}
-            >
-              Answer
-            </RouteLink>
-          ) : null
-        }
         questions={questions}
         requests={requests}
       />
