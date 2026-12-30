@@ -1,4 +1,5 @@
-import { describe, expect, it, spyOn } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing';
 import { SignInCode } from '../../../src/ui/one-code.tsx';
 import { interact, mount, must } from '../../support/dom.ts';
 
@@ -105,12 +106,13 @@ describe('SignInCode', () => {
   it('says why the field is empty when the page was left with something in it, and only then', async () => {
     const m = machine();
     const view = await mountCode(m.send);
-    const hidden = spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const putBack = rememberOwn(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
     await interact(() => document.dispatchEvent(new Event('visibilitychange')));
     expect(said(view.container)).toBe('');
     await typeInto(field(view.container), 'abc');
     await interact(() => document.dispatchEvent(new Event('visibilitychange')));
-    hidden.mockRestore();
+    putBack();
     expect(field(view.container).value).toBe('');
     expect(said(view.container)).toBe('You left this page, so the field was emptied. Copy it again and paste it here.');
     await view.unmount();

@@ -32,7 +32,7 @@ import {
   MISSING_TOOL_SLOT,
   chipNames,
 } from '../../contract/index.ts';
-import { refusalSentence, type LoginsClient } from '../lib/client.ts';
+import { refusalCode, refusalSentence, type LoginsClient } from '../lib/client.ts';
 import type { LoginPanelWording } from '../lib/harness-login-model.ts';
 import {
   cancelLoginSignIn,
@@ -131,6 +131,10 @@ function InstallTool({
   );
 }
 
+/** A code or an address is with the provider and its answer is still out. */
+const withProvider = (flow: LoginSignInFlow): boolean =>
+  flow.state === 'finishing' || (flow.state === 'awaiting-code' && flow.checking === true);
+
 export function LoginSignIn({
   login,
   title,
@@ -200,7 +204,12 @@ export function LoginSignIn({
         })
         .catch((error: unknown) => {
           setRefusal(refusalSentence(error));
-          setMissed(count => count + 1);
+          if (refusalCode(error) !== 'fleet_login_unknown') setMissed(count => count + 1);
+          // The machine has no such sign-in any more (it was started anew): nothing more comes, so nothing is waited for.
+          else if (withProvider(flow)) {
+            current.current = null;
+            setFlow(null);
+          }
         });
     }, pollMs);
     return () => globalThis.clearTimeout(timer);
