@@ -14,4 +14,4 @@ export const watchNext = (
 ): string =>
   off.watches
     ? `Watches are off here. Ask the owner ${off.agenda ? 'in your last message' : 'on the agenda'} to switch them on: \`${binary} plugin on watches --with-needs\`, or Settings, Plugins, Watches.`
-    : `Start it with \`${binary} watch start ${id} --probe command --target "<command>" --every 600 --rule exit-nonzero --until ${longest(at.now)} --wake ${at.ferret ?? '<ferret>'}\`. Read its last line: WATCHING, or NOT WATCHING YET; then nothing is looked at, so never say that you watch. A Watch goes on until \`${binary} watch stop ${id}\`; never mark it done before.`;
+    : `Start it with \`${binary} watch start ${id} --probe command --target "<command>" --every 600 --rule exit-nonzero --until ${longest(at.now)} --wake ${at.ferret ?? '<ferret>'}\`. Read its last line: WATCHING, or NOT WATCHING YET; then nothing is looked at, so never say that you watch. It goes on until that end or \`${binary} watch stop ${id}\`; never mark it done before.`;
