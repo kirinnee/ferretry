@@ -134,8 +134,8 @@ const ownerPart = (by: QueueAuthor | undefined, text: string, typed = false): st
     if (openedByFerretry(words)) return null;
     const own = typedWordsOf(words).trim();
     if (own !== words) return own === '' || openedByFerretry(own) ? null : own;
-    // Whoever the record says wrote it, a text that opens as Ferretry's own do is not what a person typed (messages stored before Asks named itself).
-    return words === '' || openedByFerretry(words) ? null : words;
+    // Nothing of Ferretry's own opened it (checked above), so the message as it stands is what the person typed.
+    return words === '' ? null : words;
   }
   if (by === undefined) return narrowed(ownerPartOf(text));
   if (by.kind !== 'owner') return null;
