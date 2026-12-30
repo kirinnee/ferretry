@@ -363,12 +363,13 @@ export class DesignService {
   ): Promise<DesignWriteAnswer> {
     return await this.ports.work.serial.run(`board:design:${id}`, async () => {
       const { version, note } = request;
-      const back =
-        caller.kind === 'owner' ? undefined : await this.beforeLeadsYes(await this.requireTask(id), version, caller);
       if (await this.waitingFor(id, version)) await this.requireWhole(id, version);
       // Read before anything is written: a comment that cannot be read refuses the press, and never leaves a yes its ferret does not hear of.
       const comments = await this.ports.comments.waiting(id);
       const open = await this.ports.comments.openBeside(id, comments);
+      // Last before the write: it takes the owner's question back, and what is refused before it leaves that question where it is.
+      const back =
+        caller.kind === 'owner' ? undefined : await this.beforeLeadsYes(await this.requireTask(id), version, caller);
       const settled = await this.settle(
         id,
         caller,
