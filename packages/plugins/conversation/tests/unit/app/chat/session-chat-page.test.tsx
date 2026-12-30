@@ -564,7 +564,8 @@ describe('SessionChatPage', () => {
   test('under an item above it, a command goes to the chat plain and a text too long for an answer with the item', () => {
     const page = draw();
     const slot = () => page.root.findAll(each => each.props.slot === 'conversation.above-composer')[0]?.props.props;
-    const item = { id: 'A5', title: 'Roses or ferns?', questions: [{ question: 'Which first?', choices: ['Roses'] }] };
+    const choices = [{ id: 'roses', label: 'Roses' }];
+    const item = { id: 'A5', title: 'Roses or ferns?', questions: [{ question: 'Which first?', choices }] };
     run(() => slot().itemAtBox({ title: item.title, send: () => undefined, longer: { than: 10, item } }));
     const leaves = (words: string) => page.root.findByType(Composer).props.formLeaves(words);
     expect(leaves('the roses')).toBeUndefined();
@@ -754,7 +755,7 @@ describe('the question the ferret is asking', () => {
 
   test('a form card’s Send, pressed for real, answers the form and sends no chat message, even while the ferret waits on its question', async () => {
     const sent: unknown[] = [];
-    const replied: unknown[] = [];
+    let replied = 0;
     let answered = 0;
     const client = fakeClient({
       'POST /v1/ferrets/:ferretId/send': call => {
@@ -764,7 +765,14 @@ describe('the question the ferret is asking', () => {
     });
     const page = draw(
       {
-        ask: { id: 'A6', answerForm: () => (answered += 1), formChanges: 3, onReplied: reply => replied.push(reply) },
+        ask: {
+          id: 'A6',
+          answerForm: () => (answered += 1),
+          formChanges: 3,
+          onReplied: () => {
+            replied += 1;
+          },
+        },
         embedded: true,
         question: QUESTION,
         session: ferretView('shared', { state: { status: 'awaiting_question' } }),
@@ -785,7 +793,7 @@ describe('the question the ferret is asking', () => {
     expect(answered).toBe(1);
     expect(sent).toEqual([]);
     // A form's Send is an answer, not a reply: the Inbox is told nothing.
-    expect(replied).toEqual([]);
+    expect(replied).toBe(0);
   });
 
   test('a Send pressed on form A6 answers A6 only, even when the page moves to form A7 of the same ferret before it ends', async () => {
