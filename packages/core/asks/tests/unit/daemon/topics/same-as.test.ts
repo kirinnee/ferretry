@@ -202,6 +202,35 @@ describe('the item is made standing with the other', () => {
     });
   });
 
+  test('one that tells what it found stands with a question: it lies there before the owner answers, and their answer starts nobody', async () => {
+    const theirs = await item('theo');
+    const found = file({ topic: await topicOf('mara') }, { ...TELLS, now: 'Three sheds were found near the gate.' });
+    const made = await same('mara', theirs, found);
+    expect(made).toMatchObject({ joined: { into: theirs } });
+    expect(JSON.stringify((await read(theirs)).page?.tabs)).toContain('Three sheds were found near the gate.');
+    expect(await topics.standingPass(() => undefined)).toBe(0);
+    await answer(theirs);
+    const sent = (await rows("SELECT payload FROM outbox WHERE kind = 'deliver'"))
+      .map(each => JSON.parse(String(each.payload)) as { ferret: string; text: string; wake?: string })
+      .filter(each => each.ferret === 'mara' && each.text.includes(`^${theirs}`));
+    expect(sent.map(each => [each.text.includes(`your item ^${made.id} stood with it`), each.wake])).toEqual([
+      [true, undefined],
+    ]);
+    // A press on another question is no receipt.
+    expect(sent[0]?.text).toContain('did not say whether they read that');
+    // Writing on it now leads to the answer, never to asking a second time.
+    const late = await refusal(topics.finishAgenda(made.id, 'It is done.', meta('mara')));
+    expect(late).toContain(`What came of it: fy topic agenda show ${theirs}`);
+    expect(late).not.toContain('--undo');
+    // Withdrawn without an answer: what it found is told to the owner by itself again.
+    const other = await item('theo');
+    const next = await same('mara', other, file({ topic: await topicOf('mara') }, TELLS));
+    tick += 1;
+    await rig.service().close('asks', other, { reason: 'withdrawn' }, meta('theo'));
+    expect(await topics.standingPass(() => undefined)).toBe(1);
+    expect(await stateOf(next.id)).toBe('open');
+  });
+
   test('newTopic: makes none: it stands on the topic of the other, also when it is taken back', async () => {
     const theirs = await item('theo');
     const before = (await rows("SELECT id FROM asks WHERE kind = 'topic'")).length;
@@ -357,7 +386,10 @@ describe('where the join refuses, nothing is made', () => {
     const mine = async (shape: Shape) => file({ topic: await topicOf('mara') }, shape);
     const heavy = await refused(async () => await same('mara', theirs, await mine({ title: 'Buy the till' })), 'money');
     expect(heavy).toContain('yours is about money');
-    await refused(async () => await same('mara', theirs, await mine(TELLS)), 'one press would mean two things');
+    const costs = await mine({ ...TELLS, title: 'The bill is 400 dollars' });
+    await refused(async () => await same('mara', theirs, costs), 'yours is about money');
+    const tells = await item('theo', TELLS);
+    await refused(async () => await same('mara', tells, await mine({})), 'a Got it there would be no answer');
     const secret = await mine({ title: 'Where hunter2-secret goes' });
     expect(await refused(async () => await same('mara', theirs, secret), 'holds a secret')).not.toContain('hunter2');
     const page = (id: string, size: number) => ({ id, title: `Page ${id}`, body: 'Long words. '.repeat(size) });

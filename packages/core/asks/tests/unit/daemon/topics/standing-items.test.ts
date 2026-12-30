@@ -292,7 +292,7 @@ describe('the owner is asked once, and both hear the answer', () => {
     expect(await stateOf(mine)).toBe('open');
   });
 
-  test('two that only tell: one Got it, both hear it once; theirs turned into a question since: mine is open again', async () => {
+  test('two that only tell: one Got it, both hear it once; theirs turned into a question since: mine still stands with it', async () => {
     // What only tells may be about a price: its Got it does nothing.
     const { mine, theirs } = await pair(
       { ...TELLS, title: 'Pay of the driver' },
@@ -310,10 +310,19 @@ describe('the owner is asked once, and both hear the answer', () => {
     tick += 1;
     const asks = document(await topicOf('theo'), { title: 'Which report goes out' });
     await topics.replaceItem('asks', next.theirs, { etag, item: asks } as never, meta('theo'));
+    expect(await pass()).toBe(0);
+    // And back, and a question once more: it stands there all the time and hears one answer.
+    for (const shape of [TELLS, {}] as readonly Shape[]) {
+      tick += 1;
+      const written = document(await topicOf('theo'), { title: 'Which report goes out', ...shape });
+      const now = (await read(next.theirs)).etag;
+      await topics.replaceItem('asks', next.theirs, { etag: now, item: written } as never, meta('theo'));
+      for (let look = 0; look < 10; look += 1) expect(await pass()).toBe(0);
+    }
     await answer(next.theirs);
-    expect(await heard(next.theirs)).toEqual([]);
-    await pass();
-    expect(await stateOf(next.mine)).toBe('open');
+    expect(await heard(next.theirs)).toHaveLength(1);
+    expect(await pass()).toBe(0);
+    expect(await stateOf(next.mine)).toBe('archived');
   });
 
   test('why mine was raised as a new one is not read on theirs; every other line of its ferret is, and mine keeps them all', async () => {
@@ -896,10 +905,8 @@ describe('what is refused, and mine stays as it is', () => {
       const own = await item('mara', shape);
       expect(await refusal(join('mara', own, plain))).toContain('money, deleting something or going public');
     }
-    expect(await refusal(join('mara', mine, await item('theo', TELLS)))).toContain('one press would mean two things');
-    expect(await refusal(join('mara', await item('mara', TELLS), await item('theo')))).toContain(
-      'would mean two things',
-    );
+    expect(await refusal(join('mara', mine, await item('theo', TELLS)))).toContain('a Got it there would be no answer');
+    expect(await join('mara', await item('mara', TELLS), await item('theo'))).toMatchObject({ tabs: 1 });
     expect(await stateOf(mine)).toBe('open');
   });
 

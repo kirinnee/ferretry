@@ -42,6 +42,7 @@ import {
   moreSendId,
   saidOnJoinedHead,
   type RequestMeta,
+  titleSaysHeavy,
   topicReference,
 } from '../../../contract/v2/index.ts';
 import { receiptKey, replyPayload } from '../agenda-answers.ts';
@@ -53,7 +54,7 @@ import type { Told } from '../service.ts';
 import { mayTidyGone } from './closing.ts';
 import { howItStands, standing } from './other-questions.ts';
 import type { TopicsContext } from './context.ts';
-import { isHeavy, MAX_STANDING, NEWEST_ACT, plainKind, standingOn, standsMark, wakes } from './standing-items.ts';
+import { isHeavy, MAX_STANDING, NEWEST_ACT, plainKind, standingOn, standsMark, standsWith, wakes } from './standing-items.ts';
 import { type Beside, itemKeysOf, planItemKeys, writeItemKey } from './item-keys.ts';
 import {
   joinedBody,
@@ -185,6 +186,10 @@ export async function joinedItemSentence(ctx: TopicsContext, ref: AskRef): Promi
   const join = row === undefined ? undefined : await joinOf(ctx, row);
   if (row === undefined || join === undefined) return undefined;
   const end = idText(await itemEnd(ctx, row.id));
+  const there = join.over ? await ctx.deps.store.ask(numberOf(end)) : undefined;
+  // Never the way to ask again beside an answer: the owner would be asked twice.
+  if (there !== undefined && !waits(there))
+    return `${refOf(row.id)} was asked with ${askReference(end)} of another ferret, and that one does not wait for the owner any more. What came of it: fy topic agenda show ${end}`;
   if (join.over)
     return `${refOf(row.id)} was asked with ${askReference(end)} of another ferret, and that is over. To ask it on its own again: fy agenda merge --undo ${idText(row.id)}`;
   if (join.stands)
@@ -801,10 +806,11 @@ async function whyNotPlain(ctx: TopicsContext, { row, object, stored }: Side): P
   if (!waits(row)) return `${refOf(row.id)} does not wait for the owner now`;
   if ((await plainKind(ctx.deps.store, row, object)) === undefined)
     return `${refOf(row.id)} is more than a plain question (a Request, or a yes for something)`;
-  return isHeavy(row, stored)
-    ? `${refOf(row.id)} is about money, deleting something or going public, and such an answer is given for each by itself`
-    : undefined;
+  return isHeavy(row, stored) ? tooHeavy(row.id) : undefined;
 }
+
+const tooHeavy = (id: number): string =>
+  `${refOf(id)} is about money, deleting something or going public, and such an answer is given for each by itself`;
 
 /** Why the question of `from` cannot stand with another: it is no plain one, or the owner said something on it. */
 async function whyItCannotStand(ctx: TopicsContext, from: Side): Promise<string | undefined> {
@@ -819,8 +825,10 @@ async function whyNoRoom(ctx: TopicsContext, from: Side, into: Side, along = 0):
   if (why !== undefined) return why;
   const { store } = ctx.deps;
   const [mine, theirs] = [await plainKind(store, from.row, from.object), await plainKind(store, into.row, into.object)];
-  if (mine !== theirs)
-    return `${refOf(mine === 'asks' ? from.row.id : into.row.id)} asks and ${refOf(mine === 'asks' ? into.row.id : from.row.id)} only tells, so one press would mean two things`;
+  if (mine !== undefined && !standsWith(mine, theirs))
+    return `${refOf(from.row.id)} asks and ${refOf(into.row.id)} only tells, so a Got it there would be no answer`;
+  // Beside a notice the title of a notice is read on the same page as the press; beside a question it lies in a tab, under another title.
+  if (mine === 'tells' && theirs === 'asks' && titleSaysHeavy(from.row.title)) return tooHeavy(from.row.id);
   if ((await standingOn(store, into.row.id)).length + along + 1 > MAX_STANDING)
     return `${String(MAX_STANDING)} questions of other ferrets stand with ${refOf(into.row.id)} already`;
   return (into.stored.page?.tabs.length ?? 0) >= MAX_ITEM_TABS
