@@ -226,10 +226,10 @@ export class TwoLoginsWorld {
     return await this.ok('GET', `/v1/ferrets/${id}`);
   }
 
-  /** The login the ferret is on now. */
+  /** The login the ferret is on now, by either of its runtimes: a login that is added brings one of its own name, and the Warden may take that one. */
   async loginOf(id: string): Promise<LoginName | undefined> {
     const { runtime } = await this.read(id);
-    return LOGINS.find(login => runtimeOf(login) === runtime);
+    return LOGINS.find(login => runtimeOf(login) === runtime || login === runtime);
   }
 
   async state(id: string, wanted: string): Promise<void> {

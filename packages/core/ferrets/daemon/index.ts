@@ -1025,6 +1025,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         ...(options.movedBy === undefined ? {} : { movedBy: options.movedBy }),
         origin: options.origin,
       }),
+    moveKeep: async ferret => await lateOf(late.moves, 'moves').move.keep(ferret),
     // The agent's own background jobs, read from the moves module: for the Warden's port alone.
     agentJobs: {
       blocking: async ferret => await lateOf(late.moves, 'moves').move.blockingJobs(ferret),
