@@ -18,6 +18,7 @@ const AskedBackSchema = z.object({
       words: z.string(),
       at: z.string(),
       lost: z.literal(true).optional(),
+      stopped: z.literal(true).optional(),
     })
     .optional(),
 });

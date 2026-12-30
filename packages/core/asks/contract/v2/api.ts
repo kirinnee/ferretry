@@ -272,7 +272,7 @@ export interface AsksApiV2 {
     /** The open items waiting on an answer to a question back; of one ferret, or of all when none is named. */
     pending(ferret?: string): Promise<readonly PendingAsk[]>;
     /** The item comes back to the owner with the honest line; `seen` is the instant of the newest question. Whether it came back. */
-    giveBack(ref: AskRef, seen: string): Promise<boolean>;
+    giveBack(ref: AskRef, seen: string, why?: 'stopped'): Promise<boolean>;
   };
   /** Live topic fields, readable by any plugin. Absence of autonomy means the owner has not answered. */
   topicFields?(

@@ -12,7 +12,11 @@ describe('where a row stands, in words', () => {
     expect(words({})).toBe('Needs you');
     expect(words({ waiting: 'ferret' }, 'Zoe')).toBe('With Zoe');
     expect(words({ waiting: 'ferret' })).toBe('With the ferret');
-    expect(words({ type: 'agenda', waiting: 'ferret' }, 'Zoe')).toBe('New answer');
+    expect(words({ type: 'agenda', waiting: 'ferret', gotIt: 'first' }, 'Zoe')).toBe('New answer');
+    expect(words({ type: 'agenda', waiting: 'ferret' }, 'Zoe'), 'he asked back, and it is on it').toBe(
+      'You asked, Zoe is on it',
+    );
+    expect(words({ type: 'agenda', waiting: 'ferret' })).toBe('You asked, the ferret is on it');
     expect(words({ waiting: 'snoozed', snoozedUntil: until })).toBe(`Later, until ${viewerMoment(until)}`);
     expect(words({ waiting: 'snoozed' })).toBe('Later');
     expect(words({ type: 'notice' })).toBe('To read');
@@ -42,7 +46,7 @@ describe('what a row’s menu may offer', () => {
       { state: 'answered' },
       { type: 'topic' },
       { type: 'notice' },
-      { type: 'agenda', waiting: 'ferret' },
+      { type: 'agenda', waiting: 'ferret', gotIt: 'first' },
       { raiser: 'accounts' },
       { raiser: 'loops' },
     ] as const)

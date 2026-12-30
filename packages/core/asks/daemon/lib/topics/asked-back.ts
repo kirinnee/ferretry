@@ -37,6 +37,9 @@ import { MAX_MESSAGE, mark, numberOf, reused } from './service-parts.ts';
 export const NO_ANSWER_LINE = (name: string): string =>
   `No answer on the item; the last thing ${name} wrote is in the chat`;
 const NO_ANSWER_LEAD = 'No answer on the item; the last thing ';
+/** What the daemon writes when the ferret is stopped and never answered: it cannot, so the item comes back and says so. */
+export const STOPPED_LINE = (name: string): string => `${name} is stopped and has not answered`;
+const STOPPED_TAIL = ' is stopped and has not answered';
 
 /** The most questions of one stand the read names; the rest are counted. */
 const STAND_READ = 50;
@@ -95,6 +98,8 @@ export interface AskedBack {
     readonly at: string;
     /** The daemon gave the item back because no answer came: `words` says so, the last thing the ferret wrote is in the chat. */
     readonly lost?: true;
+    /** …and the ferret is stopped: it could not answer, and he may press or start it. */
+    readonly stopped?: true;
   };
 }
 
@@ -124,12 +129,13 @@ async function standOf(ctx: TopicsContext, id: number): Promise<Stand | undefine
 const answerAfter = (
   stand: Stand,
   row: AskDb,
-): { by: string; words: string; at: string; lost: boolean } | undefined => {
+): { by: string; words: string; at: string; lost: boolean; stopped: boolean } | undefined => {
   const newest = stand.asked.at(-1);
   if (newest === undefined) return undefined;
   const line = stand.lines.findLast(each => each.at >= newest.at && !isOwner(each.who) && each.who !== 'asks');
   if (line === undefined) return undefined;
-  const lost = line.who === 'daemon' && line.text.startsWith(NO_ANSWER_LEAD);
+  const stopped = line.who === 'daemon' && line.text.endsWith(STOPPED_TAIL);
+  const lost = stopped || (line.who === 'daemon' && line.text.startsWith(NO_ANSWER_LEAD));
   // A line of the program that is not the give-back (a join) is not the ferret's answer.
   if (line.who === 'daemon' && !lost) return undefined;
   return {
@@ -137,6 +143,7 @@ const answerAfter = (
     words: line.text,
     at: line.at,
     lost,
+    stopped,
   };
 };
 
@@ -167,6 +174,7 @@ export async function askedOfRead(ctx: TopicsContext, row: AskDb): Promise<{ rea
               words: answer.words,
               at: answer.at,
               ...(answer.lost ? { lost: true as const } : {}),
+              ...(answer.stopped ? { stopped: true as const } : {}),
             },
           }),
     },
@@ -275,7 +283,7 @@ export async function replyToAsked(
  * waits on the ferret with a question of the stand and no line after it; a ferret that answered, or an owner who chose, leaves nothing to do.
  * `true`: it came back.
  */
-export async function giveBack(ctx: TopicsContext, ref: AskRef, seen: string): Promise<boolean> {
+export async function giveBack(ctx: TopicsContext, ref: AskRef, seen: string, why?: 'stopped'): Promise<boolean> {
   const digest = digestOf('item.give-back', [ref, seen]);
   const requestId = `give-back:${ref}:${seen}`;
   return (await ctx.deps.asks.exclusive(ref, async () => {
@@ -292,7 +300,7 @@ export async function giveBack(ctx: TopicsContext, ref: AskRef, seen: string): P
       request: { caller: 'asks', requestId, digest, result: '{}' },
       statements: [
         moveAsk(row.id, row.version, { waiting: 'owner' }),
-        insertMessage(row.id, 'daemon', NO_ANSWER_LINE(name), at),
+        insertMessage(row.id, 'daemon', why === 'stopped' ? STOPPED_LINE(name) : NO_ANSWER_LINE(name), at),
         { sql: 'UPDATE ask_objects SET updated_at = ? WHERE ask_id = ?', params: [at, row.id], expectChanges: 1 },
         wakeHung(row.id),
       ],

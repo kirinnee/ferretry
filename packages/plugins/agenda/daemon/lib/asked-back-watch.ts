@@ -13,10 +13,14 @@ import { AGENDA_NUDGE_MARK, type NudgeSend } from './turn-nudge.ts';
  *   comes back after the same hour counted from when he asked.
  * - The reminder is Agenda's turn-end line: when that is off (the switch, or the ferret's own agenda mode), nothing is sent, and the item comes back all
  *   the same.
- * - A ferret that is STOPPED is never touched: the item stands as it does for one that sleeps, and he can still choose.
+ * - A ferret that is STOPPED has not answered and cannot: after the same hour the item comes back too, saying so, with its options as they were; he may
+ *   press one or start the ferret.
  *
- * The clock lives in this process: a restart forgets it, and the item then comes back by the hour counted from his question. Pure except
- * {@link AskedBackWatch}, which reads, sends and gives back through its ports.
+ * Nothing is kept in this process that cannot be found again: a restart (every update restarts the daemon) finds the open questions in Asks' rows, and the
+ * start of the clock in the ledger (the reminder's own send), else in the time of HIS QUESTION, so the hour never begins anew. A restart never sends a third
+ * reminder: at most two are ever sent for one question.
+ *
+ * Pure except {@link AskedBackWatch}, which reads, sends and gives back through its ports.
  */
 
 /** The first turn end this long after the reminder gives the item back. */
@@ -48,11 +52,11 @@ export function askedBackNudgeMessage(items: readonly Pick<PendingAsk, 'id' | 't
 export interface AskedBackPorts {
   /** The questions back that wait on a ferret's answer (one ferret's, or every one's). */
   readonly pending: (ferret?: string) => Promise<readonly PendingAsk[]>;
-  /** The item comes back to the owner with the honest line. */
-  readonly giveBack: (item: string, seen: string) => Promise<boolean>;
+  /** The item comes back to the owner with the honest line (`stopped`: the ferret is stopped and could not answer). */
+  readonly giveBack: (item: string, seen: string, why?: 'stopped') => Promise<boolean>;
   /** What was sent to the ferret (the ledger). */
   readonly sends: (ferret: string) => Promise<readonly NudgeSend[]>;
-  /** Whether the ferret runs now: a stopped (or gone) one is never touched. */
+  /** Whether the ferret runs now: a stopped (or gone) one answers nothing. */
   readonly running: (ferret: string) => Promise<boolean>;
   /** Whether the reminder may be typed: Agenda's own switch, the ferret's agenda mode, and a ferret that may be spoken to. */
   readonly mayRemind: (ferret: string) => Promise<boolean>;
@@ -62,17 +66,37 @@ export interface AskedBackPorts {
   readonly failed: (subject: string, error: unknown) => void;
 }
 
+/** The most reminders one question ever gets: a restart may send a second, never a third. */
+export const MOST_REMINDERS = 2;
+
 /** One question back as the watch keeps it: which ferret and which of its questions (the newest asked-at names it). */
 const keyOf = (ask: PendingAsk): string => `${ask.ferret}\n${ask.id}\n${ask.askedAt}`;
 
+/** The send ids of the reminders of one question begin with this, then their number. */
+const reminderIdOf = (ask: PendingAsk): string =>
+  `${ASKED_BACK_ID_PREFIX}${ask.ferret}-${ask.id}-${String(Date.parse(ask.askedAt))}`;
+
+/** When the reminders of one question were accepted, oldest first: the ledger keeps them across a restart. */
+const remindersOf = (sends: readonly NudgeSend[], ask: PendingAsk): readonly number[] =>
+  sends
+    .filter(send => send.sendId.startsWith(`${reminderIdOf(ask)}-`))
+    .map(send => Date.parse(send.acceptedAt))
+    .filter(at => !Number.isNaN(at))
+    .sort((left, right) => left - right);
+
 export class AskedBackWatch {
-  /** When each question's ferret was reminded: the start of its clock. */
+  /** When each question's ferret was reminded when the ledger cannot say (the reminder is off, or not yet written): the start of its clock. */
   readonly #reminded = new Map<string, number>();
 
   constructor(
     private readonly ports: AskedBackPorts,
     private readonly binary: string,
   ) {}
+
+  /** The start of the clock: the memory, else the first reminder in the ledger. */
+  #since(ask: PendingAsk, sends: readonly NudgeSend[]): number | undefined {
+    return this.#reminded.get(keyOf(ask)) ?? remindersOf(sends, ask)[0];
+  }
 
   /** A turn of `ferret` ended: it counts only once the ferret was handed the question. Whether anything was sent or given back. */
   async turnEnded(ferret: string): Promise<boolean> {
@@ -83,44 +107,51 @@ export class AskedBackWatch {
     const fresh: PendingAsk[] = [];
     let moved = false;
     for (const ask of pending) {
-      const key = keyOf(ask);
-      const since = this.#reminded.get(key);
+      const since = this.#since(ask, sends);
       if (since === undefined) {
         // Handed over before this turn ended? The ledger says (a pointer's words are in it too).
         const handed = sends.some(
           send => carriesQuestion(send, ask.id) && Date.parse(send.acceptedAt) >= Date.parse(ask.askedAt) - 1_000,
         );
         if (!handed) continue;
-        this.#reminded.set(key, now);
+        this.#reminded.set(keyOf(ask), now);
         fresh.push(ask);
       } else if (now - since >= BACK_AFTER_REMINDER_MS) {
         moved = (await this.ports.giveBack(ask.id, ask.askedAt)) || moved;
       }
     }
-    if (fresh.length > 0 && (await this.ports.mayRemind(ferret))) {
-      const first = fresh[0] as PendingAsk;
+    const due = fresh.filter(ask => remindersOf(sends, ask).length < MOST_REMINDERS);
+    if (due.length > 0 && (await this.ports.mayRemind(ferret))) {
+      const first = due[0] as PendingAsk;
       await this.ports.send(
         ferret,
-        `${ASKED_BACK_ID_PREFIX}${ferret}-${first.id}-${String(Date.parse(first.askedAt))}`,
-        askedBackNudgeMessage(fresh, this.binary),
+        `${reminderIdOf(first)}-${String(remindersOf(sends, first).length + 1)}`,
+        askedBackNudgeMessage(due, this.binary),
       );
       moved = true;
     }
     return moved;
   }
 
-  /** Gives back what a ferret never answered within the hour; forgets the clocks of questions that no longer wait. Returns how many came back. */
+  /**
+   * Gives back what a ferret never answered within the hour (counted from its reminder, else from his question), a stopped ferret's too, saying so; forgets the
+   * clocks of questions that no longer wait. Returns how many came back.
+   */
   async sweep(): Promise<number> {
     const all = await this.ports.pending();
     const now = this.ports.now();
     const live = new Set(all.map(keyOf));
     for (const key of this.#reminded.keys()) if (!live.has(key)) this.#reminded.delete(key);
+    const ledgers = new Map<string, readonly NudgeSend[]>();
     let back = 0;
     for (const ask of all) {
       try {
-        if (!(await this.ports.running(ask.ferret))) continue;
-        const since = this.#reminded.get(keyOf(ask)) ?? Date.parse(ask.askedAt);
-        if (now - since >= NEVER_RUNS_MS && (await this.ports.giveBack(ask.id, ask.askedAt))) back += 1;
+        const sends = ledgers.get(ask.ferret) ?? (await this.ports.sends(ask.ferret));
+        ledgers.set(ask.ferret, sends);
+        const since = this.#since(ask, sends) ?? Date.parse(ask.askedAt);
+        if (now - since < NEVER_RUNS_MS) continue;
+        const running = await this.ports.running(ask.ferret);
+        if (await this.ports.giveBack(ask.id, ask.askedAt, running ? undefined : 'stopped')) back += 1;
       } catch (error) {
         this.ports.failed(ask.id, error);
       }

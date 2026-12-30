@@ -434,7 +434,7 @@ export default implementDaemon(manifest, {
                 itemJoinRoutes: objectRoutes.itemJoins,
                 askedBack: {
                   pending: (ferret?: string) => topics.pendingAsks(ferret),
-                  giveBack: (ref: AskRef, seen: string) => topics.giveBackAsked(ref, seen),
+                  giveBack: (ref: AskRef, seen: string, why?: 'stopped') => topics.giveBackAsked(ref, seen, why),
                 },
               }
             : {}),

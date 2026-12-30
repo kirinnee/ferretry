@@ -279,7 +279,7 @@ export default implementDaemon(manifest, {
     const askedBack = new AskedBackWatch(
       {
         pending: async ferret => (await asks.askedBack?.pending(ferret)) ?? [],
-        giveBack: async (item, seen) => (await asks.askedBack?.giveBack(item as AskRef, seen)) ?? false,
+        giveBack: async (item, seen, why) => (await asks.askedBack?.giveBack(item as AskRef, seen, why)) ?? false,
         sends: async ferret => {
           const read = await uses.conversation.current()?.sends(ferret as FerretId);
           return (read?.sends ?? [])

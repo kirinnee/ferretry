@@ -24,7 +24,7 @@ const CLOSED: Readonly<Record<Exclude<AskRow['state'], 'open'>, RowState>> = {
 
 /** `from`: the ferret's name, for a row that rests with it. */
 export const rowState = (
-  row: Pick<AskRow, 'state' | 'type' | 'waiting' | 'snoozedUntil' | 'told' | 'noticeAs'>,
+  row: Pick<AskRow, 'state' | 'type' | 'waiting' | 'snoozedUntil' | 'told' | 'noticeAs' | 'gotIt'>,
   from: string | undefined,
 ): RowState => {
   if (row.noticeAs === 'seen' || (row.told === true && row.state === 'answered')) return SEEN;
@@ -41,6 +41,9 @@ export const rowState = (
     case 'info':
       return { words: 'To read' };
     default:
-      return { words: `With ${from ?? 'the ferret'}` };
+      // An item of the ferret's that still asks something and waits on it: he wrote to it, and it is on it.
+      return {
+        words: row.type === 'agenda' ? `You asked, ${from ?? 'the ferret'} is on it` : `With ${from ?? 'the ferret'}`,
+      };
   }
 };

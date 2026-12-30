@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
-import { NO_ANSWER_LINE } from '../../../../daemon/lib/topics/asked-back.ts';
+import { NO_ANSWER_LINE, STOPPED_LINE } from '../../../../daemon/lib/topics/asked-back.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
@@ -49,7 +49,13 @@ interface Read {
     readonly words: string;
     readonly count: number;
     readonly earlier?: readonly { readonly words: string }[];
-    readonly answer?: { readonly by: string; readonly name?: string; readonly words: string; readonly lost?: true };
+    readonly answer?: {
+      readonly by: string;
+      readonly name?: string;
+      readonly words: string;
+      readonly lost?: true;
+      readonly stopped?: true;
+    };
   };
 }
 const read = async (id: string): Promise<Read> => jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as Read;
@@ -245,6 +251,20 @@ describe('a ferret that never answers', () => {
     expect(back.asked?.answer).toMatchObject({ by: WREN, lost: true, words: NO_ANSWER_LINE('Wren') });
     expect(await topics.giveBackAsked(id as never, seen)).toBe(false);
     expect(await pendingOn(id)).toEqual([]);
+  });
+
+  test('of a ferret that is stopped says so, with the options as they were, and it may still answer when started', async () => {
+    const id = await itemOf('Pick a stove');
+    await words(id, 'Does it burn wood?');
+    const waiting = await read(id);
+    const seen = (await pendingOn(id))[0]?.askedAt as string;
+    expect(await topics.giveBackAsked(id as never, seen, 'stopped')).toBe(true);
+    const back = await read(id);
+    expect([back.state, back.waiting]).toEqual(['open', 'owner']);
+    expect(back.action).toEqual(waiting.action);
+    expect(back.asked?.answer).toMatchObject({ lost: true, stopped: true, words: STOPPED_LINE('Wren') });
+    expect((await reply(id, 'Wood and coal.')).status).toBe(200);
+    expect((await read(id)).asked?.answer).toMatchObject({ words: 'Wood and coal.' });
   });
 
   test('leaves alone an item the ferret answered, one he chose on, and one nobody asked about', async () => {

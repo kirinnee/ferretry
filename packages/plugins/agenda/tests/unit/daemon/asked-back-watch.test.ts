@@ -40,26 +40,35 @@ function world(
   };
   const back: string[] = [];
   const sent: { readonly id: string; readonly message: string }[] = [];
-  const watch = new AskedBackWatch(
-    {
-      pending: async ferret => state.pending.filter(each => ferret === undefined || each.ferret === ferret),
-      giveBack: async (item, seen) => {
-        back.push(`${item}@${seen}`);
-        state.pending = state.pending.filter(each => each.id !== item);
-        return true;
+  /** A watch over these ports: another one made from the same world is the daemon after a restart (nothing of the process is kept, the ledger and the rows are). */
+  const watchOf = () =>
+    new AskedBackWatch(
+      {
+        pending: async ferret => state.pending.filter(each => ferret === undefined || each.ferret === ferret),
+        giveBack: async (item, seen, why) => {
+          back.push(`${item}@${seen}${why === undefined ? '' : ` ${why}`}`);
+          state.pending = state.pending.filter(each => each.id !== item);
+          return true;
+        },
+        sends: async () => state.sends,
+        running: async () => state.running,
+        mayRemind: async () => state.remind,
+        send: async (_ferret, id, message) => {
+          sent.push({ id, message });
+          // The ledger keeps what was sent: this is what a restart finds again.
+          state.sends = [
+            ...state.sends,
+            { sendId: id, acceptedAt: new Date(state.now).toISOString(), message, agenda: true },
+          ];
+        },
+        now: () => state.now,
+        failed: (subject, error) => {
+          throw new Error(`${subject}: ${String(error)}`);
+        },
       },
-      sends: async () => state.sends,
-      running: async () => state.running,
-      mayRemind: async () => state.remind,
-      send: async (_ferret, id, message) => void sent.push({ id, message }),
-      now: () => state.now,
-      failed: (subject, error) => {
-        throw new Error(`${subject}: ${String(error)}`);
-      },
-    },
-    'fy',
-  );
-  return { watch, state, back, sent };
+      'fy',
+    );
+  return { watch: watchOf(), watchOf, state, back, sent };
 }
 
 describe('a question back, at the end of the ferret’s turns', () => {
@@ -150,11 +159,75 @@ describe('the sweep', () => {
     expect(await w.watch.sweep()).toBe(1);
   });
 
-  test('never touches a ferret that is stopped: the item stands, and he can still choose', async () => {
+  test('a ferret that is stopped answers nothing: after the same hour the item comes back too, saying it is stopped, and not before', async () => {
     const w = world({ running: false });
-    w.state.now = START + 5 * NEVER_RUNS_MS;
+    w.state.now = START + NEVER_RUNS_MS - 1;
     expect(await w.watch.sweep()).toBe(0);
+    w.state.now = START + NEVER_RUNS_MS;
+    expect(await w.watch.sweep()).toBe(1);
+    expect(w.back).toEqual([`A3@${ASKED} stopped`]);
+  });
+});
+
+describe('a restart of the daemon (every update restarts it)', () => {
+  test('before the reminder: the new watch finds the question in the rows and reminds, once', async () => {
+    const w = world();
+    w.state.now = START + 30_000;
+    expect(await w.watchOf().turnEnded('f-wren')).toBe(true);
+    expect(w.sent).toHaveLength(1);
+    expect(w.sent[0]?.id.endsWith('-1')).toBe(true);
+  });
+
+  test('after the reminder: the clock is the reminder’s in the ledger, so the item is not given back early, nor late, and no third reminder goes', async () => {
+    const w = world();
+    w.state.now = START + 30_000;
+    await w.watch.turnEnded('f-wren');
+    const restarted = w.watchOf();
+    w.state.now = START + 5 * MIN;
+    expect(await restarted.turnEnded('f-wren')).toBe(false);
     expect(w.back).toEqual([]);
+    w.state.now = START + 30_000 + BACK_AFTER_REMINDER_MS;
+    expect(await restarted.turnEnded('f-wren')).toBe(true);
+    expect(w.back).toEqual([`A3@${ASKED}`]);
+    expect(w.sent).toHaveLength(1);
+  });
+
+  test('after seventy minutes: the hour counts from his question, so the sweep gives the item back at once and never starts anew', async () => {
+    const w = world({ sends: [told(START + 1_000)] });
+    w.state.now = START + 70 * MIN;
+    expect(await w.watchOf().sweep()).toBe(1);
+    expect(w.back).toEqual([`A3@${ASKED}`]);
+  });
+
+  test('with the reminder off nothing is in the ledger, and the hour still counts from his question', async () => {
+    const w = world({ remind: false });
+    w.state.now = START + 30_000;
+    await w.watch.turnEnded('f-wren');
+    w.state.now = START + 61 * MIN;
+    expect(await w.watchOf().sweep()).toBe(1);
+  });
+
+  test('never a third reminder, whatever restarts', async () => {
+    const w = world({
+      sends: [
+        told(START + 1_000),
+        {
+          sendId: `${ASKED_BACK_ID_PREFIX}f-wren-A3-${String(Date.parse(ASKED))}-1`,
+          acceptedAt: new Date(START + 1_000).toISOString(),
+          message: 'x',
+          agenda: true,
+        },
+        {
+          sendId: `${ASKED_BACK_ID_PREFIX}f-wren-A3-${String(Date.parse(ASKED))}-2`,
+          acceptedAt: new Date(START + 2_000).toISOString(),
+          message: 'y',
+          agenda: true,
+        },
+      ],
+    });
+    w.state.now = START + 5 * MIN;
+    await w.watchOf().turnEnded('f-wren');
+    expect(w.sent).toEqual([]);
   });
 });
 

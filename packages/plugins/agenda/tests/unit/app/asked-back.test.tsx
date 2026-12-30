@@ -69,6 +69,18 @@ describe('what he asked back', () => {
     expect(root.querySelector('[data-ask-asked-answer]')).toBeNull();
   });
 
+  it('says the ferret is stopped and has not answered, and that he may choose or start it', async () => {
+    const asked = {
+      ...ASKED,
+      answer: { by: 'f-wren', words: 'x', at: '2026-12-30T09:00:00.000Z', lost: true as const, stopped: true as const },
+    };
+    const root = await draw(<AskAskedBack asked={asked} docKey="k" ferret="f-wren" names={NAMES} waits={false} />);
+    const line = root.querySelector('[data-ask-asked-stopped]')?.textContent ?? '';
+    expect(line).toContain('Wren is stopped and has not answered');
+    expect(line).toContain('choose');
+    expect(root.querySelector('[data-ask-asked-lost]')).toBeNull();
+  });
+
   it('says how many earlier questions stand in History', async () => {
     const asked = {
       ...ASKED,

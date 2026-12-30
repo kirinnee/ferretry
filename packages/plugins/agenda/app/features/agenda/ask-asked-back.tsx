@@ -28,8 +28,9 @@ export function AskAskedBack({
   const answer = asked.answer;
   // What the daemon said when no answer came: the last thing the ferret wrote stands in the chat, so the name is a link to it.
   const handle = known?.handle ?? answer?.name;
+  const stopped = answer?.stopped === true ? `${name} is stopped and has not answered` : undefined;
   const lost =
-    answer?.lost === true
+    answer?.lost === true && stopped === undefined
       ? `No answer on the item; the last thing ${handle === undefined ? name : `:${handle}`} wrote is in the chat`
       : undefined;
   return (
@@ -49,6 +50,10 @@ export function AskAskedBack({
             {name} has your words and answers here. Until then you can still choose below.
           </p>
         ) : null
+      ) : stopped !== undefined ? (
+        <p className="fy-ask-asked__line" data-ask-asked-stopped="">
+          {stopped}. You can choose below, or start {name}.
+        </p>
       ) : lost !== undefined ? (
         <p className="fy-ask-asked__line" data-ask-asked-lost="">
           <WorkProse docKey={`${docKey}:lost`} text={lost} />
