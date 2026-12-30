@@ -191,6 +191,9 @@ const lastLeftOf =
     return typeof left === 'number' ? left : undefined;
   };
 
+/** Why a rested login takes no ferret for an hour. */
+const NOT_RENEWED = 'a ferret was moved there within the last hour, and its sign-in was not renewed';
+
 /** What a ferret of an ended login is told while the ask for numbers is paused for the hour and no marked login has a number. */
 const HOLD_WORDS =
   'no login could take it just now: the numbers of the other logins could not be read, and they are asked for again later.';
@@ -1053,6 +1056,16 @@ export class WardenAutoMoveService {
     return askable(runtimes, facts).filter(runtime => this.restedTries.of(runtime, facts, nowMs) === undefined);
   }
 
+  /** The logins that were turned down, and with them the rested ones a ferret was sent to within the hour and could not work on. */
+  private turnedDown(
+    { ready, tried }: { readonly ready: readonly FleetRuntimeView[]; readonly tried: readonly MoveTargetTried[] },
+    facts: PackFleetFacts,
+    nowMs: number,
+  ): readonly MoveTargetTried[] {
+    const failed = askable(ready, facts).filter(runtime => this.restedTries.of(runtime, facts, nowMs) === 'failed');
+    return [...tried, ...failed.map(runtime => ({ runtime: runtime.name, why: NOT_RENEWED }))];
+  }
+
   /** Whether another ferret is starting on one of these rested logins just now: a few minutes later it takes more, or is known not to work. */
   private beingTried(runtimes: readonly FleetRuntimeView[], facts: PackFleetFacts, nowMs: number): boolean {
     return askable(runtimes, facts).some(runtime => this.restedTries.of(runtime, facts, nowMs) === 'trying');
@@ -1434,15 +1447,16 @@ export class WardenAutoMoveService {
               : undefined;
           return await this.nearNoRoom(subject, memory, nowMs, config, terminal?.credential.id, notMarked, begins);
         }
-        const detail = `Not moved although ${because}: no login could take it. ${triedLine(ranked.tried)} ${stayPutWords(subject, config, nowMs)}`;
+        const tried = this.turnedDown(ranked, facts, nowMs);
+        const detail = `Not moved although ${because}: no login could take it. ${triedLine(tried)} ${stayPutWords(subject, config, nowMs)}`;
         const cause: LeadCause = {
           kind: 'cannot_move',
           from: subject.agent,
           because,
-          why: { code: 'no_login', tried: triedLine(ranked.tried) },
+          why: { code: 'no_login', tried: triedLine(tried) },
           ...resetFacts(subject, config, nowMs),
         };
-        return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config, ranked.tried);
+        return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config, tried);
       }
       // A pause of the ASK (the minute, the hour) must never turn a move between two MARKED logins into a question for the owner:
       // the number is only too old because nobody may ask for it just now. In the minute nothing is said and nothing changes (the
@@ -3199,8 +3213,9 @@ export class WardenAutoMoveService {
     // Parked once: its first instant stands, so a standing wait never rewrites the ledger every sweep.
     const parked =
       recorded?.phase === 'parked' ? memory : withEnd(memory, key, endRecord(subject, 'parked', undefined, nowMs));
-    const ownOnly = !hold && choice.tried.length === 1 && choice.tried[0]?.runtime === subject.agent;
-    const ownWords = ownOnly ? `${choice.tried[0]?.why}.` : `no login could take it. ${triedLine(choice.tried)}`;
+    const tried = this.turnedDown(choice, wave.facts, nowMs);
+    const ownOnly = !hold && tried.length === 1 && tried[0]?.runtime === subject.agent;
+    const ownWords = ownOnly ? `${tried[0]?.why}.` : `no login could take it. ${triedLine(tried)}`;
     const words = hold ? HOLD_WORDS : ownWords;
     // Recorded once under Recent actions, and NOT told to the owner here: one login ending is one item for the whole login
     // ("claude-4 needs signing in again — 5 moved, 2 waiting"), which Logins' notices raise, never one notice per ferret.
@@ -3230,7 +3245,7 @@ export class WardenAutoMoveService {
               login: subject.agent,
               loginId: subject.loginId,
               signIn: subject.signIn ?? 0,
-              tried: choice.tried,
+              tried,
               nowMs,
             },
             key,

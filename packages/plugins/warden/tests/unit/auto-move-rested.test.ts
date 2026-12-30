@@ -51,7 +51,8 @@ const view = (id: string, how: 'at-limit' | 'resting' | 'working', on = 'a'): Wa
     hasLiveMonitor: true,
   }) as WardenSessionView;
 
-function world(logins: Readonly<Record<string, Login>>, brings: Readonly<Record<string, Login>> = {}) {
+function world(logins: Readonly<Record<string, Login>>, first: Readonly<Record<string, Login>> = {}) {
+  let brings = first;
   let known = logins;
   let clock = NOW;
   const read = () =>
@@ -65,6 +66,7 @@ function world(logins: Readonly<Record<string, Login>>, brings: Readonly<Record<
   const asked: string[] = [];
   /** The ferrets whose lead was told something. */
   const told: string[] = [];
+  const reasons: string[] = [];
   /** The questions of the Warden: each stands until it is taken back or answered. */
   const questions: { id: string; key: string; details: string; state: 'open' | 'gone' | 'no' }[] = [];
   /** What the owner does in the very moment a question is taken back. */
@@ -77,6 +79,7 @@ function world(logins: Readonly<Record<string, Login>>, brings: Readonly<Record<
   const service = new WardenAutoMoveService({
     lead: async request => {
       told.push(request.sessionId);
+      reasons.push(JSON.stringify(request.cause));
       return 'pending';
     },
     facts: async () => read(),
@@ -144,6 +147,7 @@ function world(logins: Readonly<Record<string, Login>>, brings: Readonly<Record<
     moves,
     asked,
     told,
+    reasons,
     numbers,
     questions,
     /** The owner approved the one question of a login that ended: its Yes holds for every ferret there. */
@@ -168,6 +172,10 @@ function world(logins: Readonly<Record<string, Login>>, brings: Readonly<Record<
       };
       if (when === 'now') say();
       else onTakeBack = say;
+    },
+    /** What the next ask for numbers finds out. */
+    willBring: (now: Readonly<Record<string, Login>>) => {
+      brings = now;
     },
     becomes: (now: Readonly<Record<string, Login>>) => {
       known = { ...known, ...now };
@@ -272,12 +280,17 @@ describe('moving a ferret to a rested login', () => {
   });
 
   it('should send nobody else for an hour to one the first ferret could not work on', async () => {
-    const w = world({ a: FULL, b: rested({ used: 20 }), c: rested({ used: 90 }) });
+    const w = world({ a: FULL, b: rested({ used: 20 }), c: rested({ used: 70 }) });
     await w.look([view('s1', 'at-limit')]);
     await w.look([view('s2', 'at-limit')], NOW + 10 * MINUTE);
-    expect([w.moves, w.asked]).toEqual([['b', 'c'], []]);
+    expect([w.moves, w.asked, w.told]).toEqual([['b', 'c'], [], []]);
     await w.look([view('s3', 'at-limit')], NOW + 30 * MINUTE);
-    expect([w.moves, w.asked]).toEqual([['b', 'c'], []]);
+    expect([w.moves, w.asked, w.told]).toEqual([['b', 'c'], [], ['s3']]);
+    // Never "no other login is set up": both are named, with what became of them.
+    for (const name of ['claude-b', 'claude-c'])
+      expect(w.reasons[0]).toContain(
+        `${name} (a ferret was moved there within the last hour, and its sign-in was not renewed)`,
+      );
     await w.look([view('s3', 'at-limit')], NOW + 61 * MINUTE);
     expect([w.moves, w.asked]).toEqual([['b', 'c', 'b'], []]);
   });
@@ -396,6 +409,16 @@ describe('moving a ferret to a rested login', () => {
         await w.look([view('s1', 'at-limit')], NOW + 1_000);
         expect([w.moves, w.questions.map(question => question.state)]).toEqual([['b'], ['gone']]);
       }
+    });
+
+    it('should ask for the numbers again after the hour, and move it by what they say', async () => {
+      const w = await asksFirst();
+      w.willBring({ b: { used: 10, read: -61 } });
+      await w.look([view('s1', 'at-limit')], NOW + 30 * MINUTE);
+      expect([w.moves, w.numbers.length]).toEqual([[], 1]);
+      await w.look([view('s1', 'at-limit')], NOW + 61 * MINUTE);
+      expect([w.moves, w.numbers.length]).toEqual([['b'], 2]);
+      expect(w.questions.map(question => question.state)).toEqual(['gone']);
     });
 
     it('should let it stand while nothing can take the ferret, and never ask twice', async () => {
