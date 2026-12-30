@@ -293,8 +293,8 @@ describe('the rows kept while held back name only ferrets that still live', () =
   it('held for load: the row of a ferret that stands there stays, the row of one that is gone does not', async () => {
     const live = real(summary('alive'));
     const rows = [
-      { key: 'idle:alive', line: 'a', since: iso(T0) },
-      { key: 'idle:gone', line: 'b', since: iso(T0) },
+      { key: 'idle:alive', title: 'a', name: 'a', line: 'a', since: iso(T0) },
+      { key: 'idle:gone', title: 'b', name: 'b', line: 'b', since: iso(T0) },
     ];
     const done = await runIdleAlone({
       idleAlone: { queued: async () => 0, openItems: async () => 0, endedInError: async () => false },

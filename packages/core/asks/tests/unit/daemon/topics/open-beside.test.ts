@@ -57,6 +57,8 @@ interface Item {
   readonly tells?: true;
   /** A to-do with these steps. */
   readonly steps?: readonly string[];
+  /** A form with these fields to write in. */
+  readonly fields?: readonly string[];
   readonly after?: string;
 }
 /** A made-up word per topic, so that no topic looks like another. */
@@ -74,7 +76,14 @@ const post = async (who: object, item: Item, extra: object = {}, requestId = cry
       item: {
         ...(item.on === undefined ? { newTopic: `Corner ${nextWord()}` } : { topic: item.on }),
         title: item.title,
-        type: item.steps === undefined ? (item.tells === true ? 'got-it' : 'choice') : 'todo',
+        type:
+          item.fields !== undefined
+            ? 'form'
+            : item.steps === undefined
+              ? item.tells === true
+                ? 'got-it'
+                : 'choice'
+              : 'todo',
         overview: [
           {
             label: 'Context',
@@ -85,7 +94,10 @@ const post = async (who: object, item: Item, extra: object = {}, requestId = cry
         now: `${item.said === undefined ? '' : `> ${item.said}\n\n`}The shop was cleaned this week, and this came up. Nothing is bought yet, and two ways are open.\n\nPick the one that suits you.`,
         tabs: 'not-needed',
         ...(item.steps === undefined ? {} : { steps: item.steps.map((text, at) => ({ id: `s${String(at)}`, text })) }),
-        ...(item.tells === true || item.steps !== undefined
+        ...(item.fields === undefined
+          ? {}
+          : { fields: item.fields.map((label, at) => ({ id: `f${String(at)}`, type: 'text', label })) }),
+        ...(item.tells === true || item.steps !== undefined || item.fields !== undefined
           ? {}
           : {
               options: [
@@ -168,11 +180,11 @@ describe('the answer to a new item', () => {
   });
 
   test('a to-do of one step asks for something, though it is stored with a Got it', async () => {
-    const key = await add(agentIn('amber-lock'), { title: 'Key into the box', steps: ['Put the key into the box'] });
-    const next = await add(agentIn('birch-lock'), { title: 'Lid of the drum', steps: ['Close the lid'] });
+    const key = await add(agentIn('amber-lock'), { title: 'Key into the box', steps: ['Press Save'] });
+    const next = await add(agentIn('birch-lock'), { title: 'Lid of the drum', steps: ['Press Save'] });
     expect(next.beside?.items.map(each => each.id)).toEqual([key.id]);
     await add(agentIn('cedar-lock'), { title: 'Hinges were oiled', tells: true });
-    const last = await add(agentIn('dove-lock'), { title: 'Bolt on the gate', steps: ['Shut the bolt'] });
+    const last = await add(agentIn('dove-lock'), { title: 'Bolt on the gate', steps: ['press save'] });
     expect(last.beside?.items.map(each => each.id)).toEqual([next.id, key.id]);
   });
 
@@ -203,9 +215,14 @@ describe('the answer to a new item', () => {
     const found = await stopped('nook', {}, { tells: true });
     expect(found).toContain(way);
     expect(found).toContain('Does what you found belong to that question');
+    expect(await stopped('yard', { fields: ['Town', 'Hours'] }, { fields: ['hours'] })).toContain(way);
+    expect(await stopped('gate', { fields: ['Hours'] }, { tells: true })).toContain(way);
     for (const [yard, theirs, mine] of [
       ['loft', { tells: true }, {}],
       ['vault', { after: 'I pay 90 dollars for it.' }, {}],
+      // One press gives no hours, and a filled form no go ahead.
+      ['porch', {}, { fields: ['Hours'] }],
+      ['attic', { fields: ['Hours'] }, {}],
     ] as const) {
       const said = await stopped(yard, theirs, mine);
       expect(said).not.toContain(way);
@@ -221,6 +238,17 @@ describe('the answer to a new item', () => {
     });
     expect(refused.status).toBe(400);
     expect(JSON.stringify(refused.body)).toContain('you cannot rewrite it. Tell them');
+  });
+
+  test('names no form to a plain question and no plain question to a form: only one that asks for the same fields', async () => {
+    await add(agentIn('amber-mill'), { title: 'Shelf by the window' });
+    const hours = await add(agentIn('cedar-mill'), { title: 'When the shop opens', fields: ['Hours', 'Town'] });
+    expect((await add(agentIn('birch-mill'), { title: 'Bell at the door', fields: ['hours'] })).beside).toMatchObject({
+      count: 1,
+      items: [{ id: hours.id }],
+    });
+    const seen = (await add(agentIn('dove-mill'), { title: 'Colour of the rug' })).beside;
+    expect(seen?.items.map(each => each.title)).toEqual(['Shelf by the window']);
   });
 
   test('leaves out what the owner answered', async () => {
