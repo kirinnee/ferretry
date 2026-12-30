@@ -16,6 +16,7 @@ beforeAll(async () => {
       ...['iris', 'moss', 'reed', 'fern'].map(id => ({ id, mode: 'auto' as const })),
       // One the owner chats with, as they do with most leads.
       { id: 'sage', mode: 'interactive' as const },
+      { id: 'wren', mode: 'auto' as const, parent: 'reed' },
     ],
     {},
     { workOn: true, background: true, preload: join(import.meta.dir, 'support/quick-sweep-preload.ts') },
@@ -181,7 +182,7 @@ describe('nothing but a ferret raises an item', () => {
 });
 
 describe('the Board moves nothing by itself', () => {
-  it('a piece another ferret holds stays where it is when the task above it is sorted: its lead begins it', async () => {
+  it('a piece another ferret holds stays where it is and with that ferret, also when it has ended: its lead moves it', async () => {
     const own = [
       '--kind',
       'chore',
@@ -195,7 +196,7 @@ describe('the Board moves nothing by itself', () => {
     ];
     const above = ((await ran('owner', 'task', 'new', 'Plan the feast', ...own)).json as Shown).task.id;
     const asked = ['--kind', 'chore', '--ask', 'Count the chairs.', '--ask-source', 'the owner'];
-    const flags = [...asked, '--parent', above, '--assignee', 'fern', '--json'];
+    const flags = [...asked, '--parent', above, '--assignee', 'wren', '--json'];
     const piece = ((await ran('reed', 'task', 'new', 'Count the chairs', ...flags)).json as Shown).task.id;
     const before = (await shown(piece)).work.stage;
 
@@ -203,8 +204,14 @@ describe('the Board moves nothing by itself', () => {
     await Bun.sleep(3_000);
 
     expect((await shown(piece)).work.stage).toBe(before);
-    await ran('reed', 'task', 'stage', piece, 'work', '--reason', 'fern counts them now');
-    expect((await shown(piece)).work.stage).toBe('work');
+    await ran('reed', 'task', 'stage', piece, 'work', '--reason', 'wren counts them now');
+    expect(await shown(piece)).toMatchObject({ assignee: 'wren', work: { stage: 'work' } });
+
+    await stops('wren');
+    await Bun.write(join(daemon.home, '..', 'ahead'), '4');
+    await Bun.sleep(5_000);
+
+    expect(await shown(piece)).toMatchObject({ assignee: 'wren', work: { stage: 'work' } });
   });
 
   it('the lead of a task that waited hears once that it can go ahead, also one the owner chats with, and moves it itself', async () => {
@@ -214,10 +221,13 @@ describe('the Board moves nothing by itself', () => {
     const { stage } = (await shown(waiting)).work;
     // The board looks every second here: it has seen the task wait.
     await Bun.sleep(3_000);
+    // What was sent to it, as the daemon records every send: one line for each step of a send, so a send counts by its id.
+    const record = join(daemon.home, 'state/conversation/sage/sends.jsonl');
     const heard = async (): Promise<number> => {
-      const read = await daemon.call('GET', '/v1/ferrets/sage/queue');
-      expect(read.status, read.text).toBe(200);
-      return read.text.split(`&${waiting} can go ahead: &${first} `).length - 1;
+      const file = Bun.file(record);
+      const lines = (await file.exists()) ? (await file.text()).trim().split('\n') : [];
+      const sent = lines.filter(line => line.includes(`&${waiting} can go ahead: &${first} `));
+      return new Set(sent.map(line => (JSON.parse(line) as { sendId: string }).sendId)).size;
     };
     expect(await heard()).toBe(0);
 
