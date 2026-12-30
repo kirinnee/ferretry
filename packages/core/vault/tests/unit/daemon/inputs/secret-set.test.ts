@@ -4,6 +4,7 @@ import type { InputRaise, InputTarget, InputTargetFacts } from '../../../../cont
 import { InputRaiseSchema } from '../../../../contract/index.ts';
 import { padInputValue } from '../../../../daemon/lib/inputs/wire.ts';
 import { SESSION } from './grant-fixtures.ts';
+import { InputRequestService, type InputRequestServiceDependencies } from '../../../../daemon/lib/inputs/service.ts';
 import { OWNER, refusal, world } from './world.ts';
 
 /**
@@ -47,6 +48,19 @@ function storeFacts(target: InputTarget): InputTargetFacts {
 const padded = (text: string) => padInputValue(text);
 
 describe('a card of many secrets', () => {
+  it('should be announced to every open page when the list holds it, not before', async () => {
+    const w = world({ facts: storeFacts });
+    const held: number[] = [];
+    const service: InputRequestService = new InputRequestService({
+      ...(w.service.deps as InputRequestServiceDependencies),
+      changed: () => void held.push(service.held.size),
+    });
+
+    await service.raise(SESSION, RAISE);
+
+    should(held).eql([1]);
+  });
+
   it('should raise one card for every row and say, per secret, whether the name already holds a value', async () => {
     const w = world({ facts: storeFacts });
 
