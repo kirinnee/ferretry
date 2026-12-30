@@ -464,14 +464,14 @@ describe('the lead decides who says yes, through real Asks', () => {
   });
 
   test('a Change of the owner’s, then their yes on the task’s page: the version after that is its lead’s again', async () => {
-    const { wiring, world, lead, agenda, reply, drain } = await waiting(853);
+    const { wiring, world, lead, agenda, reply, drain } = await waiting(856);
     await reply(agenda, 'change', 'make it smaller');
     await drain();
-    const rewritten = async () => (await wiring.service.write(id(853), { markdown: spec() }, lead)).approval;
+    const rewritten = async () => (await wiring.service.write(id(856), { markdown: spec() }, lead)).approval;
     expect(await rewritten()).toMatchObject({ state: 'waiting-owner', reasons: [{ code: 'he-said-no' }] });
-    await wiring.service.approve(id(853), { version: 2 }, OWNER);
-    const task = world.store.cards.get(id(853))!;
-    world.store.cards.set(id(853), { ...task, work: { ...task.work, stage: 'spec' } });
+    await wiring.service.approve(id(856), { version: 2 }, OWNER);
+    const task = world.store.cards.get(id(856))!;
+    world.store.cards.set(id(856), { ...task, work: { ...task.work, stage: 'spec' } });
     expect(await rewritten()).toMatchObject({ state: 'waiting-lead', approver: 'lead' });
   });
 
