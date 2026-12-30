@@ -169,6 +169,22 @@ describe('what a lead that ENDED FOR GOOD left', () => {
   });
 });
 
+describe('what the owner did himself, only the owner takes back', () => {
+  test('a delete of the owner’s own is not opened by a ferret, a delete of a ferret’s is opened by its lead', async () => {
+    const mine = await made('zeus');
+    tick += 1;
+    await topics.deleteTopic('host', mine.id, 'my own clean-up');
+    expect(await refusal(topics.openTopic('zeus', mine.id))).toContain('only the owner');
+    expect(await topics.openTopic('host', mine.id)).toEqual({ opened: true });
+    const heras = await made('hera');
+    tick += 1;
+    await topics.deleteTopic('hera', heras.id, 'x').catch(() => undefined);
+    // Hera is a helper and may not delete: her lead Zeus does it, and may bring it back.
+    expect(await topics.deleteTopic('zeus', heras.id, 'it was below me')).toEqual({ deleted: true });
+    expect(await topics.openTopic('zeus', heras.id)).toEqual({ opened: true });
+  });
+});
+
 describe('a lead ferret deletes a topic, and it comes back', () => {
   test('it leaves every list at once, stays readable by its number, takes no work from a ferret, and an open brings it back', async () => {
     const topic = await made('zeus');

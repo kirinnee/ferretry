@@ -282,8 +282,9 @@ export async function openTopic(ctx: TopicsContext, by: string, ref: AskRef): Pr
   // What the owner closed himself, only he opens (the owner's word stands over a ferret's).
   if (ferret !== undefined && row.state === 'archived') {
     const shut = await closedOf(ctx, row);
-    if (shut?.by === 'owner' && shut.deleted !== true)
-      throw new AskForbiddenError(`${ref} was closed by the owner: only the owner opens it`);
+    // What the owner did himself (a close, or a delete of his own), only he takes back; what a ferret deleted, its lead or the owner brings back.
+    if (shut?.by === 'owner' && !(shut.deleted === true && shut.ferret !== undefined))
+      throw new AskForbiddenError(`${ref} was closed or deleted by the owner: only the owner opens it`);
   }
   // Any archived topic: the owner may open one its ferret or the machine put away as well as one they closed (the button on the foot never refuses).
   if (row.state !== 'archived') return { opened: false };
