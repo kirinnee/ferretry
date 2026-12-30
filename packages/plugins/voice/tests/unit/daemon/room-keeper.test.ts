@@ -30,6 +30,9 @@ function world(first: Partial<VoiceRoom> | undefined) {
     leaving: undefined as Promise<void> | undefined,
     downloading: false,
     streams: 0,
+    /** What the resting voice does when it is asked to make room: absent, there is none. */
+    giveWay: undefined as (() => void) | undefined,
+    askedToGo: 0,
     programs: new Set<HostProgram>(HOST_PROGRAMS),
   };
   const keeper = new RoomKeeper({
@@ -50,6 +53,11 @@ function world(first: Partial<VoiceRoom> | undefined) {
       state.pid = undefined;
     },
     streams: () => state.streams,
+    giveWay: async () => {
+      state.askedToGo += 1;
+      state.giveWay?.();
+      return state.giveWay !== undefined;
+    },
     log: { info: () => undefined },
   });
   const refusal = async (model: VoiceModel): Promise<string> =>
@@ -179,6 +187,96 @@ describe('before a model is loaded', () => {
     expect(await w.refusal('reply-native')).toStartWith('no_memory: ');
     hearing();
     expect(await w.refusal('reply-native')).toBe('let in');
+  });
+
+  describe('hearing that would fit without a voice that only rests', () => {
+    // 6 GiB: 2.58 GB for voice, the reply voice of the last call rests with its 0.8, and the larger Google needs 2.2.
+    const ALL = Math.floor(6 * 1024 ** 3 * 0.4);
+    const resting = async (left = 0) => {
+      const w = world({ bytes: ALL });
+      (await w.keeper.take('reply-native'))();
+      w.state.pid = 7;
+      w.state.programs = new Set(['reply']);
+      w.state.room = { bytes: ALL - 0.9 * GB, held: 0.9 * GB };
+      w.state.giveWay = () => {
+        // With nothing else open its program ends too; `left` is what stays where something is.
+        w.state.pid = left === 0 ? undefined : 7;
+        w.state.programs = new Set(left === 0 ? [] : ['opus']);
+        w.state.room = { bytes: ALL - left, held: left };
+      };
+      return w;
+    };
+
+    test('gets the room at once: the voice leaves, and the call is let in', async () => {
+      const w = await resting();
+      w.keeper.pressed(true);
+      expect(await w.refusal('google')).toBe('let in');
+      expect(w.state.askedToGo).toBe(1);
+      // Its own stream is open by now, and nobody else's.
+      const opened = await resting();
+      opened.state.streams = 1;
+      opened.keeper.opens(0);
+      expect(await opened.refusal('google')).toBe('let in');
+      // Whose voice reads is decided after that: the one that left does not fit beside it any more.
+      expect(await opened.refusal('reply-native')).toStartWith('no_memory: ');
+      expect(opened.state.askedToGo).toBe(1);
+    });
+
+    test('takes nothing from under another call, a dictation or a message that is read aloud, and says that voice needs a few minutes', async () => {
+      for (const open of [
+        // A second device presses while one is open: before its stream is there, and after.
+        (w: Awaited<ReturnType<typeof resting>>) => {
+          w.state.streams = 1;
+          w.keeper.pressed(true);
+        },
+        (w: Awaited<ReturnType<typeof resting>>) => {
+          w.state.streams = 2;
+          w.keeper.opens(1);
+        },
+        // A call that has been open for a while uses its voice itself.
+        async (w: Awaited<ReturnType<typeof resting>>) => {
+          w.state.streams = 1;
+          w.keeper.opens(0);
+          await w.clock.advance(seconds(15));
+        },
+      ]) {
+        const w = await resting();
+        await open(w);
+        expect(await w.refusal('google')).toBe(`no_memory: ${STILL_LEAVING}`);
+        expect(w.state.askedToGo).toBe(0);
+      }
+      // The other one ended before hearing was asked for: nobody is left to take it from.
+      const alone = await resting();
+      alone.state.streams = 1;
+      alone.keeper.pressed(true);
+      alone.state.streams = 0;
+      expect(await alone.refusal('google')).toBe('let in');
+    });
+
+    test('asks once: where the voice does not leave, or leaves too much behind, the call is refused and no ferret is blamed', async () => {
+      const stays = await resting();
+      stays.state.giveWay = undefined;
+      expect(await stays.refusal('google')).toBe(`no_memory: ${STILL_LEAVING}`);
+      expect(stays.state.askedToGo).toBe(1);
+      const behind = await resting(0.5 * GB);
+      expect(await behind.refusal('google')).toBe(`no_memory: ${STILL_LEAVING}`);
+      expect(behind.state.askedToGo).toBe(1);
+    });
+
+    test('no voice leaves for nothing: not where hearing would not fit either way, at the edge, during a download, or for speaking', async () => {
+      const cases: [VoiceModel, { room?: Partial<VoiceRoom>; downloading?: true }, string][] = [
+        ['google', { room: { bytes: 2.3 * GB - 0.9 * GB - 1, held: 0.9 * GB } }, 'Stop a ferret'],
+        ['google', { room: { bytes: 1 * GB, held: 1.5 * GB, over: 'ferrets' } }, AT_THE_EDGE],
+        ['google', { downloading: true }, STILL_DOWNLOADING],
+        ['speaker', { room: { bytes: 0.5 * GB, held: 0.9 * GB } }, 'Stop a ferret'],
+      ];
+      for (const [model, change, says] of cases) {
+        const w = await resting();
+        Object.assign(w.state, change);
+        expect(await w.refusal(model)).toContain(says);
+        expect(w.state.askedToGo).toBe(0);
+      }
+    });
   });
 
   describe("an Install's own test", () => {

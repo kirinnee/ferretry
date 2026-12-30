@@ -349,6 +349,14 @@ export class SpeakerEmbedding implements SpeakerEmbedder, EngineCompanion {
     if (this.loaded !== undefined) this.touch(after);
   }
 
+  /** Hearing needs the room and no other stream is open: a call without the lock still hears, one without hearing is no call. */
+  async giveWay(): Promise<boolean> {
+    if (this.loaded === undefined) return false;
+    this.parts.log.info('voice.speaker.gave_way');
+    await this.unload('pick');
+    return true;
+  }
+
   private touch(after: Duration = this.parts.idle?.() ?? IDLE_UNLOAD): void {
     this.cancelIdle?.();
     this.cancelIdle = this.parts.clock.after(after, () => {

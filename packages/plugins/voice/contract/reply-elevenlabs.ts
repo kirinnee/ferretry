@@ -113,9 +113,10 @@ export interface ReplySpeakerApi {
   freed?(): Promise<void>;
   /**
    * Keeps the voice in memory until the returned function is called (a voice stream that asked for it is open). Absent: the voice
-   * is a service with nothing to keep. Calling the release twice is the same as once.
+   * is a service with nothing to keep. Calling the release twice is the same as once. `gone`: the voice left memory after all, because hearing
+   * needed the room; whoever holds it asks for it anew.
    */
-  hold?(): () => void;
+  hold?(gone?: () => void): () => void;
   speak(text: string): Promise<{
     readonly samples: Float32Array;
     readonly speakMs: number;

@@ -123,6 +123,8 @@ export interface RoomKeeperParts {
   readonly end: (sentence: string, forFerrets: boolean) => void;
   /** How many voice streams are open now: each of them needs hearing. */
   readonly streams?: () => number;
+  /** Lets go of what voice only keeps for the next time (the reply voice, the lock); answers whether anything left. */
+  readonly giveWay?: () => Promise<boolean>;
   readonly clock: Pick<Clock, 'after' | 'nowMs'>;
   readonly log: { info(event: string, fields?: Readonly<Record<string, string | number | boolean | undefined>>): void };
 }
@@ -142,6 +144,8 @@ export class RoomKeeper {
   /** The used program {@link LEFT_BEHIND} was counted for; what was let into it before is gone. */
   private usedPid: number | undefined;
   private callAt = Number.NEGATIVE_INFINITY;
+  /** How many other streams were open when somebody last pressed: what they use is not taken from under them. */
+  private others = 0;
   /** Resolves at hearing's next decision, whichever way it goes. */
   private hearing = Promise.withResolvers<void>();
   /** Decisions one after another: two loads asked at once must not both be given the same room. */
@@ -204,7 +208,7 @@ export class RoomKeeper {
     cancel();
   }
 
-  private async decide(model: VoiceModel, fastByInstall: boolean): Promise<() => void> {
+  private async decide(model: VoiceModel, fastByInstall: boolean, gaveWay = false): Promise<() => void> {
     if (this.staysOff) throw new VoiceEngineError('no_memory', STAYS_OFF);
     const { downloading } = await this.parts.settled();
     const pid = this.parts.hostPid();
@@ -224,16 +228,25 @@ export class RoomKeeper {
     const kept = model === 'speaker' ? this.stillToCome() : 0;
     let free = room.bytes - (first || used ? 0 : this.toCome(model, pid === undefined ? 0 : room.held));
     if (room.over !== undefined || needs + kept > free) {
+      // What is free with every model of voice gone: hearing would fit then, and only voice's own memory is in the way.
+      const own = hears(model) && MODEL_NEEDS[model] + HOST_NEEDS <= room.bytes + (room.held ?? 0);
+      if (
+        own &&
+        room.over === undefined &&
+        !downloading &&
+        !gaveWay &&
+        this.nobodyElse() &&
+        (await this.parts.giveWay?.()) === true
+      ) {
+        this.parts.log.info('voice.room.gave_way', { model, needs, free: Math.max(0, free) });
+        return await this.decide(model, fastByInstall, true);
+      }
       free = Math.max(0, free);
       this.parts.log.info('voice.room.refused', { model, needs, free, over: room.over });
       if (room.over === 'ferrets') throw new VoiceEngineError('no_memory', AT_THE_EDGE);
       throw new VoiceEngineError(
         'no_memory',
-        downloading
-          ? STILL_DOWNLOADING
-          : hears(model) && needs <= free + this.leftOver(model, room.held)
-            ? STILL_LEAVING
-            : doesNotFit(model, needs, free, fastByInstall),
+        downloading ? STILL_DOWNLOADING : own ? STILL_LEAVING : doesNotFit(model, needs, free, fastByInstall),
       );
     }
     const promise = { model, bytes: needs };
@@ -269,9 +282,14 @@ export class RoomKeeper {
     return Math.max(0, this.asked(model) - held);
   }
 
-  /** What voice holds beyond what the models beside this one were let in for: left by one that is gone, or by one this one replaces. */
-  private leftOver(model: VoiceModel, held = 0): number {
-    return Math.max(0, held - this.asked(model));
+  /**
+   * Whether what voice keeps loaded serves nobody but the call that asks: no stream is open, or only the one that is just opening. A message that
+   * is read aloud, a dictation and a voice tried in Settings are streams too.
+   */
+  private nobodyElse(): boolean {
+    const { clock, streams } = this.parts;
+    const open = streams?.() ?? 0;
+    return open === 0 || (clock.nowMs() - this.callAt < OPENS_FOR && Math.min(this.others, open) === 0);
   }
 
   /** What the models beside this one were let in for, with the host's own part. */
@@ -297,9 +315,15 @@ export class RoomKeeper {
 
   /** Somebody pressed voice (never a page that opens the same call again by itself): what stopped before is forgotten, and it may try again. `call`: a call opens. */
   pressed(call = false): void {
-    if (call) this.callAt = this.parts.clock.nowMs();
+    if (call) this.opens(this.parts.streams?.() ?? 0);
     this.staysOff = false;
     this.endings = [];
+  }
+
+  /** A call or a dictation opens beside `others` open streams (a page that opens its call again by itself, too). */
+  opens(others: number): void {
+    this.callAt = this.parts.clock.nowMs();
+    this.others = others;
   }
 
   /** The voice host was ended for lack of memory, by {@link look} or by the system. */

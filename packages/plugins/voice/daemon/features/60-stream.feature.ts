@@ -66,6 +66,7 @@ export default {
           cpus: () => kernel.hostFacts.cpus,
           registry,
           pressed,
+          opens: others => built(f.late.room, 'room keeper').opens(others),
           send,
           terms: ferretId => contextFeed.terms(ferretId),
           shortWords: {

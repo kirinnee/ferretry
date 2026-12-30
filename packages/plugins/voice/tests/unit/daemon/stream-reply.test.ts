@@ -47,13 +47,15 @@ interface Fake {
   /** While set, the load waits for it. */
   warmGate?: Promise<void>;
   /** Set once the voice was asked to load. */
-  warmed?: true;
+  warmed?: true | undefined;
   /** A voice still ending from before: its end (default: none). */
   freed?: Promise<void>;
   spoken: string[];
   /** How many times the stream asked the voice to stay loaded, and how many times it let go. */
   held: number;
   released: number;
+  /** What the stream does when the voice made room for hearing. */
+  gone?: (() => void) | undefined;
   /** While set, `speak` waits for it. */
   gate?: Promise<void>;
   failOn?: string;
@@ -114,8 +116,9 @@ async function rig(
             if (fake.warmFails !== false)
               throw new VoiceEngineError(fake.warmFails === true ? 'no_memory' : fake.warmFails, 'no voice');
           },
-          hold: () => {
+          hold: gone => {
             fake.held += 1;
+            fake.gone = gone;
             return () => {
               fake.released += 1;
             };
@@ -287,6 +290,27 @@ describe('the voice stream: the reply voice', () => {
     r.stream.close();
     r.stream.close();
     expect(r.fake.released).toBe(1);
+  });
+
+  test('a voice that made room for hearing is asked for anew before the first line, and the device reads when it does not fit', async () => {
+    const fits = await rig();
+    await fits.run(200);
+    fits.fake.warmed = undefined;
+    fits.fake.gone?.();
+    await fits.run(200);
+    expect([fits.fake.warmed, fits.units().at(-1)?.snapshot.reply]).toEqual([true, 'ready']);
+    const tight = await rig();
+    await tight.run(200);
+    tight.fake.warmFails = true;
+    tight.fake.gone?.();
+    await tight.run(200);
+    expect(tight.units().at(-1)?.snapshot.reply).toBe('absent');
+    // A call that is over asks for nothing.
+    tight.stream.close();
+    tight.fake.warmed = undefined;
+    tight.fake.gone?.();
+    await tight.run(200);
+    expect(tight.fake.warmed).toBeUndefined();
   });
 
   test('a stream that does not ask for the voice holds nothing', async () => {

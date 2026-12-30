@@ -49,6 +49,7 @@ export default {
         host.letGo(forFerrets).catch(() => undefined);
       },
       streams: () => f.late.stream?.registry.streams ?? 0,
+      giveWay: async () => (await f.late.stay?.giveWay()) === true,
       clock: kernel.clock,
       log: hostLog,
     });
