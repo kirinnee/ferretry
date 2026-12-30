@@ -185,4 +185,34 @@ describe('registerNotices', () => {
     expect((await asks.find({ in: 'machine-own', type: ['notice'], state: ['open'] })).rows).toHaveLength(1);
     expect(stored.raised).toEqual({ 'claude-4': 3 });
   });
+
+  it('looks again at once when it is told whom to ask about background jobs', async () => {
+    const asks = freshAsks();
+    const jobs: { run: (signal: AbortSignal) => Promise<void> }[] = [];
+    const kicked: string[] = [];
+    let stored: NoticesState = EMPTY;
+    const context = {
+      kernel: {
+        clock: { nowMs: () => T0 },
+        jobs: { add: (job: (typeof jobs)[number]) => void jobs.push(job), kick: (id: string) => void kicked.push(id) },
+        log: { warn: () => {} },
+        state: {
+          read: async () => ({ ok: true, value: stored }),
+          update: async (_file: unknown, fn: (current: NoticesState | undefined) => NoticesState) => {
+            stored = fn(stored);
+            return { ok: true, value: stored };
+          },
+        },
+      },
+      uses: { asks: { current: () => asks } },
+    } as unknown as LoginsDaemonContext;
+    const rows = ['home', 'work'].map(id => ({ id, place: 'codex openai ', moves: 'set' as const }));
+    const { movesHeldByJobs } = registerNotices(context, { rows: async () => rows }, async () => false);
+    await jobs[0]?.run(new AbortController().signal);
+    expect(stored.raised).toEqual({});
+    movesHeldByJobs(async () => true);
+    expect(kicked).toEqual(['logins.notices']);
+    await jobs[0]?.run(new AbortController().signal);
+    expect(stored.raised).toEqual({ 'moves:jobs': T0 });
+  });
 });
