@@ -14,7 +14,8 @@ export type Act =
   /** `through`: a program that starts the server itself, as the server from before an update does with the one after it. */
   | { readonly act: 'tools'; readonly through?: readonly string[] }
   | { readonly act: 'call'; readonly tool: string; readonly with: Readonly<Record<string, unknown>> }
-  | { readonly act: 'limit'; readonly resetsAt: number };
+  /** `asks`: what stands on the screen after it, instead of the prompt. */
+  | { readonly act: 'limit'; readonly resetsAt: number; readonly asks?: keyof typeof QUESTIONS };
 
 /** The shell line Claude Code 2.1.353 wraps a command in, with one of the pieces it puts before it: the daemon reads what the line would still do. */
 const wrapped = (command: string): string =>
@@ -101,3 +102,41 @@ export const limitRecord = (resetsAt: number) => ({
   apiErrorStatus: 429,
 });
 export const LIMIT_WORDS = "You've hit your 5-hour limit";
+
+const RULE = '─'.repeat(80);
+/** Two questions of Claude Code 2.1.353, row by row as it draws them (`plugins/claude-code/tests/fixtures`). */
+export const QUESTIONS = {
+  /** What it asks at a limit. */
+  limit: [
+    '❯ /rate-limit-options',
+    '',
+    RULE,
+    '  What do you want to do?',
+    '',
+    '  ❯ 1. Stop and wait for limit to reset',
+    '    2. Wait here, then continue automatically at 11:16pm',
+    '    3. Upgrade your plan',
+    '',
+    '  enter to confirm · esc to cancel',
+  ],
+  /** What it asks before a command. */
+  permission: [
+    '● Bash(echo made-up-text >> notes.txt)',
+    '  ⎿  Waiting…',
+    '',
+    RULE,
+    ' Bash command',
+    ' rig work',
+    '╌'.repeat(80),
+    ' echo made-up-text >> notes.txt',
+    '╌'.repeat(80),
+    ' Rule Bash(echo *) from command line arguments overrides auto mode.',
+    ' /permissions to let auto mode decide',
+    '',
+    ' Do you want to proceed?',
+    ' ❯ 1. Yes',
+    '   2. No',
+    '',
+    ' tab to amend · esc to cancel',
+  ],
+} as const;

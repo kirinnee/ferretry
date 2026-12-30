@@ -45,6 +45,36 @@ function launchedAtMsOf(facts: TurnFacts): number | undefined {
   return times.length === 0 ? undefined : Math.max(...times);
 }
 
+/** The limit the transcript's end shows, when it is one of NOW: not the leftover of an earlier login, not one whose reset has passed. */
+function limitOfNow(
+  facts: Pick<TurnFacts, 'launchedAt' | 'startedAt'>,
+  transcript: readonly TranscriptEvent[],
+  nowMs: number | undefined,
+): UsageLimit | undefined {
+  const found = transcriptUsageLimit(transcript);
+  return found !== undefined && limitIsOfNow(found, launchedAtMsOf(facts), nowMs) ? found : undefined;
+}
+
+/** Whether the ferret stands at its harness's own question about a usage limit, and at nothing else that waits for a person. */
+export function asksAboutLimit(
+  state: Pick<TurnFacts, 'turnState' | 'harnessDialog' | 'permissionRequest' | 'pendingQuestion'>,
+): boolean {
+  return (
+    state.turnState === 'needs-input' &&
+    state.harnessDialog?.kind === 'usage-limit' &&
+    state.permissionRequest === undefined &&
+    (state.pendingQuestion ?? null) === null
+  );
+}
+
+/**
+ * Whether the harness's question about a usage limit stands where the turn is OVER: the limit is what cut it. Both are asked for. The question
+ * alone is words on a screen, and a limit alone may have another question over it, one that stands in the middle of a call.
+ */
+export function limitCutTurn(state: TurnFacts, transcript: readonly TranscriptEvent[], nowMs: number): boolean {
+  return asksAboutLimit(state) && limitOfNow(state, transcript, nowMs) !== undefined;
+}
+
 /** A recorded change, as the journal and the event stream carry it. */
 export interface TurnStateChange {
   readonly from: SessionTurnState | undefined;
@@ -119,8 +149,7 @@ export function stepTurn(
   // The limit the transcript's end shows, when it is one of NOW (not the leftover of an earlier login, not one whose reset has
   // passed). It rides on the OBSERVATION like the sign-in hint, so it is edge-triggered: a turn that begins and ends between two
   // looks (your-turn to your-turn, the login already full) changes no turn state and still records the limit, once.
-  const found = live && look?.transcript !== undefined ? transcriptUsageLimit(look.transcript) : undefined;
-  const limit = found !== undefined && limitIsOfNow(found, launchedAtMsOf(facts), look?.nowMs) ? found : undefined;
+  const limit = live && look?.transcript !== undefined ? limitOfNow(facts, look.transcript, look.nowMs) : undefined;
   const observation = hinted !== undefined && limit !== undefined ? { ...hinted, limitKey: limitKeyOf(limit) } : hinted;
   const next = settleTurnState(facts.turnState, observation, previous, live);
   // A turn recorded as WORKING proves no limit (the provider took it), so the edge changes nothing there: the change that ends
