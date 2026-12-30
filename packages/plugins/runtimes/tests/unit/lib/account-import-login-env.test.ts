@@ -60,7 +60,12 @@ describe('planImport — a Claude Code that runs on a provider', () => {
     for (const scan of [claude(BEDROCK), signedOut(BEDROCK)]) {
       const plan = planImport([scan], options);
       should(plan.credentials).eql({
-        'claude-amazon-bedrock': { harness: 'claude', store: 'environment', label: 'Amazon Bedrock · acme' },
+        'claude-amazon-bedrock': {
+          harness: 'claude',
+          store: 'environment',
+          label: 'Amazon Bedrock · acme',
+          env: { CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'acme' },
+        },
       });
       should(plan.loginEnvs[0]).match({ login: 'claude-amazon-bedrock', takenOver: { preset: 'amazon-bedrock' } });
       should(Object.values(plan.runtimes).map(runtime => runtime.credential)).eql(['claude-amazon-bedrock']);
@@ -79,7 +84,12 @@ describe('planImport — a Claude Code that runs on a provider', () => {
     const settings = { env: { ANTHROPIC_BASE_URL: 'https://gateway.example.test' } };
     const plan = planImport([signedOut({ ...settings, apiKeyHelper: '/bin/print-key' })], options);
     should(plan.credentials).eql({
-      'claude-gateway': { harness: 'claude', store: 'environment', label: 'gateway.example.test' },
+      'claude-gateway': {
+        harness: 'claude',
+        store: 'environment',
+        label: 'gateway.example.test',
+        env: { ANTHROPIC_BASE_URL: 'https://gateway.example.test' },
+      },
     });
     should(plan.loginEnvs[0]?.takenOver).eql({});
     should(plan.notes.map(note => note.text).join('\n')).match(/Its key comes from a command.*add the key/u);
@@ -112,7 +122,40 @@ describe('planImport — a Claude Code that runs on a provider', () => {
       ...options,
       existing: mergeImport(undefined, { ...first, runtimes: {} }),
     });
-    should(taken.credentials).eql({ 'claude-amazon-bedrock-2': { harness: 'claude', store: 'environment' } });
+    should(Object.keys(taken.credentials)).eql(['claude-amazon-bedrock-2']);
+    should(taken.credentials['claude-amazon-bedrock-2']).not.have.property('label');
+  });
+
+  it('should create it with where it goes alone: no key, nothing that points at a secret, nothing else of the person’s', () => {
+    const plan = planImport(
+      [
+        claude({
+          env: {
+            CLAUDE_CODE_USE_BEDROCK: '1',
+            AWS_PROFILE: '${secret:SOMEONES_PROFILE}',
+            AWS_BEARER_TOKEN_BEDROCK: FAKE_KEY,
+            NOTE: 'mine',
+          },
+        }),
+      ],
+      options,
+    );
+    should(plan.credentials['claude-amazon-bedrock']?.env).eql({ CLAUDE_CODE_USE_BEDROCK: '1' });
+    should(plan.loginEnvs[0]?.plain.map(variable => variable.name)).containEql('NOTE');
+  });
+
+  it('should create one that is nothing but a key with the reference to the key it files', () => {
+    const maker = { id: 'anthropic-api-key', label: 'Anthropic API key', detect: PROVIDERS[0]!.detect };
+    const plan = planImport([signedOut({ env: { ANTHROPIC_API_KEY: FAKE_KEY } })], { ...options, providers: [maker] });
+    should(plan.credentials).eql({
+      'claude-anthropic-api-key': {
+        harness: 'claude',
+        store: 'environment',
+        label: 'Anthropic · your API key',
+        env: { ANTHROPIC_API_KEY: '${secret:ANTHROPIC_API_KEY}' },
+      },
+    });
+    should(JSON.stringify(plan.credentials)).not.containEql(FAKE_KEY);
   });
 });
 

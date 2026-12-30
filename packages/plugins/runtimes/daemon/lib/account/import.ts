@@ -1160,12 +1160,41 @@ export function harnessCandidates(entry: HarnessHarvest): Candidate[] {
 export const runsOnLabel = ({ preset, name, detail }: KitFoundProvider): string =>
   preset === undefined || detail === undefined ? name : `${name} · ${detail.replace(/^profile /u, '')}`;
 
+/** The variable that sends Claude Code to another address. */
+const ADDRESS = 'ANTHROPIC_BASE_URL';
+
+/**
+ * The variables a login made for a provider is CREATED with: Logins takes none of variables that names no variable. Only what says where it
+ * goes (the address, or what its preset is recognised by), as plain text and never one that points at a secret: those, and every other
+ * variable, come through Logins' own import door, which asks who may bind a secret. A provider that is nothing but a key has no such text:
+ * then it is the reference to the key this very import files.
+ */
+export function firstVariables(
+  { preset }: KitFoundProvider,
+  env: HarnessHarvest['loginEnv'],
+  providers: readonly KitProviderRow[],
+): Readonly<Record<string, string>> {
+  const clues = new Set([ADDRESS, ...(providers.find(row => row.id === preset)?.detect.variables ?? [])]);
+  const plain = (env?.plain ?? []).filter(
+    ({ name, value }) => clues.has(name) && value !== '' && secretReferencesIn(value).length === 0,
+  );
+  return Object.fromEntries(
+    plain.length > 0
+      ? plain.map(({ name, value }) => [name, value])
+      : (env?.minted ?? []).slice(0, 1).map(({ name, secretName }) => [name, secretReference(secretName)]),
+  );
+}
+
 /**
  * What a harness's login becomes: one of variables where its own settings send it to a provider, else a pointer to the person's own
  * (`host`), or an empty slot.
  */
-export function credentialOf(harness: HarnessKind, login: HostLogin, runsOn?: KitFoundProvider): Credential {
-  if (runsOn !== undefined) return { harness, store: 'environment' };
+export function credentialOf(
+  harness: HarnessKind,
+  login: HostLogin,
+  env?: Readonly<Record<string, string>>,
+): Credential {
+  if (env !== undefined) return { harness, store: 'environment', env: { ...env } };
   return login.state === 'not-shareable' ? { harness, store: 'ferretry' } : { harness, store: 'host' };
 }
 

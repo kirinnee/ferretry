@@ -332,6 +332,18 @@ describe('LoginEnvImport: a login made for the provider the tool runs on', () =>
     should(terminal.patches[0]).not.have.property('preset');
   });
 
+  it('should still give the preset, and note it, where it was created with everything it needs', async () => {
+    const switched = { CLAUDE_CODE_USE_BEDROCK: '1' };
+    const w = over({ you: { harness: 'claude-code', store: 'environment', env: switched } });
+    should(await w.service.import(bedrock)).match({ outcome: 'written', added: ['CLAUDE_CODE_USE_BEDROCK'], kept: [] });
+    should(w.steps).eql(['noted you', 'written']);
+    should(w.patches).eql([{ env: switched, preset: 'amazon-bedrock' }]);
+    // A gateway of the person's own has no preset to write: noted, and that is all.
+    const own = over({ you: { harness: 'claude-code', store: 'environment', env: switched } });
+    should((await own.service.import({ ...bedrock, takenOver: {} })).outcome).equal('unchanged');
+    should(own.steps).eql(['noted you']);
+  });
+
   it('should note nothing for variables that join a login the person already had', async () => {
     const w = over(made);
     await w.service.import(request({ plain: plain({ A: '1' }) }));

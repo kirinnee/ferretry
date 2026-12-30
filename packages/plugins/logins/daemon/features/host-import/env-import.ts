@@ -87,7 +87,10 @@ export class LoginEnvImport implements LoginEnvImportApi {
     const had = setNames(file);
     const kept = Object.keys(plan.env).filter(name => had.has(name));
     const added = Object.keys(plan.env).filter(name => !had.has(name));
-    if (added.length === 0) return { outcome: 'unchanged', kept: kept.map(shownName), skipped: plan.skipped };
+    // A login this import made was created with what says where it goes: its preset and its note are still to come.
+    const { takenOver } = request;
+    if (added.length === 0 && takenOver === undefined)
+      return { outcome: 'unchanged', kept: kept.map(shownName), skipped: plan.skipped };
     if (look.state !== 'valid') {
       return {
         outcome: 'refused',
@@ -106,9 +109,11 @@ export class LoginEnvImport implements LoginEnvImportApi {
       const secrets = standingRefusal(request.caller, 'secrets');
       if (secrets !== undefined) return { outcome: 'refused', reason: secrets };
     }
-    const preset = file.store === 'environment' && file.preset === undefined ? request.takenOver?.preset : undefined;
+    const preset = file.store === 'environment' && file.preset === undefined ? takenOver?.preset : undefined;
     // Before the write: a login that could not be noted would call itself Ready.
-    if (request.takenOver !== undefined) await this.deps.untried?.(request.login);
+    if (takenOver !== undefined) await this.deps.untried?.(request.login);
+    if (added.length === 0 && preset === undefined)
+      return { outcome: 'unchanged', kept: kept.map(shownName), skipped: plan.skipped };
     const answer = await this.deps.write(
       request.login,
       { env, ...(preset === undefined ? {} : { preset }) },
@@ -127,8 +132,9 @@ export class LoginEnvImport implements LoginEnvImportApi {
     }
     return {
       outcome: answer.kind === 'held' ? 'held' : 'written',
-      added: added.map(shownName),
-      kept: kept.map(shownName),
+      // What a login was created with came from this import as well.
+      added: (takenOver === undefined ? added : [...kept, ...added]).map(shownName),
+      kept: (takenOver === undefined ? kept : []).map(shownName),
       skipped: plan.skipped,
       sentences: answer.kind === 'held' ? answer.sentences : [],
     };

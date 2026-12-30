@@ -220,9 +220,7 @@ export function loginEnvPlanOf(
   change: object,
   plan: {
     readonly loginEnvs: readonly ImportedLoginEnv[];
-    readonly credentials: Readonly<
-      Record<string, { readonly harness: HarnessKind; readonly store: string; readonly label?: string }>
-    >;
+    readonly credentials: Readonly<Record<string, Pick<PlannedLogin, 'harness' | 'store' | 'label' | 'env'>>>;
   },
   digest: (text: string) => string,
 ): { readonly fields: Omit<LoginEnvPlan, 'secrets'>; readonly digests: readonly string[] } {
@@ -231,6 +229,7 @@ export function loginEnvPlanOf(
     harness: credential.harness,
     store: credential.store,
     ...(credential.label === undefined ? {} : { label: credential.label }),
+    ...(credential.env === undefined ? {} : { env: credential.env }),
   }));
   return {
     fields: { loginEnvs: plan.loginEnvs, tickedEnv: tickedEnvOf(change), newLogins },
