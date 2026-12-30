@@ -57,11 +57,11 @@ export interface TableRow extends TaskSaid {
 const askedByMe = (task: TaskView): boolean => task.parent === null && taskAsker(task) !== 'agent';
 
 /**
- * An open question on it waits for the owner (the daemon's own badge). A task in Proving asks nobody for anything: its proof is a watch or a stage
+ * An open question on it, or a result nobody told the owner, waits for the owner (the daemon's own badge). A task in Proving asks nobody for anything: its proof is a watch or a stage
  * run that goes by itself.
  */
 const needsYou = (task: TaskView): boolean =>
-  task.dropped === null && categoryOfWorkLane(task.lane) !== 'closed' && task.badges.includes('needs-you');
+  task.dropped === null && task.badges.includes('needs-you');
 
 /** A Discovery that is looked at says Doing: its lane has the name of its type. */
 const laneOf = (task: TaskView): WorkLaneId =>
