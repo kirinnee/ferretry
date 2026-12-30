@@ -105,8 +105,8 @@ export interface AskWorld {
     /** Routes beside the asks (a topic, the search, the audit log): a function answers, an Error is thrown as a refusal. */
     routes?: Record<string, (init: { params?: Record<string, string>; query?: Record<string, string> }) => unknown>;
   };
-  /** Says `asks.v2.changed` to every client of this daemon (an ask was written, rewritten or answered). */
-  readonly changed: () => void;
+  /** Says `asks.v2.changed` to every client of this daemon (an ask was written, rewritten or answered), naming the ask where one is given. */
+  readonly changed: (ask?: string) => void;
   /** A new page load's client over the device's store. */
   readonly client: () => AgendaCall & {
     readonly subscribe: (event?: unknown, listener?: (payload: never) => void) => () => void;
@@ -137,11 +137,11 @@ export const askWorld = (pages: Record<string, AskRowsPage> = {}, now: () => num
       ifNoneMatch: init.ifNoneMatch,
     });
   };
-  const heard = new Set<() => void>();
+  const heard = new Set<(payload?: { readonly ask: string }) => void>();
   const client = (): AskWorld['client'] extends () => infer C ? C : never => ({
     subscribe: (_event: unknown, listener?: (payload: never) => void) => {
       if (listener === undefined) return () => undefined;
-      const call = listener as unknown as () => void;
+      const call = listener as unknown as (payload?: { readonly ask: string }) => void;
       heard.add(call);
       return () => void heard.delete(call);
     },
@@ -221,8 +221,8 @@ export const askWorld = (pages: Record<string, AskRowsPage> = {}, now: () => num
     store,
     daemon,
     client,
-    changed: () => {
-      for (const listener of [...heard]) listener();
+    changed: ask => {
+      for (const listener of [...heard]) listener(ask === undefined ? undefined : { ask });
     },
   };
 };

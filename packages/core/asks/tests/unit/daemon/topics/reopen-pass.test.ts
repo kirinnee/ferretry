@@ -480,9 +480,11 @@ describe('asking back is no answer', () => {
     // The owner's answer after it (the ferret answered the question back): a second act on the item, as the answer of an item that was answered is written.
     const other = await pair();
     await answer(other.theirs);
+    // The number of the next act is the counter's, so it moves on with the row.
+    await write("UPDATE counters SET value = value + 1 WHERE name = 'owner-seq'");
     await write(
       `INSERT INTO ask_acts (answer_id, seq, ask_id, raiser, raise_key, by, effect, answer_json, at)
-       SELECT 'an_after' || seq, (SELECT max(seq) + 1 FROM ask_acts), ?, raiser, raise_key, by, effect, answer_json, at
+       SELECT 'an_after' || seq, (SELECT value FROM counters WHERE name = 'owner-seq'), ?, raiser, raise_key, by, effect, answer_json, at
          FROM ask_acts WHERE ask_id = ? ORDER BY seq DESC LIMIT 1`,
       num(theirs),
       num(other.theirs),

@@ -42,12 +42,9 @@ export const emptyBoxOf = (box: Box, files: boolean, said: string): void => {
   });
 };
 
-/** Words longer than an answer holds: with the arrow, and nothing else, they go as a message about the item. */
-export const isTooLong = (said: string): boolean => said.length > FORM_ANSWER_LIMIT;
-
 /** Why these words cannot be an answer: by how much they are too long. Nothing is ever cut. `alone`: the arrow sends them by themselves, as a message. */
 export const tooLong = (said: string, alone = false): string | undefined =>
-  isTooLong(said)
+  said.length > FORM_ANSWER_LIMIT
     ? `That is ${String(said.length - FORM_ANSWER_LIMIT)} characters too long for an answer. Make it shorter${alone ? ', or send it alone first, with the arrow' : ''}.`
     : undefined;
 

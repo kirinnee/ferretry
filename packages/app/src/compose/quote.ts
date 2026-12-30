@@ -186,6 +186,11 @@ export type ComposerExtras = { readonly words: string } | { readonly wait: strin
 export interface ComposerQuoteTarget extends DaemonFerretScope {
   /** The draft the composer currently holds. */
   readonly draft: () => string;
+  /**
+   * When what stands in it was begun: the empty box took its first letter by the hand of the person HERE (`performance.now()`). `undefined`: not known, for
+   * the words came from another device, from the program or from before this page was opened.
+   */
+  readonly begunAt?: () => number | undefined;
   /** Whether it holds more than words (a file, a place): something only a message carries, never the words of an answer. */
   readonly holdsMore?: () => boolean;
   /** Those files and that place as words an ANSWER carries (each file by its `%attachment:` token). Absent: only a message takes them. */
