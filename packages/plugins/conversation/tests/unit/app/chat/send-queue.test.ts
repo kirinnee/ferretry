@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
+import { queuePage, type QueuedMessage, sendPage } from '@ferretry/core-mailbox/contract';
 import { DaemonCallError } from '@ferretry/app';
 import { type CallHandler, fakeClient } from '../../../support/app/fake-client.ts';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
@@ -238,6 +238,103 @@ describe('joinQueue', () => {
       const typed = row({ withdrawn: true });
       expect(joinQueue([typed], [message({ state: 'cancelled' })])[0]?.withdrawn).toBe(true);
       expect(joinQueue([typed], [message()], new Set(['m1']))[0]?.withdrawn).toBe(true);
+    });
+
+    test('of an answer nothing was typed of: it waits, with its own words, until its next try stands for it, and is never there twice', () => {
+      const by = { kind: 'owner', feature: 'Asks' } as const;
+      const id = 'deliver:an_1';
+      const answer = (over: Partial<Record<keyof QueuedMessage, unknown>> = {}) =>
+        message({ id, by, text: 'chose ferns', state: 'failed', failure: 'its agent stopped; send it again', ...over });
+      const taken = row({
+        sendId: id,
+        withdrawn: true,
+        message: 'chose ferns\n\na letter',
+        by: { kind: 'owner', feature: 'Several' },
+      });
+      const ended = row({ sendId: id, fate: 'timed_out', unaccountedReason: 'ferret_ended', message: 'chose ferns' });
+      const seen = (rows: readonly LedgerSendRecord[]) =>
+        rows.map(at => [at.sendId, at.message, at.answerWaits, at.withdrawn]);
+
+      // Its row was taken back, never made, or ended with the ferret; the ferret is stopped, or runs.
+      for (const ledger of [[taken], [], [ended]]) {
+        expect(seen(joinQueue(ledger, [answer()], new Set(), true))).toEqual([
+          [id, 'chose ferns', 'stopped', undefined],
+        ]);
+        expect(seen(joinQueue(ledger, [answer()]))).toEqual([[id, 'chose ferns', 'again', undefined]]);
+        const second = answer({ id: `${id}~2`, state: 'queued' });
+        expect(joinQueue(ledger, [answer(), second]).map(at => at.sendId)).toEqual([`${id}~2`]);
+        const third = answer({ id: `${id}~3`, state: 'typing' });
+        expect(joinQueue(ledger, [answer(), answer({ id: `${id}~2` }), third]).map(at => at.sendId)).toEqual([
+          `${id}~3`,
+        ]);
+        // Another answer's try takes nothing away.
+        expect(joinQueue(ledger, [answer(), answer({ id: 'deliver:an_10~2' })])).toHaveLength(2);
+      }
+      // Taken back on this device: gone. Typed and lost, or perhaps landed: that is said, never "waits".
+      expect(joinQueue([taken], [answer()], new Set([id]), true)[0]).toMatchObject({ withdrawn: true });
+      for (const fate of ['timed_out', 'unaccounted'] as const)
+        expect(joinQueue([row({ sendId: id, fate })], [answer()], new Set(), true)[0]).toMatchObject({ fate });
+      expect(
+        joinQueue([row({ sendId: id, fate: 'timed_out' })], [answer()], new Set(), true)[0]?.answerWaits,
+      ).toBeUndefined();
+      // A typed message, and one of a ferret, keep today's words.
+      for (const other of [message({ state: 'failed' }), message({ state: 'failed', sender: 'agent', from: 'abc' })])
+        expect(joinQueue([], [other, message({ id: 'm1~2' })], new Set(), true).map(at => at.answerWaits)).toEqual([
+          undefined,
+          undefined,
+        ]);
+    });
+
+    test('of an answer that waited and is there since: it never says that it waits, however many messages came after it that day', () => {
+      const by = { kind: 'owner', feature: 'Asks' } as const;
+      const at = (n: number) => new Date(Date.parse('2026-10-30T10:00:00.000Z') + n * 1_000).toISOString();
+      const first = message({ id: 'deliver:an_1', by, state: 'failed', enqueuedAt: at(0), stateAt: at(1) });
+      const second = message({ id: 'deliver:an_1~2', by, state: 'delivered', enqueuedAt: at(2), stateAt: at(3) });
+      const arrived = row({ sendId: second.id, by, acceptedAt: at(2), fate: 'delivered' });
+      const ends = [
+        row({ sendId: first.id, by, acceptedAt: at(0), withdrawn: true }),
+        row({ sendId: first.id, by, acceptedAt: at(0), fate: 'timed_out', unaccountedReason: 'ferret_ended' }),
+      ];
+      // What the machine gives of each list: its newest hundred and whatever is open. In the ledger a turn of several is one row, so the two end apart.
+      for (const ledger of [[ends[0]!, arrived], [ends[1]!, arrived], [arrived]])
+        for (const later of [0, 97, 98, 99, 100, 101])
+          for (const rows of [0, 97, 98, 99, 100, 101].filter(count => count <= later)) {
+            const sends = [
+              ...ledger,
+              ...Array.from({ length: rows }, (_, n) =>
+                row({ sendId: `r${n}`, acceptedAt: at(10 + n), fate: 'delivered' }),
+              ),
+            ];
+            const queue = [
+              first,
+              second,
+              ...Array.from({ length: later }, (_, n) =>
+                message({ id: `r${n}`, state: 'delivered', enqueuedAt: at(10 + n) }),
+              ),
+            ];
+            const drawn = joinQueue(
+              sendPage(sends as never, { limit: 100 })?.sends as never,
+              queuePage(queue, { limit: 100 }, 's')?.messages ?? [],
+            );
+            const seen = drawn.filter(each => each.sendId === first.id && each.withdrawn !== true);
+            expect({ later, rows, seen: seen.map(each => each.fate) }).toEqual({ later, rows, seen: [] });
+          }
+
+      // Only its age proves it. The queue not read yet, one read a moment before the ledger, one that holds nothing but what waits: it stays.
+      const ended = ends[1]!;
+      const newest = Array.from({ length: 100 }, (_, n) =>
+        message({ id: `r${n}`, state: 'delivered', enqueuedAt: at(10 + n) }),
+      );
+      const drawn = (of: LedgerSendRecord, queue: readonly QueuedMessage[]) =>
+        joinQueue([of], queue).filter(each => each.sendId === of.sendId);
+      expect(drawn(ended, newest)).toEqual([]);
+      expect(drawn(ended, [])).toEqual([ended]);
+      expect(drawn({ ...ended, acceptedAt: at(11) }, newest)).toHaveLength(1);
+      expect(drawn(ended, [message({ id: 'r1', state: 'queued', enqueuedAt: at(10) })])).toHaveLength(1);
+      // An ordinary message of the owner, or another part of Ferretry's, has no next try: it still says that nobody is sure.
+      const { by: _by, ...plain } = ended;
+      expect(drawn(plain, newest)).toEqual([plain]);
+      expect(drawn({ ...ended, by: { kind: 'owner', feature: 'Writing' } }, newest)).toHaveLength(1);
     });
 
     // The first is a typed message, or an answer on an item, which names a part of Ferretry itself.
