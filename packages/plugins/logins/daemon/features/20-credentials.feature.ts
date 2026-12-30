@@ -8,6 +8,7 @@ import { OwnedLoginStore } from '../adapters/credentials/owned-store.ts';
 import { codexTokenRefresh } from '../adapters/credentials/token-refresh.ts';
 import { LoginChanged, LoginsBudget, LoginsQuota, LoginsUsedBy } from '../../contract/index.ts';
 import type { LoginId } from '../../contract/index.ts';
+import { loginFileInEffect } from '../lib/config.ts';
 import { CREDENTIAL_LIST_FRESH_MS, FleetCredentialsService } from '../lib/credentials/credentials-service.ts';
 import { CredentialStatusService } from '../lib/credentials/credential-status.ts';
 import { loginFoldersCheck } from '../lib/credentials/credential-folder.ts';

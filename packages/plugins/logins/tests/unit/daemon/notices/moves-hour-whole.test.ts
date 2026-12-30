@@ -25,7 +25,7 @@ const boot = async (logins: Record<string, unknown>) => {
       api: 5,
       core: false,
       kinds: ['runtime'],
-      needs: [LoginsPort],
+      needs: { logins: LoginsPort },
       hooks: { takes: [{ hook: LoginsUsedBy, key: 'runtimes' }] },
     }),
     {
@@ -54,6 +54,18 @@ const TWO = {
 const SAID = { logins: { home: 'unset', work: 'yes' }, addresses: { home: '', work: '' } } as const;
 
 describe('from when ferrets move by themselves', () => {
+  test('the list a person sees is answered by the whole half, each login with its switch as its file in effect has it', async () => {
+    const { host } = await boot({ ...TWO, out: { harness: 'claude-code', store: 'ferretry', allowAutoMove: false } });
+    const listed = await host.request('GET', '/v1/logins');
+    expect(listed.status).toBe(200);
+    const { logins } = JSON.parse(listed.body) as { logins: { id: string; allowAutoMove?: boolean }[] };
+    expect(Object.fromEntries(logins.map(login => [login.id, login.allowAutoMove ?? false]))).toEqual({
+      home: true,
+      work: true,
+      out: false,
+    });
+  });
+
   test('a computer that has logins: an hour after the notice stands, and a yes in words is told apart', async () => {
     const { host, answers } = await boot(TWO);
     expect(await answers()).toEqual(SAID);

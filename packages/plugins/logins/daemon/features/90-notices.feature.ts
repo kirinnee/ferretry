@@ -1,6 +1,5 @@
-import { LOGINS_CONFIG } from '../../contract/index.ts';
 import { StateLoginHealth } from '../adapters/credentials/state-login-health.ts';
-import { loginFileInEffect } from '../lib/config.ts';
+import { loginFileInEffect, noLoginFile } from '../lib/config.ts';
 import { addressOf, credentialOf } from '../lib/shared/credential.ts';
 import { StateNoticeMemory, autoMoveAnswers, loginNoticeReader, registerNotices } from '../lib/notices/index.ts';
 import { type LoginsFeature, built } from './types.ts';
@@ -29,7 +28,7 @@ export default {
         ferrets: () => uses.ferrets.current(),
       }),
       // No file of a login stands on the disk (a broken or a held one is one), and none was ever in effect. Not read is not none.
-      async () => !(await hadLogin) && kernel.config.names?.(LOGINS_CONFIG)?.length === 0,
+      async () => !(await hadLogin) && noLoginFile(kernel.config),
     );
     const memory = new StateNoticeMemory(kernel.state);
     return {
