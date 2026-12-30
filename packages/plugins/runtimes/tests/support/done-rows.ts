@@ -2,11 +2,14 @@
  * "A done is carried out when the turn is over", the whole way and the same for every harness (`done-at-turn-end*.sit.test.ts`): the real
  * daemon, the real `fy`, the harness's own report of a turn's end. Nothing is made shorter for the test.
  *
- *   1. one command holds a write that is refused AND the done: the ferret still gets that command's answer, and only then it ends.
+ *   1. one command leaves a program in the background, holds a write that is refused AND the done: the ferret still gets that command's answer,
+ *      and only then it ends, the program with it. What the owner answers to its last words starts it again and is read once.
  *   2. the owner writes while the done stands: it is taken back, the message is read, the ferret lives on.
  *   3. the daemon starts again between the done and the turn's end: the ferret ends all the same.
  */
 import { expect, test } from 'bun:test';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { eventually, type OverWorld } from './over-world.ts';
 
 /** A write nobody can take, then the done, in one command: what the audit saw. */
@@ -20,12 +23,18 @@ interface Rows {
   readonly world: OverWorld;
 }
 
+/** Whether process `pid` still runs; one that ended and that nobody has collected yet does not. */
+const runs = async (pid: number): Promise<boolean> => {
+  const stat = await readFile(`/proc/${String(pid)}/stat`, 'utf8').catch(() => '');
+  return stat !== '' && !/\) [ZX] /u.test(stat);
+};
+
 /** Scripts \`tag\`: the first turn runs the command, and its last words wait until the test lets them go. */
-function script(world: OverWorld, tag: string) {
+function script(world: OverWorld, tag: string, before = '') {
   const held = Promise.withResolvers<void>();
   const at = { answered: 0 };
   world.model.scripts.set(tag, async kind => {
-    if (kind === 'first') return { run: REFUSED_AND_DONE };
+    if (kind === 'first') return { run: before + REFUSED_AND_DONE };
     if (kind !== 'other') return undefined;
     await held.promise;
     at.answered = Date.now();
@@ -56,12 +65,16 @@ export function doneRows(rows: () => Rows, skip = false): void {
   const row = test.concurrent.skipIf(skip);
   row('a ferret reads what the command that said done was refused, and ends when its turn is over', async () => {
     const { world } = rows();
-    const { at, release } = script(world, 'LEAD-1');
+    const left = path.join(world.daemon.project, 'left.pid');
+    const { at, release } = script(world, 'LEAD-1', `sleep 977 >/dev/null 2>&1 & echo $! > '${left}'; `);
     const id = await world.ferret('LEAD-1', 'say hi');
     await readIts(world, 'LEAD-1');
     expect(await world.isRunning(id)).toBe(true);
+    const pid = Number((await readFile(left, 'utf8')).trim());
+    expect(pid).toBeGreaterThan(1);
     release();
     const ended = await stops(world, id);
+    expect(await runs(pid)).toBe(false);
     console.log(`ended ${String(ended - at.answered)} ms after its last words`);
     expect(ended - at.answered).toBeLessThan(ENDS_WITHIN_MS);
     // Stopped first, finished a moment later: the words are there once it is finished.
@@ -73,6 +86,16 @@ export function doneRows(rows: () => Rows, skip = false): void {
       10_000,
     );
     expect((await result()).summary).toBe('it is built');
+    // The owner answers its last words: a done is no wall, their own message starts it again.
+    const sent = await world.fy('send', id, 'GO_ON with the label').done(90_000);
+    expect(sent.code, sent.err).toBe(0);
+    await eventually(
+      'the owner’s answer was read',
+      () => world.model.kindsOf('LEAD-1').includes('again'),
+      () => world.model.story(),
+      60_000,
+    );
+    expect(world.model.kindsOf('LEAD-1').filter(kind => kind === 'again')).toHaveLength(1);
   });
 
   row('a message of the owner takes the done back: it is read, and the ferret lives on', async () => {

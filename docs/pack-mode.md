@@ -482,6 +482,8 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
   - A done said for it by its lead or the owner, and any other stop, ends it at once, as ever.
   - **Known.** A letter it gets through before the ten minutes are over does not change its result: unless it says done anew, the words of its done stand.
     A move or a Restart CLI in between drops the done. What the owner writes in the moment of the stop itself is refused, with its text kept to send again.
+    Words typed by hand in its terminal stand in no queue: it reads them, but they take no done back and are no handed work at the limit; nor
+    is a message typed more than ten minutes before the done, while the command that said it ran.
 - **A helper whose turn ended without done.** An idle helper is between turns, not finished, so a wait goes on. But a helper
   that forgot `fy signal done` would hold its lead until the deadline, so the wait itself tells the daemon that somebody
   waits (`POST /v1/ferrets/:ferretId/waited` with `{"forSeconds": 20}` on every poll: a lease that lives in memory and just
