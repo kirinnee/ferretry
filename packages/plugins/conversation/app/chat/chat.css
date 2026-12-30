@@ -66,6 +66,10 @@
 .fy-transcript-lift:empty {
   display: none;
 }
+/* In a low chat the strip rolls, so what must stay whole comes first: the line and the buttons; the longer words under them are what rolls. */
+.fy-transcript-lift [data-ferret-undo-words] {
+  order: 2;
+}
 .fy-transcript-content {
   display: flex;
   flex-direction: column;
