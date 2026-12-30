@@ -26,16 +26,16 @@ import { type MouseEvent, useId, useState } from 'react';
 import { browserClipboardWriter, type ClipboardWriter, CopyButton, Markdown, useReferenceSurface } from '../shell.ts';
 
 /** One question the reply was about, as the one reader (`readOwnerReply`) gives it back: its choices, the pressed one marked. */
-export type AskedQuestion = AskedPart;
+type AskedQuestion = AskedPart;
 
 /** More than this many choices, or any one this long (letters), and the card folds them. */
-export const FOLD_OVER = 6;
-export const LONG_CHOICE = 40;
+const FOLD_OVER = 6;
+const LONG_CHOICE = 40;
 /** A folded card with nothing pressed shows this many of the first choices. */
 const FOLDED_FIRST = 3;
 
 /** Which choices a card shows, and how many it leaves behind (the text's own cut-off included). Pure, so a row can walk it. */
-export function foldChoices(
+function foldChoices(
   asked: AskedQuestion,
   open: boolean,
 ): { readonly shown: AskedQuestion['choices']; readonly hidden: number; readonly foldable: boolean } {
