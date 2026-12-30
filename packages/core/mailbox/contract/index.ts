@@ -54,6 +54,7 @@ export {
   withoutCarriedNotes,
   CUT_NOTES,
 } from './carried-note.ts';
+export { guestAuthor, guestCommand, guestFrame, parseGuestMessage } from './guest-frame.ts';
 export * from './turn-handoff.ts';
 export * from './wire-send.ts';
 // The transcript shapes the send proof reads. The wire has its own `TranscriptEvent`, so this one leaves as `ObservedTranscriptEvent`.

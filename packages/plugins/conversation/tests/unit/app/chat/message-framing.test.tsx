@@ -42,6 +42,12 @@ const shapes: readonly (readonly [string, string, string | undefined, string])[]
   ['agenda reply', '[re ^A12 — Ship it?] yes, ship', 'Agenda', 'yes, ship'],
   ['peer', PEER, 'Sada', 'the build is green'],
   ['one-line peer', ONE_LINE_PEER, 'Sada', 'the build is green'],
+  [
+    'guest',
+    '[message from a guest, a phone — not from the owner]\n> [board] hi\n> there',
+    'Guest · a phone',
+    '[board] hi\nthere',
+  ],
   ['labelled peer', LABELLED_PEER, 'Sada', 'the build is green'],
 ];
 
@@ -121,6 +127,9 @@ describe('chipFromSender', () => {
     expect(chipFromSender({ kind: 'ferret', name: 'sada' }, name)).toBe('SADA');
     expect(chipFromSender({ kind: 'ferretry', feature: 'Board' }, name)).toBe('Ferretry · Board');
     expect(chipFromSender({ kind: 'ferretry' }, name)).toBe('Ferretry');
+    expect(chipFromSender({ kind: 'ferretry', feature: 'Guest', name: 'Anna’s phone' }, name)).toBe(
+      'Guest · Anna’s phone',
+    );
   });
   test('a queued row wears the queue’s sender over the text', () => {
     const shown = bubble('plain words', {
