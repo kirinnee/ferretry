@@ -3,16 +3,22 @@
  * among what the ferrets ask, with Later (and Put away where the machine allows it), and nothing the owner could mistake for having answered. With
  * the Agenda on this address goes on to the Agenda's page, which is then the Inbox.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
-import { publishRequestCards, requestOpens } from '@ferretry/app';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { publishRequestCards, requestOpens, STOOD_STILL } from '@ferretry/app';
 import { WithAppHooks, interact, type Mounted, mount, must, noteClientDaemon } from '@ferretry/app/testing';
 import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
 import { KINDS, requestRow, rowsWorld } from './request-fixtures.ts';
 
 let mounted: Mounted | undefined;
+const still = STOOD_STILL.ms;
+beforeEach(() => {
+  // Nothing is laid out here, so no button can move: the page looks for that every 100 ms, a real wait when this process stands still so long.
+  STOOD_STILL.ms = 0;
+});
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  STOOD_STILL.ms = still;
 });
 
 const AGENDA_ON = {
