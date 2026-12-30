@@ -139,7 +139,7 @@ export interface BoardServiceDependencies {
   readonly asks: TaskAskLinkSource;
   /** Which rounds passed a task, so the views can say a built task nobody else looked at. Absent: they say nothing of it. */
   readonly reviews?: Pick<ReviewMarks, 'standing' | 'snapshot'>;
-  /** One of the four that nobody else has looked at (`unseen.ts`): no done finishes it, only the owner's answer. Absent: none is. */
+  /** One of the four that nobody else has looked at (`unseen.ts`): a HELPER's done does not finish it, its lead does. Absent: none is. */
   readonly unseen?: (task: Task) => Promise<boolean>;
   /** Told of a Discovery that is done, after every write of it (`AnswerService.judgeAgain`). Never rejects. */
   readonly answered?: (task: Task) => Promise<unknown>;
@@ -464,9 +464,15 @@ export class BoardService {
 
   /**
    * A new task (§3.1): a counter id, the caller as owner (or the assignee the owner named), the board of
-   * the caller's project unless one is named, born at stage `triage`.
+   * the caller's project unless one is named, born at stage `triage`. `first` is a caller's own look before anything is made: a repeat
+   * was answered before it, a caller who may make no task was refused before it, and it refuses by throwing.
    */
-  async create(request: TaskCreateRequest, caller: BoardCaller, requestId?: string): Promise<TaskResponse> {
+  async create(
+    request: TaskCreateRequest,
+    caller: BoardCaller,
+    requestId?: string,
+    first?: () => Promise<void>,
+  ): Promise<TaskResponse> {
     await this.refuseSubFerret(caller, 'create tasks');
     // A retried create (the same request id and body) answers the first one's task before anything is judged again.
     const stamp = requestId === undefined ? undefined : writeStamp(caller, requestId, { create: request });
@@ -475,6 +481,7 @@ export class BoardService {
     // After the look for the first answer: a repeat of a task that was made already is answered, never refused.
     if (caller.kind === 'ferret' && !((await this.ports.workOn?.(caller.ferret)) ?? true))
       throw new BoardError('forbidden', WORK_OFF_REFUSAL);
+    await first?.();
     // One Yes makes one task: two creates on the same approval are decided one after the other.
     if (caller.kind === 'ferret' && request.approval !== undefined) {
       const key = `board:approval:${caller.ferret}:${request.approval}`;
@@ -734,7 +741,9 @@ export class BoardService {
             : (applyAction(task, { action: 'note', text: doneNote(message) }, context).task as Task);
         // A quick task (a ferret started it without triage) has no spec to finish by: its helper's done builds and finishes it when
         // nothing holds it, and is recorded while a PR or a dependency does (`recorded-done.ts`).
-        const unseen = (await this.ports.unseen?.(noted)) === true;
+        // Nothing holds a lead's own done: only a helper's is a report, where somebody still has to look.
+        const reports = context.helper && context.standing === 'assignee';
+        const unseen = reports && (await this.ports.unseen?.(noted)) === true;
         const answered = doneWithWords(noted, message, context.now, ferret);
         // A Discovery ends by the word of the ferret that holds it, with what it found.
         const silent =
@@ -743,7 +752,9 @@ export class BoardService {
           noted.work.origin?.kind !== 'part' &&
           (answered.work.answer === undefined || (noted.assignee ?? noted.owner) !== ferret);
         const finished =
-          asked || unseen || silent ? noted : doneSignalled(answered, context, this.ports.githubWatching?.() ?? true);
+          (reports && asked) || unseen || silent
+            ? noted
+            : doneSignalled(answered, context, this.ports.githubWatching?.() ?? true);
         return { task: requireValidTask(finished), result: { task: finished } };
       });
       // A done may close the task: its claims stop holding merges (the same trigger as every write: what it changed).
@@ -1027,7 +1038,7 @@ export class BoardService {
       request.action === 'adopt'
         ? await orphanedOwnerOf(caller, task, hold, async ferret => await this.ports.projects.projectOf(ferret))
         : undefined;
-    const context = await this.context(
+    const known = await this.context(
       task,
       caller,
       request.action === 'assign' ? request.assignee : undefined,
@@ -1035,6 +1046,11 @@ export class BoardService {
       request.action === 'bring-back' ? [task.id] : namedByAction(request),
       readsOpenBoard(request),
     );
+    // A note of a ferret its owner or its holder started is taken: a reviewer on the side reports like any helper.
+    const context =
+      request.action === 'note' && known.standing === 'reader' && (await this.startedBy(caller, task))
+        ? { ...known, standing: 'assignee' as const }
+        : known;
     const plans = request.action === 'drop' || (request.action === 'assign' && context.handsDown !== true);
     if (plans && !(await this.inSubtree(caller, task))) {
       await this.refuseSubFerret(
@@ -1190,6 +1206,12 @@ export class BoardService {
     if (caller.ferret === task.owner) return true;
     const [owners, assignees] = await this.lineages(caller, task);
     return owners.includes(caller.ferret) || assignees.includes(caller.ferret);
+  }
+
+  private async startedBy(caller: BoardCaller, task: Task): Promise<boolean> {
+    if (caller.kind !== 'ferret') return false;
+    const above = await ancestorsOf(caller.ferret, this.ports.parents);
+    return above.includes(task.owner) || above.includes(effectiveAssignee(task));
   }
 
   /** The leads above the task's owner and above its assignee; empty for the caller that is that very ferret. */

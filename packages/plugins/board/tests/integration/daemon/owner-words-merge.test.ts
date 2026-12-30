@@ -4,7 +4,7 @@
  * joins are taken back in and through a chain of two; and what differs after the Undo is named line by line.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { ownersWordsKept, say } from '../../support/owner-words/compare.ts';
+import { type Difference, compareDumps, ownersWordsKept } from '../../support/owner-words/compare.ts';
 import type { Dump } from '../../support/owner-words/dump.ts';
 import { type OwnerWordsWorld, ownerWordsWorld } from '../../support/owner-words/store.ts';
 
@@ -30,6 +30,34 @@ const made = async (): Promise<{ world: OwnerWordsWorld; before: Dump }> => {
   world = await ownerWordsWorld();
   return { world, before: await world.dump() };
 };
+/**
+ * What may differ after a join and its Undo, named: the clock of a row (`updated_at`), the history rows of the versions the two writes made and the
+ * fact left on the last words row of the joined topic, the version counter of the rows written, and the program's own logs and counters.
+ * Everything else — a state, a closing time, the words (`wording`), a document, an answer, a link, a tab, a topic of an item — must be as before.
+ */
+const NAMED: readonly { readonly name: string; readonly is: (difference: Difference) => boolean }[] = [
+  { name: 'the clock of a row', is: d => d.kind === 'changed' && d.column === 'updated_at' },
+  { name: 'the history rows of the versions written', is: d => d.kind === 'row-new' && d.table === 'ask_versions' },
+  {
+    name: 'the fact on the last words row of the joined topic',
+    is: d => d.kind === 'changed' && d.table === 'ask_versions' && d.column === 'content_json',
+  },
+  {
+    name: 'the version counter of a row written',
+    is: d => d.kind === 'changed' && d.table === 'asks' && d.column === 'version',
+  },
+  { name: 'the search index to refresh', is: d => d.table === 'asks_fts_dirty' },
+  {
+    name: 'the log of changes, of requests and the counters',
+    is: d => ['changes', 'requests', 'meta', 'sqlite_sequence'].includes(d.table),
+  },
+];
+/** The lines of what differs that no name above explains. */
+const unexplained = (before: Dump, after: Dump): string[] =>
+  compareDumps(before, after)
+    .filter(difference => !NAMED.some(named => named.is(difference)))
+    .map(difference => `${difference.table} row ${difference.row ?? ''} ${difference.column ?? difference.kind}`);
+
 const kept = (before: Dump, after: Dump): string[] => ownersWordsKept(before, after).map(missing => missing.says);
 
 describe('a join of topics loses no word of the owner’s, and its Undo gives everything back', () => {
@@ -51,11 +79,7 @@ describe('a join of topics loses no word of the owner’s, and its Undo gives ev
       expect(documentOf(after, kitchen).pinned).toEqual(documentOf(before, kitchen).pinned);
       expect(documentOf(after, kitchen).tabs).toEqual(documentOf(before, kitchen).tabs);
       for (const item of Object.values(w.ids.items)) expect(topicOfItem(after, item)).toBe(topicOfItem(before, item));
-      expect(
-        say(before, after)
-          .split('\n')
-          .filter(line => line !== ''),
-      ).toEqual([]);
+      expect(unexplained(before, after)).toEqual([]);
       await w.dispose();
       world = undefined;
     }
@@ -83,10 +107,6 @@ describe('a join of topics loses no word of the owner’s, and its Undo gives ev
     expect(documentOf(after, garden).autonomy).toBe(documentOf(before, garden).autonomy);
     expect(documentOf(after, garden).pinned).toEqual(documentOf(before, garden).pinned);
     expect(documentOf(after, garden).tabs).toEqual(documentOf(before, garden).tabs);
-    expect(
-      say(before, after)
-        .split('\n')
-        .filter(line => line !== ''),
-    ).toEqual([]);
+    expect(unexplained(before, after)).toEqual([]);
   }, 240_000);
 });

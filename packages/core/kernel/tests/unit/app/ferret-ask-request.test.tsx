@@ -433,6 +433,10 @@ describe('after a yes: the seconds in which it can be taken back', () => {
     );
     await press(w.view.container, '[data-ferret-undo-press]');
     expect(w.text()).toContain('limits.yaml changed since, so nothing was put back.');
+    // The reason, the note and the buttons stand in ONE held box, so a rolling strip holds them together and the reason lies over nothing.
+    const foot = w.view.container.querySelector('[data-ferret-undo-foot]');
+    expect(foot?.querySelector('[data-ferret-ask-failed]')).not.toBeNull();
+    expect(foot?.querySelector('[data-ferret-undo-press]')).not.toBeNull();
     expect(w.done).toContain('refresh');
     await w.view.unmount();
     const out = await drawn(() => ({}), { ...UNDONE, undo: { ...UNDONE.undo, leftMs: 0 } });

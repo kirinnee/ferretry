@@ -2,6 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import { type PrLink, PrLinkSchema, type Task, type TaskId } from '../../../contract/index.ts';
 import { githubMoved } from '../../../daemon/lib/work/github-moves.ts';
 import {
+  changedUnasked,
+  changedUnaskedSentence,
   isQuick,
   quickDoneOwed,
   quickFinish,
@@ -48,6 +50,16 @@ describe('a task nobody triaged takes the quick path', () => {
     expect(started?.reason).toBe('part of &F9, triaged there');
     expect(started?.work.spec).toBeUndefined();
     expect(started?.work.triage).toMatchObject({ size: 'tiny', quick: true, discovery: null });
+  });
+
+  it('should tell a helper why a Discovery with a pull request does not end by a word, and what to do', () => {
+    const fresh = untriaged();
+    const reading = { ...fresh, work: quickStart(fresh, NOW, [], { ...PART, reads: true })?.work as Task['work'] };
+
+    expect(changedUnasked(reading)).toBe(false);
+    expect(changedUnasked(withPr(reading, merged()))).toBe(true);
+    expect(changedUnaskedSentence(reading)).toStartWith('&F1 is a Discovery, and a pull request hangs on it');
+    expect(changedUnaskedSentence(reading)).toContain('fy task spec F1 --file <plan>');
   });
 
   it('should leave a task someone triaged alone, and still need its spec to reach work', () => {
@@ -183,17 +195,11 @@ describe('a done that arrives while a PR is still open is not lost', () => {
   it('should go to Done just so when the merge comes while it waits for a slot, and be held back by the same rules', async () => {
     const held = withPr(signalledWhileOpen(), closed());
     const task: Task = { ...held, work: { ...held.work, stage: 'stalled', resumeTo: 'work' } };
-    const judged: string[] = [];
 
     expect(quickDoneOwed(task)).toBe(true);
     const outcome = await githubMoved(task, { task: null, nudges: [] }, context, none);
     expect(outcome.task?.work.stage).toBe('done');
     expect(outcome.task?.work.resumeTo).toBeUndefined();
-    const unseen = await githubMoved(task, { task: null, nudges: [] }, context, none, async asked => {
-      judged.push(asked.work.stage);
-      return true;
-    });
-    expect([unseen.task, judged]).toEqual([null, ['work']]);
     const waits = await githubMoved(
       task,
       { task: null, nudges: [] },

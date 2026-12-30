@@ -1187,8 +1187,12 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   its window: the item only counts it, takes no "Got it" while one waits, and stays with him until he read it: a press on the item itself is its "Got it" too, one in the window (or a Request that ran out) is not. A ferret can show only its own Requests and its helpers';
   any other number is refused with one sentence that does not say whether it exists. `GET /v1/agendas/:id` gives `requests: [{id, state, ended?: {said, at, by}}]`:
   numbers and how each ended, never its words. `contract/v2/request-end.ts` owns how an end is read from the record.
-- **An item holds the yes to what it shows.** The Board's question about a spec or a design (raise key `board.spec:F12:v4`, `board.design:F12:v2`) stands on the newest
-  open item of that task's ferret that names it in a tab (`from-work: spec` or `design`), and is then no row of its own in any list or count. ONE such question: its
+- **An item holds the yes to what it shows.** The Board's question about a spec or a design (raise key `board.spec:F12:v4`, `board.design:F12:v2`) stands on the open
+  item of that task's ferret that is about the task, whichever of the two came first, and is then no row of its own in any list or count. An item is about a task when it shows its spec or design
+  in a tab (`from-work: spec`), links it (`links: {tasks: [F12]}`), or links none and names that ONE task in its words as `&F12`; of several the one with the tab has it, then the one about the fewest tasks,
+  then the newest. An item with no tab for it gets one when it is read, so the button never stands without its text; what the ferret wrote stays as it is. A new item that names no task while such
+  a question stands alone goes back to its ferret once, with the one line to add. When no item of the leading ferret has it, one of a ferret above it may (`alsoOn`: the one the owner talks to). A question raised with `onItemOnly` is
+  seen on an item and nowhere else. ONE such question: its
   button is the bottom button of the item. SEVERAL, or an item that asks something itself: each has its own Approve in its own tab, and the tab "To do" lists them and
   ticks itself. "Got it" is not offered while one waits. A yes is taken only for the version that stood there whole, to its end, under what the Board says to look at
   first; it goes to the question itself (`POST /v1/agendas/:id/answer` with its version), waits for the machine and is never kept to be sent later.
@@ -1292,10 +1296,18 @@ To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yam
 A ferret's `add` (a question or an update: a choice, a yes/no, a form, a reply) that repeats one of its own open items, or any ferret's open item on the same task, is refused
 with the command that rewrites it: `fy agenda put A12 --file f`. When the near item belongs to another ferret the sentence names whose it is and says to tell that ferret
 (`fy send`), never a command that would be refused. A different question passes with `--new --reason "<why>"`; the reason is the item's first message, written
-with it, and part of the request. `topic new` and `topic agenda new` are checked the same way against the ferret's open topics and the open agendas on that topic. Notices, approvals, inputs, tasks,
+with it, and part of the request. `topic new` is checked the same way against the ferret's open topics and the 50 newest open ones of other ferrets, `topic agenda new` against the open agendas on that topic. Notices, approvals, inputs, tasks,
 reviews, a plugin's or the machine's raise and the owner are never compared. A near-looking pair is two titles that share most of their meaningful words (0.6; 0.3 on one task, or one title's words inside the other's);
 two titles that differ in exactly one meaningful word on each side are allowed unless on the same task. **Known miss:** "Allow network access" and "Allow disk access" on one task are refused; pass `--new --reason`. The check runs after a replay of the same request id and one
 ferret's raises (and one task's, and one topic's) go one at a time, so a lost response is replayed and two at once cannot both pass.
+
+**The same thing in other words** is told too (`alikeTo`, `packages/std/src/looks-alike.ts`): "New wood for the garden fence" finds "Garden fence posts". The words are
+compared by their stems ("fences", "fencing"), light words ("new", "approve") left out; two look alike when on average 0.6 of the words of each title stand in the other one, in
+its title or the first 300 characters of its ask, and at least two words are shared. Titles that name different numbers never do. The table of pairs the number rests on is the
+unit test: 13 of 15 same things are found, 2 of 15 different ones are told for nothing. One the owner answered is never told for its likeness alone.
+
+The refusal names **three at most**, the best ones, the ferret's own first: number, title, first line, whose it is, and the one command that puts the words there. With
+`--new --reason` the same command goes through and nothing is asked again. A new task is told by the same judge ([board.md](board.md#every-wish-gets-its-task)).
 
 ### Headers are one short line
 
@@ -1908,7 +1920,7 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     scrolling; an item rewritten while the finger was down is not put off and says "This changed. Look again.". Words in the message box
     stay there for Skip and Later (the page keeps drafts on this device); they never travel with a Later.
   - **An answer is only pressed**, on the page, and goes out at once through the page's own path. The item
-    leaves on the press, the bar says "Answered: <the answer>" and the next item comes. Words sent from the message box pass the card in the same way. Refused: the deck says so, and the item comes
+    leaves on the press, the bar says "Answered: <the answer>" and the next item comes. Words sent from the message box move on in the same way. Refused: the deck says so, and the item comes
     again at the end with the reason and the owner's words. The page's own Skip is the same Skip as left; "Not needed" closes at the press, and its Undo brings the item again at the end.
   - **What a swipe does** comes from one small object (`features/deck/deck-actions.ts`: left, right, the default time), so a setting
     can replace it later. The times are one pure function each (`later-times.ts`).
@@ -2011,7 +2023,7 @@ Plan to approve, Tracker, Test; a resolved row shows the last stage it had) and 
 **Overview** keeps one line — "2 need you · 1 resting · 0 snoozed · 5 resolved" — with an **Open Agenda** button into the
 tab, so the two cannot disagree. The tab is hidden while the agenda has nothing on it and agenda mode is off.
 
-The task panel has no Items view: the Tasks tab is **Kanban** or **List** (List by default). A task's ask is an item on an
+The task panel has no Items view: the Tasks tab is **Board**, **List** or **Table** (List by default). A task's ask is an item on an
 agenda, so it appears here and in the Inbox, and a task ask swipes as an item's answer does (**→ Done**, **← Not good**,
 **↓ Skip**) wherever its ask is drawn.
 

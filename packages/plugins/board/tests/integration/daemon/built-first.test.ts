@@ -7,6 +7,7 @@ import { queuedMessageInstruction } from '@ferretry/plugin-conversation/contract
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { Instant } from '@ferretry/std';
 import { requiredSections, RoundRoles, triageDepth } from '../../../contract/index.ts';
+import { onHisLeave } from '../../../daemon/lib/work/his-yes.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
@@ -443,6 +444,25 @@ describe('the owner’s own "just do it, no plan"', () => {
       body: { stage: 'built', reason: 'it is done' },
       headers: as('ferret:f1'),
     });
+  type W = Awaited<ReturnType<typeof world>>;
+  /** Words that are no leave: the lead's move goes through all the same, says that the quote was not found, and nothing is approved. */
+  const movedOnNoLeave = async (w: W, words?: string) => {
+    const said = await begin(w, words);
+    expect(said.status).toBe(200);
+    expect((JSON.parse(said.body) as { next?: string }).next ?? '').toContain('what the reason quotes was not found');
+    const task = await w.store.get(w.id as never);
+    expect(task?.work.stage).toBe('work');
+    expect(task?.work.spec?.approved).toBeUndefined();
+    expect(onHisLeave(task as never)).toBe(false);
+    expect(task?.history.some(event => event.type === 'note' && event.text.includes('taken as his leave'))).toBe(false);
+    return said;
+  };
+  /** The task as it stood before the move: at triage again, its story kept. */
+  const backToTriage = async (w: W) =>
+    await w.store.write(w.id as never, async current => ({
+      task: { ...(current as object), work: { ...(current as { work: object }).work, stage: 'triage' } } as never,
+      result: undefined,
+    }));
   const unreviewed = (w: Awaited<ReturnType<typeof world>>) =>
     w.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.no-review:'));
 
@@ -465,17 +485,22 @@ describe('the owner’s own "just do it, no plan"', () => {
     await w.host.stop();
   });
 
-  test('a written plan that still waited for his yes asks nothing more once he let it begin', async () => {
+  test('a written plan that still waited for his yes asks nothing more once he let it begin; quoted words that are not his move it and begin nothing', async () => {
     const w = await world({ stage: 'spec', triage: triage() });
     const sent = await writePlan(w);
     expect(`${String(sent.status)} ${sent.body}`).toStartWith('200');
     const asked = () => w.everyAsk().find(ask => ask.raiseKey === `board.spec:${w.id}:v1`)?.state;
     expect(asked()).toBe('open');
     await w.talk.send(LEAD, { kind: 'owner' }, { message: HIS });
-    expect((await begin(w, 'not his words, no plan')).status).toBe(409);
     expect(asked()).toBe('open');
+    const other = await world({ stage: 'spec', triage: triage() });
+    await writePlan(other);
+    await other.talk.send(LEAD, { kind: 'owner' }, { message: HIS });
+    await movedOnNoLeave(other, 'not his words, no plan');
+    expect(other.everyAsk().find(ask => ask.raiseKey === `board.spec:${other.id}:v1`)?.state).not.toBe('answered');
     expect((await begin(w)).status).toBe(200);
     expect(asked()).not.toBe('open');
+    await other.host.stop();
     await w.host.stop();
   });
 
@@ -513,46 +538,52 @@ describe('the owner’s own "just do it, no plan"', () => {
     await w.host.stop();
   });
 
-  test('words he wrote before this task was made, about something else, are no yes to it', async () => {
+  test('words he wrote before this task was made, about something else, are no leave for it', async () => {
     const w = await world({ stage: 'triage', triage: triage() });
     await w.talk.send(LEAD, { kind: 'owner' }, { message: HIS });
     await w.store.write(w.id as never, async current => ({
       task: { ...(current as object), createdAt: new Date(w.host.clock.nowMs() + 60_000).toISOString() } as never,
       result: undefined,
     }));
-    expect((await begin(w)).status).toBe(409);
+    await movedOnNoLeave(w);
     await w.host.stop();
   });
 
-  test('invented words, another ferret’s words and a notice’s words are no yes', async () => {
+  test('invented words, another ferret’s words and a notice’s words are no leave', async () => {
     const w = await world({ stage: 'triage', triage: triage() });
-    const invented = await begin(w);
-    expect(invented.status).toBe(409);
-    expect(invented.body).toContain('stands in no message the owner wrote to you');
+    await movedOnNoLeave(w);
+    await backToTriage(w);
     await w.talk.send(LEAD, { kind: 'ferret', ferret: HELPER } as never, { message: 'just do it, no plan' });
-    expect((await begin(w)).status).toBe(409);
+    await movedOnNoLeave(w);
+    await backToTriage(w);
     await w.talk.send(LEAD, { kind: 'owner' }, { message: 'just do it, no plan', sendId: 'board-alert-9' });
-    expect((await begin(w)).status).toBe(409);
+    await movedOnNoLeave(w);
+    await backToTriage(w);
     // He was asked for it and picked the other: the title of that item is the ferret's sentence.
     const answered = 'The owner answered ^A4 (just do it, no plan?): Write a plan';
     await w.talk.send(LEAD, { kind: 'owner' }, { message: answered, sendId: 'deliver:a1' });
-    expect((await begin(w)).status).toBe(409);
+    await movedOnNoLeave(w);
+    await backToTriage(w);
     await w.talk.send(LEAD, { kind: 'owner' }, { message: 'why is there no plan?' });
-    expect((await begin(w, 'no plan')).status).toBe(409);
+    await movedOnNoLeave(w, 'no plan');
+    await backToTriage(w);
     // His own rule holds the same words: the sentence is judged, not the piece.
     await w.talk.send(LEAD, { kind: 'owner' }, { message: 'nothing starts without a plan' });
-    expect((await begin(w, 'without a plan')).status).toBe(409);
-    const history = (await w.store.get(w.id as never))?.history ?? [];
-    expect(history.some(event => event.type === 'note' && event.text.includes('taken as his leave'))).toBe(false);
-    expect((await w.store.get(w.id as never))?.work.stage).toBe('triage');
+    await movedOnNoLeave(w, 'without a plan');
     await w.host.stop();
   });
 
-  test('a reason with no such quote meets the ordinary rule', async () => {
+  test('a reason with no such quote meets the ordinary rule: the move goes through and says that no plan the owner said yes to stands', async () => {
     const w = await world({ stage: 'spec', triage: triage() });
-    const refused = await begin(w, 'show the time first');
-    expect(refused.status).toBe(409);
-    expect(refused.body).toContain('has no approved spec');
+    const moved = await begin(w, 'show the time first');
+    expect(moved.status).toBe(200);
+    expect((JSON.parse(moved.body) as { next?: string }).next ?? '').toContain('Moved without');
+    expect((JSON.parse(moved.body) as { next?: string }).next ?? '').not.toContain(
+      'what the reason quotes was not found',
+    );
+    const task = await w.store.get(w.id as never);
+    expect(task?.work.stage).toBe('work');
+    expect(task?.work.spec?.approved).toBeUndefined();
     await w.host.stop();
   });
 });

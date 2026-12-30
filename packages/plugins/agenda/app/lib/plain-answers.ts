@@ -11,7 +11,7 @@ import { groupAsks } from './group-asks.ts';
 import { itemPageOf } from './item-page.ts';
 
 /** How many answers still stand side by side over the box. */
-export const MOST_IN_DOCK = 3;
+const MOST_IN_DOCK = 3;
 
 /** What the owner ALLOWS with a press: a permission, a Request's yes, a yes with a word to type. */
 export const allowsSomething = (type: AskFull['type'] | undefined, round: AgendaRound | undefined): boolean =>

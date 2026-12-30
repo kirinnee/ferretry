@@ -76,7 +76,7 @@ export class TopicsService {
     if (joined !== undefined) throw new AskRefusedError(joined.sentence, 'invalid');
     const written = await topicWrites.replaceTopic(this.#ctx, ...args);
     // The owner's own write may be about the word (the same word again leaves no other trace): noted, so an Undo never gives back a wider one.
-    if (isOwner(args[3].by)) await joining.noteOwnerWord(this.#ctx, args[1]);
+    if (args[3].by !== undefined && isOwner(args[3].by)) await joining.noteOwnerWord(this.#ctx, args[1]);
     return written;
   }
 
@@ -112,6 +112,11 @@ export class TopicsService {
 
   hasAgendas(...args: Rest<typeof agendaWrites.hasAgendas>) {
     return agendaWrites.hasAgendas(this.#ctx, ...args);
+  }
+
+  /** What waits for the owner's yes, belongs to this ferret and stands on none of its items: `{ kind: 'spec', thing: 'F12' }`. */
+  loneYes(ferret: string) {
+    return itemWrites.loneYes(this.#ctx, ferret);
   }
 
   createItem(...args: Rest<typeof itemWrites.createItem>) {
