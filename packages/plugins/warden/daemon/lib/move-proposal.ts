@@ -1,6 +1,6 @@
 /**
- * A MOVE TO ANOTHER LOGIN IS A PROPOSAL, NOT AN ACT, unless the owner marked both logins "allowed for automatic moves"
- * (`auto-move-allowed.ts`): a login carries no kind label, so without that mark the Warden has no licence to move a
+ * A MOVE TO ANOTHER LOGIN IS A PROPOSAL, NOT AN ACT, unless both logins are allowed for automatic moves
+ * (`auto-move-allowed.ts`): a login carries no kind label, so with one the owner took out the Warden has no licence to move a
  * ferret off its login by itself.
  *
  * The Warden still finds the login a ferret should go to (a limit hit, a login ended, a budget passed, a verdict), but it
@@ -12,7 +12,9 @@
  */
 
 import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
+import type { AskedWhy } from './auto-move-allowed.ts';
 import { clipAtWord, type WardenAutoMoveTrigger } from './protocol.ts';
+import { pacificOf } from './time.ts';
 
 /** Why a move is proposed: one of the Warden's own triggers, or an investigation's verdict that named a login. */
 type ProposalTrigger = WardenAutoMoveTrigger | 'verdict';
@@ -70,6 +72,25 @@ export interface MoveProposalWords {
   readonly howToResolve: string;
 }
 
+/** Ends the episode of a question that was asked ONLY because the hour after the notice ran ({@link askedInTheHour}). */
+export const HOUR_MARK = '-hour';
+
+/** Whether the question of this raise key was asked only because the hour ran: it says itself that the Warden goes on without an answer. */
+export const askedInTheHour = (raiseKey: string | undefined): boolean =>
+  /-hour(-w\d+)?$/u.test(proposalOfKey(raiseKey)?.episode ?? '');
+
+/** Why the Warden asks at all, as one line of the details. */
+const askedLine = (reading: string | undefined, why: AskedWhy | undefined): string => {
+  if (why?.code === 'hour')
+    return why.from === undefined
+      ? 'Automatic moves begin one hour after the notice about them. Without an answer the Warden decides by itself from then on.'
+      : `Automatic moves begin ${pacificOf(why.from)}. Without an answer the Warden decides by itself from then on.`;
+  if (reading !== undefined) return 'The new login has no fresh usage reading, so the Warden needs your approval.';
+  return why?.code === 'address'
+    ? 'The two logins go to different addresses, so the Warden asks you before a conversation goes from one to the other.'
+    : 'The Warden moves a ferret by itself only between two logins that both have "Allow automatic moves" on, and here one has it off.';
+};
+
 /** What a trigger says of the login the ferret is on, as the first words of the line the owner reads. */
 const LEAD: Readonly<Record<ProposalTrigger, string>> = {
   rate_limited: 'Its login hit its usage limit.',
@@ -91,6 +112,8 @@ export function proposalWords(
   standing?: number,
   /** Set when a Yes of the owner ran out before the move was made: it is the first line they read. */
   ranOut?: string,
+  /** Set when both logins have the switch on and the Warden asks all the same. */
+  why?: AskedWhy,
 ): MoveProposalWords {
   const who = clipAtWord(ferretInTitle(ferret), 22);
   const to = clipAtWord(proposal.to, 18);
@@ -107,9 +130,7 @@ export function proposalWords(
       why: `${clipAtWord(proposal.from, 40)} ended and needs signing in again. ${count} They move to ${clipAtWord(proposal.to, 40)} once you approve.`,
       details: [
         readyWords(proposal.to, reading),
-        reading !== undefined
-          ? 'The new login has no fresh usage reading, so the Warden needs your approval.'
-          : 'The Warden moves a ferret to another login by itself only between two logins you marked "Allow automatic moves", and these are not both marked.',
+        askedLine(reading, why),
         'This is one question for all of them. You can also move one yourself: `fy ferret move <ferret> -a <runtime>`',
       ],
       recommendation: `Approve, so the ferrets on ${clipAtWord(proposal.from, 60)} carry on from where they stopped on ${clipAtWord(proposal.to, 60)}.`,
@@ -133,9 +154,7 @@ export function proposalWords(
       ...others,
       proposal.trigger === 'verdict'
         ? 'This proposed move needs your approval, even between logins marked allowed.'
-        : reading !== undefined
-          ? 'The new login has no fresh usage reading, so the Warden needs your approval.'
-          : 'The Warden moves a ferret to another login by itself only between two logins you marked "Allow automatic moves", and these are not both marked.',
+        : askedLine(reading, why),
       `You can also move it yourself: \`fy ferret move ${proposal.sessionId} -a <runtime>\``,
     ],
     recommendation: `Approve, so ${who} carries on from where it stopped on ${clipAtWord(proposal.to, 60)}.`,
