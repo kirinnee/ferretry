@@ -110,6 +110,9 @@ describe('what the owner wrote about a task', () => {
     const both = ledger([{ message: `make it blue\n\n${onJoined}`, by }], [], ['make it blue', GO]);
     expect(await both.ownerOn('f1', task())).toEqual(['make it blue']);
     expect(await ledger([{ message: onJoined, by }], [], [GO]).ownerOn('f1', task())).toEqual([]);
+    // The next message of the same turn stands behind the reply, and is theirs as well.
+    const behind = ledger([{ message: `${onJoined}\n\nmake it blue`, by }], [], ['make it blue', GO]);
+    expect(await behind.ownerOn('f1', task())).toEqual(['make it blue']);
     // An answer pressed there with words beside it, which stand on a line of their own behind the box marker.
     const pressed = deliveryText(
       '^A7',

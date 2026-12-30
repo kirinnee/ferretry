@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import { splitBurst } from './agenda-reply.ts';
 import { AskIdSchema } from './ids.ts';
+import { cutAddedPart } from './reply-part.ts';
 
 /** The most items one call joins. */
 const ITEM_JOIN_LIMIT = 20;
@@ -74,8 +75,12 @@ export const joinedIntoMark = (reference: string): string => ` (joined into ${re
 const REPLY_ON_JOINED =
   /^The owner (?:answered|dismissed|wrote about) \^A[1-9]\d* \([^\n]* \(joined into \^A[1-9]\d*\)\)/u;
 
-/** A turn of several messages without the replies that were given on the number of a joined item: they are about that item, and about no other work. */
+/**
+ * A turn of several messages without the replies that were given on the number of a joined item: they are about that item, and about no other work. What
+ * stands behind such a reply (the next message of the turn) stays; where the reply has no end of ours to tell it by, it goes with the reply.
+ */
 export const withoutRepliesOnJoined = (turn: string): string =>
   splitBurst(turn.trim())
-    .filter(piece => !REPLY_ON_JOINED.test(piece))
+    .map(piece => (REPLY_ON_JOINED.test(piece) ? (cutAddedPart(piece).after ?? '') : piece))
+    .filter(piece => piece !== '')
     .join('\n\n');
