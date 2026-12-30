@@ -38,6 +38,7 @@ ensureDom();
 const DAEMON = 'alpha';
 /** The page's time moves only here. */
 let clock: ManualClock;
+/** Nothing new is drawn before a wait is over: where a button comes in the middle of one and must have stood, wait twice. */
 const wait = (ms: number): Promise<void> =>
   interact(async () => {
     for (let spent = 0; spent < ms; spent += 1) {
@@ -1460,7 +1461,8 @@ describe('a card whose answers stand in its own text (a chat, a list)', () => {
       await page.press('[data-yes]');
       expect(answered).toEqual([]);
       hit = page.find('[data-kind]');
-      await wait(3 * SECOND);
+      await wait(SECOND);
+      await wait(2 * SECOND);
       await page.press('[data-yes]');
       expect(answered).toEqual(['yes 1']);
     } finally {
@@ -1499,6 +1501,68 @@ describe('a card whose answers stand in its own text (a chat, a list)', () => {
     } finally {
       document.elementFromPoint = real;
     }
+  });
+
+  it('gives a card that came by itself under a finger a whole second, at the speed of life: the press every 900 ms does not count', async () => {
+    STOOD_STILL.ms = 500;
+    const page = await inChat();
+    await interact(() => sees(1));
+    // No card heard the press before: it fell where nothing stood.
+    await wait(600);
+    await wait(280);
+    await page.press('[data-yes]');
+    expect(answered).toEqual([]);
+    await wait(900);
+    await page.press('[data-yes]');
+    expect(answered).toEqual([]);
+    await wait(1_100);
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['yes 1']);
+  });
+
+  it('gives the finger that pressed See the request a whole second at the foot of an item, at the speed of life: the yes comes into its place', async () => {
+    STOOD_STILL.ms = 500;
+    list([cardOf()]);
+    const page = await here({}, () => (
+      <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>
+    ));
+    await interact(() => sees(1, 'start'));
+    await interact(() => sees(1, 'foot'));
+    await wait(600);
+    await interact(() => sees(1, 'end'));
+    await wait(450);
+    // The end counts 50 ms after this press.
+    await page.press(`footer ${look}`);
+    await wait(100);
+    await wait(700);
+    expect(page.find('footer [data-yes]')).not.toBeNull();
+    await page.press('footer [data-yes]');
+    expect(answered).toEqual([]);
+    await wait(1_100);
+    await page.press('footer [data-yes]');
+    expect(answered).toEqual(['yes 1']);
+  });
+
+  it('does not count an end that stood in sight while the text under its first line was still being read in', async () => {
+    let ends = (): void => undefined;
+    const Reads = ({ children }: { readonly children: ReactNode }) => {
+      const [reads, setReads] = useState(false);
+      ends = () => setReads(now => !now);
+      useStillReading(reads);
+      return <>{children}</>;
+    };
+    const base = cardOf();
+    const page = await inChat({ ...base, render: props => <Reads>{base.render(props)}</Reads> });
+    await interact(() => sees(1, 'start'));
+    await wait(80);
+    // The first line was seen. Now a part begins to read, and the end stands in sight over what is to come.
+    await interact(() => ends());
+    await interact(() => sees(1, 'end'));
+    await wait(3 * SECOND);
+    expect([page.find('[data-yes]'), page.find(look) !== null]).toEqual([null, true]);
+    await interact(() => ends());
+    await wait(80);
+    expect(page.find('[data-yes]')).not.toBeNull();
   });
 
   it('counts its rest from the moment it lies free: a page that closes under a finger gives the next press nothing', async () => {
