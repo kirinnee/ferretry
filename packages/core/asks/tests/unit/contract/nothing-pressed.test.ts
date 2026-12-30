@@ -5,6 +5,7 @@ import {
   nothingPressed,
   questionBackLine,
   withoutNothingPressed,
+  withoutQuestionBackLine,
 } from '../../../contract/v2/hung.ts';
 
 const FIRST = 'The owner answered ^A5 (Which bed first): chose\nFerns (ferns)\nthe front row';
@@ -45,4 +46,12 @@ test('the line a question back carries for the ferret comes off like it, and onl
   expect(
     isNothingPressedLine('Ferretry: this is a question back, so the item stays open. To answer on it: fy agenda reply'),
   ).toBe(false);
+});
+
+test('a ferret told what the owner asked another ferret has the question-back line taken off, and only that line', () => {
+  const told = `${FIRST}\n${questionBackLine('^A5')}`;
+  expect(withoutQuestionBackLine(told)).toBe(FIRST);
+  expect(withoutQuestionBackLine(told)).not.toContain('fy agenda reply');
+  const burst = `${told}\n\nThe owner answered ^A6 (Next): done\n${nothingPressed(1)}`;
+  expect(withoutQuestionBackLine(burst)).toBe(`${FIRST}\n\nThe owner answered ^A6 (Next): done\n${nothingPressed(1)}`);
 });

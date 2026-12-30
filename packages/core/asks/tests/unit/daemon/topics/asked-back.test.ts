@@ -58,7 +58,8 @@ interface Read {
     };
   };
 }
-const read = async (id: string): Promise<Read> => jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as Read;
+const read = async (id: string): Promise<Read> =>
+  jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as unknown as Read;
 
 /** An item of the ferret with a question and two options, the kind he answers by a press. */
 const itemOf = async (title: string): Promise<string> => {
