@@ -246,7 +246,8 @@ export function sendRoutes(
           message: messageWithAttachments(await prepared(id, request.message), delivered),
         });
       },
-      interrupt: async (id: string, cause?: InterruptCause) => await interruptFerret(id, cause),
+      interrupt: async (id: string, cause?: InterruptCause, by?: 'ferret') =>
+        await interruptFerret(id, cause, by === undefined),
       sends: records,
       // The same look a read takes first (a send the pane has settled), then a page cut from the index and the log's end.
       sendsPage: async (id, query) => {

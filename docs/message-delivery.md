@@ -52,6 +52,9 @@ this page, which is still how a message reaches the pane.
   a send of this session's OWN, typed by the daemon and never submitted, is not a person's: the deliverer has
   the send path finish it (`clearOwnDraft`) and goes on, or — when the Enter does not take — names it as the
   message's `waitBehind` ([below](#b144-a-ferret-idle-behind-its-own-unsent-message)).
+  Any other text in the box is somebody's to decide about, and until then every message waits. So the app shows it, under the oldest message
+  that waits for it, with **Send it** and **Clear it** (`GET /v1/ferrets/:ferretId/box` reads the text, `POST …/composer` acts, and only while
+  the box still holds exactly that text; both need `terminal.use`). A call says it in one sentence, since a spoken message that waits counts as sent.
   A ferret that has not started because the computer cannot take it yet (overloaded, low on memory or disk) waits in the
   **start line**, and its message keeps the reason `launching` — the send answer and the queue are unchanged. The true
   reason is its own small read, `GET /v1/ferrets/:ferretId/start-wait` (`{ "note": "…" }`, or `{}` when the ferret is not in
@@ -594,6 +597,10 @@ turn ended.
   holds nothing either.
 - **What stops the turn itself is not held.** The owner's Send now takes the owner's earlier waiting words with it, in order, as
   one turn (commands stay out of it); a ferret's `--now` goes when that ferret may cut this one.
+- **After the owner's stop the owner speaks first** (`OWNER_FIRST_MS`, 30 s). Voice stops the turn at the third word and the
+  sentence follows; Stop is pressed before the next message is typed. A ferret's or Ferretry's waiting message would go in
+  meanwhile and start a turn the owner's words then wait behind, so it waits until the owner's words are in, or the 30 s are
+  over. A ferret's own stop holds nobody. The daemon keeps it in memory only.
 - **A message already inside Codex when the turn was cut** (an older version handed it over, or it slipped in as the turn began)
   does not stop the others: after 5 s at a resting pane with `shut` the next message is typed, and Codex then gives out the held
   one by itself (`stopsTheOthers`, `queue/policy.ts`). With no next message it stays there until one comes.
