@@ -31,6 +31,16 @@ export const INPUT_LIST_SUBJECT = 'A secure entry is waiting: open it to fill it
 export const INPUT_LIST_WHY =
   'What it is for, and where it goes, is shown on the input itself when you open it, not in this list.';
 
+/**
+ * The one title of an `input` ask that a list does carry: a value that is NOT secret, asked for in a terminal or on a page. The Vault itself writes
+ * it, word for word, and it names no target, so a list may say it; "a secure entry" would be untrue beside a window that says "Not secret".
+ */
+export const PLAIN_INPUT_SUBJECT = 'A ferret needs an answer';
+
+/** What a list calls an `input` ask: that one fixed title, else the covering sentence. Never any other word of the ask. */
+export const inputListSubject = (title: string): string =>
+  title === PLAIN_INPUT_SUBJECT ? PLAIN_INPUT_SUBJECT : INPUT_LIST_SUBJECT;
+
 /** The words an input card had before an edit, as a list carries them: the fixed sentences, in the fields that were there. */
 const listedRevision = <Revision extends { readonly previous: { readonly subject?: string; readonly why?: string } }>(
   revision: Revision,
