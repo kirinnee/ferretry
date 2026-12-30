@@ -90,10 +90,20 @@ export interface WardenAutoMovePorts {
    * `undefined`: they were not told yet, or it cannot be known; the move is then held for the jobs. The member absent: always.
    */
   stopsJobsFrom?(): Promise<number | undefined>;
-  /** Move the ferret — same session — to `agent`. `note` opens the turn it is handed (a move made before the cut sends none: its turn is over). Throws when it did not move. */
+  /**
+   * Move the ferret — same session — to `agent`. `note` opens the turn it is handed (a resting ferret moved before the cut gets none: its turn
+   * is over). `atBreak`: it is working, so it is read once more, as the last thing before its pane goes, that it stands between two steps;
+   * `BreakPassedError` when it does not (nothing was touched). Throws when it did not move.
+   */
   move(
     sessionId: string,
-    request: { readonly agent: string; readonly from: string; readonly note?: string; readonly keep: MoveKeep },
+    request: {
+      readonly agent: string;
+      readonly from: string;
+      readonly note?: string;
+      readonly keep: MoveKeep;
+      readonly atBreak?: true;
+    },
   ): Promise<void>;
   /**
    * Resume the ferret in place — the guarded resume every Warden act shares, as the Warden's own origin — when the
@@ -253,4 +263,6 @@ export interface Considered {
   readonly moved: boolean;
   /** The owner's Yes was taken and waits for the ferret's background jobs to end: nothing was moved, and nothing is refused. */
   readonly waiting?: true;
+  /** A working ferret had begun its next step when its pane was about to go: nothing was touched, its next break is tried. */
+  readonly breakPassed?: true;
 }

@@ -60,7 +60,8 @@ async function home(
   const files = boot(fs);
   await files.reload();
   const store = new ConfigWardenConfigStore(files.port('warden'));
-  return { files, store, port: files.port('warden') };
+  const text = (): string | undefined => [...fs.snapshot()].find(([path]) => path === PATH)?.[1];
+  return { files, store, port: files.port('warden'), text };
 }
 const read = async (store: ConfigWardenConfigStore) => parseStoredWardenConfig(await store.read()).config;
 
@@ -119,6 +120,62 @@ describe('warden.yaml when something of it is in effect, or nothing was ever set
 
     should(effective.enabled).equal(false);
     should(store.unread()).equal(undefined);
+  });
+});
+
+describe('a save over a warden.yaml that does not check', () => {
+  const LAYERS = (jev: boolean) => ({ ...DEFAULT_WARDEN_CONFIG, layers: { jev, llm: false } });
+
+  it('should refuse every save and the naming, and write not a byte, when nothing is in effect', async () => {
+    const { store, text } = await home({ text: UNKNOWN_KEY + 'layers:\n  llm: true\n', kept: undefined });
+    const before = text();
+
+    await store.write(LAYERS(true), { layers: { jev: true } }, {}).then(
+      () => should.fail(undefined, undefined, 'the save was made'),
+      (cause: unknown) => should(String(cause)).containEql('cannot read warden.yaml'),
+    );
+    await store.write(LAYERS(true), { layers: { jev: true } }, { nameJevKey: true }).then(
+      () => should.fail(undefined, undefined, 'the save was made'),
+      (cause: unknown) => should(String(cause)).containEql('cannot read warden.yaml'),
+    );
+    await store.nameJevKey().then(
+      () => should.fail(undefined, undefined, 'the naming was made'),
+      (cause: unknown) => should(String(cause)).containEql('does not check'),
+    );
+
+    should(text()).equal(before);
+  });
+
+  it("should keep the owner's other lines of the section in the file when a good older copy is in effect, for a save that tightens", async () => {
+    const { store, text } = await home({
+      text: 'caps:\n  jevUsdPerDay: 0.5\n  aKeyOfALaterRelease: 1\n',
+      kept: { text: 'enabled: true\ncaps:\n  jevUsdPerDay: 0.5\n', checks: true },
+    });
+
+    await store.write(
+      { ...DEFAULT_WARDEN_CONFIG, caps: { ...DEFAULT_WARDEN_CONFIG.caps, jevUsdPerDay: 0.25 } },
+      { caps: { jevUsdPerDay: 0.25 } },
+      {},
+    );
+
+    const after = text() ?? '';
+    should(after).containEql('aKeyOfALaterRelease: 1');
+    should(after).containEql('jevUsdPerDay: 0.25');
+  });
+
+  it("should refuse a save that loosens, with the file's own problem, and leave the file as it is", async () => {
+    const { store, text } = await home({
+      text: 'layers:\n  llm: true\n  aKeyOfALaterRelease: 1\n',
+      kept: { text: 'enabled: true\nlayers:\n  jev: false\n  llm: false\n', checks: true },
+    });
+    const before = text();
+
+    await store.write(LAYERS(true), { layers: { jev: true } }, {}).then(
+      () => should.fail(undefined, undefined, 'the save was made'),
+      (cause: unknown) => should(String(cause)).containEql('aKeyOfALaterRelease'),
+    );
+
+    should(text()).equal(before);
   });
 });
 
