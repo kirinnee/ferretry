@@ -214,3 +214,9 @@
     font-size: 14px;
   }
 }
+
+/* The notes slot under the facts at the head: its boxes take no room of their own, so a slot that draws nothing leaves no gap in the head. */
+.fy-slot[data-slot='topics.notes'],
+.fy-slot[data-slot='topics.notes'] > .fy-panel {
+  display: contents;
+}
