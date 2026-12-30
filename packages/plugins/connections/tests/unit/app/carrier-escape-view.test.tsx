@@ -63,10 +63,14 @@ test('a device view under WithoutShell offers the escape for a machine in an out
     </Harness>,
   );
   const button = view.container.querySelector('[data-carrier-escape-action]');
-  expect(button?.textContent).toBe('Use the default');
+  // "Tunnel only" is the one choice with its own words and its own way back: the machine says its tunnel is up, this device
+  // cannot open it, and the one press goes to Relay.
+  expect(button?.textContent).toBe('Back to Relay');
   expect(view.container.textContent).toContain('over “Tunnel only”');
-  // The press itself: the stuck "Tunnel only" choice is cleared, and the machine is back on the Default.
+  expect(view.container.textContent).toContain(
+    'cannot open the tunnel’s address, though the machine says its tunnel is up',
+  );
   expect(preferences.preference(DAEMON)).toBe('tunnel');
   await interact(() => button?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })));
-  expect(preferences.chosen(DAEMON)).toBe(false);
+  expect(preferences.preference(DAEMON)).toBe('relay');
 });
