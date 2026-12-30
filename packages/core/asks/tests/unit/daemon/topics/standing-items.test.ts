@@ -395,6 +395,24 @@ describe('the owner is asked once, and both hear the answer', () => {
     expect(await stands()).toBe(false);
   });
 
+  test('its ferret was cleared by the owner: the answer there is told to the other alone and starts nobody, nothing opens again, the tab stays', async () => {
+    for (const end of ['answered', 'withdrawn'] as const) {
+      const { mine, theirs } = await pair();
+      const tabs = (await read(theirs)).agenda.tabs.length;
+      expect(await topics.endStanding(mine as AskId)).toBe(true);
+      expect(await topics.endStanding(mine as AskId)).toBe(false);
+      expect(await rig.service().standingItems('mara')).not.toContain(mine as AskId);
+      expect((await read(theirs)).agenda.tabs).toHaveLength(tabs);
+      expect(await topics.joinedItemSentence(mine as AskId)).toContain('and that is over');
+      if (end === 'answered') await answer(theirs);
+      else await close(theirs, 'theo', 'withdrawn');
+      await topics.standingPass();
+      expect(await heard(theirs)).toEqual([]);
+      expect(await sentTo('mara', `^${mine}`)).toEqual([]);
+      expect(await stateOf(mine)).toBe('archived');
+    }
+  });
+
   test('taken back, it counts by itself again and no longer as one that stands', async () => {
     const { mine } = await pair();
     const [{ from_ferret: ferret } = {}] = await rows('SELECT from_ferret FROM asks WHERE id = ?', [num(mine)]);

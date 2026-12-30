@@ -26,11 +26,13 @@ const isBacklog = (row: AskRow): boolean => row.type !== 'topic' && !isCardAsk(r
  * every non-interactive ferret on this machine is DISMISSED, as the owner. An interactive ferret's asks are never read.
  * Each ask goes through the owner's own dismissal (`close` as `dismissed`, by the Agenda transport acting as `host`; `ownerAction` is for the machine's own asks only) with a request id made from the ask (`agenda.clear:<id>`), so a clear
  * that is repeated or retried dismisses each ask once; an ask that cannot be closed is skipped and not counted.
+ *
+ * A question that is asked with another ferret's open one is not open, and goes all the same: else the answer there would start a ferret whose items are gone.
  */
 export class AgendaAgentClearer {
   constructor(
     private readonly agents: AgentFerretDirectory,
-    private readonly asks: Pick<AsksApiV2, 'find' | 'close'>,
+    private readonly asks: Pick<AsksApiV2, 'find' | 'close' | 'standingItems' | 'endStanding'>,
   ) {}
 
   /** What a clear would dismiss now; changes nothing. */
@@ -38,9 +40,9 @@ export class AgendaAgentClearer {
     let cleared = 0;
     let ferrets = 0;
     for (const ferret of await this.agents.agentFerrets()) {
-      const open = await this.openIds(ferret);
-      cleared += open.length;
-      if (open.length > 0) ferrets += 1;
+      const found = (await this.openIds(ferret)).length + (await this.standing(ferret).catch(() => [])).length;
+      cleared += found;
+      if (found > 0) ferrets += 1;
     }
     return { cleared, ferrets };
   }
@@ -60,6 +62,8 @@ export class AgendaAgentClearer {
           );
         if (closed) here += 1;
       }
+      for (const id of await this.standing(ferret).catch(() => []))
+        if (await this.asks.endStanding?.(id).catch(() => false)) here += 1;
       cleared += here;
       if (here > 0) ferrets += 1;
     }
@@ -80,6 +84,8 @@ export class AgendaAgentClearer {
         .filter(isBacklog)
         .map(row => row.id);
     const open = await read();
+    const standing = await this.standing(ferret);
+    const cleared = open.length + standing.length;
     let refused: unknown;
     if (!options.dryRun)
       for (const id of open)
@@ -92,9 +98,16 @@ export class AgendaAgentClearer {
           .catch((reason: unknown) => {
             refused = reason;
           });
+    // A failure here is thrown: one that still stands would start the ferret again.
+    if (!options.dryRun) for (const id of standing) await this.asks.endStanding?.(id);
     // One that somebody closed in the same moment refuses the second closing, and is closed all the same.
     if (refused !== undefined && (await read()).some(id => open.includes(id))) throw refused;
-    return { cleared: open.length, ferrets: open.length > 0 ? 1 : 0 };
+    return { cleared, ferrets: cleared > 0 ? 1 : 0 };
+  }
+
+  /** Its questions that are asked with another ferret's open one; none on a build without them. */
+  private async standing(ferret: FerretId): Promise<readonly AskId[]> {
+    return (await this.asks.standingItems?.(ferret)) ?? [];
   }
 
   private async openIds(ferret: FerretId): Promise<readonly AskId[]> {

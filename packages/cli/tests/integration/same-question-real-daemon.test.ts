@@ -75,7 +75,7 @@ const joinedAndAnswered = async (line: string | undefined, theirs: string, words
   await answered(theirs, words);
 };
 /** The owner answers `theirs`: the ferret that raised it hears that, and so does the one whose question stands with it. */
-const answered = async (theirs: string, words: string): Promise<void> => {
+const answered = async (theirs: string, words: string, heard = ['fx-gale', 'fx-heron']): Promise<void> => {
   const { etag } = JSON.parse((await daemon.call('GET', `/v1/agendas/${theirs}`)).text) as { etag: string };
   const given = await daemon.call(
     'POST',
@@ -84,7 +84,7 @@ const answered = async (theirs: string, words: string): Promise<void> => {
     { 'x-fy-request-id': crypto.randomUUID() },
   );
   expect([given.status, given.status === 200 ? '' : given.text]).toEqual([200, '']);
-  expect(sentTo(words)).toEqual(['fx-gale', 'fx-heron']);
+  expect(sentTo(words)).toEqual(heard);
 };
 const asks = (title: string, words: string, topic = title): string =>
   `type: choice\nnewTopic: ${topic}\ntitle: ${title}\noverview:\n  - { label: Context, text: "The shop has none now." }\nnow: "> ${words}\\n\\nThe shop has none now. We looked at two of them last week, and both are kept for us until Friday.\\n\\nPick one of the two, then I order it."\ntabs: not-needed\noptions:\n  - { label: First }\n  - { label: Second }\nrecommended: First\nwhy: It is cheap.\nafter: I order it.\n`;
@@ -167,6 +167,27 @@ describe('an item that was made', () => {
     await answered(theirs, 'ask for the winter price');
     expect(await waits()).toEqual([]);
     expect(await page()).not.toContain('stands with');
+  });
+
+  it('the owner puts away all a ferret has, its joined question too: the answer on the other one is told to that ferret alone and starts nobody', async () => {
+    const roof = await file('roof.yaml', asks('Paint of the roof', 'Which paint goes on the roof?'));
+    const theirs = itemIn(await ran('fx-gale', 'agenda', 'add', '--file', roof));
+    const like = await file('tin.yaml', asks('Tin on top', 'What do we paint the tin with?', 'Tin'));
+    const both = ['--same-as', theirs, '--reason', 'one paint for both'];
+    await ran('fx-heron', 'agenda', 'add', '--file', like, ...both);
+    const clear = async (dryRun: boolean) => {
+      const said = await daemon.call('POST', '/v1/agenda/clear-agents', { ferret: 'fx-heron', dryRun });
+      expect([said.status, said.status === 200 ? '' : said.text]).toEqual([200, '']);
+      return (JSON.parse(said.text) as { cleared: number }).cleared;
+    };
+    const counted = await clear(true);
+    expect(
+      stored<{ id: number }>(
+        `SELECT id FROM asks WHERE state = 'open' AND kind = 'agenda' AND from_ferret = 'fx-heron'`,
+      ),
+    ).toHaveLength(counted - 1);
+    expect(await clear(false)).toBe(counted);
+    await answered(theirs, 'the grey one', ['fx-gale']);
   });
 
   it('stopped for one like it that is another question, it goes on with --new and is told of that very one first', async () => {

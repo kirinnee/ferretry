@@ -112,6 +112,8 @@ interface ItemJoinFact {
   readonly moved: Moved;
   /** The question of the item stands with the other's, or did until it was answered. */
   readonly stands: boolean;
+  /** That has ended: it was answered there, or the owner put away all its ferret has. */
+  readonly over: boolean;
   /** It only tells, and asks nothing. */
   readonly tells: boolean;
 }
@@ -132,6 +134,7 @@ async function joinOf(
     until: fact.until,
     moved: fact.moved as Moved,
     stands: fact.stands !== undefined,
+    over: fact.stands?.done === true,
     tells: fact.stands?.tells === true,
   };
 }
@@ -182,6 +185,8 @@ export async function joinedItemSentence(ctx: TopicsContext, ref: AskRef): Promi
   const join = row === undefined ? undefined : await joinOf(ctx, row);
   if (row === undefined || join === undefined) return undefined;
   const end = idText(await itemEnd(ctx, row.id));
+  if (join.over)
+    return `${refOf(row.id)} was asked with ${askReference(end)} of another ferret, and that is over. To ask it on its own again: fy agenda merge --undo ${idText(row.id)}`;
   if (join.stands)
     return `${refOf(row.id)} stands with ${askReference(end)} of another ferret: the owner's answer there comes to you too. To ask it on its own again: fy agenda merge --undo ${idText(row.id)}`;
   return `${refOf(row.id)} was joined into ${askReference(end)}: write there (fy agenda show ${end} --yaml), or take the join back with fy agenda merge --undo ${idText(row.id)}`;
