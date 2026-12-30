@@ -5,7 +5,7 @@
  *
  * 0. a task: the FERRET that has it hears, once, while it lives, also one the owner drives: the mailbox types no message into a box that
  *    holds words (Agenda has reminded the one of an item already);
- * 1. a period later the ferret's LEAD hears, once: the nearest one above it that lives (`liveAbove`), also one the owner drives, typed as a plain message. ONE message per lead per
+ * 1. a period later the ferret's LEAD hears, once: the nearest one above it that lives (`leadOf`), also one the owner drives, typed as a plain message. ONE message per lead per
  *    look, naming up to {@link MAX_NAMED_TO_LEAD} things and "and N more": a lead with thirty finished helpers gets one message;
  * 2. after one more period the one ABOVE that one hears the same way, and so on up;
  * 3. a period after the last of them the thing is a row of the ONE machine item "Stuck work" (`stuck-item.ts`), SILENTLY: the
@@ -38,7 +38,7 @@ import {
 } from '@ferretry/plugin-board/contract';
 import { NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { declaredWaitDeadlineMs } from './detect.ts';
-import { liveAbove } from './lead.ts';
+import { leadOf } from './lead.ts';
 import { clipAtWord } from './protocol.ts';
 import { wardenTeammateToken } from './prompt.ts';
 import { latestEventMs } from './stuck-unmoved.ts';
@@ -334,8 +334,7 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
   /** Per lead, in the order met: what is due now (a message is made from it once every thing is read). */
   const due = new Map<string, { thing: Stuck; seen: StuckSeen; ended: boolean }[]>();
   /** The live lead to type to, none when the owner does not let the Warden type alone (then the owner is the lead). */
-  const leadFor = (ferret: string): string | undefined =>
-    input.mayNudge ? liveAbove(ferret, fleet)?.config.id : undefined;
+  const leadFor = (ferret: string): string | undefined => (input.mayNudge ? leadOf(ferret, fleet, true) : undefined);
   /** What the ferret that has the task hears itself, before anybody above it. */
   const own = new Map<string, { thing: Stuck; seen: StuckSeen; ended: boolean }[]>();
   const alive = (id: string): boolean => {
