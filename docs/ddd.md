@@ -47,6 +47,24 @@ The ferret names it; the owner sees it in the plan and says in words when it is 
 - `fy ddd set F12 Orders --cross "Stock=needs the free amount"`: at most two contexts and five crossings.
 - `fy ddd remove F12`.
 
+**A review started by hand** (`fy new … "review the last commit"`) has no task that names a context, so every ferret is told at its start: where
+the project has a `CONTEXTS.yaml`, a use the file does not allow is a finding of its own, never minor, and the one who asked passes it on in its
+first words. A reviewer had found such a crossing, called it minor, and it sank to a second page.
+
+## Which imports cross
+
+`git ls-files | fy ddd check -` (or `fy ddd check src/a.ts src/b.ts`) names each import that steps from a file of one context into a folder of another
+that its `uses` does not name, or past the door `through` names. **It tells and stops nothing**: its exit code is 0 either way.
+
+- It reads import lines only, at most 5,000 files of 256 KiB, on the ferret's side: no route, and the daemon opens no file.
+- A `through` that is no path in the other context ("the order event") is a sentence: nothing is held against it.
+- A file or an import of no context is passed over.
+- A crossing a task named is still told until `CONTEXTS.yaml` names the use: that is where an agreed one stands for the next ferret.
+- A name of one bare word (`events`) is a package, also where a context has a folder of that name. A quoted word that nothing takes in is no import.
+- A line that is a comment is passed over; one behind code, or a comment block without a star before the line, is read.
+- Gaps: a call over HTTP, a shared table, an import over several lines whose path stands alone on its line, an alias of a bundler (`@/stock`), PHP's `__DIR__ . '/…'`, and a
+  package name that does not hold the folder's path are not seen. "No import crosses" is no proof.
+
 After `fy task triage`, and after a plan, a ferret whose task names none is asked for one. Only the ferret that works on a thing, or its lead, sets it.
 An item Ferretry itself asks about a ferret (a permission, a merge) takes none and shows none: no ferret's words stand beside that yes.
 
@@ -55,14 +73,14 @@ An item Ferretry itself asks about a ferret (a permission, a merge) takes none a
 The plan, the ferret and the reviewer hear it through the general places ([places.md](places.md)); a page shows it in a slot it offers to every
 plugin. So Board, Agenda and Topics do not know this plugin, and with it off no page asks for anything.
 
-| Place        | What stands there                                                                                                |
-| ------------ | ---------------------------------------------------------------------------------------------------------------- |
-| Page         | a small section on a task, a topic and an item: what the context is, its folders, what it may use, each crossing |
-| Plan         | "Stays in Orders.", or one line for each crossing: a **new decision**, so that the owner's yes covers it         |
-| Ferret       | where it stands, what it may use, what is agreed, and how to say a crossing before the yes                       |
-| Reviewer     | the same border; a crossing is agreed only when the plan somebody said yes to names it                           |
-| Verbs        | after a triage or a plan of a task that names none: which contexts there are and how to name one                 |
-| `fy ddd F12` | what the context is, its folders, what it may use, each crossing                                                 |
+| Place        | What stands there                                                                                                 |
+| ------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Page         | a small section on a task, a topic and an item: what the context is, its folders, what it may use, each crossing  |
+| Plan         | "Stays in Orders.", or one line for each crossing: a **new decision**, so that the owner's yes covers it          |
+| Ferret       | where it stands, what it may use, what is agreed, and how to say a crossing before the yes                        |
+| Reviewer     | the same border; a crossing is agreed only when the plan somebody said yes to names it, else a finding of its own |
+| Verbs        | after a triage or a plan of a task that names none: which contexts there are and how to name one                  |
+| `fy ddd F12` | what the context is, its folders, what it may use, each crossing                                                  |
 
 An item with no mark of its own shows the contexts of the tasks it is about, with each of their crossings; a topic, those of its tasks. No page says
 that a thing stays inside: the plan of a task does. A tiny task that crosses a border stays tiny: its result says so.
