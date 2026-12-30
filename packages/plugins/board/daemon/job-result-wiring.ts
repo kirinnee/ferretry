@@ -103,6 +103,7 @@ export const ownItems =
           ),
         ),
         tasks: read.agenda.links.tasks,
+        by: row.raiser,
         at: row.at,
         open: row.state === 'open',
         gotIt: read.agenda.rounds.at(-1)?.action.type === GOT_IT,

@@ -162,7 +162,11 @@ export class ResultService {
     }
     // Only a lead may raise an item, so the result may stand on the lead's as well as on the holder's.
     const mine = await this.ports.items.own(ferret, task.id);
-    const leads = task.owner === ferret ? [] : await this.ports.items.own(task.owner, task.id);
+    // The lead has items about anything: only those that NAME this task can be its result (the holder's own are read as they always were).
+    const leads =
+      task.owner === ferret
+        ? []
+        : (await this.ports.items.own(task.owner, task.id)).filter(item => item.tasks.includes(task.id));
     const told = await this.toldIn(task, finish, [...mine, ...leads]);
     const since = this.ports.now() - Date.parse(finish.at);
     // Much later the folder says little about THIS work: an edit in it may be of anything since.
@@ -246,7 +250,8 @@ export class ResultService {
   async askCommit(item: OwnItem, ferret: string, key: string): Promise<boolean> {
     const fact = missingFact(item);
     if (fact === undefined) return false;
-    return (await this.ports.items.addFact?.(ferret, item.id, fact, `${key}:${item.id}`)) ?? false;
+    // On the item of whoever raised it: the lead's, when a helper holds the task.
+    return (await this.ports.items.addFact?.(item.by ?? ferret, item.id, fact, `${key}:${item.id}`)) ?? false;
   }
 
   /** He pressed Commit it on the Board's own item. */

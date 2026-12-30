@@ -346,6 +346,8 @@ const rig = (task: Task | undefined = job()) => {
     notCommitted: false as boolean | undefined,
     builtBefore: false,
     facts: [] as { item: string; line: string | undefined; offer: boolean }[],
+    /** In whose name each fact was put on an item. */
+    factBy: [] as string[],
   };
   const make = () =>
     new ResultService({
@@ -371,7 +373,8 @@ const rig = (task: Task | undefined = job()) => {
         },
         raise: async (entry, record) => void world.raised.push({ entry, record }),
         known: async entry => world.raised.some(each => each.entry === entry),
-        addFact: async (_ferret, item, fact) => {
+        addFact: async (ferret, item, fact) => {
+          world.factBy.push(ferret);
           world.facts.push({ item, line: fact.line, offer: fact.offer !== undefined });
           return true;
         },
@@ -497,6 +500,27 @@ describe('a task a helper holds: only its lead may raise an item', () => {
     world.now += 11 * 60_000;
     await service.tidy();
     should(world.heardFirst).eql([]);
+    should(world.raised).eql([]);
+  });
+  it('should not take an item of the lead that names no task as the result of this one', async () => {
+    const { world, service } = rig(held());
+    world.reach = undefined;
+    world.ownOf = { nova: [mine({ tasks: [], at: T(4) })] };
+    service.moved(ID);
+    await ended(world, service);
+    should(world.heardFirst).have.length(1);
+    world.now += 10 * 60_000 + 1_000;
+    await service.tidy();
+    should(world.raised).have.length(1);
+  });
+  it('should say that the change is not committed on the lead’s item, in the lead’s name', async () => {
+    const { world, service } = rig(held());
+    world.notCommitted = true;
+    world.ownOf = { nova: [mine({ by: 'nova' })] };
+    service.moved(ID);
+    await ended(world, service);
+    should(world.facts).eql([{ item: 'A23', line: 'The change lies in the folder, not committed.', offer: true }]);
+    should(world.factBy).eql(['nova']);
     should(world.raised).eql([]);
   });
   it('should not take an item of the helper that names a different task', async () => {
