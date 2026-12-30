@@ -39,6 +39,8 @@ export interface DeviceHolderStanding {
   readonly grants: CapabilityGrants;
   /** Absent = locked. */
   readonly unlockedUntil?: Instant;
+  /** The tags this device is held to: it reaches the ferrets a PERSON gave one of them, on the routes named for it. Absent: held to none. */
+  readonly heldTo?: readonly string[];
 }
 
 export type HolderStanding = DeviceHolderStanding | MemberHolderStanding;

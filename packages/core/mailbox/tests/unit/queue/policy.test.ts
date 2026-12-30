@@ -222,12 +222,16 @@ describe('what to deliver next, and when', () => {
     const others = [message('peer', 'agent', 0), message('peer-2', 'agent', 2), message('owner', 'human', 3)];
     const busy = { alive: true, dead: false, promptReady: false, activeWork: true } as SendPaneObservation;
     const views: PlanView[] = [{ target: TARGET }, { target: TARGET, pane: busy, sendsNow: true }];
+    let batches = 0;
     for (const view of views)
       for (const waiting of [[guest], [guest, ...others], [others[0], guest, others[1]]] as QueuedMessage[][])
         for (const seconds of [4, 60, 600]) {
           const plan = planDelivery(waiting, view, at(seconds), defaultQueueCoalesceSettings);
-          if (plan?.kind === 'batch') should(plan.members.map(member => member.id)).not.containEql('guest');
+          if (plan?.kind !== 'batch') continue;
+          batches += 1;
+          should(plan.members.map(member => member.id)).not.containEql('guest');
         }
+    should(batches).be.above(0);
     should(planDelivery([guest], { target: TARGET }, at(4), defaultQueueCoalesceSettings)).eql({
       kind: 'single',
       message: guest,

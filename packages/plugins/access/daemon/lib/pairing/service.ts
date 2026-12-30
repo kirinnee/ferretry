@@ -125,6 +125,8 @@ export interface PairingDeviceRecord {
    * rotation, when the key's age is counted from `createdAt`.
    */
   readonly keyRotatedAt?: string;
+  /** The tags this device is held to: it is known for the ferrets that carry one of them, and for nothing else. Absent: held to none. */
+  readonly heldTo?: readonly string[];
 }
 
 /** What the machine holds of one device's unlock: its form and whether it asks to unlock. */
@@ -793,6 +795,11 @@ export class PairingService {
         () => undefined,
       )
       .finally(() => this.#touching.delete(id));
+  }
+
+  /** The tags this device is held to, or nothing for one that is held to none. */
+  heldTo(id: string): readonly string[] | undefined {
+    return this.options.credentials.get(id)?.heldTo;
   }
 
   /** Whether this grant is a worker machine. Unknown and revoked ids are not. */
