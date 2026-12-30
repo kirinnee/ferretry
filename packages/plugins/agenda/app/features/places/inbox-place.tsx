@@ -21,6 +21,7 @@ import type { RequestsFeed } from './requests-feed.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
 import { answeredWord } from '../agenda/answered-by.ts';
 import { useRowMenu } from '../agenda/row-menu.tsx';
+import { JoinedItems, useJoinedItems } from './joined-items.tsx';
 import { InboxRow } from './inbox-row.tsx';
 import { NoticePile } from './notice-pile.tsx';
 import { PlaceStatus } from './place-status.tsx';
@@ -94,6 +95,8 @@ export function InboxPlace({
   // Done is the only filter that reads the closed list: the others draw from the page's one open read.
   const closed = useAskList(runtime, CLOSED_QUERY, { names: false, enabled: filter === 'done' });
   const showing = filter === 'done' ? closed : open;
+  // An item that was joined into another is put away, so the closed list does not hold it: Done says it with its Undo.
+  const joined = useJoinedItems(runtime, filter === 'done');
   // What the machine did not take is kept on this device until the owner has seen it: such an item stands first, with the reason.
   const { offered, answer, refusedOf, kept, fresh } = useRowAnswers({ runtime, shown: topics.shown, onStale });
   const rows =
@@ -166,10 +169,11 @@ export function InboxPlace({
         empty={notDone ?? (requests.clear ? EMPTY[filter] : EMPTY_BESIDE_REQUESTS[filter])}
         list={showing.list}
         // A Request put off stands under Later in the fold above this list: the list is not empty to the eye, so it says nothing is put away.
-        none={rows.length === 0 && !(filter === 'later' && requests.parked.length > 0)}
+        none={rows.length === 0 && joined.lines.length === 0 && !(filter === 'later' && requests.parked.length > 0)}
         // An open Request waits on the owner in its own group, so there is nothing to cheer (or to call done) beside it.
         pose={notDone !== undefined || !requests.clear ? undefined : filter === 'needs' ? 'cheer' : 'sit'}
       />
+      <JoinedItems lines={joined.lines} onBack={joined.reload} onOpen={onOpen} runtime={runtime} />
       <ul className="fy-asks__rows" inert={fresh}>
         {current.map(drawn)}
       </ul>

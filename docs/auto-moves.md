@@ -1,9 +1,9 @@
 # Automatic moves between allowed logins
 
 The Warden moves a ferret to another login when its own login hit a limit or ended
-(`autoMove` in `warden.yaml`). **It moves the ferret by itself only between two logins the owner marked "allowed for
-automatic moves".** Any other pair is a proposal: one approval, "Move X to Y?", and the move is made when the owner
-approves it. The owner's words (17 Dec 2026): "Move by itself, but only between logins I mark as allowed."
+(`autoMove` in `warden.yaml`). **It moves the ferret by itself between logins that are allowed for automatic moves, and every login is,
+until the owner takes it out.** With a login that was taken out it is a proposal: one approval, "Move X to Y?", and the move is made when
+the owner approves it. (Owner decision of 29 Dec 2026; before it a login had to be marked first.)
 
 ## The mark
 
@@ -11,14 +11,26 @@ approves it. The owner's words (17 Dec 2026): "Move by itself, but only between 
 
 ```yaml
 harness: claude-code
-allowAutoMove: true # omitted or false: unmarked, the default
+allowAutoMove: false # this login is kept out; omitted or true: allowed, the default
 ```
 
-- **Owner-set.** Turning it on (absent or `false` → `true`) **loosens** what the Warden may do on its own, so it is
-  judged like every loosening ([config-files.md](config-files.md), rule 2): the owner's own edit takes effect at once; an
-  edit by a ferret, a job, a member or a hand edit on the disk is **held** until the owner confirms it, and the login
-  stays unmarked meanwhile. A **new** login file that carries the mark is held the same way.
-- **Turning it off applies at once**, for anyone, and asks nobody. Deleting the file removes the mark with it.
+- **Allowed unless it says no.** Only an explicit `false` keeps a login out. A login whose file never named the key is allowed, also one made before
+  this was the default, and a new login is as every other.
+- **Taking a login out applies at once**, for anyone, and asks nobody.
+- **Letting one in again is the owner's, and so is a yes in words.** `false` → `true`, the key taken out of the file, or `true` written where nothing was said (a new
+  file too) **loosens** what the Warden may do on its own, so it is judged like every loosening ([config-files.md](config-files.md), rule 2): the owner's own edit
+  takes effect at once; an edit by a ferret, a job, a member or a hand edit on the disk is **held** until the owner confirms it, and the version before it
+  stays in effect meanwhile. Deleting the whole file is held as every removal is, so nobody lets a login in by making its file anew.
+- **A login nobody answered for waits one hour.** One quiet notice, once on a computer, names the logins nobody ever set, says from when ferrets move, and the way to the
+  switch (`daemon/lib/notices/moves-allowed.ts` in Logins). Automatic moves to and from those logins begin **one hour after that notice stands**; until then the Warden asks. A
+  notice that could not be written lets nothing move and is tried again every five minutes. A login with a written `true` moves at once. Until this was the default,
+  switching a login off took the key out of its file, so a login that was switched off then is allowed now and stands among the named ones.
+- **With the Agenda switched off no page shows that notice**, so it does not stand and no hour begins: the Warden goes on asking about those logins, and only the ones with a
+  written `true` move by themselves. Once the Agenda is on, the notice comes with the next look and its hour runs from then. Switched off after the notice stood, the hour goes on.
+- **A computer set up fresh has no hour:** the first look of the Logins plugin found no login, and that was PROVED (the files were read, none stood in the folder, a broken or held
+  one counted, and none was ever in effect). In doubt the hour runs.
+- The notice stands once two logins are there that a ferret could really go between: the same tool, the same maker and the same address. It names every login nobody ever set, those
+  that have no other one to swap with yet in a list of their own: the hour is one for the whole computer, and nothing is said again when a second one comes.
 - It is a plain key: edits change only that key and keep comments. In the app it is the **Allow automatic moves**
   switch on the login's page (the Sign-ins tab), which goes through the same reviewed change as every other edit of a login
   (`login.auto-move`), with the passkey step-up a login edit already asks off the machine. `fy config` writes it the same
@@ -29,14 +41,23 @@ allowAutoMove: true # omitted or false: unmarked, the default
 For a ferret on login **A** that it would move to login **B** (same harness and provider as before, ready, enough
 headroom, not the login that ran out — none of those rules changed):
 
-| A marked       | B marked | Result                                                                            |
-| -------------- | -------- | --------------------------------------------------------------------------------- |
-| yes            | yes      | the Warden moves it **by itself**, through the same checks an approved move makes |
-| any other pair |          | a proposal to the owner, exactly as before                                        |
+| A allowed      | B allowed | Result                                                                            |
+| -------------- | --------- | --------------------------------------------------------------------------------- |
+| yes            | yes       | the Warden moves it **by itself**, through the same checks an approved move makes |
+| any other pair |           | a proposal to the owner, exactly as before                                        |
 
-**Fail closed.** The Warden reads the mark from Logins' row for each login, and Logins publishes it only while that login's
-file is **in effect**. So these all read as unmarked, and the move is proposed: a file that does not check (the kernel keeps
-its last good version in effect, and that version's mark is never trusted), a loosening still **held** for the owner, a
+**The two must also go to the same place.** A login may name an address of its own, a company's gateway: `address`, a `…BASE_URL` among the
+variables of its tool, or the address of its Codex provider (`addressOf`, read by the notice and by the Warden alike). One nobody can tell is no "same place". Between a login with an address and
+one without it, or with another one, the Warden asks although both are allowed: a conversation of one never goes to the other unasked. A `true`
+written out on BOTH is the owner's yes to that too.
+
+**A question of the hour goes by itself.** One that was asked only because the hour after the notice ran says so: "Automatic moves begin …. Without an answer the Warden
+decides by itself from then on." When the hour is over the question is taken back first and read again, and only when nobody answered it does the ferret go on to the ordinary judgement. A
+No, also one given in that very moment, stays a No. A question asked for any other reason is never taken back like this.
+
+**Fail closed.** The Warden reads the answer from Logins' row for each login, and Logins publishes a yes only while that login's
+file is **in effect**. So these all read as not allowed, and the move is proposed: a file that does not check (the kernel keeps
+its last good version in effect, and that version's answer is never trusted), a login let in again but still **held** for the owner, a
 login Logins did not list, and a ferret whose own login is not a runtime on this machine. The list is never answered from a
 cache across a change of the mark.
 
@@ -46,11 +67,11 @@ tells the lead once with their names if they have not; a move you approved waits
 stays where it is, the reason is recorded under Recent actions, and **no proposal is raised** for it (the owner already said
 the Warden may move it; what is in the way is not a question for them).
 
-**The owner's unmark wins, right up to the move.** The marks are read again immediately before the move, after the facts and
-jobs reads and after any jobs were stopped: a mark taken away meanwhile turns the move into a proposal.
+**The owner's off wins, right up to the move.** Both logins are read again immediately before the move, after the facts and
+jobs reads and after any jobs were stopped: a login taken out meanwhile turns the move into a proposal.
 
 **The owner's No (or a not-yet answer) wins too.** A ferret the owner was already asked about (the approval is open, or was
-rejected) keeps being proposed to and is never moved by itself, even once both logins are marked. When a ferret is moved by
+rejected) keeps being proposed to and is never moved by itself, even once both logins are allowed. When a ferret is moved by
 itself for another reason, any approval still open on it is closed.
 
 An investigation's verdict that names a login (`MOVE`) is not a trigger and stays a proposal.
@@ -89,7 +110,7 @@ would move every ferret off a good login:
   close with it. The notice says to sign in again in the terminal (`claude`), because Ferretry holds no sign-in button for it.
 - **Nothing new is stored.** A login that was never marked has no entry in the health state, and a marked one uses the
   entry shape every login already uses.
-- **A move still needs the same rules**: both logins marked, or the owner's yes. The terminal's own sign-in is still never
+- **A move still needs the same rules**: both logins allowed, or the owner's yes. The terminal's own sign-in is still never
   offered as a target.
 
 **GAP (declared).** An ended **Codex** login kept in the terminal's folder is not seen: Ferretry never refreshes it, so the only

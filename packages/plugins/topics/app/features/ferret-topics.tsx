@@ -80,6 +80,7 @@ export function FerretTopics({ runtime, ferret, asked, now }: FerretTopicsProps)
           key={topic}
           now={now}
           onList={() => setPicked({})}
+          onOpenTopic={to => setPicked({ topic: to })}
           onTab={tab => setPicked({ topic, tab })}
           runtime={runtime}
           tab={picked?.tab ?? null}

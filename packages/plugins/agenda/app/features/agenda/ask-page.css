@@ -66,7 +66,7 @@
   padding: var(--gap-sm) var(--ask-inset) 0;
 }
 /* "Open the new item" can stand there alone: an item that gave way to a new one, closed without a note. */
-.fy-ask-state:not(:has(> .fy-ask-page__meta, > button, > [data-ask-sleeps])) {
+.fy-ask-state:not(:has(> .fy-ask-page__meta, > button, > [data-ask-sleeps], > [data-ask-joined])) {
   display: none;
 }
 .fy-ask-page__title {
@@ -98,7 +98,10 @@
     display: inline-block;
   }
   /* Nor over a yes that can last: its four answers stand in sight without a scroll, and that comes first. */
-  .fy-ask-sheet:is([data-lasting], :has(> .fy-ask-state > :is(.fy-ask-page__meta, button, [data-ask-sleeps])))
+  .fy-ask-sheet:is(
+      [data-lasting],
+      :has(> .fy-ask-state > :is(.fy-ask-page__meta, button, [data-ask-sleeps], [data-ask-joined]))
+    )
     .fy-ask-page__title
     > :is(.fy-item-number, [data-number-card]) {
     display: none;

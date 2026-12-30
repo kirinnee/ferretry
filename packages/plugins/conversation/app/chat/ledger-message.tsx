@@ -46,7 +46,7 @@ import { clockOfInstant } from '@ferretry/app';
 import { chipFromSender, ferretryChip, stripFraming } from './message-framing.ts';
 import { peerFrom } from './peer-message.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
-import { NotSentPanel } from './not-sent-panel.tsx';
+import { KeptHerePanel, NotSentPanel } from './not-sent-panel.tsx';
 import { isNotSent } from '../queue/not-sent.ts';
 import { effectiveQueueState } from '../queue/send-queue.ts';
 import { ContextMenu, type ContextMenuItem, type MenuAnchor } from '@ferretry/app/ui';
@@ -568,8 +568,16 @@ function useLedgerActions({
       <LedgerMoreMenu busy={busy !== null} items={items} onOpenChange={setMenuOpen} triggerRef={triggerRef} />
     );
 
+  const again = queueApi?.sendAgain;
   const panels = !enabled ? null : (
     <>
+      {again !== undefined && queueApi !== null && record.outbox?.refused === true && !reply ? (
+        <KeptHerePanel
+          onDrop={async () => await queueApi.cancel(record)}
+          onSendAgain={async () => await again(record)}
+          reason={record.outbox.reason}
+        />
+      ) : null}
       {onRetry !== undefined && isNotSent(record) ? (
         <NotSentPanel onSendAgain={async () => await onRetry(record, false)} record={record} />
       ) : null}

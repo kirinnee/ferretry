@@ -44,10 +44,19 @@ export const TOPIC_ROUTE_KEYS = [
   'PUT /v1/topics/:id',
   'POST /v1/topics/:id/close',
   'POST /v1/topics/:id/open',
+  'POST /v1/topics/:id/merge',
+  'POST /v1/topics/:id/unmerge',
   'POST /v1/topics/:id/delete',
   'GET /v1/tidy',
 ] as const;
 export type TopicRouteKey = (typeof TOPIC_ROUTE_KEYS)[number];
+
+/**
+ * Joining agenda items and taking a join back. The Agenda plugin declares and mounts them, for it is the one that shows items; the handlers are
+ * Asks' own and reach that plugin through {@link AsksApiV2.itemJoinRoutes}.
+ */
+export const ITEM_JOIN_ROUTE_KEYS = ['POST /v1/agendas/:id/merge', 'POST /v1/agendas/:id/unmerge'] as const;
+export type ItemJoinRouteKey = (typeof ITEM_JOIN_ROUTE_KEYS)[number];
 
 /** What a notice is: a raise without a question's shape (no kind, options or fields). */
 export type NoticeInput = Omit<RaiseInput, 'kind' | 'options' | 'fields'>;
@@ -238,12 +247,21 @@ export interface AsksApiV2 {
   addFact?(ref: AskRef, fact: ItemFact, meta: RequestMeta & { readonly by: string }): Promise<boolean>;
   /** The handlers of {@link TOPIC_ROUTE_KEYS}: ONLY the Topics plugin's view has them (it mounts them under its own manifest). */
   topicRoutes?: { readonly [K in TopicRouteKey]: RouteHandler };
+  /** The handlers of {@link ITEM_JOIN_ROUTE_KEYS}: ONLY the Agenda plugin's view has them (it mounts them under its own manifest). */
+  itemJoinRoutes?: { readonly [K in ItemJoinRouteKey]: RouteHandler };
   /** Live topic fields, readable by any plugin. Absence of autonomy means the owner has not answered. */
   topicFields?(
     topic: AskRef,
   ): Promise<
     { autonomy: 'own' | 'ask' | undefined; pinned: readonly { id: string; text: string }[]; title: string } | undefined
   >;
+  /**
+   * Where a topic number leads through joins: the END of the chain (a topic joined into one joined into another is the last), the number itself
+   * for a topic that was never joined. The ONE function a reader of a topic's tasks, word, pins and place for the next plan question asks.
+   */
+  topicEnd?(topic: AskRef): Promise<AskRef>;
+  /** Every topic that leads to this one through joins, this one first: the numbers whose tasks a list of this topic also holds. */
+  topicsJoinedAll?(topic: AskRef): Promise<readonly AskRef[]>;
   /**
    * Whether topics are on for ONE ferret, read for a RIGHT (a merge, a plan): off, or a switch that cannot be read, is false, so the stored word counts as "ask".
    * Absent while the Topics plugin is not live (then no topic has a stored word to read at all).

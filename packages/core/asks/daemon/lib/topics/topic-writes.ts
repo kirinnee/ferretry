@@ -25,6 +25,7 @@ import { numberOf, whoOf } from './service-parts.ts';
 import { fitsOrRefuse, objectOf, createdOf, replacedOf, replacedExistingOf } from './write-parts.ts';
 import type { TopicsContext } from './context.ts';
 import { maskedTexts, newestOfNeighbours, ofNeighbours, OTHERS_READ } from './neighbours.ts';
+import { standing } from './other-questions.ts';
 
 export async function createTopic(
   ctx: TopicsContext,
@@ -72,18 +73,23 @@ export async function createTopic(
   });
 }
 
-/** The verdicts as a refusal may show them: the words of another ferret with every saved secret masked. */
+/** The verdicts as a refusal may show them: the words of another ferret with every saved secret masked, and whether that ferret has ended. */
 const readable = async (ctx: TopicsContext, verdicts: readonly NearVerdict[]): Promise<readonly NearVerdict[]> => {
   const theirs = verdicts.filter(verdict => !verdict.own);
   const masked = await maskedTexts(
     ctx,
     theirs.flatMap(({ item }) => [item.title, item.ask]),
   );
+  const stands = await Promise.all(
+    theirs.map(async ({ item }) => (item.from === undefined ? undefined : await standing(ctx, item.from))),
+  );
   return verdicts.map(verdict => {
-    const at = theirs.indexOf(verdict) * 2;
-    return at < 0
-      ? verdict
-      : { ...verdict, item: { ...verdict.item, title: masked[at] ?? '', ask: masked[at + 1] ?? '' } };
+    const at = theirs.indexOf(verdict);
+    if (at < 0) return verdict;
+    const words = { title: masked[at * 2] ?? '', ask: masked[at * 2 + 1] ?? '' };
+    const stand = stands[at];
+    const gone = stand?.state === 'ended-led' ? { above: stand.above } : stand?.state === 'ended' ? {} : undefined;
+    return { ...verdict, item: { ...verdict.item, ...words, ...(gone === undefined ? {} : { gone }) } };
   });
 };
 
@@ -207,7 +213,7 @@ export async function nearOpen(
       title: row.title,
       ask: row.why,
       from: row.raiser,
-      // An own item on no topic counts as being on this one (the looser measure); another ferret's on none is on none.
+      // An item on no topic stands under its own number (`no-topic.ts`), so it is never on this one. Only a row from before that has none at all.
       card: row.topic_id === null ? (row.raiser === by ? topic : undefined) : idText(row.topic_id),
       ...(row.has_page === 1 ? { page: true } : {}),
       ...(row.answered === 1 ? { answered: true } : {}),
@@ -258,7 +264,7 @@ export async function replaceTopic(
         urgency: row.urgency,
       };
       // An archived topic written again is back (nothing was deleted).
-      return { write, reopen: row.state === 'archived' };
+      return { write, reopen: row.state === 'archived', spoke: isOwner(by) };
     },
   );
 }

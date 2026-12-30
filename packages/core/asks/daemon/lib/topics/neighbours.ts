@@ -1,10 +1,10 @@
 /**
- * THE OTHER FERRETS OF ONE PROJECT: whose open topics and items a ferret is told of. A ferret of another
+ * THE OTHER FERRETS OF ONE PROJECT: whose open topics and items a ferret is told of, and on whose topics its own items may stand. A ferret of another
  * project is never one, nor is one the Warden started (what it asks is read as a notice, never plain). A ferret whose record cannot be
- * read is in no project, so nothing of it is shown. Ferrets with no project are neighbours of each other.
+ * read is in no project, so nothing of it is shown. No project is no common one, so a ferret without one has no neighbours.
  */
 import type { AskId } from '../../../contract/v2/index.ts';
-import { idText } from '../store/rows.ts';
+import { type AskDb, idText } from '../store/rows.ts';
 import type { TopicsContext } from './context.ts';
 
 /** What Ferrets writes for a ferret that works outside every project (a record from before the stamp has none). */
@@ -39,7 +39,7 @@ async function projectOf(ctx: TopicsContext, ferret: string): Promise<string | u
 async function neighbours(ctx: TopicsContext, by: string, other: string): Promise<boolean> {
   if (ctx.deps.ferretFacts === undefined) return true;
   const [mine, theirs] = await Promise.all([projectOf(ctx, by), projectOf(ctx, other)]);
-  return mine !== undefined && mine !== WARDENS && mine === theirs;
+  return mine !== undefined && mine !== WARDENS && mine !== NO_PROJECT && mine === theirs;
 }
 
 /** The rows of `by` itself and of its neighbours, in the order they came. */
@@ -60,6 +60,23 @@ export const newestOfNeighbours = async <Row extends { readonly raiser: string }
   by: string,
   rows: readonly Row[],
 ): Promise<readonly Row[]> => (await ofNeighbours(ctx, by, rows)).slice(0, OTHERS_COMPARED);
+
+/**
+ * Whether a ferret's item may stand on a topic it does not lead: an OPEN one that a ferret of its project made. The topic's own text stays its
+ * lead's, a topic of a plugin or of the program takes nobody's, and one that is put away is not opened again by another ferret. A sub-ferret
+ * never gets here: it raises nothing (`checkRaiseAuthority`, the route's own refusal), and is refused once more by its record.
+ */
+export const takesItemsOf = async (
+  ctx: TopicsContext,
+  by: string,
+  topic: Pick<AskDb, 'kind' | 'state' | 'raised_by' | 'raise_key' | 'raiser'>,
+): Promise<boolean> =>
+  topic.kind === 'topic' &&
+  topic.state === 'open' &&
+  topic.raised_by === 'agent' &&
+  topic.raise_key === null &&
+  (await ctx.deps.isHelper?.(by)) !== true &&
+  (await neighbours(ctx, by, topic.raiser));
 
 /** The open topics of the neighbours: how many, and the newest by title. Titles are another ferret's words: masked here, drawn on one line by the page. */
 export interface NeighbourTopics {

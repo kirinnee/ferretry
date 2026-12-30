@@ -99,6 +99,19 @@ describe('the agenda context Asks binds from agenda.context, over real lineage',
     expect(await down.facts?.('gone')).toBeUndefined();
   });
 
+  test('the project a ferret was started in: from its record; none for one that names none, one nobody knows, one that cannot be read and no Ferrets', async () => {
+    const known: Record<string, object> = { started: { projectId: 'garden' }, plain: {} };
+    const get: AgendaFerretsContext['get'] = async id =>
+      id in known ? ({ id, mode: 'auto', updatedAt: '1', ...known[id] } as never) : undefined;
+    const ctx = bind({ ferrets: { ...ferrets, get } });
+    expect(await ctx.projectOf('started')).toBe('garden');
+    expect(await ctx.projectOf('plain')).toBeUndefined();
+    expect(await ctx.projectOf('ghost')).toBeUndefined();
+    const down = bind({ ferrets: { ...ferrets, get: async () => Promise.reject(new Error('down')) } });
+    expect(await down.projectOf('started')).toBeUndefined();
+    expect(await bind({}).projectOf('started')).toBeUndefined();
+  });
+
   test('a focus task comes from Board; with Board off a ferret has none', async () => {
     expect(await bind({ board }).focus.focusOf('lead')).toEqual({ id: 'F12' });
     expect(await bind({ board }).focus.focusOf('child')).toBeNull();

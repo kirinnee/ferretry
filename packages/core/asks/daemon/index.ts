@@ -32,6 +32,7 @@ import {
   type StandingTopicInput,
 } from '../contract/v2/index.ts';
 import { OutboxDrainer } from './lib/drainer.ts';
+import { idNumber, idText } from './lib/store/rows.ts';
 import { OUTBOX_TRIES, REVIVE_WINDOW_MS } from './lib/store/outbox-tries.ts';
 import { asksArchivable } from './lib/retention/index.ts';
 import { withTopics } from './lib/retention/topics-archivable.ts';
@@ -179,6 +180,7 @@ export default implementDaemon(manifest, {
       isHelper: async ferret => await isSubFerret(context.subFerrets, ferret),
       isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret),
       nameOf: async ferret => await callName(ferret),
+      projectOf: async ferret => await context.projectOf(ferret),
       ferretFacts: async ferret => await context.facts?.(ferret),
       // The lead of a topic the owner closed is told once, quietly: held, so a stopped ferret is not started by it.
       tell: async (ferret, text, sendId) => {
@@ -350,7 +352,7 @@ export default implementDaemon(manifest, {
       },
     });
     // The topic object's six routes are the Topics plugin's to mount (its manifest declares them); the handlers are built here, over the one
-    // service, and given to that plugin's view alone. The agenda's routes stay Asks'.
+    // service, and given to that plugin's view alone; the two that join items go to the Agenda plugin's the same way. The agenda's other routes stay Asks'.
     const objectRoutes = splitObjectRoutes(
       topicRoutes(
         topics,
@@ -381,6 +383,10 @@ export default implementDaemon(manifest, {
             agendaOn,
             refuseRaise,
             finishAgenda: (ref, result, meta, ack) => topics.finishAgenda(ref, result, meta, ack),
+            joinedItem: {
+              sentence: async ref => await topics.joinedItemSentence(ref),
+              say: async (ref, words, meta) => await topics.addWords('asks', ref, words, meta),
+            },
           },
           { now },
         ),
@@ -423,6 +429,7 @@ export default implementDaemon(manifest, {
           leadsNow: (raiseKey, leads) => v2.leadsNow(needer.id, raiseKey, leads),
           touchTopic: topic => topics.touch(topic),
           ...(needer.id === 'topics' ? { topicRoutes: objectRoutes.topics } : {}),
+          ...(needer.id === 'agenda' ? { itemJoinRoutes: objectRoutes.itemJoins } : {}),
           readTopic: topic => topics.readTopic(topic, { existing: false }),
           readAgenda: agenda => topics.readAgenda(agenda, { existing: false }),
           openTaskLinks: async (after, limit) => {
@@ -461,6 +468,9 @@ export default implementDaemon(manifest, {
           requestPush: ref => requests.push(ref),
           // The permission gate: with the Topics plugin off, no topic has a stored permission to read (it counts as `ask`) and none is applied.
           topicFields: async topic => (topicsLive() ? await fields.topicFields(topic) : undefined),
+          topicEnd: async topic => (topicsLive() ? idText(await topics.topicEnd(idNumber(topic))) : topic),
+          topicsJoinedAll: async topic =>
+            topicsLive() ? (await topics.topicsJoinedAll(idNumber(topic))).map(idText) : [topic],
           // For a right the switch reads the other way from a raise: one that cannot be read is off (nothing is granted on a guess).
           topicsOnFor: async ferret => await topicsOn(ferret).catch(() => false),
           // ABSENT while the plugin is not live (asked at each call): Board then refuses the owner's press ("this build cannot record a

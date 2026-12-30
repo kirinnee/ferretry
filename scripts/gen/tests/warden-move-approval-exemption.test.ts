@@ -38,6 +38,17 @@ for (const [file, area] of [
   });
 }
 
+test('the row about the hour before automatic moves reaches the store of Asks and nothing else of it', () => {
+  const hour = `${warden.dir}/tests/integration/moves-after-the-hour.test.ts`;
+  const allowed = { ...edge('tests/support/daemon/asks-db-rig.ts', 'tests'), from: hour };
+  expect(refusal(allowed)).toBeUndefined();
+  expect(refusal({ ...edge('daemon/adapters/store/retention-db.ts', 'daemon'), from: hour })).toBeDefined();
+  expect(refusal({ ...edge('tests/support/daemon/asks-half.ts', 'tests'), from: hour })).toBeDefined();
+  expect(refusal({ ...allowed, from: `${warden.dir}/daemon/asks.ts`, fromArea: 'daemon' })).toBeDefined();
+  expect(refusal({ ...allowed, fromPkg: { ...warden, name: '@ferretry/plugin-other' } })).toBeDefined();
+  expect(refusal({ ...allowed, toPkg: { ...asks, name: '@ferretry/core-other' } })).toBeDefined();
+});
+
 test('the exemption grants no other Asks implementation or test path', () => {
   expect(refusal(edge('daemon/lib/service.ts', 'daemon'))).toBeDefined();
   expect(refusal(edge('tests/support/daemon/asks-half.ts', 'tests'))).toBeDefined();

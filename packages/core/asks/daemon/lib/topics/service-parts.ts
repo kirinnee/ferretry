@@ -39,6 +39,8 @@ export interface SummaryRow {
   readonly close_reason: CloseReason | null;
   /** When its document was last written (a rewrite, a new round). */
   readonly changed_at: string;
+  /** The ferret whose item it is, when that is not the topic's lead. */
+  readonly theirs: string | null;
 }
 
 /** The later of two instants (an empty one is no instant): ISO instants of one clock order as text. */

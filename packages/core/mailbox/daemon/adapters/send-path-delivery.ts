@@ -1,6 +1,14 @@
 import { AGENT_ORIGIN, type LaunchOrigin, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import type { QueueDelivery, QueueTransport } from '../lib/queue/index.ts';
-import type { DeliveryView, HandOver, OwnDraft, QueueAuthor, SendResult } from '../../contract/index.ts';
+import { OWNER_FIRST_MS } from '../../contract/index.ts';
+import type {
+  DeliveryView,
+  HandOver,
+  InterruptCauseLog,
+  OwnDraft,
+  QueueAuthor,
+  SendResult,
+} from '../../contract/index.ts';
 import type { SendMessageRequest } from '../lib/delivery/service.ts';
 import type { SendTracker } from '../lib/delivery/tracker.ts';
 import type { LedgerFate as SendFate } from '../../contract/index.ts';
@@ -231,6 +239,7 @@ export class SendPathDeliveryView {
     private readonly repository: Pick<SendRepository, 'read'>,
     private readonly terminal: Pick<SendTerminal, 'observe' | 'sendsNow' | 'queueGate'>,
     private readonly gate: Pick<SendLaunchGate, 'launching'>,
+    private readonly stops?: Pick<InterruptCauseLog, 'ownerStoppedAt'>,
   ) {}
 
   async view(id: SessionId): Promise<DeliveryView> {
@@ -247,6 +256,8 @@ export class SendPathDeliveryView {
         : gate === 'shut' && !pane.activeWork
           ? { queueShut: true as const }
           : {};
+    // Only where messages wait for the turn: any other harness takes the owner's words into a running turn, whoever began it.
+    const ownerStoppedAt = gate === undefined ? undefined : this.stops?.ownerStoppedAt(id);
     // A ferret still STARTING has no pane yet (its start may even be waiting in the start line), so a message sent to it
     // is held until it can take it: typed now it would be refused as "no live agent to type into" and fail for good.
     // Only a start THIS process makes is waited for: a `starting` record a restart left behind is never finished by anyone.
@@ -257,6 +268,7 @@ export class SendPathDeliveryView {
       launching,
       ...(sendsNow === true ? { sendsNow: true } : {}),
       ...own,
+      ...(ownerStoppedAt === undefined ? {} : { ownerFirstUntil: ownerStoppedAt + OWNER_FIRST_MS }),
     };
   }
 }

@@ -115,8 +115,8 @@ export const rankDecisions = (input: {
   readonly tasks: readonly Task[];
   readonly index: BoardIndex;
   readonly agendas: readonly OpenAgenda[];
-  /** Keep only the decisions that block a task of this topic, or are asked on it. */
-  readonly topic?: string | undefined;
+  /** Keep only the decisions that block a task of this topic, or are asked on it: the topic and every topic joined into it. */
+  readonly topic?: readonly string[] | undefined;
 }): readonly RankedDecisionView[] => {
   const { tasks, index, agendas, topic } = input;
   const byAgenda = new Map(agendas.map(agenda => [`ask:${agenda.id}`, agenda]));
@@ -138,10 +138,11 @@ export const rankDecisions = (input: {
   if (topic === undefined) return views;
   return views.filter(
     view =>
-      view.ask?.topic === topic ||
+      (view.ask !== null && topic.includes(view.ask.topic)) ||
       view.blocked.some(id => {
         const task = index.get({ id });
-        return task !== undefined && effectiveTopicOf(task, index)?.id === topic;
+        const placed = task === undefined ? undefined : effectiveTopicOf(task, index)?.id;
+        return placed !== undefined && topic.includes(placed);
       }),
   );
 };
