@@ -1,6 +1,7 @@
 # Public HTTPS reads
 
-`kernel.publicWeb.get(url, limits)` is available only when Registry declares `permissions.publicWeb`.
+`kernel.publicWeb.get(url, limits)` is available only to Registry and Loops, which declare `permissions.publicWeb`
+(Loops: a page a ferret watches with nobody's yes, while it may not run commands unasked).
 It makes credential-free GET requests to HTTPS on port 443, with the fixed `PublicWeb/1` user agent.
 Only Accept is caller-controlled. Each hop resolves its name once, refuses
 the whole answer if any address is not public, and connects only to a checked address. TLS verifies
