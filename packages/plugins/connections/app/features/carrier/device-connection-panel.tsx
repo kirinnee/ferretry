@@ -10,6 +10,7 @@
 import type { DaemonList, PairedDaemon } from '@ferretry/app';
 import { createElement, useSyncExternalStore } from 'react';
 import type { CarrierPreferenceStore } from '../../lib/carrier-preference.ts';
+import type { TunnelCheck } from '../../lib/tunnel-blocked.ts';
 import { settingOf } from '../../lib/carrier-preference.ts';
 import { LinkModeStatus, type LinkModeStatusSource } from '../link-quality/link-mode-status.tsx';
 import { directAddresses } from '../../carriers/router.ts';
@@ -26,6 +27,8 @@ export interface DeviceConnectionPorts {
   readonly linkMode?: LinkModeStatusSource;
   /** Whether this build can dial WebRTC at all. */
   readonly webrtc: boolean;
+  /** Whether this device can open one machine's tunnel; absent where nothing can: "Tunnel only" is then kept unchecked. */
+  readonly checkTunnel?: ((daemonId: string) => Promise<TunnelCheck>) | undefined;
 }
 
 const machineName = (daemon: PairedDaemon): string => daemon.machine;
@@ -34,7 +37,14 @@ const machineName = (daemon: PairedDaemon): string => daemon.machine;
 const publishesTunnel = (daemon: PairedDaemon): boolean =>
   daemon.carriers.some(carrier => (carrier as { kind?: unknown } | null)?.kind === 'tunnel');
 
-export function DeviceConnectionPanel({ daemons, preferences, drops, linkMode, webrtc }: DeviceConnectionPorts) {
+export function DeviceConnectionPanel({
+  daemons,
+  preferences,
+  drops,
+  linkMode,
+  webrtc,
+  checkTunnel,
+}: DeviceConnectionPorts) {
   const list = useSyncExternalStore(daemons.subscribe, daemons.snapshot, daemons.snapshot);
   const chosen = useSyncExternalStore(
     listener => preferences.subscribe(() => listener()),
@@ -62,6 +72,7 @@ export function DeviceConnectionPanel({ daemons, preferences, drops, linkMode, w
           availability: {
             webrtc,
             tunnelPublished: publishesTunnel(daemon),
+            checkTunnel: checkTunnel === undefined ? undefined : () => checkTunnel(daemon.daemon),
             directNote: directNote(directAddresses(daemon)),
           },
         }),

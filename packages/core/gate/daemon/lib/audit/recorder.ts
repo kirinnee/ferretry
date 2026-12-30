@@ -1,4 +1,10 @@
-import { type CallStanding, decodeParameter, type RecordedCall, type SecretSendNote } from '@ferretry/kernel/contract';
+import {
+  type CallStanding,
+  type ConfigReturnNote,
+  decodeParameter,
+  type RecordedCall,
+  type SecretSendNote,
+} from '@ferretry/kernel/contract';
 import { type AuditDetail, type AuditDraft, auditKind, type AuthenticatedCredential } from '../../../contract/index.ts';
 import { agentAuditDetail, auditActorOf, auditOutcomeOf, routeAuditDraft } from './policy.ts';
 import { AUDITED_ROUTES, type AuditedRouteRule } from './routes.ts';
@@ -59,6 +65,29 @@ export function secretSentDraft(note: SecretSendNote): AuditDraft {
     subject: note.secret,
     outcome: note.outcome === 'completion' || note.outcome === 'status' ? 'succeeded' : 'failed',
     detail: { plugin: note.plugin, host: note.host, outcome: note.outcome },
+    cause: 'daemon',
+  };
+}
+
+/**
+ * The record one change put back by the daemon alone leaves (`Admission.configReturned`): `fleet.configured`, `action:
+ * ferret-ask-return`, subject the ask's id, detail the titles of what was touched (and, when some did not go back, of those
+ * that stayed). The machine did it, nobody pressed: the actor is the host and the cause the daemon's. Never a value.
+ */
+export function configReturnedDraft(note: ConfigReturnNote): AuditDraft {
+  const stayed = note.outcome === 'stayed';
+  return {
+    event: auditKind('fleet.configured'),
+    actor: { kind: 'host' },
+    subject: note.ask,
+    outcome: stayed ? 'failed' : 'succeeded',
+    detail: {
+      action: 'ferret-ask-return',
+      names: joinedWithin(note.names, AUDIT_TEXT_MAX),
+      ...(stayed && note.stayed !== undefined && note.stayed.length > 0
+        ? { stayed: joinedWithin(note.stayed, AUDIT_TEXT_MAX) }
+        : {}),
+    },
     cause: 'daemon',
   };
 }

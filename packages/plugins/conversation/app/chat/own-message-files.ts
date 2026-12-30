@@ -13,7 +13,7 @@
  *  - any other path leaves the text whole, as the person wrote it.
  */
 
-import { ownWordsOf, withOwnWords } from '@ferretry/core-asks/contract/v2';
+import { canEditOwnWords, ownWordsOf, withOwnWords } from '@ferretry/core-asks/contract/v2';
 import { parseMessageAttachments } from '@ferretry/core-mailbox/contract';
 
 /** One file of the message: fetchable when it has an `attachmentId`, a named chip otherwise. */
@@ -110,17 +110,22 @@ const readListed = (
 export const showsStoredPicture = (files: OwnMessageFiles): boolean =>
   files.attachments.some(file => file.attachmentId !== undefined && file.mime.startsWith('image/'));
 
+/** Edit of a message that waits: the words its box opens with, and the whole text again with other words in it. */
+export interface MessageEdit {
+  readonly words: string;
+  readonly saved: (words: string) => string;
+}
+
 /**
- * What Edit of a message that waits opens with, and the whole text again with other words in it: the item it is about and the list of its
- * files are the program's, so they are not in the box and stand as they were. `files`: as {@link readOwnMessageFiles} read them.
+ * The item a message is about and the list of its files are the program's, so they are not in the box and stand as they were. `files`: as
+ * {@link readOwnMessageFiles} read them. `undefined`: more than one message in one, whose words no single box can hold; it has no Edit.
  */
-export const editOf = (
-  text: string,
-  files: OwnMessageFiles | null,
-): { readonly words: string; readonly saved: (words: string) => string } => {
+export const editOf = (text: string, files: OwnMessageFiles | null): MessageEdit | undefined => {
   const message = files === null ? text : files.message;
+  if (!canEditOwnWords(message)) return undefined;
   return {
     words: ownWordsOf(message),
-    saved: words => `${withOwnWords(message, words)}${files?.list ?? ''}`,
+    // It can be edited, so there is a text for every edit; the message itself is the one that loses nothing.
+    saved: words => `${withOwnWords(message, words) ?? message}${files?.list ?? ''}`,
   };
 };

@@ -240,6 +240,33 @@ describe('the slots other plugins fill', () => {
   });
 });
 
+describe('the notes slot under the facts at the head', () => {
+  it('places a panel under the goal and the health line, handing it the topic and the stamp, and draws nothing where none is placed', async () => {
+    const drawn: Record<string, unknown>[] = [];
+    const world = topicWorld();
+    world.topic = topicRead({ goal: 'Beans all summer.' });
+    mounted = await mountShell(
+      <TopicShell panels={{ 'topics.notes': [{ plugin: 'any', id: 'note', view: probe('note', drawn) }] }}>
+        <TopicPage now={NOW} onBack={() => undefined} runtime={world.runtime} topic="A1" />
+      </TopicShell>,
+    );
+    await spin();
+    const root = mounted.container as HTMLElement;
+    const head = root.querySelector('.fy-topic__head') as HTMLElement;
+    const note = head.querySelector('[data-slot="topics.notes"] [data-probe="note"]');
+    expect(note).not.toBeNull();
+    const after = (first: Element | null, second: Element | null): boolean =>
+      ((first?.compareDocumentPosition(second as Node) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(after(head.querySelector('[data-topic-goal]'), note)).toBe(true);
+    expect(after(head.querySelector('.fy-topic__meta'), note)).toBe(true);
+    expect(drawn[0]).toMatchObject({ subject: 'A1' });
+    expect(typeof drawn[0]?.stamp).toBe('string');
+    await mounted.unmount();
+    mounted = null;
+    expect((await draw(topicWorld())).querySelector('[data-slot="topics.notes"]')).toBeNull();
+  });
+});
+
 describe('the tab follows the address on the same mount, and the page stays live without events', () => {
   it('moves to another `?tab=` when the address moves', async () => {
     const world = topicWorld();
