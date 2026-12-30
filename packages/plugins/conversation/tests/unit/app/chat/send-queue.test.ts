@@ -240,6 +240,51 @@ describe('joinQueue', () => {
       expect(joinQueue([typed], [message()], new Set(['m1']))[0]?.withdrawn).toBe(true);
     });
 
+    test('of an answer nothing was typed of: it waits, with its own words, until its next try stands for it, and is never there twice', () => {
+      const by = { kind: 'owner', feature: 'Asks' } as const;
+      const id = 'deliver:an_1';
+      const answer = (over: Partial<Record<keyof QueuedMessage, unknown>> = {}) =>
+        message({ id, by, text: 'chose ferns', state: 'failed', failure: 'its agent stopped; send it again', ...over });
+      const taken = row({
+        sendId: id,
+        withdrawn: true,
+        message: 'chose ferns\n\na letter',
+        by: { kind: 'owner', feature: 'Several' },
+      });
+      const ended = row({ sendId: id, fate: 'timed_out', unaccountedReason: 'ferret_ended', message: 'chose ferns' });
+      const seen = (rows: readonly LedgerSendRecord[]) =>
+        rows.map(at => [at.sendId, at.message, at.answerWaits, at.withdrawn]);
+
+      // Its row was taken back, never made, or ended with the ferret; the ferret is stopped, or runs.
+      for (const ledger of [[taken], [], [ended]]) {
+        expect(seen(joinQueue(ledger, [answer()], new Set(), true))).toEqual([
+          [id, 'chose ferns', 'stopped', undefined],
+        ]);
+        expect(seen(joinQueue(ledger, [answer()]))).toEqual([[id, 'chose ferns', 'again', undefined]]);
+        const second = answer({ id: `${id}~2`, state: 'queued' });
+        expect(joinQueue(ledger, [answer(), second]).map(at => at.sendId)).toEqual([`${id}~2`]);
+        const third = answer({ id: `${id}~3`, state: 'typing' });
+        expect(joinQueue(ledger, [answer(), answer({ id: `${id}~2` }), third]).map(at => at.sendId)).toEqual([
+          `${id}~3`,
+        ]);
+        // Another answer's try takes nothing away.
+        expect(joinQueue(ledger, [answer(), answer({ id: 'deliver:an_10~2' })])).toHaveLength(2);
+      }
+      // Taken back on this device: gone. Typed and lost, or perhaps landed: that is said, never "waits".
+      expect(joinQueue([taken], [answer()], new Set([id]), true)[0]).toMatchObject({ withdrawn: true });
+      for (const fate of ['timed_out', 'unaccounted'] as const)
+        expect(joinQueue([row({ sendId: id, fate })], [answer()], new Set(), true)[0]).toMatchObject({ fate });
+      expect(
+        joinQueue([row({ sendId: id, fate: 'timed_out' })], [answer()], new Set(), true)[0]?.answerWaits,
+      ).toBeUndefined();
+      // A typed message, and one of a ferret, keep today's words.
+      for (const other of [message({ state: 'failed' }), message({ state: 'failed', sender: 'agent', from: 'abc' })])
+        expect(joinQueue([], [other, message({ id: 'm1~2' })], new Set(), true).map(at => at.answerWaits)).toEqual([
+          undefined,
+          undefined,
+        ]);
+    });
+
     // The first is a typed message, or an answer on an item, which names a part of Ferretry itself.
     for (const first of [{ kind: 'owner' }, { kind: 'owner', feature: 'Asks' }] as const)
       test(`of a turn of several, ${'feature' in first ? 'an answer' : 'a message'} first: while they wait each stands with its own words, files and author, at every try, and none twice`, () => {

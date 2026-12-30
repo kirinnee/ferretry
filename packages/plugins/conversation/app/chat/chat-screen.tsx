@@ -60,7 +60,7 @@ import { useLiveFerretStream } from './live-ferret-stream.ts';
 import { DRAFT_LINGER_MS, type HeldDraft } from './reply-draft.ts';
 import { type ConversationDrawMemory, drawConversation, emptyDrawMemory } from './conversation-draw.ts';
 import { readSendAnchors, writeSendAnchors } from './send-anchors.ts';
-import { type ChatSession, unreadChatSession } from './chat-session.ts';
+import { type ChatSession, TERMINAL_STATUSES, unreadChatSession } from './chat-session.ts';
 import { queueWatcher, sendCanceller, sendRetrier, sendSubmitter } from './chat-send-actions.ts';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import { landedIdsShown, machineLandedIds, machineShownIds } from './waiting-fold.ts';
@@ -304,7 +304,11 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     () => outboxAll.filter(entry => entry.daemonId === daemonId && entry.ferretId === ferretId),
     [outboxAll, daemonId, ferretId],
   );
-  const machineSends = useMemo(() => joinQueue(sends, queue, takenBackIds()), [sends, queue]);
+  const ferretStopped = status !== undefined && TERMINAL_STATUSES.has(status);
+  const machineSends = useMemo(
+    () => joinQueue(sends, queue, takenBackIds(), ferretStopped),
+    [sends, queue, ferretStopped],
+  );
   // What the machine's rows alone would show: this device's row stays, under the send id, until then.
   const machineShown = useMemo(() => machineShownIds(entries, machineSends, Date.now()), [entries, machineSends]);
   const machineLanded = useMemo(() => machineLandedIds(entries, machineSends, Date.now()), [entries, machineSends]);

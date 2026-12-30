@@ -117,6 +117,8 @@ export const settledForm = (
   if (expanded.has(record.sendId)) return 'expanded';
   // Never sent: it waits for a press, so it stands whole until it is sent again or put away.
   if (isNotSent(record)) return 'fresh';
+  // An answer that waits is still on its way: whole, until its next try stands for it.
+  if (record.answerWaits !== undefined) return 'fresh';
   const since = settledSince(record);
   return since !== undefined && nowMs - since < SETTLED_FRESH_MS ? 'fresh' : 'slim';
 };
