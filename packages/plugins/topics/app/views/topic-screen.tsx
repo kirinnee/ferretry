@@ -62,6 +62,19 @@ export function createTopicScreen(client: PluginClient) {
     }, [topic.success]);
     if (!topic.success) return null;
     const tab = new URLSearchParams(search).get('tab');
-    return <TopicPage onBack={back} onTab={writeTab} runtime={runtime} tab={tab} topic={topic.data} />;
+    const openTopic = (to: string): void => {
+      const target = href(daemon, 'topics', 'topic', { topic: to });
+      if (target !== undefined) navigate(target);
+    };
+    return (
+      <TopicPage
+        onBack={back}
+        onOpenTopic={openTopic}
+        onTab={writeTab}
+        runtime={runtime}
+        tab={tab}
+        topic={topic.data}
+      />
+    );
   };
 }
