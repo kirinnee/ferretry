@@ -1083,6 +1083,16 @@ flag	new --teammate-fallback
 flag	new --turn-timeout
 flag	new -a
 flag	new -f
+flag	notice follow --json
+flag	notice follow --on
+flag	notice follow --session
+flag	notice ls --json
+flag	notice take --json
+flag	notice unfollow --json
+flag	notice unfollow --session
+flag	notice wait --json
+flag	notice wait --until
+flag	notice wait --why
 flag	notify --body
 flag	notify --buzz
 flag	notify --ferret
@@ -1638,12 +1648,12 @@ flag	task loop --json
 flag	task loop --said
 flag	task loop --session
 flag	task loop --why
-flag	task mode --ferret
 flag	task merge --into
 flag	task merge --json
 flag	task merge --session
 flag	task merge --undo
 flag	task merge --why
+flag	task mode --ferret
 flag	task new --approval
 flag	task new --ask
 flag	task new --ask-source
@@ -1677,6 +1687,11 @@ flag	task new -k
 flag	task new -t
 flag	task note --json
 flag	task note --session
+flag	task on-merge --from
+flag	task on-merge --json
+flag	task on-merge --off
+flag	task on-merge --pr
+flag	task on-merge --session
 flag	task order --json
 flag	task order --none
 flag	task order --session
@@ -2135,9 +2150,11 @@ route	GET /v1/board/cards/:cardId
 route	GET /v1/board/cards/:cardId/history
 route	GET /v1/board/counts
 route	GET /v1/board/find
+route	GET /v1/board/follows
 route	GET /v1/board/history
 route	GET /v1/board/ids
 route	GET /v1/board/merge-gate
+route	GET /v1/board/notices
 route	GET /v1/board/projects
 route	GET /v1/board/projects/:projectId/needs
 route	GET /v1/board/projects/:projectId/switch
@@ -2586,6 +2603,9 @@ route	POST /v1/archived-ferrets/let-go
 route	POST /v1/board/cards
 route	POST /v1/board/cards/:cardId
 route	POST /v1/board/cards/:cardId/start
+route	POST /v1/board/follows
+route	POST /v1/board/follows/end
+route	POST /v1/board/notices/take
 route	POST /v1/board/skip
 route	POST /v1/board/tasks
 route	POST /v1/board/tasks/:taskId
@@ -2603,6 +2623,7 @@ route	POST /v1/board/tasks/:taskId/design/withdraw
 route	POST /v1/board/tasks/:taskId/hold
 route	POST /v1/board/tasks/:taskId/merge
 route	POST /v1/board/tasks/:taskId/merge/undo
+route	POST /v1/board/tasks/:taskId/on-merge
 route	POST /v1/board/tasks/:taskId/spec/approve
 route	POST /v1/board/tasks/:taskId/stage
 route	POST /v1/board/tasks/:taskId/start
@@ -3346,6 +3367,11 @@ verb	model-set rm
 verb	model-set show
 verb	name
 verb	new
+verb	notice follow
+verb	notice ls
+verb	notice take
+verb	notice unfollow
+verb	notice wait
 verb	notify
 verb	onboard
 verb	onboard mcp import
@@ -3525,6 +3551,7 @@ verb	task merge-gate
 verb	task mode
 verb	task new
 verb	task note
+verb	task on-merge
 verb	task order
 verb	task patch
 verb	task progress
