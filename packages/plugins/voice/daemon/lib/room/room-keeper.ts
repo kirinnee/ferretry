@@ -82,6 +82,9 @@ export const AT_THE_EDGE =
   'Your ferrets are at the edge of the memory they may use, so voice was not started. Stop a ferret you do not need and try again.';
 /** It would fit once the download that keeps a used program is through: neither a number nor a ferret to stop would be the reason. */
 export const STILL_DOWNLOADING = 'Voice is still downloading. Try again when the download is done.';
+/** It would fit without what voice itself still holds from before (a call's engines leave a minute after it, a voice that was tried in Settings ten): no ferret has to stop. */
+export const STILL_LEAVING =
+  'Voice is still giving back memory from before, so nothing was started. Try again in a few minutes.';
 export const STAYS_OFF =
   'Voice stopped twice within ten minutes because memory was short. Stop a ferret you do not need, then start voice again.';
 
@@ -226,7 +229,11 @@ export class RoomKeeper {
       if (room.over === 'ferrets') throw new VoiceEngineError('no_memory', AT_THE_EDGE);
       throw new VoiceEngineError(
         'no_memory',
-        downloading ? STILL_DOWNLOADING : doesNotFit(model, needs, free, fastByInstall),
+        downloading
+          ? STILL_DOWNLOADING
+          : hears(model) && needs <= free + this.leftOver(model, room.held)
+            ? STILL_LEAVING
+            : doesNotFit(model, needs, free, fastByInstall),
       );
     }
     const promise = { model, bytes: needs };
@@ -259,8 +266,17 @@ export class RoomKeeper {
    */
   private toCome(model: VoiceModel, held: number | undefined): number {
     if (held === undefined) return [...this.promised].reduce((sum, one) => sum + one.bytes, 0);
-    const asked = this.standing(model).reduce<number>((sum, other) => sum + MODEL_NEEDS[other], this.base);
-    return Math.max(0, asked - held);
+    return Math.max(0, this.asked(model) - held);
+  }
+
+  /** What voice holds beyond what the models beside this one were let in for: left by one that is gone, or by one this one replaces. */
+  private leftOver(model: VoiceModel, held = 0): number {
+    return Math.max(0, held - this.asked(model));
+  }
+
+  /** What the models beside this one were let in for, with the host's own part. */
+  private asked(model: VoiceModel): number {
+    return this.standing(model).reduce<number>((sum, other) => sum + MODEL_NEEDS[other], this.base);
   }
 
   /** What hearing and speaking of this call still need. */
