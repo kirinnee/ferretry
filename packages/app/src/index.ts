@@ -475,13 +475,7 @@ export {
 } from './references/reference-kinds.ts';
 export { TopicMark } from './references/topic-mark.tsx';
 export * from './references/reference-proof-props.ts';
-export {
-  askWhenListening,
-  besideWay,
-  chatAddress,
-  useOpenBeside,
-  useSheetBesideOwnChat,
-} from './references/open-beside.ts';
+export { askWhenListening, besideWay, chatAddress, useOpenBeside } from './references/open-beside.ts';
 export {
   AddressesShown,
   AddressesStay,

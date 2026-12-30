@@ -1,32 +1,19 @@
 /**
  * One page of a topic inside an item of the Agenda (`agenda.item-topic-page`), drawn exactly as the topic's own page draws it, and at the
- * right of its first line the way to the whole topic, open on this same page. An item covers the chat, so on a phone the press goes to the chat with the topic open beside it, and Back
- * brings the item again; on a window with room for the side column the topic opens as a tab of that column and the item stays; an item that stands beside the chat already leaves the chat where it is.
+ * right of its first line the way to the whole topic, open on this same page. It opens in the side column and the item stays. Where that column is not in sight (a phone, a narrow window, a page that
+ * is no chat of that ferret) the press goes to the chat with the topic open, and Back brings the item again.
  */
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { topicReference } from '@ferretry/core-asks/contract/v2';
 import { isItemTopicPageSlotProps } from '../../contract/index.ts';
 import { TopicTabBody } from '../features/topic-tab-body.tsx';
-import {
-  Button,
-  daemonOfClient,
-  showTopicHere,
-  topicAddress,
-  TopicMark,
-  useOverlayOwnChat,
-  useQuoteSource,
-  useRouter,
-  useSheetBesideOwnChat,
-} from '../shell.ts';
+import { Button, daemonOfClient, showTopicHere, topicAddress, TopicMark, useQuoteSource, useRouter } from '../shell.ts';
 
 export function createItemTopicPage(client: PluginClient) {
   const daemon = daemonOfClient(client);
   return function ItemTopicPage(props: PanelProps) {
     const { navigate } = useRouter();
-    const covers = useOverlayOwnChat() !== undefined;
     const shown = isItemTopicPageSlotProps(props) ? props.subject : undefined;
-    // An item beside its own chat's side column leaves the item where it is: the topic opens as a tab there, the way a pressed \`&F1\` does.
-    const stays = useSheetBesideOwnChat(daemon, isItemTopicPageSlotProps(props) ? props.lead : undefined);
     // Words marked on this page are the topic's, not the item's it stands in.
     const quoted = useQuoteSource(
       daemon === undefined || shown === undefined ? undefined : { daemon, token: topicReference(shown) },
@@ -36,7 +23,7 @@ export function createItemTopicPage(client: PluginClient) {
     const page = props.tab.id;
     const open = (): void => {
       if (daemon === undefined || topic === undefined) return;
-      if ((!covers || stays) && lead !== undefined && showTopicHere({ daemon, ferret: lead, topic, page })) return;
+      if (lead !== undefined && showTopicHere({ daemon, ferret: lead, topic, page })) return;
       navigate(topicAddress({ daemon, ferret: lead, topic, page }));
     };
     return (
