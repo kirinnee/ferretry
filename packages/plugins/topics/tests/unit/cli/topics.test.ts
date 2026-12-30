@@ -292,6 +292,64 @@ describe('fy topic ls inside a ferret', () => {
     ]);
   });
 
+  describe('what other leads tidied of its own things', () => {
+    const own = {
+      'GET /v1/topics': { rows: [row('A1', 'Release 5', { from: 'f1' })], next: null },
+      'GET /v1/agendas': itemsOf,
+    };
+    const line = (more: Record<string, unknown>) => ({
+      id: 9,
+      ask: 'A9',
+      title: 'Shed roof',
+      kind: 'closed',
+      what: 'topic',
+      byName: 'Zeus',
+      at: '2026-12-29T09:00:00.000Z',
+      until: '2027-01-28T09:00:00.000Z',
+      live: true,
+      ...more,
+    });
+
+    test('a block of one line each, the ferret’s own asked by its id, and the rest counted', async () => {
+      const r = run(
+        {},
+        {
+          ...own,
+          'GET /v1/tidy': {
+            lines: [
+              line({ kind: 'joined', into: 'A4', why: 'same work' }),
+              line({ ask: 'A12', title: 'Pick a date', what: 'item', kind: 'joined', into: 'A13', byName: 'Hera' }),
+              line({ ask: 'A5', title: 'Old plans', why: 'all done' }),
+              line({ ask: 'A6', title: 'Wrong start', kind: 'deleted' }),
+            ],
+            more: 4,
+          },
+        },
+      );
+      await r.verb('topic ls', [], {});
+      expect(r.calls.find(call => call.route === 'GET /v1/tidy')?.init?.query).toEqual({ ferret: 'f1' });
+      expect(r.out[0]).toEndWith(
+        [
+          'Tidied by other leads:',
+          "#T9 'Shed roof' joined into #T4 by Zeus: same work",
+          "^A12 'Pick a date' joined into ^A13 by Hera",
+          "#T5 'Old plans' closed by Zeus: all done",
+          "#T6 'Wrong start' deleted by Zeus",
+          'and 4 more',
+        ].join('\n'),
+      );
+    });
+
+    test('nothing at all, no heading either, when there is none, or the read fails', async () => {
+      const none = run({}, { ...own, 'GET /v1/tidy': { lines: [], more: 0 } });
+      await none.verb('topic ls', [], {});
+      expect(none.out[0]).not.toContain('Tidied');
+      const failed = run({}, { ...own, 'GET /v1/tidy': () => Promise.reject(new Error('the daemon is busy')) });
+      expect(await failed.verb('topic ls', [], {})).toBe(0);
+      expect(failed.out[0]).not.toContain('Tidied');
+    });
+  });
+
   test('follows the list’s cursor, so a topic of its own past the first page is not lost', async () => {
     const pages = [
       { rows: [row('A7', 'Theirs', { from: 'f9' })], next: 'c1' },

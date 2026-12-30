@@ -264,6 +264,7 @@ export default implementDaemon(manifest, {
       schedule: { every: milliseconds(OUTBOX_DRAIN_MS) },
       run: async signal => void (await drainer.drain(signal)),
     });
+    const said = new Set<string>();
     kernel.jobs.add({
       id: 'asks-wake',
       schedule: { every: milliseconds(SNOOZE_WAKE_MS) },
@@ -271,6 +272,11 @@ export default implementDaemon(manifest, {
         await v2.wake();
         await v2.sweepActs();
         await requests.expireDue();
+        // Last, so nothing here holds up a Request; what breaks is said once.
+        for (const broke of await topics.onePressAll()) {
+          if (!said.has(broke)) warn(`asks: an item keeps its own question beside its plan: ${broke}`);
+          said.add(broke);
+        }
       },
     });
     // An item of the program goes with its task: to its ferret when it has none yet (an older build wrote none), and on when the task changes hands.

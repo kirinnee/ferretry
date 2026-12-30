@@ -67,7 +67,7 @@ export function ItemTopicLine({
         ? 'It is closed.'
         : doneWords(line);
   return (
-    <p className="fy-item__line" data-item-topic={archived ? 'ended' : 'open'}>
+    <p className="fy-item__line fy-item__topic" data-item-topic={archived ? 'ended' : 'open'}>
       {on}
       {became === undefined ? null : ` ${became}`}
     </p>
