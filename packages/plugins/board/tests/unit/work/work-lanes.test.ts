@@ -129,8 +129,11 @@ describe('workBadges', () => {
     expect(workBadges({ ...base, stage, hasDeadline: true, blocked: true, asksOwner: true })).toEqual([stage]);
   });
 
-  test('a finished task wears no blocked, needs-you or deadline badge', () => {
-    expect(workBadges({ ...base, stage: 'done', hasDeadline: true, blocked: true, asksOwner: true })).toEqual([]);
+  test('a finished task wears no blocked or deadline badge, and needs-you only when it is done with a question open on it', () => {
+    const over = { ...base, hasDeadline: true, blocked: true };
+    expect(workBadges({ ...over, stage: 'done' })).toEqual([]);
+    expect(workBadges({ ...over, stage: 'done', asksOwner: true })).toEqual(['needs-you']);
+    expect(workBadges({ ...over, stage: 'done', asksOwner: true, dropped: true })).toEqual(['dropped']);
   });
 
   test('a dropped pre-block task wears dropped', () => {

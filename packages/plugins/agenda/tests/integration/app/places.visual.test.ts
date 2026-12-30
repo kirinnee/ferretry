@@ -488,56 +488,97 @@ for (const [width, wide] of [
   );
 
 /**
- * THE BOXES OF A NOTICE STAND WHOLE (owner, 28 Dec: "keep it there, and dont cut off with elipsis, we want to read the full thing"): "What this is about" and
- * "Context" of an item a program raised show all their words, with no "More", up to ten lines; only a wall of text over ten lines keeps a fold, with its "More".
+ * A NOTICE IS NEVER FOLDED (owner, 28 Dec: "keep it there, and dont cut off with elipsis, we want to read the full thing"): "What this is about" and
+ * "Context" of a notice (a program's item whose only answer is Got it, no tabs) show all their words, never a max height and never a More, however long: the page
+ * rolls, and its Got it stays at the foot of the window, in the flow at the end, so the last line is never under it.
  */
-for (const [width, wall] of [
-  [390, false],
-  [1280, false],
-  [390, true],
+for (const [width, height, rows, need] of [
+  [390, 844, 0],
+  [1280, 800, 0],
+  [390, 844, 60],
+  [390, 600, 60],
+  [1280, 800, 60],
+  [390, 420, 60],
+  [390, 420, 60, 'need'],
 ] as const)
   check(
-    `the boxes of a notice stand whole up to ten lines, and a wall keeps its fold, at ${width}${wall ? ' (a wall)' : ''}`,
+    `a notice is never folded, and its Got it stays in sight, at ${width}x${height}${rows > 0 ? ` with ${rows} rows of words` : ''}${need === 'need' ? ' and words of what to do' : ''}`,
     () =>
-      scene.open({ width, scheme: 'light' }, async (page, run) => {
-        await run.goto(`/?theme=studio-light&item=6${wall ? '&wall=1' : ''}`);
-        await page.waitForSelector('[data-ask-part="about"]');
+      scene.open({ width, height, scheme: 'light' }, async (page, run) => {
+        await run.goto(
+          `/?theme=studio-light&item=6${rows > 0 ? `&wall=${rows}` : ''}${need === 'need' ? '&need=1' : ''}`,
+        );
+        await page.waitForSelector(need === 'need' ? '[data-ask-notice]' : '[data-ask-part="about"]');
+        await page.waitForSelector('[data-ask-notice] section[data-ask-answers] button');
         await settled(page);
-        const seen = await page.evaluate(() =>
-          ['about', 'background'].map(part => {
+        const seen = await page.evaluate(() => {
+          const parts = ['about', 'background'].map(part => {
             const box = document.querySelector(`[data-ask-part="${part}"]`);
             const text = box?.querySelector<HTMLElement>('.fy-ask-part__text');
-            const line = Number.parseFloat(getComputedStyle(text?.querySelector('p') ?? document.body).lineHeight);
             return {
               part,
               there: text !== null && text !== undefined,
-              cut: text === null || text === undefined ? null : text.scrollHeight > text.clientHeight + 1,
+              folded:
+                text === null || text === undefined
+                  ? null
+                  : text.hasAttribute('data-brief') || text.scrollHeight > text.clientHeight + 1,
               more: box?.querySelector('[data-ask-more-words]') !== null,
-              lines: text === null || text === undefined ? 0 : Math.round(text.clientHeight / line),
             };
-          }),
-        );
-        expect(
-          seen.every(each => each.there),
-          'both boxes are drawn',
-        ).toBe(true);
-        if (wall) {
+          });
+          const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet') as HTMLElement;
+          const got = document.querySelector('[data-ask-notice] section[data-ask-answers] button') as HTMLElement;
+          const inSight = (): boolean => {
+            const box = got.getBoundingClientRect();
+            return box.top >= 0 && box.bottom <= window.innerHeight + 0.5;
+          };
+          const lastLine = (): number => {
+            const last = [...document.querySelectorAll('[data-ask-part="background"] p')].pop() as HTMLElement;
+            const rects = last.getClientRects();
+            return rects[rects.length - 1]?.bottom ?? Number.NaN;
+          };
+          // the foot (Got it and what stands with it) never takes more than half of the window
+          const foot = (got.closest('section') as HTMLElement).getBoundingClientRect().height;
+          const start = inSight();
+          sheet.scrollTop = Math.floor((sheet.scrollHeight - sheet.clientHeight) / 2);
+          const middle = inSight();
+          sheet.scrollTop = sheet.scrollHeight;
+          const end = inSight();
+          const clear = lastLine() <= got.getBoundingClientRect().top + 0.5;
+          return {
+            parts,
+            foot,
+            high: window.innerHeight,
+            start,
+            middle,
+            end,
+            clear,
+            rolls: sheet.scrollHeight > sheet.clientHeight + 1,
+          };
+        });
+        // With words of what to do the boxes stand as the program's words; there only the foot and the reach of Got it are looked at.
+        if (need !== 'need') {
           expect(
-            seen.map(each => [each.part, each.cut, each.more, each.lines <= 11]),
-            'a wall of text over ten lines keeps its fold and its More',
-          ).toEqual([
-            ['about', true, true, true],
-            ['background', true, true, true],
-          ]);
-        } else {
+            seen.parts.every(each => each.there),
+            'both boxes are drawn',
+          ).toBe(true);
           expect(
-            seen.map(each => [each.part, each.cut, each.more]),
-            `the words stand whole, no More (${JSON.stringify(seen.map(each => each.lines))} lines)`,
+            seen.parts.map(each => [each.part, each.folded, each.more]),
+            'no max height, no More, however long',
           ).toEqual([
             ['about', false, false],
             ['background', false, false],
           ]);
         }
+        expect(
+          [seen.start, seen.middle, seen.end],
+          'Got it is in sight at the start, in the middle and at the end',
+        ).toEqual([true, true, true]);
+        expect(
+          seen.foot <= seen.high / 2,
+          `the foot takes at most half of the window (${seen.foot} of ${seen.high})`,
+        ).toBe(true);
+        expect(seen.clear, 'the last line of the words is free: not under Got it').toBe(true);
+        if (rows > 0) expect(seen.rolls, 'a long notice rolls').toBe(true);
         expect(run.errors).toEqual([]);
       }),
   );
@@ -973,6 +1014,104 @@ for (const [width, joined] of [
       expect(run.errors).toEqual([]);
     }),
   );
+
+for (const [width, mode] of [
+  [390, 'light'],
+  [390, 'dark'],
+  [1280, 'light'],
+  [1280, 'dark'],
+] as const)
+  check(
+    `what other ferrets brought stands over the answers, whole and in sight, and a press shows it, at ${width} ${mode}`,
+    () =>
+      scene.open({ width, height: 844, scheme: mode }, async (page, run) => {
+        await run.goto(`/?theme=watercolour-${mode}&style=paint&item=3&joined=tabs`);
+        await page.waitForSelector('[data-also-here]');
+        await settled(page);
+        const look = () =>
+          page.evaluate(() => {
+            const lines = [...document.querySelectorAll<HTMLElement>('[data-also-here]')];
+            const answer = document.querySelector('[data-answer]')?.getBoundingClientRect();
+            return {
+              words: lines.map(line => line.innerText.trim()),
+              whole: lines.every(
+                line => line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight,
+              ),
+              seen: lines.every(line => {
+                const rect = line.getBoundingClientRect();
+                const ends = [rect.top + 6, rect.bottom - 6].map(y => document.elementFromPoint(rect.left + 12, y));
+                return ends.every(at => at !== null && line.contains(at));
+              }),
+              over: lines.every(line => line.getBoundingClientRect().bottom <= (answer?.top ?? 0)),
+              tall: lines.every(line => line.getBoundingClientRect().height >= (innerWidth < 600 ? 44 : 24)),
+              wide: document.documentElement.scrollWidth <= innerWidth,
+            };
+          });
+        const stands = {
+          words: [
+            'Also here: Which light for the pond?',
+            'Also here: Which chairs do we put round the long table under the old apple trees this year?',
+          ],
+          whole: true,
+          seen: true,
+          over: true,
+          tall: true,
+          wide: true,
+        };
+        expect(await look()).toEqual(stands);
+        await run.shot(page, `item-also-here-${width}-${mode}`);
+        await page.click('[data-also-here="from-a12"]');
+        await settled(page);
+        expect(await page.textContent('[role="tab"][aria-selected="true"]')).toContain('^A12');
+        // What was pressed for is in sight: the first words of the tab stand between the head and the lines.
+        await run.shot(page, `item-also-here-open-${width}-${mode}`);
+        const at = await page.evaluate(() => {
+          const drawn = (part: string) =>
+            [...document.querySelectorAll(part)].find(at => at.getClientRects().length > 0);
+          const top = (part: string) => Math.round(drawn(part)?.getBoundingClientRect().top ?? -1);
+          return {
+            head: Math.round(document.querySelector('.fy-ask-head')?.getBoundingClientRect().bottom ?? -1),
+            tabs: top('[role="tablist"]'),
+            words: top('.fy-item__panel p'),
+            line: top('[data-also-here]'),
+          };
+        });
+        expect(at.words, JSON.stringify(at)).toBeGreaterThan(at.head);
+        expect(at.words + 20, JSON.stringify(at)).toBeLessThan(at.line);
+        expect(await look()).toEqual(stands);
+        expect(run.errors).toEqual([]);
+      }),
+  );
+
+check(
+  'on a low screen the first line stands alone and counts the others, and the item keeps room to read, at 390x420',
+  () =>
+    scene.open({ width: 390, height: 420, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?theme=watercolour-light&style=paint&item=3&joined=tabs');
+      await page.waitForSelector('[data-also-here]');
+      await settled(page);
+      const look = await page.evaluate(() => {
+        const drawn = [...document.querySelectorAll<HTMLElement>('[data-also-here]')].filter(
+          line => line.getClientRects().length > 0,
+        );
+        const box = (part: string) => document.querySelector(part)?.getBoundingClientRect();
+        const first = drawn[0]?.getBoundingClientRect();
+        return {
+          words: drawn.map(line => line.innerText.trim()),
+          toRead: (first?.top ?? 0) - (box('.fy-ask-head')?.bottom ?? 0),
+          over: (first?.bottom ?? 0) <= (box('[data-answer]')?.top ?? 0),
+        };
+      });
+      expect(look.words).toEqual(['Also here: Which light for the pond? and 1 more']);
+      expect(look.over).toBe(true);
+      expect(look.toRead).toBeGreaterThan(120);
+      await run.shot(page, 'item-also-here-390x420');
+      await page.click('[data-also-here]');
+      await settled(page);
+      expect(await page.textContent('[role="tab"][aria-selected="true"]')).toContain('^A5');
+      expect(run.errors).toEqual([]);
+    }),
+);
 
 // A wide page reads the answers, what is needed and the grey lines at the sizes lizzette named; a phone keeps its own.
 check('the sizes of a wide page: 15 px words on the cards and in "Now", 14 px names, the badge 13, at 1280', () =>
