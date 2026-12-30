@@ -156,10 +156,6 @@ export class TopicsController {
 
   /** The owner closes a topic; the daemon says who may. */
   async closeTopic(id: string, why: string | undefined): Promise<void> {
-    if (!this.owner)
-      throw new Error(
-        "Closing a topic is the owner's, not a ferret's yet. Write what is left in the status tab and stop: the owner closes it.",
-      );
     const done = (await this.#send('POST /v1/topics/:id/close', why === undefined ? {} : { why }, { id })) as {
       closed?: boolean;
     };
@@ -168,8 +164,19 @@ export class TopicsController {
     );
   }
 
+  /** Deletes a topic: the daemon says who may (the owner, or a lead ferret for its own, with a reason). */
+  async deleteTopic(id: string, why: string | undefined): Promise<void> {
+    const done = (await this.#send('POST /v1/topics/:id/delete', why === undefined ? {} : { why }, { id })) as {
+      deleted?: boolean;
+    };
+    this.io.success(
+      done.deleted === true
+        ? `${topicReference(id)} is deleted; ${this.owner ? 'topic open brings it back' : 'the owner can bring it back for 30 days'}`
+        : `${topicReference(id)} is deleted already: nothing to delete`,
+    );
+  }
+
   async openTopic(id: string): Promise<void> {
-    if (!this.owner) throw new Error("Opening a closed topic is the owner's; a ferret may not open it.");
     const done = (await this.#send('POST /v1/topics/:id/open', {}, { id })) as { opened?: boolean };
     this.io.success(
       done.opened === true

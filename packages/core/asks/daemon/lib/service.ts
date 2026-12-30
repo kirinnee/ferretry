@@ -95,6 +95,7 @@ import {
   planHeldOpen,
   planOpenActs,
   planRests,
+  planHomeless,
   planSpentOffers,
   planStray,
   restHung,
@@ -743,6 +744,15 @@ export class AsksService {
             OUTCOME_REASONS.includes(closing.reason)
           )
             return { statements: [settleAnswered(row.id, row.version, closing.reason)], changes: [mark(row.id)] };
+          // An item the owner answered stays as it was recorded, but its raiser is through with it: what still waits on it stands alone again, now.
+          if (only === undefined && row.kind === 'agenda' && row.state === 'answered') {
+            const freed = (await this.#deps.store.rows<{ id: number }>(planHeldOpen(row.id))).map(each => each.id);
+            if (freed.length > 0)
+              return {
+                statements: [...freed.map(showButton), ...settleHung(row.id, freed, true)],
+                changes: [mark(row.id)],
+              };
+          }
           if (row.state !== 'open') return { statements: [], result: { consumed: false } };
           // A finished item waits for the owner's Got it: the ferret's own withdraw (a retry of done, a stale Tidy plan) never removes it.
           if (closing.reason === 'withdrawn' && row.kind === 'notice') {
@@ -1995,13 +2005,16 @@ export class AsksService {
     );
   }
 
-  /** Every so often: a question whose item is gone, or was answered a day ago with no word of its ferret since, stands alone again. */
+  /** Every so often: a question whose item is gone, or was answered a day ago with no word of its ferret since, stands alone again; one an open item would have goes onto it. */
   async sweepActs(): Promise<number> {
     const { store, clock, publish } = this.#deps;
     const before = new Date(Date.parse(clock.now()) - ACT_WAITS_MS).toISOString();
     const strays = await store.rows<{ id: number; overdue: number }>(planStray(before));
-    const spent = await store.rows<{ id: number }>(planSpentOffers);
-    for (const { id, overdue } of [...strays, ...spent.map(row => ({ id: row.id, overdue: 0 }))]) {
+    const late = [
+      ...(await store.rows<{ id: number }>(planSpentOffers)),
+      ...(await store.rows<{ id: number }>(planHomeless)),
+    ];
+    for (const { id, overdue } of [...strays, ...late.map(row => ({ id: row.id, overdue: 0 }))]) {
       const freed = (await store.rows<{ id: number }>(planHeldOpen(id))).map(row => row.id);
       const key = `acts:${randomUUID()}`;
       unwrap(

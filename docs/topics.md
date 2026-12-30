@@ -123,6 +123,27 @@ the JSON the store would read back, so quotes and control characters count at th
 before it is committed, with the number. A list of agendas reads summary columns and the type of the current action (a column of
 its own, `ask_objects.action`) and never a document.
 
+## A lead ferret tidies its own topics
+
+The owner (29 Dec 2026): "allow them to close topics, delete topics, merge ...". A **lead** ferret may `fy topic close <id> --why`, `fy topic open <id>`
+and `fy topic delete <id> --why` (`POST /v1/topics/:id/close|open|delete`) with no Request and no agenda item: the act stands as one line for the
+owner (who, what, why, **Undo** for 30 days; `GET /v1/tidy`, drawn under "Closed" on the topics page).
+
+- **Whose.** Its own topics and those of the ferrets below it (`AskLineage.isLeadOf`). A helper is told to ask its lead; another living lead's topic is
+  refused with whom to write to; a topic nobody leads, and the project's **standing topic** (raise key `standing:…`), are the owner's. A ferret always says why.
+- **A lead that has ended for good** (read from its record in the archive; asleep, restarting, moving or unreadable is living): any lead of the same
+  project may tidy its topics, after a living ferret above it was asked first.
+- **What the owner did himself, only the owner takes back.** A ferret does not open what the owner closed or deleted, and does not delete what the owner closed.
+- **Close** archives (the word every build reads) and writes the fact `closed` (`by: ferret`); a new item of any ferret opens it again as for any archived topic.
+  **Delete** archives and writes `closed` shut like the owner's close (nothing wakes it: not an item, not a task that merely moves), out of every list at once;
+  `topic open` or the Undo brings it back. Deleting never deletes an item, a task or an answer. A ferret may not delete a topic the program waits on (a plan, a
+  design, a watch) nor one something was joined into while that can still be taken back.
+- **Where the fact lives.** ONE key, `tidy` (kind, what, by, byName, why, at, until = at + 30 days, v, into, moved), in the NEWEST `ask_versions` row,
+  beside `closed`: no table and no schema statement (a store whose schema a build does not know is refused whole). It counts only while the topic is archived and still
+  at the version the act made, so any later write, an Undo included, ends it. The lines with Undo look only at the archived topics of the last 30 days that carry the key.
+- **An older build** ignores the key: it shows an ordinary archived topic (a deleted one is listed there again), nothing lost, nothing opened, no crash. Going back
+  to an older build loses nothing but the hiding. Bytes of a topic are never removed by this: the ordinary retention archives, it does not delete.
+
 ## Pruning
 
 A topic is archived 7 days after its last agenda closes, only if no task or watch still runs on it. It rides the kernel's retention

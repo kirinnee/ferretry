@@ -32,7 +32,7 @@ import type {
 } from './topics.ts';
 
 /**
- * The six routes of the topic object (`/v1/topics…`). The Topics plugin declares and mounts them; the handlers are Asks' own
+ * The routes of the topic object (`/v1/topics…`). The Topics plugin declares and mounts them; the handlers are Asks' own
  * (they act through the one service that holds the stored rows), so they reach the plugin through the view {@link AsksApiV2.topicRoutes}.
  */
 export const TOPIC_ROUTE_KEYS = [
@@ -44,6 +44,8 @@ export const TOPIC_ROUTE_KEYS = [
   'PUT /v1/topics/:id',
   'POST /v1/topics/:id/close',
   'POST /v1/topics/:id/open',
+  'POST /v1/topics/:id/delete',
+  'GET /v1/tidy',
 ] as const;
 export type TopicRouteKey = (typeof TOPIC_ROUTE_KEYS)[number];
 
