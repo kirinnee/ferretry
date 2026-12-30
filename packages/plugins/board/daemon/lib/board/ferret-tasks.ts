@@ -33,7 +33,6 @@ import {
   MAX_TASK_BRIEF_LENGTH,
   type TaskMessage,
   type TaskRef,
-  tinyAndClear,
   UNFILED_PROJECT_ID,
 } from '../../../contract/index.ts';
 import type { BoardSwitchReader } from '../projects/board-switch.ts';
@@ -47,7 +46,7 @@ import type { BoardDiagnostics, ProjectBoards, ProjectAdopter, FerretFocus } fro
 import type { BoardService, TaskHolders, SignalDoneOutcome } from './service.ts';
 import { clip } from './signal-done.ts';
 import { doneButAtWork } from '../work/finish-line.ts';
-import { standingKey, unreviewedDoneWords } from '../work/review-gate.ts';
+import { standingKey, leadDoneWords } from '../work/review-gate.ts';
 import { type CourseRead, courseUnreadWords } from '../work/course.ts';
 import type { StillTiny } from '../work/outgrown-service.ts';
 import { type ReviewMarks, reviewStandingOf } from '../work/review-marks.ts';
@@ -114,10 +113,6 @@ export interface FerretTasksPorts {
   readonly takenBefore?: (task: TaskId, own?: string) => Promise<string | undefined>;
   /** Whoever takes part in a task beside its own ferret: a done says what still holds it at work. Absent: nobody. */
   readonly course?: Pick<CourseRead, 'hold'>;
-  /** Asks the owner about a task no review can run for, BEFORE the gate is read; `words` when the gate's own sentence would not be true, `ended` when there is nothing left to say: the task ended on an earlier yes to the same work. */
-  readonly unreviewed?: (
-    task: TaskId,
-  ) => Promise<{ readonly words?: string; readonly key?: string; readonly ended?: true }>;
 }
 
 /** Where a delegated task's parent came from: the brief that names it, or the lead's explicit focus task. */
@@ -747,24 +742,16 @@ export class FerretTasks {
     try {
       if (this.ports.reviews === undefined || this.ports.tell === undefined) return;
       if (await this.stillHeld(ferret, task, wakes)) return;
-      const asked = await this.ports.unreviewed?.(task.id);
-      if (asked?.ended === true) return;
       const standing = await reviewStandingOf(task, this.ports.reviews);
-      const words = unreviewedDoneWords(task, standing) ?? doneButAtWork(task, standing);
+      const words = leadDoneWords(task, standing) ?? doneButAtWork(task, standing);
       if (words === null) return;
       const to = task.owner === ferret ? ferret : task.owner;
       await this.ports.tell(
         to,
-        `${ferret}'s done leaves ${formatTaskRef(task)} at work: ${asked?.words ?? words}`,
-        `unreviewed-done-${task.id}-v${String(task.work.spec?.version ?? 0)}-${asked?.key ?? standingKey(standing)}`,
-        // As `stillInNew`: the done itself ended it, so the next step starts it again. Where the owner is asked instead, it waits for him.
-        // A tiny, clear task is no case for the owner (nothing is asked): its ferret ended with its done, so the next step starts it.
-        {
-          task: task.id,
-          start:
-            wakes &&
-            (asked?.key === undefined || (tinyAndClear(task.work.triage) && standingKey(standing) !== 'none-unseen')),
-        },
+        `${ferret}'s done leaves ${formatTaskRef(task)} at work: ${words}`,
+        `unreviewed-done-${task.id}-v${String(task.work.spec?.version ?? 0)}-${standingKey(standing)}`,
+        // As `stillInNew`: the done itself ended it, so the next step starts it again.
+        { task: task.id, start: wakes },
       );
     } catch (error) {
       this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} was not reviewed: ${said(error)}`);

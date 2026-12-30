@@ -90,17 +90,16 @@ describe('a task with Loops switched on', () => {
     await w.host.stop();
   });
 
-  test('stays at work while a loop runs on it, in the words of the loop, and goes on when that ended', async () => {
+  test('goes on while a loop still runs on it, and says so; with none it says nothing of one', async () => {
     let running = true;
     const w = await world(() => running);
     await w.atWork();
-    const held = await w.post('stage', { stage: 'built', reason: 'it is finished' });
-    expect(held.status).toBe(409);
-    expect(JSON.stringify(held.body)).toContain(WHY);
-    expect(await w.stage()).toBe('work');
-    running = false;
-    expect((await w.post('stage', { stage: 'built', reason: 'it is finished' })).status).toBe(200);
+    const moved = await w.post('stage', { stage: 'built', reason: 'it is finished' });
+    expect([moved.status, moved.body]).toEqual([200, expect.stringContaining('without the end of what still runs on it')]);
     expect(await w.stage()).toBe('built');
+    running = false;
+    await w.post('stage', { stage: 'work', reason: 'the wrong folder' });
+    expect((await w.post('stage', { stage: 'built', reason: 'it is finished' })).body).not.toContain('still runs');
     await w.host.stop();
   });
 
@@ -133,14 +132,14 @@ for (const loops of [true, false])
       await w.host.stop();
     });
 
-    test('a task about money that no loop looked at is finished by the owner alone, whatever a ferret answered or a damaged file says', async () => {
+    test('a task about money that no loop looked at is finished by its lead, whatever a ferret answered or a damaged file says', async () => {
       for (const row of [undefined, YES, ITS_NO, '{ not json']) {
         const w = await world(() => false, 'Change the paint price', loops);
         if (row !== undefined) w.kept(row);
         await w.atWork();
-        expect((await w.built()).status, JSON.stringify(row)).toBe(409);
-        expect(await w.stage()).toBe('work');
-        expect(w.items(), JSON.stringify(row)).toHaveLength(1);
+        expect((await w.built()).status, JSON.stringify(row)).toBe(200);
+        expect(await w.stage()).toBe('built');
+        expect(w.items(), JSON.stringify(row)).toHaveLength(0);
         await w.host.stop();
       }
     });
