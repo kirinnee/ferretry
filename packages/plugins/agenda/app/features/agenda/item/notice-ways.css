@@ -1,18 +1,17 @@
-/* THE WAYS BESIDE A PROGRAM'S NOTICE (notice-ways.tsx): quiet links, one per page, 44 px to press, side by side where they fit. */
+/* THE WAYS BESIDE A PROGRAM'S NOTICE (notice-ways.tsx): the app's quiet outlined button (`kt-btn`, as "Not now"), one per page, 44 px high; side by side where they fit, under each other where the width is short. */
 .fy-notice-ways {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem 1rem;
+  gap: 0.5rem;
   margin: 0;
 }
 .fy-notice-ways__link {
-  display: inline-flex;
-  align-items: center;
   min-height: 2.75rem;
-  color: var(--accent);
-  font-size: max(14px, var(--text-sm));
-  text-decoration: none;
+  max-width: 100%;
 }
-.fy-notice-ways__link:hover {
-  text-decoration: underline;
+@media (max-width: 30rem) {
+  .fy-notice-ways {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }

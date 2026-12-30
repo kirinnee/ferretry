@@ -19,7 +19,7 @@ export function NoticeWays({ daemon, pages }: { readonly daemon: string; readonl
   return (
     <p className="fy-notice-ways" data-notice-ways="">
       {pages.map(page => (
-        <RouteLink className="fy-notice-ways__link" data-notice-way={page} key={page} to={WAYS[page].to(daemon)}>
+        <RouteLink className="kt-btn fy-notice-ways__link" data-notice-way={page} key={page} to={WAYS[page].to(daemon)}>
           {WAYS[page].words}
         </RouteLink>
       ))}

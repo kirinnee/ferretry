@@ -50,10 +50,13 @@ afterAll(async () => {
 const rows = async (): Promise<readonly Row[]> =>
   (JSON.parse((await daemon.call('GET', '/v1/agenda/asks?in=me')).text) as { readonly rows: readonly Row[] }).rows;
 
-const found = async (want: (row: Row) => boolean): Promise<Row | undefined> => {
+/** The asks as the item page reads them, whole (the list's rows do not carry the raise key): the first one that `want` takes. */
+const found = async (want: (ask: Row) => boolean): Promise<Row | undefined> => {
   for (const until = Date.now() + 200_000; Date.now() < until; await Bun.sleep(1_000)) {
-    const row = (await rows()).find(want);
-    if (row !== undefined) return row;
+    for (const row of await rows()) {
+      const ask = JSON.parse((await daemon.call('GET', `/v1/agenda/asks/${row.id}`)).text) as Row;
+      if (want(ask)) return ask;
+    }
   }
   return undefined;
 };

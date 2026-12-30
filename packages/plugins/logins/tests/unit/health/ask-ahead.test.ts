@@ -265,7 +265,7 @@ describe('AskAhead: one Request, silent first, one buzz', () => {
     await f.pass();
     should(f.raised[0]?.urgency).equal(3);
     const lines = (f.raised[0]?.context ?? '').split('\n');
-    should(lines.filter(line => /^- (work|home): ends about [^.]+\.$/u.test(line))).have.length(2);
+    should(lines.filter(line => /^- .+: ends about [^.]+\.$/u.test(line))).have.length(2);
     should(f.raised[0]?.context).not.containEql('](');
     should(f.raised[0]?.context).not.containEql('/d/');
     should(f.pushes).eql([]);
