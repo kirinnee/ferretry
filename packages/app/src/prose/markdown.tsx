@@ -305,6 +305,13 @@ const renderCodeNodes = (rendering: MarkdownRendering, nodes: readonly CodeNode[
 const browserKeeps = (event: MouseEvent<HTMLAnchorElement>): boolean =>
   event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 
+/**
+ * A page of THIS app: `/d/<machine>/…`, a path of its own and no other origin (`//host` is another site). Words that name one (a notice's "Settings ›
+ * Logins") draw an ordinary same-frame anchor, so the shell's own links (`shell/in-app-links.tsx`) take the press as a step of the router: no new tab and
+ * no reload. An outside address, and a path the route table does not know, stay what they were (the shell leaves those to the browser).
+ */
+const isOwnAppPath = (href: string): boolean => /^\/d\/[^/\s]+(?:[/?#]|$)/u.test(href);
+
 function MarkdownLink({ node, href, onClick, children, ...rest }: ElementProps<'a'>) {
   const { trustedResolvers, hasOpener, destination, referenceClick } = useMarkdownRendering();
   const { pageLink } = useReferenceSurface();
@@ -326,6 +333,12 @@ function MarkdownLink({ node, href, onClick, children, ...rest }: ElementProps<'
           }}
           title={rest.title ?? page.title}
         >
+          {children}
+        </a>
+      );
+    if (href !== undefined && isOwnAppPath(href))
+      return (
+        <a {...rest} href={href} onClick={onClick}>
           {children}
         </a>
       );

@@ -83,6 +83,21 @@ describe('Markdown prose', () => {
     should(anchor?.props.target).equal('_blank');
     should(anchor?.props.rel).equal('noopener noreferrer');
   });
+
+  test('should draw a page of this app as a same-frame anchor, so a press stays in the app; nothing else of the kind', () => {
+    // Act
+    const own = render(<Markdown text="[Settings › Warden](/d/fy_daemon_x/settings/warden)" />);
+    const other = render(
+      <Markdown text="[a](//evil.test/d/x/y) [b](https://example.test/d/x/y) [c](/elsewhere/d/x) [d](/docs/readme)" />,
+    );
+
+    // Assert
+    const [anchor] = anchorsOf(own.root);
+    should(anchor?.props.href).equal('/d/fy_daemon_x/settings/warden');
+    should(anchor?.props.target).be.undefined();
+    should(anchor?.props.rel).be.undefined();
+    should(anchorsOf(other.root).map(each => each.props.target)).eql(['_blank', '_blank', '_blank', '_blank']);
+  });
 });
 
 describe('Markdown code fences', () => {
