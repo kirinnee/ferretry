@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { EMPTY_AUTO_MOVE_MEMORY, type AutoMoveMemory } from '../../daemon/lib/auto-move.ts';
+import { EMPTY_AUTO_MOVE_MEMORY, loginYesKey, type AutoMoveMemory } from '../../daemon/lib/auto-move.ts';
 import { bestKnown, nothingToGoBy, restedLeft } from '../../daemon/lib/auto-move-rested.ts';
 import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
 import { workingNearSubjects } from '../../daemon/lib/auto-move-working.ts';
@@ -63,6 +63,8 @@ function world(logins: Readonly<Record<string, Login>>, brings: Readonly<Record<
     });
   const moves: string[] = [];
   const asked: string[] = [];
+  /** The ferrets whose lead was told something. */
+  const told: string[] = [];
   /** The questions of the Warden: each stands until it is taken back or answered. */
   const questions: { id: string; key: string; details: string; state: 'open' | 'gone' | 'no' }[] = [];
   /** What the owner does in the very moment a question is taken back. */
@@ -73,7 +75,10 @@ function world(logins: Readonly<Record<string, Login>>, brings: Readonly<Record<
   const agents = new Map<string, string>();
   let ledger: unknown;
   const service = new WardenAutoMoveService({
-    lead: async () => 'pending',
+    lead: async request => {
+      told.push(request.sessionId);
+      return 'pending';
+    },
     facts: async () => read(),
     launchOf: async () => ({ model: 'exact-model' }),
     ownerHold: async () => hold,
@@ -138,8 +143,15 @@ function world(logins: Readonly<Record<string, Login>>, brings: Readonly<Record<
   return {
     moves,
     asked,
+    told,
     numbers,
     questions,
+    /** The owner approved the one question of a login that ended: its Yes holds for every ferret there. */
+    approvedFor: (from: string, to: string, signIn: number) => {
+      const known = (ledger ?? EMPTY_AUTO_MOVE_MEMORY) as AutoMoveMemory;
+      const key = loginYesKey(`claude-${from}-wrapper`, `e${String(signIn)}`);
+      ledger = { ...known, loginYes: { [key]: { to: `claude-${to}-wrapper`, at: iso(NOW) } } };
+    },
     movedBefore: (id: string, times: readonly number[]) => {
       const known = (ledger ?? EMPTY_AUTO_MOVE_MEMORY) as AutoMoveMemory;
       ledger = {
@@ -268,6 +280,39 @@ describe('moving a ferret to a rested login', () => {
     expect([w.moves, w.asked]).toEqual([['b', 'c'], []]);
     await w.look([view('s3', 'at-limit')], NOW + 61 * MINUTE);
     expect([w.moves, w.asked]).toEqual([['b', 'c', 'b'], []]);
+  });
+
+  it('should tell nobody "no login" meanwhile, also where the owner said Yes for the whole login', async () => {
+    const ended = { signIn: 1, reason: 'time_limit', since: iso(NOW - HOUR) };
+    const w = world({
+      a: { word: 'needs_sign_in', more: { ended, signInCounter: 1 } },
+      b: rested({ used: 10, more: { allowAutoMove: undefined } }),
+    });
+    w.approvedFor('a', 'b', 1);
+    await w.look([view('s1', 'resting'), view('s2', 'resting')]);
+    expect([w.moves, w.asked, w.told]).toEqual([['b'], [], []]);
+    w.becomes({ b: { used: 11, read: -4, more: { allowAutoMove: undefined } } });
+    await w.look([view('s1', 'resting', 'b'), view('s2', 'resting')], NOW + 4 * MINUTE);
+    expect([w.moves, w.asked, w.told]).toEqual([['b', 'b'], [], []]);
+  });
+
+  it('should not take the first ferret leaving it, or being stopped, for a sign that the login works', async () => {
+    const w = world({ a: FULL, b: rested({ used: 20 }) });
+    await w.look([view('s1', 'at-limit')]);
+    // It was moved on by hand, or stopped: no ferret stands there now.
+    await w.look([view('s2', 'at-limit')], NOW + 3 * MINUTE);
+    await w.look([view('s2', 'at-limit')], NOW + 20 * MINUTE);
+    expect([w.moves, w.asked]).toEqual([['b'], []]);
+  });
+
+  it('should send the others at once when it was renewed late, and not after the hour', async () => {
+    const w = world({ a: FULL, b: rested({ used: 20 }) });
+    await w.look([view('s1', 'at-limit')]);
+    await w.look([view('s2', 'at-limit')], NOW + 10 * MINUTE);
+    expect(w.moves).toEqual(['b']);
+    w.becomes({ b: { used: 21, read: -12 } });
+    await w.look([view('s2', 'at-limit')], NOW + 12 * MINUTE);
+    expect([w.moves, w.asked]).toEqual([['b', 'b'], []]);
   });
 
   it('should let the others of a login that ended wait for that first one too', async () => {

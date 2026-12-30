@@ -1053,16 +1053,9 @@ export class WardenAutoMoveService {
     return askable(runtimes, facts).filter(runtime => this.restedTries.of(runtime, facts, nowMs) === undefined);
   }
 
-  /** Whether a ferret of `source` may soon go to a rested login by itself: another one is starting there just now. */
-  private beingTried(
-    runtimes: readonly FleetRuntimeView[],
-    facts: PackFleetFacts,
-    source: string,
-    nowMs: number,
-  ): boolean {
-    return markedPairs(runtimes, facts, source).some(
-      runtime => this.restedTries.of(runtime, facts, nowMs) === 'trying',
-    );
+  /** Whether another ferret is starting on one of these rested logins just now: a few minutes later it takes more, or is known not to work. */
+  private beingTried(runtimes: readonly FleetRuntimeView[], facts: PackFleetFacts, nowMs: number): boolean {
+    return askable(runtimes, facts).some(runtime => this.restedTries.of(runtime, facts, nowMs) === 'trying');
   }
 
   private async exclusive<T>(work: () => Promise<T>): Promise<T> {
@@ -1328,8 +1321,7 @@ export class WardenAutoMoveService {
       // A rested login takes it in the hour's pause; in the minute's the number that may come goes before it.
       const readyEnded = this.offered(rankedEnded.ready, wave.facts, nowMs);
       const [now] = usableNow(readyEnded, wave.facts, subject.agent);
-      if (now === undefined && this.beingTried(rankedEnded.ready, wave.facts, subject.agent, nowMs))
-        return { memory, moved: false };
+      if (now === undefined && this.beingTried(rankedEnded.ready, wave.facts, nowMs)) return { memory, moved: false };
       const unread = now === undefined || noFreshReading(now, wave.facts) !== undefined;
       if (askedEnded.paused !== undefined && unread && numberMayCome(readyEnded, wave.facts, subject.agent)) {
         if (askedEnded.paused === 'minute') return { memory, moved: false };
@@ -1379,8 +1371,7 @@ export class WardenAutoMoveService {
           : ([nearFresh, nearRested]
               .map(kind => markedPairs(kind, facts, subject.agent).filter(runtime => untried.includes(runtime)))
               .find(kind => kind.length > 0) ?? []);
-      if (usable.length === 0 && this.beingTried(ranked.ready, facts, subject.agent, nowMs))
-        return { memory, moved: false };
+      if (usable.length === 0 && this.beingTried(ranked.ready, facts, nowMs)) return { memory, moved: false };
       // No marked pair can take it now. Nothing is asked (an unmarked login must not turn it into a question) when a marked login
       // with room (1) is held back only because it took another ferret in this sweep: the next look moves this one; or (2) has a
       // number that is only too old because the ask for numbers is paused for the MINUTE: the next look asks for it. The pause of the
