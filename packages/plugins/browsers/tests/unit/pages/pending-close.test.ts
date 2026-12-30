@@ -73,4 +73,34 @@ describe('pending profile closes', () => {
     }
     should(order).deepEqual(['reply', 'worker exit']);
   });
+
+  for (const heard of ['before', 'after'] as const)
+    it(`keeps a browser asked to stay when Chrome tells of the close ${heard} the reply, and when an open then fails`, async () => {
+      const { tabs, service } = harness();
+      const page = await service.openPage('s1', 'window');
+      const originalClose = tabs.automation.closePage;
+      Object.assign(tabs.automation, {
+        closePage: async (id: string) => {
+          if (heard === 'before') {
+            tabs.chromeClose(id);
+            await drain();
+          }
+          return await originalClose(id);
+        },
+      });
+
+      await service.closePage('s1', page.id, undefined, true);
+      if (heard === 'after') tabs.chromeClose(page.id);
+      await drain();
+      should(tabs.calls).not.containEql('close');
+
+      Object.assign(tabs.automation, {
+        newPage: async () => {
+          throw new Error('the new window failed');
+        },
+      });
+      await service.openPage('s2', 'docs').catch(() => undefined);
+      await drain();
+      should(tabs.calls).not.containEql('close');
+    });
 });
