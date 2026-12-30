@@ -1,12 +1,14 @@
 /**
- * MANY SHORT LINES, ONE AFTER THE OTHER, ALL FOR THE SAME ITEM: Send with words in the box answers the item and the page STAYS, so the next line belongs to
- * it too and arrives after the answer. Only a press on a button goes on by itself. Made-up content.
+ * ANY REPLY MOVES ON (the owner, 2026-12-29: "when i reply to a agenda, shouldn't it move to the next agenda, or close it?"): typed words like a pressed
+ * option lead to the next item, or back to where the item was opened. One press on "Back to it" opens the answered item again, and what is typed there
+ * follows the answer: it is never a second answer. Made-up content.
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, installManualClock, interact, type ManualClock, type Mounted } from '@ferretry/app/testing';
 import { type ReactNode, useState } from 'react';
 import type { AskRow } from '../../../../contract/index.ts';
+import { PressedBefore } from '../../../../app/components/answered-line.tsx';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { Deck } from '../../../../app/features/deck/deck.tsx';
 import { onwardTo } from '../../../../app/hooks/use-next-item.ts';
@@ -27,13 +29,18 @@ afterEach(async () => {
   await page?.mounted.unmount();
   page?.release();
   page = undefined;
+  answeredNotice.leftIt();
   answeredNotice.clear();
   globalThis.localStorage.clear();
+  window.history.replaceState(null, '', '/');
 });
 
 const FORM = {
   type: 'form',
-  fields: [{ id: 'bed', type: 'one', label: 'Which bed?', options: [{ label: 'North' }, { label: 'South' }] }],
+  fields: [
+    { id: 'bed', type: 'one', label: 'Which bed?', options: [{ label: 'North' }, { label: 'South' }] },
+    { id: 'note', type: 'text', label: 'Anything else?' },
+  ],
 };
 const COLOUR = {
   type: 'choice',
@@ -97,89 +104,53 @@ const refuseLater = (table: ReturnType<typeof tableOf>, as: object, words: strin
   };
   return refuse;
 };
+/** He answered with words, the page went on, and he pressed "Back to it" on the line that said so. */
+const cameBack = async (table = itemOf(), next: string | null = 'Oil the gate') => {
+  window.history.replaceState(null, '', '/d/home/agenda/ferret-1/A1?from=chat');
+  const first = await open(table, next);
+  await first.line('Green, please.');
+  await spin();
+  const item = answeredNotice.item();
+  if (item === undefined) throw new Error('no way back was offered');
+  await first.mounted.unmount();
+  first.release();
+  answeredNotice.comeBack(item);
+  const again = await open(table, next);
+  return { ...again, first, item };
+};
 const says = (root: ParentNode): string => root.querySelector('[data-ask-stays]')?.textContent ?? '';
 const wayOn = (root: ParentNode): string => root.querySelector('[data-ask-onward]')?.textContent ?? '';
 const answer = (text: string) => ({ etag: 'etag-1', reply: { type: 'words', text } });
 
 describe('a typed answer', () => {
-  it('stays on its item: two lines one right after the other are both of the first item, in that order', async () => {
-    const { root, box, line, sent, posts, went } = await open();
+  it('goes on to the next item like a press, and the line over it says where the words went', async () => {
+    const { box, line, sent, went } = await open();
     await line('Green, please.');
-    await line('And the frame too.');
-    await line('Not the hinges.');
     await spin();
-    expect(sent()).toEqual([answer('Green, please.'), { more: 'And the frame too.' }, { more: 'Not the hinges.' }]);
-    expect(new Set(posts().map(each => each.params?.id))).toEqual(new Set(['A1']));
-    expect(new Set(posts().map(each => each.route))).toEqual(new Set(['POST /v1/agendas/:id/answer']));
+    expect(sent()).toEqual([answer('Green, please.')]);
     expect(box.draft).toBe('');
-    expect(went).toEqual([]);
-    expect(says(root)).toMatch(/^Sent to .+\.$/u);
+    expect(went).toEqual(['Oil the gate']);
+    expect(answeredNotice.snapshot()).toMatch(/^Sent to .+, about “The garden door”\.$/u);
   });
 
-  it('the box is empty AT the press: a line typed while the first is still being kept is whole, and goes after it', async () => {
-    const { root, box, type, send, sent, table } = await open();
-    let store: () => void = () => undefined;
-    const slow = new Promise<void>(resolve => (store = resolve));
-    const put = table.backend.put.bind(table.backend);
-    table.backend.put = async entry => {
-      await slow;
-      await put(entry);
-    };
-    await type('Green, please.');
-    await interact(send);
-    expect(box.draft).toBe('');
-    await type('And the frame too.');
-    await interact(send);
-    expect([box.draft, sent().length]).toEqual(['', 0]);
-    expect(says(root)).toBe('Sending…');
-    store();
-    await spin(20);
-    expect(sent()).toEqual([answer('Green, please.'), { more: 'And the frame too.' }]);
+  it('with nothing left it goes back to where the item was opened', async () => {
+    const { line, went } = await open(itemOf(), null);
+    await line('Green, please.');
+    await spin();
+    expect(went).toEqual(['back']);
   });
 
-  it('where this device keeps nothing and the machine says no, both lines stand in the box again in their order, with why', async () => {
+  it('where this device keeps nothing and the machine says no, the words stand in the box again, with why, and nothing moved on', async () => {
     const table = itemOf();
     table.backend.put = () => Promise.reject(new Error('private window'));
-    let refuse: () => void = () => undefined;
-    const held = new Promise<void>(resolve => (refuse = resolve));
-    const no = (message: string, code: string) =>
-      Promise.reject(Object.assign(new Error(message), { status: 409, code }));
-    let asked = 0;
-    table.world.daemon.routes = {
-      // The answer first, then the line after it: this device sends them in the order they were written.
-      'POST /v1/agendas/:id/answer': () => {
-        asked += 1;
-        return asked === 1 ? held.then(() => no('Not now.', 'refused')) : no('This item waits again.', 'not_answered');
-      },
-    };
-    const { root, box, line, type } = await open(table);
+    const refuse = refuseLater(table, { status: 409, code: 'refused' }, 'Not now.');
+    const { root, box, line, went } = await open(table);
     await line('Green, please.');
-    await line('And the frame too.');
-    await type('Not sent yet.');
     refuse();
     await spin(40);
     expect(root.querySelector('[data-ask-refused]')?.textContent).toContain('Not now.');
-    expect(root.querySelector('[data-dock-stays]')).toBeNull();
-    expect(box.draft).toBe('Green, please.\n\nAnd the frame too.\n\nNot sent yet.');
-  });
-
-  it('left while the first line is still being kept: both go to their own item, and the next page stays as it is', async () => {
-    const { root, line, sent, posts, table } = await open();
-    let store: () => void = () => undefined;
-    const slow = new Promise<void>(resolve => (store = resolve));
-    const put = table.backend.put.bind(table.backend);
-    table.backend.put = async entry => {
-      await slow;
-      await put(entry);
-    };
-    await line('Green, please.');
-    await line('And the frame too.');
-    await click(root, '[data-ask-onward]');
-    await page?.mounted.unmount();
-    store();
-    await spin(20);
-    expect(sent()).toEqual([answer('Green, please.'), { more: 'And the frame too.' }]);
-    expect(new Set(posts().map(each => each.params?.id))).toEqual(new Set(['A1']));
+    expect(box.draft).toBe('Green, please.');
+    expect(went).toEqual([]);
   });
 
   it('a line whose page closed before this device had stored it stands with its own item again, once', async () => {
@@ -192,76 +163,42 @@ describe('a typed answer', () => {
     expect(peekKept(table.runtime.store, moreWordsKey(table.runtime.connection.daemonId, 'A1'))).toBe('');
   });
 
-  it('one line leads on, by the title of the next item, and the next page says what was answered', async () => {
-    const { root, line, went } = await open();
-    expect(root.querySelector('[data-dock-stays]')).toBeNull();
-    await line('Green, please.');
-    await spin();
-    expect(wayOn(root)).toBe('Next: Oil the gate');
-    await click(root, '[data-ask-onward]');
-    expect(went).toEqual(['Oil the gate']);
-    expect(answeredNotice.snapshot()).toBe('Answered “The garden door”.');
-  });
-
-  it('with nothing left the line leads back to where the item was opened', async () => {
-    const { root, line, went } = await open(itemOf(), null);
-    await line('Green, please.');
-    await spin();
-    expect(wayOn(root)).toBe('Back to the agenda');
-    await click(root, '[data-ask-onward]');
-    expect(went).toEqual(['back']);
-  });
-
-  it('a picked field sent by the arrow stays with words beside it and goes on without', async () => {
-    const pick = async (root: ParentNode): Promise<void> => {
+  it('a picked field sent by the arrow goes on, with words beside it and without', async () => {
+    for (const words of ['But not before May.', '']) {
+      const { root, line, send, sent, went, mounted, release } = await open(itemOf(FORM));
       await interact(() => root.querySelector<HTMLInputElement>('label input')?.click());
       await spin();
-    };
-    const withWords = await open(itemOf(FORM));
-    await pick(withWords.root);
-    await withWords.line('But not before May.');
-    await spin();
-    expect(withWords.sent()).toEqual([
-      { etag: 'etag-1', reply: { type: 'form', values: { bed: 'North' }, text: 'But not before May.' } },
-    ]);
-    expect(withWords.went).toEqual([]);
-    await withWords.mounted.unmount();
-    withWords.release();
-    const alone = await open(itemOf(FORM));
-    await pick(alone.root);
-    await interact(alone.send);
-    await spin();
-    expect(alone.went).toEqual(['Oil the gate']);
+      if (words === '') await interact(send);
+      else await line(words);
+      await spin();
+      expect(sent()).toEqual([
+        {
+          etag: 'etag-1',
+          reply: { type: 'form', values: { bed: 'North' }, ...(words === '' ? {} : { text: words }) },
+        },
+      ]);
+      expect(went).toEqual(['Oil the gate']);
+      await mounted.unmount();
+      release();
+      answeredNotice.clear();
+    }
   });
 
-  it('an older form does the same: words beside the picks stay, the picks alone go on', async () => {
-    const older = () => {
-      const table = itemOf();
-      table.world.daemon.asks.A1 = full(1, { from: FERRET, type: 'form' });
-      const fields = [{ id: '1', type: 'one', label: 'Which bed?', options: [{ label: 'North' }, { label: 'South' }] }];
-      table.world.daemon.routes = { 'GET /v1/ferrets/:ferretId/agenda/:id': () => ({ id: 'A1', fields }) };
-      return table;
-    };
-    const withWords = await open(older());
-    expect(withWords.send).toThrow('Fill in a field or write something first.');
-    await withWords.line('Before May.');
-    await withWords.line('The south one after.');
+  it('an older form does the same', async () => {
+    const table = itemOf();
+    table.world.daemon.asks.A1 = full(1, { from: FERRET, type: 'form' });
+    const fields = [{ id: '1', type: 'one', label: 'Which bed?', options: [{ label: 'North' }, { label: 'South' }] }];
+    table.world.daemon.routes = { 'GET /v1/ferrets/:ferretId/agenda/:id': () => ({ id: 'A1', fields }) };
+    const { send, line, sent, went } = await open(table);
+    expect(send).toThrow('Fill in a field or write something first.');
+    await line('Before May.');
     await spin();
-    expect(withWords.sent()).toEqual([
+    expect(sent()).toEqual([
       expect.objectContaining({
         response: { kind: 'open-question', answer: '1. Which bed: (skipped)\n\nBefore May.' },
       }),
-      { more: 'The south one after.' },
     ]);
-    expect(withWords.went).toEqual([]);
-    await withWords.mounted.unmount();
-    withWords.release();
-    const alone = await open(older());
-    await interact(() => alone.root.querySelector<HTMLInputElement>('label input')?.click());
-    await spin();
-    await interact(alone.send);
-    await spin();
-    expect(alone.went).toEqual(['Oil the gate']);
+    expect(went).toEqual(['Oil the gate']);
   });
 
   it('a press on a button goes on by itself, with words in the box too', async () => {
@@ -274,26 +211,85 @@ describe('a typed answer', () => {
   });
 
   it('refused, it stands in the box again and Send answers the item once more', async () => {
-    const { root, box, line, sent, table } = await open();
+    const { box, line, sent, table } = await open();
     table.world.daemon.answer = { status: 409, code: 'ask_changed', message: 'changed' } as never;
     await line('Green, please.');
     await spin(20);
-    expect(root.querySelector('[data-dock-stays]')).toBeNull();
     expect(box.draft).toBe('Green, please.');
     table.world.daemon.answer = { status: 200 };
     await line('Green, please.');
     await spin();
     expect(sent()).toEqual([answer('Green, please.'), answer('Green, please.')]);
   });
+});
 
-  it('a question asked anew by the ferret is answered by the next line, not followed up', async () => {
-    const { root, line, sent, table } = await open();
+describe('Back to it', () => {
+  it('stands with the line over the next item and over the list, and opens the item under its own address', async () => {
+    window.history.replaceState(null, '', '/d/home/agenda/ferret-1/A1?from=chat');
+    const { line, mounted, release } = await open();
     await line('Green, please.');
     await spin();
+    await mounted.unmount();
+    release();
+    const table = tableOf(askWorld());
+    const { root } = await openWithBox(table, true, <PressedBefore />).then(opened => (page = opened));
+    expect(root.querySelector('[data-agenda-answered]')?.textContent).toMatch(/“The garden door”\.Back to it$/u);
+    window.history.replaceState(null, '', '/d/home/agenda/ferret-1/A2');
+    await click(root, '[data-answered-back]');
+    expect(window.location.pathname + window.location.search).toBe('/d/home/agenda/ferret-1/A1?from=chat');
+    const daemon = table.runtime.connection.daemonId;
+    expect(answeredNotice.cameBackTo(daemon, 'A1')).toBeDefined();
+    expect(answeredNotice.cameBackTo(daemon, 'A2')).toBeUndefined();
+    expect(answeredNotice.snapshot()).toBeNull();
+  });
+
+  it('a screen whose address names no item (the chat) offers no way back', async () => {
+    window.history.replaceState(null, '', '/d/home/ferrets/ferret-1/chat');
+    const { line } = await open();
+    await line('Green, please.');
+    await spin();
+    expect(answeredNotice.snapshot()).not.toBeNull();
+    expect(answeredNotice.item()).toBeUndefined();
+  });
+
+  it('what is typed there follows the answer, line by line, and is never a second answer; one press leads on', async () => {
+    const { root, box, line, sent, went } = await cameBack();
+    expect(says(root)).toMatch(/^Sent to .+\.$/u);
+    expect(wayOn(root)).toBe('Next: Oil the gate');
+    await line('And the frame too.');
+    await line('Not the hinges.');
+    await spin();
+    expect(sent()).toEqual([answer('Green, please.'), { more: 'And the frame too.' }, { more: 'Not the hinges.' }]);
+    expect(box.draft).toBe('');
+    expect(went).toEqual([]);
+    await click(root, '[data-ask-onward]');
+    expect(went).toEqual(['Oil the gate']);
+  });
+
+  it('ends with that page: the item opened once more is answered like any other, never followed up', async () => {
+    const first = await cameBack();
+    await first.mounted.unmount();
+    first.release();
+    const { root, line, sent } = await open();
+    expect(root.querySelector('[data-dock-stays]')).toBeNull();
+    await line('Blue, after all.');
+    await spin();
+    expect(sent()).toEqual([answer('Blue, after all.')]);
+  });
+
+  it('a question the ferret asked anew meanwhile is answered, not followed up', async () => {
+    const table = itemOf();
+    window.history.replaceState(null, '', '/d/home/agenda/ferret-1/A1');
+    const first = await open(table);
+    await first.line('Green, please.');
+    await spin();
+    const item = answeredNotice.item();
+    await first.mounted.unmount();
+    first.release();
     table.world.daemon.asks.A1 = full(1, { from: FERRET, type: 'agenda', title: 'The garden door', version: 2 });
     table.world.daemon.agendas.A1 = roundOf(COLOUR, { etag: 'etag-2' });
-    await interact(table.world.changed);
-    await spin(20);
+    if (item !== undefined) answeredNotice.comeBack(item);
+    const { root, line, sent } = await open(table);
     expect(root.querySelector('[data-dock-stays]')).toBeNull();
     await line('Dark green.');
     await spin();
@@ -303,18 +299,14 @@ describe('a typed answer', () => {
 
 describe('a further line', () => {
   it('needs words, and says so', async () => {
-    const { line, send, type } = await open();
-    await line('Green, please.');
-    await spin();
+    const { send, type } = await cameBack();
     expect(send).toThrow('Write something first.');
     await type('x'.repeat(2_050));
     expect(send).toThrow('2 characters too long');
   });
 
   it('that this device cannot keep stays in the box, and the page says why', async () => {
-    const { root, box, line, table } = await open();
-    await line('Green, please.');
-    await spin();
+    const { root, box, line, table } = await cameBack();
     table.runtime.answers.post = () => Promise.reject(new Error('This device is full.'));
     await line('And the frame too.');
     await spin();
@@ -323,9 +315,7 @@ describe('a further line', () => {
   });
 
   it('that this computer does not know comes back into the box, with the reason, and the item stays answered', async () => {
-    const { root, box, line, table } = await open();
-    await line('Green, please.');
-    await spin();
+    const { root, box, line, table } = await cameBack();
     const refuse = refuseLater(table, { status: 400, code: 'invalid_request' }, 'the request body is invalid');
     await line('And the frame too.');
     await line('Not the hinges.');
@@ -414,64 +404,13 @@ describe('Answer quickly', () => {
       },
     };
   };
-  const wide = (): (() => void) => {
-    const before = window.matchMedia;
-    window.matchMedia = ((query: string) => ({
-      matches: query.includes('min-width'),
-      addEventListener() {},
-      removeEventListener() {},
-    })) as never;
-    return () => {
-      window.matchMedia = before;
-    };
-  };
-
-  it('the card stays for a further line, and the line under it leads to the next card', async () => {
+  it('a typed answer passes the card like a press: the next card stands there', async () => {
     const { root, line, sent, title, leaves } = await deck();
     await line('Green, please.');
     await leaves();
-    await line('And the frame too.');
     await spin();
-    expect(sent()).toEqual([answer('Green, please.'), { more: 'And the frame too.' }]);
-    expect(title()).toBe('The garden door');
-    expect(wayOn(root)).toBe('Next: Oil the gate');
-    await click(root, '[data-ask-onward]');
-    await spin();
+    expect(sent()).toEqual([answer('Green, please.')]);
     expect(title()).toBe('Oil the gate');
-  });
-
-  for (const arrow of ['ArrowLeft', 'ArrowRight'])
-    it(`${arrow} leads on from it too: nothing is put off and nothing counts as skipped`, async () => {
-      const back = wide();
-      try {
-        const { root, line, sent, title, leaves, key, settle } = await deck();
-        await line('Green, please.');
-        await leaves();
-        await spin();
-        await key(arrow);
-        expect(title()).toBe('Oil the gate');
-        expect(sent()).toEqual([answer('Green, please.')]);
-        await settle();
-        await key('ArrowLeft');
-        expect(root.querySelector('[data-deck-stay]')?.textContent).toBe('1 stays open.');
-      } finally {
-        back();
-      }
-    });
-
-  it('a line refused after he went on is told, and the answered card does not come again', async () => {
-    const { root, line, title, leaves, table } = await deck();
-    await line('Green, please.');
-    await leaves();
-    await spin();
-    const refuse = refuseLater(table, { status: 409, code: 'closed' }, 'That did not go.');
-    await line('And the frame too.');
-    await click(root, '[data-ask-onward]');
-    refuse();
-    await spin(20);
-    expect(root.querySelector('[data-deck-notice]')?.textContent).toBe(
-      'Your answer to “The garden door” was not taken. That did not go.',
-    );
-    expect(title()).toBe('Oil the gate');
+    expect(root.querySelector('[data-dock-stays]')).toBeNull();
   });
 });

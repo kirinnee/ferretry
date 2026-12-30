@@ -50,6 +50,8 @@ export interface AgendaConversationSlotProps {
    * Absent: the item has no fields.
    */
   readonly fields?: 'empty' | 'before' | 'filled';
+  /** What the empty box says in grey in place of its own line: what its Send takes along ("Sends your 3 answers"), or what it asks for. */
+  readonly says?: string;
   /**
    * Told whether the message box can take words now (an unread or moved ferret takes none; a stopped one is started by them), at first and on every change: the page
    * draws a box of its own for an answer in words only while it cannot.
