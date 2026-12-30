@@ -33,11 +33,7 @@ export interface LeadDonePorts {
 
 /** Whether a done may end the task from where it stands. */
 const mayEnd = (task: Task): boolean =>
-  task.dropped === null &&
-  isPhase(task.work.stage) &&
-  task.work.stage !== 'done' &&
-  task.work.ownerHold === undefined &&
-  task.work.kind !== 'watch';
+  task.dropped === null && isPhase(task.work.stage) && task.work.stage !== 'done' && task.work.kind !== 'watch';
 
 const holdsDone = (task: Task, watching: boolean): boolean =>
   livePrs(task).some(pr => prStillOpen(pr) && (watching || pr.state !== 'unknown'));
@@ -84,12 +80,11 @@ export interface DoneStays {
 
 /** What its lead reads of a done that left `task` as it was; `undefined`: the done is kept, or the task is over already. */
 export const doneStays = (task: Task): DoneStays | undefined => {
-  const { stage, ownerHold, kind } = task.work;
+  const { stage, kind } = task.work;
   if (task.dropped !== null || ['done', 'superseded', 'dropped'].includes(stage)) return undefined;
   const next = `fy task stage ${task.id} done`;
-  if (ownerHold !== undefined) return { why: 'its loop stopped for the owner', next };
   if (!isPhase(stage)) return { why: `it is ${stage}`, next };
-  if (kind === 'watch') return { why: 'a Watch goes on until its window ends', next };
+  if (kind === 'watch') return { why: 'a Watch is ended by this command alone', next };
   if (task.work.doneSignalledAt !== undefined) return undefined;
   return { why: 'a question about it waits for the owner', next: 'fy signal done again once it is answered' };
 };

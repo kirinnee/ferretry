@@ -93,21 +93,14 @@ describe('it changes nothing', () => {
     ],
     ['on one that is done', at({ stage: 'done' })],
     ['on a parked one', at({ stage: 'parked', resumeTo: 'work' })],
-    ['on one that is held for the owner', at({ stage: 'work', ownerHold: { by: 'rounds' } as never })],
-    ['on a Watch, whose window goes on', at({ kind: 'watch', stage: 'work' })],
+    ['on a Watch', at({ kind: 'watch', stage: 'work' })],
   ])('%s', async (_name, task) => {
     expect(await says(task)).toBe(task);
   });
 
   it.each<[string, Partial<WorkBlock>, string, string]>([
     ['parked', { stage: 'parked', resumeTo: 'work' }, 'it is parked', 'fy task stage F1 done'],
-    [
-      'stopped by its loop',
-      { stage: 'work', ownerHold: { by: 'rounds' } as never },
-      'its loop stopped for the owner',
-      'fy task stage F1 done',
-    ],
-    ['a Watch', { kind: 'watch', stage: 'work' }, 'a Watch goes on until its window ends', 'fy task stage F1 done'],
+    ['a Watch', { kind: 'watch', stage: 'work' }, 'a Watch is ended by this command alone', 'fy task stage F1 done'],
     [
       'asked about',
       { stage: 'spec' },

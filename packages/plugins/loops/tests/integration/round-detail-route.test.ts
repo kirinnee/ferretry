@@ -87,7 +87,6 @@ test('nobody can answer a design review over the route any more, and the detail 
       watch: async () => {
         throw new ApiError(404, 'no watch', 'not-found');
       },
-      ask: async () => null,
     });
     // A push after the answer, before the runner has seen it: the unapplied decision is not shown.
     fakes.head = ok('d'.repeat(40));

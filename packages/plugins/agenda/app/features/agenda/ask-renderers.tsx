@@ -60,8 +60,8 @@ const ACCOUNTS_RELINK_PREFIX = 'accounts.identity-relink:';
 /** The raise-key prefix of Ferrets' notice of which ferrets are due to be deleted (ferrets/contract/due-ferrets.ts `DELETE_WARNING_KEY`). */
 const FERRETS_DUE_PREFIX = 'ferrets.delete-warning:';
 
-/** The raise-key prefixes of Loops' own cards (a watch waiting for approval, a stopped loop): only these get a card, every other Loops key keeps the ordinary buttons. */
-const LOOPS_CARD_PREFIXES = ['loops.watch:', 'loops.held:'] as const;
+/** The raise-key prefix of Loops' own card (a watch waiting for approval): only this gets a card, every other Loops key keeps the ordinary buttons. */
+const LOOPS_CARD_PREFIX = 'loops.watch:';
 
 /**
  * Whether the item's context stands FIRST, over what is asked: a watch, whose owner reads what it is for before the command. Every other item a plugin
@@ -87,7 +87,7 @@ const slotFor = (
 ): 'plan' | 'input' | 'details' | undefined => {
   // Accounts' link-again ask is informational: the list says Open, so its page keeps the ordinary Approve, Reject and Not needed beside the card.
   if (raiser === 'accounts' && raiseKey.startsWith(ACCOUNTS_RELINK_PREFIX)) return 'details';
-  if (raiser === 'loops') return LOOPS_CARD_PREFIXES.some(prefix => raiseKey.startsWith(prefix)) ? 'plan' : undefined;
+  if (raiser === 'loops') return raiseKey.startsWith(LOOPS_CARD_PREFIX) ? 'plan' : undefined;
   if (raiser === 'ferrets') return raiseKey.startsWith(FERRETS_DUE_PREFIX) ? slot : undefined;
   if (raiser !== 'mcp') return slot;
   if (raiseKey.startsWith(MCP_REPO_FILES_PREFIX)) return 'plan';

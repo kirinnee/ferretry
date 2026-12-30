@@ -5,7 +5,6 @@
  */
 import type { ReviewTag } from '../../../contract/index.ts';
 import type { Result } from '@ferretry/std';
-import type { MovedBy } from '../items/texts.ts';
 import type { LeadStanding } from '../lead-standing.ts';
 import type { OwnerWords } from './owner-words.ts';
 import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
@@ -58,43 +57,24 @@ export interface RoundBoard {
   /** The owner's own "no loop" for the task, in their words (empty when none were kept); `undefined` when they said none. */
   ownerSaidNoLoop(task: string): Promise<string | undefined>;
   /**
-   * The JUDGE passed `sha`: the Board moves the task to built through its own stage rules (waits, deadline, spec). `moved: false`
-   * says why not (the Board refused, in words) and the lead is told to make the move; it is never a failed judgement. A port that
-   * cannot be answered (the Board is off) THROWS and the outbox row is tried again.
+   * The JUDGE passed `sha`: the Board keeps that for the spec it was judged under, and moves nothing. `refused` says why it does not count the pass, and
+   * the lead is told; it is never a failed judgement. A port that cannot be answered (the Board is off) THROWS and the outbox row is tried again.
    */
-  built(
+  passed(
     task: string,
     sha: string,
     /** The digest of the approved spec the pass was judged under: its VERSION is what the Board checks, and it refuses a pass for a version that is not the one the task holds. */
     spec: string,
-  ): Promise<{ readonly moved: true } | { readonly moved: false; readonly reason: string }>;
-  /**
-   * A breaker trip: the Board stalls the task (over its rounds) under an OWNER HOLD that only the owner's disposition clears, or
-   * answers a deadline trip (`failed` is the Board's own deadline sweep's to write). `ask` is the key of the owner's one Inbox
-   * question. `moved: false` says why not; the lead is told, and it is never a failed judgement.
-   */
-  stage(
-    task: string,
-    trip: { readonly stage: 'stalled' | 'failed'; readonly words: string; readonly ask: string },
-  ): Promise<{ readonly moved: true } | { readonly moved: false; readonly reason: string }>;
-  /**
-   * What the Board holds of a task for the owner NOW: its stage and the owner hold a trip put on it (the key of the trip and its
-   * words). `undefined` when there is no such task; a Board that is off THROWS. The owner's item stands exactly while this says so.
-   */
-  hold(task: string): Promise<
+  ): Promise<{ readonly refused?: string }>;
+  /** What an item about the task says of it: its stage, its title and what its ferret wrote it is for. `undefined`: no such task; a Board that is off THROWS. */
+  about(task: string): Promise<
     | {
         readonly stage: string | undefined;
-        /** The reason of its newest stage move or drop: what the owner's answer wrote. */
-        readonly lastReason?: string | undefined;
-        /** Who wrote that move or drop: only a person's words are "his words". */
-        readonly lastBy?: MovedBy | undefined;
-        /** The task's owner ferret, when its owner is a ferret. */
-        readonly owner?: string | undefined;
-        /** What its ferret wrote it is for: its premise, else its one line. */
+        /** The ferret that leads it. */
+        readonly lead: string;
+        /** Its premise, else its one line. */
         readonly purpose?: string | undefined;
-        /** The task's own title. */
         readonly title?: string | undefined;
-        readonly hold: { readonly ask: string; readonly words: string } | undefined;
       }
     | undefined
   >;
@@ -141,6 +121,8 @@ export interface RoundFerrets {
    * in a COMPLETE roster) may; `unknown` (the records are still loading, or one cannot be read) waits for the next tick.
    */
   leadStanding(lead: string): Promise<LeadStanding>;
+  /** Whether the lead's session lives NOW: a message to one that ended would start it again. */
+  leadAlive(lead: string): Promise<'alive' | 'ended' | 'waiting' | 'unknown'>;
 }
 
 export interface RoundGit {
