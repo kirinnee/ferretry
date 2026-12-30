@@ -71,6 +71,9 @@ const CODEX = runtime('codex-default', 'codex');
 
 const home = { path: '/home/k', crumbs: [{ name: '~', path: '/home/k' }], entries: [], truncated: false };
 
+/** The files are digested off the main thread: a start is kept (digest and all) only once that has answered, and a fixed wait cannot know when. */
+const keptDigest = (): boolean =>
+  /[0-9a-f]{64}/u.test(JSON.stringify(Object.fromEntries(Object.entries(globalThis.localStorage ?? {}))));
 const open = async (
   routes: Record<string, unknown>,
   calls: Call[] = [],
@@ -607,7 +610,7 @@ describe('the First ferret step and the message box slot', () => {
   it('keeps a start with files as its digest, never the body; after a reload the footer waits until the files are added again', async () => {
     const first = await open({ [START]: () => new Promise(() => undefined) }, [], withBox);
     void box().onSend([file('big.bin', 'x'.repeat(2000))]);
-    await interact(async () => await new Promise(done => setTimeout(done, 20)));
+    await settleUntil(keptDigest, 'the kept form holds the digest of the files', interact);
     const kept = localStorage.getItem(attemptKey('workstation')) ?? '';
     expect(kept).toMatch(/[0-9a-f]{64}/u);
     expect(kept).not.toContain('initialAttachments');
@@ -641,7 +644,7 @@ describe('the First ferret step and the message box slot', () => {
   it('NEW words with a known first ferret go nowhere: no start, the words stay, and the link to that ferret stands', async () => {
     const first = await open({ [START]: () => new Promise(() => undefined) }, [], withBox);
     void box().onSend([file('big.bin', 'x'.repeat(2000))]);
-    await interact(async () => await new Promise(done => setTimeout(done, 20)));
+    await settleUntil(keptDigest, 'the kept form holds the digest of the files', interact);
     await first.mounted.unmount();
     holder.props = undefined;
     const calls: Call[] = [];
@@ -649,6 +652,11 @@ describe('the First ferret step and the message box slot', () => {
       { 'GET /v1/ferrets/by-request/:requestId': { id: 'ferret-9', state: 'starting' } },
       calls,
       withBox,
+    );
+    await settleUntil(
+      () => calls.some(call => call.route === 'GET /v1/ferrets/by-request/:requestId'),
+      'the daemon was asked which ferret that start was',
+      interact,
     );
     await interact(() => box().onFiles?.([{ name: 'other.bin', size: 5 }]));
     let failure: unknown;
@@ -669,7 +677,7 @@ describe('the First ferret step and the message box slot', () => {
   it('a reload that finds the ferret already started goes on to it', async () => {
     const first = await open({ [START]: () => new Promise(() => undefined) }, [], withBox);
     void box().onSend([file('big.bin', 'x'.repeat(2000))]);
-    await interact(async () => await new Promise(done => setTimeout(done, 20)));
+    await settleUntil(keptDigest, 'the kept form holds the digest of the files', interact);
     await first.mounted.unmount();
     holder.props = undefined;
     const again = await open(
