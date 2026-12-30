@@ -14,6 +14,7 @@ import {
 } from '../../../contract/index.ts';
 import { BoardError, BoardIndex, BoardService, FindViews } from '../../../daemon/lib/board/index.ts';
 import { FindReader } from '../../../daemon/find/index.ts';
+import { UnreadTasks } from '../../../daemon/adapters/store/unread-tasks.ts';
 import { effectiveTopicOf } from '../../../daemon/lib/work/view-facts.ts';
 import { MACHINE, PROJECT, world, FakeProjects, findPorts } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
@@ -40,6 +41,7 @@ const open = async () => {
   const find = new FindReader({
     store: rig.store,
     viewsOf: async tasks => await views.viewsOf(tasks),
+    unread: async lane => await new UnreadTasks(rig.db).in(lane),
   });
   const seed = async (task: Task) => await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
   return { rig, service, find, seed };

@@ -12,6 +12,7 @@ import {
   isOwnerBlock,
   isTerminalStage,
   openNonCardBlocks,
+  unreadOf,
 } from '../../../contract/index.ts';
 import type { BoardIndex } from '../board/graph.ts';
 
@@ -78,6 +79,7 @@ export const workViewFacts = (
         dangling: inputs.dangling,
         // Where Asks says whose turn it is, that word stands (a decision whose question lies with the ferret does not say "needs you"); without it, an open ask or an owner wait does.
         asksOwner: ownerAction || (inputs.ownerWaits ?? (inputs.openAsks.length > 0 || ownerBlock)),
+        unread: unreadOf(task) !== undefined,
         review: inputs.review,
       }),
     ],

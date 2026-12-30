@@ -230,15 +230,17 @@ describe('the List: one line a task, grouped by stage, folds', () => {
       boardTask('F1', { laneId: 'spec', lane: 'spec', badges: ['needs-you'] }),
       boardTask('F2', { laneId: 'spec', lane: 'spec' }),
       boardTask('F3', { laneId: 'done', lane: 'done', badges: ['needs-you'] }),
+      boardTask('F4', { laneId: 'done', lane: 'done' }),
     ]);
     view = await mount(list(model));
     const root = view.container;
-    expect(heads(root)).toEqual(['Waits for you:1', 'Spec:1', 'Done:1']);
+    expect(heads(root)).toEqual(['Waits for you:2', 'Spec:1', 'Done:1']);
     expect(root.querySelector('[data-group="waits"] [data-task="F1"] .fy-board-list__tag')?.textContent).toBe('Spec');
     expect(root.querySelector('[data-group="spec"] [data-task="F1"]')).toBeNull();
     expect(root.querySelector('[data-group="spec"] [data-task="F2"]')).not.toBeNull();
-    // A finished task with an old question is Done, never waiting.
-    expect(root.querySelector('[data-group="waits"] [data-task="F3"]')).toBeNull();
+    // A finished task waits only when the daemon says so: there is a result on it that nobody told the owner.
+    expect(root.querySelector('[data-group="waits"] [data-task="F3"]')).not.toBeNull();
+    expect(root.querySelector('[data-group="waits"] [data-task="F4"]')).toBeNull();
   });
 
   it('the question answered: the task is back under its stage', async () => {
