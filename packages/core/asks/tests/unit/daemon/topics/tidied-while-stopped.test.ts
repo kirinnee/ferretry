@@ -3,7 +3,7 @@
  * words each time, one send id per ferret and per stop. The owner's own close keeps its line. On a real `asks.sqlite`, made-up names.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import type { AskId } from '../../../../contract/v2/index.ts';
+import { type AskId, TidyLinesSchema } from '../../../../contract/v2/index.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
@@ -139,7 +139,10 @@ describe('what a stopped ferret is told', () => {
 });
 
 describe('what the ferret reads when it runs again (GET /v1/tidy?ferret=)', () => {
-  const read = async (ferret: string, by: string) => await topics.tidyLines({ ferret, by });
+  const read = async (ferret: string, by: string) =>
+    (await topics.tidyLines({ ferret, by })) as Awaited<ReturnType<typeof topics.tidyLines>> & {
+      readonly more: number;
+    };
 
   test('only what OTHER ferrets did to its own things, five newest, the rest counted; what was taken back is gone', async () => {
     facts.zeus = stopped(73);
@@ -156,6 +159,8 @@ describe('what the ferret reads when it runs again (GET /v1/tidy?ferret=)', () =
     now += 1000;
     await topics.closeTopic('nora', await topicOf('mara'), 'tidy');
     const first = await read('zeus', 'zeus');
+    // The page's own reader takes an answer that carries the count.
+    expect(TidyLinesSchema.safeParse(first).success).toBe(true);
     expect(first.lines).toHaveLength(5);
     expect(first.more).toBe(7);
     expect(first.lines.every(line => line.kind === 'closed' && line.byName === 'Name-nora')).toBe(true);

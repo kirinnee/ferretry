@@ -56,6 +56,8 @@ const whose = (item: { readonly from?: string }): string =>
 /** The page `topic ls` asks for (the route's most), and the most pages it reads before it says the list goes on. */
 const LIST_PAGE = 200;
 const MAX_LIST_PAGES = 50;
+/** How many more lines a read for one ferret has than it sent: read apart from the contract's own schema, which does not carry it. */
+const MORE = z.looseObject({ more: z.number().int().nonnegative().optional() });
 
 /** The daemon calls the topic verbs need; the controller never sees a status code. */
 export interface TopicsClient {
@@ -308,7 +310,7 @@ export class TopicsController {
             : 'closed';
       return `${reference(line.what, line.ask)} '${line.title}' ${act} by ${line.byName}${line.why === undefined ? '' : `: ${line.why}`}`;
     });
-    const more = read.data.more ?? 0;
+    const more = MORE.safeParse(read.data).data?.more ?? 0;
     return ['Tidied by other leads:', ...rows, ...(more > 0 ? [`and ${String(more)} more`] : [])];
   }
 

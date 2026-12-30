@@ -110,14 +110,14 @@ const factsOfIds = (ids: readonly number[]): Plan => ({
  * the topics). The key is asked for BEFORE the limit, so the many small topics that are put away by themselves never push a line out of its 30
  * days. A join writes the time of the join as the old topic's `closed_at`, so the window is the time of the act.
  */
-const recentArchived = (since: string, limit: number): Plan => ({
+const recentArchived = (since: string, limit: number, ferret?: string): Plan => ({
   sql: `SELECT a.id AS id, a.version AS version, a.state AS state, a.title AS title, a.closed_at AS closed_at,
                (SELECT json_extract(v.content_json, '$.tidy') FROM ask_versions v WHERE v.ask_id = a.id ORDER BY v.v DESC LIMIT 1) AS tidy
           FROM asks a INDEXED BY asks_topics
-         WHERE a.kind = 'topic' AND a.state = 'archived' AND a.closed_at >= ?
+         WHERE a.kind = 'topic' AND a.state = 'archived' AND a.closed_at >= ?${ferret === undefined ? '' : ' AND a.from_ferret = ?'}
            AND (SELECT json_extract(v.content_json, '$.tidy') FROM ask_versions v WHERE v.ask_id = a.id ORDER BY v.v DESC LIMIT 1) IS NOT NULL
          ORDER BY a.closed_at DESC LIMIT ?`,
-  params: [since, limit],
+  params: [since, ...(ferret === undefined ? [] : [ferret]), limit],
 });
 
 /** The fact that counts for a row: archived, and still at the version the act made. */
@@ -150,12 +150,13 @@ const TIDY_WINDOW_MAX = 200;
 async function recentFacts(
   ctx: TopicsContext,
   limit: number,
+  ferret?: string,
 ): Promise<readonly { readonly row: FactRead; readonly fact: TidyFact }[]> {
   const since = new Date(Date.parse(ctx.deps.clock.now()) - TIDY_UNDO_MS).toISOString();
   const most = Math.min(limit, TIDY_WINDOW_MAX);
   const rows = [
-    ...(await ctx.deps.store.rows<FactRead>(recentArchived(since, most))),
-    ...(await ctx.deps.store.rows<FactRead>(planJoinedItems(since, most))),
+    ...(await ctx.deps.store.rows<FactRead>(recentArchived(since, most, ferret))),
+    ...(await ctx.deps.store.rows<FactRead>(planJoinedItems(since, most, ferret))),
   ];
   return rows
     .flatMap(row => {
@@ -169,7 +170,7 @@ async function recentFacts(
 export async function readLines(
   ctx: TopicsContext,
   query: { readonly ask?: number; readonly limit?: number; readonly ferret?: string; readonly by?: string },
-): Promise<TidyLinesView> {
+): Promise<TidyLinesView | FerretLines> {
   const limit = Math.min(Math.max(query.limit ?? 50, 1), TIDY_WINDOW_MAX);
   const now = ctx.deps.clock.now();
   if (query.ferret !== undefined) return await linesForFerret(ctx, query.ferret, query.by, now);
@@ -182,6 +183,9 @@ export async function readLines(
   }
   return { lines: (await recentFacts(ctx, limit)).slice(0, limit).map(({ row, fact }) => lineOf(row, fact, now)) };
 }
+
+/** The answer of a read for one ferret: the lines, and how many more there are. The contract's own type is not widened (`fy` reads `more` by a small schema of its own). */
+type FerretLines = TidyLinesView & { readonly more: number };
 
 /** What a ferret reads of what OTHER ferrets did to its own things: as long as Undo lasts (a ferret stopped for weeks still finds it), at most this many lines, then how many more. */
 const FERRET_LINES = 5;
@@ -197,21 +201,15 @@ async function linesForFerret(
   ferret: string,
   by: string | undefined,
   now: string,
-): Promise<TidyLinesView> {
+): Promise<FerretLines> {
   const allowed =
     by !== undefined && (isOwner(by) || by === ferret || (await ctx.deps.isLeadOf?.(by, ferret)) === true);
   if (!allowed) return { lines: [], more: 0 };
   const since = new Date(Date.parse(now) - FERRET_WINDOW_MS).toISOString();
-  const facts = (await recentFacts(ctx, TIDY_WINDOW_MAX)).filter(
-    ({ fact }) => fact.by !== 'owner' && fact.by !== ferret && fact.at >= since,
-  );
-  if (facts.length === 0) return { lines: [], more: 0 };
-  const owners = await ctx.deps.store.rows<{ id: number; from_ferret: string | null }>({
-    sql: `SELECT id, from_ferret FROM asks WHERE id IN (SELECT value FROM json_each(?))`,
-    params: [JSON.stringify(facts.map(({ row }) => row.id))],
-  });
-  const mine = new Set(owners.filter(row => row.from_ferret === ferret).map(row => row.id));
-  const lines = facts.filter(({ row }) => mine.has(row.id)).map(({ row, fact }) => lineOf(row, fact, now));
+  // The cut of the newest 200 is made among this ferret's own things only (the SQL asks for them), never among everybody's.
+  const lines = (await recentFacts(ctx, TIDY_WINDOW_MAX, ferret))
+    .filter(({ fact }) => fact.by !== 'owner' && fact.by !== ferret && fact.at >= since)
+    .map(({ row, fact }) => lineOf(row, fact, now));
   return { lines: lines.slice(0, FERRET_LINES), more: Math.max(0, lines.length - FERRET_LINES) };
 }
 
