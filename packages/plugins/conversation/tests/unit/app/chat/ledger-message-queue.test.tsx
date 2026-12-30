@@ -157,6 +157,12 @@ describe('Edit of a reply to an item', () => {
       expect(calls).toEqual([`edit:q-1:${aboutItemText(item, 'the ferns')}${files}`]);
     },
   );
+
+  test('several messages in one offer no Edit: no box can hold their words; Cancel stays', async () => {
+    const two = `${aboutItemText(item, 'the roses')}\n\nand buy milk`;
+    const r = mount(queued('queued', { message: two }), actions(noop, noop));
+    expect(await actionKeys(r)).toEqual(['cancel', 'copy']);
+  });
 });
 
 describe('keeping the queue read while its actions are open', () => {

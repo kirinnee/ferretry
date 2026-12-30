@@ -220,3 +220,93 @@ describe('how a Request that is over is told in a chat', () => {
     expect(requestEnd({}, clock)).toBeUndefined();
   });
 });
+
+describe('a card with the Undo of a change, in a chat', () => {
+  const undoCard = (): RequestCard =>
+    ({
+      key: 'k-undo',
+      anywhere: true,
+      version: '1',
+      ask: 'A2',
+      from: 'f1',
+      pending: false,
+      afterwards: true,
+      raisedAt: '2026-12-28T10:00:00.000Z',
+      title: 'Changed Limits',
+      render: () => (
+        <button data-undo-keep="" type="button">
+          Keep
+        </button>
+      ),
+    }) as unknown as RequestCard;
+  const draw = async (lift: HTMLElement | null) => {
+    publishRequestFeed('m', { cards: [undoCard()], reading: 0, failed: 0, read: () => undefined });
+    const plan = planChatRequests(TALK, { requests: [asked(2, 6)], more: false }, 'start');
+    return await mount(
+      <ChatRequestsProvider daemon="m" lift={lift} plan={plan} refresh={() => undefined}>
+        <ChatRequestsAfter id="b" />
+      </ChatRequestsProvider>,
+    );
+  };
+
+  it('stands in the strip at the foot of the chat, not between the rows, where the follow-up message cannot push it out of sight', async () => {
+    const lift = document.createElement('div');
+    document.body.append(lift);
+    const view = await draw(lift);
+    try {
+      expect(lift.querySelector('[data-undo-keep]')).not.toBeNull();
+      expect(view.container.querySelector('[data-undo-keep]')).toBeNull();
+      expect(view.container.querySelector('[data-chat-request-lifted]')).not.toBeNull();
+    } finally {
+      await view.unmount();
+      lift.remove();
+      publishRequestFeed('m', undefined);
+    }
+  });
+
+  it('stands between the rows where the chat has no such strip', async () => {
+    const view = await draw(null);
+    try {
+      expect(view.container.querySelector('[data-undo-keep]')).not.toBeNull();
+      expect(view.container.querySelector('[data-chat-request-lifted]')).toBeNull();
+    } finally {
+      await view.unmount();
+      publishRequestFeed('m', undefined);
+    }
+  });
+
+  it('is the only kind of card that goes there: a card that waits for its yes stays between the rows', async () => {
+    const lift = document.createElement('div');
+    document.body.append(lift);
+    const waiting = {
+      ...undoCard(),
+      pending: true,
+      afterwards: undefined,
+      render: () => (
+        <button data-yes="" type="button">
+          Yes
+        </button>
+      ),
+    };
+    publishRequestFeed('m', {
+      cards: [waiting as unknown as RequestCard],
+      reading: 0,
+      failed: 0,
+      read: () => undefined,
+    });
+    const plan = planChatRequests(TALK, { requests: [asked(2, 6, 'open')], more: false }, 'start');
+    const view = await mount(
+      <ChatRequestsProvider daemon="m" lift={lift} plan={plan} refresh={() => undefined}>
+        <ChatRequestsAfter id="b" />
+      </ChatRequestsProvider>,
+    );
+    try {
+      expect(view.container.querySelector('[data-yes]')).not.toBeNull();
+      expect(lift.querySelector('[data-yes]')).toBeNull();
+    } finally {
+      await view.unmount();
+      lift.remove();
+      publishRequestFeed('m', undefined);
+    }
+  });
+});

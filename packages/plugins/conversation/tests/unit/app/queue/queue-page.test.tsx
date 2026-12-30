@@ -1,5 +1,6 @@
 import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
+import { aboutItemText } from '@ferretry/core-asks/contract/v2';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { clockOfInstant } from '@ferretry/app';
 import { ensureDom, render, run, runAsync } from '@ferretry/app/testing';
@@ -217,6 +218,32 @@ describe('QueuePageView', () => {
     mounted = view();
     expect(buttons(mounted.root.findByProps({ 'data-queue-row': 'o1' }), 'Edit')).toHaveLength(1);
     expect(buttons(mounted.root.findByProps({ 'data-queue-row': 'q22' }), 'Edit')).toHaveLength(0);
+  });
+
+  test('Edit of a reply holds the person’s words alone; several messages in one have none, and Cancel stays', async () => {
+    const item = { id: 'A5', title: 'Which bed first', questions: [] };
+    const reply = aboutItemText(item, 'the roses');
+    const log: string[] = [];
+    mounted = view({
+      handlers: handlers(log),
+      groups: [
+        group([
+          queued('q1', 'queued', { message: reply }),
+          queued('q22', 'queued', { message: `${reply}\n\nand buy milk` }),
+        ]),
+      ],
+    });
+    const row = (id: string) => mounted!.root.findByProps({ 'data-queue-row': id });
+    expect([buttons(row('q22'), 'Edit').length, buttons(row('q22'), 'Cancel message').length]).toEqual([0, 1]);
+    run(() => buttons(row('q1'), 'Edit')[0]?.props.onClick());
+    expect(row('q1').findByType('textarea').props.value).toBe('the roses');
+    run(() =>
+      row('q1')
+        .findByType('textarea')
+        .props.onChange({ target: { value: 'the ferns' } }),
+    );
+    await runAsync(async () => buttons(row('q1'), 'Save')[0]?.props.onClick());
+    expect(log).toEqual([`edit q1 ${aboutItemText(item, 'the ferns')}`]);
   });
 
   test('edit saves the trimmed words, can be dismissed, and cannot save an empty box', async () => {

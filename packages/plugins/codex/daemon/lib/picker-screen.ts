@@ -24,10 +24,20 @@ export interface CodexPickerRow {
   readonly name: string;
 }
 
+/** The row Codex's cursor stands on. Codex 0.180 draws no number past the ninth row, so the name is what tells rows apart. */
+export interface CodexCursorRow {
+  readonly number?: number;
+  readonly name: string;
+}
+
 export interface CodexPickerScreen {
   readonly kind: CodexPickerKind;
   readonly title?: string;
   readonly rows: readonly CodexPickerRow[];
+  /** The row Codex's own cursor (`›`) stands on: the one Enter would choose. Absent when none, or more than one, is marked. */
+  readonly marked?: CodexCursorRow;
+  /** The list is longer than what is drawn: a lone arrow stands above or below the rows. */
+  readonly scrolls?: true;
 }
 
 const NOTHING_OPEN: CodexPickerScreen = { kind: 'none', rows: [] };
@@ -48,6 +58,16 @@ const PICKER_TITLES: readonly {
  *  scrollback rather than a live screen. A `>` immediately followed by a numbered
  *  item is a quoted list, not a prompt. */
 const COMPOSER_PROMPT = /^\s*[│|]?\s*[>›❯»](?!\s*\d+[.)])(?:[\s ].*)?$/u;
+
+/**
+ * The row under Codex's cursor, with its number or without one, the lone arrow it draws where a list goes on, and the line of
+ * keys that closes every list. A row without a number is shaped like a composer holding a draft that starts with spaces;
+ * only that last line tells them apart, because under a composer Codex draws its status, never the keys of a list.
+ */
+const MARKED_ROW = /^\s*›\s*(?:(\d+)\.)?\s+(\S.*)$/u;
+const UNNUMBERED_MARKED_ROW = /^\s*›\s{3,}(?!\d+\.\s)\S/u;
+const MORE_ROWS = /^\s*[↑↓]\s*$/u;
+const LIST_KEYS = /^\s*(?:press\s+)?enter\b.*\besc\b/iu;
 
 /** `1. gpt-5-codex   fast and cheap` — the digit, then the row name. */
 const PICKER_ROW = /^\s*(?:[›>]\s*)?(\d+)\.\s+(.+?)\s*$/u;
@@ -96,7 +116,9 @@ export function parseCodexPickerScreen(pane: string): CodexPickerScreen {
   if (titleIndex < 0) return NOTHING_OPEN;
 
   const below = lines.slice(titleIndex + 1);
-  if (below.some(line => COMPOSER_PROMPT.test(line))) return NOTHING_OPEN;
+  const listOpen = LIST_KEYS.test(below.findLast(line => line.trim() !== '') ?? '');
+  if (below.some(line => COMPOSER_PROMPT.test(line) && !(listOpen && UNNUMBERED_MARKED_ROW.test(line))))
+    return NOTHING_OPEN;
 
   const rows: CodexPickerRow[] = [];
   for (const line of below) {
@@ -108,7 +130,18 @@ export function parseCodexPickerScreen(pane: string): CodexPickerScreen {
     if (!Number.isSafeInteger(number) || number < 1) continue;
     rows.push({ number, name: pickerRowName(match[2] ?? '') });
   }
-  return { kind, ...(title === undefined ? {} : { title }), rows };
+  const marked = below.flatMap((line): CodexCursorRow[] => {
+    const match = MARKED_ROW.exec(line);
+    if (match === null) return [];
+    return [{ ...(match[1] === undefined ? {} : { number: Number(match[1]) }), name: pickerRowName(match[2] ?? '') }];
+  });
+  return {
+    kind,
+    ...(title === undefined ? {} : { title }),
+    rows,
+    ...(marked.length === 1 ? { marked: marked[0]! } : {}),
+    ...(below.some(line => MORE_ROWS.test(line)) ? { scrolls: true as const } : {}),
+  };
 }
 
 /**
@@ -127,6 +160,21 @@ export function pickerStillShows(
     current.kind === expected.kind &&
     current.title === expected.title &&
     current.rows.some(row => row.number === expected.row.number && row.name === expected.row.name)
+  );
+}
+
+/** True when Codex's cursor still stands on exactly `expected.row` of the same list: what an arrow or Enter is allowed on. */
+export function pickerStillMarks(
+  pane: string,
+  expected: { readonly kind: CodexPickerKind; readonly title?: string; readonly row: CodexCursorRow },
+): boolean {
+  const current = parseCodexPickerScreen(pane);
+  return (
+    current.kind === expected.kind &&
+    current.title === expected.title &&
+    current.marked !== undefined &&
+    current.marked.number === expected.row.number &&
+    current.marked.name === expected.row.name
   );
 }
 

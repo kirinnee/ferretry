@@ -36,7 +36,7 @@ const listOf = (value: unknown): readonly unknown[] | undefined =>
 const key = (name: string): string => name.toLowerCase();
 
 /** One `uses` entry: `{ for, through }`, or only the sentence it is for. */
-const useOf = (context: string, value: unknown): ContextUse => {
+const namedUse = (context: string, value: unknown): ContextUse => {
   const reason = lineOf(isRecord(value) ? value.for : value, CONTEXT_LIMITS.sentence);
   const through = lineOf(isRecord(value) ? value.through : undefined, CONTEXT_LIMITS.sentence);
   return { context, ...(reason === undefined ? {} : { for: reason }), ...(through === undefined ? {} : { through }) };
@@ -111,7 +111,7 @@ export function readContextsFile(text: string): ContextsRead {
       else if (uses.length === CONTEXT_LIMITS.uses) {
         notes.push(`Only the first ${CONTEXT_LIMITS.uses} uses of ${context.name} are read.`);
         break;
-      } else uses.push(useOf(other, value));
+      } else uses.push(namedUse(other, value));
     }
     return { ...context, uses };
   });

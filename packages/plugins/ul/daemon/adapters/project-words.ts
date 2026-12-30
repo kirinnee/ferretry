@@ -10,10 +10,16 @@ import type { ProjectWordSource, WordWarn } from '../lib/book.ts';
 import { projectPlaceOf } from '../lib/project-place.ts';
 import type { Word } from '../../contract/index.ts';
 
-interface Kept {
+/** What one file holds: the words of the whole project, and of each part by its key. */
+interface Layer {
+  readonly words: readonly ContextWord[];
+  readonly parts: ReadonlyMap<string, readonly ContextWord[]>;
+}
+const EMPTY: Layer = { words: [], parts: new Map() };
+
+interface Kept extends Layer {
   readonly size: number;
   readonly mtimeMs: number;
-  readonly words: readonly ContextWord[];
 }
 
 /**
@@ -33,8 +39,8 @@ export class ProjectWordFiles implements ProjectWordSource {
   ) {}
 
   /** `place` is a project's id, or the project's id and one of its repositories (see `projectSpaces`). */
-  async read(place: string): Promise<readonly Word[]> {
-    const { project, repo } = projectPlaceOf(place);
+  async read(place: string): Promise<readonly (Word & { readonly space?: string })[]> {
+    const { project, repo, part } = projectPlaceOf(place);
     try {
       const projectFolder = await this.folderOf(project);
       if (projectFolder === undefined) return [];
@@ -42,10 +48,14 @@ export class ProjectWordFiles implements ProjectWordSource {
       const folder = repo === undefined ? projectFolder : `${projectFolder}/${repo}`;
       const handle = this.roots.root('project-files', { subfolder: folder, within: projectFolder });
       const layers = await Promise.all(UL_PLACES.map(file => this.fileWords(handle, project, folder, file)));
-      return mergeWordLayers(layers.map(words => ({ words }))).map(({ term, aliases, meaning }) => ({
+      // The words of a part are those the files write under that part's key; with no part, those of the whole project.
+      return mergeWordLayers(
+        layers.map(layer => ({ words: part === undefined ? layer.words : (layer.parts.get(part) ?? []) })),
+      ).map(({ term, aliases, meaning, space }) => ({
         term,
         ...(aliases === undefined ? {} : { aliases: [...aliases] }),
         meaning,
+        ...(space === undefined ? {} : { space }),
       }));
     } catch (error) {
       this.say('the words of a project could not be read and are left out', {
@@ -56,35 +66,31 @@ export class ProjectWordFiles implements ProjectWordSource {
     }
   }
 
-  private async fileWords(
-    handle: RootHandle,
-    project: string,
-    folder: string,
-    place: string,
-  ): Promise<readonly ContextWord[]> {
+  private async fileWords(handle: RootHandle, project: string, folder: string, place: string): Promise<Layer> {
     const key = `${folder}\u0000${place}`;
     try {
       const resolved = handle.resolve(place);
-      if (!resolved.ok) return [];
+      if (!resolved.ok) return EMPTY;
       const opened = await handle.openBytes?.(resolved.value);
       if (opened === undefined) {
         this.kept.delete(key);
-        return [];
+        return EMPTY;
       }
       try {
         const { size, mtimeMs } = await opened.stat();
         const held = this.kept.get(key);
-        if (held !== undefined && held.size === size && held.mtimeMs === mtimeMs) return held.words;
+        if (held !== undefined && held.size === size && held.mtimeMs === mtimeMs) return held;
         if (size > CONTEXT_WORD_LIMITS.fileBytes) {
           this.say('a word list of a project is too large and is left out', { project, place, size });
-          this.kept.set(key, { size, mtimeMs, words: [] });
-          return [];
+          this.kept.set(key, { size, mtimeMs, ...EMPTY });
+          return EMPTY;
         }
         const bytes = await opened.read(0, size);
         const read = readUlFile(new TextDecoder().decode(bytes), 'project');
         if (read.line !== undefined) this.say(read.line, { project, place });
-        this.kept.set(key, { size, mtimeMs, words: read.words });
-        return read.words;
+        const layer: Layer = { words: read.words, parts: new Map(read.parts.map(part => [part.key, part.words])) };
+        this.kept.set(key, { size, mtimeMs, ...layer });
+        return layer;
       } finally {
         await opened.close();
       }
@@ -94,7 +100,7 @@ export class ProjectWordFiles implements ProjectWordSource {
         place,
         error: error instanceof Error ? error.message : String(error),
       });
-      return [];
+      return EMPTY;
     }
   }
 }

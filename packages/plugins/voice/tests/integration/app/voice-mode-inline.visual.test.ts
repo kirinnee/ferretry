@@ -111,6 +111,28 @@ describe('Voice mode inline', () => {
           }),
         selectors,
       );
+    /**
+     * Another width, and the lines at rest: the page lays them out in two steps a frame apart, and a press between them lands where the button
+     * was. At rest is ten frames in a row with every line in its place.
+     */
+    const widthOf = async (width: number, ...selectors: string[]): Promise<void> => {
+      await tab.setViewportSize({ width, height: 844 });
+      await tab.evaluate(async all => {
+        const places = (): string =>
+          all
+            .map(selector => {
+              const box = document.querySelector(selector)?.getBoundingClientRect();
+              return `${box?.top} ${box?.left} ${box?.width} ${box?.height}`;
+            })
+            .join();
+        for (let last = places(), same = 0; same < 10; ) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          const now = places();
+          same = now === last ? same + 1 : 0;
+          last = now;
+        }
+      }, selectors);
+    };
     const press = async (selector: string): Promise<void> => {
       const box = await tab.locator(selector).first().boundingBox();
       if (box === null) throw new Error(`no ${selector}`);
@@ -123,7 +145,7 @@ describe('Voice mode inline', () => {
       await tab.locator('[data-voice-mode-start]').click();
       for (const each of [DEVICE, HEAR, RESUME, NOTE]) await tab.locator(each).waitFor({ state: 'visible' });
       for (const width of [1280, 390]) {
-        await tab.setViewportSize({ width, height: 844 });
+        await widthOf(width, DEVICE, HEAR, RESUME, NOTE);
         expect({ width, covered: await covered(DEVICE, HEAR, RESUME, NOTE) }).toEqual({ width, covered: [] });
         await press('[data-voice-mode-hear-reply]');
         await press('[data-voice-mode-resume]');
@@ -135,7 +157,7 @@ describe('Voice mode inline', () => {
       await tab.evaluate(() => (window as unknown as { __ask: () => void }).__ask());
       await tab.locator(ASK).waitFor({ state: 'visible' });
       for (const width of [390, 1280]) {
-        await tab.setViewportSize({ width, height: 844 });
+        await widthOf(width, DEVICE, HEAR, RESUME, ASK);
         expect({ width, covered: await covered(DEVICE, HEAR, RESUME, ASK) }).toEqual({ width, covered: [] });
       }
       await press('[data-speaker-answer]');

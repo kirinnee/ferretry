@@ -1,6 +1,6 @@
 import { requireTopicPreferences } from '../../contract/v2/topics.ts';
 import { clipText, storableText, UNSTORABLE_TEXT_MESSAGE } from '../../contract/v2/text.ts';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { type Instant, InstantSchema } from '@ferretry/std';
 import type { Redaction } from '@ferretry/kernel/contract';
 import {
@@ -84,8 +84,17 @@ import {
   requireVersionForRight,
   WARDEN_RAISER,
   doneStepsOf,
+  agendaAnswerId,
+  answerSendId,
+  requestAnswerId,
   deliveryText,
+  moreSendId,
+  moreText,
+  itemOfAsk,
+  itemOfRound,
+  type ReplyItem,
   type StepsNote,
+  toldFerret,
 } from '../../contract/v2/index.ts';
 import { AskSearch, FindReader } from '../find/index.ts';
 import { planItemFacts } from '../find/plans.ts';
@@ -146,7 +155,6 @@ import {
 } from './topics/statements.ts';
 import {
   type PendingAnswer,
-  agendaAnswerId,
   etagTarget,
   pendingOf,
   pendingRefusal,
@@ -203,11 +211,25 @@ interface Decision {
   readonly answered?: { readonly answerId: AnswerId; readonly raiser: string };
 }
 
+/** What the giver of a reply hears back: the ferret its words go to, `null` when they go to none. An older machine says nothing. */
+export interface Told {
+  readonly told?: string | null;
+}
+
+/** The decision with whom its words go to as its answer, so a repeat of the request hears the same. */
+const sayingWhom = (decision: Decision): Decision => {
+  const [effect] = decision.outbox ?? [];
+  const told = effect === undefined ? null : (JSON.parse(effect.payload) as { readonly ferret: string }).ferret;
+  return { ...decision, result: { told } satisfies Told };
+};
+
 /** How many times a decision is remade when another writer moved the ask between the read and the guarded write. */
 const ATTEMPTS = 5;
 const MAX_MESSAGE = 2_048;
 /** The most open items of one kind of neighbour a near check reads. */
 const NEAR_LIMIT = 50;
+
+const raisedOf = (row: AskDb) => ({ raisedBy: row.raised_by, from: row.from_ferret, kind: row.kind });
 
 const targetOf = (row: AskDb): AskTarget => ({
   ferret: row.from_ferret ?? undefined,
@@ -219,9 +241,6 @@ const requireWriter = (by: string, row: AskDb): void => {
   requireOwnerOrRaiser(by, row.raiser);
   requireRaiserForRight(by, { raiser: row.raiser, raiseKey: row.raise_key });
 };
-
-const answerIdOf = (by: string, requestId: string): AnswerId =>
-  `an_${createHash('sha256').update(`${by}\u0000${requestId}`).digest('hex').slice(0, 24)}` as AnswerId;
 
 const askNumber = (ref: string): number => {
   const parsed = AskIdSchema.safeParse(ref);
@@ -532,12 +551,12 @@ export class AsksService {
     etag: string,
     meta: RequestMeta,
     check: (row: AskDb) => void | Promise<void>,
-  ): Promise<void> {
+  ): Promise<Told> {
     const answer = AnswerInputSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'answer');
     let round: RoundGate = { kind: 'fresh', answerId: agendaAnswerId(ref, 0) };
-    await this.#act(by, requestId, 'answer', ref, replyPayload(answer, etag), {
+    return (await this.#act(by, requestId, 'answer', ref, replyPayload(answer, etag), {
       via: 'agenda',
       authorize: async row => {
         await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'answering');
@@ -548,27 +567,30 @@ export class AsksService {
       // An agenda's round holds its attempt (open, answering, answered) in the same document the rewrite reads.
       decide: async row =>
         round.kind === 'recorded'
-          ? { statements: [] }
-          : await this.#saysWhatRests(
-              row,
-              await this.#decideAnswer(by, requestId, row, answer, {
-                ref,
-                etag,
-                durable: true,
-                answerId: round.answerId,
-              }),
+          ? // The round has this very reply already: its words went to the ferret this item has.
+            { statements: [], result: { told: toldFerret(raisedOf(row), answer) ?? null } satisfies Told }
+          : sayingWhom(
+              await this.#saysWhatRests(
+                row,
+                await this.#decideAnswer(by, requestId, row, answer, {
+                  ref,
+                  etag,
+                  durable: true,
+                  answerId: round.answerId,
+                }),
+              ),
             ),
-    });
+    })) as Told;
   }
 
   /**
    * One more line of the owner on a ferret's own item ({@link AgendaMoreSchema}): kept with the item and told to the ferret by the answer's own
    * outbox, never by a message of the chat, which would arrive before an answer that still waits there. It moves nothing on the item.
    */
-  async addWords(caller: string, ref: AskRef, words: string, meta: RequestMeta): Promise<void> {
+  async addWords(caller: string, ref: AskRef, words: string, meta: RequestMeta): Promise<Told> {
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'answer');
-    await this.#act(
+    return (await this.#act(
       by,
       requestId,
       'more',
@@ -589,21 +611,21 @@ export class AsksService {
         },
         decide: row => {
           const at = this.#deps.clock.now();
-          return {
+          return sayingWhom({
             statements: [insertMessage(row.id, by, words, at)],
             changes: [mark(row.id)],
             outbox: [
               {
-                effectId: `more:${receiptKey(ref, requestId)}`,
+                effectId: moreSendId(ref, requestId),
                 kind: 'deliver',
                 // `at`: a stop that came after these words is not undone by them (the drainer compares it), as for a `tell`.
-                payload: JSON.stringify({ ferret: row.from_ferret, text: `^${idText(row.id)} ${words}`, at }),
+                payload: JSON.stringify({ ferret: row.from_ferret, text: moreText(idText(row.id), words), at }),
               },
             ],
-          };
+          });
         },
       },
-    );
+    )) as Told;
   }
 
   /** An agenda's `later` reply: {@link AsksService.snooze} with the same `check` inside the ask's queue as {@link AsksService.answerAgenda}. */
@@ -777,7 +799,9 @@ export class AsksService {
             const answer: AnswerInput = { effect: 'dismiss' };
             const act = this.#act0(by, requestId, row, answer, at);
             statements.push(...insertAct(act));
-            outbox.push(...this.#deliver(row, by, act.answerId, answer));
+            outbox.push(
+              ...this.#deliver(row, by, act.answerId, answer, undefined, undefined, undefined, await this.#itemOf(row)),
+            );
           }
           // The receipt keeps whether this request took effect, so an identical retry answers the same and a different request never borrows it.
           return { statements, changes: [mark(row.id)], outbox, result: { consumed: true } };
@@ -1396,7 +1420,7 @@ export class AsksService {
     at: string,
   ): NewAct & { readonly answerId: AnswerId } {
     return {
-      answerId: answerIdOf(by, requestId),
+      answerId: requestAnswerId(by, requestId),
       askId: row.id,
       raiser: row.raiser,
       raiseKey: row.raise_key,
@@ -1418,18 +1442,20 @@ export class AsksService {
     fields?: readonly AgendaFormField[],
     steps?: StepsNote,
     choiceLabel?: string,
+    /** What the item asked, as it stands in the text the ferret is told (`reply-part.ts`). */
+    item?: ReplyItem,
   ): NonNullable<Decision['outbox']>[number][] {
-    if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
-    if (row.kind === 'notice' && answer.effect === 'done' && (answer.text ?? answer.choice) === undefined) return [];
+    const ferret = toldFerret(raisedOf(row), answer);
+    if (ferret === undefined) return [];
     return [
       {
-        effectId: `deliver:${answerId}`,
+        effectId: answerSendId(answerId),
         kind: 'deliver',
         payload: JSON.stringify({
-          ferret: row.from_ferret,
+          ferret,
           // "No answer is needed" is nothing to do: it waits for a ferret that is stopped and never starts it.
           ...(answer.effect === 'dismiss' ? { hold: true } : {}),
-          text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields, steps, choiceLabel),
+          text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields, steps, choiceLabel, item),
         }),
       },
     ];
@@ -1459,7 +1485,7 @@ export class AsksService {
     requireVersionForRight(question, answer);
     // What is applied and recorded: this request's own attempt (a reply that arrives while another is out never gets here).
     const given: PendingAnswer = {
-      answerId: options.answerId ?? answerIdOf(by, requestId),
+      answerId: options.answerId ?? requestAnswerId(by, requestId),
       attempt: randomUUID(),
       by,
       at: this.#deps.clock.now(),
@@ -1485,7 +1511,7 @@ export class AsksService {
           ...talk,
         ],
         changes: [mark(row.id)],
-        outbox: this.#deliver(row, by, act.answerId, answer),
+        outbox: this.#deliver(row, by, act.answerId, answer, undefined, undefined, undefined, await this.#itemOf(row)),
       };
     // A late allow to an expired Request (the topics service decides that): recorded for its raiser, who raises it again. The raiser's `apply` never runs.
     if (answer.effect === 'ask-again') {
@@ -1500,6 +1526,7 @@ export class AsksService {
         await this.#formFields(row, answer),
         await this.#stepsNote(row, answer),
         await this.#choiceLabel(row, answer),
+        await this.#itemOf(row),
       );
     }
     if (answer.effect === 'needs-info')
@@ -1511,7 +1538,7 @@ export class AsksService {
           ...(row.kind === 'agenda' ? [restHung(row.id)] : []),
         ],
         changes: [mark(row.id)],
-        outbox: this.#deliver(row, by, act.answerId, answer),
+        outbox: this.#deliver(row, by, act.answerId, answer, undefined, undefined, undefined, await this.#itemOf(row)),
       };
     // A reply to a ONE-OFF agenda (raise key `oneoff:…`) is the owner's own acknowledgement of a notice about something that lives with its
     // producer: it is recorded here and the raiser's `apply` never runs (a source that refuses every answer, as Vault does for its inputs,
@@ -1527,6 +1554,7 @@ export class AsksService {
         await this.#formFields(row, answer),
         await this.#stepsNote(row, answer),
         await this.#choiceLabel(row, answer),
+        await this.#itemOf(row),
       );
     const applying: ApplyingAnswer = {
       answerId: act.answerId,
@@ -1577,6 +1605,7 @@ export class AsksService {
       await this.#formFields(row, answer),
       await this.#stepsNote(row, answer),
       await this.#choiceLabel(row, answer),
+      await this.#itemOf(row),
     );
   }
 
@@ -1613,6 +1642,7 @@ export class AsksService {
     fields?: readonly AgendaFormField[],
     steps?: StepsNote,
     choiceLabel?: string,
+    item?: ReplyItem,
   ): Decision {
     return {
       statements: [
@@ -1630,7 +1660,7 @@ export class AsksService {
         ...(row.kind === 'agenda' ? [restHung(row.id)] : []),
       ],
       changes: [mark(row.id)],
-      outbox: this.#deliver(row, by, act.answerId, answer, fields, steps, choiceLabel),
+      outbox: this.#deliver(row, by, act.answerId, answer, fields, steps, choiceLabel, item),
       answered: { answerId: act.answerId, raiser: row.raiser },
     };
   }
@@ -1670,6 +1700,40 @@ export class AsksService {
    * The LABEL of the option an agenda's current round offered and the owner picked, for the words a ferret is told (`500 dollars (option-1)`): the
    * stored answer keeps the id, which is what every yes is compared with. None for any other reply, or an id the round does not offer.
    */
+  /**
+   * The item as the device made its text of the press: ONE function in the contract (`itemOfRound` over an agenda and its page, `itemOfAsk` over any
+   * other ask), from what the daemon holds, so the machine's text and the device's are the same words.
+   */
+  async #itemOf(row: AskDb): Promise<ReplyItem | undefined> {
+    if (row.kind === 'agenda') {
+      const object = await this.#deps.store.one<ObjectDb>(planObject(row.id));
+      if (object === undefined || object === null) return undefined;
+      const document = JSON.parse(object.body_json) as { whereWeAre?: string; rounds?: never; page?: never };
+      if (document.rounds === undefined) return undefined;
+      return itemOfRound(
+        idText(row.id),
+        row.title,
+        {
+          premise: row.why,
+          whereWeAre: document.whereWeAre ?? '',
+          context: row.context ?? undefined,
+          rounds: document.rounds,
+        },
+        document.page,
+      );
+    }
+    const readList = <T>(json: string | null): readonly T[] | undefined =>
+      json === null ? undefined : (JSON.parse(json) as readonly T[]);
+    return itemOfAsk({
+      id: idText(row.id),
+      title: row.title,
+      kind: row.kind,
+      why: row.why,
+      options: readList<{ label: string }>(row.options_json),
+      fields: readList<{ label: string; options?: readonly { label: string }[] }>(row.fields_json),
+    });
+  }
+
   async #choiceLabel(row: AskDb, answer: AnswerInput): Promise<string | undefined> {
     if (row.kind !== 'agenda' || answer.effect !== 'choose' || answer.choice === undefined) return undefined;
     const object = await this.#deps.store.one<ObjectDb>(planObject(row.id));
@@ -1870,16 +1934,19 @@ export class AsksService {
     };
     const message = pending.answer.text ?? pending.answer.choice;
     const talk = message === undefined ? [] : [insertMessage(row.id, pending.by, message, pending.at)];
-    const decision = this.#answered(
-      row,
-      pending.by,
-      pending.answer,
-      act,
-      talk,
-      true,
-      await this.#formFields(row, pending.answer),
-      await this.#stepsNote(row, pending.answer),
-      await this.#choiceLabel(row, pending.answer),
+    const decision = sayingWhom(
+      this.#answered(
+        row,
+        pending.by,
+        pending.answer,
+        act,
+        talk,
+        true,
+        await this.#formFields(row, pending.answer),
+        await this.#stepsNote(row, pending.answer),
+        await this.#choiceLabel(row, pending.answer),
+        await this.#itemOf(row),
+      ),
     );
     const done = unwrap(
       await this.#deps.store.commit({
@@ -1887,7 +1954,7 @@ export class AsksService {
           caller: pending.by,
           requestId: receiptKey(ref, pending.requestId),
           digest: digestOf('answer', [ref, replyPayload(pending.answer, pending.etag)]),
-          result: '{}',
+          result: JSON.stringify(decision.result),
         },
         statements: decision.statements,
         changes: decision.changes as ChangeMark[],
