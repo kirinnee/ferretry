@@ -94,7 +94,7 @@ import { costToBook } from './spend-stop.ts';
 import { type JevJudgement, type JevQuestionSet, judgeAskChars, type TriageGuardPort } from './jev.ts';
 import { sumActionTallies, sumReviveResults } from './action-tally.ts';
 import { type AgendaBoardInput, buildWardenAgendaView } from './agenda.ts';
-import { moveTriggers, subjectOf } from './auto-move.ts';
+import { type AutoMoveSubject, moveTriggers, subjectOf } from './auto-move.ts';
 import { proposedFailover } from './move-proposal.ts';
 import type { WardenAutoMoveService } from './auto-move-service.ts';
 import { backoffHold, jevActStanding, jevSubject, reconcileBackoff, recordJevAct, recordLook } from './backoff.ts';
@@ -2507,6 +2507,31 @@ export class WardenSweepService {
     } catch (error) {
       this.ports.journal.record('fleet.warden_auto_move_failed', { sessionId, message: failureMessage(error) });
       return false;
+    }
+  }
+
+  /** A new round of moves of working ferrets begins (`auto-move-working.ts`). */
+  async beginWorkingRound(): Promise<void> {
+    await this.ports.autoMove?.beginWorkingRound(this.ports.nowMs());
+  }
+
+  /** One WORKING ferret near its login's limit, at a break between two steps. `wait`: its next break is tried. Total. */
+  async moveWorking(subject: AutoMoveSubject, config: WardenConfig): Promise<'moved' | 'stays' | 'wait'> {
+    const service = this.ports.autoMove;
+    if (service === undefined || (await this.down())) return 'stays';
+    try {
+      const result = await service.moveWorking(subject, config, this.ports.nowMs());
+      if (result?.action !== undefined) {
+        const latest = parseWardenRuntimeState(await this.ports.state.read());
+        await this.ports.state.write(this.recordAction(latest, result.action));
+      }
+      return result?.moved === true ? 'moved' : result?.breakPassed === true ? 'wait' : 'stays';
+    } catch (error) {
+      this.ports.journal.record('fleet.warden_auto_move_failed', {
+        sessionId: subject.id,
+        message: failureMessage(error),
+      });
+      return 'stays';
     }
   }
 

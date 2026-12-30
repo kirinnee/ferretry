@@ -196,9 +196,11 @@ describe('the quiet moment: nothing is said when it is not one', () => {
     ).toBe('its owner hold could not be read');
   });
 
-  it('should hold when it was moved within the hour', async () => {
-    const moved = recordMove(EMPTY_AUTO_MOVE_MEMORY, 's1', NOW - 60_000);
-    expect(await nearHold(ports(), subject(), moved, config(), NOW)).toBe('moved within the hour');
+  it('should hold when it was moved three times within the hour, and not before', async () => {
+    const twice = recordMove(recordMove(EMPTY_AUTO_MOVE_MEMORY, 's1', NOW - 120_000), 's1', NOW - 60_000);
+    expect(await nearHold(ports(), subject(), twice, config(), NOW)).toBeUndefined();
+    const thrice = recordMove(twice, 's1', NOW - 30_000);
+    expect(await nearHold(ports(), subject(), thrice, config(), NOW)).toBe('moved as often as one hour allows');
   });
 
   it('should move a ferret the owner drives only with a screen read that says nobody types', async () => {
@@ -288,8 +290,8 @@ describe('where to: fresh, under the threshold, with more room than the source, 
   });
 
   it('should give each login one ferret in a sweep', () => {
-    expect(targetsOf({ b: 10, c: 10 }, ['claude-b-wrapper'])).toEqual(['claude-c']);
-    expect(targetsOf({ b: 10 }, ['claude-b-wrapper'])).toEqual([]);
+    expect(targetsOf({ b: 10, c: 10 }, ['claude-b-login'])).toEqual(['claude-c']);
+    expect(targetsOf({ b: 10 }, ['claude-b-login'])).toEqual([]);
   });
 
   it('should word the no-room line with the window and its reset, and key it by login and window', () => {
