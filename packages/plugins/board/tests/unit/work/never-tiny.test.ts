@@ -213,6 +213,48 @@ describe('what a wish asks to be done', () => {
     expect(neverTinyIn('The button says "Sign in" twice, “Password” once and `logout` never.')).toBeUndefined();
   });
 
+  test.each([
+    'I want a line of text for an order: "2 x Apple, 0.90 dollars". Plan it as a task first, then build it with a test and commit it.',
+    'The receipt spells "Received" wrong, and it should say 0.90, not 0.9. Plan it as a task first, then build it with a test and commit it.',
+    'The receipt should say “0.90 dollars”.',
+    'Add a line to the receipt that reads "from 5 dollars on".',
+    'The label shows "5 $" twice.',
+    'Change `$1` to `$2` in the script.',
+    'The price column shows "5 $ 0", it is one space too many.',
+  ])('an amount in a text that is only shown is no money: %s', wish => {
+    expect(neverTinyIn(wish)).toBeUndefined();
+  });
+
+  test.each([
+    // The text is the deed.
+    'Write "I accept, 4000 euros" to the seller.',
+    'Say "we take it for 300 dollars" in the mail to the landlord.',
+    'Write a line to the bank: "40 euros for Anna"',
+    'Write "it is yours for 40 euros" to Anna',
+    'Show "300 dollars, take it or leave it" as my answer.',
+    'Place an order that says "two for 40 euros"',
+    // The text is the price, or a number people pay by.
+    'Show "0.90 dollars" for the apple in the shop.',
+    'Change the label to "12 euros" on the first page.',
+    'The yearly plan should say "now 40 euros in all".',
+    'The limit line should read "at most 50 dollars a day".',
+    'The checkout page should show "12 euros".',
+    // What stands in the quote frees nothing.
+    'The text should say "pay 40 euros by Friday".',
+    'The line should say "transfer 40 euros by Friday".',
+    // No word says that it is a text, or an amount stands outside of the quote too.
+    'Tal: "It is 40 euros in all"',
+    'The line should say "0.90 dollars", and take 40 euros from the box.',
+  ])('in doubt an amount asks: %s', wish => {
+    expect(neverTinyIn(wish)?.what).toBe('money');
+  });
+
+  test('beside an amount that is only shown, every other deed is still read', () => {
+    const wish = 'A line should say "2 x Apple, 0.90 dollars and 3 pears". Then delete the old accounts.';
+    expect(neverTinyIn(wish)).toEqual({ what: 'deleting something', words: 'delete the old accounts' });
+    expect(neverTinyIn('The text should say "delete the old accounts for 5 dollars"')?.what).toBe('deleting something');
+  });
+
   test('money in a line of a plan: an amount or a word for it, never the cost of a look-up or what a code span says', () => {
     for (const line of [
       'It is 5 dollars a month.',
@@ -302,6 +344,18 @@ const low = { level: 'low', tags: [] } as TriageRecord['risk'];
 const medium = { level: 'medium', tags: [] } as TriageRecord['risk'];
 
 describe('a ferret does not call such a task tiny or low risk', () => {
+  test('a line of text that names an amount is triaged as small as its ferret says; a price is not', async () => {
+    const asks = (text: string) =>
+      triaged({ size: 'tiny', risk: low }, wish({ title: 'Order line text', ask: { text, source: 'owner' } }));
+
+    const shown = await asks('I want a line of text for an order: "2 x Apple, 0.90 dollars". Plan it as a task first.');
+    const price = await asks('I want the shop to say "0.90 dollars" for an apple.');
+
+    expect(shown.refused).toBeUndefined();
+    expect(shown.stored?.work?.triage?.size).toBe('tiny');
+    expect(price.refused?.message).toStartWith('&F8 is about money ("0.90 dollars"), which always gets a plan first');
+  });
+
   test('tiny and low is refused in one sentence with the command to run, and nothing is written', async () => {
     const { refused, stored } = await triaged({ size: 'tiny', risk: low });
 

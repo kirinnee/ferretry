@@ -237,6 +237,8 @@ export const lineNeverSmall = (line: string): boolean => {
 /** Money in a sentence: an amount. A bare number is none: "it costs 2 more lines of code". */
 const MONEY_AMOUNT =
   /[$€£]\s?\d|\b\d+(?:[.,]\d+)?\s?(?:dollars?|euros?|cents?|usd|eur)\b|\bcosts? (?:about |only |up to )?\d+(?:[.,]\d+)? (?:a|per) (?:month|year|week|user|seat)\b/iu;
+/** Every amount of a shown text: {@link withRealAmounts}. */
+const SHOWN_AMOUNT = new RegExp(MONEY_AMOUNT.source, 'giu');
 /** A word that means money wherever it stands. A lead is "in charge", one pays attention, and an event has a subscription: none of them is. */
 const MONEY_WORDS =
   /\b(?:pric(?:e|es|ed|ing)|(?<!\bin )charg(?:e|es|ed|ing)|pay(?:s|ing|ments?)?(?! attention)|paid|fees?|billing|invoices?|dollars?|euros?|(?:monthly|yearly|annual|cancel(?:s|led|ling)?(?: \w+)?) subscriptions?|subscriptions? (?:fee|plan|price|per|a (?:month|year)))\b/iu;
@@ -342,9 +344,34 @@ const asSaid = (wish: string): string =>
     .replace(NEW_LINE, '. ')
     .replace(/\s+/gu, ' ');
 
+/** What says that a quote is a text to be seen, close before it: "a line of text for an order: …", "the label should say …". */
+const A_TEXT_IS = /\b(?:lines?|texts?|labels?|says?|shows?|reads?|writes?|prints?|displays?)\b[^.!?\n"“”„]{0,60}$/iu;
+/** The amount is a real one: something is paid, bought or has a price, or a number people pay by is set. "Plan it as a task" is no plan. */
+const REAL_MONEY =
+  /\b(?:pay(?:s|ing|ments?|outs?)?|paid|buy(?:s|ing)?|bought|purchas(?:e|es|ed|ing)|spend(?:s|ing)?|spent|costs?|costing|charg(?:e|es|ed|ing)|pric(?:e|es|ed|ing)(?! (?:column|heading|title)s?\b)|fees?|subscri(?:be|bes|bed|ption|ptions)|refund(?:s|ed)?|invoices?|bill(?:s|ed|ing)?|discounts?|coupons?|vouchers?|budgets?|limits?|products?|shops?|stores?|checkouts?|plans?(?! (?:it|this|that)\b)|chang(?:e|es|ed|ing)|sets?|setting|rais(?:e|es|ed|ing)|lower(?:s|ed|ing)?|increas(?:e|es|ed|ing)|reduc(?:e|es|ed|ing)|per (?:month|year|week|user|seat))\b/iu;
+/** The text is given to somebody, so to write it is the deed: "write “I accept, 4000 euros” to the seller". An order is a thing, "order me …" is not. */
+const GIVEN_AWAY =
+  /\b(?:sends?|sending|sent|e?-?mails?|messages?|repl(?:y|ies|ied)|answers?|posts?|publish(?:es)?|submits?|offers?|accepts?|bids?|transfers?|books?|donat(?:e|es|ion)|tips?|letters?|tell|order (?:me|us|it|one|two|the|some)|place an? order)\b|\bto (?:the|my|our|his|her|their|an?|each|every) (?!(?:[\w-]+ )?(?:orders?|receipts?|pages?|lists?|tables?|rows?|cards?|headers?|footers?|exports?|summar(?:y|ies))\b)/iu;
+const TO_A_NAME = /\b[Tt]o \p{Lu}/u;
+
+/**
+ * An amount in a text that is only SHOWN is no money: "a line of text for an order: “2 x Apple, 0.90 dollars”". So the AMOUNT is taken out of
+ * such a quote, and nothing else of it: every other deed in there is still read. In doubt the wish asks: with one word of paying, of a price
+ * or of somebody who gets the text, in the quote or beside it, every amount counts, also one in a label of two words ("change it to “12 euros”").
+ */
+const withRealAmounts = (wish: string): string => {
+  const real = REAL_MONEY.test(wish) || GIVEN_AWAY.test(wish) || TO_A_NAME.test(wish);
+  return wish.replace(QUOTED, (quote, at: number) => {
+    // A code span is code: `$1` is no dollar.
+    if (quote.startsWith('`') || !MONEY_AMOUNT.test(quote)) return quote;
+    if (real) return ` ${quote.slice(1, -1)} `;
+    return A_TEXT_IS.test(wish.slice(Math.max(0, at - 80), at)) ? quote.replace(SHOWN_AMOUNT, ' ') : quote;
+  });
+};
+
 /** The first deed of a wish that is never tiny, with the words that say it; `undefined` when none is known. */
 export const neverTinyIn = (wish: string): { readonly what: NeverTiny; readonly words: string } | undefined => {
-  const said = asSaid(wish);
+  const said = asSaid(withRealAmounts(wish));
   for (const { what, deeds } of NEVER_TINY)
     for (const deed of deeds) {
       const words = deed.exec(said)?.[0];
