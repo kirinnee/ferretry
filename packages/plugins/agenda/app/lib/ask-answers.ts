@@ -272,7 +272,8 @@ export class AgendaAnswers {
     drafts?: AgendaOutboxEntry['drafts'],
   ): Promise<PostedAnswer> {
     const told = toldOfAnswer(ask, round, reply);
-    return this.post(daemon, ask, { route: 'round', body: { etag: round.etag, reply } }, drafts, undefined, () => told);
+    const body = { etag: round.etag, reply: withMatch(round, reply) };
+    return this.post(daemon, ask, { route: 'round', body }, drafts, undefined, () => told);
   }
 
   /** What this device is called at a machine (its pairing's id), or `undefined` once it is not paired there any more. */

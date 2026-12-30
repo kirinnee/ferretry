@@ -6,7 +6,7 @@
  *   2. ten minutes later, when it does nothing, or at once when it has ended for good, the owner gets ONE plain notice that opens the task's page. The Approve
  *      is there. Thirty minutes after the question went out of sight the notice comes, whatever the ferret does.
  *
- * A question whose item the owner answered with words RESTS: its button is away until the ferret writes that item again. Nobody sees it then either, so the
+ * A question on an item that the owner answered RESTS: the item sleeps, off the agenda, until the ferret writes it again. Nobody sees it then either, so the
  * same holds. Every time a question goes out of sight counts anew; only the owner's own Got it keeps the notice away.
  *
  * Nothing here says yes, moves a task or raises the question itself. The second word leaves a line in the task's story, written before it is sent, so a restart
@@ -88,8 +88,8 @@ const secondWord = (task: Pick<Task, 'id'>, question: Pick<YesQuestion, 'of' | '
   const waits = `The ${question.of} of ${ref} (version ${String(question.version)}) waits for the owner's yes, and the owner cannot see it:`;
   if (question.stands === 'rests')
     return [
-      `${waits} they answered your item that names ${ref}, and Approve is away until you write that item again.`,
-      'Write it again with what is true now (fy agenda put): Approve then stands on it by itself. Words are no yes: write no yes or no of your own for it.',
+      `${waits} they answered your item that names ${ref}, and it sleeps until you write it again.`,
+      'Write it again with what is true now (fy agenda put): it is back on the agenda then, with Approve on it. Words are no yes: write no yes or no of your own for it.',
     ].join(' ');
   return [`${waits} no open item of yours names ${ref}.`, putItUp(task.id)].join(' ');
 };

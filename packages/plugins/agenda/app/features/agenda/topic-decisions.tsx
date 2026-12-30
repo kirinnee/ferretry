@@ -194,11 +194,9 @@ function Decision({
   );
   /** The way to the text, where no panel shows one: its item, with Approve under it. */
   const toRead = plan !== undefined && answerable.some(each => each.key === PLAN_YES) && !claimed.includes(PLAN_YES);
-  /** A risky yes needs a word typed first: it is given on the item's page, never here. */
-  const guarded = offered.find(choice => choice.key === read?.request?.match?.yes);
   /** Change on the Board's plan question needs the owner's words: a row never sends it, it opens the item (where the box is). */
   const wordy = offered.find(choice => asksForWords({ raiser: by.raiser }, choice.key));
-  const pickable = offered.filter(choice => choice !== guarded && choice !== wordy);
+  const pickable = offered.filter(choice => choice !== wordy);
   /** Later is a small clock beside the age, never a big button among the answers: the row holds ANSWERS only. */
   const later = pickable.find(choice => choice.reply.type === 'later');
   const choices = pickable.filter(choice => choice !== later);
@@ -395,14 +393,6 @@ function Decision({
           </Button>
         ))}
       </div>
-      {guarded === undefined ? null : (
-        <p className="fy-topic__muted" data-needs-word="">
-          “{guarded.label}” needs a word typed first.{' '}
-          <RouteLink data-open-page="" onNavigate={itemTo.go} to={itemTo.to}>
-            Open it
-          </RouteLink>
-        </p>
-      )}
       {wordy === undefined ? null : (
         <p className="fy-topic__muted" data-needs-words="">
           “{wordy.label}” needs your words.{' '}

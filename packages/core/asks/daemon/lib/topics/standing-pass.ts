@@ -218,7 +218,6 @@ export async function settleStanding(ctx: TopicsContext, id: number): Promise<vo
               reopen: false,
               at: ctx.deps.clock.now(),
               by: ferret,
-              rests: true,
             })),
         ...(end === undefined
           ? []

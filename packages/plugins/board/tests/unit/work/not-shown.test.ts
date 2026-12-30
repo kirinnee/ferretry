@@ -128,7 +128,7 @@ describe('the second word and the notice', () => {
   test('its item was answered with words: the word is to write that item again', async () => {
     const w = world([{ ...QUESTION, stands: 'rests' }]);
     await w.rule.look();
-    expect(w.did.at(-1)).toContain('Approve is away until you write that item again');
+    expect(w.did.at(-1)).toContain('it sleeps until you write it again');
     expect(w.did.at(-1)).not.toContain('no open item of yours');
   });
 

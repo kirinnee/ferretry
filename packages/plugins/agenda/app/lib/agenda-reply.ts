@@ -24,7 +24,13 @@ import { isHeldChange } from './held-change.ts';
 /** What a row's answer button stood for when it was drawn. */
 export type ShownRound =
   | { readonly type: 'got-it'; readonly etag: string; readonly read?: RoundAsRead }
-  | { readonly type: 'choice'; readonly etag: string; readonly recommended: string }
+  | {
+      readonly type: 'choice';
+      readonly etag: string;
+      readonly recommended: string;
+      /** A Request's own part: the word of a risky yes goes with the press. */
+      readonly request?: RoundAsRead['request'];
+    }
   /** An item that is read and answered on its own page only (a to-do, a form, a kind of page this app does not know, or one that hides a part). */
   | { readonly type: 'page'; readonly etag: string };
 
@@ -34,7 +40,7 @@ export const ROUND_CHANGED = 'This changed. Open it to answer.';
 const CurrentSchema = z.object({
   etag: z.string(),
   action: z.object({ type: z.string(), recommended: z.string().optional() }),
-  request: z.looseObject({ match: z.looseObject({ yes: z.string() }).optional() }).optional(),
+  request: z.looseObject({ match: z.looseObject({ yes: z.string(), text: z.string() }).optional() }).optional(),
   page: z.looseObject({ type: z.string(), tabs: z.array(z.unknown()).optional() }).optional(),
 });
 
@@ -45,16 +51,15 @@ const ANSWERED_ON_A_ROW: ReadonlySet<string> = new Set(['choice', 'got-it']);
 const isTopicTab = (tab: unknown): boolean =>
   typeof (tab as { readonly fromTopic?: unknown } | null | undefined)?.fromTopic === 'string';
 
-/** The round an agenda is at now, as a button would stand for it; `undefined` when it needs its own page (a form, no default, a default that needs a typed word). */
+/** The round an agenda is at now, as a button would stand for it; `undefined` when it needs its own page (a form, no default). */
 const roundOf = async (client: AgendaCall, id: string, topicsOff: boolean): Promise<ShownRound | undefined> => {
   const body = await agendaCall(client, AGENDA_ONE, { params: { id } });
   const { etag, action, request, page } = CurrentSchema.parse(body);
   if (page !== undefined && !ANSWERED_ON_A_ROW.has(page.type)) return { type: 'page', etag };
   if (topicsOff && page?.tabs?.some(isTopicTab) === true) return { type: 'page', etag };
   if (action.type === 'got-it') return { type: 'got-it', etag, ...(isRound(body) ? { read: body } : {}) };
-  if (action.recommended !== undefined && action.recommended === request?.match?.yes) return undefined;
   return action.type === 'choice' && action.recommended !== undefined
-    ? { type: 'choice', etag, recommended: action.recommended }
+    ? { type: 'choice', etag, recommended: action.recommended, ...(request === undefined ? {} : { request }) }
     : undefined;
 };
 
@@ -91,7 +96,10 @@ export const shownReply = (
 ): { readonly round: RoundAsRead; readonly reply: AgendaRoundReply } | undefined => {
   if (shown === undefined || shown.type === 'page') return undefined;
   return {
-    round: (shown.type === 'got-it' ? shown.read : undefined) ?? { etag: shown.etag },
+    round:
+      shown.type === 'got-it'
+        ? (shown.read ?? { etag: shown.etag })
+        : { etag: shown.etag, ...(shown.request === undefined ? {} : { request: shown.request }) },
     reply: shown.type === 'got-it' ? { type: 'got-it' } : { type: 'choice', choice: shown.recommended },
   };
 };

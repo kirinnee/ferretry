@@ -11,7 +11,7 @@ import { parseDesignEntry } from '../lib/work/design-rules.ts';
 import type { NotShownPorts, YesQuestion } from '../lib/work/not-shown.ts';
 import { parseSpecEntry } from '../lib/work/spec-service.ts';
 import { wholeName } from '../lib/work/whole-words.ts';
-import { allRows, boardKeyOf, entryOfKey, leadOf, type LeadsAbove, seenOnItemOf } from './asks.ts';
+import { allRows, boardKeyOf, entryOfKey, leadOf, type LeadsAbove, seenOnItemOf, sleeps } from './asks.ts';
 
 const NOTICES = 'not-shown:';
 /** Whether an answer is to the notice about a question nobody showed. It offers "Got it" only, so there is nothing to apply. */
@@ -49,7 +49,7 @@ export class NotShownAsks implements Pick<NotShownPorts, 'questions'> {
       const read = await this.asks.readAgenda?.(row.id);
       const stands =
         read?.on !== undefined
-          ? read.rests === true
+          ? (await sleeps(this.asks, read.on))
             ? 'rests'
             : 'seen'
           : read?.onItemOnly === true

@@ -205,7 +205,6 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
                     <Button
                       busy={busy === option.id}
                       className={pinned ? 'min-h-[44px]' : 'min-h-[44px] w-full justify-start text-left'}
-                      data-warn-confirm={match?.yes === option.id ? '' : undefined}
                       disabled={busy !== null || reading}
                       onClick={() => pick(option.id)}
                       type="button"

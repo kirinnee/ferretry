@@ -393,13 +393,13 @@ test('in its item the answers stay in sight while the pages are read', async () 
       await shot(page, `no-item-${width}`);
       throw error;
     });
-    // What the task has to read stands in the item by itself; it opens on "Now", and Approve waits for the design to be read.
+    // What the task has to read stands in the item by itself; it opens on "Now", and Approve can be pressed there.
     const tabs = page.locator('[data-item-tab]');
     await tabs.filter({ hasText: 'Discovery' }).waitFor({ timeout: 90_000 });
     expect((await tabs.allInnerTexts()).slice(0, 3)).toEqual(['Now', 'Discovery', 'Design']);
     expect(await tabs.nth(0).getAttribute('aria-selected')).toBe('true');
-    expect(await answers.isDisabled(), 'no yes to what was not opened').toBe(true);
-    await page.locator('[data-plan-open]').click();
+    await answers.and(page.locator(':enabled')).waitFor({ timeout: 15_000 });
+    await tabs.nth(2).click();
     await tabs.nth(2).and(page.locator('[aria-selected="true"]')).waitFor({ timeout: 15_000 });
     await tabs.nth(2).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
     expect(await tabs.nth(2).isVisible(), 'the tabs are on the screen').toBe(true);
