@@ -499,6 +499,23 @@ describe('the topic’s word, through real Asks', () => {
       .store()
       .rows<{ id: number }>({ sql: 'SELECT id FROM asks WHERE raise_key LIKE ? LIMIT 20', params: [`${word}%`] });
     expect(rows).toHaveLength(1);
+    // After a join and its Undo the next round is asked once, however often two plans meet on it.
+    const other = (
+      await topics.createTopic(
+        'asks',
+        { topic: { title: 'Garden', premise: 'Garden.', tabs: [] } },
+        { ...meta(), by: 'host' },
+      )
+    ).id;
+    await topics.joinTopics('host', other, { from: [made.id] });
+    await topics.unjoinTopic('host', made.id);
+    await plans.autonomy(draft);
+    await plans.autonomy(draft);
+    const later = await rig.store().rows<{ raise_key: string }>({
+      sql: 'SELECT raise_key FROM asks WHERE raise_key LIKE ? ORDER BY id LIMIT 20',
+      params: [`${word}%`],
+    });
+    expect(later.map(row => row.raise_key)).toEqual([word, `${word}:r2`]);
   });
 
   test('the answer is recorded even though the board writes the word only afterwards: the probe that was refused', async () => {
