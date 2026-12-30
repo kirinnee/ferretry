@@ -1318,7 +1318,7 @@ describe('what a join does when something around it fails or is not there', () =
     expect(await refusal(racing(from, 'unjoin-topic:').unjoinTopic('host', from))).toContain(
       'changed while the join was taken back',
     );
-    tick += 1;
-    await topics.unjoinTopic('host', from);
+    // The other writer moved the topic: the join no longer stands as it was made, and nothing was lost.
+    expect(await topics.topicEnd(number(from))).toBe(number(from));
   });
 });
