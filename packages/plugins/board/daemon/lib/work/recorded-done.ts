@@ -6,7 +6,7 @@
  */
 import type { Task, TaskId } from '../../../contract/index.ts';
 import { isArchivedBoard } from '../board/archived.ts';
-import { targetEvents } from '../board/graph.ts';
+import { blockerDone, targetEvents } from '../board/graph.ts';
 import type { BoardDiagnostics } from '../board/ports.ts';
 import { queueMoved } from '../board/queue-view.ts';
 import { heldThenFollowed } from '../board/section-followups.ts';
@@ -32,6 +32,10 @@ export const doneAwaiting = (settled: Task, around: readonly Task[]): readonly T
     task => (task.id === settled.id || task.dependsOn.some(wait => wait.task.id === settled.id)) && isDoneKept(task),
   );
 
+/** Whether `task` waits on `settled`, and what it waits for has happened to it. */
+const waitedFor = (task: Task, settled: Task): boolean =>
+  task.dependsOn.some(wait => wait.task.id === settled.id && blockerDone(settled, wait.until, undefined, wait.freedBy));
+
 /** Finishes the recorded dones a settled write frees. */
 export class RecordedDones {
   constructor(
@@ -49,8 +53,8 @@ export class RecordedDones {
     if (!mayFreeRecordedDone(settled)) return;
     try {
       const around = await this.ports.store.neighbourhood(settled.id);
-      // Whoever waits on it may go on now: their leads are told at once.
-      if (around.some(task => task.dependsOn.some(wait => wait.task.id === settled.id))) this.ports.waits?.();
+      // Whoever waited on just this may go on now: their leads are told at once.
+      if (around.some(task => waitedFor(task, settled))) this.ports.waits?.();
       for (const owing of doneAwaiting(settled, around)) await this.finish(owing.id);
     } catch (error) {
       this.warn(
