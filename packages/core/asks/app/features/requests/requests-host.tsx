@@ -56,6 +56,7 @@ import {
   openRequest,
   RequestBody,
   useAnswersSince,
+  useHoldsPage,
   useLockedDaemons,
   useRequestKinds,
   useRequestsOnScreen,
@@ -604,6 +605,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
 
   // The one plain signal that a modal is up (read by the parts of the app that must not move the screen under it).
   useEffect(() => (open ? holdModalSignal() : undefined), [open]);
+  // A page that would load itself anew waits: something may be typed here, or an answer be on its way.
+  useHoldsPage(open);
 
   // While a card is on screen: read again every few seconds.
   useEffect(() => {

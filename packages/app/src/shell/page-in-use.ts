@@ -1,6 +1,6 @@
 /**
- * THIS PAGE MUST NOT BE LOADED ANEW BY ITSELF: something runs in it that a load would end and that nothing brings back (a voice call). What runs says so
- * here while it runs; only a load nobody pressed for asks (`takes-new-app.ts`). A person's own press on Reload is never held.
+ * THIS PAGE MUST NOT BE LOADED ANEW BY ITSELF: something runs in it that a load would end and that nothing brings back (a voice call, a request window with
+ * something typed in it). What runs says so here while it runs; only a load nobody pressed for asks (`takes-new-app.ts`). A person's own press on Reload is never held.
  */
 import { useLayoutEffect } from 'react';
 

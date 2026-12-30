@@ -29,6 +29,7 @@ import {
   must,
   ShellContext,
 } from '@ferretry/app/testing';
+import { isPageInUse } from '@ferretry/app/testing/shell';
 import { useState } from 'react';
 import { forgetPageQuiet, PAGE_QUIET_MS } from '../../../app/features/requests/page-tap-guard.ts';
 import { forgetKeysAndPresses, POPUP } from '../../../app/features/requests/popup-guards.ts';
@@ -210,6 +211,23 @@ describe('the Requests modal', () => {
       await settle();
       expect(document.body.querySelector('[data-requests-modal]')).toBeNull();
       expect(document.documentElement.hasAttribute(REQUESTS_MODAL_ATTRIBUTE)).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('the page is not loaded anew by itself while the window stands: held from its opening until it goes', async () => {
+    setSystemTime(new Date(NOW));
+    const world = rig([card('a')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      expect([shown(), isPageInUse()]).toEqual([null, false]);
+      await openBar();
+      expect([shown(), isPageInUse()]).toEqual(['a', true]);
+      await click(notNow());
+      await settle();
+      expect([shown(), isPageInUse()]).toEqual([null, false]);
     } finally {
       await mounted.unmount();
     }

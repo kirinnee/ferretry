@@ -50,7 +50,7 @@ and what to do when something goes wrong.
   The **Reload** button of the line "Some parts are closed until you reload." does not pay that price: it has the worker check and
   install first, waits up to **25 seconds** (`NEWEST_WAIT_MS`), then loads the page in any case. When the page in front is
   itself a closed part of a newer computer, the app does this without a press, once the site has the new release, but not
-  while a voice call runs (`shell/takes-new-app.ts`).
+  while a voice call runs or a request window stands open (`shell/takes-new-app.ts`).
   Like everything else in that record the time can be written by any page on the origin, which can only shorten or
   lengthen a wait — never change what is trusted — and a missing, unreadable or future-dated time counts as "due".
   **A failed check is remembered briefly, and a slow link skips the wait.** Two more fields sit in that record, in the
