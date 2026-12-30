@@ -672,6 +672,17 @@ describe('KernelProcessProbe, looking up pids wherever they are', () => {
     await should(read).be.rejectedWith(/boot time/);
   });
 
+  it('should answer what a process runs, and nothing for one that is not there or cannot be read', async () => {
+    // Arrange
+    const ps = new FakePs(() => printed('  200 1 00:01 claude --model some-model\n'));
+    const broken = new FakePs(() => ({ exitCode: 1, signal: null, stdout: '', stderr: 'no table' }));
+
+    // Act + Assert
+    should(await probeOver(new FakeProc('darwin'), ps).commandOf(200)).equal('claude --model some-model');
+    should(await probeOver(new FakeProc('darwin'), ps).commandOf(999)).be.undefined();
+    should(await probeOver(new FakeProc('darwin'), broken).commandOf(200)).be.undefined();
+  });
+
   it('should read the table where there is no procfs, and throw when it cannot read one', async () => {
     // Arrange
     const ps = new FakePs(() => printed('  200 100 00:05 sleep 30\n  300   1 00:05 other\n'));
