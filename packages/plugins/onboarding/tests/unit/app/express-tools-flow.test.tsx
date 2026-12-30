@@ -42,7 +42,18 @@ const text = (): string => view?.container.textContent ?? '';
 /** The page's clock moves in steps of 100 ms, each in its own act, so a timer that a render starts is really started before the clock goes on. */
 const wait = async (ms = 60): Promise<void> => {
   const turns = async (): Promise<void> => {
-    for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    // A turn of the loop for a timer-free promise AND one for the message channel React's own scheduler yields on: a full machine slices a render into many.
+    for (let turn = 0; turn < 3; turn += 1) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      await new Promise<void>(resolve => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          channel.port1.close();
+          resolve();
+        };
+        channel.port2.postMessage(0);
+      });
+    }
   };
   await interact(turns);
   for (let left = ms; left > 0; left -= 100) {
