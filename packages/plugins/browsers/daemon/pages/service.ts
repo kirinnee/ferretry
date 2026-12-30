@@ -372,7 +372,8 @@ export interface BrowserSubsystem {
    */
   pageHosts(sessionId: string, key: string): Promise<readonly (string | undefined)[] | undefined>;
   /** Closes this session's page with this name (or id). An incognito page's whole context goes with it. */
-  closePage(sessionId: string, key: string, guard?: BrowserActGuard): Promise<void>;
+  /** `keepBrowser`: when this was the last page, the browser stays until its idle clock instead of stopping at once. */
+  closePage(sessionId: string, key: string, guard?: BrowserActGuard, keepBrowser?: boolean): Promise<void>;
   /**
    * A session ended: every page it owns closes, and every incognito context it held is discarded. A page `keep` says yes to
    * (one handed to a person) stays open, and so does one a screen is watching right now. Answers how many stayed.
@@ -479,7 +480,10 @@ export class BrowserSessionService implements BrowserSubsystem {
       // A page still being opened has no owner until Chrome answers, so it is counted from the moment its session asked
       // (`opening`), not from when it lands: stopping here would close Chrome under it.
       const left = this.run;
-      if (left !== undefined && left.viewers.size === 0) await this.stopIfEmpty(left);
+      if (left !== undefined && left.viewers.size === 0) {
+        left.staysEmpty = false;
+        await this.stopIfEmpty(left);
+      }
       return { status: await this.status(sessionId) };
     }
     if (action.action === 'start' || action.action === 'open' || action.action === 'new-page') {
@@ -748,13 +752,13 @@ export class BrowserSessionService implements BrowserSubsystem {
     });
   }
 
-  async closePage(sessionId: string, key: string, guard?: BrowserActGuard): Promise<void> {
+  async closePage(sessionId: string, key: string, guard?: BrowserActGuard, keepBrowser = false): Promise<void> {
     await this.requireSession(sessionId);
     const run = this.requireRunning();
     const page = this.requirePage(run, sessionId, key);
     await this.exclusive(page.id, async () => {
       await guard?.(this.guardPage(run, page.id));
-      await this.closeIn(run, sessionId, page.id);
+      await this.closeIn(run, sessionId, page.id, keepBrowser);
     });
   }
 
@@ -950,6 +954,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         closedPages,
         closed: false,
         closingPages: 0,
+        staysEmpty: false,
         viewers: new Set(),
         owners: new Map(),
         closedOwners: new Map(),
@@ -1009,6 +1014,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         ...(options.boundOrigin === undefined ? {} : { boundOrigin: options.boundOrigin }),
       });
       run.owners.set(opened.actedPageId, sessionId);
+      run.staysEmpty = false;
       this.observe(run, pageOf(opened));
       if (!run.viewed.has(sessionId)) run.viewed.set(sessionId, opened.actedPageId);
       this.touch(run);
@@ -1016,7 +1022,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     });
   }
 
-  private async closeIn(run: Running, sessionId: string, pageId: string): Promise<void> {
+  private async closeIn(run: Running, sessionId: string, pageId: string, keepBrowser = false): Promise<void> {
     // Native close events precede the request's reply. Keep the worker until all close replies arrive,
     // without queueing a person's Close behind an agent act it may need to unstick (e.g. a dialog).
     run.closingPages += 1;
@@ -1030,6 +1036,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       await this.refresh(run);
       reconciled = true;
       if (run.seen.has(pageId) || run.owners.has(pageId)) this.release(run, sessionId, pageId);
+      if (keepBrowser && this.sessionPages(run) === 0) run.staysEmpty = true;
       this.touch(run);
     } finally {
       run.closingPages -= 1;
@@ -1056,7 +1063,12 @@ export class BrowserSessionService implements BrowserSubsystem {
   /** The disk lease is still owned by Chrome; its existing teardown releases it only after both children die. */
   private async stopIfEmpty(run: Running): Promise<void> {
     const empty = (): boolean =>
-      this.run === run && !run.closed && this.opening === 0 && run.closingPages === 0 && this.sessionPages(run) === 0;
+      this.run === run &&
+      !run.closed &&
+      !run.staysEmpty &&
+      this.opening === 0 &&
+      run.closingPages === 0 &&
+      this.sessionPages(run) === 0;
     if (!empty()) return;
     // Stop can follow a failed close observation. Only a fresh list can prove there are no late popups.
     await this.refresh(run);

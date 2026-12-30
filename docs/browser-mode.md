@@ -164,7 +164,9 @@ An **identity** is a key under `identities:` in `config/browsers.yaml`, plus the
 native Chromium: its own profile folder (`state/browsers/data/<key>`; `agent` is the folder the machine's single browser
 always used, so every existing sign-in stays), its own lease, DevTools port, worker process and, in a real window, its own Xvfb
 display and its own proxy (with its own sign-in relay when it has credentials). Identities run in parallel and share nothing:
-one stopping, crashing or going idle (15 minutes, per identity) closes only its own pages.
+one stopping, crashing or going idle (15 minutes, per identity) closes only its own pages. A browser stops with its last
+page; after the machine's own sign-in window it stays until the idle clock, so the ferret's next page finds a site's session
+that lasts only as long as the browser.
 
 ### What ends a browser
 

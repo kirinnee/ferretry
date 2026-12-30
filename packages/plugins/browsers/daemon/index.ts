@@ -583,7 +583,8 @@ export function buildBrowsers(
       return { id: page.id, lifetime: pages.pageLifetime?.(page.id) };
     },
     close: async (ferret, page) => {
-      await pages.closePage(ferret, page).catch(() => undefined);
+      // A site's session may last only as long as the browser: it stays for the ferret's own page, until its idle clock.
+      await pages.closePage(ferret, page, undefined, true).catch(() => undefined);
     },
     control: (ferret, page, lifetime) => tools.machineControl(ferret, page, lifetime),
     recovery,
