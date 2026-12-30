@@ -104,11 +104,11 @@ export function itemKeysOf(row: unknown): ItemKeys {
  * The items joined since `since`, newest first: what the lines with Undo look at. The mark and not the time an item ended: one the owner answered
  * ended long before it was joined. Only the marked rows are walked (`ask_objects_verify`).
  */
-export const planJoinedItems = (since: string, limit: number): Plan => ({
+export const planJoinedItems = (since: string, limit: number, ferret?: string): Plan => ({
   sql: `SELECT a.id AS id, a.version AS version, a.state AS state, a.title AS title, a.closed_at AS closed_at,
                (SELECT json_extract(v.content_json, '$.tidy') FROM ask_versions v WHERE v.ask_id = a.id ORDER BY v.v DESC LIMIT 1) AS tidy
           FROM ask_objects o INDEXED BY ask_objects_verify CROSS JOIN asks a ON a.id = o.ask_id
-         WHERE o.verify_pending IS NOT NULL AND o.verify_pending >= ? AND o.verify_pending < 'joined;' AND a.kind = 'agenda' AND a.state = 'archived'
+         WHERE o.verify_pending IS NOT NULL AND o.verify_pending >= ? AND o.verify_pending < 'joined;' AND a.kind = 'agenda' AND a.state = 'archived'${ferret === undefined ? '' : ' AND a.from_ferret = ?'}
          ORDER BY o.verify_pending DESC, a.id DESC LIMIT ?`,
-  params: [`joined:${since}`, limit],
+  params: [`joined:${since}`, ...(ferret === undefined ? [] : [ferret]), limit],
 });

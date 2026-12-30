@@ -10,7 +10,7 @@
  * 30 days, by the time they ended: never the whole store.
  */
 import type { Statement } from '@ferretry/kernel/worker-db';
-import { clipText, type TidyLinesView } from '../../../contract/v2/index.ts';
+import { clipText, isOwner, type TidyLinesView } from '../../../contract/v2/index.ts';
 import type { Plan } from '../store/queries.ts';
 import { idText } from '../store/rows.ts';
 import type { TopicsContext } from './context.ts';
@@ -110,14 +110,14 @@ const factsOfIds = (ids: readonly number[]): Plan => ({
  * the topics). The key is asked for BEFORE the limit, so the many small topics that are put away by themselves never push a line out of its 30
  * days. A join writes the time of the join as the old topic's `closed_at`, so the window is the time of the act.
  */
-const recentArchived = (since: string, limit: number): Plan => ({
+const recentArchived = (since: string, limit: number, ferret?: string): Plan => ({
   sql: `SELECT a.id AS id, a.version AS version, a.state AS state, a.title AS title, a.closed_at AS closed_at,
                (SELECT json_extract(v.content_json, '$.tidy') FROM ask_versions v WHERE v.ask_id = a.id ORDER BY v.v DESC LIMIT 1) AS tidy
           FROM asks a INDEXED BY asks_topics
-         WHERE a.kind = 'topic' AND a.state = 'archived' AND a.closed_at >= ?
+         WHERE a.kind = 'topic' AND a.state = 'archived' AND a.closed_at >= ?${ferret === undefined ? '' : ' AND a.from_ferret = ?'}
            AND (SELECT json_extract(v.content_json, '$.tidy') FROM ask_versions v WHERE v.ask_id = a.id ORDER BY v.v DESC LIMIT 1) IS NOT NULL
          ORDER BY a.closed_at DESC LIMIT ?`,
-  params: [since, limit],
+  params: [since, ...(ferret === undefined ? [] : [ferret]), limit],
 });
 
 /** The fact that counts for a row: archived, and still at the version the act made. */
@@ -150,12 +150,13 @@ const TIDY_WINDOW_MAX = 200;
 async function recentFacts(
   ctx: TopicsContext,
   limit: number,
+  ferret?: string,
 ): Promise<readonly { readonly row: FactRead; readonly fact: TidyFact }[]> {
   const since = new Date(Date.parse(ctx.deps.clock.now()) - TIDY_UNDO_MS).toISOString();
   const most = Math.min(limit, TIDY_WINDOW_MAX);
   const rows = [
-    ...(await ctx.deps.store.rows<FactRead>(recentArchived(since, most))),
-    ...(await ctx.deps.store.rows<FactRead>(planJoinedItems(since, most))),
+    ...(await ctx.deps.store.rows<FactRead>(recentArchived(since, most, ferret))),
+    ...(await ctx.deps.store.rows<FactRead>(planJoinedItems(since, most, ferret))),
   ];
   return rows
     .flatMap(row => {
@@ -168,10 +169,11 @@ async function recentFacts(
 /** What `GET /v1/tidy` reads: the lines of the last 30 days, newest end first, each with whether Undo can still take it back. */
 export async function readLines(
   ctx: TopicsContext,
-  query: { readonly ask?: number; readonly limit?: number },
-): Promise<TidyLinesView> {
+  query: { readonly ask?: number; readonly limit?: number; readonly ferret?: string; readonly by?: string },
+): Promise<TidyLinesView | FerretLines> {
   const limit = Math.min(Math.max(query.limit ?? 50, 1), TIDY_WINDOW_MAX);
   const now = ctx.deps.clock.now();
+  if (query.ferret !== undefined) return await linesForFerret(ctx, query.ferret, query.by, now);
   if (query.ask !== undefined) {
     const fact = await tidyFactOf(ctx, query.ask);
     const row = (await ctx.deps.store.rows<FactRead>(factsOfIds([query.ask])))[0];
@@ -180,6 +182,35 @@ export async function readLines(
     };
   }
   return { lines: (await recentFacts(ctx, limit)).slice(0, limit).map(({ row, fact }) => lineOf(row, fact, now)) };
+}
+
+/** The answer of a read for one ferret: the lines, and how many more there are. The contract's own type is not widened (`fy` reads `more` by a small schema of its own). */
+type FerretLines = TidyLinesView & { readonly more: number };
+
+/** What a ferret reads of what OTHER ferrets did to its own things: as long as Undo lasts (a ferret stopped for weeks still finds it), at most this many lines, then how many more. */
+const FERRET_LINES = 5;
+const FERRET_WINDOW_MS = TIDY_UNDO_MS;
+
+/**
+ * The lines about the things of ONE ferret that another ferret closed, deleted or joined in the last 30 days (what was taken back is no fact any
+ * more, so it is not there). A ferret asks for itself or for those below it; another's, and any other caller's, is answered with nothing. The owner's
+ * own acts have their own line and are not in it.
+ */
+async function linesForFerret(
+  ctx: TopicsContext,
+  ferret: string,
+  by: string | undefined,
+  now: string,
+): Promise<FerretLines> {
+  const allowed =
+    by !== undefined && (isOwner(by) || by === ferret || (await ctx.deps.isLeadOf?.(by, ferret)) === true);
+  if (!allowed) return { lines: [], more: 0 };
+  const since = new Date(Date.parse(now) - FERRET_WINDOW_MS).toISOString();
+  // The cut of the newest 200 is made among this ferret's own things only (the SQL asks for them), never among everybody's.
+  const lines = (await recentFacts(ctx, TIDY_WINDOW_MAX, ferret))
+    .filter(({ fact }) => fact.by !== 'owner' && fact.by !== ferret && fact.at >= since)
+    .map(({ row, fact }) => lineOf(row, fact, now));
+  return { lines: lines.slice(0, FERRET_LINES), more: Math.max(0, lines.length - FERRET_LINES) };
 }
 
 const lineOf = (row: FactRead, fact: TidyFact, now: string): TidyLinesView['lines'][number] => ({
