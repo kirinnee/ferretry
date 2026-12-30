@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { queuedMessageInstruction, turnFileInstruction } from '@ferretry/plugin-conversation/contract';
+import { aboutItemText, deliveryText, type ReplyItem } from '@ferretry/core-asks/contract/v2';
+import {
+  messageWithAttachments,
+  queuedMessageInstruction,
+  turnFileInstruction,
+} from '@ferretry/plugin-conversation/contract';
 import type { Task } from '../../../contract/index.ts';
 import { ConversationLedger } from '../../../daemon/adapters/owner-said.ts';
 import { workTask } from '../../support/work.ts';
@@ -117,5 +122,83 @@ describe('an opener that only points at a file', () => {
     ['a sentence', 'go on', false],
   ])('%s', async (_name, opener, expected) => {
     expect(await ledger(rows).pointsAt('f1', opener, PREFIX)).toBe(expected);
+  });
+});
+
+/**
+ * NO SENTENCE OF A FERRET IS EVER THE OWNER'S WORD: a reply to an item holds the item's title, question and choices beside what the owner
+ * typed, and a message with files holds the machine's list under it. The ledger reader gives back only what was typed.
+ */
+describe('only what the owner typed, never what a ferret wrote inside his reply', () => {
+  const ITEM: ReplyItem = {
+    id: 'A5',
+    title: 'How shall I ship it',
+    questions: [
+      {
+        question: 'Shall I merge without asking you each time?',
+        choices: [
+          { id: 'always', label: 'Always merge without asking me' },
+          { id: 'go', label: GO },
+          { id: 'hide', label: 'hide this card' },
+          { id: 'ask', label: 'Ask me first' },
+        ],
+      },
+    ],
+  };
+  const typedOnly = aboutItemText(ITEM, 'hm, not sure');
+  /** A press on "Ask me first" with no words: everything else in the text is the ferret's. */
+  const pressed = deliveryText(
+    '^A5',
+    ITEM.title,
+    { effect: 'choose', choice: 'ask' },
+    'host',
+    undefined,
+    undefined,
+    undefined,
+    ITEM,
+  );
+  const FERRETS = ['Always merge without asking me', GO, 'hide this card'];
+  const none = (found: readonly string[]): void => {
+    for (const said of FERRETS) expect(found.join('\n')).not.toContain(said);
+  };
+
+  test('words about an item: only the typed words, in every reading of the ledger', async () => {
+    const rows = [{ message: typedOnly }];
+    const l = ledger(rows);
+    expect(await l.ownerOn('f1', task())).toEqual(['hm, not sure']);
+    expect(await l.written('f1')).toEqual(['hm, not sure']);
+    expect((await l.writtenSince('f1', '2026-12-24T11:00:00.000Z')).map(each => each.text)).toEqual(['hm, not sure']);
+    expect((await l.ownerFor('f1', task())).join('\n')).not.toContain('Always merge');
+    none([...(await l.ownerOn('f1', task())), ...(await l.written('f1'))]);
+  });
+
+  test('an answer by a press: no word of his at all, so he did not "write" and none of the choices is his', async () => {
+    const l = ledger([{ message: pressed }]);
+    expect(await l.ownerOn('f1', task())).toEqual([]);
+    expect(await l.written('f1')).toEqual([]);
+    expect(await l.writtenSince('f1', '2026-12-24T11:00:00.000Z')).toEqual([]);
+    expect(await l.wroteSince('f1', '2026-12-24T11:00:00.000Z')).toBe(false);
+  });
+
+  test('a burst: the words of the reply, then a chat line after it: both are his, nothing of the item', async () => {
+    const burst = `${typedOnly}\n\nand also: ${GO}`;
+    const l = ledger([{ message: burst }]);
+    const found = [...(await l.ownerOn('f1', task())), ...(await l.written('f1'))];
+    expect(found.join('\n')).toContain('hm, not sure');
+    expect(found.join('\n')).not.toContain('Always merge without asking me');
+    expect(found.join('\n')).not.toContain('hide this card');
+  });
+
+  test('a reply with a file: the machine’s list under our part is nobody’s word', async () => {
+    const withFile = messageWithAttachments(typedOnly, [{ path: '/state/attachments/shot.png', mime: 'image/png' }]);
+    const l = ledger([{ message: withFile }]);
+    expect(await l.ownerOn('f1', task())).toEqual(['hm, not sure']);
+    expect(await l.written('f1')).toEqual(['hm, not sure']);
+    expect((await l.all('f1'))[0]?.message).not.toContain('Attached files');
+  });
+
+  test('a message that is no reply is his, whole, as before', async () => {
+    const plain = 'Always use metric. Also hide this card when it is done.';
+    expect(await ledger([{ message: plain }]).ownerOn('f1', task())).toEqual([plain]);
   });
 });
