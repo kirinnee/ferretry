@@ -84,6 +84,23 @@ describe('what the owner wrote about a task', () => {
     expect(await ledger([{ message: about }]).ownerOn('f1', task())).toEqual(['Write a plan']);
   });
 
+  test('one more line on an item opens no work from here (the item is read for that), and the brakes still hear it', async () => {
+    const since = '2026-12-24T11:00:00.000Z';
+    const line = { message: `^A5 ${GO}`, sendId: 'more:A5/r1', by: { kind: 'owner' } };
+    const its = task();
+    expect(await ledger([line]).ownerOn('f1', its)).toEqual([]);
+    expect(await ledger([{ ...line, message: `^A5 &F1 ${GO}` }]).ownerFor('f1', its)).toEqual([]);
+    // Nor as the words the task was made from: they stand on the item alone.
+    expect(await ledger([line]).ownerOn('f1', task(GO))).toEqual([]);
+    // What the item says for this task counts, and so does the same sentence typed in the chat.
+    expect(await ledger([line], ['make it small']).ownerOn('f1', its)).toEqual(['make it small']);
+    expect(await ledger([line, { message: GO }]).ownerOn('f1', its)).toEqual([GO]);
+    // "Build it" on ^A2, then "wait" on ^A5: the press is no plain yes any more.
+    expect(await ledger([line]).wroteSince('f1', since)).toBe(true);
+    expect((await ledger([line]).writtenSince('f1', since)).map(each => each.text)).toEqual([GO]);
+    expect((await ledger([line]).all('f1'))[0]?.byOwner).toBe(true);
+  });
+
   test('a ferret that repeats his old words does not make them new', async () => {
     const rows = [
       { message: GO, at: '2026-12-24T10:00:00.000Z' },
