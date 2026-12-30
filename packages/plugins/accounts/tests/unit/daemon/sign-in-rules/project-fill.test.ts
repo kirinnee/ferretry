@@ -13,7 +13,19 @@ import { allowedDevice, driverOf } from '../mounts/driver.ts';
 import { RuleSignInGrants } from '../../../../daemon/lib/sign-in-grants/rules.ts';
 import { SignInGrantLedger } from '../../../../daemon/lib/sign-in-grants/ledger.ts';
 import { RegistryAuthority } from '../../../../daemon/features/registry-run/lib/authority.ts';
-import { approvedSwitch, DEVICE, deviceOwner, evidenceFor, GITHUB, HOST_OWNER, KEY, NOW, world } from './support.ts';
+import {
+  approved,
+  approvedSwitch,
+  DEVICE,
+  deviceOwner,
+  evidenceFor,
+  GITHUB,
+  HOST_OWNER,
+  KEY,
+  NOW,
+  SUDO,
+  world,
+} from './support.ts';
 
 const PROJECT = '3f6f2a8e-0000-4000-8000-000000000001';
 const FERRET = 'mvv6b4qw-49d0158d';
@@ -540,10 +552,13 @@ describe('project rules need their owner’s signed approval for stamped ferrets
       const w = await rig();
       w.fill();
       await w.drain();
+      await approved(w, { signIn: SUDO, fields: ['password'] });
       const call = driverOf(signInRuleRoutes(w.service, async () => undefined));
       const owner = await call('GET', '/v1/sign-in-rules');
       expect(owner.status).toBe(200);
-      const [row] = (owner.body as { rules: { projectFill?: Record<string, unknown> }[] }).rules;
+      const rows = (owner.body as { rules: { projectFill?: Record<string, unknown> }[] }).rules;
+      expect(rows).toHaveLength(2);
+      const row = rows.find(each => each.projectFill !== undefined);
       expect(row?.projectFill).toEqual({
         project: 'Maple',
         declined: false,
@@ -551,10 +566,13 @@ describe('project rules need their owner’s signed approval for stamped ferrets
       });
       const plain = await call('GET', '/v1/sign-in-rules', { standing: limited });
       expect(plain.status).toBe(200);
-      expect((plain.body as { rules: { projectFill?: unknown }[] }).rules[0]?.projectFill).toEqual({
+      const stripped = (plain.body as { rules: { projectFill?: unknown }[] }).rules;
+      expect(stripped).toHaveLength(2);
+      expect(stripped.find(each => each.projectFill !== undefined)?.projectFill).toEqual({
         project: 'Maple',
         declined: false,
       });
+      expect(stripped.filter(each => each.projectFill === undefined)).toHaveLength(1);
       const asked = await call('GET', '/v1/sign-in-rules', {
         standing: limited,
         query: { projectFillRequests: 'true' },

@@ -296,3 +296,59 @@ test('equal revisions that disagree are ambiguous, so neither file fills', async
   const store = new FileSignInRuleStore(new DiskDocument(doc(old)), new DiskDocument(doc(twin as SignInRuleRecord)));
   expect((await store.read())!.rules).toEqual([]);
 });
+
+test('a declined mark follows its rule through a read and a write of the project file', async () => {
+  const { old } = await records();
+  const mark = { id: old.body.id, revision: old.body.revision };
+  const project = new File(JSON.stringify({ v: 1, rules: [], projectFillDeclined: [mark] }), 'new', []);
+  const store = new FileSignInRuleStore(new File(doc(old), 'old', []), project);
+  const read = (await store.read())!;
+  expect(read.rules).toEqual([old]);
+  expect(read.projectFillDeclined).toEqual([mark]);
+  await store.write({ ...read, rules: [{ ...old, usage: { count: 1 } }] });
+  expect(JSON.parse(project.text!).projectFillDeclined).toEqual([mark]);
+});
+
+test('the marks of a hidden project copy go with it when an old-file winner is written over', async () => {
+  const { old, fresh } = await records(true);
+  const winner = renamed(old, 93);
+  const mark = { id: fresh.body.id, revision: fresh.body.revision };
+  const original = new File(doc(winner), 'old', []);
+  const project = new File(
+    JSON.stringify({ v: 1, rules: [fresh], codesOff: [mark], projectFillDeclined: [mark] }),
+    'new',
+    [],
+  );
+  const store = new FileSignInRuleStore(original, project);
+  expect((await store.read())!.rules).toEqual([winner]);
+  await store.write({ v: 1, rules: [winner] });
+  const left = JSON.parse(project.text!);
+  expect(left.rules).toEqual([]);
+  expect(left.codesOff ?? []).toEqual([]);
+  expect(left.projectFillDeclined ?? []).toEqual([]);
+});
+
+test('setting a damaged file aside names the project file, else the original, whatever the stamp holds', async () => {
+  const { old, fresh } = await records();
+  const stamp = '2026-11-01T12:00:00Z';
+  const suffix = 'damaged-2026-11-01T12-00-00Z';
+  const original = new File(doc(old), 'old', []);
+  const badProject = new File('{bad', 'new', []);
+  const first = new FileSignInRuleStore(original, badProject);
+  await first.read();
+  await first.setAside(stamp);
+  expect([...badProject.asides.keys()]).toEqual([suffix]);
+  expect(original.asides.size).toBe(0);
+  const badOriginal = new File('{bad', 'old', []);
+  const healthy = new File(doc(fresh), 'new', []);
+  const second = new FileSignInRuleStore(badOriginal, healthy);
+  await second.read();
+  await second.setAside(stamp);
+  expect([...badOriginal.asides.keys()]).toEqual([suffix]);
+  expect(healthy.asides.size).toBe(0);
+  const third = new File(doc(old), 'old', []);
+  const fine = new FileSignInRuleStore(third, new File(undefined, 'new', []));
+  await fine.read();
+  await fine.setAside(stamp);
+  expect([...third.asides.keys()]).toEqual([suffix]);
+});
