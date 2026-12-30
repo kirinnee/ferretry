@@ -1,6 +1,7 @@
-import { ownWordsOf, readOwnerReply, withoutOurParts } from '@ferretry/core-asks/contract/v2';
+import { readOwnerReply } from '@ferretry/core-asks/contract/v2';
 import { promptOfAssignedTask } from '@ferretry/core-ferrets/contract';
 import { type QueueAuthor, type QueuedMessage, withoutCarriedNotes } from '@ferretry/core-mailbox/contract';
+import { typedWordsOf } from '../../../contract/typed-words.ts';
 import { readVoiceMessage } from '../../../contract/voice-markers.ts';
 import { withoutAttachmentSection } from '../../attachments/lib/initial-attachments.ts';
 import type { SessionId } from '../../seams/ferret-id.ts';
@@ -80,7 +81,7 @@ const OWNER_REPLY = /^The owner (?:answered|wrote about) /u;
  */
 const typedInReply = (text: string): string | null | undefined => {
   if (!OWNER_REPLY.test(firstLine(text)) || readOwnerReply(text) === undefined) return undefined;
-  const typed = ownWordsOf(text).trim();
+  const typed = typedWordsOf(text).trim();
   return typed === '' ? null : typed;
 };
 
@@ -90,7 +91,7 @@ const narrowed = (part: string | null): string | null => {
   const typed = typedInReply(part);
   if (typed !== undefined) return typed;
   // Not one reply (several messages joined, a chat line beside an answer): a ferret's question and choices come out wherever they stand.
-  const rest = withoutOurParts(part);
+  const rest = typedWordsOf(part);
   if (rest === part) return part;
   return rest.trim() === '' ? null : rest.trim();
 };
@@ -129,7 +130,7 @@ const ownerPart = (by: QueueAuthor | undefined, text: string, typed = false): st
     // An answer or words about an item: only what the person typed in it, never the ferret's question or the choices beside it.
     const replied = typedInReply(words);
     if (replied !== undefined) return replied === null || openedByFerretry(replied) ? null : replied;
-    const own = withoutOurParts(words).trim();
+    const own = typedWordsOf(words).trim();
     if (own !== words) return own === '' || openedByFerretry(own) ? null : own;
     // Whoever the record says wrote it, a text that opens as Ferretry's own do is not what a person typed (messages stored before Asks named itself).
     return words === '' || openedByFerretry(words) ? null : words;

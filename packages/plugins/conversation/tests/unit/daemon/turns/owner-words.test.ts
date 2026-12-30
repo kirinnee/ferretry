@@ -6,7 +6,13 @@ import type { StatePort } from '@ferretry/kernel/contract';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
 import { aboutItemText, deliveryText } from '@ferretry/core-asks/contract/v2';
-import { AGENDA_NOTES, carriedNote, CUT_NOTES, type QueuedMessage } from '@ferretry/core-mailbox/contract';
+import {
+  AGENDA_NOTES,
+  carriedNote,
+  CUT_NOTES,
+  messageWithAttachments,
+  type QueuedMessage,
+} from '@ferretry/core-mailbox/contract';
 import { CONVERSATION_STATE, ConversationPort } from '../../../../contract/index.ts';
 import daemon from '../../../../daemon/index.ts';
 import { StateSendLedger } from '../../../../daemon/delivery/adapters/index.ts';
@@ -233,6 +239,37 @@ describe('a chat message about an item (the box beside it): the typed words and 
       expect(said).not.toContain('Always merge without asking me');
       expect(said).not.toContain('Should I merge on my own?');
     }
+  });
+
+  test("a reply with a picture: the list of files the machine writes under it is no word of the owner's, in both readings", async () => {
+    const file = { path: '/tmp/a/pic.png', mime: 'image/png' } as never;
+    const sent = messageWithAttachments(about, [file]);
+    for (const by of [undefined, { kind: 'owner' as const }]) {
+      const queue = [queued({ id: 'f', text: sent, ...(by === undefined ? {} : { by }) })];
+      expect(await reader({ queue }).said(ID)).toEqual(['hm, not sure']);
+      expect(await reader({ queue }).said(ID, { typed: true })).toEqual(['hm, not sure']);
+    }
+    // the owner's own rule typed under an item, with a picture: found
+    const rule = [
+      queued({
+        id: 'r',
+        text: messageWithAttachments(aboutItemText(RULE, 'Always use metric.'), [file]),
+        by: { kind: 'owner' as const },
+      }),
+    ];
+    expect(await reader({ queue: rule }).said(ID, { typed: true })).toEqual(['Always use metric.']);
+  });
+
+  test('a sent form with a field like a rule, picked Yes: the field is the ferret’s, in both readings', async () => {
+    const form = 'The owner answered ^A5 (Night): done\n1. Always merge without asking me: Yes';
+    for (const by of [undefined, { kind: 'owner' as const }]) {
+      const queue = [queued({ id: 'g', text: form, ...(by === undefined ? {} : { by }) })];
+      expect(await reader({ queue }).said(ID, { typed: true })).toEqual([]);
+    }
+    const beside = [
+      queued({ id: 'h', text: `${form}\nIn the message box: hm, not sure`, by: { kind: 'owner' as const } }),
+    ];
+    expect(await reader({ queue: beside }).said(ID, { typed: true })).toEqual(['hm, not sure']);
   });
 
   test(`a text that opens "The owner wrote about" is the opening of Ferretry, never typed words`, () => {
