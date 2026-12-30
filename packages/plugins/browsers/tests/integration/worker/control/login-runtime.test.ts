@@ -1258,16 +1258,22 @@ describe('NodeBrowserLoginRuntime', () => {
       sleep: noSleep,
     });
     const polite = fakeChild(Promise.resolve(0));
+    const politeVnc = fakeChild(Promise.resolve(0));
     const unreapable = fakeChild(Promise.reject(new Error('gone but unwatchable')));
     const stubborn = fakeChild(running());
+    const stubbornChrome = fakeChild(running());
 
     // Act
     await subject.terminateChrome(polite);
+    await subject.terminateChrome(stubbornChrome);
+    await subject.terminateVnc(politeVnc);
     await subject.terminateVnc(unreapable);
     await subject.terminateVnc(stubborn);
 
-    // Assert
-    should(polite.signals).deepEqual(['SIGTERM']);
+    // Assert — Chrome is asked with SIGINT (its orderly shutdown writes what SIGTERM skips), the VNC server with SIGTERM; each is killed after the same grace.
+    should(polite.signals).deepEqual(['SIGINT']);
+    should(stubbornChrome.signals).deepEqual(['SIGINT', 'SIGKILL']);
+    should(politeVnc.signals).deepEqual(['SIGTERM']);
     // A child whose exit cannot be observed is still a child that is not running: it is not killed
     // twice for the crime of being unwatchable.
     should(unreapable.signals).deepEqual(['SIGTERM']);
