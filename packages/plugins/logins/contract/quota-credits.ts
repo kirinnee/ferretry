@@ -8,7 +8,7 @@
  *     size in credits: Claude Pro 1, Max 5, Ultra 10; Codex Plus 1, Pro 100 (`prolite`) 5, Pro 200 (`pro`) 10, Pro 500 (`promax`) 25. The Codex sizes
  *     are BY PRICE (OpenAI states no multiple, read 28 Dec 2026) and the page says so (`CODEX_BY_PRICE`). One table (`creditSizeOf`) serves the
  *     bars, Home, Status, the "comes back" line and the totals.
- *   - The size comes from the plan word the tool or maker says (`creditSizeOf`), never from a name. A login whose size is not known is
+ *   - The size comes from the plan word the tool or maker says (`creditSizeOf`, read once into the row's `credits`), never from a name. A login whose size is not known is
  *     counted APART ("size not known"): it is in no total, and it is never a 0.
  *   - A login's credits left are its size times the percent of its week left (whole percents are what is read, so no finer figure is
  *     drawn). What comes back at a refresh is what was used: the login fills up to its size, and nothing carries over.
@@ -16,7 +16,7 @@
  *     decides who counts; this file asks it).
  *   - Only the kinds that have a login that counts are here: a kind with none draws nothing.
  */
-import { CODEX_BY_PRICE, creditSizeOf, quotaTogether, quotaWhen } from './quota-together.ts';
+import { CODEX_BY_PRICE, quotaTogether, quotaWhen } from './quota-together.ts';
 import type { LoginView } from './wire.ts';
 
 /** What one credit is: ONE definition, read the same at both makers ("Pro" would read as Codex's Pro 100 to 500 there, so the two plans are named). */
@@ -76,12 +76,10 @@ export function creditsOf(logins: readonly LoginView[], now: number, zone?: stri
     const mine = rows.filter(row => row.kindId === id);
     if (mine.length === 0) continue;
     const sized = mine.flatMap(row => {
-      const size = creditSizeOf(id, row.size);
+      const size = row.credits;
       return size === undefined || row.week === undefined ? [] : [{ row, size, left: (size * row.week) / 100 }];
     });
-    const notKnown = mine
-      .filter(row => creditSizeOf(id, row.size) === undefined)
-      .map(row => ({ id: row.id, name: row.screen.name }));
+    const notKnown = mine.filter(row => row.credits === undefined).map(row => ({ id: row.id, name: row.screen.name }));
     const total = sized.reduce((sum, each) => sum + each.size, 0);
     const left = sized.reduce((sum, each) => sum + each.left, 0);
     // The refreshes still to come: logins that refill within one minute are one line, and a full week gives nothing back.

@@ -148,6 +148,12 @@ export interface StatusRow {
   readonly plan: string;
   /** The size of the plan where the program says it ("Plus"), never made up. */
   readonly size?: string;
+  /**
+   * What the login is worth in CREDITS (`creditSizeOf` of the plan word the program states, NOT of the name above, which is for people:
+   * "Pro 200" is no key). Absent where the plan is not known: that login is apart, never a 0. The ONE place a row gets its size; the bars,
+   * Home, Status, the "comes back" line and the totals all read it.
+   */
+  readonly credits?: number;
   readonly counts: boolean;
   readonly week?: number;
   readonly five?: number;
@@ -589,8 +595,8 @@ function fiveStopOf(
  * Claude by its plan word, ChatGPT by Plus; `undefined` where its plan does not say). A kind with no bars (another maker's key,
  * whichever program runs it) answers nothing.
  */
-function burnSizeOf(row: Pick<StatusRow, 'kindId' | 'size'>): { readonly size: number | undefined } | undefined {
-  if (row.kindId === 'claude' || row.kindId === 'chatgpt') return { size: creditSizeOf(row.kindId, row.size) };
+function burnSizeOf(row: Pick<StatusRow, 'kindId' | 'credits'>): { readonly size: number | undefined } | undefined {
+  if (row.kindId === 'claude' || row.kindId === 'chatgpt') return { size: row.credits };
   return undefined;
 }
 
@@ -671,6 +677,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         kindId: id,
         plan: block.label,
         ...(planType === undefined ? {} : { size: planNameOf(id, planType) }),
+        ...(creditSizeOf(id, planType) === undefined ? {} : { credits: creditSizeOf(id, planType) }),
         counts: why === undefined,
         ...(why !== undefined || facts.left === undefined ? {} : { week: facts.left }),
         ...(why !== undefined || facts.fiveLeft === undefined ? {} : { five: facts.fiveLeft }),

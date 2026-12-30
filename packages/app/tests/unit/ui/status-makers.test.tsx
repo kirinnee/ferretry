@@ -296,14 +296,15 @@ describe('the spending bars of a maker', () => {
   it('says the quiet "Codex by price" line right under the unit, once, and no such line where the maker has none', () => {
     const unit = '1 credit = a week of a $20 plan (Claude Pro, Codex Plus)';
     const note = 'Codex by price: OpenAI does not say how big each plan is.';
-    const codex = drawBurn(undefined, 'chatgpt', {
-      line: '5 of 10 credits left',
-      percent: 50,
-      back: [],
-      unit,
-      note,
-      counted: 1,
-    });
+    const codex = renderToStaticMarkup(
+      <StatusMakers
+        credits={
+          new Map([['chatgpt', { line: '5 of 10 credits left', percent: 50, back: [], unit, note, counted: 1 }]])
+        }
+        kinds={[kind({ id: 'chatgpt', label: 'Codex' })]}
+        rows={[row('ada', { kindId: 'chatgpt' })]}
+      />,
+    );
     expect(codex.match(/Codex by price/gu)).toHaveLength(1);
     expect(codex.indexOf(unit)).toBeLessThan(codex.indexOf(note));
     expect(codex).toContain('data-status-credits-note');
