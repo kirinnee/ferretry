@@ -2034,8 +2034,7 @@ export class AsksService {
     const now = (await store.rows<{ key: string }>(planOffersOf(row.id))).map(each => each.key);
     // Judged by the offers alone: whom the item is about goes along with its task by a clock of its own (`topics/whose-item.ts`), and the two never undo each other.
     if (now.length === wanted.size && now.every(key => wanted.has(key))) return false;
-    unwrap(
-      await store.commit({
+    const done = await store.commit({
         request: {
           caller: 'asks',
           requestId: `leads:${randomUUID()}`,
@@ -2044,8 +2043,9 @@ export class AsksService {
         },
         statements: offerAnew(offer, row.id),
         changes: [mark(row.id)],
-      }),
-    );
+      });
+    // Answered in this very moment: what is over stays where it was.
+    if (!done.ok) return false;
     publish.changed({ ask: idText(row.id) });
     return true;
   }

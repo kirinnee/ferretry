@@ -197,7 +197,7 @@ export function offerAnew(
   return [
     {
       sql: `UPDATE asks SET about_kind = 'ferret', about_ref = ?2 WHERE id = ?1 AND state = 'open'`,
-      params: [question, offer.ferret],
+      params: [question, offer.ferret], expectChanges: 1,
     },
     {
       sql: `DELETE FROM raise_keys WHERE raiser = '${RESTS}' AND raise_key = CAST(?1 AS TEXT) AND ${left}`,
