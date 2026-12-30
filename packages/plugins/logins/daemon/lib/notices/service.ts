@@ -100,6 +100,8 @@ export interface LoginNoticesDeps {
   readonly reader: LoginNoticeReader;
   readonly memory: NoticeMemoryStore;
   readonly nowMs: () => number;
+  /** This computer's id, so a line that names a page of Settings can link to it. Absent: the page is named in words alone. */
+  readonly daemonId?: string;
   /** Whether it is PROVED that this computer has, and had, no login: every read answered and none was there. In doubt it says no. */
   readonly noLoginEver?: () => Promise<boolean>;
   /** Whether a page shows a notice now: the Agenda is on. Without it the Inbox has the Requests alone, and a line nobody can see must begin no hour. Absent: it does. */
@@ -249,12 +251,15 @@ export class LoginNotices {
     try {
       const jobs = await this.#jobsToSay(memory);
       const from = raised[MOVES_FRESH_MEMORY] === undefined ? this.deps.nowMs() + MOVES_AFTER_MS : undefined;
-      const words = raised[MOVES_ALLOWED_MEMORY] === undefined ? movesAllowedWords(rows, from, jobs) : undefined;
+      const words =
+        raised[MOVES_ALLOWED_MEMORY] === undefined
+          ? movesAllowedWords(rows, from, jobs, this.deps.daemonId)
+          : undefined;
       if (words !== undefined && (await this.#onceEver(asks, memory, MOVES_ALLOWED_MEMORY, MOVES_ALLOWED_KEY, words))) {
         if (jobs !== undefined) raised[JOBS_LINES[jobs.says].name] = this.deps.nowMs();
         return true;
       }
-      const alone = jobs === undefined ? undefined : jobsWords(rows, jobs);
+      const alone = jobs === undefined ? undefined : jobsWords(rows, jobs, this.deps.daemonId);
       if (jobs === undefined || alone === undefined) return false;
       const { name, key } = JOBS_LINES[jobs.says];
       return await this.#onceEver(asks, memory, name, key, alone);
