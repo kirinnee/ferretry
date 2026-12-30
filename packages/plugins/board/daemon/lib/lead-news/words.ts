@@ -1,6 +1,6 @@
 /** The lines a lead reads, in one form: what happened, and the one command that is its own to run. Pure. */
 import { formatTaskRef, type CardStage, livePrs, type Task } from '../../../contract/index.ts';
-import { triageFirstSentence } from '../work/triage-first.ts';
+import { type NewHold, triageFirstSentence } from '../work/triage-first.ts';
 import type { DoneStays } from '../work/lead-done.ts';
 import { prStillOpen } from '../work/quick-path.ts';
 
@@ -32,6 +32,12 @@ export const staysLine = (task: Named, { why, next }: DoneStays): string =>
 /** A helper starts all the same under a wish nobody triaged: its lead reads what is left to do for the wish. */
 export const helperUnderLine = (wish: Named, helper: string): string =>
   `${helper} started for ${formatTaskRef(wish)} with no task of its own. ${triageFirstSentence(wish)}`;
+
+/** A helper holds a task that could not go to work: its lead reads why, and what is left to do for it. */
+export const helperOnLine = (task: Named, helper: string, held: Pick<NewHold, 'kind' | 'sentence'>): string =>
+  held.kind === 'waits'
+    ? `${helper} started on ${formatTaskRef(task)}, which stays in Triage while it waits for another task (next, once that is finished: ${move(task, 'work')}).`
+    : `${helper} started on ${formatTaskRef(task)}. ${held.sentence}`;
 
 /** The Board gives a task no ferret by itself; `why` is the reason in its story. */
 export const waitsLine = (task: Named, why: string): string => `${formatTaskRef(task)} waits: ${why}.`;

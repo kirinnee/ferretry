@@ -24,12 +24,8 @@ beforeAll(openHome);
 afterAll(closeHome);
 
 describe('1. work starts with triage', () => {
-  test('a hand-over of a task nobody triaged is refused with the command and writes nothing; its lead’s move to work goes through and says what is missing', async () => {
+  test('a lead’s hand-over of a task nobody triaged goes through, and so does its move to work, which says what is missing', async () => {
     const w = await world();
-    const handed = async (id: string): Promise<string> => {
-      const said = await w.admits({ by: 'ferret', parent: 'f1', card: id });
-      return said.allow ? 'it was admitted' : (said.reason ?? '');
-    };
     const wish = await w.wish('Garden water', 'Why is the water late?');
     const own = await w.own('Gate paint', 'The gate is grey');
     for (const [what, id] of [
@@ -37,9 +33,7 @@ describe('1. work starts with triage', () => {
       ['its own task', own],
     ] as const) {
       const before = await w.get(id);
-      expect(`${what} handed over: ${await handed(id)}`).toStartWith(
-        `${what} handed over: &${id} is not triaged yet, and work starts with triage: run \`${TRIAGE_COMMAND(id)}\`, then go on`,
-      );
+      expect([what, await w.admits({ by: 'ferret', parent: 'f1', card: id })]).toEqual([what, { allow: true }]);
       expect(await w.get(id)).toEqual(before as Stored);
       const moved = await w.stage(id, 'work');
       expect([what, moved.status]).toEqual([what, 200]);
@@ -52,10 +46,22 @@ describe('1. work starts with triage', () => {
     await w.host.stop();
   });
 
-  test('the printed command of a hand-over, typed as it is printed, triages the task, and it is at work', async () => {
+  test('the printed command after a hand-over, typed as it is printed, triages the task, and it is at work', async () => {
     const w = await world();
-    const said = async (card: string): Promise<string> =>
-      (await w.admits({ by: 'ferret', parent: 'f1', card })).reason ?? '';
+    const rules = w.contribution('ferret.work-rule') as readonly {
+      readonly item: { note(ferret: string): Promise<string | undefined> };
+    }[];
+    let starts = 0;
+    const said = async (card: string): Promise<string> => {
+      starts += 1;
+      await w.started(`n${String(starts)}`, { by: 'ferret', parent: 'f1', card, brief: 'Go on with it' });
+      const words = await Promise.all(rules.map(async rule => await rule.item.note('f1')));
+      const line = words.find(each => each?.includes('started on') === true) ?? '';
+      expect(line).toContain(
+        `is not triaged yet, and work starts with triage: run \`${TRIAGE_COMMAND(card)}\`, then go on`,
+      );
+      return line;
+    };
     const id = await w.wish('Garden water', 'Why is the water late?');
     await typed(w, commandIn(await said(id), DISCOVERY));
     expect(await w.flow(id)).toMatchObject({ kind: 'find-out', stage: 'work' });
