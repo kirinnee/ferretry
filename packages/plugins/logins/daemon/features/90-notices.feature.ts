@@ -1,6 +1,7 @@
 import { LOGINS_CONFIG } from '../../contract/index.ts';
 import { StateLoginHealth } from '../adapters/credentials/state-login-health.ts';
 import { loginFileInEffect } from '../lib/config.ts';
+import { addressOf, credentialOf } from '../lib/shared/credential.ts';
 import { StateNoticeMemory, autoMoveAnswers, loginNoticeReader, registerNotices } from '../lib/notices/index.ts';
 import { type LoginsFeature, built } from './types.ts';
 
@@ -20,6 +21,10 @@ export default {
       loginNoticeReader({
         list: () => credentials.list(),
         tokenIssuedAt: id => files().get(id)?.tokenIssuedAt,
+        address: id => {
+          const file = files().get(id);
+          return file === undefined ? '' : addressOf(credentialOf(file));
+        },
         movesSet: id => files().get(id)?.allowAutoMove !== undefined,
         ferrets: () => uses.ferrets.current(),
       }),

@@ -8,7 +8,14 @@
  */
 import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import { zonedWords } from '@ferretry/std';
-import { type AutoMoveAnswers, type LoginView, type NoticesState, allowsAutoMove } from '../../../contract/index.ts';
+import {
+  type AutoMoveAnswers,
+  type LoginFile,
+  type LoginView,
+  type NoticesState,
+  allowsAutoMove,
+} from '../../../contract/index.ts';
+import { addressOf, credentialOf } from '../shared/credential.ts';
 import type { LoginNoticeRow } from './types.ts';
 import { type LoginWords, ZONE } from './wording.ts';
 
@@ -29,17 +36,15 @@ export function movesFrom(state: Pick<NoticesState, 'raised'>): number | undefin
 
 /** What was said about each allowed login, from the files that are in effect. */
 export function autoMoveAnswers(
-  files: ReadonlyMap<string, { readonly allowAutoMove?: boolean | undefined }>,
+  files: ReadonlyMap<string, LoginFile>,
   inEffect: (id: string) => boolean,
   state: Pick<NoticesState, 'raised'>,
 ): AutoMoveAnswers {
   const from = movesFrom(state);
+  const allowed = [...files].filter(([id, file]) => allowsAutoMove(file) && inEffect(id));
   return {
-    logins: Object.fromEntries(
-      [...files].flatMap(([id, file]) =>
-        allowsAutoMove(file) && inEffect(id) ? [[id, file.allowAutoMove === true ? 'yes' : 'unset'] as const] : [],
-      ),
-    ),
+    logins: Object.fromEntries(allowed.map(([id, file]) => [id, file.allowAutoMove === true ? 'yes' : 'unset'])),
+    addresses: Object.fromEntries(allowed.map(([id, file]) => [id, addressOf(credentialOf(file))])),
     ...(from === undefined ? {} : { from }),
   };
 }
@@ -53,12 +58,12 @@ const OWN_MAKER: Readonly<Record<string, string | undefined>> = { 'claude-code':
  * Where a login's ferrets can go at all, as one word: the same tool, the same maker and the same address. A key made by hand is a maker of its own, so it
  * has nobody to swap with (the Warden judges it so too, `providerOf`).
  */
-export const movePlace = (login: LoginView): string => {
+export const movePlace = (login: LoginView, address: string): string => {
   const signedInAt = OWN_MAKER[login.harness] ?? login.harness;
   const maker =
     login.provider ??
     (login.store === 'environment' ? (login.environment?.preset?.id ?? `${ALONE}${login.id}`) : signedInAt);
-  return [login.harness, maker, login.goesTo?.address ?? ''].join(' ');
+  return [login.harness, maker, address].join(' ');
 };
 
 /** The most logins it names, and the most it says of one name. */

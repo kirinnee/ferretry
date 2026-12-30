@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
-import type { NoticesState } from '../../../../contract/index.ts';
+import type { LoginFile, NoticesState } from '../../../../contract/index.ts';
 import { ENDED_QUIET_URGENCY } from '../../../../contract/ended-urgency.ts';
 import { LoginNotices, type LoginNoticeRow } from '../../../../daemon/lib/notices/index.ts';
 import { autoMoveAnswers, movesAllowedWords, movesFrom } from '../../../../daemon/lib/notices/moves-allowed.ts';
@@ -202,14 +202,19 @@ describe('a computer set up fresh', () => {
 describe('what is said about each login', () => {
   const files = new Map(
     Object.entries({ yes: true, no: false, unset: undefined, broken: true }).map(
-      ([id, allowAutoMove]) => [id, { allowAutoMove }] as const,
+      ([id, allowAutoMove]) =>
+        [id, { harness: 'claude-code', store: 'ferretry', allowAutoMove } as unknown as LoginFile] as const,
     ),
   );
+  const addresses = { yes: '', unset: '' };
   const answers = (raised: Record<string, number>) => autoMoveAnswers(files, id => id !== 'broken', { raised });
 
   it('tells a yes in words from nothing said, leaves out one taken out or not in effect, and says from when', () => {
-    expect(answers({})).toEqual({ logins: { yes: 'yes', unset: 'unset' } });
-    expect(answers({ 'moves:allowed': NOW })).toEqual({ logins: { yes: 'yes', unset: 'unset' }, from: NOW + HOUR });
+    expect(answers({})).toEqual({ logins: { yes: 'yes', unset: 'unset' }, addresses });
+    expect(answers({ 'moves:allowed': NOW })).toEqual({
+      ...{ logins: { yes: 'yes', unset: 'unset' }, addresses },
+      from: NOW + HOUR,
+    });
     expect(answers({ 'moves:fresh': 1 }).from).toBe(0);
   });
 });

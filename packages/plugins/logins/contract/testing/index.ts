@@ -186,6 +186,7 @@ export function fakeLogins(initial: readonly LoginView[] = []): FakeLogins {
       logins: Object.fromEntries(
         logins.flatMap(login => (login.allowAutoMove === true ? [[login.id, 'yes'] as const] : [])),
       ),
+      addresses: Object.fromEntries(logins.map(login => [login.id, login.goesTo?.address ?? ''])),
     }),
     renewNow: async (id, options) => {
       renewals.push({ loginId: id, reporter: options.reporter });

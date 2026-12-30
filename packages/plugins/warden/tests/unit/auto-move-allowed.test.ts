@@ -65,6 +65,12 @@ describe('allowedMove', () => {
         [at(GATE), at()],
         [at(), at(GATE)],
         [at(GATE), at('https://other.example.com')],
+        // Nobody said where one goes, or where both go: that is no "same place".
+        [{ ...at(), goesTo: { unknown: true } }, at()],
+        [
+          { ...at(), goesTo: { unknown: true } },
+          { ...at(), goesTo: { unknown: true } },
+        ],
         // A yes in words on ONE of them is no yes to the other.
         [at(GATE, { moveSaid: true }), at()],
       ] as const) {

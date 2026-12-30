@@ -24,6 +24,11 @@ export const allowsAutoMove = (file: { readonly allowAutoMove?: boolean | undefi
 export interface AutoMoveAnswers {
   readonly logins: Readonly<Record<string, 'yes' | 'unset'>>;
   /**
+   * Where each of them goes, as its file says it (an address of its own, one among its variables, its Codex provider's); `''` is its maker. A ferret goes
+   * by itself only between two that go to the same place.
+   */
+  readonly addresses: Readonly<Record<string, string>>;
+  /**
    * From when (epoch milliseconds) an `unset` login may be moved to and from: one hour after the quiet notice about it stands. Zero on a computer that
    * was set up fresh. Absent: the notice does not stand (yet), so none may.
    */

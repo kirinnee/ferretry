@@ -44,7 +44,8 @@ headroom, not the login that ran out — none of those rules changed):
 | yes            | yes       | the Warden moves it **by itself**, through the same checks an approved move makes |
 | any other pair |           | a proposal to the owner, exactly as before                                        |
 
-**The two must also go to the same place.** A signed-in login may name an address of its own (`address`, a company's gateway). Between a login with an address and
+**The two must also go to the same place.** A login may name an address of its own, a company's gateway: `address`, a `…BASE_URL` among the
+variables of its tool, or the address of its Codex provider (`addressOf`, read by the notice and by the Warden alike). One nobody can tell is no "same place". Between a login with an address and
 one without it, or with another one, the Warden asks although both are allowed: a conversation of one never goes to the other unasked. A `true`
 written out on BOTH is the owner's yes to that too.
 

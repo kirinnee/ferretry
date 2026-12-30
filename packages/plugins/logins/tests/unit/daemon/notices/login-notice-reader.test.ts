@@ -5,7 +5,7 @@ import { loginNoticeReader } from '../../../../daemon/lib/notices/index.ts';
 import { movePlace } from '../../../../daemon/lib/notices/moves-allowed.ts';
 
 const view = (over: Record<string, unknown>) =>
-  ({ id: 'claude-4', harness: 'claude-code', store: 'owned', ...over }) as unknown as LoginView;
+  ({ id: 'claude-4', harness: 'claude-code', store: 'ferretry', ...over }) as unknown as LoginView;
 const HOME = 'claude-code anthropic ';
 const ended = { signIn: 3, reason: 'revoked' as const, since: '2026-12-08T17:00:00.000Z' as Instant };
 const ferret = (login: string | undefined, id = 'f-0') => ({ id, login }) as never;
@@ -15,7 +15,7 @@ describe('the notice reader', () => {
     const reader = loginNoticeReader({
       list: async () => ({ logins: [view({ label: 'Work', signInCounter: 3, ended }), view({ id: 'tok' })] }),
       tokenIssuedAt: id => (id === 'tok' ? ('2026-01-01T00:00:00.000Z' as Instant) : undefined),
-      movesSet: () => false,
+      ...{ movesSet: () => false, address: () => '' },
       ferrets: () => ({
         list: async filter => {
           expect(filter).toEqual({ live: true });
@@ -47,12 +47,13 @@ describe('the notice reader', () => {
       }),
       tokenIssuedAt: () => undefined,
       movesSet: id => id === 'set',
+      address: id => (id === 'out' ? 'https://gateway.example.com' : ''),
       ferrets: () => undefined,
     });
     expect(await reader.rows()).toEqual([
       { id: 'set', place: HOME, moves: 'set' },
       { id: 'unset', place: HOME, moves: 'unset' },
-      { id: 'out', place: 'codex openai ' },
+      { id: 'out', place: 'codex openai https://gateway.example.com' },
     ]);
   });
 
@@ -62,19 +63,10 @@ describe('the notice reader', () => {
       [
         view({ provider: 'anthropic' }),
         view({ store: 'environment', provider: 'anthropic' }),
-        view({ goesTo: { address: 'https://gateway.example.com' } }),
-        view({ goesTo: {} }),
         view({ id: 'plan', store: 'environment', environment: preset('zai') }),
         view({ id: 'key', store: 'environment', environment: {} }),
-      ].map(movePlace),
-    ).toEqual([
-      HOME,
-      HOME,
-      'claude-code anthropic https://gateway.example.com',
-      HOME,
-      'claude-code zai ',
-      'claude-code login:key ',
-    ]);
+      ].map(login => movePlace(login, '')),
+    ).toEqual([HOME, HOME, 'claude-code zai ', 'claude-code login:key ']);
   });
 
   it("marks the login kept in the person's own terminal, and counts its ferrets once", async () => {
@@ -86,7 +78,7 @@ describe('the notice reader', () => {
         ],
       }),
       tokenIssuedAt: () => undefined,
-      movesSet: () => false,
+      ...{ movesSet: () => false, address: () => '' },
       ferrets: () => ({ list: async () => [ferret('mine', 'f-1'), ferret('mine', 'f-2'), ferret('mine', 'f-3')] }),
     });
     const [mine, other] = await reader.rows();
@@ -105,7 +97,7 @@ describe('the notice reader', () => {
     const reader = loginNoticeReader({
       list: async () => ({ logins: [view({ ended })] }),
       tokenIssuedAt: () => undefined,
-      movesSet: () => false,
+      ...{ movesSet: () => false, address: () => '' },
       ferrets: () => ({ list: async () => [] }),
     });
     expect((await reader.rows())[0]).toMatchObject({ waiting: 0, waiters: [] });
@@ -115,7 +107,7 @@ describe('the notice reader', () => {
     const off = loginNoticeReader({
       list: async () => ({ logins: [view({ ended })] }),
       tokenIssuedAt: () => undefined,
-      movesSet: () => false,
+      ...{ movesSet: () => false, address: () => '' },
       ferrets: () => undefined,
     });
     expect((await off.rows())[0]).not.toHaveProperty('waiting');
@@ -123,7 +115,7 @@ describe('the notice reader', () => {
     const broken = loginNoticeReader({
       list: async () => ({ logins: [view({ ended })] }),
       tokenIssuedAt: () => undefined,
-      movesSet: () => false,
+      ...{ movesSet: () => false, address: () => '' },
       ferrets: () => ({
         list: async () => {
           throw new Error('down');

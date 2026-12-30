@@ -28,7 +28,8 @@ const rowOf = (facts: PackFleetFacts, loginId: string): FleetCredentialView | un
 
 /** Both to their maker, or both to one and the same address; or the owner said yes to both in words. */
 const samePlace = (one: FleetCredentialView, other: FleetCredentialView): boolean =>
-  one.goesTo?.address === other.goesTo?.address || (one.moveSaid === true && other.moveSaid === true);
+  (one.moveSaid === true && other.moveSaid === true) ||
+  (one.goesTo?.unknown !== true && other.goesTo?.unknown !== true && one.goesTo?.address === other.goesTo?.address);
 
 /**
  * The pair of logins a move from the runtime named `source` to `target` runs between, when BOTH are allowed, or

@@ -172,7 +172,7 @@ async function readMoves(logins: LoginFactsApi): Promise<MoveAnswers | 'as-liste
   try {
     return await logins.autoMoveAnswers();
   } catch {
-    return { logins: {} };
+    return { logins: {}, addresses: {} };
   }
 }
 
@@ -180,9 +180,15 @@ async function readMoves(logins: LoginFactsApi): Promise<MoveAnswers | 'as-liste
 function withMoves(row: FleetCredentialView, moves: MoveAnswers | 'as-listed', nowMs: number): FleetCredentialView {
   if (moves === 'as-listed' || row.allowAutoMove !== true) return row;
   const said = Object.hasOwn(moves.logins, row.id) ? moves.logins[row.id] : undefined;
-  if (said === 'yes') return { ...row, moveSaid: true };
-  if (said === 'unset' && moves.from !== undefined && nowMs >= moves.from) return row;
-  const { allowAutoMove: _notNow, ...rest } = row;
+  const address = Object.hasOwn(moves.addresses ?? {}, row.id) ? moves.addresses[row.id] : undefined;
+  // The list names the address of a signed-in login alone; one that stands among the variables is in the file only.
+  const known = {
+    ...row,
+    goesTo: address === undefined ? { unknown: true as const } : address === '' ? {} : { address },
+  };
+  if (said === 'yes') return { ...known, moveSaid: true };
+  if (said === 'unset' && moves.from !== undefined && nowMs >= moves.from) return known;
+  const { allowAutoMove: _notNow, ...rest } = known;
   return said === 'unset' ? { ...rest, movesLater: true } : rest;
 }
 

@@ -59,8 +59,8 @@ export interface FleetCredentialView {
   readonly moveSaid?: true | undefined;
   /** Allowed, but nobody answered for it and the hour after the notice is not over: the Warden asks until then. */
   readonly movesLater?: true | undefined;
-  /** Set on a signed-in login that may go to an address in place of its maker; `address` is there when it has one. */
-  readonly goesTo?: { readonly address?: string | undefined } | undefined;
+  /** The `address` it goes to in place of its maker, wherever its file names it. `unknown`: Logins did not say, so it is the same place as none. */
+  readonly goesTo?: { readonly address?: string | undefined; readonly unknown?: true | undefined } | undefined;
   /**
    * When this sign-in is expected to end (an ISO instant), when Logins knows. A login within 3 days of it is not a place
    * to spread ferrets onto. Declared GAP: a token login's `tokenIssuedAt` is in its login FILE but not on the row `logins.list()` returns, so

@@ -48,26 +48,47 @@ const boot = async (logins: Record<string, unknown>) => {
 };
 const TWO = {
   home: { harness: 'claude-code', store: 'host' },
-  work: { harness: 'claude-code', store: 'owned', allowAutoMove: true },
+  work: { harness: 'claude-code', store: 'ferretry', allowAutoMove: true },
 };
+
+const SAID = { logins: { home: 'unset', work: 'yes' }, addresses: { home: '', work: '' } } as const;
 
 describe('from when ferrets move by themselves', () => {
   test('a computer that has logins: an hour after the notice stands, and a yes in words is told apart', async () => {
     const { host, answers } = await boot(TWO);
-    expect(await answers()).toEqual({ logins: { home: 'unset', work: 'yes' } });
+    expect(await answers()).toEqual(SAID);
     await host.runJob('logins.notices');
     const from = host.clock.nowMs() + HOUR;
-    expect(await answers()).toEqual({ logins: { home: 'unset', work: 'yes' }, from });
+    expect(await answers()).toEqual({ ...SAID, from });
     await host.clock.advance(milliseconds(5 * 60_000));
     await host.runJob('logins.notices');
     expect((await answers()).from).toBe(from);
+  });
+
+  test('a gateway among the variables of a token login is told from the maker, and is the same place as an `address` that names it', async () => {
+    const GATE = 'https://gateway.example.com';
+    const token = { harness: 'claude-code', store: 'environment', provider: 'anthropic' };
+    const { host, answers } = await boot({
+      own: { harness: 'claude-code', store: 'host' },
+      token: { ...token, token: '${secret:CLAUDE_TOKEN_ONE}' },
+      gateway: {
+        ...token,
+        token: '${secret:CLAUDE_TOKEN_TWO}',
+        env: { ANTHROPIC_BASE_URL: GATE },
+      },
+      signed: { harness: 'claude-code', store: 'ferretry', address: GATE },
+    });
+    expect((await answers()).addresses).toEqual({ own: '', token: '', gateway: GATE, signed: GATE });
+    // The notice goes by the same one: each has one to swap with here, so all four are named and none apart.
+    await host.runJob('logins.notices');
+    expect((await answers()).from).toBeDefined();
   });
 
   test('a computer with no login at its first look has no hour; one whose only file is broken is no such computer', async () => {
     const fresh = await boot({});
     await fresh.host.runJob('logins.notices');
     fresh.host.setConfig('logins', TWO);
-    expect(await fresh.answers()).toEqual({ logins: { home: 'unset', work: 'yes' }, from: 0 });
+    expect(await fresh.answers()).toEqual({ ...SAID, from: 0 });
 
     const broken = await boot({ home: { harness: 5 } });
     await broken.host.runJob('logins.notices');

@@ -71,7 +71,12 @@ export interface LoginFactsApi {
    * What the owner has said about the automatic moves of each allowed login (`yes` in words, `unset` where nobody said anything), and `from` when
    * (epoch milliseconds) an unset one may be moved to and from: an hour after the notice about it. No `from`: not yet. A read that fails allows nothing.
    */
-  autoMoveAnswers?(): Promise<{ readonly logins: Readonly<Record<string, string>>; readonly from?: number }>;
+  autoMoveAnswers?(): Promise<{
+    readonly logins: Readonly<Record<string, string>>;
+    /** Where each of them goes, as its file says it; `''` is its maker. One that is missing goes nobody knows where. */
+    readonly addresses: Readonly<Record<string, string>>;
+    readonly from?: number;
+  }>;
 }
 export const LoginsPort = definePort<LoginFactsApi>('logins');
 
