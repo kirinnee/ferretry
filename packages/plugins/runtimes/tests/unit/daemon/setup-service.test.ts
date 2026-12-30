@@ -3979,9 +3979,28 @@ describe('the clone.import executor, what another plugin owns', () => {
       AccountChange,
       { kind: 'clone.import' }
     >;
-    const description = await service.executors.clone.describe(change);
-    return { description, summary: await service.executors.clone.execute(change) };
+    // A copy with a login that is bound to a key asks for the right to secrets, so it has a caller.
+    const description = await service.executors.clone.describe(change, MACHINE);
+    return { description, summary: await service.executors.clone.execute(change, MACHINE) };
   };
+
+  it('should make no login that is bound to a key for a device that may not touch secrets', async () => {
+    const changes = fakeLoginChanges();
+    const { service, applied, state } = world({ catalog: { loginChanges: changes } });
+    state.emails = async () => [];
+    const change = { kind: 'clone.import', mode: 'alongside', bundle: everyKind() } as Extract<
+      AccountChange,
+      { kind: 'clone.import' }
+    >;
+    await service.executors.clone.describe(change, MACHINE);
+    const refused = await catalogRefusal(
+      service.executors.clone.execute(change, remoteWith('not-granted')),
+      'fleet_change_refused',
+    );
+    should(refused.message).containEql('may not add secrets');
+    should(changes.staged).eql([]);
+    should(applied).have.length(0);
+  });
 
   it('should hand each server, skill and settings to its owner, make the logins, and name the hook it leaves', async () => {
     const door = reportingOwners(() => ({ outcome: 'written' }));
@@ -4043,8 +4062,8 @@ describe('the clone.import executor, what another plugin owns', () => {
       AccountChange,
       { kind: 'clone.import' }
     >;
-    await service.executors.clone.describe(change);
-    await service.executors.clone.execute(change);
+    await service.executors.clone.describe(change, MACHINE);
+    await service.executors.clone.execute(change, MACHINE);
 
     const record = (applied[0]?.documents ?? []).find(document => document.path === BASE_PATH)?.content ?? '';
     should(record).containEql(key('b'));
@@ -5052,10 +5071,16 @@ describe('a retried import reuses what it filed', () => {
 
 it('makes no login that is bound to a key for a device that may not touch secrets, though the key is there already', async () => {
   const changes = fakeLoginChanges();
-  const w = world({ catalog: { loginChanges: changes } });
+  const maker = {
+    id: 'anthropic-api-key',
+    label: 'Anthropic API key',
+    detect: { hosts: [], variables: [], keyPrefixes: [] },
+  };
+  const w = world({ catalog: { loginChanges: changes, providers: async () => [maker] } });
   w.state.emails = async () => [];
   w.state.scans = [
     claudeScan({
+      login: { state: 'not-signed-in' },
       settings: {
         kind: 'text',
         source: '/person/.claude/settings.json',

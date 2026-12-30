@@ -940,6 +940,15 @@ describe('a Claude Code that already runs somewhere', () => {
     expect(m.imports).toEqual([]);
   });
 
+  it('with its key missing and a page of its own for one, it leads there', async () => {
+    const m = taking({ preset: 'vercel-ai-gateway', name: 'Vercel AI Gateway', lacksKey: 'none' });
+    await toHave(m);
+    await press('[data-express-go="found"]');
+    expect(find('.fy-ex-key__input')).not.toBeNull();
+    expect(text()).toContain('Vercel');
+    expect(m.imports).toEqual([]);
+  });
+
   it('a person who picked something else meanwhile is not pulled back', async () => {
     const m = taking();
     const held = gate();
@@ -987,6 +996,17 @@ describe('Amazon Bedrock, entered by the person', () => {
     expect(text()).toContain('Amazon Bedrock works');
     expect(find('[data-express-answer]')).not.toBeNull();
     expect(m.starts[0]?.body).toMatchObject({ runtime: '/bin/bedrock' });
+  });
+
+  it('goes on by Enter in a field, too', async () => {
+    const m = machine();
+    await open(m);
+    await type('[data-express-profile]', 'acme');
+    await interact(async () => {
+      find('[data-express-cloud]')?.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await turns(60);
+    expect([...m.logins]).toEqual(['bedrock']);
   });
 
   it('Next waits for a name and a region that can be one, and the line says which is missing', async () => {
