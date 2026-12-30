@@ -132,7 +132,7 @@ export class WatchService {
       folder !== undefined &&
       caller.kind === 'ferret' &&
       caller.ferret === lead.id &&
-      (await this.alone(lead.id, task, spec, folder));
+      (await this.alone(lead.id, task, spec, folder, 'new'));
     const approved = approving || aloneAllowed;
     const placed = await this.deps.store.start(callerKey(caller), requestId, {
       task,
@@ -164,7 +164,13 @@ export class WatchService {
    * {@link SELF_START_DAYS} days, and the lead holds fewer than {@link SELF_START_LIMIT} watches it started alone. The caller checks that the starter IS
    * the lead. A sixth watch, a longer end, a command in Auto or in a mode that cannot be read: the owner is asked once, as for any watch.
    */
-  private async alone(lead: FerretId, task: string, spec: WatchSpec, folder: string): Promise<boolean> {
+  private async alone(
+    lead: FerretId,
+    task: string,
+    spec: WatchSpec,
+    folder: string,
+    start: 'new' | 'waited',
+  ): Promise<boolean> {
     if (!(await this.deps.taskIsOwnedBy(task, lead).catch(() => false))) return false;
     if (!mayStartAlone(spec)) return false;
     if (!endsWithin(spec, this.deps.clock.nowMs(), SELF_START_DAYS)) return false;
@@ -174,12 +180,14 @@ export class WatchService {
       return false;
     const stands = standsAlone(await this.deps.leadMode(lead, spec).catch(() => 'unknown' as const), spec, folder);
     if (stands === 'free') return true;
+    // One that waits already was asked about, and what is open with the owner is answered by the owner: only a new start is begun for being a look.
+    if (start === 'waited') return false;
     // The last question, for it takes a place: a page the ferret may not open by a command of its own is counted by its address.
     return stands === 'look' && (spec.probe.kind !== 'http' || this.pages.take(lead, spec.probe.target));
   }
 
   /**
-   * An older watch that is still waiting for a yes starts by itself under the same rules, when its starter was the lead and nothing was refused: the
+   * An older watch that is still waiting for a yes starts by itself when its ferret runs any command unasked, its starter was the lead and nothing was refused; one that is only a look waits on: the
    * Owner items call this before they raise a question, and an open question closes when the watch runs. `true`: it was approved by this call.
    */
   async startAlone(task: string): Promise<boolean> {
@@ -195,7 +203,7 @@ export class WatchService {
       return false;
     const folder = this.deps.folderOf(row.lead as FerretId);
     if (folder === undefined) return false;
-    if (!(await this.alone(row.lead as FerretId, task, row.spec, folder))) return false;
+    if (!(await this.alone(row.lead as FerretId, task, row.spec, folder, 'waited'))) return false;
     const digest = bindingDigest({
       spec: row.spec,
       lead: row.lead,
