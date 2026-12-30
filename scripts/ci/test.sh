@@ -12,7 +12,7 @@ mode="${1:-}"
 group="${2:-}"
 [[ ${mode} != "unit" && ${mode} != "int" && ${mode} != "sit" && ${mode} != "realworld" && ${mode} != "perf" ]] && echo "❌ usage: $0 <unit|int|sit|realworld|perf> [group]" >&2 && exit 2
 [[ (${mode} == "realworld" || ${mode} == "perf") && -n ${group} ]] && echo "❌ the ${mode} tier has no groups" >&2 && exit 2
-[[ ${mode} == "sit" && -n ${group} && ${group} != "a" && ${group} != "b" ]] && echo "❌ the sit tier runs whole or as half a or b, not ${group}" >&2 && exit 2
+[[ ${mode} == "sit" && -n ${group} && ${group} != "a" && ${group} != "b" && ${group} != "c" ]] && echo "❌ the sit tier runs whole or as part a, b or c, not ${group}" >&2 && exit 2
 
 root_dir="$(git rev-parse --show-toplevel)"
 cd "${root_dir}"

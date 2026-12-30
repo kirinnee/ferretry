@@ -1313,22 +1313,27 @@ To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yam
 
 ### Near items are refused
 
-A ferret's `add` (a question or an update: a choice, a yes/no, a form, a reply) that repeats one of its own open items, or any ferret's open item on the same task, is refused
-with the command that rewrites it: `fy agenda put A12 --file f`. When the near item belongs to another ferret the sentence names whose it is and says to tell that ferret
-(`fy send`), never a command that would be refused. For an open one of a ferret that lives, which the join would take, it names one command and
-nothing to write to that ferret: `fy agenda add --file <the same file> --same-as A12 --reason "<why>"`, with which the words stand on theirs and the answer reaches both. One
-that only tells may go to a question too; it is then asked whether what was found belongs to that question, so that the owner needs it to answer there. What is another one goes on with `--new --reason`. A different question passes with `--new --reason "<why>"`; the reason is the item's first message, written
-with it, and part of the request. `topic new` is checked the same way against the ferret's open topics and the 50 newest open ones of the other ferrets of its project; an item file
-and `topic agenda new` against the open ones on that topic, the ferret's own, and the 50 newest open ones of those ferrets, whatever topic they stand on. A ferret of another project, one with no project, one the Warden started and one whose record cannot be read are
-left out, and a saved secret in another ferret's words is masked; so is one in the title of any item a topic lists (`fy topic show`, `fy topic items`, `fy agenda all`), whoever reads. The page of `fy agenda all` names the open topics of those same ferrets on ONE line under its counts: how many, the newest five titles, and that an item may go on one that fits. Notices, approvals, inputs, tasks,
+**Your agenda is yours: a ferret looks only for doubles of its own.** Two ferrets that ask the same thing are two items and two answers, each to its ferret: they have
+different work and a different view, and the owner may talk to one of them without the other. So no item or topic of another ferret is ever compared, named or listed when a
+ferret opens one.
+
+A ferret's `add` (a question or an update: a choice, a yes/no, a form, a reply) that repeats one of its own open items is refused with the command that rewrites it:
+`fy agenda put A12 --file f`. A different question passes with `--new --reason "<why>"`; the reason is the item's first message, written with it, and part of the request.
+`topic new` is checked the same way against the ferret's own open topics; an item file and `topic agenda new` against its own open ones, whatever topic they stand on. A saved
+secret in the title of any item a topic lists is masked (`fy topic show`, `fy topic items`, `fy agenda all`), whoever reads.
+
+**What it asks already is shown once.** The same wish in other words is found by no rule, so a ferret that made an item reads under it which of its OWN questions still wait for the
+owner (at most 5, the likeliest first, and how many more), with the one command that joins two of them. The item stands. Nothing is said when it has no other question open, when
+the item only tells, or when `--new --reason` said already why it is another one (`daemon/lib/topics/own-open.ts`).
+
+Notices, approvals, inputs, tasks,
 reviews, a plugin's or the machine's raise and the owner are never compared. A near-looking pair is two titles that share most of their meaningful words (0.6; 0.3 on one task, or one title's words inside the other's);
 two titles that differ in exactly one meaningful word on each side are allowed unless on the same task. **Known miss:** "Allow network access" and "Allow disk access" on one task are refused; pass `--new --reason`. The check runs after a replay of the same request id and one
 ferret's raises (and one task's, and one topic's) go one at a time, so a lost response is replayed and two at once cannot both pass.
 
-**An item on another ferret's topic.** A like topic of one of those ferrets is not a dead end: a lead ferret puts its OWN item on it (`topic: T5`), as long as the topic is open and a
-ferret of the same project made it. **Which project a ferret works in has one answer**, for this, for what a ferret is told of others, and for whose topics and items a lead joins or tidies: the project its record names, else the one the Board finds for the folder in its record. A helper answers its root lead's project, and only when its own is the same, because the lead chooses its folder. Outside every project, with the Board off, or when it cannot be read, a ferret is in no project and shares none. The topic's text stays its lead's, a plugin's topic takes nobody's item, and neither a sub-ferret nor a ferret with no project puts one. `fy topic ls` lists the topics of every project, so the refusal for one of another project says so and names `newTopic:`. A task made from such an item (`fy task new --thread`) stands on no topic: what the owner said about how a topic runs was said to its lead. The item stays its maker's: the owner's answer goes
-to that ferret alone, `fy topic show` and `fy topic items` say whose it is, and the lead's own page names it as nothing for the lead to do. When the ferret of a like item or topic has
-ended, the refusal names the living ferret above it, or, with none, only `--new --reason`.
+**An item on another ferret's topic.** A lead ferret may put its OWN item on a topic of another ferret (`topic: T5`) when it chooses to, as long as the topic is open and a
+ferret of the same project made it; nothing tells it to. **Which project a ferret works in has one answer**, for this, for the line of others' topics, and for whose topics a lead tidies: the project its record names, else the one the Board finds for the folder in its record. A helper answers its root lead's project, and only when its own is the same, because the lead chooses its folder. Outside every project, with the Board off, or when it cannot be read, a ferret is in no project and shares none. The topic's text stays its lead's, a plugin's topic takes nobody's item, and neither a sub-ferret nor a ferret with no project puts one. `fy topic ls` lists the topics of every project, so the refusal for one of another project says so and names `newTopic:`. A task made from such an item (`fy task new --thread`) stands on no topic: what the owner said about how a topic runs was said to its lead. The item stays its maker's: the owner's answer goes
+to that ferret alone, `fy topic show` and `fy topic items` say whose it is, and the lead's own page names it as nothing for the lead to do.
 
 **The same thing in other words** is told too (`alikeTo`, `packages/std/src/looks-alike.ts`): "New wood for the garden fence" finds "Garden fence posts". The words are
 compared by their stems ("fences", "fencing"), light words ("new", "approve") left out; two look alike when on average 0.6 of the words of each title stand in the other one, in
@@ -1431,8 +1436,7 @@ never removes a finished item. A bare `done` on a question nobody answered is re
 - It is any other `got-it` (the result of what they decided by a press, or `ack: false`, `done --result --no-ack`): it is written, and the item is open and waits on its FERRET. It is shown under Updates and on its topic, never counted as
   "needs you", never rung for, and the ferret is not reminded of it. The owner's answer stands once, on the round it was given to.
 - The question already answered is refused, also after a `got-it` in between (compared with the words that stood when they answered; words no longer kept are no proof, so it passes).
-- A SECOND item beside it is refused too (the near check, `daemon/lib/near.ts`): one the owner answered in the last three days, or one that sleeps, is compared with a new item of its ferret or on its
-  topic. The refusal names the item, `done --result` for what came of it and `put` for what is new. Only the very same question counts there: the same meaningful words and the same numbers and ids in the title
+- A SECOND item beside it is refused too (the near check, `daemon/lib/near.ts`): one the owner answered in the last three days, or one that sleeps, is compared with a new item of its ferret. The refusal names the item, `done --result` for what came of it and `put` for what is new. Only the very same question counts there: the same meaningful words and the same numbers and ids in the title
   ("Merge PR 5144?" after a yes to 5143 is a new one), never the likeness two OPEN items are compared by; `--new --reason` passes. A result they pressed Got it on is over and never compared.
 - A part of the machine and a Request keep their way: their next round is the owner's.
 
@@ -1465,8 +1469,8 @@ leads to the other. The shape is the one of
 [joining topics](topics.md#joining-topics).
 
 - **Who.** The owner any items. A lead its own and those of the ferrets below it, a helper only its own; a ferret always says why, and leaves a line with Undo
-  (`GET /v1/tidy`, `what: item`). What a lead left that is gone (ended for good, or stopped for 72 hours) follows the rule for topics. Two ferrets' items are joined only inside one project that is
-  known; Unfiled is no project. What the owner dismissed, or joined, only the owner touches: a join into it is theirs to take back too. A question of the program, and a Request, take no other item (its words are what the yes is given to).
+  (`GET /v1/tidy`, `what: item`). **An item belongs to its ferret:** every other ferret is refused, on the same topic too, and also when the ferret of the item stopped long ago or ended. A lead
+  and its helper are joined only inside one project that is known; Unfiled is no project. What the owner dismissed, or joined, only the owner touches: a join into it is theirs to take back too. A question of the program, and a Request, take no other item (its words are what the yes is given to).
 - **The old item is not written again.** It closes with one fact, `joined`, in its newest words row (the key `tidy`); its document, versions, answers and lines stay whole under its
   number. The number leads to the END of the chain (`joinedInto` on its read), and its page says so with a press to go there and an Undo.
   The Inbox says it under **Done** too, in one row that opens: which item went where, who joined it, why, and the Undo.
@@ -1476,19 +1480,10 @@ leads to the other. The shape is the one of
   While that item is open, one line for each such tab stands right over its answers, "Also here: <the old title, whole>", and a press opens the tab: on a phone the row of tabs shows little more than a number. On a low screen the first line stands alone and says how many more there are.
 - **What waits for the owner stays open.** A Request, a question of the program, an item such a question stands on, and an item that is open and not answered (whoever has the turn) are only TIED: they move to
   the other's topic when that is another open one (a ferret's own item only when it names its task and the owner has said nothing on it yet, so no word of theirs counts for other work), the two name each other (`beside` on both reads), and the answer of the command says so. Their version does not move, so a press on its way still
-  counts. `--same` says that both ask the same: then an open question of the ferret's own closes as withdrawn, never as answered, and stands whole in the tab (one of another ferret only when that one is below it or ended for good: a stopped one still wants its answer); only while the other still waits for
+  counts. `--same` says that both ask the same: then an open question of the ferret's own closes as withdrawn, never as answered, and stands whole in the tab (or of a ferret below it); only while the other still waits for
   the owner, else it stays open.
-- **A lead's own question stands with another lead's** (`fy agenda merge A9 --into A7 --same --why "…"`, A9 its own and A7 another lead's of the same known project; `standing-items.ts`,
-  `standing-pass.ts`). The owner is asked once and both ferrets hear the answer.
-  - **What may.** Two plain items: both ask, both only tell and wait for a Got it, or A9 only tells and A7 asks: what A9 found lies in a tab before the owner answers, and its ferret hears the answer without being started for it. Never a question with one that only tells: a Got it there would be no answer to it (`standsWith`). Between two that ask, all that A9 wants beside a press stands on A7 too: each field with its options, each step of a to-do, by words and kind (`asked-parts.ts`); a form or a to-do takes no question that is none. That is looked at when they are joined: an A7 written anew afterwards is not taken apart for it. Open, waiting for the owner, no Request, no question of the program, none a yes hangs on, and nothing about money, deleting or going public (`isHeavy`: what
-    follows and the options by `saysHeavy`; the title of a question only for a sum, something deleted or something public; of one that only tells what follows its Got it is read for a sum, an act that spends or pays, something deleted or public, and its title only beside a question). The owner said nothing on A9 yet. Never the other way round, never by a helper. Without `--same` it is refused with the sentence that adds it; a ferret that stopped
-    less than 72 hours ago, no room for the tab, and a fourth question on one item are refused, and A9 stays as it is.
-  - **In one act, for a question that is not made yet:** `fy agenda add --file f --same-as A7 --reason "…"` (`sameAs: { id, why }` in the body of `POST /v1/agendas`, `same-as.ts`). The item and its join are ONE commit, so nobody ever sees or hears
-    of two. The checks are the join's own, asked of the item as it will be written; where one refuses, nothing is made (no item, no topic, no number), and the sentence says why and names `--new --reason`. When A7 moves in between it is all decided anew. A `topic:` in the
-    file stays as written; a `newTopic:` makes none, and the item stands on A7's topic, also when it opens again. An A7 that was joined on leads to the end of its chain; the ferret's own item, and the same title of the same ferret a second time, are refused with the number to use. The reason
-    stands in the history of the join, not on the owner's page. The answer carries `joined: { into, undoUntil, notes }` in place of `beside`. A daemon from before it refuses the field, and nothing is made.
+- **What an older build joined between two ferrets** (A9 of one lead into A7 of another; `standing-items.ts`, `standing-pass.ts`) is made no more, by no command. What stands so is answered to both until it is over.
   - **When the owner puts away all the ferret of A9 has** (they stop it, or clear the list): the standing ends too (`end-standing.ts`, counted with the items). What is said on A7 is then not told to it and starts nobody, and A9 does not open again by itself; its tab stays.
-  - **What the owner sees.** A9 as a tab of A7, with its words, its options and whose it is, every known secret value masked. The title, the question and the buttons of A7 are unchanged. A rewrite of A7 keeps the tab.
   - **What the ferret of A9 hears.** The very text the ferret of A7 gets, in the same commit, under a line that says whose item it is and that it is no yes for its own tasks, plans or topics. It is
     a message of the other ferret and never counts as the owner's word. Only the owner's or Ferretry's own message may start a stopped ferret, so when the answer to a question finds it stopped, a line of Ferretry's goes first and starts it, as an answer to its own item would (not when somebody stopped it after the answer; `wake` in the row, `drainer.ts`). That line holds no word of the owner. Everything else starts nobody. The first answer (their own words too), or "Not needed", ends the standing; a line added to that answer is told too. What they ask
     back is told and the question goes on standing; a Later is not told.

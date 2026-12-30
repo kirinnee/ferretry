@@ -125,12 +125,6 @@ export const planNearOwn = (ferret: string, limit: number): Plan => ({
   params: [ferret, limit],
 });
 
-/** The open items about one card, of any ferret (index `asks_about`). */
-export const planNearCard = (card: string, limit: number): Plan => ({
-  sql: `${NEAR_COLUMNS} WHERE about_kind = 'task' AND about_ref = ? AND raised_by = 'agent' AND raise_key IS NULL AND state = 'open' AND kind IN ${NEAR_KINDS} ORDER BY raised_at DESC LIMIT ?`,
-  params: [card, limit],
-});
-
 /** The newest version row of an ask (primary key `(ask_id, v)`, read from its end): where a finished item's fact lives. An answer or an archive moves `asks.version` with no row, so the version column is not asked. */
 export const planLastVersion = (id: number): Plan => ({
   sql: 'SELECT content_json FROM ask_versions WHERE ask_id = ? ORDER BY v DESC LIMIT 1',
