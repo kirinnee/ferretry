@@ -238,6 +238,7 @@ describe('requesterCall — what else the chain shells were doing', () => {
       for (const [command, excluded] of [
         ['cd /w && fy ferret move me', [320, 300]],
         ['fy ferret move me; make install', []],
+        ['fy ferret move me && fy ferret move other', []],
         ["bash -c 'fy ferret move me\nmake install'", []],
         ["bash -c 'fy ferret move me\nmake install' x", []],
       ] as const) {

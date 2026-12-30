@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { isJobAttachCommand } from '@ferretry/std';
+import { isJobAttachCommand, isJobRunCommand } from '@ferretry/std';
 import { classifyAroundMoveRequest } from '../../../../daemon/lib/moves/command-classifier.ts';
 import { claudeShell } from '../../../support/daemon/claude-shell.ts';
 
@@ -11,6 +11,8 @@ interface MadeUp {
   readonly text: string;
   /** Something of the ferret's stands beside the kept job. */
   readonly more: boolean;
+  /** How many `fy job run` run now: the kept job's own call, unless it only attaches. */
+  readonly running: number;
 }
 
 let seed = 20_261_230;
@@ -31,13 +33,16 @@ const JOINED = ['; ', ' && ', ' || ', ' & ', '\n', ' ;', '&&', '\n\n', '\r\n', '
 function madeUp(depth: number): MadeUp {
   const kind = next();
   if (depth === 0 || kind < 0.3)
-    return { more: false, text: pick(['fy job attach b', `fy job run --name b -- ${pick(QUOTED)(pick(JOBS))}`]) };
-  const { text, more } = madeUp(depth - 1);
+    return next() < 0.5
+      ? { more: false, running: 0, text: 'fy job attach b' }
+      : { more: false, running: 1, text: `fy job run --name b -- ${pick(QUOTED)(pick(JOBS))}` };
+  const { text, ...rest } = madeUp(depth - 1);
   if (kind < 0.55)
-    return { more, text: `${pick(['bash -c', '/bin/bash -lc', 'sh -c', 'zsh -c'])} ${pick(QUOTED)(text)}` };
-  if (kind < 0.65) return { more, text: `${pick(['cd /w', 'echo hi'])}${pick(['; ', ' && ', '\n'])}${text}` };
-  const work = pick(['make install', './deploy.sh', 'git push']);
-  return { more: true, text: next() < 0.75 ? text + pick(JOINED) + work : work + pick(JOINED) + text };
+    return { ...rest, text: `${pick(['bash -c', '/bin/bash -lc', 'sh -c', 'zsh -c'])} ${pick(QUOTED)(text)}` };
+  if (kind < 0.65) return { ...rest, text: `${pick(['cd /w', 'echo hi'])}${pick(['; ', ' && ', '\n'])}${text}` };
+  // Another kept job is work too: it has not started while the first one runs.
+  const work = pick(['make install', './deploy.sh', 'git push', "fy job run --name c -- 'make c'"]);
+  return { ...rest, more: true, text: next() < 0.75 ? text + pick(JOINED) + work : work + pick(JOINED) + text };
 }
 
 it('should never take a shell that has more to do for one that only carries the kept job, whatever the command looks like', () => {
@@ -49,8 +54,12 @@ it('should never take a shell that has more to do for one that only carries the 
   const seen = { more: 0, alone: 0, known: 0 };
   const lost: string[] = [];
   for (let count = 0; count < 3_000; count += 1) {
-    const { text, more } = madeUp(3);
-    const verdict = classifyAroundMoveRequest(pick(shells)(text), 'exact', call => isJobAttachCommand(call, 'fy'));
+    const { text, more, running } = madeUp(3);
+    const verdict = classifyAroundMoveRequest(pick(shells)(text), 'exact', {
+      isCall: command => isJobAttachCommand(command, 'fy'),
+      begins: command => isJobRunCommand(command, 'fy'),
+      running,
+    });
     if (more) seen.more += 1;
     else seen.alone += 1;
     if (verdict !== 'safe_to_kill') continue;
