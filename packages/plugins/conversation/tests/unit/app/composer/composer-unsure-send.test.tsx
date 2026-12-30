@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { SEND_UNCONFIRMED_CODE, type SendRecord } from '@ferretry/core-mailbox/contract';
-import { DaemonCallError, writeMdComposePref } from '@ferretry/app';
+import { composerQuoteTarget, DaemonCallError, daemonFerretScope, writeMdComposePref } from '@ferretry/app';
 import {
   ensureDom,
   installManualClock,
@@ -446,6 +446,27 @@ const unsureComposer = async (
     tree.root.findAll(node => node.type === 'section' && node.props['data-unconfirmed-send'] !== undefined).length > 0;
   return { tree, type, submit, boxText, noticeStands, posts, sent, reads, store, draw };
 };
+
+describe('the words a question form hands to the box', () => {
+  test('they go by the box’s own road, as the message they are: once, under the id of the row', async () => {
+    const box = await unsureComposer(() => record('delivered'));
+    box.type('and please do it before lunch');
+    const target = composerQuoteTarget(daemonFerretScope({ daemonId: daemon.daemonId }, 's1'));
+    expect(target?.sendDraft).toBeDefined();
+    await runAsync(async () => {
+      target?.sendDraft?.();
+      await new Promise<void>(resolve => setImmediate(resolve));
+    });
+    await settleUntil(
+      () => box.posts.length === 1,
+      () => `the one send (the sends: ${JSON.stringify(box.posts)})`,
+      runAsync,
+    );
+    const [input, id] = box.posts[0] as [{ message: string }, string];
+    expect(input.message).toBe('and please do it before lunch');
+    expect(id).not.toBe('');
+  });
+});
 
 describe('the notice of a send the daemon was not sure of, when that send lands after all', () => {
   test('delivered a moment after the words came back: the notice goes, exactly those words leave the box, nothing is sent again', async () => {
