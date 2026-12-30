@@ -134,7 +134,7 @@ export const WardenAutoMoveConfigSchema = z.strictObject({
 });
 /**
  * ON by default (owner ruling 2026-11-15, !A527; v4 shipped it off): a ferret that runs out of tokens is moved to a login with
- * room BY ITSELF between two logins the owner marked "Allow automatic moves" (auto-move-allowed.ts, owner decision 17 Dec), and
+ * room BY ITSELF between two logins the owner did not take out (auto-move-allowed.ts, owner decision 29 Dec), and
  * PROPOSED to the owner for any other pair (the owner approves the move), or waits and resumes at the reset. An explicit `autoMove.enabled: false` in `warden.yaml` is kept as written, and
  * `targets` is a hard list: a non-empty one is the only place a ferret may be moved to.
  */
@@ -469,11 +469,11 @@ function spendPaceLoosens(was: WardenConfig, now: WardenConfig): readonly string
 }
 
 /**
- * Between two logins the owner marked "Allow automatic moves" the Warden moves a ferret by itself; any other move it asks
+ * Between two logins that have "Allow automatic moves" on (every one, until the owner turns it off) the Warden moves a ferret by itself; any other move it asks
  * for first (auto-move-allowed.ts, owner decision 17 Dec).
  */
 const AUTO_MOVE_WORDS =
-  'The Warden may move a ferret to another login: by itself between logins you marked "Allow automatic moves", otherwise it asks you';
+  'The Warden may move a ferret to another login: by itself between logins that have "Allow automatic moves" on, otherwise it asks you';
 
 /** Moving a ferret acts only while the warden is on AND moving is. */
 const movesOn = (config: WardenConfig): boolean => config.enabled && config.autoMove.enabled;

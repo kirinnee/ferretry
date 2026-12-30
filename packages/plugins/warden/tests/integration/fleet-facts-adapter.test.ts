@@ -299,6 +299,50 @@ describe('the self-renewing login facts the adapter reads at the boundary', () =
     }
   });
 
+  test('a login nobody answered for is allowed from the hour after the notice on; a yes in words at once; nothing said of it, or not to be read, is no', async () => {
+    const now = Date.parse(NOW);
+    const said = { logins: { yes: 'yes', unset: 'unset' }, addresses: { yes: '', unset: '' } };
+    const rows = async (answer: () => Promise<typeof said & { from?: number }>) => {
+      const read = await facts({
+        logins: {
+          list: async () => ({
+            logins: ['yes', 'unset', 'unsaid'].map(id => ({ id, status: { word: 'ready' }, allowAutoMove: true })),
+          }),
+          autoMoveAnswers: answer,
+        },
+      });
+      return [
+        read.movesFrom,
+        ...read.credentials.map(
+          row => (row.moveSaid ? 'said ' : '') + (row.allowAutoMove ? 'moves' : row.movesLater ? 'later' : 'no'),
+        ),
+      ];
+    };
+    expect(await rows(async () => said)).toEqual([undefined, 'said moves', 'later', 'no']);
+    expect(await rows(async () => ({ ...said, from: now + 1 }))).toEqual([now + 1, 'said moves', 'later', 'no']);
+    expect(await rows(async () => ({ ...said, from: now }))).toEqual([now, 'said moves', 'moves', 'no']);
+    expect(await rows(async () => await Promise.reject(new Error('down')))).toEqual([undefined, 'no', 'no', 'no']);
+  });
+
+  test('where a login goes is what its file says, whatever the list knows of it; one nothing is said of goes nobody knows where', async () => {
+    const read = await facts({
+      logins: {
+        list: async () => ({
+          logins: ['own', 'gateway', 'unsaid'].map(id => ({ id, status: { word: 'ready' }, allowAutoMove: true })),
+        }),
+        autoMoveAnswers: async () => ({
+          logins: { own: 'yes', gateway: 'yes', unsaid: 'yes' },
+          addresses: { own: '', gateway: 'https://gateway.example.com' },
+        }),
+      },
+    });
+    expect(read.credentials.map(row => row.goesTo)).toEqual([
+      {},
+      { address: 'https://gateway.example.com' },
+      { unknown: true },
+    ]);
+  });
+
   test('a malformed one is absent, and the row is never rejected for it', async () => {
     for (const bad of [
       { provider: 'google', ended: 'yes', signInCounter: -1, expectedEndAt: 5 },

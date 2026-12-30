@@ -63,6 +63,34 @@ describe('ConfigPort.fileState: absent, valid, invalid and held are told apart',
   });
 });
 
+describe('ConfigPort.names: which files of a collection stand on the disk', () => {
+  test('a good, a broken and a held one count, and one whose removal still waits for the owner; before a load it is not known, and never another plugin’s', async () => {
+    const h = configHarness();
+    expect(h.files.port('logins').names?.(loginsDef)).toBeUndefined();
+    await h.files.reload();
+    expect(h.files.port('logins').names?.(loginsDef)).toEqual([]);
+    await h.files.write('logins', loginsDef, 'work', 'budget: 5\n');
+    await h.files.write('logins', loginsDef, 'work', 'budget: 50\n');
+    h.fs.seed(`${HOME}/config/logins/broken.yaml`, 'budget: [\n');
+    h.fs.seed(`${HOME}/config/logins/gone.yaml`, 'budget: 1\n');
+    await h.files.reload();
+    expect([...(h.files.port('logins').names?.(loginsDef) ?? [])].sort()).toEqual(['broken', 'gone', 'work']);
+    await h.fs.remove(`${HOME}/config/logins/gone.yaml`);
+    await h.files.reload();
+    expect([...(h.files.port('logins').names?.(loginsDef) ?? [])].sort()).toEqual(['broken', 'gone', 'work']);
+    expect(() => h.files.port('updates').names?.(loginsDef)).toThrow('did not declare');
+  });
+
+  test('one the owner took away is not there any more', async () => {
+    const h = judged(true);
+    h.fs.seed(h.path('logins/gone.yaml'), 'budget: 1\n');
+    await h.files.reload();
+    expect(h.files.port('logins').names?.(loginsDef)).toEqual(['gone']);
+    expect((await h.files.port('logins').remove(loginsDef, 'gone')).kind).toBe('written');
+    expect(h.files.port('logins').names?.(loginsDef)).toEqual([]);
+  });
+});
+
 describe('ConfigPort.write / remove: a plugin writes its own files through the one writer', () => {
   test('remove checks ifMatch inside its serialized mutation when a write races it', async () => {
     const h = configHarness();
