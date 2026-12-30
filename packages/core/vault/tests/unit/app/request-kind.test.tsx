@@ -12,6 +12,7 @@ import {
   InputRequestSource,
   inputCard,
   inputRequestKind,
+  SAVE_ANSWERED_STAYS_MS,
   STALE_CARD_MS,
 } from '../../../app/features/input/request-kind.tsx';
 import { interact, mount } from '../../support/app/dom.ts';
@@ -320,6 +321,15 @@ describe('Vault’s request kind: a sign-in in the dialog', () => {
         steps: [{ origin: 'https://login.example.com', kind: 'code', state: 'now' }],
       },
     });
+
+  it('should leave by itself once the Save question is answered, and at no other step', () => {
+    const { client } = rig([]);
+    const asking = signInCard();
+    const saving = InputRequestSchema.parse({ ...asking, signIn: { ...asking.signIn, phase: 'save' } });
+    expect(inputCard(client, saving).leaveAfterMs).toBe(SAVE_ANSWERED_STAYS_MS);
+    expect(inputCard(client, asking).leaveAfterMs).toBeUndefined();
+    expect(inputCard(client, secretCard()).leaveAfterMs).toBeUndefined();
+  });
 
   it('should title a sign-in "signs in" at every step, not "needs a password", with the ferret name when there is one', () => {
     const { client } = rig([]);

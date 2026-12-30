@@ -49,6 +49,8 @@ const SignedInSchema = z.strictObject({
   status: z.literal('signed-in'),
   account: AccountRefSchema,
   profile: IdentityKeySchema,
+  /** Not proved by a sign-in just now: the account signed in here before, and the page at the ferret's address shows no sign-in step. */
+  noStep: z.literal(true).optional(),
 });
 
 /** Waiting on the owner: the Request the owner answers in the app. */

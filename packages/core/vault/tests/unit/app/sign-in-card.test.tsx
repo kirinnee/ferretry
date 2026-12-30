@@ -17,7 +17,12 @@ const START = 'https://login.example.com';
 const SITE = 'https://app.example.com';
 const SAVE_ROUTE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/save';
 
-type Step = { origin: string; kind: string; state: 'done' | 'now' | 'next'; problem?: 'refused' | 'too_old' };
+type Step = {
+  origin: string;
+  kind: string;
+  state: 'done' | 'now' | 'next';
+  problem?: 'refused' | 'too_old' | 'saved_unusable';
+};
 
 const FIELDS = {
   username: { id: 'username', label: 'Username', sensitivity: 'plain' },
@@ -558,6 +563,28 @@ const saving = (save: Record<string, unknown>, steps?: Step[]) =>
     ['password'],
   );
 
+describe('the sign-in card: what did not work is said', () => {
+  it('should say that the save failed and offer only Close, which keeps nothing', async () => {
+    const { root, calls } = await card(saving({ failed: true }));
+    expect(text(root, '[data-sign-in-save-failed]')).toContain(
+      'You are signed in, but Ferretry could not save the account. Nothing was saved.',
+    );
+    expect(has(root, '[data-sign-in-save-button]')).toBe(false);
+    expect(has(root, '[data-sign-in-save-name]')).toBe(false);
+    expect(q(root, '[data-sign-in-not-now]').textContent).toBe('Close');
+    await click(q(root, '[data-sign-in-not-now]'));
+    await settle();
+    expect(calls.find(call => call.route === SAVE_ROUTE)?.init?.body).toEqual({ choice: 'not_now' });
+  });
+
+  it('should say why the boxes stand there when the saved account could not be used', async () => {
+    const step: Step = { origin: START, kind: 'password', state: 'now', problem: 'saved_unusable' };
+    const { root } = await card(signIn({ steps: [step] }, ['password']));
+    expect(text(root, '[data-sign-in-wrong]')).toBe('The saved account could not be used here. Type it yourself.');
+    expect(has(root, 'input[data-input-field="password"]')).toBe(true);
+  });
+});
+
 describe('the sign-in card: the Save question', () => {
   it('should sit on the same card, ask the question, and name each address in full with its check mark', async () => {
     const { root } = await card(saving({}));
@@ -700,6 +727,32 @@ describe('the sign-in card: the Save question', () => {
     expect(held.at(-1)?.settled).toBe('Nothing was saved.');
   });
 
+  for (const [button, choice] of [
+    ['[data-sign-in-not-now]', 'not_now'],
+    ['[data-sign-in-save-button]', 'save'],
+  ] as const)
+    it(`should take the question and both buttons away the moment the answer ("${choice}") is taken, and keep only what came of it`, async () => {
+      const { root, calls, done } = await card(saving({}), {
+        answer: route =>
+          route === SAVE_ROUTE ? { saved: choice === 'save', sentence: 'What came of it.' } : undefined,
+      });
+      await click(q(root, button));
+      await settle();
+      expect(calls.some(call => call.route === SAVE_ROUTE)).toBe(true);
+      expect(done).toEqual(['done']);
+      expect(has(root, '[data-sign-in-save]')).toBe(false);
+      expect(has(root, '[data-sign-in-save-button]')).toBe(false);
+      expect(has(root, '[data-sign-in-not-now]')).toBe(false);
+      expect(text(root, '[data-sign-in-save-answered]')).toBe('What came of it.');
+    });
+
+  it('should mark the name it brought itself, and not the one the owner typed', async () => {
+    const { root } = await card(saving({}));
+    expect(has(root, '[data-sign-in-save-name][data-request-prefilled]')).toBe(true);
+    await typeInto(q(root, '[data-sign-in-save-name]'), 'Work account');
+    expect(has(root, '[data-sign-in-save-name][data-request-prefilled]')).toBe(false);
+  });
+
   it('should say it is too late when the time of the question is over, and offer no Save', async () => {
     const { root } = await card(saving({}), { now: Date.parse(SOON) + 1_000 });
     expect(text(root, '[data-sign-in-too-late]')).toBe('Too late: nothing was saved.');
@@ -716,7 +769,11 @@ describe('the sign-in card: the Save question', () => {
 
 describe('the sign-in card: one card walked from the first step to the Save question', () => {
   const digest = (n: number) => String(n).repeat(64).slice(0, 64);
-  const step = (kind: string, state: 'done' | 'now' | 'next', problem?: 'refused' | 'too_old'): Step => ({
+  const step = (
+    kind: string,
+    state: 'done' | 'now' | 'next',
+    problem?: 'refused' | 'too_old' | 'saved_unusable',
+  ): Step => ({
     origin: START,
     kind,
     state,
@@ -948,6 +1005,18 @@ describe('the sign-in card: one card walked from the first step to the Save ques
     expect(calls.find(call => call.route === SAVE_ROUTE)?.init?.body).toEqual({ choice: 'not_now', codeFrom: 'sms' });
   });
 
+  it('should draw the boxes and buttons of another sign-in in the same place, and none of the words of the answered one', async () => {
+    const { root, again } = await card(saving({}));
+    await click(q(root, '[data-sign-in-not-now]'));
+    await settle();
+    expect(has(root, '[data-sign-in-save-answered]')).toBe(true);
+    await again(InputRequestSchema.parse({ ...saving({ name: 'Second' }), id: 'b'.repeat(32) }));
+    expect(has(root, '[data-sign-in-save-answered]')).toBe(false);
+    expect(q<HTMLInputElement>(root, '[data-sign-in-save-name]').value).toBe('Second');
+    expect(has(root, '[data-sign-in-not-now]')).toBe(true);
+    expect(has(root, '[data-sign-in-save-button]')).toBe(true);
+  });
+
   it('should keep the name the owner typed over a later draw of the Save question, and start clean for another sign-in', async () => {
     const { root, again } = await card(saving({}));
     await typeInto(q(root, '[data-sign-in-save-name]'), 'Work account');
@@ -956,5 +1025,141 @@ describe('the sign-in card: one card walked from the first step to the Save ques
     // Another request in the same place: its own name, not the typed one of the one before.
     await again(InputRequestSchema.parse({ ...saving({ name: 'Second' }), id: 'b'.repeat(32) }));
     expect(q<HTMLInputElement>(root, '[data-sign-in-save-name]').value).toBe('Second');
+  });
+});
+
+/** What the last press on the request sent. */
+const sent = (calls: readonly { readonly route: string; readonly init?: unknown }[]) =>
+  (
+    must(
+      calls.findLast(call => call.route.endsWith('/deliver')),
+      'a deliver',
+    ).init as { body: unknown }
+  ).body as {
+    readonly fields?: readonly { readonly field: string; readonly padded: string }[];
+    readonly entry?: string;
+    readonly keepIfWorked?: true;
+  };
+
+describe('the sign-in card: every field at once', () => {
+  const ID = 'https://id.example.net';
+  const steps: Step[] = [
+    { origin: START, kind: 'username', state: 'now' },
+    { origin: ID, kind: 'password', state: 'next' },
+    { origin: ID, kind: 'code', state: 'next' },
+  ];
+  const all = (asked: readonly (keyof typeof FIELDS)[] = ['username', 'password', 'code']) =>
+    signIn({ mode: 'all', steps }, asked);
+  const fill = async (root: ParentNode) => {
+    for (const id of ['username', 'password', 'code']) {
+      const box = root.querySelector(`[data-input-field="${id}"]`);
+      if (box !== null) await typeInto(box, `${FAKE_VALUE}-${id}`);
+    }
+  };
+
+  it('should draw one box for each value, each with the address of ITS step, and no line that it comes next', async () => {
+    const { root } = await card(all());
+    const at = (id: string) =>
+      q(q(root, `[data-sign-in-field="${id}"]`), '[data-sign-in-address-text]').getAttribute(
+        'data-sign-in-address-text',
+      );
+    expect([at('username'), at('password'), at('code')]).toEqual([
+      'login.example.com',
+      'id.example.net',
+      'id.example.net',
+    ]);
+    expect(has(root, '[data-sign-in-row="next"]')).toBe(false);
+    expect(text(root, '[data-sign-in-step]')).toBe('All steps at once');
+    expect(text(root, '[data-sign-in-code-last]')).toContain('Type it last');
+  });
+
+  it('should keep a code that is not asked yet as one sleeping line', async () => {
+    const { root } = await card(all(['username', 'password']));
+    expect(root.querySelectorAll('[data-sign-in-row="next"]').length).toBe(1);
+    expect(q(root, '[data-sign-in-row="next"]').getAttribute('data-sign-in-row-kind')).toBe('code');
+  });
+
+  it('should send every value in one press, and the mark to save only when the owner ticked it', async () => {
+    for (const ticked of [false, true]) {
+      const { root, calls } = await card(all());
+      const mark = q<HTMLInputElement>(root, '[data-sign-in-keep] input');
+      expect(mark.checked).toBe(false);
+      await fill(root);
+      if (ticked) await click(mark);
+      await click(q(root, '[data-input-send]'));
+      await settle();
+      const body = sent(calls);
+      expect(body.fields?.map(each => [each.field, unpadInputValue(each.padded)])).toEqual([
+        ['username', `${FAKE_VALUE}-username`],
+        ['password', `${FAKE_VALUE}-password`],
+        ['code', `${FAKE_VALUE}-code`],
+      ]);
+      expect(body.keepIfWorked).toBe(ticked ? true : undefined);
+      expect(body.entry).toBeUndefined();
+    }
+  });
+
+  it('should offer no mark while a sign-in is asked step by step', async () => {
+    const { root } = await card(asking('password'));
+    expect(has(root, '[data-sign-in-keep]')).toBe(false);
+  });
+});
+
+describe('the sign-in card: a saved account', () => {
+  const ID = 'https://id.example.net';
+  const saved = { entry: 'EXAMPLE', label: 'Example', username: 'sam@example.com', makesCode: false };
+  const offered = (patch: Record<string, unknown> = {}) =>
+    signIn(
+      {
+        mode: 'all',
+        saved: { ...saved, ...patch },
+        steps: [
+          { origin: START, kind: 'username', state: 'now' },
+          { origin: ID, kind: 'password', state: 'next' },
+          { origin: ID, kind: 'code', state: 'next' },
+        ],
+      },
+      ['username'],
+    );
+
+  it('should name the account and every step it covers with its address, and draw no box', async () => {
+    const { root } = await card(offered());
+    expect(text(root, '[data-sign-in-saved]')).toContain('Example');
+    expect(text(root, '[data-sign-in-saved-username]')).toBe('sam@example.com');
+    const covers = [...root.querySelectorAll('[data-sign-in-covers]')].map(row => [
+      row.getAttribute('data-sign-in-covers'),
+      q(row, '[data-sign-in-address-text]').getAttribute('data-sign-in-address-text'),
+    ]);
+    expect(covers).toEqual([
+      ['username', 'login.example.com'],
+      ['password', 'id.example.net'],
+      ['code', 'id.example.net'],
+    ]);
+    expect(has(root, 'input')).toBe(false);
+    expect(has(root, '[data-sign-in-row="next"]')).toBe(false);
+    expect(text(root, '[data-sign-in-covers="code"]')).toContain('asked when the site wants it');
+    expect(text((await card(offered({ makesCode: true }))).root, '[data-sign-in-covers="code"]')).toContain('made by');
+  });
+
+  it("should send the account's handle on one press, and no value", async () => {
+    const { root, calls } = await card(offered());
+    await click(q(root, '[data-sign-in-with-saved]'));
+    await settle();
+    const body = sent(calls);
+    expect(body.entry).toBe('EXAMPLE');
+    expect(body.fields).toBeUndefined();
+    expect(body.keepIfWorked).toBeUndefined();
+    expect(calls.filter(call => call.route.endsWith('/deliver')).length).toBe(1);
+  });
+
+  it('should let the owner type instead, and then send no account', async () => {
+    const { root, calls } = await card(offered());
+    await click(q(root, '[data-sign-in-type-instead]'));
+    expect(has(root, '[data-sign-in-with-saved]')).toBe(false);
+    await typeInto(q(root, '[data-input-field="username"]'), FAKE_VALUE);
+    await click(q(root, '[data-input-send]'));
+    await settle();
+    expect(sent(calls).entry).toBeUndefined();
+    expect(sent(calls).fields?.length).toBe(1);
   });
 });
