@@ -69,7 +69,14 @@ const LOOPS_CARD_PREFIXES = ['loops.watch:', 'loops.held:'] as const;
  */
 export const contextStandsFirst = (
   ask: Pick<AskFull, 'type' | 'raiseKey'> & { readonly raiser?: string | undefined },
-): boolean => raiserOf(ask) === 'loops' && ask.raiseKey?.startsWith('loops.watch:') === true;
+): boolean => isWatchAsk({ raiser: raiserOf(ask), raiseKey: ask.raiseKey });
+
+/** A watch that waits for a yes: a Request whose card its own plugin draws. A list row names no raise key, only the mark, and of Loops nothing else has one. */
+export const isWatchAsk = (ask: {
+  readonly raiser?: string | undefined;
+  readonly raiseKey?: string | null | undefined;
+  readonly request?: 'own' | undefined;
+}): boolean => ask.raiser === 'loops' && (ask.request === 'own' || ask.raiseKey?.startsWith('loops.watch:') === true);
 
 /**
  * Whether the item stays in front of the owner after their yes: its card then says what the yes has begun, and until when it can still be changed (the
@@ -162,6 +169,8 @@ export interface RendererValue {
   readonly ferret: string;
   readonly ferretName: string;
   readonly projectId?: string;
+  /** Where the ask stands as a Request: the owner's card calls it once its answer went through. */
+  readonly onAnswered?: () => void;
 }
 
 /** Raisers whose card is drawn on an item that names no ferret: the machine itself asks. */
@@ -206,6 +215,7 @@ export const askFormFor = (
     readonly raiser?: string | undefined;
   },
   from: AskFrom,
+  onAnswered?: () => void,
 ): { readonly inputForm?: ReactNode; readonly planForm?: ReactNode; readonly details?: ReactNode } => {
   const owned = askRendererFor(ask, from);
   if (owned === undefined) return {};
@@ -222,7 +232,12 @@ export const askFormFor = (
       </div>
     ) : undefined;
   const drawn = (
-    <RendererView daemon={daemon} rendererKey={owned.key} value={{ ...owned.value, daemon }} fallback={fallback} />
+    <RendererView
+      daemon={daemon}
+      rendererKey={owned.key}
+      value={{ ...owned.value, daemon, ...(onAnswered === undefined ? {} : { onAnswered }) }}
+      fallback={fallback}
+    />
   );
   return owned.slot === 'input'
     ? { inputForm: drawn }
