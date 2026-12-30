@@ -424,6 +424,8 @@ describe('the working page (E4) and one line for you (E6)', () => {
       ]),
     });
     await waitUntil(() => machine.starts.length === 1 && find('[data-express-answer]') !== null);
+    // The count is of the start AFTER the old five seconds too: a second start a moment later would be a second ferret.
+    await wait(5_000);
     expect(machine.starts).toHaveLength(1);
     expect(find('[data-express-answer]')).not.toBeNull();
     expect(text()).toContain('Google Chrome is still installing.');
@@ -458,6 +460,8 @@ describe('the working page (E4) and one line for you (E6)', () => {
     state.view = viewOf([row('tmux', 'tmux', 'required', 'present')], { password: PASSWORD });
     await press('[data-express-check]');
     await waitUntil(() => machine.starts.length === 1 && find('[data-express-answer]') !== null);
+    // The count is of the start AFTER the old five seconds too: a second start a moment later would be a second ferret.
+    await wait(5_000);
     expect(machine.starts).toHaveLength(1);
     expect(find('[data-express-answer]')).not.toBeNull();
   });
@@ -477,6 +481,8 @@ describe('the working page (E4) and one line for you (E6)', () => {
     const { client, state, machine } = machineWithTools(viewOf([row('tmux', 'tmux', 'required', 'present')]));
     await draw(client);
     await waitUntil(() => machine.starts.length === 1);
+    // The count is of the start AFTER the old five seconds too: a second start a moment later would be a second ferret.
+    await wait(5_000);
     expect(find('[data-express-tasks]')?.textContent ?? '').not.toContain('Installing');
     expect(state.presses).toEqual([]);
     expect(machine.starts).toHaveLength(1);
