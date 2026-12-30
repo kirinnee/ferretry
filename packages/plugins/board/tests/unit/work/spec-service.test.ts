@@ -1670,8 +1670,6 @@ describe('from tiny to a plan and on', () => {
 
     await world.work.move(F1, { stage: 'spec', reason: 'it needs a plan after all' }, LEAD);
     should(needsRounds(stored(world, F1))).be.true();
-    const early = await refusal(world.work.move(F1, { stage: 'work' }, LEAD));
-    should(early.message).containEql('no approved spec');
     await world.spec.write(F1, { markdown: spec(record) }, LEAD);
     should(stored(world, F1).work.stage).equal('work');
     should(stored(world, F1).work.spec?.approved).containEql({ via: 'none' });

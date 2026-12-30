@@ -22,6 +22,9 @@ const touchesPinned = (markdown: string, fields: TopicFields | undefined): boole
   );
 };
 
+/** What the closed question about a plan says when its ferret went on without the yes. */
+export const WENT_ON = 'Its ferret went on without your yes to this plan: nothing to answer here.';
+
 /**
  * Whose idea a task was. The owner's own idea is a task a person asked for, a child of one included (read as the board reads it
  * everywhere else: the stored `askedBy`, else what its ask says, so a task no boot has stamped yet is never read as the agent's,

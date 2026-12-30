@@ -100,8 +100,6 @@ export class RecordedDones {
           if (stored === undefined || (await isArchivedBoard(this.ports.archived, stored.projectId)))
             return { task: null, result: null };
           const current = backAtWork(stored);
-          // Nobody else has looked at it: the owner is asked, and only his answer ends it.
-          if ((await this.ports.unseen?.(current)) === true) return { task: null, result: null };
           const now = this.ports.clock.now();
           const waiting = await waitingOn(current, this.ports);
           const steps = quickFinish(current, now, watching, waiting);
