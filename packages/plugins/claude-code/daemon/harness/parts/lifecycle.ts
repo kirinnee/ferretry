@@ -21,6 +21,12 @@ import { forgetTranscriptBinding } from './transcript.ts';
 import { prepareHomeFrom } from './home.ts';
 import { launchInputs, recordLaunchSettings } from './launch-settings.ts';
 
+/**
+ * How the row BEGINS with which Claude Code (seen at 2.1.353) says that Ctrl-C is wanted once more: at its prompt it then exits, over a dialog of its own it
+ * closes that. It says so for less than a second. At work the first Ctrl-C only ends the turn and nothing is asked.
+ */
+const ASKS_AGAIN = ['ctrl+c again to exit', 'ctrl+c again to close'];
+
 export const lifecyclePart = (
   core: ClaudeCore,
 ): Serves<'autoLaunchRefusal' | 'discover' | 'resume' | 'resumeRefusal' | 'start' | 'stop' | 'update'> => {
@@ -122,7 +128,7 @@ export const lifecyclePart = (
       core.deps.panes.remember(ferret, handle);
       // The handle is a pane id, which names another ferret's pane once the server has restarted: stop only THIS ferret's.
       try {
-        await runner.stop(handle, how, ferret);
+        await runner.stop(handle, how, ferret, ASKS_AGAIN);
       } finally {
         // A stop that throws must not leave a stale record of this ferret's pane behind.
         core.deps.panes.forget(ferret);
