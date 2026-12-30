@@ -353,6 +353,7 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
       const { from, to, fromWrapper, toWrapper } = rename;
       return await service.repointRuntime({ from, to, fromWrapper, toWrapper });
     },
+    moveKeep: async ferret => await service.core.ports.moveKeep?.(ferret),
     // The Warden's alone: stopping a process is not a thing a plugin may ask of a ferret it does not own.
     backgroundJobs: async ferret => {
       if (!warden) throw new ApiError(403, NOT_THE_WARDEN_JOBS, 'forbidden');

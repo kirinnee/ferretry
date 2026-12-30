@@ -192,6 +192,40 @@ describe.skipIf(process.platform !== 'linux')('a ferret whose login is full whil
     expect(await pidOf('unkept')).toBe(unkept);
   });
 
+  it('leaves a full login in its very first turn too: nobody named a model, and it has answered with none', async () => {
+    // Arrange: the first login is still full.
+    const words = 'Begin on the full login.';
+    const fresh = await world.ferret('first', words);
+    plan(fresh, [{ say: 'Here I work.' }]);
+    await met('its first turn met the limit', () => heard(fresh, words)?.login === 'first');
+
+    // Act
+    await met('it is on the other login', async () => {
+      await world.look();
+      return (await world.loginOf(fresh)) === 'second';
+    });
+
+    // Assert
+    await met('it works there', () => heard(fresh, 'Warden moved you')?.login === 'second');
+  });
+
+  it('leaves a full login in its very first turn too: nobody named a model, and it has answered with none', async () => {
+    // Arrange: the first login is still full.
+    const words = 'Begin on the full login.';
+    const fresh = await world.ferret('first', words);
+    plan(fresh, [{ say: 'Here I work.' }]);
+    await met('its first turn met the limit', () => heard(fresh, words)?.login === 'first');
+
+    // Act
+    await met('it is on the other login', async () => {
+      await world.look();
+      return (await world.loginOf(fresh)) === 'second';
+    });
+
+    // Assert
+    await met('it works there', () => heard(fresh, 'Warden moved you')?.login === 'second');
+  });
+
   it('waits where it is when every login is full, and says so once', async () => {
     // Arrange: the one that was never moved; a ferret just moved waits for another reason, its one move an hour.
     await world.state(lead, 'idle');
