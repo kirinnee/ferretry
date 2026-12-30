@@ -57,14 +57,25 @@ const fitting = (line: string, task: TaskId): string => {
 const NOT_NOW = /^(?:spec|design)-park-/u;
 const verbOf = (held: HeldLine): LineFacts['verb'] => (NOT_NOW.test(held.sendId) ? 'park' : held.verb);
 
+const ANSWERED = /^the owner (?:approved|asked for changes to) design version /u;
+/**
+ * Whether what the owner says of a design outlives the end of its task: said after it, it is news; said before it, the end is the newer word.
+ * The story holds both, and one that has left the story is older than all that is in it. A comment asks for something whenever it is written.
+ */
+const outlivesTheEnd = (task: Task, held: HeldLine): boolean => {
+  if (!held.sendId.startsWith('design-')) return false;
+  if (held.sendId.startsWith('design-comments-')) return true;
+  const end = task.history.findLastIndex(each => each.type === 'staged' && each.to === 'done');
+  return end < 0 || task.history.slice(end).some(each => each.type === 'note' && ANSWERED.test(each.text));
+};
+
 /** Whether the answer still means something: that plan is the one the task has, and nobody put the task aside. */
 const stillMeant = (task: Task | undefined, held: HeldLine): task is Task =>
   task !== undefined &&
   task.dropped === null &&
   // A line about a design names the design's version, not the spec's.
   (held.sendId.startsWith('design-') || task.work?.spec?.version === held.version) &&
-  // A task may be done while its design still waits: what the owner then says of the design is news all the same.
-  (task.work.stage !== 'done' || held.sendId.startsWith('design-')) &&
+  (task.work.stage !== 'done' || outlivesTheEnd(task, held)) &&
   // "Do not go on" is over as soon as the task goes on, and every other word once it is put aside.
   (task.work.stage === 'parked') === (verbOf(held) === 'park');
 

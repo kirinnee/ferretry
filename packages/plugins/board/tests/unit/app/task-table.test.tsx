@@ -173,6 +173,7 @@ describe('the Table', () => {
     const ended = task('F10', 'A new shed', 'done', {
       work: { kind: 'find-out', stage: 'done', next: ['F1'] },
       goesOn: { open: 1, total: 1 },
+      badges: ['needs-you'],
       worldBlocks: [
         { kind: 'decision', on: null, freedBy: 'design-approval', since: '2026-08-01T09:00:00.000Z', note: 'x' },
       ],

@@ -388,11 +388,30 @@ describe('a line for a stopped ferret', () => {
   test('what the owner says of a design reaches the ferret of a task that is done: it ended while the design waited', async () => {
     const p = played();
     await p.say({ sendId: 'design-answer-a1', verb: 'change' });
-    p.set.task = at(1, { stage: 'done' });
+    const [ended, answered] = [
+      { type: 'staged', from: 'work', to: 'done', reason: 'built', lane: 'done' },
+      { type: 'note', text: 'the owner asked for changes to design version 1: a longer hose' },
+    ].map(each => ({ ...each, at: NOW, actor: { kind: 'human' } }));
+    const done = (history: readonly unknown[]) => ({ ...at(1, { stage: 'done' }), history }) as unknown as Task;
+    p.set.task = done([ended, answered]);
     p.set.lead = 'running';
     await p.lines.look();
     expect(p.seen.told).toEqual(['lead-1 design-answer-a1: go on with it.']);
     expect(await p.held.lines()).toEqual([]);
+    // The other way round the end is the newer word: nobody is told, and nothing is asked about a stopped ferret.
+    const other = played();
+    await other.say({ sendId: 'design-answer-a1', verb: 'change' });
+    other.set.task = done([answered, ended]);
+    other.set.lead = 'running';
+    await other.lines.look();
+    expect([other.seen.told, await other.held.lines()]).toEqual([[], []]);
+    // A comment asks for something whenever it is written.
+    const comment = played();
+    await comment.say({ sendId: 'design-comments-F2-1', verb: 'change' });
+    comment.set.task = done([ended]);
+    comment.set.lead = 'running';
+    await comment.lines.look();
+    expect(comment.seen.told).toHaveLength(1);
   });
 
   test('taken over by another ferret meanwhile: that one is told', async () => {

@@ -104,6 +104,9 @@ const answerLine = (told: DesignTold): string => {
   const { id } = told.task;
   const ref = formatTaskRef({ id });
   const design = `the design of ${ref} (version ${String(told.version)})`;
+  const done = told.task.work.stage === 'done';
+  if (told.verb === 'park' && done && told.later !== true)
+    return `The owner does not decide on ${design} now: ${ref} stays done, and there is nothing to do.`;
   if (told.verb === 'park')
     return told.later === true
       ? `The owner does not decide on ${design} now: the version before it counts, go on with that one.`
@@ -118,9 +121,11 @@ const answerLine = (told: DesignTold): string => {
     return `The owner approved ${design}: now write the spec from it (fy task spec ${id} --file <file>). ${namePages(id)}`;
   }
   const words = (told.words ?? '').trim();
+  // A design is taken only from a task at its Discovery: the way out of Done is said with the wish, not first in a refusal.
+  const again = `${done ? `take ${ref} out of Done (fy task stage ${id} ${told.task.work.kind === 'find-out' ? 'work' : 'discovery'} --reason "<why>"), then ` : ''}hand over a new version (fy task design ${id} --from <folder>)`;
   return words === ''
-    ? `The owner wants changes to ${design} but wrote no words: ask what to change, then hand over a new version (fy task design ${id} --from <folder>).`
-    : `The owner wants changes to ${design}: ${sentence(words)} Find out what that needs, then hand over a new version (fy task design ${id} --from <folder>).`;
+    ? `The owner wants changes to ${design} but wrote no words: ask what to change, then ${again}.`
+    : `The owner wants changes to ${design}: ${sentence(words)} Find out what that needs, then ${again}.`;
 };
 
 export function designWiring(wiring: DesignWiringPorts) {

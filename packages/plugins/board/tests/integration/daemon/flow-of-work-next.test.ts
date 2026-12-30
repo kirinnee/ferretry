@@ -45,10 +45,10 @@ const design = async (w: World, id: string) => {
   const pages = [{ id: 'start', title: 'start', sha: PAGE_SHA, bytes: PAGE.length }];
   okay(await w.send('ferret:f1', `/${id}/design`, { content: { pages, pictures: [] } }, 'PUT'));
 };
-const saysYes = async (w: World, id: string): Promise<void> => {
+const saysYes = async (w: World, id: string, choice = 'approve'): Promise<void> => {
   const ask = w.openAsks().find(each => each.raiseKey === `board.design:${id}:v1`);
   if (ask === undefined) throw new Error('the design is not in front of the owner');
-  await w.ownerAnswer(ask.id, 'approve', undefined, 'host', undefined, ask.version);
+  await w.ownerAnswer(ask.id, choice, undefined, 'host', undefined, ask.version);
   const answer = w.asks.answers.filter(each => each.ask === ask.id).at(-1);
   w.host.emit(AskAnsweredV2, { ask: ask.id as never, answerId: answer?.answerId as never, raiser: 'board' });
   await w.host.settle();
@@ -520,11 +520,19 @@ describe('7. a design that waits holds the next tasks', () => {
     await saysYes(w, answered);
     expect(await waits()).toEqual([]);
     expect((await w.flow(answered)).stage).toBe('done');
+    // "Not now" on a done task moves nothing and leaves nothing that waits.
+    const later = await w.discovery('Water times, later');
+    await design(w, later);
+    okay(await w.answers(later, { answer: 'It is as it shall be.' }));
+    await saysYes(w, later, 'not-now');
+    expect((await w.flow(later)).stage).toBe('done');
+    expect(((await w.view(later)).worldBlocks ?? []).filter(each => each.freedAt === undefined)).toEqual([]);
+    expect(w.openAsks().some(each => each.raiseKey === `board.design:${later}:v1`)).toBe(false);
     const signalled = await w.discovery('Water times, again');
     await design(w, signalled);
     okay(await w.send('ferret:f1', `/${signalled}`, { action: 'focus' }));
     await w.done('f1', 'the clock is late');
-    expect(await w.everything()).toHaveLength(4);
+    expect(await w.everything()).toHaveLength(5);
     expect((await w.flow(signalled)).stage).toBe('work');
     expect((await w.flow(signalled)).answer).toBeUndefined();
     await saysYes(w, signalled);

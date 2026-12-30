@@ -108,6 +108,12 @@ describe('workViewFacts', () => {
       expect(workViewFacts(task, inputs(task, { ownerWaits: true })).badges).toEqual(['needs-you']);
     });
 
+    test('on a done task only a question that is open now does: the block of a design outlives one the owner put away', () => {
+      const task = workTask({ stage: 'done' }, { worldBlocks: [block('decision'), block('owner-action')] as never });
+      expect(workViewFacts(task, inputs(task)).badges).toEqual([]);
+      expect(workViewFacts(task, inputs(task, { ownerWaits: true })).badges).toEqual(['needs-you']);
+    });
+
     test('an open owner-action wait always says "needs you", whatever Asks says', () => {
       const task = workTask({ stage: 'work' }, { worldBlocks: [block('owner-action')] as never });
       expect(workViewFacts(task, inputs(task, { ownerWaits: false })).badges).toEqual(['needs-you']);
