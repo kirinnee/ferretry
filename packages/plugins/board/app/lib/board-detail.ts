@@ -18,6 +18,7 @@ import {
   type LaneCategory,
   type PrLink,
   type TaskRef,
+  UNREAD_KIND,
   workLaneCategory,
   workLaneName,
   type WorkLaneId,
@@ -177,9 +178,19 @@ const describe = (event: TaskEvent, names: FerretNames): Pick<HistoryRow, 'text'
     case 'undepended':
       return { text: `no longer waits for ${refText(event.task)}`, detail: event.reason, minor: false };
     case 'blocked':
-      return { text: 'blocked', detail: event.reason, minor: false };
+      return {
+        text: event.kind === UNREAD_KIND ? 'left something for you to read' : 'blocked',
+        detail: event.reason,
+        minor: false,
+      };
     case 'unblocked':
-      return { text: 'unblocked', detail: event.reason, minor: false };
+      return event.kind === UNREAD_KIND
+        ? {
+            text: event.actor.kind === 'owner' ? 'read it' : 'took it off what you have to read',
+            detail: event.reason,
+            minor: false,
+          }
+        : { text: 'unblocked', detail: event.reason, minor: false };
     case 'field-edited':
       return { text: `edited ${FIELD_WORDS[event.field]}`, detail: null, minor: true };
     case 'file-claimed':

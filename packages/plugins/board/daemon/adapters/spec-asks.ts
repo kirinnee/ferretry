@@ -8,20 +8,17 @@ import {
   clipAtWord,
 } from '@ferretry/core-asks/contract/v2';
 import { ROUNDS_STOPS, SPEC_APPROVE, specIntent } from '../../contract/index.ts';
-import {
-  autonomyEntry,
-  specEntry,
-  type AutonomyDraft,
-  type SpecApprovalDraft,
-  type SpecAsks,
-  type SpecClose,
-} from '../lib/work/spec-service.ts';
+import { specEntry, type SpecApprovalDraft, type SpecAsks, type SpecClose } from '../lib/work/spec-service.ts';
 import { deriveTaskTitle, NEW_WORK_TITLE } from '../lib/board/task-title.ts';
 import { DONE_BY_MERGE, MERGED_GREEN } from '../lib/work/loop-decisions.ts';
 import { planItemWords } from '../lib/work/plan-item.ts';
 import type { SeenNow } from '../lib/work/seen-words.ts';
-import { wholeName } from '../lib/work/whole-words.ts';
-import { boardKeyOf, buildAskedOn, leadOf, type LeadsAbove, seenNow, seenOnItemOf } from './asks.ts';
+import type { BoardDoor } from '../board-door.ts';
+import { type AutonomyDraft, autonomyWhat, autonomyWord } from '../lib/work/autonomy-word.ts';
+import { boardKeyOf, buildAskedOn, seenNow } from './asks.ts';
+
+/** What a plan needs of the one door: the question for the yes, and one word to the lead of its topic. */
+export type SpecDoor = Pick<BoardDoor, 'raise' | 'hand' | 'begun'>;
 
 /** The options of the owner's yes to a spec. A reply names an option by its id, and these ids are the one spelling. */
 export { SPEC_APPROVE };
@@ -51,8 +48,6 @@ const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
 
 /** What the title takes of the task's own: "Approve the spec: " is 18 of the 50. */
 const APPROVAL_TITLE_TASK = 32;
-/** What the topic's question takes of the topic's name. */
-const AUTONOMY_TOPIC = 80;
 
 /**
  * The asks a spec raises, as AGENDAS on the task's topic (E7a's objects, written by Asks' `TopicsService`): the owner's yes to one
@@ -64,11 +59,8 @@ const AUTONOMY_TOPIC = 80;
  */
 export class AsksSpecAsks implements SpecAsks {
   constructor(
-    private readonly asks: Pick<
-      AsksApiV2,
-      'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'
-    >,
-    private readonly above?: LeadsAbove,
+    private readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'>,
+    private readonly door: SpecDoor,
     /** Whether a ferret can have an item now: the Agenda is on. */
     private readonly items?: () => boolean,
   ) {}
@@ -96,7 +88,7 @@ export class AsksSpecAsks implements SpecAsks {
       pulls: draft.pulls,
     });
     const entry = specEntry(draft.task.id, draft.version);
-    await this.raise(draft.after === undefined ? entry : `${entry}${AFTER}${draft.after}`, leadOf(draft.task), {
+    await this.raise(draft.after === undefined ? entry : `${entry}${AFTER}${draft.after}`, draft.task.owner, {
       agenda: {
         title: `Approve the spec: ${clipAtWord(name, APPROVAL_TITLE_TASK)}`,
         ...(draft.topic === undefined ? {} : { topic: AskIdSchema.parse(draft.topic.id) }),
@@ -136,52 +128,19 @@ export class AsksSpecAsks implements SpecAsks {
     });
   }
 
+  /**
+   * Whether the ferrets of a topic go on without asking is the owner's word, and the topic's own page has the press for it. Its lead hears once that it may
+   * be worth a question; the Board asks nothing itself.
+   */
   async autonomy(draft: AutonomyDraft): Promise<void> {
-    const topic = draft.title === undefined ? undefined : wholeName(draft.title, AUTONOMY_TOPIC);
-    // The question a join ended is no asking, and Asks takes a raise key once: the next round has a key of its own (`:r2`, `:r3` …), numbered by
-    // the rounds that stand, so two raises at one moment meet on ONE key.
-    const entry = autonomyEntry(draft.topic);
-    const earlier = await this.rows(entry, ['open', 'answered', 'dismissed', 'archived']);
-    // The same look as `raised`: a question that stands, or that ended any way but with a join, is asked no more (two plans approved at about the same time ask once).
-    if (await this.standing(earlier)) return;
-    await this.raise(earlier.length === 0 ? entry : `${entry}${ROUND}${String(earlier.length + 1)}`, undefined, {
-      agenda: {
-        title: 'How should this topic run?',
-        topic: AskIdSchema.parse(draft.topic.id),
-        premise: [
-          `Work on ${topic === undefined ? 'this topic' : `the topic ${topic}`} needs one answer, once.`,
-          'Should its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
-        ].join('\n'),
-        context:
-          'It holds for the whole topic until you change it. Until you answer, every spec a ferret writes to build something on the topic comes to you.',
-        whereWeAre: 'No answer yet: a ferret’s spec to build something on this topic waits for your yes.',
-        rounds: [
-          {
-            action: {
-              type: 'choice',
-              options: [
-                {
-                  id: AUTONOMY_OWN,
-                  label: 'Keep going on its own',
-                  detail: `Specs a ferret thought of run on, and the lead decides when to merge. You are asked about risky steps${draft.loopsOff === true ? '.' : '; what rounds cost is not one of them.'}`,
-                },
-                {
-                  id: AUTONOMY_ASK,
-                  label: 'Ask me every time',
-                  detail:
-                    'Every spec to build something on this topic comes to you. The lead is told to ask before it merges.',
-                },
-              ],
-              recommended: AUTONOMY_ASK,
-              why: 'Choose whether each spec needs your yes.',
-            },
-            after: `Your pick is the topic’s word from then on. On its own, a task a ferret thought of may ${draft.loopsOff === true ? 'be built without asking you.' : `run rounds without asking you. ${ROUNDS_STOPS}`}`,
-          },
-        ],
-        links: { tasks: [], artifacts: [] },
-      },
-      urgency: 1,
-    });
+    await this.door.hand('autonomy', autonomyWord(draft));
+  }
+
+  async autonomySaid(draft: Pick<AutonomyDraft, 'topic' | 'tasks'>): Promise<boolean> {
+    const what = autonomyWhat(draft.topic);
+    for (const { id, createdAt } of draft.tasks)
+      if (await this.door.begun({ task: id, what, since: createdAt })) return true;
+    return false;
   }
 
   /**
@@ -226,6 +185,8 @@ export class AsksSpecAsks implements SpecAsks {
   }
 
   async seen(entry: string): Promise<SeenNow | undefined> {
+    // With the Agenda off no ferret has an item to show it on: the task's page has it.
+    if (this.items?.() === false) return undefined;
     const question = await this.open(entry);
     const seen = question === undefined ? undefined : await seenNow(this.asks, question);
     if (seen === undefined || seen === 'nowhere') return seen;
@@ -264,11 +225,8 @@ export class AsksSpecAsks implements SpecAsks {
   }
 
   /** `ferret`: whose chat has the question, and whose item it stands on when one shows the spec; the key alone says what the yes is for. */
-  private async raise(entry: string, ferret: string | undefined, input: AgendaRaise): Promise<void> {
-    const key = boardKeyOf(entry);
+  private async raise(entry: string, ferret: string | undefined, item: AgendaRaise): Promise<void> {
     // Never dropped without a word: the spec still stands, a note on its task says this, and `fy task approve` says the yes.
-    if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
-    const seen = await seenOnItemOf(ferret, this.above, this.items);
-    await this.asks.raiseAgenda(input, { requestId: requestIdOf('spec', key), raiseKey: key, ...seen }, ferret);
+    await this.door.raise('spec', { entry, item, ferret });
   }
 }

@@ -2,16 +2,15 @@
  * SENT BACK, TWICE AT MOST (docs/board.md "Built before the task is at work"). At the end of a lead's turn that changed files of its
  * project while its task has no plan, or a plan and no rounds, the lead reads one message with the next steps. A turn that such a message
  * opened and that left the task where it was is the next time. After the second the Board says no more: a lead is held back by nothing, and
- * if it wants the owner's word it asks on its own item in its own words. Only a lead that has STOPPED leaves the owner a plain notice (below).
+ * if it wants the owner's word it asks on its own item in its own words. Only a lead that has STOPPED leaves the owner a line on the task (below).
  * Nothing is ever taken back or deleted.
  *
  * THE COUNT IS THE TASK'S HISTORY: every message leaves a line there, written before it is sent, so a restart forgets nothing, the
  * owner can read it, and one turn end seen twice is one message (a turn that began before the last line was judged already).
  *
  * A FERRET THAT HAS STOPPED CANNOT BE SENT BACK: a Board message never starts one (that stays), so there is no second try to wait for. The
- * owner gets a PLAIN NOTICE (no press: nobody has anything to decide) AT ONCE, without counting, and the same on the Board's clock for a ferret
- * that stopped after the first message. One notice per change, kept in the item's own entry, so a restart and a second look never say it twice.
- * What stands open from before (an item with two presses) closes on the clock as soon as its lead runs, and is answered as it always was.
+ * task then says it to the owner (`one-road.ts`; no press: nobody has anything to decide) AT ONCE, without counting, and the same on the Board's clock for a
+ * ferret that stopped after the first message: once for each kind of change. An item from before this rule is answered as it always was.
  *
  * NEVER for a helper or a round role: they have a lead, and their work is looked at there. Silence when unsure: whatever cannot be
  * read says nothing.
@@ -101,10 +100,11 @@ export interface BuiltFirstPorts {
   /** `fy round start …` for the task, with what is known filled in. */
   readonly roundStart: (task: Task, ferret: TurnFerret) => Promise<string>;
   readonly items: {
-    raise(entry: string, task: Task, kind: BuiltFirst, name: string, facts: CaseFacts): Promise<void>;
     state(entry: string): Promise<ItemState>;
     openUnder(prefix: string): Promise<readonly OpenItem[]>;
   };
+  /** Says it on the task, once; its ferret is not started for it. */
+  readonly leave: (entry: string, task: Task, kind: BuiltFirst, name: string, facts: CaseFacts) => Promise<void>;
   /** What the owner wrote to this ferret about this task. Rejects when it cannot be read. */
   readonly ownerOn: (ferret: string, task: Task, since?: string) => Promise<readonly string[]>;
   /** His "Build it" that is the yes to the plan of this task already. */
@@ -161,7 +161,7 @@ export class BuiltFirstService {
       });
       // The send itself found it stopped: there is no second try, so the owner has it now, unless the Board may not start it (the owner's stop).
       if (outcome === 'stopped' && most === MAX_TOLD && (await this.stoppedFor(ferret)) !== undefined)
-        await this.askOwner(task, kind, who.name, facts);
+        await this.leaveIt(task, kind, who.name, facts);
     }
     // Told twice and nothing came of it: a lead that runs is held back by nothing, and the Board says no more (no item, no push). It asks
     // the owner on its own item if it wants his word.
@@ -209,7 +209,7 @@ export class BuiltFirstService {
     for (const card of await this.ports.cases()) {
       if (builtFirstOf(card) === undefined) continue;
       const name = card.assignee ?? card.owner;
-      // Stopped for ten minutes or more, and one the Board may start again: a restart of the computer, or Kirin's own stop, asks nothing.
+      // Stopped for ten minutes or more, and one the Board may start again: a restart of the computer, or the owner's own stop, asks nothing.
       const since = await this.stoppedFor(name);
       if (since === undefined || this.ports.nowMs() - since < STOPPED_FOR_MS) continue;
       // The list carries no history: the count of messages is read from the task itself.
@@ -225,7 +225,7 @@ export class BuiltFirstService {
       if (!(await this.ports.boardOn(name, task.createdAt)) || (await this.ports.skipped(name))) continue;
       const facts = await this.factsOf(task, kind, who);
       if (facts === undefined || (kind === 'work' && facts.noRounds !== undefined)) continue;
-      await this.askOwner(task, kind, who.name, facts);
+      await this.leaveIt(task, kind, who.name, facts);
     }
   }
 
@@ -264,10 +264,10 @@ export class BuiltFirstService {
     };
   }
 
-  private async askOwner(task: Task, kind: BuiltFirst, name: string, facts: CaseFacts): Promise<void> {
+  private async leaveIt(task: Task, kind: BuiltFirst, name: string, facts: CaseFacts): Promise<void> {
     const entry = builtFirstEntry(task.id, kind);
     if ((await this.ports.items.state(entry)) !== 'none') return;
-    await this.ports.items.raise(entry, task, kind, name, facts);
+    await this.ports.leave(entry, task, kind, name, facts);
   }
 
   /** On the Board's clock: an open item whose task moved on closes itself. Never rejects. */
