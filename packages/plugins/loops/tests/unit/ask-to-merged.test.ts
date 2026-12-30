@@ -62,6 +62,15 @@ describe('the section view', () => {
     expect(reworked.headline).toStartWith('1 day 12 h from task to done.');
     expect(reworked.rows.map(row => row.key)).not.toContain('done');
     expect(reworked.rows.reduce((sum, row) => sum + row.ms, 0)).toBe(36 * H);
+    // Its lead said where it stands two hours after the merge, and nothing was worked on: it ended at the merge. With no word of it yet it is open.
+    const at = [created, staged(2, T0 + H, 'work', 'doing')];
+    const said = [...at, staged(3, T0 + 30 * H, 'done', 'done')];
+    expect(buildView(facts({ history: ok({ complete: true, events: said }), laneId: 'done' })).headline).toStartWith(
+      '1 day 4 h from task to merge.',
+    );
+    expect(buildView(facts({ history: ok({ complete: true, events: at }), laneId: 'doing' })).headline).toStartWith(
+      'Open for 1 day 16 h.',
+    );
     const dropped = [created, ev(2, T0 + 72 * H, { type: 'dropped', reason: 'no' })];
     const gone = buildView(
       facts({ history: ok({ complete: true, events: dropped }), prs: [], laneId: 'done', now: T0 + 90 * H }),

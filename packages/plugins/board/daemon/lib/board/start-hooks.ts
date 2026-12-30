@@ -14,20 +14,9 @@ const DAEMON_WORKER_LABELS: ReadonlySet<string> = new Set(['ferretry-learning', 
  * that names none is none of Board's business. With Board off nothing takes this hook, so nothing is checked.
  */
 export async function admitNamedTask(
-  tasks: Pick<FerretTasks, 'startOn'> & Partial<Pick<FerretTasks, 'newUnderRefusal'>>,
+  tasks: Pick<FerretTasks, 'startOn'>,
   input: Pick<StartDecideInput, 'card' | 'by' | 'parent'>,
-  /** Whether the lead may hand work over at all (`ferret.work-rule`); absent, or no answer: it may. */
-  rule?: { readonly handOver: (ferret: string) => Promise<string | undefined> },
 ): Promise<HookDecision> {
-  // `fy new` with no task named, run by a lead whose own task is the owner's untriaged ask: that ask is triaged first, so no
-  // helper is launched under it (its task would be the agent's by its own record and take the quick path round the rule).
-  if (input.card === undefined && (input.by === 'ferret' || input.by === 'pack') && input.parent !== undefined) {
-    const lead = input.parent;
-    const reason =
-      (await tasks.newUnderRefusal?.(lead).catch(() => undefined)) ??
-      (await rule?.handOver(lead).catch(() => undefined));
-    return reason === undefined ? ALLOW : { allow: false, reason };
-  }
   if (input.card === undefined || input.by === 'board' || input.by === 'resume') return ALLOW;
   const handed = await tasks.startOn(input.parent, input.card as TaskId);
   return handed.delegation === undefined

@@ -22,7 +22,7 @@
 
 - The owner never works on the board: a task (`&F12`, also where a rule says `#F12`) asks nothing. Their wishes: top-level, never `--parent`.
 - Each step: `fy task show <id> --yaml`, rewrite what is stale in title, summary, progress (PRs in doneSoFar) and howToTest (where, do, see), then `fy task patch <id> --file f`.
-- You move your tasks, forward and back, and nothing refuses it: `fy task stage <id> <stage> --reason "<why>"`. The answer names what was missing; a move is never the owner's yes.
+- Only you move your tasks, forward and back, and nothing refuses it: `fy task stage <id> <stage> --reason "<why>"`. The answer names what was missing; a move is never the owner's yes. A merge or a helper's done moves nothing: it stands beside your next message, with the command. Your `fy signal done` ends the task in focus.
 - The board stops nothing, this rule does: before deleting for good, going live, money or a sign-in, ask the owner yourself and wait for their yes. Only these four.
 - Waiting: `fy task depend`/`block`.
 - Two tasks about one thing: `fy task merge F8 --into F2 --why "<why>"`. The old number leads to &F2, a yes is not carried over, `--undo F8` takes it back.

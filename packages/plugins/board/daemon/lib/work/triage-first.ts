@@ -167,7 +167,7 @@ export const heldInNew = (task: Task, chain: readonly Task[]): NewHold | undefin
   if (!chain.some(isHisAsk)) return undefined;
   return {
     kind: 'spec',
-    sentence: `${formatTaskRef(task)} is triaged but not at work: it needs its spec and a yes before work starts, so a PR or a done does not move it.`,
+    sentence: `${formatTaskRef(task)} is triaged but not at work: it needs its spec and a yes before work starts.`,
   };
 };
 

@@ -3,6 +3,8 @@ import type { Task } from '../../../contract/index.ts';
 import { startAuthorityRefusal } from '../../../daemon/lib/work/start-authority.ts';
 import { boardCaller } from '../../../daemon/routes/http.ts';
 import { NOW } from '../../support/board.ts';
+import { APPROVED_SPEC, workTask } from '../../support/work.ts';
+import { triage } from './fixtures.ts';
 
 const LIMITED = { kind: 'owner', via: 'limited-device' } as const;
 const OWNER = { kind: 'owner' } as const;
@@ -10,8 +12,9 @@ const FERRET = { kind: 'ferret', name: 'lanie', ferret: 'lanie-1' } as const;
 const DAEMON = { kind: 'daemon' } as const;
 
 /** A task whose history is these events, oldest first. */
-const history = (...events: { actor: unknown; type: string; to?: string }[]): Pick<Task, 'history' | 'id'> =>
+const history = (...events: { actor: unknown; type: string; to?: string }[]): Task =>
   ({
+    ...workTask({ kind: 'find-out', triage: triage() }),
     id: 'F1',
     history: events.map((event, index) => ({ seq: index + 1, at: NOW, laneId: 'x', ...event })),
   }) as never;
@@ -47,6 +50,27 @@ describe('who may lead the scheduler to start a ferret (E6h item 6)', () => {
     expect(startAuthorityRefusal(history({ actor: OWNER, type: 'created' }))).toBeUndefined();
     expect(startAuthorityRefusal(history({ actor: DAEMON, type: 'created' }))).toContain('nothing records who');
     expect(startAuthorityRefusal(history({ actor: OWNER, type: 'note' }))).toContain('nothing records who');
+  });
+});
+
+describe('and there must be a yes to the work', () => {
+  const moved = history({ actor: FERRET, type: 'staged', to: 'work' });
+  const make = (work: Partial<Task['work']>, more: Partial<Task> = {}): Task => ({
+    ...moved,
+    ...more,
+    work: { ...moved.work, kind: 'make', triage: triage({ size: 'medium' }), ...work },
+  });
+
+  test('a task its lead moved to work without one waits, and says what its lead can do', () => {
+    expect(startAuthorityRefusal(make({}))).toBe(
+      'the owner has not said yes to its plan, so the Board starts nobody on it by itself (its lead may: fy new --task F1)',
+    );
+  });
+
+  test('an approved plan, a tiny task and the owner’s own "no plan" are one', () => {
+    expect(startAuthorityRefusal(make({ spec: APPROVED_SPEC }))).toBeUndefined();
+    expect(startAuthorityRefusal(make({ triage: triage({ size: 'tiny', quick: true }) }))).toBeUndefined();
+    expect(startAuthorityRefusal(make({}, { facts: { leaveAt: NOW } }))).toBeUndefined();
   });
 });
 

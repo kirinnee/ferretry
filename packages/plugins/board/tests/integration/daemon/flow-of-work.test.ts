@@ -88,17 +88,14 @@ describe('1. work starts with triage', () => {
     await w.host.stop();
   });
 
-  test('the claim or move of a helper is refused too: it reads that its lead triages, and no command it may not run', async () => {
+  test('the claim of a helper is refused too: it reads that its lead triages, and no command it may not run; a move of it is its lead’s', async () => {
     const w = await world();
     const top = await w.own('Garden water', 'The water is late');
     const id = await w.own('Read the clock', 'Read the clock', { parent: { id: top }, assignee: 'h1' });
-    for (const attempt of [
-      await w.stage(id, 'work', 'ferret:h1'),
-      await w.send('ferret:h1', `/${top}`, { action: 'claim' }),
-    ])
-      expect(refused(attempt)).toMatch(
-        /^&F\d+ is not triaged yet: ask your lead to triage it\. Your own work goes on\.$/u,
-      );
+    expect(refused(await w.send('ferret:h1', `/${top}`, { action: 'claim' }))).toMatch(
+      /^&F\d+ is not triaged yet: ask your lead to triage it\. Your own work goes on\.$/u,
+    );
+    expect(refused(await w.stage(id, 'work', 'ferret:h1'))).toContain('tell your lead');
     refused(await w.triages(id, {}, 'ferret:h1'));
     expect((await w.flow(id)).triage).toBeUndefined();
     await w.host.stop();
