@@ -12,6 +12,7 @@ import { fleetIn } from './lib/agenda-fleet.ts';
 import { deviceFilterStore } from './lib/device-filter-store.ts';
 import { needsYouOf } from './lib/needs-you-hook.ts';
 import { openItemsOf } from './lib/open-items-hook.ts';
+import { putAside } from './lib/put-aside.ts';
 
 type Surfaces = {
   readonly screens: Record<string, AppComponent<ScreenProps>>;
@@ -197,17 +198,25 @@ export default provideToShell(half, {
   hooks: {
     // Over the device's one ask store (the nav panel and the badge read the same list), so the list is read once.
     'ferrets.needs-you': ({ client }) =>
-      needsYouOf(client, fleetIn(fleet).store, titles =>
-        fleetIn(fleet)
-          .runtimeOf(client as RuntimeClient)
-          .names.learn(titles),
+      needsYouOf(
+        client,
+        fleetIn(fleet).store,
+        titles =>
+          fleetIn(fleet)
+            .runtimeOf(client as RuntimeClient)
+            .names.learn(titles),
+        () => {
+          const { daemonId } = fleetIn(fleet).runtimeOf(client as RuntimeClient).connection;
+          return fleetIn(fleet)
+            .answers.outbox.refusals()
+            .filter(each => each.daemonId === daemonId);
+        },
       ),
     // A person who stops a ferret is asked whether its open items are closed too: Ferrets asks, this half counts and closes them.
     'ferrets.open-items': ({ client }) =>
-      openItemsOf(client as RuntimeClient, () =>
-        fleetIn(fleet)
-          .runtimeOf(client as RuntimeClient)
-          .refresh(),
+      openItemsOf(client as RuntimeClient, ferret =>
+        // The runtime of this machine listens to it, so it is there first.
+        putAside.put(fleetIn(fleet).runtimeOf(client as RuntimeClient).connection.daemonId, ferret),
       ),
     // An answer on an item stands in its ferret's chat at the press: Conversation draws what this device still holds of it.
     'conversation.device-replies': ({ daemon }) => {

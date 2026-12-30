@@ -1,8 +1,7 @@
-import type { AsksApiV2, AskId, AskRow } from '@ferretry/core-asks/contract/v2';
+import type { AsksApiV2, AskId } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/kernel/contract';
-import type { AgendaClearAgentsResult } from '../../contract/index.ts';
+import { type AgendaClearAgentsResult, isBacklog, isOwnItem } from '../../contract/index.ts';
 import { readRows } from './find-pages.ts';
-import { isCardAsk } from './card-ask.ts';
 
 /** The note each dismissal carries, so the ferret and the audit say who cleared it and why. */
 const CLEARED_NOTE = 'cleared by the owner (agenda clear --agents)';
@@ -14,12 +13,6 @@ const STOPPED_NOTE = 'not needed any more: the owner stopped its ferret';
 export interface AgentFerretDirectory {
   agentFerrets(): Promise<readonly FerretId[]>;
 }
-
-/**
- * A task's ask is the owner's question about a task, not a ferret's backlog: clearing never touches one.
- * A topic is no item: it is never closed, so it is not counted either.
- */
-const isBacklog = (row: AskRow): boolean => row.type !== 'topic' && !isCardAsk(row);
 
 /**
  * THE OWNER'S "CLEAR ALL FROM AGENT FERRETS" (docs/agenda.md § Clearing the agent ferrets' backlog): every open ask about
@@ -81,7 +74,7 @@ export class AgendaAgentClearer {
   ): Promise<AgendaClearAgentsResult> {
     const read = async (): Promise<readonly AskId[]> =>
       (await readRows(this.asks, { in: `ferret:${ferret}`, state: ['open'], requests: 'none' }, 2)).rows
-        .filter(isBacklog)
+        .filter(isOwnItem)
         .map(row => row.id);
     const open = await read();
     const standing = await this.standing(ferret);

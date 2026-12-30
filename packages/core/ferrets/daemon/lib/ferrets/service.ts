@@ -2222,6 +2222,8 @@ export class FerretsService
         const unwritten = await this.ports.causes?.begin(ferret, 'revive', reviver, reviveReason(options, replacing));
         if (unwritten !== undefined) return failed('refused', unwritten);
         const settled = replacing ? await this.releaseLive(found) : found;
+        const after = replacing ? await options.afterPane?.().catch(() => undefined) : undefined;
+        const words = after === undefined ? message : [message, after].filter(Boolean).join('\n\n');
         // The target is written with the record's `starting` state, then launched: one owner of the runtime, login and harness.
         const record =
           target === undefined
@@ -2243,7 +2245,7 @@ export class FerretsService
           record.harnessConversation,
           'resume',
           {
-            ...(message === undefined ? {} : { message }),
+            ...(words === undefined ? {} : { message: words }),
             mode: launchMode(starting.mode),
             ...(author === undefined ? {} : { by: author }),
           },
@@ -2264,7 +2266,7 @@ export class FerretsService
           },
         );
         if (resumed.ok) {
-          const text = message?.trim();
+          const text = words?.trim();
           await this.ports.history?.(ferret, 'session.resumed', {
             ...(text === undefined || text === '' ? {} : { message: text }),
             ...(options.automatic === true ? { automatic: true } : {}),
@@ -2666,7 +2668,12 @@ export class FerretsService
     try {
       await this.ports.move(ferret, runtime, options);
     } catch (error) {
-      if (error instanceof SessionMoveError) return err({ code: error.failure, reason: error.message });
+      if (error instanceof SessionMoveError)
+        return err({
+          code: error.failure,
+          reason: error.message,
+          ...(error.atWork ? { atWork: true as const } : {}),
+        });
       if (error instanceof ApiError && error.code === 'plugin_unavailable')
         return err({ code: 'plugin_unavailable', reason: error.message });
       throw error;

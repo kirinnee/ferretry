@@ -13,6 +13,7 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
+import { instantFromEpochMs } from '@ferretry/std';
 import {
   emptyStats,
   MAX_WATCHES,
@@ -85,7 +86,7 @@ export class WatchService {
 
   async start(asker: Asker, requestId: string, task: string, request: WatchStartRequest): Promise<WatchRow> {
     const { caller } = asker;
-    const { spec } = request;
+    const spec = this.withEnd(caller, request.spec);
     if (spec.probe.kind === 'github' && this.deps.github === undefined)
       throw new ApiError(
         409,
@@ -142,6 +143,15 @@ export class WatchService {
     this.deps.started(task);
     this.deps.changed?.(task);
     return await this.read(task);
+  }
+
+  /**
+   * A FERRET that names no end gets one, {@link SELF_START_DAYS} days from now: a watch with no end always asked the owner, and its ferret believed that
+   * it watched. A person may still start one that runs until it is stopped.
+   */
+  private withEnd(caller: LoopCaller, spec: WatchSpec): WatchSpec {
+    if (caller.kind !== 'ferret' || spec.window !== 'forever') return spec;
+    return { ...spec, window: { until: instantFromEpochMs(this.deps.clock.nowMs() + SELF_START_DAYS * DAY_MS) } };
   }
 
   /**

@@ -136,7 +136,7 @@ export function topicRoutes(
       throw new NoEffectError(400, why.join('. '), 'invalid');
   };
 
-  /** The item is written: a look at its own question beside a plan that fails takes nothing back. */
+  /** The item is written: a look at its own question beside a plan that fails takes nothing back, and the clock looks again and logs it. */
   const pressed = async (by: string, id: AskId): Promise<{ readonly etag?: string; readonly hint?: string }> =>
     isOwner(by) ? {} : await service.onePress(id).catch(() => ({}));
 
