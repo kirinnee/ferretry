@@ -5,7 +5,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { type AskId, AskFerretStoppedError, type ItemDocument } from '../../../../contract/v2/index.ts';
 import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
-import { hasRoomForOneMore, mayStand } from '../../../../daemon/lib/topics/joining-items.ts';
+import { mayStand, roomFor } from '../../../../daemon/lib/topics/joining-items.ts';
 import { MAX_STANDING, standingOn } from '../../../../daemon/lib/topics/standing-items.ts';
 import { planStandingDue, settleStanding } from '../../../../daemon/lib/topics/standing-pass.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -1001,10 +1001,10 @@ describe('what is refused, and mine stays as it is', () => {
     const ctx = { deps: { store: rig.store(), asks: rig.service(), clock } } as never;
     const free = await item('odo');
     // Whoever offers the join asks the same rules.
-    expect(await hasRoomForOneMore(ctx, num(theirs), num(free))).toBe(false);
+    expect(await (await roomFor(ctx, num(free)))(num(theirs))).toBe(false);
     const other = await item('ivo');
-    expect([await hasRoomForOneMore(ctx, num(free), num(other)), await mayStand(ctx, num(free))]).toEqual([true, true]);
-    expect(await hasRoomForOneMore(ctx, num(await item('odo', TELLS)), num(other))).toBe(false);
+    expect([await (await roomFor(ctx, num(other)))(num(free)), await mayStand(ctx, num(free))]).toEqual([true, true]);
+    expect(await (await roomFor(ctx, num(other)))(num(await item('odo', TELLS)))).toBe(false);
     expect(await mayStand(ctx, num(await item('odo', { title: 'Buy the bench for $40' })))).toBe(false);
     expect(await refusal(join('odo', await item('odo'), theirs))).toContain('3 questions of other ferrets stand with');
     await answer(theirs);

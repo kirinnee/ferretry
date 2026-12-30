@@ -8,7 +8,7 @@ import { TOLD_SQL } from '../../find/plans.ts';
 import { likenessTo, oneLine, type Quoting } from '../near.ts';
 import { idText } from '../store/rows.ts';
 import type { TopicsContext } from './context.ts';
-import { hasRoomForOneMore, mayStand } from './joining-items.ts';
+import { mayStand, roomFor } from './joining-items.ts';
 import { maskedTexts, ofNeighbours, OTHERS_READ } from './neighbours.ts';
 import { numberOf } from './service-parts.ts';
 import { standsWith } from './standing-items.ts';
@@ -76,11 +76,12 @@ export async function openBeside(
   });
   // The rows come newest first, and a sort keeps the order of equals: the likely ones, then the newest.
   const likely = rows.map(each => ({ ...each, near: score(each.text) })).sort((one, other) => other.near - one.near);
+  const hasRoom = await roomFor(ctx, mine);
   const named: typeof likely = [];
   let shut = 0;
   for (let look = 0; look < LOOKS && named.length < BESIDE_NAMED; look += 1) {
     const some = likely.slice(look * BESIDE_NAMED, (look + 1) * BESIDE_NAMED);
-    const room = await Promise.all(some.map(async ({ row }) => await hasRoomForOneMore(ctx, row.id, mine)));
+    const room = await Promise.all(some.map(async ({ row }) => await hasRoom(row.id)));
     shut += room.filter(each => !each).length;
     named.push(...some.filter((_, at) => room[at]).slice(0, BESIDE_NAMED - named.length));
   }

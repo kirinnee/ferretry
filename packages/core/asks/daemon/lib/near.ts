@@ -9,7 +9,7 @@
  * `@ferretry/std`, the one judge a new task is told by too. The numbers are computed by `tests/unit/daemon/near.test.ts` and
  * `packages/std/tests/unit/looks-alike.test.ts`; none is written here from memory.
  */
-import { ALIKE_SCORE, aboutOf, alikeTo, namesOf, wordsOf } from '@ferretry/std';
+import { ALIKE_SCORE, aboutOf, alikeTo, likeness, namesOf, readBeside, titleRead, wordsOf } from '@ferretry/std';
 
 /** How the first message of an item starts that was raised beside a near one: what its ferret said with `--new` follows. */
 export const NEW_ITEM_REASON = 'Why this is a new item: ';
@@ -153,19 +153,22 @@ export interface Quoting extends NearText {
  * How near others stand to this one, 0 to 1, to ORDER a list and for nothing else: too many pairs of different things score high for a refusal
  * to rest on it (the table in `near-quoted.test.ts`). It is the better of what the two say themselves and what the owner's words quoted in
  * them say, never both glued together. TWO QUOTES OF ONE MESSAGE ARE NO EVIDENCE: a message with three wishes stands in the three items made
- * of it, and would make them all the same. Then only their own words count.
+ * of it, and would make them all the same. Then only their own words count. Each text is read once: it is compared four ways, with every open one.
  */
 export function likenessTo(created: Quoting): (other: Quoting) => number {
-  const byAsk = alikeTo(created);
-  const bySaid = alikeTo({ title: created.title, ask: created.said });
+  const mine = titleRead(created.title);
+  const byAsk = readBeside(mine, created.ask);
+  const bySaid = readBeside(mine, created.said);
   const about = new Set(aboutOf(created.said));
   return other => {
     const quoted = aboutOf(other.said);
     const shared = quoted.filter(word => about.has(word)).length;
-    const own = byAsk(other);
+    const title = titleRead(other.title);
+    const asked = readBeside(title, other.ask);
+    const own = likeness(byAsk, asked);
     if (shared > 0 && shared / Math.min(about.size, quoted.length) >= ONE_MESSAGE) return own;
-    const words = { title: other.title, ask: other.said };
-    return Math.max(own, byAsk(words), bySaid(other), bySaid(words));
+    const words = readBeside(title, other.said);
+    return Math.max(own, likeness(byAsk, words), likeness(bySaid, asked), likeness(bySaid, words));
   };
 }
 

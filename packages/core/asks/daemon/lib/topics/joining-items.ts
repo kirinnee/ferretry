@@ -59,6 +59,7 @@ import {
   isHeavy,
   MAX_STANDING,
   NEWEST_ACT,
+  type PlainKind,
   plainKind,
   standingOn,
   standsMark,
@@ -811,11 +812,13 @@ async function maskedTab(
   return whole === undefined ? undefined : masked;
 }
 
-/** Why an item is no question that stands with another or is stood with; `undefined`: it is a plain one that waits for the owner. */
-async function whyNotPlain(ctx: TopicsContext, { row, object, stored }: Side): Promise<string | undefined> {
+const kindOf = async (ctx: TopicsContext, { row, object }: Side): Promise<PlainKind | undefined> =>
+  await plainKind(ctx.deps.store, row, object);
+
+/** Why an item of this kind is no question that stands with another or is stood with; `undefined`: it is a plain one that waits for the owner. */
+function whyNotPlain({ row, stored }: Side, kind: PlainKind | undefined): string | undefined {
   if (!waits(row)) return `${refOf(row.id)} does not wait for the owner now`;
-  if ((await plainKind(ctx.deps.store, row, object)) === undefined)
-    return `${refOf(row.id)} is more than a plain question (a Request, or a yes for something)`;
+  if (kind === undefined) return `${refOf(row.id)} is more than a plain question (a Request, or a yes for something)`;
   return isHeavy(row, stored) ? tooHeavy(row.id) : undefined;
 }
 
@@ -826,15 +829,20 @@ const tooHeavy = (id: number): string =>
 async function whyItCannotStand(ctx: TopicsContext, from: Side): Promise<string | undefined> {
   if (from.stored.rounds.some(round => round.reply !== undefined) || (await ownerSpoke(ctx, from)))
     return `the owner answered or wrote on ${refOf(from.row.id)} already`;
-  return await whyNotPlain(ctx, from);
+  return whyNotPlain(from, await kindOf(ctx, from));
 }
 
-/** Why no (further) question stands with `into`. No more than {@link MAX_STANDING} do: each is a tab the owner reads. `along`: what comes with it. */
-async function whyNoRoom(ctx: TopicsContext, from: Side, into: Side, along = 0): Promise<string | undefined> {
-  const why = await whyNotPlain(ctx, into);
+/** Why no (further) question stands with `into`. No more than {@link MAX_STANDING} do: each is a tab the owner reads. `mine`: the kind of `from`; `along`: what comes with it. */
+async function whyNoRoom(
+  ctx: TopicsContext,
+  from: Side,
+  mine: PlainKind | undefined,
+  into: Side,
+  along: number,
+): Promise<string | undefined> {
+  const theirs = await kindOf(ctx, into);
+  const why = whyNotPlain(into, theirs);
   if (why !== undefined) return why;
-  const { store } = ctx.deps;
-  const [mine, theirs] = [await plainKind(store, from.row, from.object), await plainKind(store, into.row, into.object)];
   if (mine !== undefined && !standsWith(mine, theirs))
     return `${refOf(from.row.id)} asks and ${refOf(into.row.id)} only tells, so a Got it there would be no answer`;
   const apart =
@@ -847,7 +855,7 @@ async function whyNoRoom(ctx: TopicsContext, from: Side, into: Side, along = 0):
   if (apart !== undefined) return apart;
   // Beside a notice the title of a notice is read on the same page as the press; beside a question it lies in a tab, under another title.
   if (mine === 'tells' && theirs === 'asks' && titleSaysHeavy(from.row.title)) return tooHeavy(from.row.id);
-  if ((await standingOn(store, into.row.id)).length + along + 1 > MAX_STANDING)
+  if ((await standingOn(ctx.deps.store, into.row.id)).length + along + 1 > MAX_STANDING)
     return `${String(MAX_STANDING)} questions of other ferrets stand with ${refOf(into.row.id)} already`;
   return (into.stored.page?.tabs.length ?? 0) >= MAX_ITEM_TABS
     ? `${refOf(into.row.id)} has no room for another tab`
@@ -865,12 +873,16 @@ export const takesQuestion = async (ctx: TopicsContext, id: number, parts: reado
     (await whyItCannotStand(ctx, theirs)) === undefined
   );
 };
-export const hasRoomForOneMore = async (ctx: TopicsContext, id: number, mine: number): Promise<boolean> =>
-  (await whyNoRoom(ctx, await sideOf(ctx, mine), await sideOf(ctx, id))) === undefined;
+/** Whether one more, `mine`, may stand with an item. It is read once, for a list asks this of many. */
+export const roomFor = async (ctx: TopicsContext, mine: number): Promise<(id: number) => Promise<boolean>> => {
+  const from = await sideOf(ctx, mine);
+  const kind = await kindOf(ctx, from);
+  return async id => (await whyNoRoom(ctx, from, kind, await sideOf(ctx, id), 0)) === undefined;
+};
 
 async function refuseStanding(ctx: TopicsContext, from: Side, into: Side): Promise<void> {
   const along = (await standingOn(ctx.deps.store, from.row.id)).length;
-  const why = (await whyItCannotStand(ctx, from)) ?? (await whyNoRoom(ctx, from, into, along));
+  const why = (await whyItCannotStand(ctx, from)) ?? (await whyNoRoom(ctx, from, await kindOf(ctx, from), into, along));
   if (why !== undefined) throw new AskRefusedError(`${why}${staysAlone(from.row.id)}`, 'invalid');
 }
 

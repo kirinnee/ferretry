@@ -79,10 +79,32 @@ const LIGHT = new Set(
 const stemsOf = (text: string): readonly string[] => [...new Set(wordsOf(text).map(stemOf))];
 const within = (few: readonly string[], many: readonly string[]): boolean => few.every(word => many.includes(word));
 
+const heavyOf = (stems: readonly string[]): readonly string[] =>
+  stems.filter(stem => stem.length > 1 && !LIGHT.has(stem));
+
 /** What a text is about: the stems of its meaningful words, the light ones left out. */
-export const aboutOf = (text: string): readonly string[] => [
-  ...stemsOf(text).filter(stem => stem.length > 1 && !LIGHT.has(stem)),
-];
+export const aboutOf = (text: string): readonly string[] => heavyOf(stemsOf(text));
+
+/** The words of a title, read once: reading is nearly all that a comparison costs, and one title is often compared with several asks. */
+export interface AlikeTitle {
+  readonly about: readonly string[];
+  readonly whole: readonly string[];
+  readonly names: readonly string[];
+}
+export const titleRead = (title: string): AlikeTitle => {
+  const whole = stemsOf(title);
+  return { about: heavyOf(whole), whole, names: namesOf(title) };
+};
+
+/** A title with the start of one ask, ready to be compared. */
+export interface AlikeRead {
+  readonly title: AlikeTitle;
+  readonly said: ReadonlySet<string>;
+}
+export const readBeside = (title: AlikeTitle, ask: string): AlikeRead => ({
+  title,
+  said: new Set([...title.about, ...aboutOf(ask.slice(0, ALIKE_ASK_CHARS))]),
+});
 
 /**
  * How much other things are about the same as this one, 0 to 1: of the words each title is about, the share the other one has too, in its
@@ -90,27 +112,23 @@ export const aboutOf = (text: string): readonly string[] => [
  * way of speaking, not a thing. 0 with fewer than two words in common (unless one title is the other with light words beside it: "The hedge"
  * and "Check the hedges", never "Big hedge" and "Small hedge") and when both
  * titles name something (a number, a version, an id) and nothing the same: "Merge 51" and "Merge 52" are two things.
- * The words of this one are read once, however many it is compared with.
  */
+export function likeness(one: AlikeRead, other: AlikeRead): number {
+  const { about: mine, whole, names } = one.title;
+  const { about: theirs, whole: theirWhole, names: theirNames } = other.title;
+  if (mine.length === 0 || theirs.length === 0) return 0;
+  if (names.length > 0 && theirNames.length > 0 && !names.some(name => theirNames.includes(name))) return 0;
+  const found = mine.filter(word => other.said.has(word));
+  const foundBack = theirs.filter(word => one.said.has(word));
+  if (new Set([...found, ...foundBack]).size < ALIKE_SHARED) {
+    const same = mine.length === theirs.length && within(mine, theirs);
+    if (!same || !(within(whole, theirWhole) || within(theirWhole, whole))) return 0;
+  }
+  return (found.length / mine.length + foundBack.length / theirs.length) / 2;
+}
+
+/** {@link likeness} of two texts. The words of this one are read once, however many it is compared with. */
 export function alikeTo(one: AlikeText): (other: AlikeText) => number {
-  const mine = aboutOf(one.title);
-  const whole = stemsOf(one.title);
-  const names = namesOf(one.title);
-  const inOne = new Set([...mine, ...aboutOf(one.ask.slice(0, ALIKE_ASK_CHARS))]);
-  return other => {
-    if (mine.length === 0) return 0;
-    const theirs = aboutOf(other.title);
-    if (theirs.length === 0) return 0;
-    const theirNames = namesOf(other.title);
-    if (names.length > 0 && theirNames.length > 0 && !names.some(name => theirNames.includes(name))) return 0;
-    const inOther = new Set([...theirs, ...aboutOf(other.ask.slice(0, ALIKE_ASK_CHARS))]);
-    const found = mine.filter(word => inOther.has(word));
-    const foundBack = theirs.filter(word => inOne.has(word));
-    if (new Set([...found, ...foundBack]).size < ALIKE_SHARED) {
-      const theirWhole = stemsOf(other.title);
-      const same = mine.length === theirs.length && within(mine, theirs);
-      if (!same || !(within(whole, theirWhole) || within(theirWhole, whole))) return 0;
-    }
-    return (found.length / mine.length + foundBack.length / theirs.length) / 2;
-  };
+  const mine = readBeside(titleRead(one.title), one.ask);
+  return other => likeness(mine, readBeside(titleRead(other.title), other.ask));
 }
