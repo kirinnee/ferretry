@@ -289,7 +289,7 @@ const bottomAt = async (page: Page, height: number): Promise<readonly string[]> 
   );
 };
 
-test('a long command under long words, on a phone: the bottom leads to the card first, then all its buttons stand there whole', async () => {
+test('a long command under long words, on a phone: all its buttons stand at the bottom whole from the start', async () => {
   await forgotten();
   // Another request waits in the line at the top, which takes its height from the page.
   await ask('name the paths', 'ab79');
@@ -306,46 +306,18 @@ test('a long command under long words, on a phone: the bottom leads to the card 
   await phone.goto(itemUrl(item));
   await phone.locator(`[data-item-request="${asked}"]`).waitFor({ timeout: 90_000 });
   await putOff(phone);
-  const look = phone.locator('[data-dock-request] [data-request-look]');
-  await look.waitFor({ timeout: 30_000 }).catch(async () => {
-    const seen = await phone.evaluate(() => ({
-      dock: document.querySelector('[data-dock-request]')?.textContent ?? 'no row at the bottom',
-      card: document.querySelector('[data-item-request]')?.outerHTML.slice(0, 600) ?? 'no request on the item',
-      window: document.querySelector('[data-requests-modal]') !== null,
-    }));
-    await shot(phone, '6-not-as-meant');
-    throw new Error(`the bottom does not lead to the request: ${JSON.stringify(seen)}`);
-  });
-  // Only the answer that gives nothing stands there before the end of the card was seen.
-  expect(await phone.locator('[data-dock-request] [data-right-question-answer]').allInnerTexts()).toEqual(['No']);
-  await phone.locator('[data-requests-bar]').waitFor({ timeout: 30_000 });
-  for (const height of [660, 560])
-    expect([height, await bottomAt(phone, height)]).toEqual([height, ['See the request: whole', 'No: whole']]);
-  await shot(phone, '6-low-unseen');
-  await phone.setViewportSize({ width: 390, height: 844 });
-  await sleep(900);
-  await shot(phone, '6-long-unseen');
-  await look.click();
   const no = phone.locator('[data-dock-request] [data-right-question-answer="No"]');
-  // The command is longer than its box: the press leads to the card, and the yes waits until the box was read to its end too.
-  await phone.locator('[data-dock-request] [data-right-question-gate]').waitFor({ timeout: 30_000 });
   const yes = phone.locator('[data-dock-request] [data-right-question-answer="Allow once"]');
-  expect(await yes.isDisabled()).toBe(true);
-  // The card came with its end; the page's own head may lie over the first line of the command. So the line over the buttons is pressed, as a person does: to the first line, then to the end.
-  const way = phone.locator('[data-dock-request] button[data-right-question-gate]');
-  let presses = 0;
-  for (; presses < 3 && (await yes.isDisabled()); presses += 1) {
-    // The yes may come free just before the press: the line is gone then.
-    await way.click({ timeout: 2_000 }).catch(() => undefined);
-    await yes
-      .and(phone.locator(':enabled'))
-      .waitFor({ timeout: 1_500 })
-      .catch(() => undefined);
-  }
-  say(`the way was pressed ${presses} times`);
-  expect(presses, 'the way was pressed').toBeGreaterThan(0);
+  await yes.waitFor({ timeout: 30_000 });
+  // Nothing waits for the end of the card: every answer stands at the bottom from the start, and no line leads anywhere.
+  expect(
+    await phone
+      .locator('[data-dock-request] [data-right-question-gate], [data-dock-request] [data-request-look]')
+      .count(),
+  ).toBe(0);
   await yes.and(phone.locator(':enabled')).waitFor({ timeout: 30_000 });
-  // For five seconds a page that nobody touched may still push a text away that was read; after them it stays read, also in a lower window.
+  await phone.locator('[data-requests-bar]').waitFor({ timeout: 30_000 });
+  // After the half second a page that nobody touched may still push a text away; after five seconds it stays, also in a lower window.
   await sleep(5_700);
   for (const height of [660, 560])
     expect([height, await bottomAt(phone, height)]).toEqual([height, ['Allow this command: whole', 'No: whole']]);

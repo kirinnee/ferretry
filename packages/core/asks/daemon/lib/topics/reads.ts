@@ -23,15 +23,7 @@ import {
 import { readDocument } from '../document.ts';
 import { withoutDeleted } from './deleting.ts';
 import { actsRead, shownRead, withActTabs } from '../hung/reads.ts';
-import {
-  type HeldDb,
-  planHeld,
-  planInner,
-  planItemOf,
-  planRests,
-  planShown,
-  type ShownDb,
-} from '../hung/statements.ts';
+import { type HeldDb, planHeld, planInner, planItemOf, planShown, type ShownDb } from '../hung/statements.ts';
 import { planAskRow } from '../store/queries.ts';
 import { type AskDb, idText, waitingOf } from '../store/rows.ts';
 import {
@@ -385,13 +377,12 @@ async function snapshotOf(
   | undefined
 > {
   // The row, its document and (a topic read) the pages of its agendas are ONE read transaction on the worker: one moment.
-  const [rows, objects, stamps, held, on, rests, inner, shown, ...pages] = (await ctx.deps.store.together([
+  const [rows, objects, stamps, held, on, inner, shown, ...pages] = (await ctx.deps.store.together([
     planAskRow(id),
     planObject(id),
     planPreviousStamp(id),
     planHeld(id, HUNG_ACTS_READ + 1),
     planItemOf(id),
-    planRests(id),
     planInner(id),
     planShown(id),
     ...(listing ? listPlans(id) : []),
@@ -401,7 +392,6 @@ async function snapshotOf(
     readonly unknown[],
     readonly HeldDb[],
     readonly { id: number }[],
-    readonly unknown[],
     readonly unknown[],
     readonly ShownDb[],
     ...(readonly unknown[])[],
@@ -414,7 +404,7 @@ async function snapshotOf(
     row,
     object,
     previous: previousOf(idText(id), stamps),
-    acts: { ...actsRead(held, on, rests.length > 0), ...(inner.length > 0 ? { onItemOnly: true as const } : {}) },
+    acts: { ...actsRead(held, on), ...(inner.length > 0 ? { onItemOnly: true as const } : {}) },
     shown: shownRead(shown),
     listing: listing ? pages : undefined,
   };

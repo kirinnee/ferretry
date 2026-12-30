@@ -13,7 +13,6 @@
  * card goes away or moves to another request.
  */
 import { useEffect, useState } from 'react';
-import { useStillReading } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import type { InputRequest, InputShot } from '../../../contract/index.ts';
 import { readInputShot } from '../../lib/input-api.ts';
@@ -48,9 +47,7 @@ export function FieldShot({
 }) {
   const [shot, setShot] = useState<InputShot | null>(null);
   const [whole, setWhole] = useState(startsWhole);
-  // The strip pushes the box down when it comes: until then the end of the card is not its end.
   const [reads, setReads] = useState(true);
-  useStillReading(reads);
   const { id, sessionId, observedDigest } = request;
   // One read per request id AND observed digest: a refresh with the same facts does not read again, but a rebind (same
   // id, new picture, new facts, new digest) clears the old picture and reads the new one, so the boxes never sit on a
