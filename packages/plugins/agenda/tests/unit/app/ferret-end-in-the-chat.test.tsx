@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider, type ScreenRef } from '@ferretry/app';
-import { ensureDom, forgetDeviceBusy, type Mounted, mount } from '@ferretry/app/testing';
+import { ensureDom, forgetDeviceBusy, interact, type Mounted, mount } from '@ferretry/app/testing';
 import { CloseOverlayProvider, RouterProvider } from '@ferretry/app/testing/router';
 import type { PanelProps, ScreenProps } from '@ferretry/kernel/manifest';
 import type { AskRow } from '../../../contract/index.ts';
@@ -83,18 +83,21 @@ const open = async (start: readonly AskRow[], path = chatOf('ferret-1')) => {
     },
   };
   const table = tableOf(world, DAEMON);
-  table.ferrets = [{ id: 'ferret-1', name: 'nova' }];
+  table.ferrets = [
+    { id: 'ferret-1', name: 'nova' },
+    { id: 'ferret-2', name: 'milo' },
+  ];
   table.modes['ferret-1'] = true;
   await table.runtime.names.read(table.runtime.client);
   const Panel = createAgendaLinePanel(table.runtime);
   const Item = createAgendaAskScreen(table.runtime);
-  const Chat = () => (
+  const Chat = ({ ferret }: { readonly ferret: string }) => (
     <div className="fy-chat-input">
       <div>
         <span data-dock-place="agenda" />
         <div data-dock-place="chat-answers" />
       </div>
-      <Panel {...({ subject: 'ferret-1' } as unknown as PanelProps)} />
+      <Panel {...({ subject: ferret } as unknown as PanelProps)} />
     </div>
   );
   const Pages = () => {
@@ -102,7 +105,7 @@ const open = async (start: readonly AskRow[], path = chatOf('ferret-1')) => {
     const [, ferret, ask] = /\/agenda\/([^/]+)\/([^/]+)$/u.exec(window.location.pathname) ?? [];
     return (
       <>
-        <Chat />
+        <Chat ferret={/\/chat\/([^/]+)$/u.exec(window.location.pathname)?.[1] ?? 'ferret-1'} />
         {ask === undefined ? null : (
           <CloseOverlayProvider value={() => navigate(chatOf('ferret-1'), { replace: true })}>
             <Item {...({ params: { ferret, ask } } as unknown as ScreenProps)} />
@@ -124,6 +127,14 @@ const open = async (start: readonly AskRow[], path = chatOf('ferret-1')) => {
   return {
     root,
     table,
+    /** He goes to another page, as the list of ferrets leads there. */
+    go: async (to: string) => {
+      await interact(() => {
+        goTo(to);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await spin();
+    },
     /** The list moves without a press of his (once in a row: a second read so soon would wait its turn). */
     list: async (next: readonly AskRow[]) => {
       rows = [...next];
@@ -210,6 +221,19 @@ describe('the end of one ferret’s items', () => {
     expect(end(root)).toBeNull();
     await answer(root);
     expect(shown(root)).toBe('A3');
+    await answer(root);
+    expect(end(root)?.textContent).toBe('Nothing more from Nova.');
+  });
+
+  it('begins anew when he comes back from another ferret: the skipped one opens by itself, and the end says nothing old', async () => {
+    const { root, go } = await open([mine(1)]);
+    await skip(root);
+    expect(shown(root)).toBeUndefined();
+    expect(end(root)?.textContent).toContain('You skipped 1. Look at it again?');
+    await go(chatOf('ferret-2'));
+    expect([shown(root), end(root)]).toEqual([undefined, null]);
+    await go(chatOf('ferret-1'));
+    expect([shown(root), end(root)]).toEqual(['A1', null]);
     await answer(root);
     expect(end(root)?.textContent).toBe('Nothing more from Nova.');
   });
