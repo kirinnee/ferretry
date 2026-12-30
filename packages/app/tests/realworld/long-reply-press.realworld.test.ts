@@ -250,7 +250,10 @@ const pictures = async (name: string): Promise<void> => {
   await page.setViewportSize({ width: 390, height: 3000 });
   await sleep(1_500);
   const bubbles = page.locator('.fy-message-user:has(.fy-agenda-msg)');
-  await bubbles.last().screenshot({ path: `${shots}/${name}-390.png` });
+  await bubbles
+    .last()
+    .screenshot({ path: `${shots}/${name}-390.png`, timeout: 8_000 })
+    .catch(error => console.log(`NO PICTURE ${name}: ${String(error).slice(0, 80)}`));
   await page.setViewportSize(TALLER);
   await sleep(1_000);
 };
@@ -291,6 +294,12 @@ describe('a long form answered in the page, from the press to read: a ferret at 
       .waitForFunction(() => /Queued/u.test(document.body.innerText), null, { timeout: 60_000 })
       .catch(() => undefined);
     await sleep(2_000);
+    const nowLog = (await samples()).log;
+    console.log(`LAST SAMPLE while queued: ${JSON.stringify(nowLog.at(-1))}`);
+    for (const path of ['sends', '']) {
+      const look = await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}${path === '' ? '' : `/${path}`}`);
+      console.log(`GET ${path || 'ferret'} while queued: ${look.text.replace(/\s+/gu, ' ').slice(0, 700)}`);
+    }
     console.log(`STAND-IN FOLDER: ${JSON.stringify(await readdir(await standInDir()))}`);
     console.log(`QUEUED FILES while at work: ${JSON.stringify(await queuedFiles())}`);
     console.log(`TYPED while at work: ${JSON.stringify((await typedLines()).map(line => line.slice(0, 110)))}`);
