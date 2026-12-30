@@ -107,13 +107,38 @@ export function composerApi(
     readonly requestId?: () => string;
     /** Waits `ms`: a test holds the clock by hand. */
     readonly wait?: (ms: number) => Promise<void>;
+    /** The longest one look at an unsure send may take; by default what is left of the eight seconds. */
+    readonly readLimitMs?: number;
   } = {},
 ): Required<ComposerApi> {
   const wait = options.wait ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
-  const readSend = async (ferretId: string, sendId: string): Promise<SendRecord | undefined> => {
+  /** `work`, or a failure when it has not answered in `ms`: a read that hangs must not hold the row "sending" for good. */
+  const within = <T>(work: Promise<T>, ms: number, abort: () => void): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        // The request itself is let go too: a read left open would cost the session for as long as the machine is slow.
+        abort();
+        reject(new Error('the read of the send took too long'));
+      }, ms);
+      work.then(
+        value => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (error: unknown) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      );
+    });
+  const readSend = async (ferretId: string, sendId: string, signal?: AbortSignal): Promise<SendRecord | undefined> => {
     const answer = await client
       // Quiet: a read made again and again behind the person's back never asks them to unlock the machine.
-      .call('GET /v1/ferrets/:ferretId/sends/:sendId', { params: { ferretId, sendId }, quiet: true })
+      .call('GET /v1/ferrets/:ferretId/sends/:sendId', {
+        params: { ferretId, sendId },
+        quiet: true,
+        ...(signal === undefined ? {} : { signal }),
+      })
       .catch((error: unknown) => {
         // No row at all: nothing was typed. Any other failure proves nothing.
         if ((error as { readonly status?: unknown } | null)?.status === 404) return undefined;
@@ -134,7 +159,12 @@ export function composerApi(
       next = UNSURE_LOOK_EVERY_MS;
       let record: SendRecord | undefined;
       try {
-        record = await readSend(ferretId, sendId);
+        const stop = new AbortController();
+        record = await within(
+          readSend(ferretId, sendId, stop.signal),
+          options.readLimitMs ?? Math.max(1, UNSURE_GIVE_UP_MS - waited),
+          () => stop.abort(),
+        );
       } catch {
         return undefined;
       }

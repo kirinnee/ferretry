@@ -76,11 +76,17 @@ const apiOver = (
     readonly get: () => unknown;
   },
   ids: () => string = () => SEND_ID,
+  readLimitMs?: number,
 ) => {
+  const signals: AbortSignal[] = [];
   const calls: { readonly route: string; readonly body?: unknown; readonly quiet?: unknown }[] = [];
   const waits: number[] = [];
   const client = {
-    call: async (route: string, input?: { readonly body?: unknown; readonly quiet?: unknown }) => {
+    call: async (
+      route: string,
+      input?: { readonly body?: unknown; readonly quiet?: unknown; readonly signal?: AbortSignal },
+    ) => {
+      if (route.startsWith('GET') && input?.signal !== undefined) signals.push(input.signal);
       calls.push({
         route,
         ...(input?.body === undefined ? {} : { body: input.body }),
@@ -93,11 +99,12 @@ const apiOver = (
   };
   const api = composerApi(client as never, {
     requestId: ids,
+    ...(readLimitMs === undefined ? {} : { readLimitMs }),
     wait: async ms => {
       waits.push(ms);
     },
   });
-  return { api, calls, waits, posts: () => calls.filter(call => call.route.startsWith('POST')) };
+  return { api, calls, waits, signals, posts: () => calls.filter(call => call.route.startsWith('POST')) };
 };
 
 describe('the plain send, when the daemon is not sure', () => {
@@ -128,6 +135,31 @@ describe('the plain send, when the daemon is not sure', () => {
     const reads = calls.filter(call => call.route.startsWith('GET'));
     expect(reads.length).toBeGreaterThan(0);
     expect(reads.every(call => call.quiet === true)).toBe(true);
+  });
+
+  test('a read of the send that never answers does not hold the send: the first no stands, nothing was sent twice', async () => {
+    const { api, posts, signals } = apiOver(
+      {
+        post: () => {
+          throw unconfirmed();
+        },
+        get: () => new Promise(() => undefined),
+      },
+      () => SEND_ID,
+      5,
+    );
+    // The page's clock is the test's: the read's limit runs out when it is moved, nothing really waits.
+    const outcome = api.send('s1', { message: 'go on' }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await new Promise<void>(resolve => setImmediate(resolve));
+    await advance(10);
+    expect(await outcome).toMatchObject({ code: SEND_UNCONFIRMED_CODE });
+    expect(posts()).toHaveLength(1);
+    // The hung read itself was let go, not only waited out.
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(true);
   });
 
   test('no, and it never lands: the first no stands after eight seconds, nothing was sent twice', async () => {
