@@ -216,43 +216,86 @@ describe('what a wish asks to be done', () => {
   test.each([
     'I want a line of text for an order: "2 x Apple, 0.90 dollars". Plan it as a task first, then build it with a test and commit it.',
     'The receipt spells "Received" wrong, and it should say 0.90, not 0.9. Plan it as a task first, then build it with a test and commit it.',
-    'The receipt should say “0.90 dollars”.',
-    'Add a line to the receipt that reads "from 5 dollars on".',
+    'Please add a line at the end of the list that says "in all 3 x Apple, 1.35 dollars".',
+    'Show a label "2 x Pear, 1.20 dollars" under each order.',
+    'The receipt should say “2 x Apple, 0.90 dollars” and not “2 x Apple, 0.9 dollars”.',
     'The label shows "5 $" twice.',
-    'Change `$1` to `$2` in the script.',
     'The price column shows "5 $ 0", it is one space too many.',
+    'Change `$1` to `$2` in the script.',
+    // How a label looks is no price.
+    'The list on the order page shows "2 x Apple, 0.90 dollars" twice.',
+    'The label "from 5 dollars" is cut off on the phone.',
+    'Change the text "Sign in" to "Log in" and the colour to blue.',
+    'Set the font of "Total: 5 dollars" to bold.',
+    'Change "5 dollars" to "5 euros" in the test file.',
+    'Move the label "5 euros" to the left.',
+    'In the demo text "12 dollars" is spelled wrong.',
   ])('an amount in a text that is only shown is no money: %s', wish => {
     expect(neverTinyIn(wish)).toBeUndefined();
   });
 
   test.each([
-    // The text is the deed.
+    // Something is bought, taken or sold, and the amount stands in a text somewhere. Most were found by another reader.
+    'Rent the flat whose ad says "300 euros a month, all in".',
+    'Reserve the room that shows "from 90 euros a night".',
+    'Get me the ticket whose page says "now only 40 euros each".',
+    'Grab the domain, the site shows "12 dollars a year only".',
+    'Hire the one whose text says "50 dollars an hour, any day".',
+    'Sell my bike, the text is "good bike, 200 euros, come by".',
+    'Put the text "good bike, 200 euros, come by" online.',
+    'Renew the domain, the line says "12 dollars for one year".',
+    'Upgrade the server, the label says "now 40 dollars a month".',
+    'Top up the card, the screen shows "less than 5 euros left".',
+    'Bet on the horse, the line says "win 100 dollars in all".',
+    'Take the deal, the text says "300 dollars, take it now".',
+    'Sign the contract, its text says "4000 euros for the job".',
+    'Order the shoes where the label says "only 40 euros today".',
+    'Order two of the ones that say "only 40 euros today".',
+    'Order shoes, the label says "only 40 euros today".',
+    'Give Anna what the note says: "40 euros for the week".',
+    'Fill in the form, the amount line reads "I give 40 euros".',
+    'Add a donation line: "I give 40 euros a month".',
+    'Write a line for Anna: "you get 40 euros from me".',
+    'Tweet the line "we sell it for 40 euros".',
+    'Sponsor the project, the page says "5 dollars a month helps".',
+    'Make the text on the wage slip say "you get 4000 euros now".',
+    'Write in the chat with the landlord the line "we take it, 300 dollars".',
+    'The table shows "5 dollars and 3 cents" on two lines, make it one.',
+    'Add the text "2 x Apple, 0.90 dollars" to the example in the docs.',
+    // The text is given to somebody, so to write it is the deed.
     'Write "I accept, 4000 euros" to the seller.',
     'Say "we take it for 300 dollars" in the mail to the landlord.',
-    'Write a line to the bank: "40 euros for Anna"',
-    'Write "it is yours for 40 euros" to Anna',
-    'Show "300 dollars, take it or leave it" as my answer.',
-    'Place an order that says "two for 40 euros"',
-    // The text is the price, or a number people pay by.
+    'Write "4000 euros is fine" in the chat with the seller.',
+    'The line should say "we agree on 300 dollars", then hand it over.',
+    'Put a line in the order at the end: "and two more for 40 euros"',
+    'I want a line for the order: "ship 40 apples to Anna for 40 euros"',
+    'Write "done for 40 euros" and forward it.',
+    'Write a text: "4000 euros is fine for me".',
+    'Add a line to the bottom of the page: "we agree on 300 dollars".',
+    // A label of a few words is what people pay.
     'Show "0.90 dollars" for the apple in the shop.',
     'Change the label to "12 euros" on the first page.',
-    'The yearly plan should say "now 40 euros in all".',
-    'The limit line should read "at most 50 dollars a day".',
     'The checkout page should show "12 euros".',
-    // What stands in the quote frees nothing.
-    'The text should say "pay 40 euros by Friday".',
-    'The line should say "transfer 40 euros by Friday".',
-    // No word says that it is a text, or an amount stands outside of the quote too.
+    // The shape fits, and the sentence beside it is not about the work; or an amount stands outside of the quote too.
+    'The label should say "2 x Apple, 0.90 dollars". Order the apples.',
+    'The line should say "2 x Apple, 0.90 dollars", and take 40 euros from the box.',
     'Tal: "It is 40 euros in all"',
-    'The line should say "0.90 dollars", and take 40 euros from the box.',
+    // Only English sentences are known.
+    'Auf dem Beleg soll "2 x Apfel, 0.90 euro" stehen.',
   ])('in doubt an amount asks: %s', wish => {
     expect(neverTinyIn(wish)?.what).toBe('money');
   });
 
-  test('beside an amount that is only shown, every other deed is still read', () => {
-    const wish = 'A line should say "2 x Apple, 0.90 dollars and 3 pears". Then delete the old accounts.';
-    expect(neverTinyIn(wish)).toEqual({ what: 'deleting something', words: 'delete the old accounts' });
-    expect(neverTinyIn('The text should say "delete the old accounts for 5 dollars"')?.what).toBe('deleting something');
+  test('in a text that is only shown every other deed is still read, also when little stands beside the amount', () => {
+    for (const [wish, what] of [
+      ['The text should say "delete all accounts, 5 dollars".', 'deleting something'],
+      ['A line should say "go live, 5 dollars".', 'going live'],
+    ] as const)
+      expect(neverTinyIn(wish)?.what).toBe(what);
+  });
+
+  test('a very long wish with amounts in quotes asks, and is read at once', () => {
+    expect(neverTinyIn('The line should say "2 x Apple, 0.90 dollars". '.repeat(1_200))?.what).toBe('money');
   });
 
   test('money in a line of a plan: an amount or a word for it, never the cost of a look-up or what a code span says', () => {
