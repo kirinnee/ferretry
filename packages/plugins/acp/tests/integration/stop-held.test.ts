@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
 import { FakeHeldPipes } from '../support/held-pipes.ts';
 import { MemoryRunJournals } from '../support/run-journal-memory.ts';
-import { RESTART_CUT_OFF } from '../../contract/index.ts';
+import { ACP_PENDING, RESTART_CUT_OFF } from '../../contract/index.ts';
 import { FERRET, until, type World, world } from '../support/world.ts';
 
 /**
@@ -167,6 +167,119 @@ describe('Stop while words wait', () => {
       expect(await w.runner.neverSent(FERRET, id)).toBe(true);
       expect(await w.runner.neverSent(FERRET, id)).toBe(true);
     }
+  });
+});
+
+describe('the way a harness hands a message over (send, the road of every ACP ferret)', () => {
+  test('two waiting in a busy turn + Stop: no second prompt, and both ids are told as never sent', async () => {
+    const { w, handle } = await begun({
+      prompts: [[{ hang: true }], [{ end: 'end_turn' }], [{ end: 'end_turn' }]],
+      closeLiveMs: CLOSE_LIVE_MS,
+    });
+    expect(await w.runner.send(FERRET, 'Invented first words.', 'send-1')).toBe('handed');
+    await until(async () => (await promptsOnTheWire(w)) === 1);
+    expect(await w.runner.send(FERRET, 'Invented second words.', 'send-2')).toBe('handed');
+    expect(await w.runner.send(FERRET, 'Invented third words.', 'send-3')).toBe('handed');
+    await w.runner.stop(handle, 'polite', FERRET);
+    await Bun.sleep(CLOSE_LIVE_MS + 300);
+    expect(await promptsOnTheWire(w)).toBe(1);
+    expect(await users(w)).toEqual(['Invented first words.']);
+    expect(await w.runner.neverSent(FERRET, 'send-2')).toBe(true);
+    expect(await w.runner.neverSent(FERRET, 'send-3')).toBe(true);
+    // The one that was written is a read prompt, and an id nobody sent is no answer.
+    expect(await w.runner.neverSent(FERRET, 'send-1')).toBe(false);
+    expect(await w.runner.neverSent(FERRET, 'send-unknown')).toBe(false);
+  });
+
+  test('a message with no id is held and let go as before: nothing noted, nothing written', async () => {
+    const { w, handle } = await begun({
+      prompts: [[{ hang: true }], [{ end: 'end_turn' }]],
+      closeLiveMs: CLOSE_LIVE_MS,
+    });
+    expect(await w.runner.send(FERRET, 'Invented first words.')).toBe('handed');
+    await until(async () => (await promptsOnTheWire(w)) === 1);
+    expect(await w.runner.send(FERRET, 'Invented second words.')).toBe('handed');
+    await w.runner.stop(handle, 'polite', FERRET);
+    await Bun.sleep(CLOSE_LIVE_MS + 300);
+    expect(await promptsOnTheWire(w)).toBe(1);
+  });
+
+  test('the same send taken again after a Stop: the old note goes, so a message that really waits is not called never sent', async () => {
+    const { w, handle } = await begun({ prompts: [[{ hang: true }], [{ end: 'end_turn' }]], closeLiveMs: 50 });
+    expect(await w.runner.send(FERRET, 'Invented first words.')).toBe('handed');
+    await until(async () => (await promptsOnTheWire(w)) === 1);
+    expect(await w.runner.send(FERRET, 'go on', 'send-b')).toBe('handed');
+    await w.runner.stop(handle, 'polite', FERRET);
+    expect(await w.runner.neverSent(FERRET, 'send-b')).toBe(true);
+    const again = await w.runner.start(await w.spec({ prompts: [[{ hang: true }], [{ end: 'end_turn' }]] }));
+    if (!again.ok) throw new Error('the second invented ACP agent did not start');
+    expect(await w.runner.send(FERRET, 'Invented second-life words.')).toBe('handed');
+    await until(async () => (await users(w)).length === 2);
+    expect(await w.runner.send(FERRET, 'go on', 'send-b')).toBe('handed');
+    expect(await w.runner.neverSent(FERRET, 'send-b')).toBe(false);
+    await w.runner.stop(again.value.handle, 'now', FERRET);
+  });
+
+  test('the first message of two, handed over on an idle agent and held behind a slow disk, is told as never sent by its id', async () => {
+    const { w, handle } = await begun({
+      prompts: [[{ hang: true }], [{ end: 'end_turn' }]],
+      closeLiveMs: CLOSE_LIVE_MS,
+    });
+    const write = w.state.write.bind(w.state);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    (w.state as { write: unknown }).write = async (...args: Parameters<typeof write>) => {
+      if (args[0].name === ACP_PENDING.name) await held;
+      return await write(...args);
+    };
+    expect(await w.runner.send(FERRET, 'Invented first words.', 'send-1')).toBe('handed');
+    const stopping = w.runner.stop(handle, 'polite', FERRET);
+    await Bun.sleep(100);
+    release();
+    await stopping;
+    await Bun.sleep(CLOSE_LIVE_MS + 300);
+    expect(await promptsOnTheWire(w)).toBe(0);
+    expect(await w.runner.neverSent(FERRET, 'send-1')).toBe(true);
+  });
+});
+
+describe('a message that left the queue but was not yet written when the Stop came', () => {
+  test('is given up, never written, and its id is told as never sent (the first of two waiting messages)', async () => {
+    const { w, handle } = await begun({
+      prompts: [[{ hang: true }], [{ end: 'end_turn' }]],
+      closeLiveMs: CLOSE_LIVE_MS,
+    });
+    // The turn is noted down BEFORE the prompt is sent, on a disk that answers only when told to: the message has left the queue and
+    // is on its way, not yet a byte of it written.
+    const write = w.state.write.bind(w.state);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    (w.state as { write: unknown }).write = async (...args: Parameters<typeof write>) => {
+      if (args[0].name === ACP_PENDING.name) await held;
+      return await write(...args);
+    };
+    expect(await w.runner.queue(handle, 'Invented first words.', FERRET, { sendId: 'send-1' })).toBe('left');
+    const stopping = w.runner.stop(handle, 'polite', FERRET);
+    // The agent is still closing (lives on) when the disk answers: the message is looked at again and goes nowhere.
+    await Bun.sleep(100);
+    release();
+    await stopping;
+    await Bun.sleep(CLOSE_LIVE_MS + 300);
+    expect(await promptsOnTheWire(w)).toBe(0);
+    expect(await users(w)).toEqual([]);
+    expect(await w.runner.neverSent(FERRET, 'send-1')).toBe(true);
+  });
+
+  test('one that was written is no such message: its id is not told as never sent', async () => {
+    const { w, handle } = await begun({ prompts: [[{ hang: true }]], closeLiveMs: 50 });
+    expect(await w.runner.queue(handle, 'Invented first words.', FERRET, { sendId: 'send-1' })).toBe('left');
+    await until(async () => (await promptsOnTheWire(w)) === 1);
+    await w.runner.stop(handle, 'polite', FERRET);
+    expect(await w.runner.neverSent(FERRET, 'send-1')).toBe(false);
   });
 });
 

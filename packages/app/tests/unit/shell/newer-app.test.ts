@@ -6,6 +6,8 @@ import {
   appSite,
   LOOK_EVERY_MS,
   MOST_OWN_RELOADS,
+  NEWEST_WAIT_MS,
+  reloadForNewest,
   type SiteApp,
   watchForNewerApp,
 } from '../../../src/shell/newer-app.ts';
@@ -166,6 +168,60 @@ describe('which app a reload brings', () => {
     const refused = site(() => new Response(''), { storage: 'refused' });
     expect(refused.made.reloadFor(NEW)).toBe(false);
     expect(refused.reloads()).toBe(0);
+  });
+});
+
+describe('the press on Reload for the new app', () => {
+  /** What happened, in its order. */
+  function pressed(worker: (did: string[]) => ReturnType<Parameters<typeof appSite>[0]['worker']>, ms?: number) {
+    const did: string[] = [];
+    return {
+      did,
+      done: reloadForNewest({ worker: () => worker(did), reload: () => void did.push('loaded') }, ms),
+    };
+  }
+
+  test('the worker looks and installs first, then the page is loaded, once; also a worker this page was loaded past', async () => {
+    for (const answersUs of [true, false]) {
+      const { did, done } = pressed(async told => ({
+        answersUs,
+        ask: (message, port) => {
+          told.push(message.type);
+          setTimeout(() => {
+            told.push('installed');
+            workerSaying({ type: 'fy-release-outcome', outcome: { status: 'updated' } })(message, port);
+          }, 0);
+        },
+      }));
+      await done;
+      expect(did).toEqual(['fy-release-check', 'installed', 'loaded']);
+    }
+  });
+
+  test('no worker, a worker that cannot be looked up and one that throws: the page is loaded all the same', async () => {
+    for (const worker of [
+      async () => undefined,
+      () => Promise.reject(new Error('SecurityError')),
+      async () => ({
+        answersUs: true,
+        ask: () => {
+          throw new Error('InvalidStateError');
+        },
+      }),
+    ]) {
+      const { did, done } = pressed(worker);
+      await done;
+      expect(did).toEqual(['loaded']);
+    }
+  });
+
+  test('a worker that never answers is waited for so long and no longer', async () => {
+    const { did, done } = pressed(async told => ({ answersUs: true, ask: message => void told.push(message.type) }), 5);
+    await done;
+    expect(did).toEqual(['fy-release-check', 'loaded']);
+    // Long enough for a slow phone line (14 s measured at 1.6 Mbit/s), and a person stands before the button.
+    expect(NEWEST_WAIT_MS).toBeGreaterThanOrEqual(20_000);
+    expect(NEWEST_WAIT_MS).toBeLessThanOrEqual(30_000);
   });
 });
 

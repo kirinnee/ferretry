@@ -51,6 +51,8 @@ export interface Running {
   readonly closedPages: Set<string>;
   closed: boolean;
   closingPages: number;
+  /** The machine's own window was the last page: the browser stays until its idle clock, for a session that ends with the browser. */
+  staysEmpty: boolean;
   readonly viewers: Set<Viewer>;
   /** Page id → the session it belongs to. A popup belongs to its opener's session. */
   readonly owners: Map<string, string>;

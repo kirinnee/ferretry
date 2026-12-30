@@ -125,6 +125,8 @@ import {
   useReferenceSurface,
   useRouter,
   useSlotHasUsablePanels,
+  type ShownText,
+  ShownTextProvider,
   WorkProse,
 } from '../../shell.ts';
 import { usePageWidth } from '../../hooks/use-page-width.ts';
@@ -224,10 +226,13 @@ export interface AskPageProps {
 function AskReferences({
   runtime,
   ferret,
+  shown,
   children,
 }: {
   readonly runtime: AgendaRuntime;
   readonly ferret: string | undefined;
+  /** What the words below show, for the words that explain them (read once for the page). */
+  readonly shown: ShownText;
   readonly children: ReactNode;
 }) {
   const { navigate } = useRouter();
@@ -264,7 +269,9 @@ function AskReferences({
   }, [outer, facts, proofs, files]);
   return (
     <ReferenceSurfaceProvider surface={surface}>
-      <LinkPlaceProvider ferret={ferret}>{children}</LinkPlaceProvider>
+      <LinkPlaceProvider ferret={ferret}>
+        <ShownTextProvider shown={shown}>{children}</ShownTextProvider>
+      </LinkPlaceProvider>
     </ReferenceSurfaceProvider>
   );
 }
@@ -2059,6 +2066,10 @@ export function AskPage({
     subject.type === 'topic'
       ? ({ kind: 'topic', text: topicReference(subject.id) } as const)
       : ({ kind: 'ask', text: askReference(subject.id), facts: openNumberFacts(subject) } as const);
+  const shownText: ShownText =
+    subject.type === 'topic'
+      ? { topic: subject.id }
+      : { item: subject.id, ...(shown === undefined ? {} : { stamp: String(shown.version) }) };
   return (
     // Escape closes the page, unless a field in it has the focus.
     <section
@@ -2123,7 +2134,7 @@ export function AskPage({
             </p>
           ) : null}
         </div>
-        <AskReferences ferret={subject.from} runtime={runtime}>
+        <AskReferences ferret={subject.from} runtime={runtime} shown={shownText}>
           {/* What a person says yes to names every link by its address: a title is written by whoever opened the page behind it. */}
           <MergeCardsHere when={ferretsOwn}>
             <AddressesStay when={shown !== undefined && !ferretsOwn}>

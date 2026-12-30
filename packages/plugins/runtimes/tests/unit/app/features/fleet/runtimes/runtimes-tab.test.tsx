@@ -1035,6 +1035,19 @@ describe('Runtimes tab › Import conversations', () => {
   });
 });
 
+describe('Runtimes tab › what does not count beside the login', () => {
+  it('says it on the runtime’s page, and nothing when everything counts', async () => {
+    const beside = { place: 'signed-in', leftOut: ['ANTHROPIC_BASE_URL'], takenOut: [], kept: [] } as const;
+    const said = await page('claude-default', { routes: reads([{ ...runtime({ name: 'claude-default' }), beside }]) });
+    const line = said.container.querySelector('[data-runtime-page] [data-runtime-beside="claude-default"]');
+    expect(line?.textContent).toContain('ANTHROPIC_BASE_URL of this profile is not used');
+    await said.unmount();
+    const plain = await page('claude-default', { routes: reads([runtime({ name: 'claude-default' })]) });
+    expect(plain.container.querySelector('[data-runtime-beside]')).toBeNull();
+    await plain.unmount();
+  });
+});
+
 describe('Runtimes tab › items the provisioner skipped', () => {
   const skippedRuntime = (skipped?: readonly string[]): readonly RuntimeView[] => [
     { ...runtime({ name: 'claude-default' }), ...(skipped === undefined ? {} : { skipped }) },

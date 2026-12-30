@@ -147,14 +147,18 @@ const seen = (element: Element): boolean =>
 
 /** What stands around the text and is not of it: a button's words, and the meaning of a term somebody asked for. The word of a term is a button too. */
 const TIP = '[data-card-term-tip]';
+/** The meaning Durian itself opens inside the text box. */
+const DURIAN_TIP = '[data-dh-slot="popover"]';
+const AROUND = `${TIP}, ${DURIAN_TIP}`;
+const TERM = '[data-fy-term], [data-dh-slot="term"]';
 const ofTheText = (element: Element): boolean =>
-  element.closest(TIP) === null && (element.closest('button') === null || element.closest('[data-fy-term]') !== null);
+  element.closest(AROUND) === null && (element.closest('button') === null || element.closest(TERM) !== null);
 
 /** Whether the words that stand in `box` are the whole text. */
 const standsWhole = (box: Element, signs: string, live: LiveOnPage): boolean => {
   if (everySignSeen(signs) !== signs) return false;
   const all = (what: string): readonly Element[] =>
-    [...box.querySelectorAll(what)].filter(each => each.closest(TIP) === null);
+    [...box.querySelectorAll(what)].filter(each => each.closest(AROUND) === null);
   if (!all('a[href]').every(link => showsItsAddress(link, live))) return false;
   if (!all('img').every(each => live.picture?.(each.getAttribute('src') ?? '') === true)) return false;
   const known = new Map<Element, boolean>();

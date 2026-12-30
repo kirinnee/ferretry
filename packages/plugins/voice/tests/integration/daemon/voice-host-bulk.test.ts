@@ -401,7 +401,7 @@ describe('an open download keeps the host alive (M3)', () => {
     expect(spawns.pids.at(-1)).toBe(pid);
     release();
     await done;
-    await next.terminate('pick');
+    await next.terminate('install');
     await clock.advance(3_000);
     await openEngine();
     expect(alive(pid)).toBe(true);

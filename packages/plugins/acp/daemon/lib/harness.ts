@@ -113,7 +113,7 @@ export function acpHarness(input: AcpHarnessEntry, deps: AcpHarnessDeps): Harnes
       id: message.id,
       reason: 'This harness receives messages over ACP',
     }),
-    inject: async (ferret, text) => (await deps.acp()?.send(ferret, text)) ?? 'unavailable',
+    inject: async (ferret, text, sendId) => (await deps.acp()?.send(ferret, text, sendId)) ?? 'unavailable',
     replyDraft: ferret => Promise.resolve(deps.acp()?.draft(ferret)),
     tailFile: ferret => acpTailFile(deps.acp(), ferret),
     transcript: deps.transcript,

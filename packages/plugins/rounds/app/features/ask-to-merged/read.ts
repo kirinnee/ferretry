@@ -7,11 +7,10 @@
 import { AskFullSchema, AskRowSchema } from '@ferretry/core-asks/contract/v2';
 import { FerretSummarySchema } from '@ferretry/core-ferrets/contract';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
-import { HistoryPageSchema, readTask, type TaskEvent } from '@ferretry/plugin-board/contract';
+import { assignedSpans, HistoryPageSchema, readTask, type TaskEvent } from '@ferretry/plugin-board/contract';
 import { type CiRun, CiRunSchema, newestPerCheck, repoSegment } from '@ferretry/plugin-pulls/contract';
 import { z } from 'zod';
 import { LoopsEndpoints } from '../../../contract/index.ts';
-import { assignedSpans } from './lanes.ts';
 import type { CheckFact, Facts, FerretFact, Got, PrFact, SpanFact } from './model.ts';
 
 type Client = Pick<PluginClient, 'call'>;

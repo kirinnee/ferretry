@@ -20,7 +20,7 @@ import {
 } from '../../../../daemon/lib/grants/index.ts';
 import { PairingDeviceRegistry, PairingService } from '../../../../daemon/lib/pairing/index.ts';
 import { PairedPushDevices, PushService } from '../../../../daemon/lib/push/index.ts';
-import { pairingRoutes } from '../../../../daemon/lib/routes/pairing.ts';
+import { NO_PAIR_ASKS, pairingRoutes } from '../../../../daemon/lib/routes/pairing.ts';
 import { pushRoutes } from '../../../../daemon/lib/routes/push.ts';
 import {
   type BrowserPushSubscription,
@@ -176,7 +176,7 @@ async function daemon() {
   });
 
   const routes = [
-    ...pairingRoutes(pairing, deviceGrants, deviceUnlocks),
+    ...pairingRoutes(pairing, deviceGrants, deviceUnlocks, NO_PAIR_ASKS),
     ...pushRoutes(push, guardOver(DEFAULT_CAPABILITY_GRANTS)),
   ];
   /** One call as Gate admits it: a device carries its own record's grants and whether it has confirmed. */

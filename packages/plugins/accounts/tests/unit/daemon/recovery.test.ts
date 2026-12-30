@@ -67,12 +67,21 @@ const providerButton = {
 };
 
 /** `covered`: whether existing authority covers a provider press in this chain (default: it does). */
-function recovery(links: readonly IdentityLink[], over: { audit?: () => Promise<void>; covered?: boolean } = {}) {
+function recovery(
+  links: readonly IdentityLink[],
+  over: {
+    audit?: () => Promise<void>;
+    covered?: boolean;
+    whole?: (ask: unknown) => Promise<boolean>;
+    world?: AccountList;
+  } = {},
+) {
   const presses: unknown[] = [];
   const chains: unknown[] = [];
   const guide = new IdentityRecovery({
     links: { links: async () => links },
-    accounts: { list: async () => WORLD },
+    accounts: { list: async () => over.world ?? WORLD },
+    ...(over.whole === undefined ? {} : { whole: over.whole as never }),
     audit: over.audit ?? (async press => void presses.push(press)),
     providerHosts: { google: ['idp.example'] },
     chainCovered: async chain => {
@@ -492,5 +501,129 @@ describe('the sign-in turn Accounts gives Browsers', () => {
     });
 
     should(await recovery.beginSignIn({ ferret: 'f1', page: 'site' })).have.property('release');
+  });
+});
+
+describe('the saved sign-in a page a ferret opened itself may be offered', () => {
+  const ask = { ferret: 'f1', identity: 'work', origin: 'https://plain.example' };
+  const deps = {
+    links: { links: async () => [] },
+    accounts: { list: async () => WORLD },
+    audit: async () => undefined,
+    providerHosts: {},
+  };
+
+  it('should hand the question on with the browser profile, and give back the one sign-in it names', async () => {
+    const asked: unknown[] = [];
+    const recovery = new IdentityRecovery({
+      ...deps,
+      savedFor: async question => {
+        asked.push(question);
+        return SI(3);
+      },
+    });
+
+    should(await recovery.savedFor(ask)).equal(SI(3));
+    should(asked).eql([{ ferret: 'f1', profile: 'work', origin: 'https://plain.example' }]);
+  });
+
+  it('should name none when nobody can answer the question', async () => {
+    should(await new IdentityRecovery(deps).savedFor(ask)).equal(undefined);
+  });
+});
+
+describe('a session that ran out: the whole sign-in as one request', () => {
+  const form = page('plain.example', {
+    passwordForm: true,
+    fields: [{ selector: 'input:nth-of-type(1)', role: 'password' }],
+  });
+  const read = { kind: 'password', fields: [{ selector: 'input:nth-of-type(1)', role: 'password' }] } as const;
+
+  it('should say whole when the grants say the owner answers with one press, naming the ferret, the profile, the sign-in and the account only', async () => {
+    const asked: unknown[] = [];
+    const { guide } = recovery([edge(3, 'work')], {
+      whole: async ask => {
+        asked.push(ask);
+        return true;
+      },
+    });
+
+    should(await guide.next(ask('work', 'plain.example', form))).eql({ do: 'raise', signIn: SI(3), whole: true });
+    should(asked).eql([{ ferret: 'f1', profile: 'work', signIn: SI(3), account: 'PLAIN' }]);
+    should(await guide.next(ask('work', 'plain.example', page('plain.example', { ...form, step: read })))).eql({
+      do: 'raise',
+      signIn: SI(3),
+      fields: read.fields,
+      whole: true,
+    });
+  });
+
+  const plain: ReadonlyArray<readonly [string, ((ask: unknown) => Promise<boolean>) | undefined]> = [
+    ['says no', async () => false],
+    ['fails', async () => await Promise.reject(new Error('the grants cannot be read'))],
+    ['is not wired', undefined],
+  ];
+  for (const [name, whole] of plain)
+    it(`should raise as it always did when the reading ${name}`, async () => {
+      const { guide } = recovery([edge(3, 'work')], whole === undefined ? {} : { whole });
+
+      should(await guide.next(ask('work', 'plain.example', form))).eql({ do: 'raise', signIn: SI(3) });
+    });
+
+  it('should not say whole where the reader stopped, and should not even ask', async () => {
+    const asked: unknown[] = [];
+    const { guide } = recovery([edge(3, 'work')], {
+      whole: async ask => {
+        asked.push(ask);
+        return true;
+      },
+    });
+
+    const act = await guide.next(
+      ask('work', 'plain.example', page('plain.example', { ...form, step: { kind: 'unknown', why: 'signup' } })),
+    );
+
+    should(act.do).equal('hand-over');
+    should(asked).eql([]);
+  });
+
+  it('should not say whole on the provider’s own page of a sign-in through a provider, and should not ask', async () => {
+    const asked: unknown[] = [];
+    const { guide } = recovery([edge(1, 'work')], {
+      whole: async ask => {
+        asked.push(ask);
+        return true;
+      },
+    });
+
+    const act = await guide.next(
+      ask(
+        'work',
+        'code.example',
+        page('idp.example', { passwordForm: true, fields: [{ selector: 'input:nth-of-type(1)', role: 'password' }] }),
+      ),
+    );
+
+    should(act).eql({ do: 'raise', signIn: SI(1) });
+    should(asked).eql([]);
+  });
+
+  it('should not say whole for an account that holds no password, or a sign-in that is not a password one', async () => {
+    const noPassword = AccountListSchema.parse({
+      ...WORLD,
+      accounts: WORLD.accounts.map(each => (each.id === 'PLAIN' ? { ...each, fields: { password: false } } : each)),
+    });
+    const google = AccountListSchema.parse({
+      ...WORLD,
+      signIns: WORLD.signIns.map(each => (each.id === SI(3) ? { ...each, method: { kind: 'google' } } : each)),
+    });
+    const yes = async (): Promise<boolean> => true;
+
+    for (const world of [noPassword, google]) {
+      const { guide } = recovery([edge(3, 'work')], { whole: yes, world });
+      const act = await guide.next(ask('work', 'plain.example', form));
+
+      should((act as { whole?: true }).whole).equal(undefined);
+    }
   });
 });

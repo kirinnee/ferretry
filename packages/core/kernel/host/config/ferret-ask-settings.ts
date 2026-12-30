@@ -2,16 +2,23 @@
  * THE SETTINGS A FERRET ASKS FOR: what one wish makes of the files, as the lines a person reads (docs/config-files.md "A ferret asks for a
  * plugin or a setting"). `./ferret-asks.ts` keeps the ask, shows it and settles it; this file only knows files.
  *
- * - THE DOOR IS THE AGENTS' OWN (`agentMayName`, and never a person-only file), by the exact path: another spelling of a path names no file.
- *   Inside a file {@link mayAskSetting} is asked of every setting that would change, not only of the ones named: a whole section carries
+ * - THE DOOR IS A LIST: the files the agents' own tools may name (`agentMayName`), and the ones only asked about (`isAskedAbout`); never a person-only
+ *   file, and by the exact path: another spelling of a path names no file. Inside a file {@link mayAskSetting} is asked of every setting that would change, not only of the ones named: a whole section carries
  *   what is in it.
  * - THE WISH IS KEPT AS SETTINGS, NOT AS A TEXT. The text is made from the file as it is, so comments and every other line stay, and a
  *   change of another line by the person does not spoil the ask. What is shown is made from the same step that writes.
  * - WHAT CANNOT BE SHOWN WHOLE CANNOT BE ASKED: a value that stands where a key would, one no card can draw, one that is too long.
  */
 import { editConfigText } from '@ferretry/std/yaml';
-import { HIDDEN_VALUE_TEXT } from '@ferretry/std/credential-words';
-import { type ConfigAskInput, mayAskSetting, settingsFileTitle } from '../../contract/ferret-ask.ts';
+import { HIDDEN_VALUE_TEXT, rawTextHoldsSecret } from '@ferretry/std/credential-words';
+import {
+  type ConfigAskInput,
+  isAskedAbout,
+  mayAskSetting,
+  READ_WHOLE,
+  settingsFileNote,
+  settingsFileTitle,
+} from '../../contract/ferret-ask.ts';
 import { judgeLoosening } from '../../contract/define.ts';
 import { ApiError } from '../../contract/http.ts';
 import type { ConfigFilesWriter, ConfigTarget } from '../../contract/ports.ts';
@@ -41,6 +48,8 @@ export interface PreparedFile {
   readonly target: Resolved;
   readonly path: string;
   readonly title: string;
+  /** What a person has to know of this file, whatever changes in it. */
+  readonly note?: string;
   readonly isNew: boolean;
   /** The version of the file this was made from: a write names it, so a file that moved is never written. */
   readonly etag: string;
@@ -100,6 +109,18 @@ const beginning = (value: string): string =>
     ? value
     : `${value.slice(0, MAX_VALUE)}… (its beginning, of ${String(value.length)} characters)`;
 
+/** A text that is read whole may be longer: it is judged line by line, and once as a whole for a key that spans lines. */
+const MAX_WHOLE = 4000;
+const roomOf = (path: string): number => (READ_WHOLE.includes(path) ? MAX_WHOLE : MAX_VALUE);
+const showable = (path: string, name: string, value: string, hides: readonly string[]): string | undefined =>
+  !READ_WHOLE.includes(path) || value.length <= MAX_VALUE
+    ? showableSetting(name, value, hides)
+    : value.length <= MAX_WHOLE &&
+        !rawTextHoldsSecret(value) &&
+        value.split('\n').every(line => showableSetting('', line, hides) !== undefined)
+      ? value
+      : undefined;
+
 /** The settings that differ between two versions of a file, as lines; refused when one of them may not be asked for or shown. */
 function linesOf(path: string, before: unknown, after: unknown): readonly Line[] {
   const was = leavesOf(before);
@@ -119,20 +140,24 @@ function linesOf(path: string, before: unknown, after: unknown): readonly Line[]
         `The name of a setting in ${path} cannot be shown to the owner, so it cannot be asked for.`,
         'not_showable',
       );
-    const from =
-      old === undefined
-        ? undefined
-        : beginning(showableSetting(name, worded(old.value), hiddenParts(before)) ?? NOT_SHOWN);
-    const said = next === undefined ? undefined : worded(next.value);
-    if (said !== undefined && said.length > MAX_VALUE)
+    const stood = old === undefined ? undefined : showable(path, name, worded(old.value), hiddenParts(before));
+    if (READ_WHOLE.includes(path) && old !== undefined && stood === undefined)
       refuse(
         400,
-        `${name} is too long to be read on the request (${String(said.length)} characters, at most ${String(MAX_VALUE)}).`,
+        `${name} in ${path} cannot be shown whole as it stands, so a change of it cannot be asked for. Tell the owner what you need.`,
+        'not_showable',
+      );
+    const from = old === undefined ? undefined : READ_WHOLE.includes(path) ? stood : beginning(stood ?? NOT_SHOWN);
+    const said = next === undefined ? undefined : worded(next.value);
+    if (said !== undefined && said.length > roomOf(path))
+      refuse(
+        400,
+        `${name} is too long to be read on the request (${String(said.length)} characters, at most ${String(roomOf(path))}).`,
         'not_showable',
       );
     if (
       said !== undefined &&
-      (said.includes(HIDDEN_VALUE_TEXT) || showableSetting(name, said, hiddenParts(after)) === undefined)
+      (said.includes(HIDDEN_VALUE_TEXT) || showable(path, name, said, hiddenParts(after)) === undefined)
     )
       refuse(
         400,
@@ -242,11 +267,11 @@ export async function prepareSettings(
   const memoryBytes = await sources.memoryBytes().catch(() => undefined);
   const files: PreparedFile[] = [];
   for (const path of pathsOf(changes)) {
-    const target = agentMayName(path) ? sources.resolve(path) : undefined;
+    const target = agentMayName(path) || isAskedAbout(path) ? sources.resolve(path) : undefined;
     if (target === undefined || target.def.personOnly === true)
       return refuse(
         403,
-        `${saidPath(path)} cannot be asked for: it is not one of the settings files a ferret may name.`,
+        `${saidPath(path)} cannot be asked for: it is not one of the settings files a ferret may ask about.`,
         'not_askable',
       );
     const file = (await writer.read(target)) ?? refuse(404, `there is no ${path}`, 'not_askable');
@@ -267,7 +292,15 @@ export async function prepareSettings(
       .filter(change => change.path === path)
       .reduce((value: Mapping, change) => withSetting(value, change.key, change.value), before);
     const lines = linesOf(path, before, after);
-    const common = { target, path, title: settingsFileTitle(path), isNew: !file.exists, etag: file.etag };
+    const note = settingsFileNote(path);
+    const common = {
+      target,
+      path,
+      title: settingsFileTitle(path),
+      ...(note === undefined ? {} : { note }),
+      isNew: !file.exists,
+      etag: file.etag,
+    };
     if (lines.length === 0) {
       files.push({ ...common, text: file.text ?? '', loosens: [], lines: [] });
       continue;

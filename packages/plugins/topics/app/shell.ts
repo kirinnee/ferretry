@@ -35,5 +35,7 @@ export {
   useSlotHasUsablePanels,
   useVisitState,
   useWorkspaceInstances,
+  type ShownText,
+  ShownTextProvider,
   WorkProse,
 } from '@ferretry/app';

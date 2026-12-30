@@ -53,6 +53,7 @@ export default implementCli(manifest, {
       runtimes: handler(ctx, VERB_BODIES.runtimes),
       'runtime ls': handler(ctx, VERB_BODIES['runtime ls']),
       'runtime add': handler(ctx, VERB_BODIES['runtime add']),
+      'runtime settle': handler(ctx, VERB_BODIES['runtime settle']),
       'runtime show': handler(ctx, VERB_BODIES['runtime show']),
       'runtime set': handler(ctx, VERB_BODIES['runtime set']),
       'runtime disable': handler(ctx, VERB_BODIES['runtime disable']),

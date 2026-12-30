@@ -222,6 +222,7 @@ function credentialOf(
     harness,
     store: view.store,
     ...(view.label === undefined ? {} : { label: view.label }),
+    ...(view.goesTo?.address === undefined ? {} : { address: view.goesTo.address }),
     ...(view.clonedFrom === undefined ? {} : { clonedFrom: view.clonedFrom }),
     ...(view.clonedFromDaemon === undefined ? {} : { clonedFromDaemon: view.clonedFromDaemon }),
     ...disabled,

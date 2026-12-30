@@ -115,7 +115,12 @@ import {
   SharedTreeError,
   SharedTrees,
 } from './shared-trees.ts';
-import { type OwnFolderSpellings, PROCESS_FOLDER_ROOTS, processFolderAllowed } from './processes.ts';
+import {
+  type OwnFolderSpellings,
+  PROCESS_FOLDER_ROOTS,
+  processFolderAllowed,
+  processLauncherAllowed,
+} from './processes.ts';
 import { type ProjectUse, projectFilesScope, projectPathRefusal } from '../manifest/project-files.ts';
 import { poolStateFolder } from '../manifest/history-pool.ts';
 import type { HistoryPoolPermission } from '../manifest/types.ts';
@@ -1403,6 +1408,8 @@ interface SourceAccess {
   readonly realParent: (path: FencedPath) => Promise<Checked>;
   /** An EXISTING folder of this handle, held open and checked (`kernel.processes`): its real path and its lexical one. */
   readonly folder: (path: FencedPath) => Promise<readonly string[]>;
+  /** An existing launch file of this handle (`kernel.processes`), spelled as {@link folder} is. */
+  readonly launcher: (path: FencedPath) => Promise<readonly string[]>;
   /** The real path `linkTo` writes as a link's text: a name of this handle, resolved, fenced and proven ({@link linkTargetOf}). */
   readonly linkTarget: (path: FencedPath, dangling: boolean) => Promise<string>;
 }
@@ -3335,6 +3342,15 @@ function rootHandle(setup: HandleSetup): RootHandle {
       const lexical = root === undefined ? undefined : lexicalInRoot(home, root, ownerRoot, path);
       return lexical?.ok === true && lexical.value !== full ? [full, lexical.value] : [full];
     },
+    launcher: async path => {
+      const { full, scope } = await real(path);
+      const root = base();
+      const below = full.startsWith(`${scope.base.real}/`) ? full.slice(scope.base.real.length + 1) : '';
+      if (scopedParent !== undefined || !processLauncherAllowed(name, below))
+        throw new Error('kernel.processes accepts only a launch file fleet/bin/<name>');
+      const lexical = root === undefined ? undefined : lexicalInRoot(home, root, ownerRoot, path);
+      return lexical?.ok === true && lexical.value !== full ? [full, lexical.value] : [full];
+    },
     // A project file is never the target of a link another root writes: the link would outlive the declared set.
     linkTarget: async (path, dangling) =>
       projectRoot ? refuse('not_declared') : await linkTargetOf(await real(path), dangling),
@@ -3347,12 +3363,12 @@ function rootHandle(setup: HandleSetup): RootHandle {
  * kernel made for `plugin` (its real path first, then the path as the root names it), or `undefined` for any other
  * handle — another plugin's, or an object that only looks like one. A path the root refuses throws its refusal.
  */
-export const ownFolderSpellings: OwnFolderSpellings = async (plugin, folder) => {
+export const ownFolderSpellings: OwnFolderSpellings = async (plugin, folder, what = 'folder') => {
   const known = HANDLES.get(folder.root);
   if (known === undefined || known.plugin !== plugin) return undefined;
   // Only a root the kernel itself bases (`fleet`, `agent-homes`): an owner root (`harness-home`) is any folder the caller names.
   if (known.root === undefined || !PROCESS_FOLDER_ROOTS.has(known.root)) return undefined;
-  return await known.folder(folder.path);
+  return what === 'launcher' ? await known.launcher(folder.path) : await known.folder(folder.path);
 };
 
 /**
@@ -3709,7 +3725,12 @@ export function rootsPortFor(
     },
     harnessFile: absolutePath => {
       const ownerHome = options.ownerHome?.();
-      const grant = harnessFileGrant(layout.plugin, mayHoldRoot(layout.plugin, 'harness-home'), ownerHome);
+      const grant = harnessFileGrant(
+        layout.plugin,
+        mayHoldRoot(layout.plugin, 'harness-home'),
+        ownerHome,
+        options.hostCodexHome === undefined ? undefined : (options.hostCodexHome() ?? ''),
+      );
       const refusal = harnessFileRefusal({
         plugin: layout.plugin,
         ...grant,
@@ -3999,6 +4020,7 @@ function stateTreeAccess(
     real,
     realParent,
     folder: async () => refuse('not_declared'),
+    launcher: async () => refuse('not_declared'),
     linkTarget: async () => refuse('not_declared'),
   };
 }

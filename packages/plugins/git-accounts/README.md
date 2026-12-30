@@ -61,6 +61,10 @@ An org may also restrict classic tokens by policy; then only an org owner can al
 
 ### Expiry, and disconnecting
 
+- **A key that ends is renewed by itself.** GitHub's sign-in usually gives a key that lives 8 hours together with a renewal key; Ferretry renews
+  it shortly before it ends (`daemon/lib/token-renewal.ts`), so nobody signs in again. The account's row in Settings says it in one quiet line, only when
+  Ferretry holds a renewal key that GitHub has not refused and that has not ended: **"Stays connected: Ferretry renews the key by itself."** A token typed by
+  hand says nothing (Ferretry cannot see when it ends), and neither does a row that asks the person to sign in again.
 - If GitHub answers 401 later, the account shows **"Token expired or revoked. Add a new one."** and **Add a new token** replaces it.
 - **Disconnect does not delete the token on GitHub.** Ferretry has no call for that. It removes the keys it registered and forgets
   the token here; delete the token at [github.com/settings/tokens](https://github.com/settings/tokens) too.

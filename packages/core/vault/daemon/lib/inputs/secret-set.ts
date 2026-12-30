@@ -88,6 +88,8 @@ export interface SetHost {
     options: FinishOptions,
   ): Promise<void>;
   view(held: Held): InputAgentView;
+  /** The list of open requests holds a new state: every open page is told to read it (the ask alone is announced before the list holds it). */
+  moved(): void;
   auditOf(request: InputRequest): InputAuditDetail;
 }
 
@@ -220,6 +222,7 @@ export async function raiseSet(host: SetHost, sessionId: string, raise: InputRai
     upgraded: new Set(),
   });
   host.noteRaise(sessionId, now);
+  host.moved();
   // A cut-off write's note outlives its card only until the next card is raised: what the daemon no longer holds is dropped here.
   for (const id of unsureOf.keys()) if (!host.held.has(id)) unsureOf.delete(id);
   await host.record(request, 'input.requested', { kind: 'agent' }, host.auditOf(request));

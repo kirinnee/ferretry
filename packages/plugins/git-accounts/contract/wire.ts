@@ -104,7 +104,14 @@ export const GitAccountSchema = z.strictObject({
   createdAt: z.iso.datetime(),
 });
 export type GitAccount = z.infer<typeof GitAccountSchema>;
-export const GitAccountListSchema = z.array(GitAccountSchema);
+/**
+ * What the list route answers: the stored account and, read live from the sealed entry and never stored, one word: `renewsItself`, set only
+ * when Ferretry holds a renewal key that GitHub has not refused and that has not ended. (The stored account stays as it is: a new field there
+ * is a change of the stored file's schema, which takes a format step.)
+ */
+export const GitAccountListedSchema = GitAccountSchema.extend({ renewsItself: z.literal(true).optional() });
+export type GitAccountListed = z.infer<typeof GitAccountListedSchema>;
+export const GitAccountListSchema = z.array(GitAccountListedSchema);
 
 /** `state/git-accounts/accounts.json`. */
 export const GitAccountsFileSchema = z.strictObject({

@@ -10,6 +10,7 @@ import {
   runtimeRename,
   runtimeRm,
   runtimeSet,
+  runtimeSettle,
   runtimeShow,
 } from './runtime/commands.ts';
 import { runtimeLink, runtimeScan } from './setup/commands.ts';
@@ -22,6 +23,7 @@ export const VERB_BODIES = {
   runtimes: runtimeLs,
   'runtime ls': runtimeLs,
   'runtime add': runtimeAdd,
+  'runtime settle': runtimeSettle,
   'runtime show': runtimeShow,
   'runtime set': runtimeSet,
   'runtime disable': runtimeDisable,

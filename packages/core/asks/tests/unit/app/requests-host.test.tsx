@@ -29,6 +29,7 @@ import {
   must,
   ShellContext,
 } from '@ferretry/app/testing';
+import { isPageInUse } from '@ferretry/app/testing/shell';
 import { useState } from 'react';
 import { forgetPageQuiet, PAGE_QUIET_MS } from '../../../app/features/requests/page-tap-guard.ts';
 import { forgetKeysAndPresses, POPUP } from '../../../app/features/requests/popup-guards.ts';
@@ -210,6 +211,23 @@ describe('the Requests modal', () => {
       await settle();
       expect(document.body.querySelector('[data-requests-modal]')).toBeNull();
       expect(document.documentElement.hasAttribute(REQUESTS_MODAL_ATTRIBUTE)).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('the page is not loaded anew by itself while the window stands: held from its opening until it goes', async () => {
+    setSystemTime(new Date(NOW));
+    const world = rig([card('a')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      expect([shown(), isPageInUse()]).toEqual([null, false]);
+      await openBar();
+      expect([shown(), isPageInUse()]).toEqual(['a', true]);
+      await click(notNow());
+      await settle();
+      expect([shown(), isPageInUse()]).toEqual([null, false]);
     } finally {
       await mounted.unmount();
     }
@@ -460,6 +478,110 @@ describe('the Requests modal', () => {
     } finally {
       await mounted.unmount();
     }
+  });
+
+  describe('a question that is answered closes the window, whichever comes first, the answer or the list', () => {
+    /** The Save question of a sign-in: a name the card brought itself, and an answer that says what came of it. */
+    const question = (key: string): RequestCard =>
+      card(key, {
+        leaveAfterMs: 2_500,
+        render: ({ onDone }) => (
+          <div data-fake-card={key}>
+            <textarea data-request-prefilled="" defaultValue="login.example.com · sam" />
+            <button data-fake-press="" onClick={() => onDone()} type="button">
+              Save
+            </button>
+          </div>
+        ),
+      });
+
+    it('closes after the answer when the list drops the question after it', async () => {
+      setSystemTime(new Date(NOW));
+      const world = rig([question('a')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await openBar();
+        await click(document.body.querySelector('[data-fake-press]'));
+        await interact(() => clock.advance(1_000));
+        expect(shown()).toBe('a');
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(2_000));
+        await settle();
+        expect(dialogs()).toBe(0);
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('closes after the answer when the list dropped the question before it', async () => {
+      setSystemTime(new Date(NOW));
+      const world = rig([question('a')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await openBar();
+        await click(document.body.querySelector('[data-fake-press]'));
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(1_000));
+        expect(dialogs()).toBe(1);
+        await interact(() => world.drop('a'));
+        await settle();
+        expect(shown()).toBe('a');
+        await interact(() => clock.advance(2_600));
+        await settle();
+        expect(dialogs()).toBe(0);
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    // Another card waits behind it: with none waiting the window closes at once, whatever stands in the box.
+    it('gives way on a second open page, where nobody pressed, although the name the card brought itself stands in its box', async () => {
+      const world = rig([question('a'), card('b')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        expect(shown()).toBe('a');
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(1_000));
+        expect(shown()).toBe('a');
+        await interact(() => clock.advance(600));
+        await settle();
+        expect(shown()).toBe('b');
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('keeps a second open page while the owner’s own words stand in the box: the mark is only for what the card put there', async () => {
+      const typed = card('a', {
+        render: () => (
+          <div data-fake-card="a">
+            <textarea defaultValue="login.example.com · my own name" />
+          </div>
+        ),
+      });
+      const world = rig([typed, card('b')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(10_000));
+        await settle();
+        expect(shown()).toBe('a');
+      } finally {
+        await mounted.unmount();
+      }
+    });
   });
 
   it('does not leave while Details is open, and leaves once it is closed', async () => {

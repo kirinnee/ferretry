@@ -9,6 +9,7 @@ import type {
   BrowserSignInLease,
 } from '@ferretry/plugin-browsers/contract';
 import {
+  type AccountId,
   type AccountList,
   type IdentityLink,
   placeHosts,
@@ -52,6 +53,13 @@ export interface RecoveryDeps {
   }) => Promise<void>;
   /** The login hosts each provider kind's button leads to. The product's table, or a test's. */
   readonly providerHosts: ProviderHosts;
+  /**
+   * Whether the owner's yes for this password sign-in is ONE press on the saved account: the account is Ask first, the strength is the
+   * app's and no grant of this ferret covers it (the just-in-time grants answer, so no second rule lives here). Absent, or a no: no.
+   */
+  readonly whole?: (ask: WholeSignInAsk) => Promise<boolean>;
+  /** The one saved sign-in the one-request road may offer on a page a ferret opened itself (`SignInTool.savedFor`). Absent: none. */
+  readonly savedFor?: SavedForPort;
   /** One login at a time per browser profile (`profile-login-lock.ts`); absent, a sign-in never waits. */
   readonly loginLock?: { begin(ask: { readonly ferret: string; readonly page: string }): Promise<BrowserSignInLease> };
   /**
@@ -82,6 +90,23 @@ export interface RecoveryDeps {
   }) => Promise<void>;
 }
 
+/** What the whole-sign-in reading is asked: names and ids only. */
+interface WholeSignInAsk {
+  readonly ferret: string;
+  /** The browser profile (the identity that holds the site). */
+  readonly profile: string;
+  readonly signIn: SignInId;
+  readonly account: AccountId;
+}
+
+export type SavedForPort = (ask: {
+  readonly ferret: string;
+  readonly profile: string;
+  readonly origin: string;
+}) => Promise<string | undefined>;
+
+export type WholeSignInPort = (ask: WholeSignInAsk) => Promise<boolean>;
+
 /** The chain a provider press would start: the relying site's sign-in and the provider's, in one profile. */
 export interface ChainAsk {
   readonly ferret: string;
@@ -101,6 +126,14 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     if ('none' in found) return { none: true };
     if ('ambiguous' in found) return { ambiguous: found.ambiguous };
     return { identity: found.identity };
+  }
+
+  async savedFor(ask: {
+    readonly ferret: string;
+    readonly identity: string;
+    readonly origin: string;
+  }): Promise<string | undefined> {
+    return await this.deps.savedFor?.({ ferret: ask.ferret, profile: ask.identity, origin: ask.origin });
   }
 
   /** This sign-in's turn on its browser profile: waits (bounded) behind one already running there. */
@@ -169,7 +202,11 @@ export class IdentityRecovery implements BrowserIdentityGuide {
       if (!facts.login && !formShown(facts)) return NONE;
       if (facts.verify) return { do: 'hand-over' };
       if (!formShown(facts)) return NONE;
-      return fillOrStop(list, facts, step.signIn);
+      const act = fillOrStop(list, facts, step.signIn);
+      // The site's OWN password sign-in of an account the owner is asked for first: the whole sign-in may be one request.
+      return act.do === 'raise' && (await this.whole(list, ferret, identity, step.signIn))
+        ? { ...act, whole: true }
+        : act;
     }
     if (step.do !== 'click-provider') return NONE;
 
@@ -250,7 +287,8 @@ export class IdentityRecovery implements BrowserIdentityGuide {
 
   /**
    * The steps a recovery read, in order (W1-16): each is filed under the sign-in whose recipe is bound to its exact origin, and
-   * a new order becomes a PROPOSAL for the owner. It never writes the recipe and never applies one.
+   * a new order becomes a PROPOSAL for the owner. It never writes the recipe and never applies one. An order that brings nothing
+   * but boxes to type in is not proposed: a sign-in needs no yes for it, and its request would stand before the owner's next one.
    */
   async seen(ask: Parameters<NonNullable<BrowserIdentityGuide['seen']>>[0]): Promise<void> {
     const propose = this.deps.proposeSteps;
@@ -272,7 +310,7 @@ export class IdentityRecovery implements BrowserIdentityGuide {
     for (const signIn of list.signIns.filter(each => ids.includes(each.id))) {
       const mine = ask.steps.filter(step => ownerOf(step) === signIn.id);
       const order = proposedOrder(signIn.recipeSteps, mine);
-      if (order === undefined) continue;
+      if (order === undefined || proposedOrder(signIn.recipeSteps, mine.filter(needsYes)) === undefined) continue;
       if (signIn.proposals?.some(waiting => JSON.stringify(waiting.steps) === JSON.stringify(order)) === true) continue;
       await propose({
         ferret: ask.ferret,
@@ -281,6 +319,20 @@ export class IdentityRecovery implements BrowserIdentityGuide {
         steps: [...order],
       }).catch(() => undefined);
     }
+  }
+
+  private async whole(list: Listing, ferret: string, profile: string, signIn: SignInId): Promise<boolean> {
+    const found = list.signIns.find(each => each.id === signIn);
+    if (
+      found === undefined ||
+      found.method.kind !== 'password' ||
+      found.method.via !== undefined ||
+      found.via !== undefined
+    )
+      return false;
+    const account = list.accounts.find(each => each.id === found.account);
+    if (account?.fields.password !== true) return false;
+    return (await this.deps.whole?.({ ferret, profile, signIn, account: account.id }).catch(() => false)) === true;
   }
 
   private async covered(ask: ChainAsk): Promise<boolean> {
@@ -354,6 +406,9 @@ function fillOrStop(list: Listing, facts: BrowserLoginFacts, signIn: string): Br
     decision.do === 'stop' ? decision : { step: facts.step.kind, why: 'this is not a step that asks for a sign-in' },
   );
 }
+
+/** Whether a step holds what only the owner's yes puts to use: what a consent screen asks. A box's own limits ride along. */
+const needsYes = (step: BrowserSeenStep): boolean => step.kind === 'consent';
 
 /** The consent lines the owner approved for this exact origin on any of these sign-ins (none: nothing recorded). */
 const recordedAsks = (signIns: readonly SignInSummary[], origin: string | undefined): readonly string[] | undefined => {

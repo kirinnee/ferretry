@@ -246,6 +246,26 @@ describe('runtime verbs', () => {
     await should(runVerb(world, 'runtime show', ['nope'])).be.rejectedWith(/fz runtime ls/);
   });
 
+  it('should answer a launch file by its exit code, and say one sentence only when nothing is started', async () => {
+    for (const [answer, code] of [
+      [{ outcome: 'settled' }, 0],
+      [{ outcome: 'changed' }, 3],
+      [{ outcome: 'refused', reason: 'Another window is open.' }, 4],
+    ] as const) {
+      const world = fakeWorld({ gateway: { settle: () => answer } });
+      await runVerb(world, 'runtime settle', ['work'], { pid: '4711' });
+      should(world.gateway.called('settle')).eql([{ method: 'settle', args: ['work', 4711] }]);
+      should(world.out.exitCode).equal(code);
+      should(world.out.lines).eql(
+        answer.outcome === 'refused' ? [{ channel: 'error', text: 'Another window is open.' }] : [],
+      );
+    }
+    for (const pid of [undefined, '0', '1', 'x', '2.5'])
+      await should(
+        runVerb(fakeWorld({}), 'runtime settle', ['work'], pid === undefined ? {} : { pid }),
+      ).be.rejectedWith(/say its --pid/u);
+  });
+
   it('should change only what was named, after a yes', async () => {
     const world = fakeWorld({
       answers: ['y', 'y'],

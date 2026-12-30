@@ -551,6 +551,8 @@ export function buildBrowsers(
     profileOf: async (ferret, page) => await pages.profileOf(ferret, page),
     landed: (page, url, lifetime) => identities.landed?.(page, url, lifetime),
     // The Vault's ordinary input card on the page: a standing rule types it, else it waits for the owner (never bypassed).
+    // The third door: the Vault's one request for a saved account, lent the turn this recovery holds (it is built just below).
+    whole: async ask => await signInDoors.whole(ask),
     raise: async (ferret, raise) => {
       const made = await vault.raiseInput(ferret as FerretId, raise);
       if (!made.ok) return { outcome: 'refused', settled: Promise.resolve('refused') };
@@ -581,7 +583,8 @@ export function buildBrowsers(
       return { id: page.id, lifetime: pages.pageLifetime?.(page.id) };
     },
     close: async (ferret, page) => {
-      await pages.closePage(ferret, page).catch(() => undefined);
+      // A site's session may last only as long as the browser: it stays for the ferret's own page, until its idle clock.
+      await pages.closePage(ferret, page, undefined, true).catch(() => undefined);
     },
     control: (ferret, page, lifetime) => tools.machineControl(ferret, page, lifetime),
     recovery,

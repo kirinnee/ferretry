@@ -31,6 +31,22 @@ export interface OrphanedTasks {
   readonly cards: readonly TaskView[];
 }
 
+/** The most tasks one {@link BoardApi.family} or {@link BoardApi.tasksOf} answers. */
+export const TASK_FAMILY_LIMIT = 200;
+
+/** Tasks as the store holds them; `cut`: there are more than were read. */
+export interface TasksRead {
+  readonly tasks: readonly Task[];
+  readonly cut: boolean;
+}
+
+/** One task and what hangs below it. */
+export interface TaskFamily {
+  readonly task: Task;
+  readonly below: readonly Task[];
+  readonly cut: boolean;
+}
+
 /** A ferret's focus task, as `GET /v1/board/cards/:id` answers. */
 export interface FocusTask {
   readonly card: TaskView;
@@ -75,6 +91,21 @@ export interface BoardApi {
    * through it.
    */
   focusOf(ferret: FerretId): Promise<FocusTask | undefined>;
+  /**
+   * A task and everything under it that is still on the board, as stored, each with the structural events of its history (its newest
+   * sixty: `history` opens with `created` when none was left out). Bounded ({@link TASK_FAMILY_LIMIT}); `cut` says that more exist. A
+   * daemon-side read for a plugin that adds up what a task took, no route: the caller has already checked who asks. `gone`: what was
+   * dropped or archived below it too, for work that is over was still work. Additive.
+   */
+  family?(id: TaskId, options?: { readonly gone?: boolean }): Promise<TaskFamily | undefined>;
+  /**
+   * The tasks these ferrets own or hold, as stored, with the same events; bounded and `cut` as in {@link family}. `gone`: the archived
+   * ones too that were on the board at some moment between the two (epoch ms). Additive.
+   */
+  tasksOf?(
+    ferrets: readonly FerretId[],
+    options?: { readonly gone?: { readonly from: number; readonly to: number } },
+  ): Promise<TasksRead>;
   create(by: FerretId | 'owner', request: TaskCreateRequest): Promise<Result<Task, BoardRefusal>>;
   act(by: FerretId | 'owner', id: TaskId, request: TaskActionRequest): Promise<Result<Task, BoardRefusal>>;
   /** `fy task progress`: replaces the parts named, keeps the rest. */

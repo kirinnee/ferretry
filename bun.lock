@@ -587,6 +587,24 @@
         "react-dom": "^19.0.0",
       },
     },
+    "packages/plugins/dora": {
+      "name": "@ferretry/plugin-dora",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/app": "workspace:*",
+        "@ferretry/core-asks": "workspace:*",
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-board": "workspace:*",
+        "@ferretry/plugin-usage": "workspace:*",
+        "react": "^19.0.0",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@types/react": "^19.0.0",
+      },
+    },
     "packages/plugins/dsh": {
       "name": "@ferretry/plugin-dsh",
       "version": "5.0.0",
@@ -1090,6 +1108,7 @@
       "version": "5.0.0",
       "dependencies": {
         "@ferretry/app": "workspace:*",
+        "@ferretry/core-asks": "workspace:*",
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/core-vault": "workspace:*",
@@ -1326,6 +1345,22 @@
         "@types/react-test-renderer": "^19.0.0",
         "react-dom": "^19.0.0",
         "react-test-renderer": "^19.0.0",
+      },
+    },
+    "packages/plugins/ul": {
+      "name": "@ferretry/plugin-ul",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/app": "workspace:*",
+        "@ferretry/core-asks": "workspace:*",
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-board": "workspace:*",
+        "@ferretry/plugin-projects": "workspace:*",
+        "@ferretry/plugin-topics": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
       },
     },
     "packages/plugins/voice": {
@@ -1569,6 +1604,8 @@
 
     "@ferretry/plugin-devices": ["@ferretry/plugin-devices@workspace:packages/plugins/devices"],
 
+    "@ferretry/plugin-dora": ["@ferretry/plugin-dora@workspace:packages/plugins/dora"],
+
     "@ferretry/plugin-dsh": ["@ferretry/plugin-dsh@workspace:packages/plugins/dsh"],
 
     "@ferretry/plugin-feed": ["@ferretry/plugin-feed@workspace:packages/plugins/feed"],
@@ -1634,6 +1671,8 @@
     "@ferretry/plugin-updates": ["@ferretry/plugin-updates@workspace:packages/plugins/updates"],
 
     "@ferretry/plugin-usage": ["@ferretry/plugin-usage@workspace:packages/plugins/usage"],
+
+    "@ferretry/plugin-ul": ["@ferretry/plugin-ul@workspace:packages/plugins/ul"],
 
     "@ferretry/plugin-voice": ["@ferretry/plugin-voice@workspace:packages/plugins/voice"],
 

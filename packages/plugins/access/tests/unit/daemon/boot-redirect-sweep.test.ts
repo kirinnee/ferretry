@@ -58,7 +58,10 @@ function fixture(options: { readonly held?: boolean } = {}) {
   const context = {
     manifest,
     kernel,
-    needs: { gate: { policy: () => DEFAULT_GATE_CONFIG } },
+    needs: {
+      gate: { policy: () => DEFAULT_GATE_CONFIG },
+      asks: { registerSource: () => undefined, find: async () => ({ rows: [] }) },
+    },
     uses: { connections: { current: () => undefined } },
     hooks: { provider: () => 'unavailable' },
   } as unknown as DaemonContext<typeof manifest>;

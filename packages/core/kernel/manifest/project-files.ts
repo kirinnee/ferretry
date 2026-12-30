@@ -38,8 +38,8 @@ export function projectFilesPatternRefusal(pattern: unknown): string | undefined
 }
 
 /**
- * The ONLY patterns a plugin's manifest may grant itself in a project folder (K3, §7.7): MCP's one file, Claude Code's two settings files, and the two skill
- * folders. The kernel accepts any well-formed pattern (the grammar above), so WHICH names a plugin may write is this
+ * The ONLY patterns a plugin's manifest may grant itself in a project folder (K3, §7.7): MCP's one file, Claude Code's two settings files, the two skill
+ * folders, and UL's four word lists (read only: UL never writes a project file). The kernel accepts any well-formed pattern (the grammar above), so WHICH names a plugin may write is this
  * list's job, not the grammar's: `plugin-graph` finds a manifest whose grant is outside it. It is extended only by a kernel
  * change, reviewed as one, never by a manifest.
  */
@@ -48,6 +48,11 @@ export const PROJECT_FILES_ALLOWED: readonly string[] = [
   '.claude/settings.local.json',
   '.claude/skills/*/**',
   '.agents/skills/*/**',
+  // UL: a project's words, in these four places and no other (docs/ul.md).
+  'UL.yaml',
+  'docs/UL.yaml',
+  'docs/standards/UL.yaml',
+  'docs/domain/UL.yaml',
 ];
 
 /** Why a WELL-FORMED pattern is not one a manifest may declare, or `undefined` when it is on the allow-list. */

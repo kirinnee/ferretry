@@ -102,6 +102,60 @@ describe('changing a login from its page', () => {
     await view.unmount();
   });
 
+  it('sends a signed-in login to an address, says before Save what goes there, and takes it back', async () => {
+    const calls: Call[] = [];
+    const address = 'https://gateway.example';
+    const routes = {
+      [LIST]: loginList(login({ goesTo: {} })),
+      [GRANTS]: OPEN,
+      [STAGE]: staged({ kind: 'login.address', id: 'claude-you', address }),
+      [APPLY]: { outcome: 'applied' },
+    };
+    const view = await openPage(routes, calls);
+    expect(view.container.querySelector('[data-login-address] [data-change-submit]')).toBeNull();
+    await type(view.container.querySelector('#login-address-claude-you'), address);
+    expect(view.container.querySelector('[data-login-address-sends]')?.textContent).toContain(
+      'Your sign-in itself is sent',
+    );
+    expect(view.container.querySelector('[data-login-address-old]')).toBeNull();
+    await click(view.container.querySelector('[data-login-address] [data-change-submit]'), 'Save address');
+    await until(() => calls.some(call => call.route === APPLY), 'the apply');
+    expect(calls.find(call => call.route === STAGE)?.body).toEqual({
+      kind: 'login.address',
+      id: 'claude-you',
+      address,
+    });
+    await view.unmount();
+
+    const there = await openPage({ ...routes, [LIST]: loginList(login({ goesTo: { address } })) }, calls);
+    expect(there.container.querySelector('[data-login-address-old]')).toBeNull();
+    // Emptied or changed: before Save it says that a tool which runs may go on to the old one.
+    for (const [next, sends] of [
+      ['https://other.example', true],
+      ['', false],
+    ] as const) {
+      await type(there.container.querySelector('#login-address-claude-you'), next);
+      expect(there.container.querySelector('[data-login-address-sends]') !== null).toBe(sends);
+      expect(there.container.querySelector('[data-login-address-old]')?.textContent).toContain(
+        'may go on sending to the old address',
+      );
+    }
+    await click(there.container.querySelector('[data-login-address] [data-change-submit]'), 'Save address');
+    await until(() => calls.filter(call => call.route === STAGE).length === 2, 'the second stage');
+    expect(calls.filter(call => call.route === STAGE)[1]?.body).toEqual({
+      kind: 'login.address',
+      id: 'claude-you',
+      address: null,
+    });
+    await there.unmount();
+  });
+
+  it('offers no address on a login that names it among its variables', async () => {
+    const view = await openPage({ [LIST]: loginList(login()), [GRANTS]: OPEN });
+    expect(view.container.querySelector('[data-login-address]')).toBeNull();
+    await view.unmount();
+  });
+
   it('switches a login off with a reason and a wait, and back on', async () => {
     const calls: Call[] = [];
     const routes = {

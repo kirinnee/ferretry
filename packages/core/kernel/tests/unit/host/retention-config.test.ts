@@ -26,6 +26,19 @@ describe('retention.yaml', () => {
     expect(retentionRule(undefined, 'plugin-made')).toEqual({});
   });
 
+  test('a request that changes a time can say what holds for every kind, written or not', () => {
+    expect(RetentionConfigFile.inForce?.(undefined, {})).toEqual({ kinds: RETENTION_DEFAULTS });
+    expect(
+      RetentionConfigFile.inForce?.(file({ ferret: { archiveAfter: '24h' }, shed: { archiveAfter: '7d' } }), {}),
+    ).toEqual({
+      kinds: {
+        ...RETENTION_DEFAULTS,
+        ferret: { archiveAfter: '24h', deleteAfter: 'off' },
+        shed: { archiveAfter: '7d', deleteAfter: 'off' },
+      },
+    });
+  });
+
   test('ages are whole hours or days from 1h to 365d, or off', () => {
     expect(parse({ kinds: { ferret: { archiveAfter: '72h' } } }).success).toBe(true);
     expect(parse({ kinds: { ferret: { archiveAfter: '7d' } } }).success).toBe(true);

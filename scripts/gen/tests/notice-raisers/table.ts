@@ -114,6 +114,9 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   [`${P}plugins/plugin-host/daemon/lib/review.ts`]: {
     tests: [`${P}plugins/plugin-host/tests/unit/small-libs.test.ts`],
   },
+  [`${P}plugins/runtimes/daemon/lib/service/left-key-notice.ts`]: {
+    tests: [`${P}plugins/runtimes/tests/unit/lib/left-key.test.ts`],
+  },
   [`${P}plugins/tools/daemon/adapters/asks-needs.ts`]: {
     tests: [`${P}plugins/tools/tests/integration/adapters.test.ts`],
   },
@@ -168,6 +171,9 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   },
   'packages/plugins/accounts/daemon/lib/secure-copy/account-saves.ts': {
     tests: ['packages/plugins/accounts/tests/unit/daemon/secure-copy/account-saves.test.ts'],
+  },
+  'packages/plugins/access/daemon/lib/pair-asks/service.ts': {
+    tests: ['packages/plugins/access/tests/unit/daemon/pair-asks/words.test.ts'],
   },
   'packages/plugins/accounts/daemon/lib/sign-in-approval/asks.ts': {
     tests: ['packages/plugins/accounts/tests/unit/daemon/sign-in-tool.test.ts'],

@@ -361,6 +361,8 @@ describe('EXPLAIN QUERY PLAN', () => {
       ['children', childPageSql(true, 26), ['F1', 'F2']],
       ['children, first', childPageSql(false, 26), ['F1']],
       ['ferrets', ferretPageSql(2, true, 26), ['a', 'b', 'F1', 'a', 'b', 'F1']],
+      ['children, gone too', childPageSql(true, 26, true), ['F1', 'F2']],
+      ['ferrets, gone too', ferretPageSql(1, true, 26, true), ['a', 'F1', 'a', 'F1', '2026', '2027', 'a', 'a', 'F1']],
       ['ferret task ids', FERRET_TASK_IDS_SQL, ['a']],
       ['lane counts', LANE_COUNTS_SQL, [PROJECT]],
       ['delta rows', cardsByIdSql(3), ['F1', 'F2', 'F3']],
@@ -384,6 +386,8 @@ describe('EXPLAIN QUERY PLAN', () => {
     should(used.children).containEql('tasks_parent');
     should(used.ferrets).containEql('tasks_owner');
     should(used.ferrets).containEql('tasks_assignee');
+    should(used['children, gone too']).containEql('tasks_parent');
+    should(used['ferrets, gone too']).containEql('tasks_archived');
     should(used['ferret task ids']).containEql('INDEX tasks_owner').and.containEql('INDEX tasks_assignee');
     // The sorts that remain are the named ones: a ferret's few ids united (a project's lanes are grouped in index order).
     for (const name of [
@@ -391,6 +395,7 @@ describe('EXPLAIN QUERY PLAN', () => {
       'lane page, first',
       'children',
       'children, first',
+      'children, gone too',
       'delta rows',
       'delta archived',
       'delta ids',

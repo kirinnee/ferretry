@@ -580,7 +580,7 @@ restart ferrets, and a device narrowed off fleet use could still send to one. Th
 | `configure` | fork, move (+ `…/move/ask-to-stop-jobs`), handover (+ `…/handover/cancel`), `…/conversion-preview`, `POST /v1/ferrets` (start), `…/revoke-credential`, `POST` and `DELETE /v1/restarts`, `POST /v1/ferrets/:id/runtime` (the model/effort switch), and every other door that starts a ferret (below) |
 
 - **`use` is the everyday act, `configure` changes what the host runs.** Every default device holds both; a `--limited`
-  device holds `use` only, so it still sends, stops, resumes, renames, signals and pins, and can no longer start, fork,
+  device holds `use` only, so it still sends, stops, resumes, renames (its [tags](ferret-tags.md) included), signals and pins, and can no longer start, fork,
   move, hand over, revoke or restart a ferret. A governed caller needs the live step-up for every `configure` write, which
   an unlock holds (the ordinary rule); a `use` write needs nothing beyond the grant and the unlock.
 - **One act, every path.** Where an act is reached by more than one route the same demand is on all of them: the send path

@@ -443,6 +443,23 @@ describe('G162 Codex rollouts: transcriptBytes is a windowed, unmasked byte hand
     await writeFile(join(w.parent, 'fy', 'state', 'codex', 'rollouts', 'f1.json'), '{ not json');
     await expect(w.rollouts.bytes(F1)).resolves.toBeUndefined();
   });
+
+  test('the last turn is named from the rollout, and nothing is said once the file or its ownership record cannot be read', async () => {
+    const w = await world();
+    await w.rollouts.launched(w.specOf('f1'));
+    const target = join(w.agent('f1'), 'sessions', 'rollout-a.jsonl');
+    const turns = line('event_msg', { type: 'task_started' }) + line('event_msg', { type: 'turn_aborted' });
+    await writeFile(target, `${header('native-a', w.agent('f1'))}${turns}`);
+    expect(await w.rollouts.lastTurn(F1)).toBe('aborted');
+
+    // The proof is complete (it reads the clock last); the file goes before its end is read.
+    w.time.onNow = () => unlinkSync(target);
+    await expect(w.rollouts.lastTurn(F1)).resolves.toBeUndefined();
+    expect(w.time.onNow).toBeUndefined();
+
+    await writeFile(join(w.parent, 'fy', 'state', 'codex', 'rollouts', 'f1.json'), '{ not json');
+    await expect(w.rollouts.lastTurn(F1)).resolves.toBeUndefined();
+  });
 });
 
 describe('ports-pending: a secret the JSON would escape is masked in each entry, not in the page’s JSON', () => {

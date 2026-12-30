@@ -214,6 +214,8 @@ caller's reach is checked before the call meter is asked**: the meter's port doe
 
 ## From ask to merge (a task's page)
 
+Where the machine runs the `dora` plugin this section is not drawn: DORA's own (`docs/dora.md`) answers the same and more.
+
 A closed section on a task's page (`packages/plugins/rounds/app/features/ask-to-merged/`) answers where the time of ONE task went,
 from the day the task was made to the merge of its pull request. **It measures nothing and adds no route**: it reads the task, its
 history (at most 10 pages of 50), the assigned ferrets, the newest pull request's CI runs, the review rounds and the questions
