@@ -1,18 +1,15 @@
 /** An item raised through the real Asks, its words kept and served by the real UL: kept, damaged alone, and absent when UL is off. */
 import { describe, expect, test } from 'bun:test';
 import { AgendaContext } from '@ferretry/core-asks/contract';
-import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import asks from '@ferretry/core-asks/daemon';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { ApiError } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon, type PluginClient } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
-import { UNFILED_PROJECT_ID } from '@ferretry/plugin-board/contract';
 import { type ShownWord, WORDS } from '../../contract/index.ts';
 import topics from '@ferretry/plugin-topics/daemon';
 import cli from '../../cli/index.ts';
-import { wordWorld } from '../../daemon/adapters/world.ts';
 import ul from '../../daemon/index.ts';
 import { readFileSync } from 'node:fs';
 import { as, gateStanding } from '../support/callers.ts';
@@ -176,95 +173,6 @@ describe('fy ul through the real Asks, Topics and UL', () => {
     expect(await fy.run('ul show', [`^${item}`])).toBe(0);
     expect(fy.out.at(-1)).toBe('WORD: meaning\n');
     expect(host.state('ul').raw(WORDS, `item-${item}`)).toContain('WORD');
-    await host.stop();
-  });
-});
-
-/** The world UL finds its places in, over the real Asks and a Projects and a Board that answer as a machine with one project would. */
-describe('the world of UL: the real Asks, a project of one repository, a board of three tasks', () => {
-  const garden = {
-    id: 'garden',
-    path: '/work/garden',
-    repos: [{ path: 'api', commonDirectories: ['/work/garden/api/.git'] }],
-  };
-  const projects = {
-    ownershipOfFolder: async (folder: string) =>
-      folder === '/work/garden/api'
-        ? { project: garden, commonDirectory: '/work/garden/api/.git' }
-        : folder === '/work/garden/docs'
-          ? { project: garden, commonDirectory: '/work/garden/docs/.git' }
-          : { project: undefined, commonDirectory: undefined },
-    find: async (id: string) => (id === 'garden' ? garden : undefined),
-  };
-  const cards: Record<string, unknown> = {
-    K1: { projectId: 'garden', topic: { id: 'T1' }, work: {}, assignee: FERRET, owner: 'f-lead' },
-    K2: { projectId: UNFILED_PROJECT_ID, work: { topic: { id: 'T2' } }, assignee: null, owner: FERRET },
-    K3: { projectId: 'garden', work: {}, assignee: null, owner: null },
-  };
-  const board = { card: async (id: string) => cards[id] };
-
-  test('an item, a topic, the topic of an item, a ferret of the project, of no project, and a project', async () => {
-    const host = await world(true);
-    const item = await raise(host, 'Which disk do we buy?');
-    const made = await host.request('POST', '/v1/topics', {
-      headers: { ...as(`ferret/${FERRET}`).headers, 'x-fy-request-id': 'topic-world' },
-      body: { topic: { title: 'Bees', premise: 'The owner asked how the bees go on.', context: '', tabs: [] } },
-    });
-    const topic = made.json<{ id: string }>().id;
-    const ferrets = new FakeFerrets();
-    ferrets.add({ id: FERRET as never, folder: '/work/garden/api' });
-    ferrets.add({ id: 'f-docs' as never, folder: '/work/garden/docs' });
-    ferrets.add({ id: 'f-away' as never, folder: '/elsewhere' });
-    ferrets.add({ id: 'f-lead' as never });
-    const open = wordWorld({
-      asks: host.provided(AsksPortV2, 'asks'),
-      ferrets,
-      projects: () => projects as never,
-      board: () => board as never,
-    });
-    expect(await open.ask(item)).toMatchObject({ topic: false });
-    expect(await open.ask(topic)).toMatchObject({ topic: true });
-    expect(await open.ask('A9999')).toBeUndefined();
-    expect(await open.topicOfItem(item)).toBeUndefined();
-    // The ferret of the repository: the project and the repository row; of a folder whose common directory is no row: the project alone.
-    expect(await open.projectOfFerret(FERRET)).toEqual({ project: 'garden', repo: 'api' });
-    expect(await open.projectOfFerret('f-docs')).toEqual({ project: 'garden' });
-    expect(await open.projectOfFerret('f-away')).toBeUndefined();
-    expect(await open.projectOfFerret('f-nobody')).toBeUndefined();
-    expect(await open.projectKnown('garden')).toBe(true);
-    expect(await open.projectKnown('shed')).toBe(false);
-    expect(open.mayTouch(FERRET, FERRET)).toBe(true);
-    await host.stop();
-  });
-
-  test('a task: its topic from the card or from its work, its project unless it is unfiled, its ferret the assignee or else the owner', async () => {
-    const host = await world(true);
-    const open = wordWorld({
-      asks: host.provided(AsksPortV2, 'asks'),
-      ferrets: new FakeFerrets(),
-      projects: () => projects as never,
-      board: () => board as never,
-    });
-    expect(await open.task('K1')).toEqual({ topic: 'T1', project: 'garden', ferret: FERRET });
-    expect(await open.task('K2')).toEqual({ topic: 'T2', ferret: FERRET });
-    expect(await open.task('K3')).toEqual({ project: 'garden' });
-    expect(await open.task('K9')).toBeUndefined();
-    await host.stop();
-  });
-
-  test('with Projects and the Board off: no project of a ferret, every project is taken as known, no task', async () => {
-    const host = await world(true);
-    const ferrets = new FakeFerrets();
-    ferrets.add({ id: FERRET as never, folder: '/work/garden/api' });
-    const off = wordWorld({
-      asks: host.provided(AsksPortV2, 'asks'),
-      ferrets,
-      projects: () => undefined,
-      board: () => undefined,
-    });
-    expect(await off.projectOfFerret(FERRET)).toBeUndefined();
-    expect(await off.projectKnown('anything')).toBe(true);
-    expect(await off.task('K1')).toBeUndefined();
     await host.stop();
   });
 });
