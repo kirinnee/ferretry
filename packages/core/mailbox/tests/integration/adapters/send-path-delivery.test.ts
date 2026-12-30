@@ -14,7 +14,7 @@ import type { LedgerRecord, QueuedMessage, SendResult, SendTarget } from '../../
 import { NOT_READY_SENTENCES, UnreadableComposer } from '../../../contract/lib/send/harness-seam.ts';
 import { typingSenderOf } from '../../../contract/lib/queue/delivery.ts';
 import { sendAcceptance } from '../../../daemon/lib/attempts/acceptance.ts';
-import { parseSessionId } from '../../../contract/index.ts';
+import { OWNER_FIRST_MS, parseSessionId } from '../../../contract/index.ts';
 import { at } from '../../support/instant.ts';
 
 /**
@@ -463,6 +463,24 @@ describe('SendPathDeliveryView', () => {
     should(await at(false, async () => 'after-turn')).deepEqual(neither);
     should(await at(true, async () => 'shut')).deepEqual(neither);
     should(await at(true, async () => await Promise.reject(new Error('no seam')))).deepEqual(neither);
+  });
+
+  it('should put the owner first for a while after their stop, only where messages wait for the turn', async () => {
+    const at = async (gate: 'after-turn' | 'shut' | undefined, stoppedAt: number | undefined) =>
+      (
+        await new SendPathDeliveryView(
+          { read: async () => target },
+          { observe: async () => ({ ...pane, activeWork: false }), queueGate: async () => gate },
+          { launching: () => false },
+          { ownerStoppedAt: () => stoppedAt },
+        ).view(ID)
+      ).ownerFirstUntil;
+
+    should(await at('shut', 1_000)).equal(1_000 + OWNER_FIRST_MS);
+    // The stop is on the screen before it is in the log: nothing slips in between.
+    should(await at('after-turn', 1_000)).equal(1_000 + OWNER_FIRST_MS);
+    should(await at('shut', undefined)).be.undefined();
+    should(await at(undefined, 1_000)).be.undefined();
   });
 
   it('should refuse a session with no record', async () => {

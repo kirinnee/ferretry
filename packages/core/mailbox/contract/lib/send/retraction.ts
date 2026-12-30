@@ -156,6 +156,8 @@ export type StopCause = InterruptCause | 'person';
 export interface RecordedStop {
   readonly atMs: number;
   readonly cause: StopCause;
+  /** The owner pressed it (Stop, or their voice), and it ended a turn: their next words are on the way. */
+  readonly byOwner?: true;
 }
 
 /** The record of the daemon's own turn stops, newest per session: written by every stop, read by the send path. */
@@ -166,9 +168,14 @@ export class InterruptCauseLog implements SendInterruptCauses {
    * A stop pressed at `atMs`; `undefined` is a person's (or any caller's that named no cause). Answers the stop it
    * replaced, for {@link restore} when this one turns out never to have been pressed.
    */
-  stopped(id: SessionId, atMs: number, cause: InterruptCause | undefined): RecordedStop | undefined {
+  stopped(
+    id: SessionId,
+    atMs: number,
+    cause: InterruptCause | undefined,
+    byOwner = false,
+  ): RecordedStop | undefined {
     const before = this.last.get(id);
-    this.last.set(id, { atMs, cause: cause ?? 'person' });
+    this.last.set(id, { atMs, cause: cause ?? 'person', ...(byOwner ? { byOwner: true as const } : {}) });
     return before;
   }
 
@@ -181,5 +188,11 @@ export class InterruptCauseLog implements SendInterruptCauses {
   stoppedSince(id: SessionId, sinceMs: number): StopCause | undefined {
     const stop = this.last.get(id);
     return stop !== undefined && stop.atMs >= sinceMs ? stop.cause : undefined;
+  }
+
+  /** When the owner stopped this session's turn, while that is its newest stop; `undefined` otherwise. */
+  ownerStoppedAt(id: SessionId): number | undefined {
+    const stop = this.last.get(id);
+    return stop?.byOwner === true ? stop.atMs : undefined;
   }
 }
