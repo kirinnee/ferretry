@@ -116,8 +116,8 @@ export interface ItemPartsProps {
   readonly daemon: string;
   /** The first tab, "Now": what the ferret says, the question last with its answers. Absent: the row holds the pages alone. */
   readonly children?: ReactNode;
-  /** Stands under what "Now" says. It makes no "Now" by itself, and may come and go: what is typed above it stays. */
-  readonly underNow?: ReactNode;
+  /** The first line of "Now". It makes no "Now" by itself, and may come and go: what is typed under it stays. */
+  readonly overNow?: ReactNode;
   /** The steps of a to-do: the tab "To do", right after the first. */
   readonly todo?: ReactNode;
   /** Whose item it is: where a task's document leads to its task. */
@@ -425,7 +425,7 @@ export function ItemParts({
   read,
   daemon,
   children,
-  underNow,
+  overNow,
   todo,
   ferret,
   overPlan,
@@ -450,9 +450,17 @@ export function ItemParts({
   const base = useId();
   const cards = useMergeCardsHere();
   /** The tab a press opened, in this very item: the next one opens where it begins. */
-  const [opened, setOpened] = useState({ item: read.id, id: '' });
+  const [opened, setOpened] = useState<{
+    readonly item: string;
+    readonly id: string;
+    /** The document it shows: its ferret may write the item again under the reader and give that tab another name. */
+    readonly shows?: { readonly work: string; readonly task: string } | undefined;
+  }>({ item: read.id, id: '' });
   const shown = opened.item === read.id ? opened.id : '';
-  const setShown = (id: string): void => setOpened({ item: read.id, id });
+  const setShown = (id: string): void => {
+    const tab = tabs.find(each => each.id === id);
+    setOpened({ item: read.id, id, shows: tab?.kind === 'work' ? { work: tab.work, task: tab.task } : undefined });
+  };
   /** The group whose small list of pages is open, and the page last read in each group. */
   const [listed, setListed] = useState<string | undefined>();
   const [lastRead, setLastRead] = useState<Record<string, string>>({});
@@ -499,8 +507,8 @@ export function ItemParts({
   const has = (node: ReactNode): boolean => node !== undefined && node !== null && node !== false;
   const now = (
     <>
+      {overNow}
       {children}
-      {underNow}
     </>
   );
   /** The parts the page hands in, which stay mounted and stand before the pages. */
@@ -518,7 +526,12 @@ export function ItemParts({
   useEffect(() => {
     if (opening !== undefined) setFirst(held => (held?.item === read.id ? held : { item: read.id, id: opening }));
   }, [read.id, opening]);
-  const selected = [...tabs, ...parts].some(each => each.id === shown) ? shown : (opening ?? '');
+  const renamed = (): string | undefined =>
+    opened.item !== read.id || opened.shows === undefined
+      ? undefined
+      : tabs.find(each => each.kind === 'work' && each.work === opened.shows?.work && each.task === opened.shows.task)
+          ?.id;
+  const selected = [...tabs, ...parts].some(each => each.id === shown) ? shown : (renamed() ?? opening ?? '');
   const tab = tabs.find(each => each.id === selected);
   const turn = go?.turn;
   // biome-ignore lint/correctness/useExhaustiveDependencies: asked for once a turn, whatever else is drawn anew

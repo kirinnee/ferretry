@@ -17,13 +17,15 @@ import {
   requireOwnerOrRaiser,
   topicReference,
 } from '../../../contract/v2/index.ts';
-import { type NearCandidate, nearItem, nearSentence } from '../near.ts';
+import { type NearCandidate, type NearVerdict, nearItems, nearRefusal } from '../near.ts';
 import { idText } from '../store/rows.ts';
 import { projectionOfTopic, isExisting, keepingGoal } from './existing.ts';
 import { type ObjectWrite, projectionOf } from './statements.ts';
 import { numberOf, whoOf } from './service-parts.ts';
 import { fitsOrRefuse, objectOf, createdOf, replacedOf, replacedExistingOf } from './write-parts.ts';
 import type { TopicsContext } from './context.ts';
+import { maskedTexts, newestOfNeighbours, ofNeighbours, OTHERS_READ } from './neighbours.ts';
+import { standing } from './other-questions.ts';
 
 export async function createTopic(
   ctx: TopicsContext,
@@ -31,7 +33,7 @@ export async function createTopic(
   input: TopicCreate,
   meta: RequestMeta,
   raiseKey?: string,
-  /** A ferret's own topic is compared with its open ones: on for a ferret (never the owner, never a plugin's raise key) unless a rig says false. */
+  /** A ferret's own topic is compared with the open ones, its own and other ferrets' newest: on for a ferret (never the owner, never a plugin's raise key) unless a rig says false. */
   options: { readonly near?: boolean } = {},
 ): Promise<{ readonly id: AskId; readonly etag: string }> {
   const parsed = TopicCreateSchema.parse(input);
@@ -57,39 +59,115 @@ export async function createTopic(
       ? {
           near: {
             reason: parsed.newItem?.reason,
-            sentence: async () => {
-              const verdict = nearItem(
-                { title: write.title, ask: write.premise, from: by, card: undefined },
-                await nearOpen(ctx, by, 'topic', undefined),
-              );
-              return verdict === undefined
-                ? undefined
-                : nearSentence(verdict, topicReference(verdict.item.id), 'fy', 'topic');
-            },
+            sentence: async () =>
+              await topicRefusal(
+                ctx,
+                nearItems(
+                  { title: write.title, ask: write.premise, from: by, card: undefined },
+                  await nearTopics(ctx, by),
+                ),
+              ),
           },
         }
       : {}),
   });
 }
 
-/** The open topics `by` raised (index `asks_raiser`), newest first, at most 50: what a near check compares a new topic with. */
-export async function nearTopics(ctx: TopicsContext, by: string): Promise<readonly NearCandidate[]> {
-  return await nearOpen(ctx, by, 'topic', undefined);
+/** The verdicts as a refusal may show them: the words of another ferret with every saved secret masked, and whether that ferret has ended. */
+const readable = async (ctx: TopicsContext, verdicts: readonly NearVerdict[]): Promise<readonly NearVerdict[]> => {
+  const theirs = verdicts.filter(verdict => !verdict.own);
+  const masked = await maskedTexts(
+    ctx,
+    theirs.flatMap(({ item }) => [item.title, item.ask]),
+  );
+  const stands = await Promise.all(
+    theirs.map(async ({ item }) => (item.from === undefined ? undefined : await standing(ctx, item.from))),
+  );
+  return verdicts.map(verdict => {
+    const at = theirs.indexOf(verdict);
+    if (at < 0) return verdict;
+    const words = { title: masked[at * 2] ?? '', ask: masked[at * 2 + 1] ?? '' };
+    const stand = stands[at];
+    const gone = stand?.state === 'ended-led' ? { above: stand.above } : stand?.state === 'ended' ? {} : undefined;
+    return { ...verdict, item: { ...verdict.item, ...words, ...(gone === undefined ? {} : { gone }) } };
+  });
+};
+
+/** The refusal that names open topics, as `fy` takes one: `T12`. */
+export const topicRefusal = async (
+  ctx: TopicsContext,
+  verdicts: readonly NearVerdict[],
+  door: 'item' | 'old' = 'old',
+): Promise<string | undefined> =>
+  nearRefusal(
+    await readable(ctx, verdicts),
+    item => topicReference(item.id as AskId),
+    () => 'topic',
+    door,
+  );
+
+/** The refusal that names open items (and agendas in the old words, which keep their own verbs). */
+export const itemRefusal = async (
+  ctx: TopicsContext,
+  verdicts: readonly NearVerdict[],
+  door: 'item' | 'old' = 'old',
+): Promise<string | undefined> =>
+  nearRefusal(
+    await readable(ctx, verdicts),
+    item => `^${item.id}`,
+    item => (item.page === true ? 'item' : 'agenda'),
+    door,
+  );
+
+const TOPICS_READ = 'SELECT id, title, why, raiser FROM asks WHERE';
+const OPEN_TOPICS = "kind = 'topic' AND state = 'open' AND raised_by = 'agent' AND raise_key IS NULL";
+/** The open topics `by` raised, newest first (index `asks_raiser`). */
+export const OWN_TOPICS_SQL = `${TOPICS_READ} raiser = ? AND ${OPEN_TOPICS} ORDER BY id DESC LIMIT 50`;
+/** The newest open topics of every other ferret (index `asks_topics`, which holds topics alone, in this order: no scan and no sort). */
+export const OTHER_TOPICS_SQL = `${TOPICS_READ} ${OPEN_TOPICS} AND raiser <> ? ORDER BY id DESC LIMIT ${String(OTHERS_READ)}`;
+
+/** An open topic as these reads give it. */
+interface TopicRow {
+  readonly id: number;
+  readonly title: string;
+  readonly why: string;
+  readonly raiser: string;
 }
+
+/** The newest open topics of every other ferret, whatever its project. */
+export const othersTopics = async (ctx: TopicsContext, by: string): Promise<readonly TopicRow[]> =>
+  await ctx.deps.store.rows<TopicRow>({ sql: OTHER_TOPICS_SQL, params: [by] });
+
+/** What a near check compares a new topic of `by` with: its own open ones and those of the other ferrets of its project, at most 50 of each, newest first. */
+export async function nearTopics(ctx: TopicsContext, by: string): Promise<readonly NearCandidate[]> {
+  const [own, others] = await Promise.all([
+    ctx.deps.store.rows<TopicRow>({ sql: OWN_TOPICS_SQL, params: [by] }),
+    othersTopics(ctx, by).then(async rows => await newestOfNeighbours(ctx, by, rows)),
+  ]);
+  return [...own, ...others].map(row => ({
+    id: idText(row.id),
+    title: row.title,
+    ask: row.why,
+    from: row.raiser,
+    card: undefined,
+  }));
+}
+
+/** The newest open items of every other ferret (index `asks_sweep`: what is open has no closing time, so the rows stand in the order of their ids). */
+export const OTHER_ITEMS_SQL = `SELECT a.id, a.title, a.why, a.raiser, o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, a.waiting = 'ferret' AS answered FROM asks a INDEXED BY asks_sweep CROSS JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.state = 'open' AND a.closed_at IS NULL AND a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND a.raiser <> ? ORDER BY a.id DESC LIMIT ${String(OTHERS_READ)}`;
 
 /** How long an answered question is still the one a new item may repeat: three days, a weekend with its evening before. */
 const ANSWERED_FOR_MS = 72 * 60 * 60 * 1_000;
 
 /**
- * What a new topic or agenda of `by` may repeat. Topics: its own open ones. Agendas: the open ferret-made agendas of ANY ferret on the topic
- * (the topic is in the query, so nothing is cut before the topic is looked at); with no topic, its own open ones on every topic and on none.
+ * What a new agenda of `by` may repeat: the open ferret-made agendas on the topic (the topic is in the query, so nothing is cut before the topic
+ * is looked at), its own open ones on every topic and on none, and the newest open ones of the other ferrets of its project, wherever they stand.
  * A plugin's or the machine's agenda is never compared. With the open ones come those the owner answered in the last {@link ANSWERED_FOR_MS}:
  * what came of an answer, and what is asked anew, go on that same item. A Got it they pressed is over, so it is not one of them.
  */
 export async function nearOpen(
   ctx: TopicsContext,
   by: string,
-  kind: 'topic' | 'agenda',
   topic: string | undefined,
 ): Promise<readonly NearCandidate[]> {
   type Row = {
@@ -101,6 +179,11 @@ export async function nearOpen(
     has_page: number | null;
     answered: number;
   };
+  const others = await newestOfNeighbours(
+    ctx,
+    by,
+    await ctx.deps.store.rows<Row>({ sql: OTHER_ITEMS_SQL, params: [by] }),
+  );
   // The open ones come first, so what was answered never takes the place of one that is open.
   const order = "ORDER BY a.state = 'open' DESC, a.id DESC LIMIT 50";
   const since = new Date(Date.parse(ctx.deps.clock.now()) - ANSWERED_FOR_MS).toISOString();
@@ -108,36 +191,30 @@ export async function nearOpen(
     "SELECT a.id, a.title, a.why, a.raiser, o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, (a.state = 'answered' OR a.waiting = 'ferret') AS answered FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND (a.state = 'open' OR (a.state = 'answered' AND a.close_reason IS NULL AND o.action IS NOT 'got-it' AND a.closed_at >= ?))";
   const { store } = ctx.deps;
   const rows: readonly Row[] =
-    kind === 'agenda' && topic === undefined
+    topic === undefined
       ? // A new topic with its first item, or an item with no topic: every topic of this ferret, the same joins (an item is told from an old agenda, a Request is never compared).
         await store.rows<Row>({ sql: `${base} AND a.raiser = ? ${order}`, params: [since, by] })
-      : kind === 'agenda'
-        ? [
-            // Any ferret's open agendas on this topic, and this ferret's own on any topic: two reads, each cut at 50.
-            ...(await store.rows<Row>({
-              sql: `${base} AND o.topic_id = ? ${order}`,
-              params: [since, Number((topic as string).slice(1))],
-            })),
-            ...(await store.rows<Row>({
-              sql: `${base} AND a.raiser = ? ${order}`,
-              params: [since, by],
-            })),
-          ]
-        : (
-            await store.rows<{ id: number; title: string; why: string; raiser: string }>({
-              sql: "SELECT id, title, why, raiser FROM asks WHERE raiser = ? AND kind = ? AND state = 'open' AND raised_by = 'agent' AND raise_key IS NULL ORDER BY id DESC LIMIT 50",
-              params: [by, kind],
-            })
-          ).map(row => ({ ...row, topic_id: null, has_page: 0, answered: 0 }));
+      : [
+          // Any ferret's open agendas on this topic, and this ferret's own on any topic: two reads, each cut at 50.
+          ...(await store.rows<Row>({
+            sql: `${base} AND o.topic_id = ? ${order}`,
+            params: [since, Number(topic.slice(1))],
+          })),
+          ...(await store.rows<Row>({
+            sql: `${base} AND a.raiser = ? ${order}`,
+            params: [since, by],
+          })),
+        ];
   const seen = new Set<number>();
-  return rows
+  return [...(await ofNeighbours(ctx, by, rows)), ...others]
     .filter(row => !seen.has(row.id) && seen.add(row.id))
     .map(row => ({
       id: idText(row.id),
       title: row.title,
       ask: row.why,
       from: row.raiser,
-      card: row.topic_id === null ? topic : idText(row.topic_id),
+      // An item on no topic stands under its own number (`no-topic.ts`), so it is never on this one. Only a row from before that has none at all.
+      card: row.topic_id === null ? (row.raiser === by ? topic : undefined) : idText(row.topic_id),
       ...(row.has_page === 1 ? { page: true } : {}),
       ...(row.answered === 1 ? { answered: true } : {}),
     }));
@@ -187,7 +264,7 @@ export async function replaceTopic(
         urgency: row.urgency,
       };
       // An archived topic written again is back (nothing was deleted).
-      return { write, reopen: row.state === 'archived' };
+      return { write, reopen: row.state === 'archived', spoke: isOwner(by) };
     },
   );
 }

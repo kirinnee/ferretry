@@ -513,11 +513,12 @@ export class JobService {
     const [live, rows] = await Promise.all([this.liveAttachments(session.id), this.rows(session.id)]);
     const found = new Map(rows.map(row => [row.meta.id, row]));
     // The gate trusts this list, so each entry's FILE is re-proved now (not only when it registered): the process must still
-    // run the executable it registered with, and that must still be the daemon-known `fy`. Anything unreadable drops out.
-    const trusted = await this.proof.trustedExecutables().catch(() => [] as readonly string[]);
+    // run the executable it registered with. That one was the daemon-known `fy` when it registered, or there would be no entry; it
+    // is NOT asked to be today's, for an update of this machine puts another file there while the attachment goes on as it was.
+    // Anything unreadable drops out.
     const proven = await Promise.all(
       live.map(async entry => {
-        if (entry.executable === undefined || !trusted.includes(entry.executable)) return undefined;
+        if (entry.executable === undefined) return undefined;
         const now = await this.proof.executableOf(entry.pid).catch(() => 'unknown' as const);
         return now === entry.executable ? entry : undefined;
       }),

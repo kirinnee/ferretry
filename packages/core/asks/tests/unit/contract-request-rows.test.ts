@@ -1,6 +1,13 @@
 /** Which row is a Request: the program's word (kind, or raiser and raise key), never a ferret's, and how a Request and its twins find each other. */
 import { describe, expect, test } from 'bun:test';
-import { oneOffKey, oneOffTopicKey, requestFlag, requestMark, type RequestRowFacts } from '../../contract/v2/index.ts';
+import {
+  oneOffKey,
+  oneOffTopicKey,
+  requestFlag,
+  requestMark,
+  type RequestRowFacts,
+  ringsAsNotice,
+} from '../../contract/v2/index.ts';
 
 const facts = (raiser: string, raiseKey: string | null, extra: Partial<RequestRowFacts> = {}): RequestRowFacts => ({
   type: 'task',
@@ -78,6 +85,36 @@ describe('requestMark', () => {
     expect(requestMark(facts('logins', null, { type: 'topic' }))).toBeUndefined();
     expect(requestMark(facts('kernel', null, { type: 'topic' }))).toBeUndefined();
     expect(requestMark(facts('logins', null, { type: 'notice' }))).toBeUndefined();
+  });
+});
+
+describe('what rings the phone by its weight', () => {
+  const rings = (row: RequestRowFacts, urgency: number): boolean =>
+    ringsAsNotice({ ...row, ...requestFlag(row), urgency });
+
+  test('a line of the program that only tells does from 2 on', () => {
+    const line = facts('board', 'board.not-shown:A7:1', { type: 'agenda' });
+    expect([1, 2, 3].map(urgency => rings(line, urgency))).toEqual([false, true, true]);
+  });
+
+  test('no Request does, whoever raises it and whatever it weighs', () => {
+    for (const [raiser, key] of [
+      ['kernel', 'config-held:ab12'],
+      ['kernel', 'config-held-set:f1'],
+      ['kernel', 'ferret-ask:7'],
+      ['access', 'pair-ask:7'],
+      ['logins', null],
+    ] as const)
+      expect(
+        [2, 3].map(urgency => rings(facts(raiser, key, { type: 'agenda' }), urgency)),
+        `${raiser} ${String(key)}`,
+      ).toEqual([false, false]);
+  });
+
+  test('a notice does as it always did, and an item of a ferret never', () => {
+    expect(rings(facts('usage', 'usage.low:1', { type: 'notice' }), 2)).toBe(true);
+    expect(rings(facts('usage', 'usage.low:1', { type: 'notice' }), 1)).toBe(false);
+    expect(rings(facts('f1', null, { type: 'agenda', raisedBy: 'agent' }), 3)).toBe(false);
   });
 });
 

@@ -11,7 +11,7 @@
  * daemon answers a repeat from its first result.
  */
 
-import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
+import { type ItemAct, MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
 import {
   AgendaOutbox,
   type AgendaOutboxBackend,
@@ -19,21 +19,25 @@ import {
   type AgendaOutboxOptions,
   type AgendaOutboxRefusal,
   type AgendaOutboxRequest,
+  type AgendaOutboxSubmit,
+  type LandedStore,
   MAY_HAVE_APPLIED,
   MemoryAgendaOutboxBackend,
   SETTLED_ELSEWHERE,
   TAKEN_BACK,
 } from '../features/outbox/agenda-outbox.ts';
+import { DeviceReplies } from '../features/outbox/device-replies.ts';
 import { browserAgendaOutboxBackend } from '../features/outbox/agenda-outbox-storage.ts';
 import type { AskRow } from '../../contract/index.ts';
 import { forgetKept, peekKept, putKept } from '../hooks/use-kept.ts';
 import { type AgendaCall, agendaCall, DaemonResponseError, requestIdHeaders } from './agenda-call.ts';
-import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from './agenda-round.ts';
+import { type AgendaRoundReply, lastRoundOf, readAgendaRound } from './agenda-round.ts';
 import { closedSentence, notCountedFacts } from './change-words.ts';
 import { dismissNotCounted, type NotCounted, tellNotCounted } from '../shell.ts';
 import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';
 import type { AskStore } from './ask-store.ts';
 import type { DaemonId } from './machine.ts';
+import { type RoundAsRead, toldOfAnswer, toldOfItemAct, toldOfMore } from './told-reply.ts';
 import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
 
 /** How an answer ended for the screen that gave it; `undone`: the owner took it back before it was sent. */
@@ -83,10 +87,15 @@ const hides = (request: AgendaOutboxRequest): boolean =>
 
 export class AgendaAnswers {
   readonly outbox: AgendaOutbox;
+  /** The same answers as their ferrets' chats draw them, from the press on. */
+  readonly replies: DeviceReplies;
   /** The rows hidden by a posted answer: what goes back into the lists when the machine says no. */
   readonly #rows = new Map<string, AskRow>();
   /** The items whose last answer was taken back: their words are drafts again. */
   readonly #undone = new Set<string>();
+
+  /** What each machine calls this device. */
+  readonly #called = new Map<DaemonId, string>();
 
   constructor(
     private readonly store: AskStore,
@@ -96,13 +105,15 @@ export class AgendaAnswers {
       readonly backend?: AgendaOutboxBackend;
     } = {},
   ) {
+    // No IndexedDB: the answer still goes out from this page, but nothing is kept (the card says so).
+    const backend = options.backend ?? browserAgendaOutboxBackend() ?? new MemoryAgendaOutboxBackend(false);
     this.outbox = new AgendaOutbox({
       ...options,
-      // No IndexedDB: the answer still goes out from this page, but nothing is kept (the card says so).
-      backend: options.backend ?? browserAgendaOutboxBackend() ?? new MemoryAgendaOutboxBackend(false),
+      backend,
       resolve: () => ({
         send: (entry, signal) => this.#send(entry, signal),
       }),
+      onOver: (entry, answer, sure) => this.replies.over(entry, answer, sure),
       // An answer queued before a reload reaches the daemon with nobody waiting: the lists are read again.
       onAcknowledged: entry => this.#taken(entry.daemonId as DaemonId, entry.itemId, entry.drafts),
       onRefused: entry => this.#putBack(entry),
@@ -111,6 +122,16 @@ export class AgendaAnswers {
         this.#putBack(entry);
       },
     });
+    const { now, setTimer, clearTimer } = options;
+    this.replies = new DeviceReplies(
+      this.outbox,
+      {
+        ...(now === undefined ? {} : { now }),
+        ...(setTimer === undefined ? {} : { setTimer }),
+        ...(clearTimer === undefined ? {} : { clearTimer }),
+      },
+      keepsLanded(backend) ? backend : undefined,
+    );
   }
 
   /**
@@ -119,6 +140,7 @@ export class AgendaAnswers {
    */
   async start(): Promise<void> {
     await this.outbox.load();
+    await this.replies.load();
     for (const entry of this.outbox.snapshot())
       if (entry.itemId !== undefined && hides(entry.request))
         this.store.settle(entry.daemonId as DaemonId, entry.itemId as AskRow['id']);
@@ -245,11 +267,38 @@ export class AgendaAnswers {
   reply(
     daemon: DaemonId,
     ask: Answered,
-    round: Pick<AgendaRound, 'etag'>,
+    round: RoundAsRead,
     reply: AgendaRoundReply,
     drafts?: AgendaOutboxEntry['drafts'],
   ): Promise<PostedAnswer> {
-    return this.post(daemon, ask, { route: 'round', body: { etag: round.etag, reply } }, drafts);
+    const told = toldOfAnswer(ask, round, reply);
+    return this.post(daemon, ask, { route: 'round', body: { etag: round.etag, reply } }, drafts, undefined, () => told);
+  }
+
+  /** What this device is called at a machine (its pairing's id), or `undefined` once it is not paired there any more. */
+  calledAt(daemon: DaemonId, deviceId: string | undefined): void {
+    if (deviceId === undefined) this.#called.delete(daemon);
+    else this.#called.set(daemon, deviceId);
+  }
+
+  /** What an answer tells its ferret, by the caller who read the round, or for an act by what the act itself says. */
+  #told(
+    daemon: DaemonId,
+    ask: Answered,
+    request: AgendaOutboxRequest,
+    told?: AgendaOutboxSubmit['told'],
+  ): Pick<AgendaOutboxSubmit, 'told'> {
+    if (told !== undefined) return { told };
+    return request.route === 'act' && isRow(ask)
+      ? {
+          told: toldOfItemAct(
+            ask,
+            request.body as ItemAct,
+            this.#called.get(daemon),
+            lastRoundOf(this.clientFor(daemon), ask.id),
+          ),
+        }
+      : {};
   }
 
   /** One more line on the item this device has just answered with words: it follows that answer to the same ferret, on the same road. */
@@ -257,7 +306,14 @@ export class AgendaAnswers {
     const key = moreWordsKey(daemon, ask.id);
     const kept = inLines(peekKept(this.store, key), words);
     putKept(this.store, key, kept);
-    return this.post(daemon, ask, { route: 'more', body: { more: words } }, { [key]: kept });
+    return this.post(
+      daemon,
+      ask,
+      { route: 'more', body: { more: words } },
+      { [key]: kept },
+      undefined,
+      toldOfMore(ask, words),
+    );
   }
 
   /** The lines a page closed over before this device had stored them: they stand with the item's words again. Asked as the item opens. */
@@ -287,6 +343,7 @@ export class AgendaAnswers {
     request: AgendaOutboxRequest,
     drafts?: AgendaOutboxEntry['drafts'],
     holdMs?: number,
+    told?: AgendaOutboxSubmit['told'],
   ): Promise<PostedAnswer> {
     // A secret prompt takes no words here: refused before it is hidden, sent or stored (the outbox keeps every body it is given).
     if (ask.type === 'input' && (request.route !== 'act' || carriesWords(request.body as AnswerBody)))
@@ -305,6 +362,7 @@ export class AgendaAnswers {
       ...(ask.title === undefined ? {} : { title: ask.title }),
       ...(drafts === undefined ? {} : { drafts }),
       request,
+      ...this.#told(daemon, ask, request, told),
       leaves: true,
       ...(holdMs === undefined ? {} : { holdMs }),
     });
@@ -351,6 +409,7 @@ export class AgendaAnswers {
         ferretId: viaMachine ? MACHINE_AGENDA_ID : boardOf(ask),
         itemId: ask.id,
         request: { route: 'act', body },
+        ...this.#told(daemon, ask, { route: 'act', body }),
       });
       const answer = await sent.settled;
       this.store.confirm(daemon, ask.id);
@@ -364,6 +423,10 @@ export class AgendaAnswers {
     }
   }
 }
+
+/** Whether a store can also keep what the machine has taken and the chat has not shown. */
+const keepsLanded = (backend: AgendaOutboxBackend): backend is AgendaOutboxBackend & LandedStore =>
+  'landed' in backend && typeof backend.landed === 'function';
 
 /** Whether words went beside the answer. */
 const sentWordsOf = (body: unknown): boolean => {

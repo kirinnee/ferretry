@@ -42,6 +42,8 @@ export type WorkTriageRequestInput = z.input<typeof WorkTriageRequestSchema>;
 export const WorkTriageNewRequestSchema = WorkTriageRequestSchema.omit({ lessRisk: true, loop: true }).extend({
   /** The words of the wish, as they stand in a message of the owner's; absent: the newest message that asks for something. */
   ask: z.string().trim().min(1).max(MAX_TASK_BRIEF_LENGTH).optional(),
+  /** Why it is another thing than the open task it looks like: it is made then, and this stands in its story. */
+  another: WorkReasonSchema.optional(),
 });
 export type WorkTriageNewRequest = z.infer<typeof WorkTriageNewRequestSchema>;
 export type WorkTriageNewRequestInput = z.input<typeof WorkTriageNewRequestSchema>;

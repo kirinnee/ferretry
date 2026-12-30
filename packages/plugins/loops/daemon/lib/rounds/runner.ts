@@ -108,6 +108,8 @@ export interface RunnerDeps {
   readonly commands: RoundCommands;
   readonly wake: RoundWake;
   readonly limits: RoundLimits;
+  /** What other plugins tell a reviewer of a task; it never rejects. Absent, or `undefined`: nobody adds. */
+  readonly border?: (task: string, project: string) => Promise<string | undefined>;
   /** Stops what an ended run leaves behind: its roles and everybody started below them (`run-family.ts`). */
   readonly family: Pick<RunFamily, 'look' | 'helpersOf'>;
   readonly nowMs: () => number;
@@ -1087,6 +1089,7 @@ export class RoundRunner {
     if (runtime === undefined) return await this.end(run, 'stopped', 'a reviewer has no runtime to run on');
     const decision = await this.decisionOf(run);
     const suffix = checkpoint.visit === 1 ? '' : `:v${String(checkpoint.visit)}`;
+    const border = await this.deps.border?.(run.task, run.project);
     return await this.startRole(step, { slot: seatOf(slot), visit: checkpoint.visit, role: 'reviewer' }, async () => ({
       requestId: `round:${run.task}:${String(round.n)}:${seatOf(slot)}${suffix}`,
       runtime,
@@ -1101,6 +1104,7 @@ export class RoundRunner {
         openIssues: checkpoint.openIssues,
         needs: (await this.ledgerOf(run, step.facts)).open,
         ...(decision === undefined ? {} : { decision }),
+        ...(border === undefined ? {} : { border }),
       }),
     }));
   }

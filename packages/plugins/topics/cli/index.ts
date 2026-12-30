@@ -74,6 +74,16 @@ export default implementCli(manifest, {
         'topic pin <id> <text>': run((c, v) => c.changeTopic(id(v), 'pin', v.args[1] as string)),
         'topic close <id>': run((c, v) => c.closeTopic(id(v), word(v, 'why'))),
         'topic open <id>': run((c, v) => c.openTopic(id(v))),
+        'topic merge': run((c, v) =>
+          word(v, 'undo') === undefined
+            ? c.mergeTopics(
+                v.args.map(arg => requireTopicId(arg)),
+                requireTopicId(word(v, 'into')),
+                word(v, 'why'),
+              )
+            : c.unmergeTopic(requireTopicId(word(v, 'undo'))),
+        ),
+        'topic delete <id>': run((c, v) => c.deleteTopic(id(v), word(v, 'why'))),
         'topic unpin <id> <pin-id>': run((c, v) => c.changeTopic(id(v), 'unpin', v.args[1] as string)),
       },
     };

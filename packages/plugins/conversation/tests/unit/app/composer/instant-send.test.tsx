@@ -2,12 +2,14 @@ import { nextTurn, pageClock } from '../../../support/app/page-clock.ts';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { DaemonCallError, writeMdComposePref } from '@ferretry/app';
 import { ensureDom, render, run, runAsync } from '@ferretry/app/testing';
+import { aboutItemText } from '@ferretry/core-asks/contract/v2';
 import type { ReactElement } from 'react';
 import { sendReceipt } from '../../../../app/chat/send-receipt-model.ts';
 import { Composer } from '../../../../app/composer/composer.tsx';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
-import { tabClosed } from '../../../../app/composer/instant-send.ts';
-import { daemonConnection } from '../../../../app/composer/seam.ts';
+import { startSend, tabClosed } from '../../../../app/composer/instant-send.ts';
+import { aboutOf, clientAbout, daemonConnection, referencesOf } from '../../../../app/composer/seam.ts';
+import type { ComposerApi } from '../../../../app/composer/composer-api.ts';
 import { MemoryOutboxBackend, type OutboxSender, SendOutbox } from '../../../../app/composer/send-outbox.ts';
 import {
   createDaemonOutbox,
@@ -212,6 +214,7 @@ const mount = async (
   store = new DaemonDraftStore(new Memory()),
   outboxRead = true,
   keptNotSent?: (ferretId: string, sendId: string) => Promise<boolean>,
+  onInChat?: () => void,
 ) => {
   const daemonOutbox = createDaemonOutbox({
     daemonId: daemon.daemonId,
@@ -239,6 +242,7 @@ const mount = async (
         daemon={daemon}
         draftStore={store}
         ferretId="s1"
+        {...(onInChat === undefined ? {} : { onInChat })}
       />
     </SendOutboxProvider>
   );
@@ -271,6 +275,25 @@ describe('the composer on a tap', () => {
     answer({ disposition: 'queued' });
     await runAsync(async () => await tick());
     expect(outbox.shown().map(row => row.phase)).toEqual(['sent']);
+  });
+
+  test('the page around it hears once, at the press, that the words stand in the chat', async () => {
+    let told = 0;
+    let answer: (value: unknown) => void = () => undefined;
+    const { type, press } = await mount(
+      () => new Promise(resolve => (answer = resolve)),
+      undefined,
+      undefined,
+      true,
+      undefined,
+      () => (told += 1),
+    );
+    type('why at night?');
+    await press();
+    expect(told).toBe(1);
+    answer({ disposition: 'queued' });
+    await runAsync(async () => await tick());
+    expect(told).toBe(1);
   });
 
   test('a double tap on the same words is one message', async () => {
@@ -560,5 +583,42 @@ describe('closing right after Send does not lose the words', () => {
     run(() => first.tree.unmount());
     const again = await mount(() => new Promise(() => undefined), new MemoryOutboxBackend(), first.store);
     expect(again.box()).toBe('');
+  });
+});
+
+describe('a message about an item', () => {
+  const about = { item: { id: 'A5', title: 'Open the gate', questions: [] }, needsPress: true };
+
+  test('says what it is about once, whoever carries it: this device’s outbox or a plain request', async () => {
+    const text = aboutItemText(about.item, 'why at night?', { needsPress: true });
+    for (const outbox of [null, outboxWith(null)]) {
+      const sent: string[] = [];
+      const client = {
+        send: async (_ferret: string, body: { readonly message: string }) => {
+          sent.push(body.message);
+          return { sendId: 's1', disposition: 'delivered' };
+        },
+      };
+      const api = clientAbout(
+        client,
+        () => ['A5'],
+        () => about,
+      );
+      const { end } = startSend(
+        { outbox, api: api as unknown as ComposerApi, daemonId: 'd1', ferretId: 's1' },
+        {
+          message: 'why at night?',
+          attachmentIds: [],
+          files: [],
+          interrupt: false,
+          references: referencesOf(api),
+          about: aboutOf(api),
+          clear: undefined,
+        },
+      );
+      expect(await end).toMatchObject({ ok: true });
+      expect(sent).toEqual([text]);
+      outbox?.stop();
+    }
   });
 });

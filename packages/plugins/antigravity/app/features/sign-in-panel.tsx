@@ -8,7 +8,7 @@
  * (`expiresAt`) and a sign-in nobody used ends quietly, with a new link made at the press on Open or Copy link.
  */
 import { Spinner } from '@ferretry/app/ui';
-import { Button, SignInCode, SignInLine } from '@ferretry/app/ui';
+import { Button, lateWords, SentValue, SignInCode, SignInLine, takenWords } from '@ferretry/app/ui';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { AntigravitySignIn, AntigravityUsage } from '../../contract/index.ts';
 import { wordsOf } from './sign-in-words.ts';
@@ -108,7 +108,8 @@ export function AntigravitySignInPanel({
   useEffect(() => readLeft(), [readLeft]);
   const signedIn = state.state === 'signed-in';
   useEffect(() => (signedIn ? readLeft() : undefined), [readLeft, signedIn]);
-  const running = (state.state === 'starting' || state.state === 'awaiting-code') && !ended;
+  const running =
+    (state.state === 'starting' || state.state === 'awaiting-code' || state.state === 'confirming') && !ended;
   useEffect(() => {
     if (!running) return undefined;
     const timer = setInterval(() => void run(api.read), pollMs);
@@ -168,12 +169,23 @@ export function AntigravitySignInPanel({
             kind="token"
             link={state.verificationUrl}
             send={send}
+            asks="Google"
             problem={
               state.lastCode === 'rejected'
                 ? 'Antigravity did not take that code. Open the page again and paste the whole code it shows.'
                 : undefined
             }
           />
+          <div>
+            <Button variant="quiet" onClick={() => void run(api.cancel)} data-antigravity-cancel="">
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {state.state === 'confirming' ? (
+        <div className="flex min-w-0 flex-col gap-3">
+          <SentValue label="The code you pasted" words={takenWords('Google')} late={lateWords('Google')} />
           <div>
             <Button variant="quiet" onClick={() => void run(api.cancel)} data-antigravity-cancel="">
               Cancel

@@ -17,6 +17,7 @@ import {
 } from '../../../contract/v2/index.ts';
 import { unwrap, type AsksStorePort } from '../store/ports.ts';
 import { idNumber, idText } from '../store/rows.ts';
+import { spokeWord } from './joining.ts';
 import { projectionOfTopic, storedTopic } from './existing.ts';
 import type { TopicsService } from './service.ts';
 import { planObject, rewriteObject, sizeProblem, type ObjectDb, type ObjectWrite } from './statements.ts';
@@ -54,14 +55,23 @@ export class TopicFieldsService {
   ) {}
 
   async topicFields(topic: AskRef) {
-    const read = await this.deps.topics.readTopic(AskIdSchema.parse(topic), { existing: false });
+    // A topic joined into another speaks with the word of the END of the chain (narrowed by the join: it goes on by itself only if all did);
+    // its pinned suggestions stay its own, they count for its own tasks only.
+    const asked = AskIdSchema.parse(topic);
+    const own = await this.deps.topics.readTopic(asked, { existing: false });
+    const endId = own?.joinedInto === undefined ? asked : own.joinedInto;
+    const read = endId === asked ? own : await this.deps.topics.readTopic(endId, { existing: false });
     if (read === undefined || read.state !== 'open') return undefined;
     // A right never outlives the switch: while the topic's lead has topics off, "own" is read as "ask" here, the one place every reader asks.
     const shut =
       read.lead !== undefined &&
       this.deps.topicsOn !== undefined &&
       !(await this.deps.topicsOn(read.lead).catch(() => false));
-    return { autonomy: shut ? 'ask' : read.topic.autonomy, pinned: read.topic.pinned, title: read.topic.title };
+    return {
+      autonomy: shut ? 'ask' : read.topic.autonomy,
+      pinned: (own ?? read).topic.pinned,
+      title: read.topic.title,
+    };
   }
 
   async setTopicAutonomy(
@@ -132,6 +142,7 @@ export class TopicFieldsService {
         },
         statements: [
           ...(changed ? rewriteObject({ id: row.id, version: row.version, write, reopen: false, at, by: caller }) : []),
+          spokeWord(row.id, at),
           {
             sql: 'INSERT INTO ask_topic_autonomy_answers (answer_id, caller, topic_id, autonomy) VALUES (?, ?, ?, ?)',
             params: [grant.proof.answerId, caller, row.id, grant.autonomy],

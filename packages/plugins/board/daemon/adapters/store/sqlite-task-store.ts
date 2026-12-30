@@ -53,6 +53,7 @@ import {
   type ClosedCountScope,
   type LanePageCursor,
   type Between,
+  type DonePageCursor,
   type LaneRef,
   type TaskPage,
   type WriteGuard,
@@ -81,6 +82,8 @@ import { workAtSql } from './work-at.ts';
 import { readWorkAt } from '../../lib/work/work-at.ts';
 import { WorkTree } from './work-tree.ts';
 import { MAX_COUNTER, type TaskWriteHost, writeTask } from './task-write.ts';
+import { writeTogether } from './task-write-together.ts';
+import type { TogetherStore, TogetherWrite } from '../../lib/board/merge/ports.ts';
 import { counterStatement, eventStatement, linkStatements, self, staleError, stampOf } from './write-parts.ts';
 
 /** A stored card that does not parse: refused a write, and said so on a read (never served, never replaced). */
@@ -121,6 +124,17 @@ export const lanePageSql = (keyed: boolean, limit: number, visibility: 'public' 
       ? ' AND (ord_key > ? OR (ord_key = ? AND updated_at < ?) OR (ord_key = ? AND updated_at = ? AND idk > ?))'
       : ''
   } ORDER BY ord_key, updated_at DESC, idk LIMIT ${limit}`;
+
+/**
+ * A project's finished tasks by when they ended: the live ones from `tasks_archive` (closed by `closed_at`), the archived ones from
+ * `tasks_archived` (what ended since an instant was archived after it). The one sort is over those ids.
+ */
+export const donePageSql = (keyed: boolean, limit: number): string => {
+  const mine = `project = ? AND lane = 'done' AND visibility = 'public' AND dropped = 0 AND parent IS NULL${
+    keyed ? ' AND (closed_at < ? OR (closed_at = ? AND id > ?))' : ''
+  }`;
+  return `${SELECT_CARD} WHERE id IN (SELECT id FROM tasks INDEXED BY tasks_archive WHERE archived_at IS NULL AND category = 'closed' AND closed_at >= ? AND ${mine} UNION ALL SELECT id FROM tasks INDEXED BY tasks_archived WHERE archived_at IS NOT NULL AND archived_at >= ? AND closed_at >= ? AND ${mine}) ORDER BY closed_at DESC, id LIMIT ${limit}`;
+};
 
 /** A parent's live children by id: `tasks_parent` (parent, id) in order, then the keyset step past the last id. `gone`: all of them. */
 export const childPageSql = (keyed: boolean, limit: number, gone = false): string =>
@@ -186,7 +200,7 @@ interface Loaded {
   readonly closedAt: string | null;
 }
 
-export class SqliteTaskStore implements BoardStore {
+export class SqliteTaskStore implements BoardStore, TogetherStore {
   /** The tree rules of a write: depth, and the tasks below a moved topic or parent (`work-tree.ts`). */
   private readonly tree: WorkTree;
   /** Which topics a write may have put to work (`topic-wake.ts`). */
@@ -418,6 +432,21 @@ export class SqliteTaskStore implements BoardStore {
     });
   }
 
+  /** Several tasks in one write (`task-write-together.ts`): a merge, and its undo. */
+  async writeTogether<T>(
+    ids: readonly TaskId[],
+    decide: (held: ReadonlyMap<TaskId, Task>) => Promise<TogetherWrite<T>>,
+    stamp?: WriteStamp,
+  ): Promise<T> {
+    return await writeTogether(
+      this.writing,
+      ids,
+      decide,
+      stamp,
+      async asked => (await this.replayOf(asked)) !== undefined,
+    );
+  }
+
   /** A watch that starts on a stored card keeps its topic too, whatever lane the card is in. */
   async wakeTopicOf(id: TaskId): Promise<void> {
     await this.topicWake.ofCard(id);
@@ -467,6 +496,41 @@ export class SqliteTaskStore implements BoardStore {
         rows.length > limit && last !== undefined
           ? { ordKey: last.ord_key, updatedAt: last.updated_at, idk: last.idk }
           : null,
+    };
+  }
+
+  /** A project's finished public tasks, the archived ones too, the newest end first (see `donePageSql`). */
+  async donePage(
+    project: BoardProjectId,
+    page: { readonly since: string; readonly limit: number; readonly after?: DonePageCursor; readonly tail?: number },
+  ): Promise<TaskPage<DonePageCursor>> {
+    const limit = Math.max(1, Math.min(page.limit, 50));
+    const { since } = page;
+    const cursorOf = (row: StoredCard): DonePageCursor => ({ closedAt: row.closed_at ?? since, id: row.id as TaskId });
+    const rows = this.unwrap(
+      await gatherRows<StoredCard, DonePageCursor>({
+        wanted: limit + 1,
+        start: page.after,
+        read: async (from, count) => {
+          const mine = [project, ...(from === undefined ? [] : [from.closedAt, from.closedAt, from.id])];
+          return await this.db.read<StoredCard>(donePageSql(from !== undefined, count), [
+            since,
+            ...mine,
+            since,
+            since,
+            ...mine,
+          ]);
+        },
+        cursorOf,
+      }),
+    );
+    const shown = rows.slice(0, limit);
+    const { tasks, unreadable } = await this.joinRows(shown, windowOf(page.tail));
+    const last = shown.at(-1);
+    return {
+      cards: tasks,
+      next: rows.length > limit && last !== undefined ? cursorOf(last) : null,
+      ...unreadOf(unreadable),
     };
   }
 
@@ -574,9 +638,13 @@ export class SqliteTaskStore implements BoardStore {
     tail: number | undefined,
   ): Promise<TaskPage<TaskId>> {
     const shown = rows.slice(0, limit);
-    const { tasks } = await this.joinRows(shown, windowOf(tail));
+    const { tasks, unreadable } = await this.joinRows(shown, windowOf(tail));
     const last = shown.at(-1);
-    return { cards: tasks, next: rows.length > limit && last !== undefined ? (last.id as TaskId) : null };
+    return {
+      cards: tasks,
+      next: rows.length > limit && last !== undefined ? (last.id as TaskId) : null,
+      ...unreadOf(unreadable),
+    };
   }
 
   /** Each lane's count for a project: one range of `tasks_lane` (public, unarchived), dropped cards left out. */
@@ -791,13 +859,13 @@ export class SqliteTaskStore implements BoardStore {
   }
 
   /**
-   * The link rows that hold card facts (file claims with their time, released waits, claim-time dependencies, the two moments) of these
+   * The link rows that hold card facts (file claims with their time, released waits, claim-time dependencies, the moments) of these
    * cards: one indexed read on the primary key, split when a page is too large.
    */
   private async factLinksOf(ids: readonly string[]): Promise<readonly (FactLink & { readonly card_id: string })[]> {
     if (ids.length === 0) return [];
     const rows = await this.db.read<FactLink & { card_id: string }>(
-      `SELECT card_id, kind, ref, state, state_at FROM card_links WHERE card_id IN (${marks(ids.length)}) AND (kind IN ('file', 'undepended', 'asked-at', 'topic-at') OR (kind = 'depends' AND state IS NOT NULL))`,
+      `SELECT card_id, kind, ref, state, state_at FROM card_links WHERE card_id IN (${marks(ids.length)}) AND (kind IN ('file', 'undepended', 'asked-at', 'topic-at', 'leave-at', 'merge-at', 'closed-at') OR (kind = 'depends' AND state IS NOT NULL))`,
       ids,
     );
     if (!rows.ok && rows.error.kind === 'too-large' && ids.length > 1) {
@@ -852,6 +920,9 @@ export class SqliteTaskStore implements BoardStore {
     throw writeRefusalOf(result.error);
   }
 }
+
+const unreadOf = (unreadable: readonly unknown[]): { readonly unread?: number } =>
+  unreadable.length === 0 ? {} : { unread: unreadable.length };
 
 const parseEvent = (data: string): TaskEvent | undefined => {
   try {

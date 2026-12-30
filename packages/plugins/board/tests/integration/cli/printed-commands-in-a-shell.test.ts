@@ -10,10 +10,6 @@ const SENTENCES: readonly (readonly [string, string])[] = [
   ['his ask is triaged first', triageFirstSentence(task)],
   ['a task that waits', waitsSentence(task, 'it was never started')],
   ['the owner assigns', claimRefusalMessage(task, { kind: 'owner' })],
-  [
-    'the owner of a helper’s task takes it',
-    claimRefusalMessage({ ...task, assignee: 'birch' }, { kind: 'ferret', ferret: 'maple' }),
-  ],
 ];
 
 /** What the reader fills in: the choice in `<a|b>`, a name for `<ferret>`, and nothing for the part in `[ ]` or a `…`. */

@@ -2,18 +2,16 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { Task, TaskCourse, TaskId, WorkBlock } from '../../../contract/index.ts';
 import { workSpecOf } from '../../../contract/index.ts';
-import { BoardError } from '../../../daemon/lib/board/index.ts';
 import { readCourse } from '../../../daemon/lib/work/course.ts';
-import { boardTask, NOW } from '../../support/board.ts';
+import { boardTask, DIRECTORY, NOW } from '../../support/board.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
 const ID = 'F12' as TaskId;
 const LEAD = { kind: 'ferret', ferret: 'lead' } as const;
-const OWNER = { kind: 'owner' } as const;
 const WHY = 'somebody still paints the lid: wait for it';
 
-/** A task a ferret may build alone (a quick one), so that only `board.course` can hold it. */
+/** A quick task, so that only `board.course` has something to say of its move. */
 const task = (work: Partial<WorkBlock> = {}): Task =>
   boardTask({
     id: ID,
@@ -27,16 +25,16 @@ const failing: TaskCourse = {
     throw new Error('down');
   },
 };
-const moved = async (sources: readonly TaskCourse[], caller: typeof LEAD | typeof OWNER = LEAD): Promise<string> => {
-  const world = workWorld([task()], { course: readCourse(() => sources) });
-  try {
-    await world.work.move(ID, { stage: 'built' }, caller);
-  } catch (error) {
-    if (!(error instanceof BoardError)) throw error;
-    should(world.store.cards.get(ID)?.work.stage).equal('work');
-    return `${error.code}: ${error.message}`;
-  }
+const movedByOwner = async (sources: readonly TaskCourse[]): Promise<string> => {
+  const world = workWorld([task()], { course: readCourse(() => sources), helpers: DIRECTORY });
+  await world.work.move(ID, { stage: 'built' }, { kind: 'owner' });
   return world.store.cards.get(ID)?.work.stage ?? 'gone';
+};
+/** The same move by its lead: what still runs is said in the answer. */
+const leadMoved = async (sources: readonly TaskCourse[]): Promise<{ stage: string; next: string }> => {
+  const world = workWorld([task()], { course: readCourse(() => sources), helpers: DIRECTORY });
+  const answer = await world.work.move(ID, { stage: 'built' }, LEAD);
+  return { stage: world.store.cards.get(ID)?.work.stage ?? 'gone', next: answer.next ?? '' };
 };
 
 describe('what a plugin says of a task it takes part in', () => {
@@ -45,18 +43,22 @@ describe('what a plugin says of a task it takes part in', () => {
     should(await course.workers(new Set(['a']))).eql([]);
     should(await course.open()).eql([]);
     should(await course.hold(task())).be.undefined();
-    should(await moved([])).equal('built');
+    should(await leadMoved([])).eql({ stage: 'built', next: '' });
   });
 
-  it('should hold a ferret’s move to built, in the plugin’s own words, and let the owner move it', async () => {
-    should(await moved([{}, holding()])).equal(`blocked-by: ${WHY}`);
-    should(await moved([holding()], OWNER)).equal('built');
+  it('should let the owner move it to built, and its lead, who reads that something still runs on it', async () => {
+    should(await movedByOwner([holding()])).equal('built');
+    const lead = await leadMoved([{}, holding()]);
+    should(lead.stage).equal('built');
+    should(lead.next).containEql('Moved without the end of what still runs on it');
   });
 
-  it('should keep the task where it stands when a plugin cannot answer, or answers something else', async () => {
-    const unread = /^blocked-by: whether anything still holds &F12 back cannot be read right now/u;
-    should(await moved([failing])).match(unread);
-    should(await moved([{ holds: async () => new Map([[ID, { why: '' }]]) }])).match(unread);
+  it('should say the same when a plugin cannot answer, or answers something else: that is never read as nothing', async () => {
+    for (const source of [failing, { holds: async () => new Map([[ID, { why: '' }]]) }]) {
+      const lead = await leadMoved([source]);
+      should(lead.stage).equal('built');
+      should(lead.next).containEql('Moved without the end of what still runs on it');
+    }
   });
 
   it('should not wait for a plugin that does not answer in time, and stop its clock when one does', async () => {

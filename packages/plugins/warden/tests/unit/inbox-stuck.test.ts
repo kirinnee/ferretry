@@ -356,6 +356,16 @@ describe('B187 a queue behind a working turn that never ends', () => {
     should(inboxStuckOf(working(25), [message('m1', 30, { waitReason: 'dialog' })], [], NOW)?.cause).equal('dialog');
   });
 
+  it('leaves a message alone that waits for the end of an honest long turn, and speaks up when that turn stands still', () => {
+    const waits = [message('m1', 90, { waitReason: 'busy' })];
+
+    should(inboxStuckOf(working(1), waits, [], NOW)).be.undefined();
+    should(inboxStuckOf(working(undefined), waits, [], NOW)).be.undefined();
+    should(inboxStuckOf(working(25), waits, [], NOW)?.cause).equal('turn_never_ends');
+    // The turn is over and the message still says it waits for it: nobody looked.
+    should(inboxStuckOf(ferret('f'), waits, [], NOW)?.cause).equal('no_reason');
+  });
+
   it('B187 a queue behind a working turn whose frame moves is not flagged turn_never_ends', () => {
     const queued = [message('m1', 30)];
 
