@@ -80,7 +80,7 @@ const MAX_LINES = 500;
 const MAX_LINE_CHARS = 40_000;
 
 /** What a join keeps for its Undo: states, times and digests, never a word of an item. */
-interface Moved {
+export interface Moved {
   readonly was: 'open' | 'answered' | 'dismissed' | 'archived';
   readonly closedAt: string | null;
   readonly reason: string | null;
@@ -89,7 +89,7 @@ interface Moved {
 }
 
 const shaOf = (text: string): string => digestOf('joined-tab', text).slice(0, 24);
-const refOf = (id: number): string => askReference(idText(id));
+export const refOf = (id: number): string => askReference(idText(id));
 const stateOf = (row: Pick<AskDb, 'state'>): Moved['was'] => row.state as Moved['was'];
 
 const moving = (): AskRefusedError =>
@@ -179,12 +179,12 @@ export async function orWhereItWent<T>(ctx: TopicsContext, ref: AskRef, write: (
 // ─── who ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Whose an item is: its ferret's; what the program asks is the ferret's it is about. */
-const leadOf = (row: AskDb): string | undefined =>
+export const leadOf = (row: AskDb): string | undefined =>
   row.from_ferret ??
   (row.raised_by === 'daemon' && row.about_kind === 'ferret' && row.about_ref !== null ? row.about_ref : undefined);
 
 /** Answers the ferret that acts, or `undefined` for the owner; throws the sentence that says whom to write to. */
-async function mayJoin(ctx: TopicsContext, by: string, row: AskDb): Promise<string | undefined> {
+export async function mayJoin(ctx: TopicsContext, by: string, row: AskDb): Promise<string | undefined> {
   if (isOwner(by)) return undefined;
   const ref = refOf(row.id);
   const lead = leadOf(row);
@@ -223,7 +223,7 @@ async function refuseOwnersClose(ctx: TopicsContext, by: string, row: AskDb, wha
 
 // ─── what a commit is decided on ──────────────────────────────────────────────────────────────────────────────
 
-interface Side {
+export interface Side {
   readonly row: AskDb;
   readonly object: ObjectDb;
   readonly stored: StoredAgenda;
@@ -231,7 +231,7 @@ interface Side {
   readonly lines: number;
 }
 
-async function sideOf(ctx: TopicsContext, id: number): Promise<Side> {
+export async function sideOf(ctx: TopicsContext, id: number): Promise<Side> {
   const [rows, objects, lines] = await ctx.deps.store.together([
     { sql: 'SELECT * FROM asks WHERE id = ? LIMIT 1', params: [id] },
     planObject(id),
@@ -259,7 +259,7 @@ async function sideOf(ctx: TopicsContext, id: number): Promise<Side> {
  * Changes nothing, and fails when the item moved since it was read: its version, an answer on its way, a line or a tick of the owner. `closes`: also
  * when a question that waits was put on it since, which moves no version: it would stand on a closed item, where nobody looks.
  */
-const holds = (side: Side, closes = false): Statement => ({
+export const holds = (side: Side, closes = false): Statement => ({
   sql: `UPDATE asks SET version = version WHERE id = ? AND version = ?
           AND (SELECT coalesce(max(seq), 0) FROM ask_messages WHERE ask_id = asks.id) = ?
           AND EXISTS (SELECT 1 FROM ask_objects o WHERE o.ask_id = asks.id AND o.answering IS NULL AND json_extract(o.body_json, '$.page.ticks.at') IS ?)${
@@ -270,7 +270,7 @@ const holds = (side: Side, closes = false): Statement => ({
 });
 
 /** One commit, decided again while something moved. `decide` reads everything anew each time. */
-async function committed<T>(
+export async function committed<T>(
   ctx: TopicsContext,
   verb: string,
   decide: () => Promise<{
@@ -296,7 +296,7 @@ async function committed<T>(
 }
 
 /** An answer a restart left half way is settled with who asked first, and one on its way is waited for: the owner's press comes before the join. */
-const settled = async (ctx: TopicsContext, id: number): Promise<void> =>
+export const settled = async (ctx: TopicsContext, id: number): Promise<void> =>
   await ctx.deps.asks.exclusive(idText(id), async () => undefined);
 
 // ─── the tab ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -395,7 +395,7 @@ function withoutTab(from: Side, into: Side, tab: Moved['tab']): { readonly write
 
 // ─── the join ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-const isRequest = (side: Side): boolean => side.object.request_json !== null;
+export const isRequest = (side: Side): boolean => side.object.request_json !== null;
 /** It still wants something of the owner. */
 const waits = (row: AskDb): boolean => row.state === 'open' && row.waiting === 'owner';
 
@@ -614,7 +614,7 @@ async function joinOne(ctx: TopicsContext, by: string, fromId: number, asked: nu
   });
 }
 
-const markJoined = (id: number, value: string | null): Statement => ({
+export const markJoined = (id: number, value: string | null): Statement => ({
   sql: 'UPDATE ask_objects SET verify_pending = ? WHERE ask_id = ?',
   params: [value, id],
   expectChanges: 1,
@@ -653,7 +653,7 @@ async function allowed(
 }
 
 /** The ferrets of the items are told once and quietly, except the one that did it. A failure to tell never undoes the join. */
-async function tellLeads(
+export async function tellLeads(
   ctx: TopicsContext,
   by: string | undefined,
   rows: readonly AskDb[],

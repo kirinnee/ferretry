@@ -109,6 +109,15 @@ export interface AskRouteContext {
   readonly agendaOn?: AgendaOn;
   /** Refuses what a helper or a background ferret puts before the owner, and hands the words to its lead; absent, the plain refusal of a helper. */
   readonly refuseRaise?: RefuseRaise;
+  /**
+   * A lead (or any lead of the project, for what a gone ferret left) closes an item of another ferret: the Topics part writes the close, its
+   * line and its Undo in ONE commit. Absent (the Topics plugin is off): the write stays refused as it always was.
+   */
+  readonly closeItem?: (
+    ref: never,
+    by: string,
+    input: { readonly why?: string },
+  ) => Promise<{ readonly closed: boolean; readonly notes: readonly string[] }>;
   readonly finishAgenda?: (
     ref: never,
     result: string,
@@ -735,7 +744,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const ferret = pathFerret(call);
     const raw = await parseBody(call.request, z.looseObject({ action: z.string().optional() }));
     const by = actorId(call);
-    requireOwnBoard(call, ferret);
+    // A ferret writes its own board only. ONE act is the exception: a dismiss on another ferret's board is a close by a lead, decided by the
+    // Topics part (who may, what stays, the line and the Undo); every other verb on that board stays refused here, as before.
+    const foreignClose = ferretOf(call) !== undefined && ferretOf(call) !== ferret && raw.action === 'dismiss';
+    if (!foreignClose) requireOwnBoard(call, ferret);
     const meta = { requestId: requestIdOf(call), by };
     // `fy agenda answer` is gone: the answer travels with the rewrite (`answer:` in the item file, `fy agenda put`).
     if (raw.action === 'edit' && typeof (raw as { questionAnswer?: unknown }).questionAnswer === 'string')
@@ -755,6 +767,8 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         'invalid_request',
       );
     const request = parsed.data;
+    if (foreignClose)
+      return await closeForLead(call, ferret, request.id, request.action === 'dismiss' ? request.note : undefined, by);
     if (request.action === 'add') return await add(call, ferret, request, meta);
     const row = await service.row(request.id);
     // Visibility FIRST: a stranger's ask answers like an absent one, whatever the verb.
@@ -849,6 +863,23 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       ...(notes.length === 0 ? {} : { notes }),
     });
   });
+
+  /** A lead's close of an item that is on another ferret's board: nothing is answered of an item that is not there. */
+  async function closeForLead(
+    call: Call,
+    ferret: string,
+    id: string,
+    why: string | undefined,
+    by: string,
+  ): Promise<ApiResponse> {
+    const row = await service.row(id);
+    if (row === undefined || row.from_ferret !== ferret || ctx.closeItem === undefined) return notThere();
+    const done = await ctx.closeItem(id as never, by, why === undefined ? {} : { why });
+    return jsonResponse({
+      ...(await snapshotFor(call, ferret)),
+      ...(done.notes.length === 0 ? {} : { notes: [...done.notes] }),
+    });
+  }
 
   async function add(
     call: Call,

@@ -67,7 +67,7 @@ export async function standing(ctx: TopicsContext, ferret: string): Promise<Stan
 }
 
 /** An open question of a ferret on a topic, over `asks a` and `ask_objects o`: open, and not asleep on its ferret with words that only tell. */
-const OPEN_QUESTION_SQL = `a.kind = 'agenda' AND a.state = 'open' AND a.from_ferret IS NOT NULL AND NOT (a.waiting = 'ferret' AND ${TOLD_SQL})`;
+export const OPEN_QUESTION_SQL = `a.kind = 'agenda' AND a.state = 'open' AND a.from_ferret IS NOT NULL AND NOT (a.waiting = 'ferret' AND ${TOLD_SQL})`;
 
 /** Looks at the open questions of ferrets on the topic: the ferrets that may stand beside `by` (itself and those below it), and the first item of any other. */
 async function lookAt(
