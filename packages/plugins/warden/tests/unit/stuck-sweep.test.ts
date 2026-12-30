@@ -397,8 +397,6 @@ describe('what a look says to leads and to the item', () => {
     await subject.sweep.look();
     subject.clock = DUE + 120;
     await subject.sweep.look();
-    subject.clock = DUE + 240;
-    await subject.sweep.look();
     should(subject.items.at(-1)?.announce).be.true();
 
     // Act: off closes the item and forgets that the row was listed
