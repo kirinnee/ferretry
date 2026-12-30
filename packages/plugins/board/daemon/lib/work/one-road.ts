@@ -3,8 +3,8 @@
  *
  *   1. the ferret is told, once (one that another ferret started never hears the Board: its lead is told for it); one that ended by itself is started for it, one that a
  *      person or a limit stopped is not;
- *   2. it cannot hear, or it did nothing in ten minutes: the nearest ferret above it that can hear is told, once, by the same rule;
- *   3. nobody is left, or that one did nothing either: it stands on the task, where the owner finds it. Never an item of the program's own.
+ *   2. it cannot hear, or it did nothing in ten minutes: the nearest ferret above it is told, once, by the same rule, then the one above that one, and so on to the top;
+ *   3. nobody is left: it stands on the task, where the owner finds it. Never an item of the program's own.
  *
  * What is due for one ferret at one look goes out as ONE message, so many tasks are one start and one turn. The ten minutes begin when the ferret can have
  * read it: one in the middle of a long turn has it in its queue, and nobody else begins the same work meanwhile.
@@ -160,24 +160,22 @@ export const oneRoad = (ports: RoadPorts): Road['look'] => {
     if (told === 'never' && !passed && !(await deafTo(ferret)))
       return { to: ferret, due: { word, line: await lineFor(ferret), story: storyOf(name, word) } };
     const above = await ports.above(ferret);
-    // The line is found by the name, so one above with the very name of the ferret is another one by its id.
-    const leadStory = async (lead: string): Promise<string> => {
-      const own = await ports.nameOf(lead);
-      return storyOf(own === name ? `${own} (${lead})` : own, word);
-    };
-    // ONE of them is told: whoever was told is the one, also when a nearer one runs again since.
-    for (const lead of above) {
-      const lately = await toldTo(word, lead, await leadStory(lead));
+    // The line is found by the name, so one with the very name of the ferret, or of one nearer than itself, is another one by its id.
+    const names = [name, ...(await Promise.all(above.map(async lead => await ports.nameOf(lead))))];
+    const leads = above.map((lead, at) => {
+      const own = names[at + 1] as string;
+      return { lead, story: storyOf(names.indexOf(own) <= at ? `${own} (${lead})` : own, word) };
+    });
+    // One after the other, and never back down: whoever is nearer than the last one told had its turn, also when it runs again since.
+    let from = 0;
+    for (const [at, { lead, story }] of leads.entries()) {
+      const lately = await toldTo(word, lead, story);
       if (has(word, lead, lately)) return 'settled';
       if (lately === 'waiting') return 'waiting';
-      if (lately === 'silent' && !unread.has(mark(word, lead))) return 'nobody';
+      if (lately === 'silent') from = at + 1;
     }
-    for (const lead of above)
-      if (!unread.has(mark(word, lead)) && !(await deafTo(lead)))
-        return {
-          to: lead,
-          due: { word, line: await lineFor(lead), story: await leadStory(lead) },
-        };
+    for (const { lead, story } of leads.slice(from))
+      if (!(await deafTo(lead))) return { to: lead, due: { word, line: await lineFor(lead), story } };
     return 'nobody';
   };
 
