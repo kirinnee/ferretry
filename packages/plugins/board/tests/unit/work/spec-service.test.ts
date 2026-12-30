@@ -739,6 +739,23 @@ describe('SpecService.approve', () => {
       ]);
     });
 
+    it('should leave the question alone when the owner answers it at the very moment the topic is written', async () => {
+      const record = triage();
+      const topics: Record<string, { autonomy: 'own' | undefined; pinned: [] }> = {
+        A7: { autonomy: undefined, pinned: [] },
+      };
+      const world = workWorld(
+        [waiting(record, {}, { topic: TOPIC }), { ...waiting(record, {}, { topic: TOPIC }), id: F2 }],
+        { topics, answeringNow: true },
+      );
+      await world.spec.approve(F1, { version: 1 }, OWNER);
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+      should(world.raised.autonomy).have.length(1);
+      topics.A7 = { autonomy: 'own', pinned: [] };
+      await world.spec.wordSaid(TOPIC);
+      should(world.raised.closed.filter(each => each.entry === 'autonomy:A7')).have.length(0);
+    });
+
     it('should count the first plan whatever became of its task: finished long ago, its yes still makes the next one the second', async () => {
       const record = triage();
       const yes = { via: 'owner' as const, by: 'owner', at: '2026-12-01T00:00:00.000Z' };
