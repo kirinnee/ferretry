@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { LoginFile, NoticesState } from '../../../../contract/index.ts';
+import { noLoginFile } from '../../../../daemon/lib/config.ts';
 import { ENDED_QUIET_URGENCY } from '../../../../contract/ended-urgency.ts';
 import { LoginNotices, type LoginNoticeRow } from '../../../../daemon/lib/notices/index.ts';
 import { autoMoveAnswers, movesAllowedWords, movesFrom } from '../../../../daemon/lib/notices/moves-allowed.ts';
@@ -165,6 +166,14 @@ describe('the one line about ferrets that move by themselves now', () => {
 });
 
 describe('a computer set up fresh', () => {
+  it('is one only where it is proved that no login file stands: a file by name alone, a broken one too, is one, and not read yet is no proof', () => {
+    const files = (names: readonly string[] | undefined) => noLoginFile({ names: () => names } as never);
+    expect(files([])).toBe(true);
+    expect(files(['home'])).toBe(false);
+    expect(files(undefined)).toBe(false);
+    expect(noLoginFile({} as never)).toBe(false);
+  });
+
   it('has no hour, and its line names no time and speaks of no switch turned before', async () => {
     const w = world([], async () => true);
     w.view.current = undefined;

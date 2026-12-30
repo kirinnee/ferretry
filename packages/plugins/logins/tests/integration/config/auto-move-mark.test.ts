@@ -84,9 +84,12 @@ test('the same edit made for the owner is in effect at once', async () => {
 });
 
 test('taking a login out applies at once and asks nobody, whether its file said yes or nothing', async () => {
-  for (const text of [IN, UNSET]) {
-    // The owner's own file: a yes in words that anybody else wrote would wait for them.
-    const w = await world(text, true);
+  for (const saidYes of [true, false]) {
+    const w = await world(UNSET, true);
+    // The owner writes the yes: one found in a file on the disk would wait for them.
+    if (saidYes)
+      expect((await w.port.write(LOGINS_CONFIG, 'work', { patch: { allowAutoMove: true } })).kind).toBe('written');
+    expect(w.marked()).toBe(saidYes ? true : undefined);
     expect(w.state().state).toBe('valid');
     w.verdict.owner = false;
     w.asked.length = 0;
