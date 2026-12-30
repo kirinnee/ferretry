@@ -11,7 +11,7 @@ export const UNKNOWN = 'mwbn0202-5e55c4ee';
 const FOLDER = 'user-home/orchard';
 
 /** A real daemon with these two ferrets in one folder of files, one of them a secret and one a link to it. */
-export async function lookWorld() {
+export async function lookWorld(harness: 'claude-code' | 'codex' = 'claude-code') {
   const other = '0'.repeat(64);
   const launched = {
     format: 1,
@@ -29,7 +29,7 @@ export async function lookWorld() {
       { id: UNKNOWN, mode: 'interactive', runtime: 'garden', folder: FOLDER },
     ],
     {
-      'config/logins/claude-you.yaml': 'harness: claude-code\nstore: ferretry\n',
+      'config/logins/claude-you.yaml': `harness: ${harness}\nstore: ferretry\n`,
       'config/profiles/default.yaml': 'contents: []\n',
       'config/runtimes/garden.yaml': 'login: claude-you\nprofile: default\n',
       'config/harness-claude-code.yaml': 'permissionMode: skip\nchannels: false\n',

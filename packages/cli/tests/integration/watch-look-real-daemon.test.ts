@@ -5,11 +5,12 @@ import { ASKS, lookWorld } from './support/look-world.ts';
 setDefaultTimeout(150_000);
 let world: Awaited<ReturnType<typeof lookWorld>>;
 beforeAll(async () => {
-  world = await lookWorld();
+  // The walls are a Codex ferret's: a Claude ferret in any mode simply starts and reads as itself.
+  world = await lookWorld('codex');
 });
 afterAll(async () => await world?.dispose());
 
-describe('a watch of a ferret that may not run anything unasked', () => {
+describe('a watch of a ferret whose runtime has walls', () => {
   it('looks at a file of its own folder at once, and never reads a secret behind a plain name', async () => {
     const [file, link] = await Promise.all([
       world.start(ASKS, 'The fountain in the garden', 'file', 'logs/shop.txt'),
