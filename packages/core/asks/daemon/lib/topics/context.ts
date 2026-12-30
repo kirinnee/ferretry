@@ -50,10 +50,16 @@ export interface TopicsServiceDeps {
   readonly isLeadOf?: (lead: string, ferret: string) => Promise<boolean>;
   /** The call name a sentence says a ferret by, never its id; none (Ferrets off, no name): the sentence says "a ferret". */
   /** What the tidy-up rules read of a ferret: ended for good (read from the record, never from a missing answer), its project, who started it. */
-  readonly ferretFacts?: (
-    ferret: string,
-  ) => Promise<
-    { readonly ended: boolean; readonly project?: string; readonly parent?: string; readonly warden?: true } | undefined
+  readonly ferretFacts?: (ferret: string) => Promise<
+    | {
+        readonly ended: boolean;
+        /** Since when it is stopped; none while it runs, sleeps or restarts. */
+        readonly stoppedAt?: string;
+        readonly project?: string;
+        readonly parent?: string;
+        readonly warden?: true;
+      }
+    | undefined
   >;
   readonly nameOf?: (ferret: string) => Promise<string | undefined>;
   /** The project a ferret works in; none: unknown, or in no project. A join across two leads needs both known and the same. */

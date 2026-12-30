@@ -347,11 +347,15 @@ describe('an open item of another ferret is not put away by a lead', () => {
     expect(await topics.closeTopic('zeus', topic.id, 'all of it is ours')).toEqual({ closed: true });
   });
 
-  test('the topic of a lead that ended: another lead of the project closes it with that lead’s own question open, a third ferret’s still refuses', async () => {
+  test('the topic of a lead that ended: an open question on it keeps it open for another lead, whoever asked', async () => {
     const left = await made('ghost');
     await placed(left.id, 'ghost');
     tick += 1;
-    expect(await topics.closeTopic('nora', left.id, 'its lead has gone')).toEqual({ closed: true });
+    const said = await refusal(topics.closeTopic('nora', left.id, 'its lead has gone'));
+    expect(said).toContain('holds an open question of Ghost, who has ended');
+    expect(said).toContain('the owner answers it first');
+    expect(await refusal(topics.deleteTopic('nora', left.id, 'its lead has gone'))).toContain('Ghost, who has ended');
+    expect(await stateOf(left.id)).toBe('open');
     // A third ferret that ended with a living lead above it: that lead is asked.
     const other = await made('ghost');
     await placed(other.id, 'ghost2');
@@ -360,11 +364,11 @@ describe('an open item of another ferret is not put away by a lead', () => {
       'an open question of Ghost Two, who has ended',
     );
     expect(await refusal(topics.closeTopic('nora', other.id, 'x'))).toContain('ask Zeus, who is above it');
-    // One that ended with nobody above it refuses nobody: its item stays open with the owner.
+    // One that ended with nobody above it: the owner answers it first.
     const stranger = await made('ghost');
     await placed(stranger.id, 'ghost3');
     tick += 1;
-    expect(await topics.closeTopic('nora', stranger.id, 'its asker has gone')).toEqual({ closed: true });
+    expect(await refusal(topics.closeTopic('nora', stranger.id, 'x'))).toContain('the owner answers it first');
     // A living third ferret is written to.
     const third = await made('ghost');
     await placed(third.id, 'mira');
