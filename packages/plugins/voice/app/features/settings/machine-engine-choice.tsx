@@ -7,7 +7,7 @@
 import { Segmented } from '../../shell-voice.ts';
 import { changeRefusalSentence, heldSaveWords, readConfigFile, writeConfigFile } from '../../shell-voice.ts';
 import { withMachineEngine } from '../../lib/machine-engine-config.ts';
-import type { VoiceEngineChoice, VoiceGoogleChoice } from '../../../contract/index.ts';
+import type { VoiceEngineChoice, VoiceMachineEngine } from '../../../contract/index.ts';
 import type { VoiceEngineClient } from './voice-engine-api.ts';
 
 const VOICE_FILE = 'voice.yaml';
@@ -16,7 +16,7 @@ const VOICE_FILE = 'voice.yaml';
 export class HeldPick extends Error {}
 
 /** Saves the pick in voice.yaml against the etag just read. Throws a sentence a person reads when the file cannot take it. */
-export async function saveMachineEngine(client: VoiceEngineClient, pick: VoiceGoogleChoice): Promise<void> {
+export async function saveMachineEngine(client: VoiceEngineClient, pick: VoiceMachineEngine): Promise<void> {
   let held: readonly string[] | undefined;
   try {
     const file = await readConfigFile(client, VOICE_FILE);
@@ -41,7 +41,7 @@ export function MachineEngineChoice({
 }: {
   readonly choice: VoiceEngineChoice;
   readonly busy: boolean;
-  readonly onChoose: (pick: VoiceGoogleChoice) => void;
+  readonly onChoose: (pick: VoiceMachineEngine) => void;
 }) {
   const selected = choice.options.find(option => option.id === choice.selected);
   return (
