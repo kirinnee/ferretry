@@ -690,6 +690,41 @@ describe('Skip is never a dead end', () => {
     expect(answers).toEqual(['skipped']);
   });
 
+  it('past the 30 s wait, Skip still ends the attempt: the late yes sends nothing, and a second Next never makes two writes', async () => {
+    let release: () => void = () => undefined;
+    const { page, run, patches, answers } = await open({
+      exists: true,
+      stored: 'set',
+      saveWaitMs: 30,
+      slow: new Promise<void>(resolve => (release = resolve)),
+    });
+    await pick(page, 'jev');
+    await expect(interact(() => run.runCommit())).rejects.toThrow('did not answer in time');
+    await press(page, 'Skip');
+    expect(answers).toEqual(['skipped']);
+    release();
+    await settle();
+    expect(patches).toEqual([]);
+    expect(answers).toEqual(['skipped']);
+  });
+
+  it('a second Next after the wait ends the first attempt: one write, not two', async () => {
+    let release: () => void = () => undefined;
+    const { page, run, patches } = await open({
+      exists: true,
+      stored: 'set',
+      saveWaitMs: 30,
+      slow: new Promise<void>(resolve => (release = resolve)),
+    });
+    await pick(page, 'jev');
+    await expect(interact(() => run.runCommit())).rejects.toThrow('did not answer in time');
+    const second = run.runCommit().catch(() => undefined);
+    release();
+    await interact(() => second);
+    await settle();
+    expect(patches).toEqual([{ layers: { jev: true, llm: false } }]);
+  });
+
   it('(c) leaving the page is no no: a Save pressed and the page closed still lands, and nothing is undone', async () => {
     let release: () => void = () => undefined;
     const { page, run, patches, answers } = await open({
@@ -741,6 +776,15 @@ describe('a machine that already has settings', () => {
     expect(boxes(page)[0]?.textContent).toContain('This machine’s default login');
     await interact(() => run.runCommit());
     expect(patches).toEqual([]);
+  });
+
+  it('with Jev on and no account that can run, the no-account line says nothing is changed (a file is there)', async () => {
+    const { page } = await open(own({ accounts: [], config: { layers: { jev: true, llm: false }, accounts: [] } }));
+    await pick(page, 'llm');
+    expect(page.container.querySelector('[data-warden-llm="none"]')?.textContent).toContain('nothing is changed');
+    const fresh = await open({ accounts: [], stored: 'set' });
+    await pick(fresh.page, 'llm');
+    expect(fresh.page.container.querySelector('[data-warden-llm="none"]')?.textContent).toContain('goes on with rules');
   });
 
   it('with the LLM off, a machine with an empty list is still given the suggestion (the usual first choice)', async () => {

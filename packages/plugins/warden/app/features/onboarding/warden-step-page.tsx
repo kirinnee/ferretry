@@ -304,9 +304,17 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
     const registered = (): Promise<void> => {
       if (inflight.current !== null) return inflight.current;
       setSaving(true);
+      // The controller belongs to the ATTEMPT, not to the wait: a write that waits for a passkey past the 30 s is still the same request,
+      // so a new press ends the old attempt first, and Skip or No thanks can still end it.
+      sendAbort.current?.abort();
       const controller = new AbortController();
       sendAbort.current = controller;
-      const run = answeredWithin(attempt(controller.signal), deps.saveWaitMs ?? SAVE_WAIT_MS);
+      const attempted = attempt(controller.signal);
+      const ended = (): void => {
+        if (sendAbort.current === controller) sendAbort.current = null;
+      };
+      attempted.then(ended, ended);
+      const run = answeredWithin(attempted, deps.saveWaitMs ?? SAVE_WAIT_MS);
       inflight.current = run;
       // No answer yet: say what it may be waiting for, and show the wait on Next.
       let noticed = false;
@@ -322,7 +330,6 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
           step?.busy(null);
         }
         if (inflight.current === run) inflight.current = null;
-        if (sendAbort.current === controller) sendAbort.current = null;
         setSaving(false);
       };
       run.then(clear, clear);
@@ -458,7 +465,13 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       ) : null}
       {choiceSpends(choice) ? <JevKeyField stored={stored} keyUrl={deps.keyUrl} onSave={saveKey} /> : null}
       {choice === 'llm' ? (
-        <LlmSection accounts={loaded.accounts} draft={llm} onChange={setLlm} keeps={!loaded.fresh} />
+        <LlmSection
+          accounts={loaded.accounts}
+          draft={llm}
+          onChange={setLlm}
+          keeps={!loaded.fresh}
+          offerDefault={loaded.config.layers.llm && loaded.config.accounts.length === 0}
+        />
       ) : null}
       {!loaded.fresh && !loaded.config.enabled ? (
         <p className="wd-step__line" data-warden-off="">

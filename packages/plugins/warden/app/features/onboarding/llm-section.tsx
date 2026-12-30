@@ -61,9 +61,11 @@ export interface LlmSectionProps {
   readonly onChange: (next: LlmDraft) => void;
   /** There is a warden.yaml: Skip leaves it as it is (it does not go on with rules). */
   readonly keeps?: boolean;
+  /** The LLM layer is on and the file names no account: "this machine's default login" stays a choice to come back to. */
+  readonly offerDefault?: boolean;
 }
 
-export function LlmSection({ accounts, draft, onChange, keeps = false }: LlmSectionProps) {
+export function LlmSection({ accounts, draft, onChange, keeps = false, offerDefault = false }: LlmSectionProps) {
   const ids = { account: useId(), model: useId(), limit: useId() };
   const usable = accounts === 'off' ? [] : usableAccounts(accounts);
   // An account the machine already names that cannot run now is SHOWN, never swapped for another.
@@ -76,8 +78,8 @@ export function LlmSection({ accounts, draft, onChange, keeps = false }: LlmSect
     return (
       <div className="wd-llm" data-warden-llm="none">
         <p className="wd-llm__line" data-tone="warn">
-          This machine has no account that can run an investigation yet, so there is nothing to suggest. Press Skip: the
-          Warden goes on with rules, and you can add an account later.
+          This machine has no account that can run an investigation yet, so there is nothing to suggest. Press Skip:{' '}
+          {keeps ? 'nothing is changed' : 'the Warden goes on with rules'}, and you can add an account later.
         </p>
       </div>
     );
@@ -88,7 +90,7 @@ export function LlmSection({ accounts, draft, onChange, keeps = false }: LlmSect
   const suggested = account === undefined ? undefined : suggestSmallModel(account.models);
   const limit = parseDailyLimit(draft.limit);
   const accountOptions: readonly SelectOption[] = [
-    ...(byDefault ? [{ value: MACHINE_DEFAULT, label: 'This machine’s default login' }] : []),
+    ...(byDefault || offerDefault ? [{ value: MACHINE_DEFAULT, label: 'This machine’s default login' }] : []),
     ...(kept === null ? [] : [{ value: kept, label: `${kept} (cannot run now)` }]),
     ...usable.map(candidate => ({
       value: candidate.wrapper,
