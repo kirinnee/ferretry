@@ -192,6 +192,19 @@ describe('fy agenda merge', () => {
     const t = world({ 'POST /v1/agendas/:id/unmerge': { undone: true, item: 'A7', from: 'A3', notes: [] } });
     expect(await t.verb('agenda merge', { args: [], options: { undo: 'A7' } })).toBe(0);
     expect(t.out.join('')).toContain('^A7 stands on its own again');
+    // The Undo of a lead's close names the item alone: it is open again, not "before" another one.
+    const closed = world({
+      'POST /v1/agendas/:id/unmerge': {
+        undone: true,
+        item: 'A7',
+        from: 'A7',
+        notes: ['^A9 is open too: join it again with fy agenda merge A9 --into A7 --same'],
+      },
+    });
+    expect(await closed.verb('agenda merge', { args: [], options: { undo: 'A7' } })).toBe(0);
+    expect(closed.out.join('')).toBe(
+      '^A7 is open again, as it was before it was closed\n^A9 is open too: join it again with fy agenda merge A9 --into A7 --same\n',
+    );
     const wrong = world({});
     expect(await wrong.verb('agenda merge', { args: [], options: { into: 'A3' } })).toBe(1);
     expect(await wrong.verb('agenda merge', { args: ['T7'], options: { into: 'A3' } })).toBe(1);
