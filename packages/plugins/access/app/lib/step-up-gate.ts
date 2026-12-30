@@ -21,6 +21,12 @@
  * answers its further BACKGROUND requests `false` at once, raising nothing, until a person presses something that asks
  * (`explicit`), the machine leaves the screen and comes back, or a confirmation succeeds.
  *
+ * A PROMPT NOBODY WAITS FOR CLOSES. A request may carry its caller's signal: when the caller leaves (a page that goes, a step
+ * the person skipped) the request is dropped from the prompt and told `false`, and the prompt's acts are named again from the
+ * requests left. When none is left the prompt closes by itself, also while the passkey sheet runs (its late yes then sends
+ * nothing and a late failure does not bring the prompt back). An abort is NOT a dismissal: the machine's later background
+ * requests are not refused for it.
+ *
  * NOTHING HERE HOLDS A CREDENTIAL. A verified step-up is a fact the DAEMON remembers about this copy of
  * the app; the browser holds nothing it could lose, replay or leak.
  */
@@ -112,7 +118,13 @@ export class PasskeyCeremonies {
 
 export interface StepUpGateDependencies {
   /** Runs the whole ceremony for one machine: options, the passkey sheet, and the daemon's verdict. */
-  readonly ceremony: (daemon: DaemonConnection, act?: StepUpAct, subject?: StepUpSubject) => Promise<void>;
+  readonly ceremony: (
+    daemon: DaemonConnection,
+    act?: StepUpAct,
+    subject?: StepUpSubject,
+    /** Aborts when every request waiting for this confirmation has gone: the sheet ends and nothing more is posted. */
+    signal?: AbortSignal,
+  ) => Promise<void>;
   /**
    * The sentence a person is shown for a ceremony that failed. Never a raw exception. `hints` carries what the prompt
    * already shows, so a sentence never contradicts or repeats the screen it lands on.
@@ -141,10 +153,29 @@ export interface StepUpGateDependencies {
   readonly retryMs?: number;
 }
 
+/** One request waiting on a prompt: what it said about itself, kept apart so it can leave alone. */
+interface Asker {
+  readonly resolve: (stepped: boolean) => void;
+  readonly act: string;
+  readonly actId: StepUpAct | undefined;
+  readonly subject: StepUpSubject | undefined;
+  readonly words: StepUpWords | undefined;
+  readonly explicit: boolean;
+  readonly background: boolean;
+  /** Stops listening for the caller's abort. */
+  readonly release: () => void;
+}
+
+/** A press of a prompt's button: the signal that ends its ceremony, and the ceremony run THIS press started (a press that joined a running one has none). */
+interface Pressed {
+  readonly controller: AbortController;
+  started: Promise<void> | undefined;
+}
+
 interface Waiting {
   readonly daemon: DaemonConnection;
   readonly acts: string[];
-  readonly resolvers: ((stepped: boolean) => void)[];
+  readonly askers: Asker[];
   /** The ids of the acts the daemon named, and whether any waiting request named none. */
   readonly actIds: Set<StepUpAct>;
   /** The staged seeds waiting requests named (`add-2fa-key` is bound to one). */
@@ -166,6 +197,8 @@ export class StepUpGate {
   readonly #waiting = new Map<DaemonId, Waiting>();
   #prompt: StepUpPrompt | null = null;
   readonly #ceremonies = new Map<DaemonId, Promise<void>>();
+  /** The running ceremony of a PROMPT's press, per machine, ended when the last request waiting on it leaves. An inline press has none. */
+  readonly #cancelling = new Map<DaemonId, Pressed>();
   /** The machine on screen, whose background requests may ask. `null` until the shell says. */
   #focus: DaemonId | null = null;
   #waitingIds: readonly DaemonId[] = NOTHING_WAITING;
@@ -205,6 +238,8 @@ export class StepUpGate {
    *
    * `subject` is the staged 2FA seed a save of it (`add-2fa-key`) is for: the passkey is bound to it, so the proof
    * can be spent on that one save and no other.
+   *
+   * `signal` is the caller's own: when it aborts, this request leaves the prompt and resolves `false` (see the head of this file).
    */
   require(
     daemon: DaemonConnection,
@@ -213,8 +248,14 @@ export class StepUpGate {
     actId?: StepUpAct,
     subject?: StepUpSubject,
     words?: StepUpWords,
+    signal?: AbortSignal,
   ): Promise<boolean> {
     return new Promise(resolve => {
+      // A caller that has already left asks for nothing: no prompt, no waiting entry, and no cancel remembered.
+      if (signal?.aborted === true) {
+        resolve(false);
+        return;
+      }
       const explicit = origin === 'explicit';
       const background = origin === 'background';
       if (explicit) this.#dismissed.delete(daemon.daemonId);
@@ -223,8 +264,20 @@ export class StepUpGate {
         return;
       }
       const waiting = this.#waiting.get(daemon.daemonId);
+      const leave = (): void => this.#leave(daemon.daemonId, asker);
+      const asker: Asker = {
+        resolve,
+        act,
+        actId,
+        subject,
+        words,
+        explicit,
+        background,
+        release: () => signal?.removeEventListener('abort', leave),
+      };
+      signal?.addEventListener('abort', leave, { once: true });
       if (waiting !== undefined) {
-        waiting.resolvers.push(resolve);
+        waiting.askers.push(asker);
         waiting.explicit ||= explicit;
         waiting.background ||= background;
         waiting.words ??= words;
@@ -251,7 +304,7 @@ export class StepUpGate {
       const entry: Waiting = {
         daemon,
         acts: [act],
-        resolvers: [resolve],
+        askers: [asker],
         actIds: new Set(actId === undefined ? [] : [actId]),
         subjects: new Set(subject === undefined ? [] : [subject]),
         unnamed: actId === undefined,
@@ -297,18 +350,34 @@ export class StepUpGate {
     if (prompt === null || prompt.busy) return;
     const { failure: _cleared, ...kept } = prompt;
     this.#set({ ...kept, busy: true });
+    // What the person read when they pressed: only these requests are answered by this yes. A request that came behind it asks anew.
+    const covered = new Set(this.#waiting.get(prompt.daemon.daemonId)?.askers);
+    const pressed: Pressed = { controller: new AbortController(), started: undefined };
+    this.#cancelling.set(prompt.daemon.daemonId, pressed);
     try {
       const proof = this.#soleProof(prompt.daemon.daemonId);
-      await this.#ceremony(prompt.daemon, proof?.act, proof?.subject);
+      await this.#ceremony(prompt.daemon, proof?.act, proof?.subject, pressed.controller.signal, run => {
+        pressed.started = run;
+      });
     } catch (reason) {
+      // A press whose last asker left was ended and taken out (see #leave): whatever it ends with — a late failure, a late yes — belongs
+      // to a prompt that is gone, and must not write over the prompt of a LATER press on the same machine, which may be showing other acts.
+      if (this.#cancelling.get(prompt.daemon.daemonId) !== pressed) return;
+      this.#cancelling.delete(prompt.daemon.daemonId);
+      const now = this.#prompt;
+      if (now === null || now.daemon.daemonId !== prompt.daemon.daemonId || !now.busy) return;
+      // Only `busy` and `failure` change, on the prompt AS IT STANDS NOW: its acts and words were kept in step with who waits (one that
+      // joined while the sheet ran is named, one that left is not), and the next press covers all who wait, so it must say all of them.
       this.#set({
-        ...kept,
+        ...now,
         busy: false,
-        failure: this.deps.describe(reason, kept.ownerCommand === undefined ? {} : { ownerCommand: kept.ownerCommand }),
+        failure: this.deps.describe(reason, now.ownerCommand === undefined ? {} : { ownerCommand: now.ownerCommand }),
       });
       return;
     }
-    this.#settle(prompt.daemon.daemonId, true);
+    if (this.#cancelling.get(prompt.daemon.daemonId) !== pressed) return;
+    this.#cancelling.delete(prompt.daemon.daemonId);
+    this.#settle(prompt.daemon.daemonId, true, covered);
   }
 
   /**
@@ -327,15 +396,23 @@ export class StepUpGate {
   }
 
   /** Modal and inline presses on one machine share its in-flight result, including refusal. */
-  async #ceremony(daemon: DaemonConnection, act?: StepUpAct, subject?: StepUpSubject): Promise<void> {
+  async #ceremony(
+    daemon: DaemonConnection,
+    act?: StepUpAct,
+    subject?: StepUpSubject,
+    signal?: AbortSignal,
+    started?: (running: Promise<void>) => void,
+  ): Promise<void> {
     const existing = this.#ceremonies.get(daemon.daemonId);
     if (existing !== undefined) return await existing;
-    const running = this.deps.ceremony(daemon, act, subject);
+    const running = this.deps.ceremony(daemon, act, subject, signal);
     this.#ceremonies.set(daemon.daemonId, running);
+    started?.(running);
     try {
       await running;
     } finally {
-      this.#ceremonies.delete(daemon.daemonId);
+      // Only its own entry: an ended run that finishes late must not remove the run a later press started.
+      if (this.#ceremonies.get(daemon.daemonId) === running) this.#ceremonies.delete(daemon.daemonId);
     }
   }
 
@@ -374,16 +451,91 @@ export class StepUpGate {
     );
   }
 
-  #settle(daemonId: DaemonId, stepped: boolean): void {
+  /**
+   * A machine's prompt ended. `covered` (a confirmation, not a dismissal): the requests the person had read when they pressed; any
+   * other request waiting on the machine was not part of that yes and stays, asking again with a prompt of its own.
+   */
+  #settle(daemonId: DaemonId, stepped: boolean, covered?: ReadonlySet<Asker>): void {
     const waiting = this.#waiting.get(daemonId);
     if (stepped) this.#dismissed.delete(daemonId);
     else this.#dismissed.add(daemonId);
     if (waiting === undefined) return;
-    this.#waiting.delete(daemonId);
-    for (const resolve of waiting?.resolvers ?? []) resolve(stepped);
+    const later = covered === undefined ? [] : waiting.askers.filter(asker => !covered.has(asker));
+    for (const asker of waiting.askers) {
+      if (later.includes(asker)) continue;
+      asker.release();
+      asker.resolve(stepped);
+    }
+    if (later.length > 0) {
+      waiting.askers.splice(0, waiting.askers.length, ...later);
+      this.#regather(waiting);
+    } else this.#waiting.delete(daemonId);
     if (this.#prompt?.daemon.daemonId === daemonId) this.#prompt = null;
     if (this.#prompt === null) this.#showNext();
     else this.#set(this.#prompt);
+  }
+
+  /**
+   * One request's caller left. It is dropped from its machine's prompt and told `false` — never remembered as a cancel — and the
+   * prompt is made again from the requests left; with none left the prompt closes, busy or not.
+   */
+  #leave(daemonId: DaemonId, asker: Asker): void {
+    const waiting = this.#waiting.get(daemonId);
+    const at = waiting === undefined ? -1 : waiting.askers.indexOf(asker);
+    if (waiting === undefined || at < 0) return;
+    waiting.askers.splice(at, 1);
+    asker.release();
+    asker.resolve(false);
+    const onScreen = this.#prompt?.daemon.daemonId === daemonId;
+    if (waiting.askers.length === 0) {
+      this.#waiting.delete(daemonId);
+      // The sheet the person was answering ends with its last asker: a yes that comes in the same moment is not posted.
+      // …and the ended run is taken out, so the next press on this machine starts a ceremony of its own, never one that is ending.
+      const pressed = this.#cancelling.get(daemonId);
+      if (pressed !== undefined) {
+        pressed.controller.abort();
+        this.#cancelling.delete(daemonId);
+        if (pressed.started !== undefined && this.#ceremonies.get(daemonId) === pressed.started)
+          this.#ceremonies.delete(daemonId);
+      }
+      if (onScreen) this.#prompt = null;
+      if (this.#prompt === null) this.#showNext();
+      else this.#set(this.#prompt);
+      return;
+    }
+    this.#regather(waiting);
+    const prompt = this.#prompt;
+    if (!onScreen || prompt === null) {
+      this.#set(prompt);
+      return;
+    }
+    // What is left may no longer ask from here (only background reads of a machine off screen): back to waiting, unless it is being answered.
+    if (!prompt.busy && !this.#mayShow(waiting)) {
+      this.#prompt = null;
+      this.#showNext();
+      return;
+    }
+    this.#refreshActs(daemonId);
+  }
+
+  /** The machine's acts, ids, stages, words and who started it, read again from the requests still waiting. */
+  #regather(waiting: Waiting): void {
+    waiting.acts.length = 0;
+    waiting.actIds.clear();
+    waiting.subjects.clear();
+    waiting.unnamed = false;
+    waiting.words = undefined;
+    waiting.explicit = false;
+    waiting.background = false;
+    for (const asker of waiting.askers) {
+      if (!waiting.acts.includes(asker.act)) waiting.acts.push(asker.act);
+      if (asker.actId === undefined) waiting.unnamed = true;
+      else waiting.actIds.add(asker.actId);
+      if (asker.subject !== undefined) waiting.subjects.add(asker.subject);
+      waiting.words ??= asker.words;
+      waiting.explicit ||= asker.explicit;
+      waiting.background ||= asker.background;
+    }
   }
 
   /** The first waiting machine allowed to ask, or nothing on screen. */
