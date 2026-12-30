@@ -186,7 +186,8 @@ export const finishOf = (task: Pick<Task, 'work' | 'history' | 'createdAt'>): Fi
 
 /**
  * From when an item of a ferret ABOVE the one that did it can be its result: the first pull request of this work, else the finish. What it wrote before is that the work
- * began, or a question about it. A pull request can be merged, and the task finished, hours after the lead has shown the owner what is ready.
+ * began, or a question about it. A pull request can be merged, and the task finished, hours after the lead has shown the owner what is ready. The story a task is read
+ * with has its newest events only: with the link no longer among them it is the finish, so the lead is asked once more.
  */
 export const shownFrom = (task: Pick<Task, 'history'>, finish: Finish): string => {
   const pull = task.history.find(

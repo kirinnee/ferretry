@@ -70,11 +70,17 @@ const raised = async (
 };
 
 /** `by` writes the item anew at minute `at`, with these tasks in its links. */
-const rewritten = async (by: string, at: number, item: string, tasks: readonly string[]): Promise<void> => {
+const rewritten = async (
+  by: string,
+  at: number,
+  item: string,
+  tasks: readonly string[],
+  whereWeAre = 'The typing mistake is out.',
+): Promise<void> => {
   now = T(at);
   const read = await topics.readAgenda(item as never, { existing: false });
   if (read === undefined) throw new Error(`${item} is not there`);
-  const agenda = { ...read.agenda, whereWeAre: 'The typing mistake is out.', links: { ...read.agenda.links, tasks } };
+  const agenda = { ...read.agenda, whereWeAre, links: { ...read.agenda.links, tasks } };
   const put = await topics.replaceAgenda('asks', item as never, { etag: read.etag, agenda } as never, {
     ...{ requestId: crypto.randomUUID(), by },
   });
@@ -185,6 +191,16 @@ describe('a helper is done and the item is one above it’s', () => {
     await rewritten('lead-g', 12, item, ['F17']);
     const task = { ...built('F17', 'helper-g', 'lead-g'), createdAt: T(4) } as Task;
     expect(await looked(task, ['lead-g'])).toEqual(NOTHING);
+  });
+
+  test('so does the one item its lead writes everything into, after more writes than a page of them holds', async () => {
+    const item = await raised('lead-m', 1, ['F27']);
+    for (let time = 1; time <= 51; time += 1) await rewritten('lead-m', 6, item, ['F27'], `Step ${String(time)}.`);
+    const waits = built('F27', 'helper-m', 'lead-m', 15);
+    expect((await looked(waits, ['lead-m'])).over).toEqual([]);
+    await rewritten('lead-m', 12, item, ['F27']);
+    expect(await looked(built('F27', 'helper-m', 'lead-m'), ['lead-m'])).toEqual(NOTHING);
+    expect((await looked(waits, ['lead-m'])).over).toEqual(['an item tells the owner']);
   });
 
   test('what its lead wrote while the work went on is not the result; once it writes the result there, nobody is told again and it leaves the task', async () => {

@@ -26,6 +26,8 @@ import type { WorkPorts } from './lib/work/stage-service.ts';
 const HISTORY = 200;
 /** The newest items of a ferret that are looked at, and the end of its chat that is read for its last words. */
 const MAX_ITEMS = 50;
+/** More pages of an item's versions than Asks keeps of them. */
+const VERSION_PAGES = 10;
 const TAIL = 40;
 const GOT_IT = 'got-it';
 
@@ -196,7 +198,17 @@ export function resultWiring(needs: ResultNeeds) {
     find: async query => await needs.find.find(query),
     readAgenda: async id => await needs.find.readAgenda?.(id),
     standingItems: async ferret => (await needs.find.standingItems?.(ferret)) ?? [],
-    versions: async id => (await needs.find.child(id, 'versions', { limit: MAX_ITEMS })).rows,
+    versions: async id => {
+      // The oldest come first, and a ferret that writes everything into its one item has several pages of them.
+      const rows: { readonly at: string }[] = [];
+      let next: { readonly cursor?: string } | undefined = {};
+      for (let pages = 0; next !== undefined && pages < VERSION_PAGES; pages += 1) {
+        const page = await needs.find.child(id, 'versions', { limit: MAX_ITEMS, ...next });
+        rows.push(...page.rows);
+        next = page.next == null ? undefined : { cursor: page.next };
+      }
+      return rows;
+    },
   };
   const own = ownItems(reads);
   /** The items of the ferrets above, as this look has read them. */
