@@ -1,4 +1,4 @@
-import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import { type ConversationApi, typedWordsOf } from '@ferretry/plugin-conversation/contract';
 import {
   hasLocalFolder,
   DAEMON_ORIGIN,
@@ -162,20 +162,35 @@ export class LessonsMiner implements ScanMinerPort {
     if (!hasLocalFolder(ferret)) return undefined;
     const page = await this.deps.conversation.transcript(ferret.id, { limit: RECORD_CAP });
     if (!page.ok) return undefined;
-    const records: NormalizedRecordLike[] = page.value.messages.map(message => ({
-      type: message.role === 'user' ? 'chat.user' : 'message',
-      ...(message.timestamp === undefined ? {} : { timestamp: message.timestamp }),
-      ...(message.role === 'user' ? { data: { text: message.text } } : {}),
-    }));
+    // What a person said is what they typed: the files listed under a message, the item beside a reply and the choice they pressed are not it,
+    // and a message with no typed words (a press alone) is no message of theirs at all.
+    const records: NormalizedRecordLike[] = page.value.messages.flatMap(message => {
+      if (message.role !== 'user')
+        return [{ type: 'message', ...(message.timestamp === undefined ? {} : { timestamp: message.timestamp }) }];
+      const typed = typedWordsOf(message.text);
+      if (typed.trim() === '') return [];
+      return [
+        {
+          type: 'chat.user',
+          ...(message.timestamp === undefined ? {} : { timestamp: message.timestamp }),
+          data: { text: typed },
+        },
+      ];
+    });
     const sends = await this.deps.conversation.sends(ferret.id);
-    const inbox: InboxSendLike[] = sends.sends
-      .filter(send => send.message.trim() !== '')
-      .map(send => ({
-        text: send.message,
-        ...(send.from === undefined ? {} : { from: send.from }),
-        ...(send.fromName === undefined ? {} : { fromName: send.fromName }),
-        at: send.acceptedAt,
-      }));
+    const inbox: InboxSendLike[] = sends.sends.flatMap(send => {
+      // A ferret's steer is its own words; a send of a person is their typed words alone.
+      const text = send.from === undefined ? typedWordsOf(send.message) : send.message;
+      if (text.trim() === '') return [];
+      return [
+        {
+          text,
+          ...(send.from === undefined ? {} : { from: send.from }),
+          ...(send.fromName === undefined ? {} : { fromName: send.fromName }),
+          at: send.acceptedAt,
+        },
+      ];
+    });
     const facts = lessonSessionFacts(ferret);
     return {
       ferretId: ferret.id,

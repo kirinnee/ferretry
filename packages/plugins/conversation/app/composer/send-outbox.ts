@@ -14,10 +14,11 @@
 // Ferrets are independent of each other.
 
 import { RECORD_FORMAT } from '@ferretry/app';
-import type { DraftSent } from '../../contract/index.ts';
+import { ownWordsOf } from '@ferretry/core-asks/contract/v2';
+import type { DraftSent, DraftSnapshot } from '../../contract/index.ts';
 import { attachmentErrorMessage } from './attachments.ts';
 import { fullJitterDelay } from '../features/outbox-backoff/full-jitter.ts';
-import { carrierDelivery, withReferences } from './seam.ts';
+import { type AboutItem, carrierDelivery, messageText } from './seam.ts';
 import { plainName } from '../../contract/stored-file-names.ts';
 
 /** A file chosen for a message that has not been uploaded yet; it goes up as part of the drain, before the send. */
@@ -41,6 +42,8 @@ export interface OutboxEntry {
    * leaves after a reload or a reconnect is still about the item it was typed for.
    */
   readonly references?: readonly string[];
+  /** The item it is a reply to, as it stood on the screen at the press, for the same reason. */
+  readonly about?: AboutItem;
   /** Files already on the daemon. */
   readonly attachmentIds: readonly string[];
   /** The name each of `attachmentIds` goes by in this message, in the same order (the number a person wrote). Absent: the stored names. */
@@ -75,6 +78,17 @@ export interface OutboxEntry {
    * are recoverable at once, and an entry whose preparer died is sent after this passes.
    */
   readonly holdUntil?: number;
+  /** Kept only while the clear is not known, and read only by a page that found the entry: see {@link DraftPassed}. */
+  readonly passed?: DraftPassed;
+}
+
+/**
+ * What the machine's shared draft may still hold when the page that made a send goes before its last edits are answered: the
+ * draft of a page closed right after Enter keeps the words as far as they had come. The next page takes exactly those out with
+ * the send, and leaves any other text alone: somebody wrote it since.
+ */
+export interface DraftPassed extends Pick<DraftSent, 'slot' | 'generation' | 'epoch' | 'remove'> {
+  readonly texts: readonly string[];
 }
 
 /**
@@ -121,7 +135,12 @@ export interface OutboxSender {
   ): Promise<unknown>;
   /** The id of the stored file; with the name the store gave it when that is known (a message names its files only when the store knows one by another name). */
   upload(ferretId: string, file: OutboxFile): Promise<string | { readonly id: string; readonly filename: string }>;
+  /** The machine's shared draft as it stands, for an entry whose page went before its clear was known. */
+  draft?(ferretId: string, slot: DraftSent['slot']): Promise<DraftStands>;
 }
+
+/** Where the machine's shared draft stands. */
+type DraftStands = Pick<DraftSnapshot, 'generation' | 'epoch' | 'rev' | 'text'>;
 
 /** The machine's sender, or `null` when this browser has no way to dial it right now. */
 export type OutboxResolve = (daemonId: string) => Promise<OutboxSender | null>;
@@ -225,15 +244,22 @@ export interface OutboxEnqueue {
   readonly now?: boolean;
   /** The Agenda items it is about; see {@link OutboxEntry.references}. */
   readonly references?: readonly string[];
+  /** See {@link OutboxEntry.about}. */
+  readonly about?: AboutItem | undefined;
   /**
    * See {@link OutboxEntry.sharedDraft}. A promise is the clear that is still being worked out: the row shows at once
    * and the send leaves when it settles.
    */
   readonly sharedDraft?: DraftSent | Promise<DraftSent | undefined>;
+  /** See {@link OutboxEntry.passed}. */
+  readonly passed?: DraftPassed;
 }
 
-/** How long an entry still preparing its clear is the preparer's alone (the clear's own wait is one second). */
-const PREPARING_HOLD_MS = 10_000;
+/**
+ * How long an entry still preparing its clear is the preparer's alone. The clear's own wait is one second; a page opened
+ * again waits this out before it sends what the closed one left, so it is short.
+ */
+const PREPARING_HOLD_MS = 3_000;
 
 /** A landed entry is dropped after this long, or beyond this many, even if the machine's record never showed it. */
 const LANDED_KEEP_MS = 10 * 60_000;
@@ -268,6 +294,8 @@ export class SendOutbox {
   readonly #outcomes = new Map<string, OutboxOutcome>();
   /** Messages the machine accepted whose own record this device has not seen yet: still drawn, never sent again. */
   readonly #landed = new Map<string, { readonly entry: OutboxEntry; readonly at: number }>();
+  /** The entries a page before this one, or another tab, made: nobody here works out their clear. */
+  readonly #found = new Set<string>();
   /** The clear each entry still waits for. A drain never sends an entry before its preparation is done. */
   readonly #preparing = new Map<string, Promise<void>>();
   #pruneTimer: unknown = null;
@@ -296,6 +324,7 @@ export class SendOutbox {
         for (const entry of stored) {
           if (this.#entries.has(entry.id)) continue;
           this.#entries.set(entry.id, entry);
+          this.#found.add(entry.id);
           this.#seq = Math.max(this.#seq, entry.seq);
         }
         this.#publish();
@@ -415,6 +444,7 @@ export class SendOutbox {
       ferretId: input.ferretId,
       message: input.message,
       ...(input.references === undefined || input.references.length === 0 ? {} : { references: [...input.references] }),
+      ...(input.about === undefined ? {} : { about: input.about }),
       attachmentIds: [...(input.attachmentIds ?? [])],
       ...(input.attachmentNames === undefined ? {} : { attachmentNames: [...input.attachmentNames] }),
       ...(input.uploaded === undefined || input.uploaded.length === 0 ? {} : { uploaded: [...input.uploaded] }),
@@ -426,6 +456,7 @@ export class SendOutbox {
       createdAt: new Date(this.#clock()).toISOString(),
       seq: this.#seq,
       phase,
+      ...(input.passed === undefined ? {} : { passed: input.passed }),
       ...(input.sharedDraft instanceof Promise ? { holdUntil: this.#clock() + PREPARING_HOLD_MS } : {}),
     };
     this.#entries.set(entry.id, entry);
@@ -439,7 +470,8 @@ export class SendOutbox {
     const live = this.#entries.get(id);
     if (live === undefined) return;
     const { holdUntil: _holdUntil, ...ready } = live;
-    const next: OutboxEntry = { ...ready, ...(sharedDraft === undefined ? {} : { sharedDraft }) };
+    const { passed: _passed, ...known } = ready;
+    const next: OutboxEntry = sharedDraft === undefined ? ready : { ...known, sharedDraft };
     this.#entries.set(id, next);
     // Published, so every reader of the snapshot — a drain included — sees the clear, not the entry without it.
     this.#publish();
@@ -479,7 +511,9 @@ export class SendOutbox {
     const entry = await this.#settled(id);
     if (entry === undefined) return 'elsewhere';
     const { reason: _reason, refused: _refused, ...rest } = entry;
-    const next: OutboxEntry = { ...rest, message: text };
+    // What it is about is kept beside the words, so an editor that gives back the whole text gives the words of it.
+    const about = rest.about !== undefined || rest.references !== undefined;
+    const next: OutboxEntry = { ...rest, message: about ? ownWordsOf(text) : text };
     this.#entries.set(id, next);
     this.#publish();
     await this.#persist(next);
@@ -586,7 +620,7 @@ export class SendOutbox {
     this.#setPhase(entry.id, 'sending');
     if (sender === null && (!viaThis || entry.files.length > 0))
       return await this.#hold(entry, { kind: 'waiting', reason: WAITING_REASON });
-    let current = entry;
+    let current = await this.#withFoundClear(entry, sender);
     for (const file of entry.files) {
       try {
         const uploadedAs = await (sender as OutboxSender).upload(entry.ferretId, file);
@@ -625,7 +659,7 @@ export class SendOutbox {
       const result = await (viaThis ? via : (sender as OutboxSender)).send(
         entry.ferretId,
         {
-          message: withReferences(current.message, current.references ?? []),
+          message: messageText(current.message, current.references ?? [], current.about),
           ...(current.attachmentIds.length === 0 ? {} : { attachmentIds: [...current.attachmentIds] }),
           ...(current.attachmentNames === undefined || current.attachmentNames.every(name => name === '')
             ? {}
@@ -649,6 +683,29 @@ export class SendOutbox {
           : { kind: 'refused', reason: reasonOf(error), error },
       );
     }
+  }
+
+  /**
+   * The clear of an entry whose page went before it was known: worked out against the draft as it stands now, when that is
+   * still one of the texts the message passed through on its way. Any other text is somebody's, and stays; a draft that
+   * cannot be read never holds the message back.
+   */
+  async #withFoundClear(entry: OutboxEntry, sender: OutboxSender | null): Promise<OutboxEntry> {
+    const { passed } = entry;
+    if (passed === undefined || entry.sharedDraft !== undefined || !this.#found.has(entry.id)) return entry;
+    const stands = await sender?.draft?.(entry.ferretId, passed.slot).catch(() => undefined);
+    if (stands === undefined || stands.generation !== passed.generation || stands.epoch !== passed.epoch) return entry;
+    if (!passed.texts.includes(stands.text)) return entry;
+    const { slot, generation, epoch, remove } = passed;
+    const clear: DraftSent = {
+      ...(slot === undefined ? {} : { slot }),
+      generation,
+      epoch,
+      base: stands.rev,
+      text: [-stands.text.length],
+      ...(remove === undefined ? {} : { remove }),
+    };
+    return { ...entry, sharedDraft: clear };
   }
 
   /** Keeps an entry that could not leave, with the reason it says. Always `false`: the drain stops here. */
@@ -740,13 +797,21 @@ export class SendOutbox {
   #scheduleRetry(): void {
     // A drain in flight looks again itself when it ends: what it is sending is not "waiting" yet.
     if (this.#timer !== null || this.#flights.size > 0) return;
-    if (!this.#snapshot.some(entry => entry.refused !== true)) return;
-    const delay = fullJitterDelay(this.#rounds, {
+    const waiting = this.#snapshot.filter(entry => entry.refused !== true);
+    if (waiting.length === 0) return;
+    // An entry only held for the page that made it goes when its hold ends, not at the back-off's random moment after it.
+    const now = this.#clock();
+    const holds = waiting.flatMap(({ id, holdUntil }) =>
+      holdUntil === undefined || holdUntil <= now || this.#preparing.has(id) ? [] : [holdUntil - now],
+    );
+    const heldFor = Math.min(PREPARING_HOLD_MS, ...holds);
+    const backOff = fullJitterDelay(this.#rounds, {
       random: this.#random,
       ...(this.#retryBase === undefined ? {} : { baseMs: this.#retryBase }),
       ...(this.#retryCap === undefined ? {} : { capMs: this.#retryCap }),
     });
-    this.#rounds += 1;
+    if (holds.length < waiting.length) this.#rounds += 1;
+    const delay = holds.length === 0 ? backOff : holds.length === waiting.length ? heldFor : Math.min(heldFor, backOff);
     this.#timer = this.#setTimer(() => {
       this.#timer = null;
       void this.drainAll();

@@ -1,4 +1,4 @@
-import { createContext, type RefObject, useContext, useLayoutEffect, useMemo, useRef } from 'react';
+import { createContext, type KeyboardEvent, type RefObject, useContext, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   type ReferenceSurface,
   ReferenceSurfaceProvider,
@@ -52,6 +52,19 @@ const FocusTargetContext = createContext<RefObject<HTMLElement | null> | null>(n
 /** The prose box a reader is put on when the word or tip they were on is gone (a stable ref), or `null` outside a Work text. */
 export const useProseFocusTarget = (): RefObject<HTMLElement | null> | null => useContext(FocusTargetContext);
 
+/**
+ * A WORD OF THE TEXT THAT IS OPEN (Durian's meaning), in its own box. Durian closes its meaning on Escape from a listener on `document` and says
+ * nothing about it, and a dialog that holds this text (the item in the side panel) hears the same key and closes itself too: one Escape would
+ * end both. A dialog leaves an Escape that something inside it has already used (`defaultPrevented`), so the box says it was used while one of
+ * its words is open — here, in React's own pass, which runs before any listener on `document`, and which a key typed inside the meaning
+ * reaches as well (a portal bubbles through its owner). Nothing is stopped: Durian still hears the key and closes the meaning. The second
+ * Escape finds no open word and goes to the dialog as ever. The dialog hook itself is every dialog's and is not touched.
+ */
+const OPEN_WORD = "[data-dh-slot='term'][aria-expanded='true']";
+const usedByOpenWord = (event: KeyboardEvent<HTMLElement>): void => {
+  if (event.key === 'Escape' && event.currentTarget.querySelector(OPEN_WORD) !== null) event.preventDefault();
+};
+
 export function WorkProse({
   text,
   className,
@@ -100,10 +113,12 @@ export function WorkProse({
   useHeldHeight(box, memoryKey, heights);
   useKeptFocus(box);
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: it reads a key that bubbles through it and takes no action of its own (see usedByOpenWord)
     <div
       className="flow-root min-w-0 max-w-full"
       {...{ [WORK_PROSE_ATTRIBUTE]: '' }}
       {...(asks ? { 'data-work-illustrations': illustrations === true ? '' : illustrations } : {})}
+      onKeyDown={usedByOpenWord}
       ref={box}
       tabIndex={-1}
     >

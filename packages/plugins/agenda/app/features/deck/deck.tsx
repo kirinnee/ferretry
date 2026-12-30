@@ -33,7 +33,7 @@ import { AskPage } from '../agenda/ask-page.tsx';
 import { type DeckHead, DeckHeadContext } from './deck-head.ts';
 import { useSortPreferences } from '../../lib/sort-preferences.ts';
 import { deckActions } from './deck-actions.ts';
-import { endCounts } from './deck-end.ts';
+import { type Elsewhere, endCounts } from './deck-end.ts';
 import { DeckEnd } from './deck-end.tsx';
 import { keepOpen } from './deck-order.ts';
 import { useDeckLap } from './use-deck-lap.ts';
@@ -80,6 +80,8 @@ export interface DeckProps {
   /** The rows the deck sorts, as the place listed them when the owner pressed the button. */
   readonly start: readonly AskRow[];
   readonly place: 'Inbox';
+  /** What else is open that the deck does not hold (the Requests, the other filter, a cut read): "empty" is never said while any of it waits. */
+  readonly elsewhere?: Elsewhere;
   /** Back to the list. */
   readonly onClose: (notice?: string) => void;
   /** Runs `fn` after `ms` and returns how to cancel it: a test passes its own, so no real wait is armed. */
@@ -121,7 +123,7 @@ interface Lock {
 const wordsOf = (failure: unknown): string =>
   failure instanceof Error && failure.message !== '' ? failure.message : 'The machine did not take that.';
 
-export function Deck({ runtime, rows, start, place, onClose, after = realAfter }: DeckProps) {
+export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = realAfter }: DeckProps) {
   // The item's head is the only one: the sheet the list stands in draws none over it.
   useOwnOverlayHead();
   const sort = useSortPreferences();
@@ -200,7 +202,15 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
     if (current === undefined) surface.current?.focus({ preventScroll: true });
   }, [current]);
   const position = current === undefined ? order.length : order.indexOf(current) + 1;
-  const counts = endCounts({ opened, order, rows, skipped, putOff, back });
+  const counts = endCounts({
+    opened,
+    order,
+    rows,
+    skipped,
+    putOff,
+    back,
+    ...(elsewhere === undefined ? {} : { elsewhere }),
+  });
   /** Starts a pass again with the skipped ones alone, in the order they were shown; a skip there asks the same question again. */
   const review = (): void => {
     const again = new Set<string>(counts.skipped);

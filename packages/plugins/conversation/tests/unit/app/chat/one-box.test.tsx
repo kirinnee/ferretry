@@ -1,6 +1,7 @@
 /**
  * ONE MESSAGE BOX for a ferret's page (Kirin, 2026-12-28: "the ferret and the agenda should SHARE composer"): the box of an item that stands over its own
- * ferret's chat is drawn at the foot of that chat; one of the two is on the screen, a line says which, and nothing typed for one can go to the other.
+ * ferret's chat is drawn at the foot of that chat; one of the two is on the screen, and nothing typed for one can go to the other.
+ * ONE ARROW (the owner, 2026-12-29: "it always writes to chat. but if we have an agenda, it is automatically a reply to agenda"): no switch; closing the item is the way back.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { composerQuoteTarget, daemonFerretScope, getForegroundPinScope, writeMdComposePref } from '@ferretry/app';
@@ -91,14 +92,12 @@ const draw = async (given: Given): Promise<void> => {
 };
 const q = (selector: string) => mounted?.container.querySelector<HTMLElement>(selector) ?? null;
 const here = () => must(q('[data-chat-foot="here"]'), 'the box that stands there');
-const line = () => here().querySelector('[data-box-to]')?.textContent ?? null;
-const press = () => interact(() => must(here().querySelector<HTMLElement>('[data-box-switch]'), 'the switch').click());
+const waits = () => here().querySelector('[data-chat-waits]');
 
 describe('one message box', () => {
-  test('the chat alone: its own box, no line over it, and nothing of an item', async () => {
+  test('the chat alone: its own box, and nothing of an item', async () => {
     await open({});
     expect(here().hasAttribute('data-session-input')).toBe(true);
-    expect(q('[data-box-to]')).toBeNull();
     expect(q('[data-ask-reply]')).toBeNull();
   });
 
@@ -106,7 +105,8 @@ describe('one message box', () => {
     await open({ item: {} });
     expect(here().querySelector('main[data-embedded]')).not.toBeNull();
     expect(q('[data-sheet] .fy-composer')).toBeNull();
-    expect(line()).toBe('To: Slow shop pageWrite to the chat');
+    expect(here().querySelector('[data-item-sign]')).not.toBeNull();
+    expect(here().textContent).not.toMatch(/To:|Write to the chat|Reply to:/u);
     const away = must(q('[data-chat-foot="away"]'), 'the chat’s own box');
     expect(away.hasAttribute('data-session-input')).toBe(true);
     expect(away.hasAttribute('inert')).toBe(true);
@@ -119,82 +119,39 @@ describe('one message box', () => {
     expect(q('[data-dock-place="chat-answers"]')).not.toBeNull();
   });
 
-  test('one press writes to the chat and one more to the item; the words of the two never mix, and the item stays open', async () => {
-    await open({ item: {} });
+  test('the words of the two never mix: what waits in the chat’s box when an item opens stays there, is said, and is there again after it', async () => {
+    await open({});
     await type(undefined, 'for the chat');
+    await draw({ item: {} });
+    expect(box('A5')?.draft(), 'the item takes nothing along').toBe('');
+    expect(waits()?.getAttribute('aria-label')).toBe('Unsent words wait in the chat');
     await type('A5', 'for the item');
-    expect(getForegroundPinScope()).toEqual({ daemonId: 'alpha', ferretId: 'f1', item: 'A5' });
-    await press();
-    expect(line()).toBe('To: the chatAnswer the item, unsent words wait there');
-    expect(here().hasAttribute('data-session-input')).toBe(true);
-    expect(here().hasAttribute('inert')).toBe(false);
     // What is quoted now goes where the words go.
-    expect(getForegroundPinScope()).toEqual({ daemonId: 'alpha', ferretId: 'f1' });
-    expect([box()?.draft(), box('A5')?.draft()]).toEqual(['for the chat', 'for the item']);
-    await press();
-    expect(line()).toBe('To: Slow shop pageWrite to the chat, unsent words wait there');
     expect(getForegroundPinScope()).toEqual({ daemonId: 'alpha', ferretId: 'f1', item: 'A5' });
     expect([box()?.draft(), box('A5')?.draft()]).toEqual(['for the chat', 'for the item']);
-  });
-
-  test('unsent words of the chat are said on the line over the box, and nowhere a second time', async () => {
-    await open({ item: {} });
-    await type(undefined, 'half a sentence');
-    expect(line()).toBe('To: Slow shop pageWrite to the chat, unsent words wait there');
-    expect(here().querySelector('[data-chat-waits]')).toBeNull();
-    await type(undefined, '');
-    expect(line()).toBe('To: Slow shop pageWrite to the chat');
-  });
-
-  test('an answer pressed while the words for the item are out of sight takes nothing unseen: the box is back and says so, the next press sends it', async () => {
-    await open({ item: {} });
-    await press();
-    expect(box('A5')?.unseen?.(), 'an empty box holds nothing back').toBeUndefined();
-    expect(line()).toContain('To: the chat');
-    await press();
-    await type('A5', 'only the left half');
-    expect(box('A5')?.unseen?.(), 'in sight').toBeUndefined();
-    await press();
-    let said: string | undefined;
-    await interact(() => {
-      said = box('A5')?.unseen?.();
-    });
-    expect(said).toBe('You wrote something for this item. It is in the box again: press once more to send both.');
-    expect(line()).toContain('To: Slow shop page');
-    expect(box('A5')?.unseen?.()).toBeUndefined();
-  });
-
-  test('a part of the item that is asked about brings its box back', async () => {
-    await open({ item: { asked: 0 } });
-    await press();
-    await draw({ item: { asked: 1 } });
-    expect(line()).toContain('To: Slow shop page');
-    await press();
-    await interact(() => must(box('A5'), 'the box').replaceDraft('> a part'));
-    expect(line()).toContain('To: Slow shop page');
+    await draw({});
+    expect(getForegroundPinScope()).toEqual({ daemonId: 'alpha', ferretId: 'f1' });
+    expect(here().hasAttribute('data-session-input')).toBe(true);
+    expect(box()?.draft()).toBe('for the chat');
   });
 
   test('the next item has a box of its own, never the last one emptied: words typed a moment ago are kept with the item they were for', async () => {
     await open({ item: {} });
     await type('A5', 'about the shop');
     const last = must(here().querySelector('.fy-composer'), 'the box of the first item');
-    await press();
     await draw({ item: { ask: 'A6', topic: 'Old pictures' } });
-    expect(line()).toContain('To: Old pictures');
     expect(box('A6')?.draft()).toBe('');
     expect(box('A5'), 'the first item’s box is gone').toBeNull();
     expect(last.isConnected).toBe(false);
   });
 
-  test('an item that ends while somebody writes keeps the words and says that it is closed; a new title changes nothing', async () => {
+  test('an item that ends while somebody writes keeps the words, and its box is a reply to the ferret', async () => {
     await open({ item: {} });
     await type('A5', 'one more thing');
     await draw({ item: { closed: true, topic: 'Slow shop page, solved' } });
-    expect(line()).toBe('To: Slow shop page, solved (closed)Write to the chat');
     expect(box('A5')?.draft()).toBe('one more thing');
-    await press();
-    await draw({ item: { closed: true, topic: 'Slow shop page' } });
-    expect(line()).toContain('To: the chat');
+    await type('A5', '');
+    expect(here().querySelector('[data-placeholder]')?.getAttribute('data-placeholder')).toMatch(/^Reply to /u);
   });
 
   test('an item with buttons invites other words; one that wants words says so', async () => {
@@ -321,7 +278,6 @@ describe('one message box', () => {
     for (const over of [null, 'alpha/f2']) {
       await open({ item: {}, over });
       expect(q('[data-sheet] main[data-embedded]')).not.toBeNull();
-      expect(q('[data-box-to]')).toBeNull();
       expect(q('[data-session-input][data-chat-foot]')?.hasAttribute('inert')).toBe(true);
       await mounted?.unmount();
       mounted = undefined;

@@ -81,10 +81,10 @@ test('two lines written one after the other reach the ferret of that item in tha
   );
   const answered = await rig.service().row(id);
   for (const more of ['And the gate too.', 'Not the hinges.'])
-    expect(jsonBody(await send('POST', path, human, { more }))).toEqual({ added: true });
+    expect(jsonBody(await send('POST', path, human, { more }))).toEqual({ added: true, told: WREN });
 
   expect(await delivered()).toEqual([
-    `${WREN}: The owner answered ^${id} (Paint the fence): clarify\nGreen, please.`,
+    `${WREN}: The owner answered ^${id} (Paint the fence): clarify\nGreen, please.\n\nWhat you asked: Press Got it.`,
     `${WREN}: ^${id} And the gate too.`,
     `${WREN}: ^${id} Not the hinges.`,
   ]);
@@ -106,7 +106,10 @@ test('one line sent twice under its one id, as after a reload in the middle, is 
   const { etag } = jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as { etag: string };
   await send('POST', path, human, { etag, reply: { type: 'words', text: 'Today.' } });
   for (const _ of [1, 2])
-    expect(jsonBody(await send('POST', path, human, { more: 'Before noon.' }, 'one-line-1'))).toEqual({ added: true });
+    expect(jsonBody(await send('POST', path, human, { more: 'Before noon.' }, 'one-line-1'))).toEqual({
+      added: true,
+      told: WREN,
+    });
   expect((await delivered()).filter(line => line.includes('Before noon.'))).toEqual([`${WREN}: ^${id} Before noon.`]);
 });
 
