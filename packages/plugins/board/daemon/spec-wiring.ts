@@ -59,6 +59,8 @@ export interface SpecWiringPorts {
   >;
   /** The leads above a ferret: the question for a yes may be seen on their items too. */
   readonly above?: LeadsAbove;
+  /** Whether a ferret can have an item now (the Agenda is on); with it off the question stands alone. */
+  readonly items?: () => boolean;
   /** Sends a line to the task's ferret, as the owner; absent when Asks cannot. */
   readonly tell: TellLead | undefined;
   /** Whether a line may be sent now: one to a stopped ferret may have to wait. */
@@ -239,7 +241,7 @@ export function specWiring(wiring: SpecWiringPorts) {
     wiring.ports,
     wiring.host,
     new AsksSpecTopics(wiring.asks, wiring.projectName),
-    new AsksSpecAsks(wiring.asks, wiring.above),
+    new AsksSpecAsks(wiring.asks, wiring.above, wiring.items),
     {
       ...wiring.effects,
       told,

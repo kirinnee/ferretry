@@ -389,6 +389,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
 
   // ── the service ───────────────────────────────────────────────────────────────────────────────────────────────
   const answerLog = new KernelAnswerLog(kernel.state, defs.answers, diagnostics);
+  /** Known to be off: no ferret has an item then, so what waits for a yes stands alone. */
+  const agendaOff = (): boolean => kernel.plugins.inventory().some(plugin => plugin.id === 'agenda' && !plugin.on);
   const optIn = new AsksOptIn(asks).with({
     isOn: async project => await switches.isOn(project),
     nameOf: async project => (await projectBoards.project(project))?.name ?? project,
@@ -551,6 +553,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const above = async (ferret: string) => await ancestorsOf(ferret, parents);
   const specs = specWiring({
     above,
+    items: () => !agendaOff(),
     ports: workPorts,
     host: service,
     ...{ asks, projectName, note },
@@ -589,6 +592,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   });
   const designs = designWiring({
     above,
+    items: () => !agendaOff(),
     designs: designStoreOf(kernel, serial),
     ports: workPorts,
     host: service,

@@ -63,6 +63,8 @@ export class AsksSpecAsks implements SpecAsks {
   constructor(
     private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>,
     private readonly above?: LeadsAbove,
+    /** Whether a ferret can have an item now: the Agenda is on. */
+    private readonly items?: () => boolean,
   ) {}
 
   async approval(draft: SpecApprovalDraft): Promise<void> {
@@ -227,7 +229,7 @@ export class AsksSpecAsks implements SpecAsks {
     const key = boardKeyOf(entry);
     // Never dropped without a word: the spec still stands, a note on its task says this, and `fy task approve` says the yes.
     if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
-    const seen = await seenOnItemOf(ferret, this.above);
+    const seen = await seenOnItemOf(ferret, this.above, this.items);
     await this.asks.raiseAgenda(input, { requestId: requestIdOf('spec', key), raiseKey: key, ...seen }, ferret);
   }
 }

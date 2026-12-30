@@ -52,6 +52,8 @@ export interface DesignWiringPorts {
   readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>;
   /** The leads above a ferret: the question for a yes may be seen on their items too. */
   readonly above?: LeadsAbove;
+  /** Whether a ferret can have an item now (the Agenda is on); with it off the question stands alone. */
+  readonly items?: () => boolean;
   readonly tell: TellLead | undefined;
   readonly lines: Pick<LeadLines, 'judge'>;
   /** Starts a ferret on a task nobody leads, whose spec is next. */
@@ -194,7 +196,7 @@ export function designWiring(wiring: DesignWiringPorts) {
         await wiring.spec.judgeDesign(task, textsOf(pages, text), newDecisions),
       topicFor: async (task, caller) => await wiring.spec.topicFor(task, caller),
     },
-    asks: new AsksDesignAsks(wiring.asks, wiring.above),
+    asks: new AsksDesignAsks(wiring.asks, wiring.above, wiring.items),
     move: async (task: Task, to, caller: BoardCaller, requestId) => {
       await wiring.work.move(
         task.id,

@@ -25,6 +25,8 @@ export class AsksDesignAsks implements DesignAsks {
   constructor(
     private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>,
     private readonly above?: LeadsAbove,
+    /** Whether a ferret can have an item now: the Agenda is on. */
+    private readonly items?: () => boolean,
   ) {}
 
   async raise(item: DesignItem): Promise<void> {
@@ -75,7 +77,7 @@ export class AsksDesignAsks implements DesignAsks {
         urgency: 1,
         tabs,
       },
-      { requestId: requestIdOf('design', key), raiseKey: key, ...(await seenOnItemOf(ferret, this.above)) },
+      { requestId: requestIdOf('design', key), raiseKey: key, ...(await seenOnItemOf(ferret, this.above, this.items)) },
       ferret,
     );
   }
