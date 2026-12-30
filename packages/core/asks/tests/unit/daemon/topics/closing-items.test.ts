@@ -170,9 +170,9 @@ const program = async (on: AskId, key: string) => {
     'ferret-a',
   );
 };
-const close = async (by: string, id: string, why: string | undefined = 'the plan changed') => {
+const close = async (by: string, id: string, why: string | null = 'the plan changed') => {
   tick += 1;
-  return await topics.closeItem(by, id as AskId, why === undefined ? {} : { why });
+  return await topics.closeItem(by, id as AskId, why === null ? {} : { why });
 };
 const undo = async (by: string, id: string) => {
   tick += 1;
@@ -224,7 +224,7 @@ describe('a lead above closes an item of a ferret below it', () => {
 
   test('without a why it is refused, and nothing changes', async () => {
     const mine = await item(await topic());
-    expect(await refusal(close('lead-up', mine, undefined))).toContain('say why');
+    expect(await refusal(close('lead-up', mine, null))).toContain('say why');
     expect(await refusal(close('lead-up', mine, '   '))).toContain('say why');
     expect(await stateOf(mine)).toBe('open');
     expect(await factOf(mine)).toBeUndefined();

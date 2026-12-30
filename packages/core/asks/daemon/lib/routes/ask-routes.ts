@@ -746,7 +746,11 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const by = actorId(call);
     // A ferret writes its own board only. ONE act is the exception: a dismiss on another ferret's board is a close by a lead, decided by the
     // Topics part (who may, what stays, the line and the Undo); every other verb on that board stays refused here, as before.
-    const foreignClose = ferretOf(call) !== undefined && ferretOf(call) !== ferret && raw.action === 'dismiss';
+    const foreignClose =
+      ctx.closeItem !== undefined &&
+      ferretOf(call) !== undefined &&
+      ferretOf(call) !== ferret &&
+      raw.action === 'dismiss';
     if (!foreignClose) requireOwnBoard(call, ferret);
     const meta = { requestId: requestIdOf(call), by };
     // `fy agenda answer` is gone: the answer travels with the rewrite (`answer:` in the item file, `fy agenda put`).
@@ -767,8 +771,8 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         'invalid_request',
       );
     const request = parsed.data;
-    if (foreignClose)
-      return await closeForLead(call, ferret, request.id, request.action === 'dismiss' ? request.note : undefined, by);
+    if (foreignClose && request.action === 'dismiss')
+      return await closeForLead(call, ferret, request.id, request.note, by);
     if (request.action === 'add') return await add(call, ferret, request, meta);
     const row = await service.row(request.id);
     // Visibility FIRST: a stranger's ask answers like an absent one, whatever the verb.
