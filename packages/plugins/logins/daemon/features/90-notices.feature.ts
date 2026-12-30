@@ -12,6 +12,7 @@ export default {
       loginNoticeReader({
         list: () => credentials.list(),
         tokenIssuedAt: id => files().get(id)?.tokenIssuedAt,
+        movesSet: id => files().get(id)?.allowAutoMove !== undefined,
         ferrets: () => uses.ferrets.current(),
       }),
     );

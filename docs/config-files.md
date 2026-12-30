@@ -1060,7 +1060,7 @@ autoMigrate:
   a hard list:** a ferret goes to a login on it or nowhere, however much room another login has — a login
   you did not list is never a candidate. When nothing qualifies
   the owner is told once, in one line naming every login tried and why it was refused.
-- **One question for a login that ended.** When the source or a target is not marked "Allow automatic moves", the first ferret of an ended login asks you ONE question ("Move X to Y?"); the other ferrets of the same end wait behind it, and each one's lead is told once. A **Yes** moves every one of them onto the login you said Yes to, each once, without asking again; a **No** leaves them all where they are until the login is signed in and ends anew. The question closes by itself when the login is signed in again before you answered, and a Yes in that very minute moves nothing and says the login works again. A restart in between keeps all of it (the memory is in the ledger).
+- **One question for a login that ended.** When the source or a target has "Allow automatic moves" off, the first ferret of an ended login asks you ONE question ("Move X to Y?"); the other ferrets of the same end wait behind it, and each one's lead is told once. A **Yes** moves every one of them onto the login you said Yes to, each once, without asking again; a **No** leaves them all where they are until the login is signed in and ends anew. The question closes by itself when the login is signed in again before you answered, and a Yes in that very minute moves nothing and says the login works again. A restart in between keeps all of it (the memory is in the ledger).
 - **A No is kept for the login.** Your No to a question about a login (an ended one, or one at its limit) holds for every ferret of that login for that end or that limit — also when the ferret it was asked about has since stopped, and also between two logins marked allowed. A new sign-in, or a later limit, is asked anew. **The terminal's own sign-in is never offered in a question** (a move to it is always refused, because its account is not read): if it is the only login left, the ferret is "no login could take it" with one line to its lead.
 - **Nowhere to go.** The ferret stays where it is and **resumes by itself at the reset time its login showed**, with Jev and
   investigations off (a rule, listed as an `auto` resume under Recent triggers; once per reset; only while
@@ -1097,8 +1097,8 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   replaced by the best candidate, and the action says so; with no candidate, the move is refused with the
   reason. The sweep prompt lists every candidate with the reason it was or was not usable. When no
   mover is wired in, the move is refused, never done unchecked.
-- **Background jobs.** Jobs Ferretry keeps (`fy job run`) move along and block nothing. For the others that block the move, **a move the Warden makes by itself** (between two logins you
-  marked "Allow automatic moves") **waits `waitMinutes`** (5 unless you write another): the wait starts at the first sweep that sees them
+- **Background jobs.** Jobs Ferretry keeps (`fy job run`) move along and block nothing. For the others that block the move, **a move the Warden makes by itself** (between two logins that
+  have "Allow automatic moves" on) **waits `waitMinutes`** (5 unless you write another): the wait starts at the first sweep that sees them
   (one line under Recent actions says so), each later sweep reads the jobs again, and a job that ends by itself lets the move go on at
   once. When the wait has run out the Warden **stops those jobs and moves the ferret**, and tells it each command with the line that starts it again
   (`fy job run --name <name> -- '<command>'`). With `forceStopBackground: false` nothing is stopped: the ferret stays where it is, the lead is

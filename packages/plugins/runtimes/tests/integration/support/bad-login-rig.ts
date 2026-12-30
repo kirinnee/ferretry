@@ -8,14 +8,16 @@ import type { FreshDaemon } from '../../support/fresh-daemon.ts';
  * boots ONE daemon and gives every row its own login or its own runtime names, so rows that share a starting state do not boot a
  * daemon each; a row whose START is the thing under test (a restart, a first file that never checked) is last in its file.
  */
-export const CLEAN = 'store: environment\nharness: claude-code\nenv:\n  SYNTHETIC_ONE: fixture-one\n';
+export const CLEAN =
+  'allowAutoMove: false\nstore: environment\nharness: claude-code\nenv:\n  SYNTHETIC_ONE: fixture-one\n';
 export const OTHER = CLEAN.replace('fixture-one', 'fixture-two');
 const PROFILE = 'claude-starter';
 
-/** What each way of being bad does to a login file, and the state the daemon must name for it. */
+const NOT_YAML = 'harness: [this is not\n';
+/** What each way of being bad does to a login file (letting one in again that was taken out of the automatic moves waits), and the state the daemon must name for it. */
 export const BAD = {
-  held: { add: 'allowAutoMove: true\n', state: 'pending' },
-  broken: { add: 'harness: [this is not\n', state: 'invalid' },
+  held: { of: (text: string) => text.replace('allowAutoMove: false\n', ''), state: 'pending' },
+  broken: { of: (text: string) => `${text}${NOT_YAML}`, state: 'invalid' },
 } as const;
 export type How = keyof typeof BAD;
 
@@ -67,7 +69,7 @@ export const rig = (daemon: () => FreshDaemon) => {
     ).toBe(state);
   };
   const breakLogin = async (id: string, how: How, base: string = CLEAN): Promise<void> =>
-    await writeBy(id, `${base}${BAD[how].add}`, BAD[how].state);
+    await writeBy(id, BAD[how].of(base), BAD[how].state);
   /** Every file on the machine, outside its config folder, the kernel's record and its logs, that holds `needle`. */
   const holding = async (needle: string): Promise<string[]> => {
     const found: string[] = [];

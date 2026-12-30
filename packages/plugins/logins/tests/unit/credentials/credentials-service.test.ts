@@ -562,7 +562,7 @@ describe('FleetCredentialsService — listing', () => {
     });
   });
 
-  it('should show the owner’s mark “allowed for automatic moves” only for a login marked true whose file is in effect', async () => {
+  it('should show every login as allowed for automatic moves but one the owner took out and one whose file is not in effect', async () => {
     const marked = files({
       on: { harness: 'claude-code', allowAutoMove: true },
       off: { harness: 'claude-code', allowAutoMove: false },
@@ -577,7 +577,7 @@ describe('FleetCredentialsService — listing', () => {
       broken: undefined,
       off: undefined,
       on: true,
-      unset: undefined,
+      unset: true,
     });
   });
 
@@ -587,7 +587,7 @@ describe('FleetCredentialsService — listing', () => {
     const now = 1_000;
     const { service } = serviceOf(
       { listCache: { now: () => now, freshMs: 60_000 }, fileInEffect: () => inEffect },
-      { logins: () => files({ work: { harness: 'claude-code', ...(allowed ? { allowAutoMove: true } : {}) } }) },
+      { logins: () => files({ work: { harness: 'claude-code', ...(allowed ? {} : { allowAutoMove: false }) } }) },
     );
 
     const before = (await service.list()).logins[0]?.allowAutoMove;
