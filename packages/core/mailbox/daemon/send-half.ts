@@ -869,7 +869,15 @@ export function buildSendHalf(deps: SendHalfDeps) {
         .catch(() => undefined);
       return revised === undefined ? undefined : { typed: text, path: 'native-inline' };
     }
-    const file = await filing(sendId, text).catch(() => undefined);
+    const file = await filing(sendId, text).catch((error: unknown) => {
+      // Nothing is typed then and the message waits for the end of the turn: said here, for the queue only says "busy".
+      kernel.log.warn('a long message could not be written to its file, so it waits for the end of the turn', {
+        ferret,
+        sendId,
+        error: error instanceof Error ? error.name : 'unknown',
+      });
+      return undefined;
+    });
     if (file === undefined) return undefined;
     const pointer = queuedPayloadInstruction(file);
     const revised = await ledger

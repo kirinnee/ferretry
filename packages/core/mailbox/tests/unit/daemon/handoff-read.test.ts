@@ -64,6 +64,12 @@ describe('a hand-off read back by the Mailbox', () => {
     await handoffOf(ID, 'queued-send-2').should.be.rejectedWith(/not there/u);
   });
 
+  it('an answer on an item, whose file has a name made of its send id, opens by that name', async () => {
+    const handoffOf = world({ queued: { 'deliver:an_1': 'a long answer' }, root: ROOT });
+
+    should((await handoffOf(ID, 'queued-deliver__3a__an_1')).message).equal('a long answer');
+  });
+
   it('one picture sent under two numbers is two files of one id in the hand-off, and a listed path of a file the row does not name gets no id', async () => {
     const text = `${messageWithAttachments('see [Picture 3] and [Picture 4]', [
       { path: `${ROOT}/att_1/picture-3-lamp.jpg`, mime: 'image/jpeg' },

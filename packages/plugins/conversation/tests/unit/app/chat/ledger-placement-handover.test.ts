@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { carriedNoteId, queuedMessageInstruction, turnFileInstruction } from '@ferretry/core-mailbox/contract';
+import {
+  carriedNoteId,
+  parseHandoffPointer,
+  queuedMessageInstruction,
+  turnFileInstruction,
+} from '@ferretry/core-mailbox/contract';
 import { conversationEntries } from '../../../../app/chat/conversation-rows.ts';
 import { timedRow } from '../../../support/chat-log-rows.ts';
 import {
@@ -124,6 +129,22 @@ describe('a send that has landed in the transcript before the daemon confirmed i
     ]);
   });
 
+  test('an answer on an item that went as a queued file is its row: the file has a name made of the id', () => {
+    const typed = queuedMessageInstruction('/s/channel/queued-deliver__3a__an_1.md');
+    const pointer = parseHandoffPointer(typed);
+    if (pointer === null) throw new Error('no pointer');
+    const rows = placeLedgerRows(
+      [user('q', typed, undefined, { handoff: pointer })],
+      [
+        send({ sendId: 'deliver:an_2', path: 'native-file', fate: 'queued', message: 'another\nanswer' }),
+        send({ sendId: 'deliver:an_1', path: 'native-file', fate: 'queued', message: 'a long\nanswer' }),
+      ],
+      T0,
+    );
+    expect(shape(rows)).toContainEqual({ id: sendRowId('deliver:an_1'), kind: 'user', send: 'deliver:an_1' });
+    expect(shape(rows).filter(row => row.kind === 'user')).toHaveLength(1);
+  });
+
   test('a turn file that carried several messages is one row; the members riding in it get no bubble of their own', () => {
     const queue = {
       state: 'delivered',
@@ -182,6 +203,21 @@ describe('a send that has landed in the transcript before the daemon confirmed i
         { id: sendRowId('o3'), kind: 'user', send: 'o3' },
       ]);
       expect(rows.map(row => row.text)).toEqual(['one', 'two', 'three']);
+    });
+
+    test('a long answer and two messages sent as one queued file: the file is the first one’s, and each has its own row', () => {
+      const lead = 'deliver:an_1';
+      const answer = `answered\n${'fern '.repeat(120)}`;
+      const joined = [
+        { ...burst[0], sendId: lead, path: 'native-file', message: `${answer}\n\ntwo\n\nthree` } as LedgerSendRecord,
+        ...burst.slice(1).map(each => ({ ...each, queue: { ...queue, deliveredAs: lead } })),
+      ];
+      const typed = queuedMessageInstruction('/s/channel/queued-deliver__3a__an_1.md');
+      const handoff = parseHandoffPointer(typed) ?? undefined;
+      const rows = placeLedgerRows([user('t', typed, 1_000, { handoff })], joined, T0 + 5_000);
+
+      expect(shape(rows).map(row => row.send)).toEqual([lead, 'o2', 'o3']);
+      expect(rows.map(row => row.text.trim())).toEqual([answer.trim(), 'two', 'three']);
     });
 
     test('keeps every owner bubble visible even when the turn cannot be split, however long ago it landed', () => {
