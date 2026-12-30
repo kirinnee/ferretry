@@ -2,7 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import type { Log } from '@ferretry/kernel/contract';
 import type { GitAccountId } from '@ferretry/plugin-git-accounts/contract';
-import { MAX_CACHE_BYTES_PER_PROJECT, MAX_CACHE_ENTRY_BYTES, PULLS_CACHE } from '../../contract/index.ts';
+import {
+  MAX_CACHE_BYTES_PER_PROJECT,
+  MAX_CACHE_ENTRY_BYTES,
+  MAX_CACHE_FILES,
+  PULLS_CACHE,
+} from '../../contract/index.ts';
 import { PullsCache } from '../../daemon/lib/cache/store.ts';
 
 const P1 = '11111111-1111-4111-8111-111111111111';
@@ -244,5 +249,72 @@ describe('the per-project cache', () => {
     await w.cache.put('a/b', A1, '/a', { etag: 'e', body: 1 });
     expect(w.folder.bytes.size).toBe(0);
     expect(await w.cache.get('../escape', A1, '/a')).toBeUndefined();
+  });
+});
+
+describe('all projects together are held to a number of files', () => {
+  const nameAt = (n: number): string => `${A1}-${n.toString(16).padStart(32, '0')}.json`;
+  const seeded = async (folder: MemoryStateFolder, project: string, from: number, count: number) => {
+    const port = folder.port([PULLS_CACHE]);
+    for (let n = from; n < from + count; n += 1)
+      await port.write(PULLS_CACHE, '{}' as never, `${project}/${nameAt(n)}`);
+  };
+
+  test('a home over the number is tidied: the oldest go, a folder left empty goes, and a file that will not go is told', async () => {
+    let now = 1_000;
+    const folder = new MemoryStateFolder(() => (now += 1));
+    await seeded(folder, P2, 0, 1);
+    await seeded(folder, P1, 1, MAX_CACHE_FILES + 5);
+    const port = folder.port([PULLS_CACHE]);
+    const warned: string[] = [];
+    let calls = 0;
+    const cache = new PullsCache(
+      {
+        ...port,
+        remove: async (...args: Parameters<typeof port.remove>) => {
+          calls += 1;
+          if (calls === 2) throw new Error('read-only');
+          return await port.remove(...args);
+        },
+      },
+      () => now,
+      { ...quiet, warn: message => void warned.push(message) },
+    );
+    await cache.tidy();
+    expect(warned).toContain('a cache file could not be removed');
+    // The oldest went and emptied its folder; the second would not go and the rest still did.
+    expect(await port.list(PULLS_CACHE)).toEqual([P1]);
+    expect((await port.entries(PULLS_CACHE, P1)).length + 1).toBeLessThanOrEqual(MAX_CACHE_FILES);
+  });
+
+  test('a name this cache did not make is left alone and said once; a folder that fails is said once and read again', async () => {
+    const folder = new MemoryStateFolder(() => 1_000);
+    const port = folder.port([PULLS_CACHE]);
+    await seeded(folder, P1, 0, 2);
+    await seeded(folder, P2, 0, 2);
+    const warned: string[] = [];
+    let broken = true;
+    const cache = new PullsCache(
+      {
+        ...port,
+        entries: async (...args: Parameters<typeof port.entries>) => {
+          if (broken && args[1] === P2) throw new Error('unreadable');
+          const listed = await port.entries(...args);
+          return args[1] === P1 ? [...listed, { name: '.x.json.0123456789abcdef.tmp', kind: 'file' as const }] : listed;
+        },
+      },
+      () => 1_000,
+      { ...quiet, warn: message => void warned.push(message) },
+    );
+    await cache.tidy();
+    await cache.tidy();
+    expect(warned.filter(line => line === 'a file in the cache is no answer of ours and is left alone')).toHaveLength(
+      1,
+    );
+    expect(warned.filter(line => line === 'a folder of the cache could not be read')).toHaveLength(1);
+    broken = false;
+    await cache.tidy();
+    expect((await cache.usage(P2)).files).toBe(2);
+    expect((await cache.usage(P1)).files).toBe(2);
   });
 });
