@@ -40,7 +40,7 @@ asks:rules/*.json	json	1	0	0723b5b2ccc35b356459292fd4aa82dae3daa2973fdf20717e0ef
 board:answers.json	json	1	0	95663b64bb5c6957b9ed0ee3723ed38b5cf93f5f611d874a68afa68d17b59e23	initial
 board:board.sqlite	sqlite	1	41	dcbc3b33036ed0ec01056e350ce843ab91948d0f4321264bca782a3071ed68ca	initial
 board:board.sqlite#card_events.data	column	1	0	f42a8db8424b92de4ab689c1c7cf2be9783186498187786921763e4adfef3fa6	initial
-board:board.sqlite#tasks.body	column	1	0	f04e6d981a8c8dbfa3630e8d86d6a290adb002f8e5c12689a74500542ab2502b	wider
+board:board.sqlite#tasks.body	column	1	0	5d0e59adb1da5b06bae4e061c5aa6e9c800878eee6b82e555cf877a9cad63e59	wider
 board:boards/*.json	json	1	0	952a604846e12c040cf871b2f08e7d14b52da38000eae29756344dc6aad0f07c	initial
 board:default-on.json	json	1	0	b86fafd3dee6829ef64fd435c980975564429f87430d51b344c936133fc38362	initial
 board:designs.sqlite	sqlite	1	6	f507496bf6d756322b153dc9b68d1588350ea461edecd76294b67e1df69451ea	initial
@@ -48,6 +48,7 @@ board:designs.sqlite#design_comments.body	column	1	0	5ddbba13cf2f0fd78e48e634643
 board:designs.sqlite#designs.body	column	1	0	fe3dc7257c235ff42bb02c7ca3eaf866690167f77de523cf685013c9eaaa64a0	initial
 board:github.json	json	1	0	895f46aecee0238c286b551bb7262b1faebeac62f64826dc8285991928d60d8c	initial
 board:held-lines.json	json	1	0	be4fe9765c9561abfedb8edd7c80c79fb87ad02a4faa933609358004347d3113	initial
+board:lead-news.json	json	1	0	30a9533dc07734a421ece6355e1bc4ceac1e81fa4c83a57f54eeb86b5d6de96f	initial
 board:loops.json	json	1	0	ace27de0e689efccf8779cd00c9ec6c6ffa1ebf06284061fa2bc0e6369caf4b6	initial
 board:modes.json	json	1	0	86d6fdccc6a0f51b748d1580d1886c3d00f9ed4916d5807cd231a65b3a18828e	initial
 board:reviews.json	json	1	0	e55c8550b6fb57f75930397609b7cda58da3e3f883669bc79747938fe302600c	initial
