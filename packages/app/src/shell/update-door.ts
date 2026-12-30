@@ -143,7 +143,7 @@ export class UpdateDoorStore {
   async #look(): Promise<void> {
     // Held apart from the phase after the answer: a press can come in between.
     const asked = this.#view.phase;
-    if (!this.#open || asked === 'asking' || asked === 'done') return;
+    if (!this.#open || asked === 'asking') return;
     // Asked again at the front.
     if (asked !== 'updating' && asked !== 'looking' && this.ports.hidden()) return;
     this.#looks += 1;
@@ -159,6 +159,9 @@ export class UpdateDoorStore {
     // Only the newest question counts: one sent before the page slept may be answered after it.
     if (look !== this.#looks || !this.#open || this.#view.phase === 'asking') return;
     if (this.#view.phase === 'updating') this.#follow(door);
+    // "Updated" stands until the NEXT version is there, also on a page left open for days.
+    else if (this.#view.phase === 'done' && door?.behind !== true && door?.running !== true)
+      this.#again(WAITING_EVERY_MS);
     else if (door === undefined) {
       this.#hadNoDoor ||= noDoor;
       this.#set({ phase: this.#view.door === undefined ? 'closed' : this.#view.phase });
@@ -168,11 +171,13 @@ export class UpdateDoorStore {
     else if (door.running) {
       this.#before = door.last?.ended;
       this.#updating(door, this.#view.ours);
-    } else if (this.#updatedElsewhere(door)) this.#set({ door, phase: 'done', note: undefined });
-    else {
+    } else if (this.#updatedElsewhere(door)) {
+      this.#set({ door, phase: 'done', note: undefined });
+      this.#again(WAITING_EVERY_MS);
+    } else {
       if (door.behind !== null || (this.#known === undefined && !this.#hadNoDoor))
         this.#known = { behind: door.behind, end: door.last?.ended };
-      this.#set({ door, phase: this.#view.phase === 'failed' ? 'failed' : 'open' });
+      this.#set({ door, phase: this.#view.phase === 'failed' ? 'failed' : 'open', ours: false });
       this.#again(WAITING_EVERY_MS);
     }
   }
@@ -193,10 +198,11 @@ export class UpdateDoorStore {
     if (door === undefined) this.#set({ down: true, slow });
     else if (door.last !== null && door.last.ended !== this.#before) {
       this.#set({ door, phase: door.last.ok ? 'done' : 'failed', down: false });
-      if (!door.last.ok) this.#again(WAITING_EVERY_MS);
+      this.#again(WAITING_EVERY_MS);
       return;
     } else if (!door.running && door.behind === false) {
       this.#set({ door, phase: 'done', down: false });
+      this.#again(WAITING_EVERY_MS);
       return;
     } else this.#set({ door, slow }); // `down` stays: a step of the update never goes back to an earlier one
     this.#again(UPDATING_EVERY_MS);

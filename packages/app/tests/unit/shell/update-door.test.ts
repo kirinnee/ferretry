@@ -212,6 +212,33 @@ describe('updated from somewhere else while this page stands open', () => {
     expect([world.pressed, store.view().phase, store.view().note]).toEqual([1, 'done', undefined]);
   });
 
+  test('a question from before the page slept is answered after a newer one: the old answer changes nothing', async () => {
+    const { store, world, look, front } = page(door());
+    await settle();
+    const { promise: old, resolve } = Promise.withResolvers<unknown>();
+    world.answer = old;
+    await look(30_000);
+    world.answer = door({ behind: false, last: { ok: true, ended: 'now' } });
+    await front();
+    expect(store.view().phase).toBe('done');
+    resolve(door({ running: true }));
+    await settle();
+    expect(store.view().phase).toBe('done');
+  });
+
+  test('left open over two updates made elsewhere: the second one is offered, too', async () => {
+    const { store, world, look } = page(door());
+    await settle();
+    world.answer = door({ behind: false, last: { ok: true, ended: 'first' } });
+    await look(30_000);
+    expect(store.view().phase).toBe('done');
+    await look(30_000);
+    expect(store.view().phase).toBe('done');
+    world.answer = door({ behind: true, last: { ok: true, ended: 'first' } });
+    await look(30_000);
+    expect(store.view()).toMatchObject({ phase: 'open', door: { behind: true } });
+  });
+
   test('left: neither the clock nor the front asks any more', async () => {
     const { world, look, leave, front } = page(door());
     await settle();
@@ -250,7 +277,8 @@ describe('one press on a machine that is behind', () => {
     world.answer = door({ behind: false, last: { ok: true, ended: 'now' } });
     await look();
     expect(store.view().phase).toBe('done');
-    expect(waiting()).toBe(false);
+    // It goes on looking, for the next version.
+    expect(waiting()).toBe(true);
   });
 
   test('a page drawn anew finds the update running: words true at every step, and they never go back to "Downloading"', async () => {
