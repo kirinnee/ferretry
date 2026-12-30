@@ -540,6 +540,29 @@ describe('what is written on the target after the join is kept', () => {
     expect(await topicOfItem(arrived)).toBe(number(into));
   });
 
+  test('a target with no room for even one more tab gains none, says so, and the join and its Undo stand', async () => {
+    const full = Array.from({ length: 24 }, (_, index) => ({
+      id: `t${String(index)}`,
+      title: `Tab ${String(index)}`,
+      type: 'notes',
+      body: `Words of tab ${String(index)}.`,
+    }));
+    const into = await made('ferret-a', full);
+    const from = await made('ferret-a');
+    const wordsVersion = (await rig.store().ask(number(into)))?.version;
+    tick += 1;
+    const result = await topics.joinTopics('host', into, { from: [from] });
+    // Nothing fit and nothing else changed on the target: its words stand at the very version they were.
+    expect((await rig.store().ask(number(into)))?.version).toBe(wordsVersion);
+    expect(result.tabs).toBe(0);
+    expect(result.notes.join(' ')).toContain('none was made');
+    expect(((await bodyOf(into)).tabs ?? []).map(tab => tab.id)).toEqual(full.map(tab => tab.id));
+    expect(await topics.topicEnd(number(from))).toBe(number(into));
+    tick += 1;
+    await topics.unjoinTopic('host', from);
+    expect(await stateOf(from)).toBe('open');
+  });
+
   test('words too big for one topic: one tab says where they are, no word is cut, and the joined topic is whole', async () => {
     const into = await made('ferret-a', [
       { id: 'big', title: 'Big', type: 'notes', body: 'y'.repeat(190_000) },
@@ -1292,10 +1315,13 @@ describe('what a join does when something around it fails or is not there', () =
     tick += 1;
     await topics.joinTopics('host', into, { from: [from] });
     tick += 1;
-    expect(await refusal(racing(from, 'unjoin-topic:').unjoinTopic('host', from))).toContain(
+    expect(await refusal(racing(into, 'unjoin-topic:').unjoinTopic('host', from))).toContain(
       'changed while the join was taken back',
     );
+    // Another writer moved the target: the join stands untouched, and the Undo goes through when it is said again.
+    expect(await topics.topicEnd(number(from))).toBe(number(into));
     tick += 1;
     await topics.unjoinTopic('host', from);
+    expect(await stateOf(from)).toBe('open');
   });
 });
