@@ -5,11 +5,13 @@ import {
   type Task,
   type TaskId,
   type WorkBlock,
+  specApproved,
   workSpecOf,
 } from '../../../contract/index.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
 import { mergedAll } from '../../../daemon/lib/work/github-moves.ts';
 import { correctedWork, roadTo } from '../../../daemon/lib/work/stage-correction.ts';
+import { leaveNote } from '../../../daemon/lib/work/owner-go.ts';
 import { isDeed, yesThatCounts } from '../../../daemon/lib/work/his-yes.ts';
 import { lastStepBack, standsAt, wentBackOf } from '../../../daemon/lib/work/step-back.ts';
 import { AGENT_ASK, DIRECTORY, NOW } from '../../support/board.ts';
@@ -19,9 +21,12 @@ import { triage } from './fixtures.ts';
 /**
  * "The board is wrong": a ferret says where a task really stands (the owner, 2026-12-26). Every row that has to be refused has one beside it
  * that has to go: a wall too many is what the owner complained about.
+ *
+ * Since 29 Dec 2026 a LEAD is refused nothing: `say` is the lead's move, and `no` the same move of a helper that only holds the card.
  */
 const ID = 'F1' as TaskId;
 const LEAD = { kind: 'ferret', ferret: 'lead' } as const;
+const HELPER = { kind: 'ferret', ferret: 'child' } as const;
 const OWNER = { kind: 'owner' } as const;
 const WHY = 'the board was wrong';
 const minute = (count: number): string => new Date(Date.parse(NOW) + count * 60_000).toISOString();
@@ -36,7 +41,7 @@ const world = (work: Partial<WorkBlock>, over: Partial<Task> = {}, options: Para
     { triage: triage(), ...work },
     { id: ID, owner: 'lead', assignee: 'lead', title: 'Paint the shed', ask: AGENT_ASK, askedBy: 'agent', ...over },
   );
-  const w = workWorld([made], { topicsOff: true, ...options });
+  const w = workWorld([made], { topicsOff: true, helpers: DIRECTORY, ...options });
   let at = 0;
   const now = (): string => {
     at += 1;
@@ -48,12 +53,20 @@ const world = (work: Partial<WorkBlock>, over: Partial<Task> = {}, options: Para
     reason: string | undefined = WHY,
     who: Parameters<typeof w.work.move>[2] = LEAD,
   ) => await w.work.move(ID, { stage, reason }, who);
+  const hold = (assignee: string) => {
+    w.store.cards.set(ID, { ...task(), assignee });
+  };
+  /** A helper holds the card and says it: the sentence it is refused with. */
   const no = async (stage: CardStage, reason?: string): Promise<string> => {
+    const before = task().assignee ?? 'lead';
+    hold('child');
     try {
-      await say(stage, reason);
+      await say(stage, reason, HELPER);
     } catch (error) {
       if (error instanceof BoardError) return error.message;
       throw error;
+    } finally {
+      hold(before);
     }
     throw new Error(`the move to ${stage} was not refused`);
   };
@@ -62,7 +75,21 @@ const world = (work: Partial<WorkBlock>, over: Partial<Task> = {}, options: Para
     if (found === undefined) throw new Error('the task is gone');
     return found;
   };
-  return { ...w, say, no, task, stage: () => task().work.stage };
+  /** The lead says it and is refused all the same: what stays a no for everybody. */
+  const wall = async (stage: CardStage): Promise<string> =>
+    await say(stage).then(
+      () => {
+        throw new Error(`the move to ${stage} was not refused`);
+      },
+      (error: Error) => error.message,
+    );
+  /** What the Board writes once it found the owner's own words. */
+  const taken = () => {
+    const at = { seq: (task().history.at(-1)?.seq ?? 0) + 1, at: now(), actor: { kind: 'daemon' }, type: 'note' };
+    const line = { ...at, text: leaveNote('just do it, no plan') };
+    w.store.cards.set(ID, { ...task(), history: [...task().history, line] } as never);
+  };
+  return { ...w, say, no, wall, taken, task, stage: () => task().work.stage };
 };
 
 describe('forward and back, with one command', () => {
@@ -106,6 +133,8 @@ describe('forward and back, with one command', () => {
     const w = world({ stage: 'spec', spec: APPROVED_SPEC });
     await w.work.move(ID, { stage: 'work' }, LEAD);
     expect(w.stage()).toBe('work');
+    // A lead without a reason goes too, and reads that it gave none.
+    expect((await w.work.move(ID, { stage: 'triage' }, LEAD)).next).toBe('Moved without a reason.');
   });
 
   test('the stage it has already is no error, and nothing is written', async () => {
@@ -226,7 +255,91 @@ const STARTS: readonly (readonly [string, Partial<WorkBlock>, Partial<Task>?])[]
   ['failed at work', { stage: 'failed', resumeTo: 'work' }],
 ];
 
-describe('no yes that counts: refused from every stage, and the nearest true one is named', () => {
+describe('a lead is refused nothing', () => {
+  test('from every stage to work, built and done with no yes: it goes, says so, and nothing is approved by it', async () => {
+    for (const [name, work] of STARTS)
+      for (const to of ['work', 'built', 'done'] as const) {
+        const w = world({ spec: PLAN(), ...work });
+        expect(`${name}: ${(await w.say(to)).next ?? ''}`).toContain(
+          `${name}: Moved without the owner’s yes to its plan`,
+        );
+        expect(`${name} ${w.stage()}`).toBe(`${name} ${to}`);
+        expect(w.task().work.spec?.approved).toBeUndefined();
+        expect(specApproved(w.task().work)).toBe(false);
+        expect(yesThatCounts(w.task(), 'work')).toBeUndefined();
+      }
+  });
+
+  test('a yes that was used, a stop of its loop, open parts, a proof: named, one line', async () => {
+    const act = { kind: 'act' as const, triage: triage({ kind: 'act' }), spec: APPROVED_SPEC };
+    const again = world({ ...act, stage: 'done' });
+    expect((await again.say('work')).next).toBe('Moved without a new yes from the owner.');
+    expect(again.task().work.spec?.approved).toBeUndefined();
+    const hold = { by: 'rounds', ask: 'A9', words: 'six rounds and no pass', since: NOW } as never;
+    const held = world({ stage: 'stalled', resumeTo: 'work', spec: APPROVED_SPEC, ownerHold: hold });
+    expect((await held.say('work')).next).toContain('the owner’s answer to the stop of its loop (six rounds');
+    expect(held.task().work.ownerHold).toBeUndefined();
+    const decided = correctedWork(
+      workTask({ stage: 'built', triage: triage(), spec: APPROVED_SPEC }),
+      { stage: 'done', reason: WHY },
+      NOW,
+      { leads: true, parts: [{ ref: { id: 'F9' as TaskId } }] },
+    );
+    expect(decided.ok && decided.value.without).toEqual(['the end of its own part &F9']);
+    expect((await world({ stage: 'built', spec: APPROVED_SPEC }).say('proven')).next).toContain('the proof');
+  });
+
+  test('its own drop: back to work, and the yes of before stays behind', async () => {
+    const history = [
+      { seq: 1, at: NOW, actor: { kind: 'daemon' }, type: 'created', laneId: 'new' },
+      { seq: 2, at: NOW, actor: { kind: 'ferret', name: 'lead', ferret: 'lead' }, type: 'dropped', reason: 'no' },
+    ] as never;
+    const w = world({ stage: 'dropped', spec: APPROVED_SPEC }, { dropped: { reason: 'no', at: NOW }, history });
+    // For a helper that is over: said by the rule itself, because its move goes by the plan first.
+    const helper = correctedWork(w.task(), { stage: 'work', reason: WHY }, NOW, {});
+    expect(helper.ok ? '' : helper.error.message).toContain('was dropped, and what was agreed about it is over');
+    expect((await w.say('work')).next).toContain('Moved without a new yes from the owner');
+    expect(w.task()).toMatchObject({ dropped: null, work: { stage: 'work' } });
+    expect(w.task().work.spec?.approved).toBeUndefined();
+  });
+
+  test('nobody triaged it: it goes and says so', async () => {
+    const w = world({ stage: 'triage', triage: undefined });
+    expect((await w.say('work')).next).toMatch(/without a triage, and without a plan the owner said yes to/u);
+    expect(w.stage()).toBe('work');
+  });
+
+  test('it says no reason: it goes, and the story says that none was given', async () => {
+    const w = world({ stage: 'failed', resumeTo: 'work', spec: APPROVED_SPEC });
+    expect((await w.work.move(ID, { stage: 'work' }, LEAD)).next).toContain('Moved without a reason');
+    expect(w.stage()).toBe('work');
+  });
+
+  test('words it takes for the owner’s and nobody finds: it goes, and says that they were not found', async () => {
+    const w = world({ stage: 'spec', spec: PLAN() });
+    const { next } = await w.say('work', 'the owner said "just do it"');
+    expect(next).toContain('without the owner’s own word (what the reason quotes was not found)');
+    expect(w.task().work.spec?.approved).toBeUndefined();
+  });
+
+  test('the question about its plan cannot be taken back just now: it goes all the same', async () => {
+    const w = world({ stage: 'spec', spec: PLAN() }, {}, { openFails: 'asks is down' });
+    expect((await w.say('work')).next).toContain('Moved without the owner’s yes to its plan');
+    expect(w.stage()).toBe('work');
+  });
+
+  test('what stays a no: what the owner dropped, what a newer task replaced, a stage the task cannot have', async () => {
+    const refused = async (w: ReturnType<typeof world>, to: CardStage) => await w.wall(to);
+    expect(await refused(world({ stage: 'superseded' }), 'work')).toContain('newer task');
+    const act = { kind: 'act' as const, triage: triage({ kind: 'act' }), spec: APPROVED_SPEC };
+    expect(await refused(world({ ...act, stage: 'work' }), 'built')).toContain('milestones of a make task');
+    const history = [{ seq: 1, at: NOW, actor: { kind: 'owner' }, type: 'dropped', reason: 'no' }] as never;
+    const his = world({ stage: 'dropped' }, { dropped: { reason: 'no', at: NOW }, history });
+    expect(await refused(his, 'work')).toContain('the owner dropped');
+  });
+});
+
+describe('no yes that counts: a helper is refused from every stage, and the nearest true one is named', () => {
   for (const [name, work] of STARTS)
     for (const to of ['work', 'built', 'done'] as const)
       test(`${name} to ${to}`, async () => {
@@ -271,19 +384,19 @@ describe('no yes that counts: refused from every stage, and the nearest true one
     ).toContain('no approved spec');
   });
 
-  test('his own ask that nobody triaged keeps the no, with the command', async () => {
+  test('his own ask that nobody triaged keeps the no, and it asks its lead', async () => {
     const w = world(
       { stage: 'triage', triage: undefined },
       { ask: { text: 'paint it', source: 'owner' }, askedBy: 'person' },
     );
-    expect(await w.no('work')).toContain('fy task triage F1');
-    expect(await w.no('done')).toContain('fy task triage F1');
+    expect(await w.no('work')).toContain('ask your lead to triage it');
+    expect(await w.no('done')).toContain('ask your lead to triage it');
   });
 
   test('a task a ferret made that nobody triaged keeps the no too, whatever it is about', async () => {
     const w = world({ stage: 'triage', triage: undefined }, { title: 'Delete the old accounts' });
-    expect(await w.no('work')).toContain('fy task triage F1');
-    expect(await w.no('done')).toContain('fy task triage F1');
+    expect(await w.no('work')).toContain('ask your lead to triage it');
+    expect(await w.no('done')).toContain('ask your lead to triage it');
   });
 });
 
@@ -321,6 +434,7 @@ describe('his words "just do it, no plan"', () => {
   test('at work on them, parked, and on again: it goes, and to built', async () => {
     const w = world({ stage: 'triage' }, {}, leave);
     await w.say('work', GO);
+    w.taken();
     await w.say('parked');
     await w.say('work');
     await w.say('built');
@@ -330,6 +444,7 @@ describe('his words "just do it, no plan"', () => {
   test('back before work they are over', async () => {
     const w = world({ stage: 'triage' }, {}, leave);
     await w.say('work', GO);
+    w.taken();
     await w.say('spec');
     expect(await w.no('work')).toContain('no approved spec');
   });
@@ -410,6 +525,7 @@ describe('a yes to a deed serves once', () => {
       },
     );
     await w.say('work', GO);
+    w.taken();
     await w.say('done');
     expect(await w.no('work')).toContain('was used');
     await w.say('spec');
@@ -424,9 +540,17 @@ test('his "no plan" to a deed is older than the step back, whoever put the task 
   const staged = (seq: number, from: CardStage, to: CardStage, actor: object, reason: string) => ({
     ...{ seq, at: minute(seq), actor, type: 'staged', from, to, reason, lane: 'doing' },
   });
+  const found = {
+    seq: 2,
+    at: minute(2),
+    actor: { kind: 'daemon' },
+    type: 'note',
+    text: leaveNote('just do it, no plan'),
+  };
   const history = [
     { seq: 1, at: NOW, actor: lead, type: 'created', laneId: 'new' },
     staged(2, 'triage', 'work', lead, 'the owner said: "just do it, no plan"'),
+    found,
     staged(3, 'work', 'done', lead, 'finished'),
     staged(4, 'done', 'work', { kind: 'daemon' }, 'put back'),
   ] as never;
@@ -626,8 +750,11 @@ describe('held for the owner', () => {
   const HOLD = { by: 'rounds', ask: 'A9', words: 'six rounds and no pass', since: NOW } as never;
 
   test('a step back carries the hold; nothing goes on; his choice lets it go', async () => {
-    const w = world({ stage: 'stalled', resumeTo: 'work', spec: APPROVED_SPEC, ownerHold: HOLD });
-    await w.say('triage');
+    const w = world(
+      { stage: 'stalled', resumeTo: 'work', spec: APPROVED_SPEC, ownerHold: HOLD },
+      { assignee: 'child' },
+    );
+    await w.say('triage', WHY, HELPER);
     expect(w.task().work).toMatchObject({ stage: 'parked', resumeTo: 'triage', ownerHold: HOLD });
     for (const to of ['spec', 'work', 'built', 'done'] as const) expect(await w.no(to)).toContain('held for the owner');
     await w.work.hold(ID, { ask: 'A9', choice: 'more-rounds' } as never, OWNER);
@@ -659,9 +786,8 @@ describe('dropped', () => {
     ] as unknown as Task['history'],
   });
 
-  test('a ferret takes its own drop back as far as the plan, and the yes stays behind', async () => {
+  test('a ferret takes its own drop back, and the yes stays behind', async () => {
     const w = world({ stage: 'dropped', spec: APPROVED_SPEC }, drop('ferret'));
-    for (const to of ['work', 'built', 'done'] as const) expect(await w.no(to)).toContain('at spec');
     await w.say('spec');
     expect(w.task()).toMatchObject({ dropped: null, work: { stage: 'spec' } });
     expect(w.task().work.spec?.approved).toBeUndefined();
@@ -669,10 +795,10 @@ describe('dropped', () => {
 
   test('what the owner dropped stays dropped', async () => {
     const w = world({ stage: 'dropped' }, drop('owner'));
-    for (const to of ['triage', 'spec', 'work'] as const) expect(await w.no(to)).toContain('the owner dropped');
+    for (const to of ['triage', 'spec', 'work'] as const) expect(await w.wall(to)).toContain('the owner dropped');
   });
 
-  test('parked is no way round the yes: refused from work and from built, for a harmless task and for a deed', async () => {
+  test('parked is no way round the yes: a lead goes on from there, and it is said that no yes counts any more', async () => {
     const deed = { kind: 'act' as const, triage: triage({ kind: 'act' }) };
     for (const work of [{}, deed])
       for (const left of ['work', 'built'] as const) {
@@ -681,19 +807,18 @@ describe('dropped', () => {
         const at = { seq: 2, at: NOW, actor: first?.actor, type: 'staged', from: 'spec', to: left, reason: null };
         const stored = { ...w.task(), history: [first, { ...at, lane: 'doing' }, { ...last, seq: 3 }] } as never;
         w.store.cards.set(ID, stored);
-        for (const to of ['parked', 'stalled', 'work', 'done'] as const) await w.no(to, WHY);
-        expect(await w.no('parked', WHY)).toContain('at spec');
-        expect(w.task().dropped).not.toBeNull();
-        await w.say('spec');
+        await w.say('parked');
         expect(w.task().work.spec?.approved).toBeUndefined();
+        await w.say('spec');
         await w.say('parked');
         expect(await w.no('work', WHY)).toContain('no approved spec');
+        expect((await w.say('work')).next).toContain('Moved without the owner’s yes to its plan');
       }
   });
 
   test('a drop nobody can read any more stays too', async () => {
     const w = world({ stage: 'dropped' }, { ...drop('ferret'), history: drop('ferret').history.slice(0, 1) });
-    expect(await w.no('spec')).toContain(
+    expect(await w.wall('spec')).toContain(
       'no ferret is known to have dropped &F1. Only the owner brings it back, on its page or with fy task bring-back F1',
     );
   });
@@ -780,7 +905,7 @@ describe('what would say something false', () => {
     expect(w.stage()).toBe('built');
   });
 
-  test('the owner had taken the same work before: it is there as their act, and that is said', async () => {
+  test('somebody moved it there meanwhile: that is said, and nothing is written twice', async () => {
     const w: ReturnType<typeof world> = world(
       { stage: 'work', spec: APPROVED_SPEC },
       {},
@@ -791,7 +916,7 @@ describe('what would say something false', () => {
         },
       },
     );
-    expect((await w.say('built')).next).toContain('The owner accepted the same work before');
+    expect((await w.say('built')).next).toContain('was moved to built meanwhile');
     expect(w.task().history.at(-1)?.actor.kind).toBe('owner');
   });
 
@@ -810,7 +935,7 @@ describe('what would say something false', () => {
   });
 });
 
-describe('two moves, with a side stage between them, are no way round a yes', () => {
+describe('two moves of a helper, with a side stage between them, are no way round a yes', () => {
   const HOW = ['parked', 'stalled'] as const;
   const AFTER = ['work', 'built', 'done'] as const;
   /** Every way of two moves from one start; answers the ones that brought the task further than its plan. */
@@ -822,9 +947,9 @@ describe('two moves, with a side stage between them, are no way round a yes', ()
     const past: string[] = [];
     for (const side of HOW)
       for (const last of to) {
-        const w = world(work, over);
+        const w = world(work, { ...over, assignee: 'child' });
         for (const stage of [side, last])
-          await w.say(stage).catch((error: unknown) => expect(error).toBeInstanceOf(BoardError));
+          await w.say(stage, WHY, HELPER).catch((error: unknown) => expect(error).toBeInstanceOf(BoardError));
         if (to.includes(w.stage())) past.push(`${side} ${last}: at ${w.stage()}`);
       }
     return past;

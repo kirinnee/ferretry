@@ -39,7 +39,7 @@ import {
   topicReference,
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
-import { nearItem, nearSentence } from '../near.ts';
+import { nearItems } from '../near.ts';
 import { askedAgain, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import {
   itemWithFact,
@@ -68,7 +68,7 @@ import {
   type StoredAgenda,
 } from './service-parts.ts';
 import { topicRowOf, fitsOrRefuse, objectOf, createdOf, replacedOf } from './write-parts.ts';
-import { createTopic, nearTopics, nearOpen } from './topic-writes.ts';
+import { createTopic, itemRefusal, nearTopics, nearOpen, topicRefusal } from './topic-writes.ts';
 import { madeItsTopic, hasAgendas, projectedOf } from './agenda-writes.ts';
 import { readAgenda } from './reads.ts';
 import {
@@ -189,31 +189,25 @@ async function itemCreatedOf(
       topicId: 0,
       urgency: item.urgency ?? 1,
     });
-    // The new topic compared with the ferret's own open topics (a repeat of this request finds its own topic and is never refused here).
+    // The new topic compared with the open topics (a repeat of this request finds its own topic and is never refused here).
     if (near && parsed.newItem === undefined && !(await madeItsTopic(ctx, by, requestId))) {
-      const verdict = nearItem({ title: newTopic, ask, from: by, card: undefined }, await nearTopics(ctx, by));
-      if (verdict === undefined) {
-        // The same question under a NEW topic title is still the same question: felipe's rule compares the ferret's open agendas of every topic.
-        const same = nearItem(
-          { title: item.title, ask, from: by, card: undefined },
-          await nearOpen(ctx, by, 'agenda', undefined),
-        );
-        if (same !== undefined)
-          throw new AskRefusedError(
-            nearSentence(same, `^${same.item.id}`, 'fy', same.item.page === true ? 'item' : 'agenda', 'item'),
-            'invalid',
-          );
-      }
-      if (verdict !== undefined) {
-        const named = topicReference(verdict.item.id);
-        const empty = verdict.own && !(await hasAgendas(ctx, verdict.item.id));
+      const topics = nearItems({ title: newTopic, ask, from: by, card: undefined }, await nearTopics(ctx, by));
+      const repeated = topics.find(verdict => verdict.own && verdict.alike !== true);
+      if (repeated !== undefined && !(await hasAgendas(ctx, repeated.item.id))) {
+        const named = topicReference(repeated.item.id as AskId);
         throw new AskRefusedError(
-          empty
-            ? `${named} «${verdict.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${named.slice(1)}\` in your file instead of \`newTopic:\`.`
-            : nearSentence(verdict, named, 'fy', 'topic', 'item'),
+          `${named} «${repeated.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${named.slice(1)}\` in your file instead of \`newTopic:\`.`,
           'invalid',
         );
       }
+      const refused =
+        topicRefusal(topics, 'item') ??
+        // The same question under a NEW topic title is still the same question: the ferret's open items of every topic are compared.
+        itemRefusal(
+          nearItems({ title: item.title, ask, from: by, card: undefined }, await nearOpen(ctx, by, undefined)),
+          'item',
+        );
+      if (refused !== undefined) throw new AskRefusedError(refused, 'invalid');
     }
   }
   const topic: AskId | undefined =
@@ -268,21 +262,11 @@ async function itemCreatedOf(
           near: {
             reason: parsed.newItem?.reason,
             ...(queued || topic === undefined ? {} : { scope: topic }),
-            sentence: async () => {
-              const verdict = nearItem(
-                { title: item.title, ask, from: by, card: topic },
-                await nearOpen(ctx, by, 'agenda', topic),
-              );
-              return verdict === undefined
-                ? undefined
-                : nearSentence(
-                    verdict,
-                    `^${verdict.item.id}`,
-                    'fy',
-                    verdict.item.page === true ? 'item' : 'agenda',
-                    'item',
-                  );
-            },
+            sentence: async () =>
+              itemRefusal(
+                nearItems({ title: item.title, ask, from: by, card: topic }, await nearOpen(ctx, by, topic)),
+                'item',
+              ),
           },
         }
       : {}),

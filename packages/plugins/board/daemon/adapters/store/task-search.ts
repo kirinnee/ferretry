@@ -19,6 +19,8 @@
  *   ({@link TaskSearch.excerpts}) once the service has chosen the page.
  */
 import {
+  ALIKE_ASK_CHARS,
+  aboutOf,
   type Deadline,
   excerptSql,
   ftsMatch,
@@ -170,6 +172,48 @@ export const taskSearchPlans = (request: TaskSearchRequest, match: string): { pa
   };
 };
 
+/** The most tasks one look for a like one judges, best first. */
+const MAX_ALIKE_CANDIDATES = 50;
+/** The most words of a new task the index is asked for. */
+const MAX_ALIKE_TERMS = 12;
+
+export interface TaskAlikeRequest {
+  readonly title: string;
+  readonly project: string;
+  readonly deadline: Deadline;
+}
+
+/** An open task that shares a word with a new one, its texts as the index holds them (masked). */
+export interface TaskAlike {
+  readonly id: string;
+  readonly title: string;
+  readonly ask: string;
+  readonly owner: string;
+  readonly assignee: string | null;
+}
+
+/**
+ * The open tasks of a project that have a word of a new one's TITLE, best first ({@link aboutOf}: "fences" asks `"fenc"*` and finds "fence" and "fencing"). A task with none of them
+ * never looks alike (`alikeTo`: each title gives its share), so the words of the ask are not asked for. `undefined` when it is about nothing. The rank
+ * is made of the matches alone; the texts are read for the best {@link MAX_ALIKE_CANDIDATES} only. A part of a task is not looked at.
+ */
+export const taskAlikePlan = (request: Omit<TaskAlikeRequest, 'deadline'>): Statement | undefined => {
+  // "berry" is "berries" too: the index begins at the part both have.
+  const terms = aboutOf(request.title)
+    .slice(0, MAX_ALIKE_TERMS)
+    .map(stem => `"${stem.replace(/(?<=..)y$/u, '')}"*`);
+  if (terms.length === 0) return undefined;
+  return {
+    sql: `SELECT t.id AS id, f.title AS title, substr(f.body, 1, ${ALIKE_ASK_CHARS}) AS ask, t.owner AS owner, t.assignee AS assignee
+  FROM (SELECT rowid AS num, bm25(tasks_fts, 0, 10, 0, 3, 0, 0, 0, 0, 0, 0) AS rank FROM tasks_fts
+    WHERE tasks_fts MATCH ? AND open = 1 AND project = ? ORDER BY rank, rowid DESC LIMIT ${String(MAX_ALIKE_CANDIDATES)}) best
+  CROSS JOIN tasks_fts f ON f.rowid = best.num
+  CROSS JOIN tasks t ON t.id = f.task_id
+  WHERE t.parent IS NULL AND t.archived_at IS NULL ORDER BY best.rank LIMIT ${String(MAX_ALIKE_CANDIDATES)}`,
+    params: [`{title body}: (${terms.join(' OR ')})`, request.project],
+  };
+};
+
 /** The task rows of these ids (by primary key): no text, no history, no event windows. */
 const candidatesOf = (ids: readonly string[]): Statement => ({
   sql: `SELECT id, project, lane, category, dropped, owner, title, summary, updated_at
@@ -217,6 +261,12 @@ interface IndexState {
   readonly dirty: 0 | 1;
 }
 
+const INDEX_STATE: Statement = {
+  sql: `SELECT (SELECT value FROM tasks_fts_state WHERE name = ?) AS fp,
+       EXISTS (SELECT 1 FROM tasks_fts_dirty WHERE stale = 1) AS stale, EXISTS (SELECT 1 FROM tasks_fts_dirty) AS dirty LIMIT 1`,
+  params: [TASK_INDEX_VERSION],
+};
+
 export class TaskSearch {
   /** The job in flight: one at a time, however many searches find the index behind. */
   #job: Promise<void> | undefined;
@@ -236,14 +286,7 @@ export class TaskSearch {
     if (match === undefined) return NONE;
     // The index is trusted only when it was made under the saved secrets the vault holds NOW and no task is waiting to be masked again.
     const [state, version] = await Promise.all([
-      this.#read<IndexState>(
-        {
-          sql: `SELECT (SELECT value FROM tasks_fts_state WHERE name = ?) AS fp,
-       EXISTS (SELECT 1 FROM tasks_fts_dirty WHERE stale = 1) AS stale, EXISTS (SELECT 1 FROM tasks_fts_dirty) AS dirty LIMIT 1`,
-          params: [TASK_INDEX_VERSION],
-        },
-        request.deadline,
-      ),
+      this.#read<IndexState>(INDEX_STATE, request.deadline),
       this.#version(),
     ]);
     const at = state.ok ? state.value[0] : undefined;
@@ -298,6 +341,23 @@ export class TaskSearch {
     const read = await this.#read<TaskExcerpts>(excerptsOf(ids, match), deadline);
     if (read.ok) for (const row of read.value) found.set(row.id, row);
     return found;
+  }
+
+  /**
+   * The open tasks a new one may repeat. The same trust as {@link find}: an index made under other saved secrets, one still being filled
+   * and a read that is late all answer none, for the new task is made then as if nobody had looked.
+   */
+  async alike(request: TaskAlikeRequest): Promise<readonly TaskAlike[]> {
+    const plan = taskAlikePlan(request);
+    if (plan === undefined) return [];
+    const [state, version] = await Promise.all([
+      this.#read<IndexState>(INDEX_STATE, request.deadline),
+      this.#version(),
+    ]);
+    const at = state.ok ? state.value[0] : undefined;
+    if (at === undefined || at.fp === null || at.stale === 1 || at.fp !== version) return [];
+    const found = await this.#read<TaskAlike>(plan, request.deadline);
+    return found.ok && (await this.#version()) === at.fp ? found.value : [];
   }
 
   /** What a search that cannot trust the index answers: nothing, partial, and why. The job is started. */

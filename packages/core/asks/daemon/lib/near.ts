@@ -2,11 +2,14 @@
  * NEAR ITEMS (pure): is a new ask the same thing as one that is already open, or one the owner just answered?
  *
  * The caller (`add`, `topic new`) reads the open items it may compare with (the caller's own, and any ferret's on the same card or
- * topic) and asks {@link nearItem}. Nothing here reads a store, a clock or a network.
+ * topic; for a topic every ferret's newest) and asks {@link nearItems}. Nothing here reads a store, a clock or a network.
  *
- * The score is a word overlap (Jaccard) of the TITLES, stop words, ids and numbers left out, and of title + the first words of the
- * ask. The numbers are computed by `tests/unit/daemon/near.test.ts`; none is written here from memory.
+ * TWO BANDS, one way on. A REPEAT is a word overlap (Jaccard) of the TITLES, stop words, ids and numbers left out, and of title + the
+ * first words of the ask ({@link nearItem}). What only LOOKS ALIKE is the same thing in other words, judged by `alikeTo` of
+ * `@ferretry/std`, the one judge a new task is told by too. The numbers are computed by `tests/unit/daemon/near.test.ts` and
+ * `packages/std/tests/unit/looks-alike.test.ts`; none is written here from memory.
  */
+import { ALIKE_SCORE, alikeTo, namesOf, wordsOf } from '@ferretry/std';
 
 /** What is compared of one item. */
 export interface NearText {
@@ -39,6 +42,8 @@ export interface NearVerdict {
   readonly score: number;
   /** Whose it is: the caller can rewrite it only when it is its own. */
   readonly own: boolean;
+  /** It only looks alike (the lower band): the same thing in other words, perhaps. */
+  readonly alike?: true;
 }
 
 const ASK_WORDS_READ = 300;
@@ -49,27 +54,6 @@ const head = (words: string): string => words.slice(0, ASK_WORDS_READ);
 const NEAR_SCORE = 0.6;
 /** On the same card, the same kind of thing needs less. */
 const NEAR_SCORE_SAME_CARD = 0.3;
-
-const STOP = new Set(
-  'a an and are as at be by do does for from has have how i in is it its of on or our should that the their then there these this those to us we what when where which who will with you your can could would shall may might must not no yes so if than too very'.split(
-    ' ',
-  ),
-);
-
-/** The meaningful words of a text: lowercase, ids (`^A12`, `&F12`, `#3`), backticked text, numbers and stop words removed. */
-export function wordsOf(text: string): readonly string[] {
-  const plain = text
-    .toLowerCase()
-    .replace(/`[^`]*`/gu, ' ')
-    .replace(/[\^&#!%@][a-z]?\d+(?::\w+)?/gu, ' ')
-    .replace(/[^a-z0-9]+/gu, ' ');
-  const seen = new Set<string>();
-  for (const word of plain.split(' ')) {
-    if (word === '' || STOP.has(word) || /^\d+$/u.test(word)) continue;
-    seen.add(word);
-  }
-  return [...seen];
-}
 
 /** Jaccard overlap of two word lists; two empty lists share nothing (0, never 1). */
 export function overlap(left: readonly string[], right: readonly string[]): number {
@@ -90,14 +74,6 @@ export function differByOneWord(left: readonly string[], right: readonly string[
 
 const sameSet = (left: readonly string[], right: readonly string[]): boolean =>
   left.length === right.length && left.every(entry => right.includes(entry));
-
-/** What a title NAMES and {@link wordsOf} leaves out: numbers, versions, ids, backticked text, words not in plain letters. */
-function namesOf(title: string): readonly string[] {
-  const text = title.toLowerCase();
-  const quoted = text.match(/`[^`]*`/gu) ?? [];
-  const tokens = text.match(/[\p{L}\p{N}]+(?:[._-][\p{L}\p{N}]+)*/gu) ?? [];
-  return [...new Set([...quoted, ...tokens.filter(token => /[^a-z._-]/u.test(token))])];
-}
 
 /** The tasks, items and pull requests a text points at. */
 const pointsAt = (text: string): readonly string[] =>
@@ -153,32 +129,83 @@ export function nearItem(created: NearNew, open: readonly NearCandidate[]): Near
   return best;
 }
 
+/** The most open ones one refusal names. */
+const NEAR_NAMED = 3;
+const ownFirst = (one: NearVerdict, other: NearVerdict): number => Number(other.own) - Number(one.own);
+
 /**
- * The refusal sentence. Own item: the command that rewrites it. Another ferret's: whose it is and to tell that ferret, never a
+ * The open ones a new one may be: what {@link nearItem} calls a repeat, and what only looks alike. The likely three at most, a repeat
+ * before one that looks alike and then the best score; of those three the writer's own stand first, for those it can write on. One the
+ * owner answered is never told for its likeness alone.
+ */
+export function nearItems(created: NearNew, open: readonly NearCandidate[]): readonly NearVerdict[] {
+  const found: NearVerdict[] = [];
+  const scoreOf = alikeTo(created);
+  for (const item of open) {
+    const repeat = nearItem(created, [item]);
+    if (repeat !== undefined) found.push(repeat);
+    if (repeat !== undefined || item.answered === true) continue;
+    const score = scoreOf(item);
+    if (score >= ALIKE_SCORE) found.push({ item, score, own: item.from === created.from, alike: true });
+  }
+  return found
+    .sort(
+      (one, other) =>
+        Number(one.alike === true) - Number(other.alike === true) || other.score - one.score || ownFirst(one, other),
+    )
+    .slice(0, NEAR_NAMED)
+    .sort(ownFirst);
+}
+
+export type NearNoun = 'item' | 'topic' | 'agenda';
+
+/** How a refusal speaks: what kind of thing each one is, how it is named, and the door the writer used. */
+export interface NearWords {
+  readonly noun: NearNoun;
+  /** An item file is added again and never through `topic new`; an old-shape topic or agenda keeps its own verb. */
+  readonly door?: 'item' | 'old';
+  readonly binary?: string;
+}
+
+const LINE_LENGTH = 100;
+/** The first line of what it asks, cut: enough to see whether it is the same thing. Nothing when it only says its title again. */
+const lineOf = (item: NearCandidate): string => {
+  const line = (item.ask.trim().split('\n')[0] ?? '').trim();
+  if (line === '' || line === item.title.trim()) return '';
+  return line.length <= LINE_LENGTH ? line : `${line.slice(0, LINE_LENGTH - 1).trimEnd()}…`;
+};
+
+const againWith = (noun: NearNoun, door: 'item' | 'old'): string =>
+  door === 'item'
+    ? 'add the item file again'
+    : noun === 'topic'
+      ? 'run topic new again'
+      : noun === 'agenda'
+        ? 'run agenda doc new again'
+        : 'add it again';
+
+const verbsOf = (noun: NearNoun): { readonly read: string; readonly write: string } =>
+  noun === 'topic'
+    ? { read: 'topic show', write: 'topic put' }
+    : noun === 'agenda'
+      ? { read: 'agenda doc show', write: 'agenda doc put' }
+      : { read: 'agenda show', write: 'agenda put' };
+
+/** `^A12` as a command takes it is `A12`, a topic's `#T12` is `T12`. */
+const bare = (ref: string): string => ref.replace(/^[\^#]/u, '');
+
+/**
+ * The refusal sentence for one. Own item: the command that rewrites it. Another ferret's: whose it is and to tell that ferret, never a
  * command the daemon would refuse.
  */
-export function nearSentence(
-  verdict: NearVerdict,
-  ref: string,
-  binary = 'fy',
-  noun: 'item' | 'topic' | 'agenda' = 'item',
-  /** The door the writer used: an item file is added again and never through `topic new`; an old-shape topic or agenda keeps its own verb. */
-  door: 'item' | 'old' = 'old',
-): string {
-  // As a command takes it: `^A12` is `A12`, a topic's `#T12` is `T12`.
-  const id = ref.replace(/^[\^#]/u, '');
+export function nearSentence(verdict: NearVerdict, ref: string, words: NearWords): string {
+  const { noun, door = 'old', binary = 'fy' } = words;
+  const id = bare(ref);
   const answered = verdict.item.answered === true;
-  const what = `${ref} «${verdict.item.title}», which ${answered ? 'the owner already answered' : 'is open'}`;
-  const read = noun === 'topic' ? 'topic show' : noun === 'agenda' ? 'agenda doc show' : 'agenda show';
-  const write = noun === 'topic' ? 'topic put' : noun === 'agenda' ? 'agenda doc put' : 'agenda put';
-  const again =
-    door === 'item'
-      ? 'add the item file again'
-      : noun === 'topic'
-        ? 'run topic new again'
-        : noun === 'agenda'
-          ? 'run agenda doc new again'
-          : 'add it again';
+  const line = lineOf(verdict.item);
+  const what = `${ref} «${verdict.item.title}», which ${answered ? 'the owner already answered' : 'is open'}${line === '' ? '' : ` ("${line}")`}`;
+  const { read, write } = verbsOf(noun);
+  const again = againWith(noun, door);
   const ontoIt =
     door === 'item' && noun === 'topic' && verdict.own
       ? ` (or put the item on that topic: \`topic: ${id}\` instead of \`newTopic:\`)`
@@ -189,4 +216,41 @@ export function nearSentence(
   if (verdict.own)
     return `This looks like ${what}: rewrite it instead (${rewrite}). If it is a different ${noun === 'topic' ? 'topic' : 'question'}: ${again} with --new --reason "<why>"${ontoIt}.`;
   return `This looks like ${what}, and it is ${verdict.item.from ?? 'another ferret'}'s: you cannot rewrite it. Tell them (${binary} send ${verdict.item.from ?? '<ferret>'} "…"). If yours is different: ${again} with --new --reason "<why>".`;
+}
+
+/**
+ * The refusal of a write that looks like open ones: {@link nearSentence} for one, a short list for two or three, each with its title, its
+ * first line, whose it is and the one command that puts the words there. The same write goes through with `--new --reason`.
+ */
+export function nearRefusal(
+  verdicts: readonly NearVerdict[],
+  refOf: (item: NearCandidate) => string,
+  nounOf: (item: NearCandidate) => NearNoun,
+  door: 'item' | 'old' = 'old',
+  binary = 'fy',
+): string | undefined {
+  const [first] = verdicts;
+  if (first === undefined) return undefined;
+  if (verdicts.length === 1) return nearSentence(first, refOf(first.item), { noun: nounOf(first.item), door, binary });
+  const rows = verdicts.map(({ item, own }, at) => {
+    const ref = refOf(item);
+    const id = bare(ref);
+    const noun = nounOf(item);
+    const { read, write } = verbsOf(noun);
+    const line = lineOf(item);
+    const whose = `${own ? 'yours' : `${item.from ?? 'another ferret'}'s`}, ${item.answered === true ? 'answered by the owner' : 'open'}`;
+    const way = !own
+      ? `you cannot rewrite it, tell them: ${binary} send ${item.from ?? '<ferret>'} "…"`
+      : item.answered === true
+        ? `what came of it goes on it: ${binary} agenda done ${id} --result "<what came out>"`
+        : door === 'item' && noun === 'topic'
+          ? `put the item on it: \`topic: ${id}\` instead of \`newTopic:\``
+          : `put it there: ${binary} ${read} ${id} --yaml > f; edit f; ${binary} ${write} ${id} --file f`;
+    return `${String(at + 1)}. ${ref} «${item.title}» (${whose})${line === '' ? '' : `: ${line}`}\n   ${way}`;
+  });
+  return [
+    'Nothing was made yet: this looks like one that is there already.',
+    ...rows,
+    `If yours is another thing: ${againWith(nounOf(first.item), door)} with --new --reason "<why it is another>".`,
+  ].join('\n');
 }

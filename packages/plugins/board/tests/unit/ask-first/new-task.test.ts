@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Task, TaskCreateRequest, WorkMoveResponse, WorkTriageRequest } from '../../../contract/index.ts';
 import type { Sent } from '../../../daemon/lib/ask-first/owner-messages.ts';
+import { alikeTasks, alikeTasksRefusal, type OpenTask } from '../../../daemon/lib/ask-first/alike-tasks.ts';
 import { type NewTaskPorts, NewTriagedTask } from '../../../daemon/lib/ask-first/new-task.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
 import { boardTask } from '../board/support.ts';
@@ -17,8 +18,10 @@ const world = (
 ) => {
   const created: Array<readonly [TaskCreateRequest, string | undefined]> = [];
   const triaged: Array<readonly [string, WorkTriageRequest, string | undefined]> = [];
+  const noted: Array<readonly [string, string, string | undefined]> = [];
   const tasks = new NewTriagedTask({
-    create: async (request, _caller, requestId) => {
+    create: async (request, _caller, requestId, first) => {
+      await first?.();
       created.push([request, requestId]);
       return { card: boardTask({ id: 'F7', ask: request.ask, title: request.title }) } as never;
     },
@@ -27,11 +30,13 @@ const world = (
       return { card: { id } } as unknown as WorkMoveResponse;
     },
     open: async () => [],
+    near: async () => [],
+    note: async (id, text, _caller, requestId) => void noted.push([id, text, requestId]),
     sent: async () => said,
     written: async () => said.filter(each => each.byOwner).map(each => each.text),
     ...over,
   });
-  return { tasks, created, triaged };
+  return { tasks, created, triaged, noted };
 };
 
 describe('a wish becomes a task and is triaged in one step', () => {
@@ -122,5 +127,96 @@ describe('a wish becomes a task and is triaged in one step', () => {
 
   test('is a ferret’s: a person has no message to take the words from', async () => {
     await expect(world().tasks.make(ASKED, { kind: 'owner' })).rejects.toThrow('name the ferret with --session');
+  });
+});
+
+describe('a wish that looks like an open task', () => {
+  const near = (id: string, over: Partial<OpenTask> = {}): OpenTask => ({
+    id,
+    title: 'Search For Birds',
+    ask: 'A box to search the birds.',
+    owner: 'f2',
+    assignee: null,
+    ...over,
+  });
+
+  test('nothing is made; the task is named with its first line and the one way on, and with the reason the same command goes through', async () => {
+    const asked: unknown[] = [];
+    const { tasks, created, triaged, noted } = world({
+      near: async (ferret, made) => {
+        asked.push([ferret, made]);
+        return [near('F3')];
+      },
+    });
+    await expect(tasks.make(ASKED, F1, 'r1')).rejects.toThrow(
+      [
+        'Nothing was made yet: this looks like a task that is there already.',
+        "1. &F3 «Search For Birds» (f2's, open): A box to search the birds.",
+        '   it is theirs, tell them: fy send f2 "…"',
+        'If yours is another thing: the same command again with --another "<why it is another>".',
+      ].join('\n'),
+    );
+    expect(asked).toEqual([['f1', { title: 'Bird Search', ask: WISH }]]);
+    expect([created.length, triaged.length, noted.length]).toEqual([0, 0, 0]);
+
+    await tasks.make({ ...ASKED, another: 'that one is for the birds of the app' }, F1, 'r2');
+    expect(asked).toHaveLength(1);
+    expect(created).toHaveLength(1);
+    expect(noted).toEqual([['F7', 'Why this is a new task: that one is for the birds of the app', 'r2:another']]);
+    // The reason is the story's, never the triage's.
+    expect(triaged[0]?.[1]).toEqual({ triage: triage(), title: 'Bird Search' });
+  });
+
+  test('its own open task is one too, though the search does not know it yet: it is named first, with the command that adds to it', async () => {
+    const mine = boardTask({
+      id: 'F4',
+      owner: 'f1',
+      title: 'Search Box Birds',
+      ask: { text: 'a search box for the birds', source: 'owner (message)' },
+      work: { kind: 'make', stage: 'work', triage: triage() },
+    });
+    const { tasks } = world({
+      open: async () => [mine],
+      near: async () => [near('F3'), near('F9', { title: 'Owls' })],
+    });
+    const said = await tasks.make(ASKED, F1).then(
+      () => '',
+      (error: Error) => error.message,
+    );
+    expect(said).toContain('1. &F4 «Search Box Birds» (yours, open): a search box for the birds');
+    expect(said).toContain('put it there: fy task clarify F4 "<the new words>" --source "the owner\'s message"');
+    expect(said).toContain('2. &F3');
+    expect(said).not.toContain('F9');
+  });
+
+  test('a part of another task, and one about something else, hold nothing back', async () => {
+    const part = boardTask({
+      id: 'F5',
+      owner: 'f1',
+      title: 'Bird Search',
+      parent: { machineId: 'm', id: 'F2' } as never,
+      work: { kind: 'make', stage: 'work', triage: triage() },
+    });
+    const { tasks, created } = world({ open: async () => [part], near: async () => [near('F9', { title: 'Owls' })] });
+    await tasks.make(ASKED, F1);
+    expect(created).toHaveLength(1);
+  });
+
+  test('a task that waits with the same words is triaged with a reason too, and gets no line of it', async () => {
+    const waiting = boardTask({ id: 'F4', owner: 'f1', ask: { text: WISH, source: 'owner (first message)' } });
+    const { tasks, triaged, noted } = world({ open: async () => [waiting] });
+    await tasks.make({ ...ASKED, another: 'new' }, F1);
+    expect([triaged[0]?.[0], noted.length]).toEqual(['F4', 0]);
+  });
+
+  test('three are named at most, the best three, and long words are cut', () => {
+    const many = ['F1', 'F2', 'F3', 'F4'].map(id => near(id, { ask: 'birds '.repeat(40) }));
+    const best = near('F5', { title: 'Bird Search', assignee: 'f1' });
+    const found = alikeTasks({ title: 'Bird Search', ask: WISH }, [...many, best, best], 'f1');
+    expect(found.map(task => task.id)).toEqual(['F5', 'F1', 'F2']);
+    expect(alikeTasksRefusal(found, 'f1').split('\n')[3]?.endsWith('…')).toBe(true);
+    expect(alikeTasksRefusal([near('F1', { ask: 'Search For Birds', assignee: 'f3' })], 'f1')).toContain(
+      "1. &F1 «Search For Birds» (f3's, open)\n   it is theirs, tell them: fy send f3",
+    );
   });
 });
