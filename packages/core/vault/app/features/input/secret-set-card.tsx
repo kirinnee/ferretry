@@ -285,46 +285,40 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
           )
         }
       >
-        {look => (
-          <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
+        <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
+          <Button
+            className="min-h-[44px]"
+            data-input-cancel=""
+            disabled={sending}
+            onClick={() => void cancel()}
+            type="button"
+          >
+            Dismiss
+          </Button>
+          {wouldStayEmpty > 0 && (!nothingToDo || refusedRows.length > 0) ? (
             <Button
               className="min-h-[44px]"
-              data-input-cancel=""
-              data-request-at-once=""
-              disabled={sending}
-              onClick={() => void cancel()}
+              data-input-finish=""
+              disabled={off}
+              onClick={event => void send(event as unknown as FormEvent, true)}
               type="button"
             >
-              Dismiss
+              {finishWords}
             </Button>
-            {wouldStayEmpty > 0 && (!nothingToDo || refusedRows.length > 0)
-              ? (look ?? (
-                  <Button
-                    className="min-h-[44px]"
-                    data-input-finish=""
-                    disabled={off}
-                    onClick={event => void send(event as unknown as FormEvent, true)}
-                    type="button"
-                  >
-                    {finishWords}
-                  </Button>
-                ))
-              : null}
-            <Button
-              busy={sending}
-              busyLabel="Saving…"
-              className="min-h-[44px] justify-center"
-              data-input-send=""
-              data-request-at-once=""
-              disabled={off || !typedAny}
-              form={formId}
-              type="submit"
-              variant="primary"
-            >
-              {typedAny ? `Save ${typedCount}` : 'Save'}
-            </Button>
-          </div>
-        )}
+          ) : null}
+          <Button
+            busy={sending}
+            busyLabel="Saving…"
+            className="min-h-[44px] justify-center"
+            data-input-send=""
+            disabled={off || !typedAny}
+            form={formId}
+            type="submit"
+            variant="primary"
+          >
+            {typedAny ? `Save ${typedCount}` : 'Save'}
+          </Button>
+        </div>
       </RequestButtons>
     </form>
   );

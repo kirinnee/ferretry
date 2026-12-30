@@ -5,6 +5,6 @@
 export function pressSend(answers: ParentNode | null, held = false): void {
   // A key held down goes on repeating: one hold is one press, and never one on what comes next.
   if (held) return;
-  const button = answers?.querySelector<HTMLButtonElement>('[data-input-send], [data-request-look]');
+  const button = answers?.querySelector<HTMLButtonElement>('[data-input-send]');
   if (button?.disabled === false) button.click();
 }

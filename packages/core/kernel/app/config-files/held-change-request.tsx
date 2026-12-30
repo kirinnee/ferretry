@@ -147,8 +147,6 @@ export function HeldChangeCard({
   const busy = doing.status === 'busy';
   // The daemon's own words say it cannot be allowed here: no Allow (it would ask the passkey and be refused), Refuse alone.
   const noAllow = cannotBeAllowedHere(pending.changes);
-  // A No that may drop more than the card names is no harmless answer: it waits for the end of the card as the yes does.
-  const noAtOnce = knowsNoLaterChange(pending);
   // Decided: nothing waits any more, so nothing is left to press.
   if (doing.status === 'done')
     return (
@@ -245,37 +243,30 @@ export function HeldChangeCard({
           ) : null
         }
       >
-        {look => (
-          <span className="flex min-w-0 flex-wrap items-center gap-2" data-held-change-actions="">
-            {noAllow && !(look && !noAtOnce)
-              ? null
-              : (look ?? (
-                  <Button
-                    type="button"
-                    variant="primary"
-                    className="min-h-[44px]"
-                    data-held-change-allow=""
-                    disabled={busy || !mayDecide}
-                    onClick={() => decide('allow')}
-                  >
-                    {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : allowWords(pending)}
-                  </Button>
-                ))}
-            {look && !noAtOnce ? null : (
-              <Button
-                type="button"
-                {...(noAllow ? { variant: 'primary' as const } : {})}
-                className="min-h-[44px]"
-                data-held-change-refuse=""
-                data-request-at-once={noAtOnce ? '' : undefined}
-                disabled={busy || !mayDecide}
-                onClick={() => decide('refuse')}
-              >
-                {doing.status === 'busy' && doing.act === 'refuse' ? 'Saying no…' : 'No'}
-              </Button>
-            )}
-          </span>
-        )}
+        <span className="flex min-w-0 flex-wrap items-center gap-2" data-held-change-actions="">
+          {noAllow ? null : (
+            <Button
+              type="button"
+              variant="primary"
+              className="min-h-[44px]"
+              data-held-change-allow=""
+              disabled={busy || !mayDecide}
+              onClick={() => decide('allow')}
+            >
+              {doing.status === 'busy' && doing.act === 'allow' ? 'Allowing…' : allowWords(pending)}
+            </Button>
+          )}
+          <Button
+            type="button"
+            {...(noAllow ? { variant: 'primary' as const } : {})}
+            className="min-h-[44px]"
+            data-held-change-refuse=""
+            disabled={busy || !mayDecide}
+            onClick={() => decide('refuse')}
+          >
+            {doing.status === 'busy' && doing.act === 'refuse' ? 'Saying no…' : 'No'}
+          </Button>
+        </span>
       </RequestButtons>
     </section>
   );

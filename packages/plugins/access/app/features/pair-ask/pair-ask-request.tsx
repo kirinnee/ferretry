@@ -106,7 +106,6 @@ function PairAskCard({
               type="button"
               className="min-h-[44px]"
               data-pair-ask-no=""
-              data-request-at-once=""
               disabled={busy}
               onClick={() => void refuse()}
             >

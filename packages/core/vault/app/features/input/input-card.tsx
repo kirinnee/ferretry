@@ -20,7 +20,7 @@
  * agent presses it itself when it said so, and then there is no tick at all.
  */
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
-import { RequestButtons, RequestEnd } from '@ferretry/app';
+import { RequestButtons } from '@ferretry/app';
 import { Button, SegmentedChoice } from '@ferretry/app/ui';
 import { cancelInput, deliverInput } from '../../lib/input-api.ts';
 import {
@@ -185,7 +185,6 @@ interface FieldInputProps {
   readonly disabled: boolean;
   readonly many: boolean;
   /** What must be read before an answer ends with this box. */
-  readonly isEnd: boolean;
   /** The code card's one box: large, centred digits (the phone's number pad comes from `inputMode`). */
   readonly pad?: boolean;
   readonly problem: string | undefined;
@@ -202,7 +201,6 @@ function FieldInput({
   revealed,
   disabled,
   many,
-  isEnd,
   pad = false,
   problem,
   said,
@@ -275,8 +273,6 @@ function FieldInput({
           {plainFlagWords(field)}
         </p>
       )}
-      {/* Who asks, where it goes, each warning, the picture and the boxes: that is what is read before a value goes. */}
-      {isEnd ? <RequestEnd /> : null}
     </div>
   );
 }
@@ -569,7 +565,6 @@ function InputForm({
       >
         {fields.map((field, at) => (
           <FieldInput
-            isEnd={at === fields.length - 1 && !entersByItself}
             disabled={off}
             field={field}
             key={field.key}
@@ -622,28 +617,22 @@ function InputForm({
           )
         }
       >
-        {look => (
-          <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="" ref={answers}>
-            {cancel}
-            {ready && look !== undefined ? (
-              look
-            ) : (
-              <Button
-                busy={sending}
-                busyLabel="Entering…"
-                className="min-h-[44px] justify-center"
-                data-input-send=""
-                disabled={off || !ready}
-                data-waits-for-typing={off ? undefined : ''}
-                form={formId}
-                type="submit"
-                variant="primary"
-              >
-                Enter it
-              </Button>
-            )}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="" ref={answers}>
+          {cancel}
+          <Button
+            busy={sending}
+            busyLabel="Entering…"
+            className="min-h-[44px] justify-center"
+            data-input-send=""
+            disabled={off || !ready}
+            data-waits-for-typing={off ? undefined : ''}
+            form={formId}
+            type="submit"
+            variant="primary"
+          >
+            Enter it
+          </Button>
+        </div>
       </RequestButtons>
     </div>
   );
@@ -871,25 +860,21 @@ function SealedPasteSection({
             )
           }
         >
-          {look => (
-            <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
-              {cancel}
-              {look ?? (
-                <Button
-                  busy={sending}
-                  busyLabel={replacing ? 'Replacing…' : 'Pasting…'}
-                  className="min-h-[44px]"
-                  data-input-allow=""
-                  disabled={off2}
-                  onClick={() => void allow()}
-                  type="button"
-                  variant={replacing ? 'danger' : 'primary'}
-                >
-                  {edit === undefined ? allowWords(request) : 'Save secret'}
-                </Button>
-              )}
-            </div>
-          )}
+          <div className="flex flex-wrap items-center justify-end gap-2" data-input-actions="">
+            {cancel}
+            <Button
+              busy={sending}
+              busyLabel={replacing ? 'Replacing…' : 'Pasting…'}
+              className="min-h-[44px]"
+              data-input-allow=""
+              disabled={off2}
+              onClick={() => void allow()}
+              type="button"
+              variant={replacing ? 'danger' : 'primary'}
+            >
+              {edit === undefined ? allowWords(request) : 'Save secret'}
+            </Button>
+          </div>
         </RequestButtons>
       )}
     </div>
@@ -982,7 +967,6 @@ function OneInputCard({
       busyLabel="Cancelling…"
       className="min-h-[44px]"
       data-input-cancel=""
-      data-request-at-once=""
       onClick={() => void cancel()}
       type="button"
     >

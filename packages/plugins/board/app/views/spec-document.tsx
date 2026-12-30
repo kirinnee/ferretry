@@ -4,7 +4,7 @@
  * Agenda draw this one.
  *
  *  - THE YES. When the version waits for the owner's yes and this caller may say it, `ApproveSpec` stands at the foot (`approve: 'here'`) and takes
- *    a press once the end of the text was in sight (`use-end-seen.ts`). A
+ *    a press once the whole text stands on the page. A
  *    host that says the yes itself (`'host'`, an item whose buttons are the approval) gets no button and no word about it here, and is told
  *    what is on screen (`onSpec`), so it can only ever approve a text that was read.
  *  - A NEWER VERSION WHILE THE OWNER READS never replaces the text under the finger: the view says one version came and offers to read it, and
@@ -22,7 +22,7 @@ import { browserKeeper, noteEnd, noteRead, type ReadNote, type SpecRead } from '
 import type { DaemonConnection } from '../lib/machine.ts';
 import { diffSections } from '../lib/spec-sections.ts';
 import { type SpecView, specView } from '../lib/work-detail.ts';
-import { canTellSight, useEndSeen } from '../hooks/use-end-seen.ts';
+import { useEndSeen } from '../hooks/use-end-seen.ts';
 import { WorkDocument } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
 import { YesStartsLine } from './detail/yes-starts-line.tsx';
@@ -272,7 +272,6 @@ export function SpecDocument({
                 <ApproveSpec
                   note={stopsBesideApprove(task.work?.kind, view.reasons, loopsOn)}
                   onApprove={approve}
-                  unread={whole && read !== shown.version && canTellSight()}
                   version={shown.version}
                   waits={!whole}
                 />
