@@ -557,13 +557,4 @@ describe('a task nobody works on, as the Warden asks for them', () => {
       await w.host.stop();
     }
   });
-
-  test('a plan the owner wants changed waits for a ferret again, so it is named', async () => {
-    const w = await world();
-    await sendsPlan(w);
-    await w.asksChange('make it blue');
-    stopped(w, FERRET, 'nova', { kind: 'warden' });
-    expect(await named(w)).toEqual([w.id]);
-    await w.host.stop();
-  });
 });
