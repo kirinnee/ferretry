@@ -1602,7 +1602,7 @@ describe('SpecService: who says yes is the lead’s choice (docs/board.md "Who s
       const { world, answer } = await written({ seen: 'nowhere' }, {}, markdown);
       should(answer.approval).containEql({ state: 'waiting-lead', approver: 'lead' });
       should(answer.next).startWith(
-        'You decide who says yes: say yes yourself (fy task approve F1), or let another ferret',
+        'You decide who says yes: say yes yourself (fy task approve F1), or let a ferret you pick',
       );
       should(stored(world, F1).worldBlocks ?? []).deepEqual([]);
       should(world.raised.approvals).have.length(1);
