@@ -22,6 +22,7 @@ import {
 import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import { clipText } from '../../../contract/v2/text.ts';
+import { NEW_ITEM_REASON } from '../near.ts';
 import { insertMessage } from '../store/statements.ts';
 import { insertOffers } from '../hung/statements.ts';
 import { existingPatch, keepingGoal, projectionOfTopic } from './existing.ts';
@@ -161,7 +162,7 @@ async function insertObjectOf(
           insertMessage(
             id,
             request.caller,
-            clipText(`Why this is a new item: ${options.near.reason}`, MAX_MESSAGE),
+            clipText(`${NEW_ITEM_REASON}${options.near.reason}`, MAX_MESSAGE),
             at,
           ),
         ]),

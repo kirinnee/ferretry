@@ -13,6 +13,7 @@ import {
   MAX_ITEM_TAB_BODY,
 } from '../../../contract/v2/index.ts';
 import { formWords } from '../../../contract/snapshot/agenda-form.ts';
+import { NEW_ITEM_REASON } from '../near.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import { roundsWithReply } from './rounds-with-reply.ts';
 import type { StoredAgenda } from './service-parts.ts';
@@ -111,6 +112,13 @@ const overviewOf = (row: Pick<AskDb, 'why'>, page: ItemPage | undefined): string
         .map(box => `**${box.label}:** ${box.text}${box.more === undefined ? '' : `\n\n${box.more}`}`)
         .join('\n\n');
 
+/** What its ferret said with `--new`, written with the item itself. The same words of anybody else, or later, are no such line. */
+const whyNew = (row: Pick<AskDb, 'raised_at'>, line: MessageDb): boolean =>
+  line.at === row.raised_at &&
+  line.text.startsWith(NEW_ITEM_REASON) &&
+  !isOwner(line.who) &&
+  !PROGRAM.has(line.who);
+
 /** The whole tab, or `undefined`: it is longer than a tab may be. */
 export function joinedBody(input: {
   readonly row: AskDb;
@@ -120,8 +128,11 @@ export function joinedBody(input: {
   readonly by: string;
   readonly at: string;
   readonly why?: string | undefined;
+  /** Joined as the same question: why its ferret raised it as a new one is over, so that first line stays on the item alone. */
+  readonly same?: boolean;
 }): string | undefined {
-  const { row, stored, messages } = input;
+  const { row, stored } = input;
+  const messages = input.same === true ? input.messages.filter((line, at) => at > 0 || !whyNew(row, line)) : input.messages;
   const ref = refOf(row.id);
   const { page } = stored;
   const rounds = roundsWithReply(row, stored);
