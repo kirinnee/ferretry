@@ -44,6 +44,7 @@ import { inWardenLineage } from './detect.ts';
 import type { ExchangeSend } from './report-overdue.ts';
 import { isoFromMs, latestInstantMs } from './time.ts';
 import { wardenTeammateToken } from './prompt.ts';
+import { clipAtWord } from './protocol.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
 /** How long the turn must have been over before the ferret is a candidate. */
@@ -251,6 +252,8 @@ export function afterComputerRestart(bootNow: string | undefined, bootSeen: stri
 /** One ferret that is stuck NOW with no lead left to tell: a row of the one "Stuck work" item (its keeper adds the rows, this only names them). */
 export interface IdleAloneRow {
   readonly key: string;
+  readonly title: string;
+  readonly name: string;
   readonly line: string;
   readonly since: string;
 }
@@ -378,6 +381,8 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
     if (lead === undefined) {
       rows.push({
         key: `idle:${id}`,
+        title: `${clipAtWord(callsign(child), 22)} stopped and never said done`,
+        name: callsign(child),
         line: rowWords(child, sayAgo(overMinutes), reads.endedInError, endedMs !== undefined && endedMs > pushedMs),
         since: child.state.turnStateAt ?? isoFromMs(pushedMs),
       });
