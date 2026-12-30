@@ -51,10 +51,16 @@ export interface FleetCredentialView {
   /** The sign-in counter: goes up on every sign-in, and when a read finds the login alive after being dead. */
   readonly signInCounter?: number | undefined;
   /**
-   * The owner marked this login "allowed for automatic moves" (`allowAutoMove` in its file) and the file is in effect.
-   * Absent: unmarked. The Warden moves a ferret between two logins by itself only when both carry it.
+   * This login is allowed for automatic moves NOW: nobody took it out, its file is in effect, and where nobody answered for it the hour after the notice
+   * is over. Absent: it is not. The Warden moves a ferret between two logins by itself only when both carry it.
    */
   readonly allowAutoMove?: true | undefined;
+  /** The owner wrote the yes out. Two such logins may swap ferrets also when they go to different addresses. */
+  readonly moveSaid?: true | undefined;
+  /** Allowed, but nobody answered for it and the hour after the notice is not over: the Warden asks until then. */
+  readonly movesLater?: true | undefined;
+  /** Set on a signed-in login that may go to an address in place of its maker; `address` is there when it has one. */
+  readonly goesTo?: { readonly address?: string | undefined } | undefined;
   /**
    * When this sign-in is expected to end (an ISO instant), when Logins knows. A login within 3 days of it is not a place
    * to spread ferrets onto. Declared GAP: a token login's `tokenIssuedAt` is in its login FILE but not on the row `logins.list()` returns, so
@@ -358,6 +364,8 @@ export interface PackFleetFacts {
    * Absent: no reset is assumed and no reading can be proved fresh, so every reading is unknown.
    */
   readonly now?: string;
+  /** From when (epoch milliseconds) logins nobody answered for may be moved to and from. Absent: not known yet. */
+  readonly movesFrom?: number;
   /** How old a usage reading may be and still be a number ({@link quotaOf}); absent: 30 s (`staleAfterMs` in `warden.yaml`). */
   readonly staleAfterMs?: number;
   /**

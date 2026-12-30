@@ -14,6 +14,11 @@ import {
  */
 export const loginFiles = (config: ConfigPort): ReadonlyMap<string, LoginFile> =>
   config.collection(LOGINS_CONFIG as ConfigCollectionDef<LoginFile>);
+/** Whether what this login's file says counts: a file that does not check keeps its last good version in effect, and that version's mark is never trusted. */
+export const loginFileInEffect = (config: ConfigPort, id: string): boolean => {
+  const { state } = config.fileState(LOGINS_CONFIG, id);
+  return state === 'valid' || state === 'held';
+};
 export const endpointFiles = (config: ConfigPort): ReadonlyMap<string, EndpointFile> =>
   config.collection(ENDPOINTS_CONFIG as ConfigCollectionDef<EndpointFile>);
 export const modelFiles = (config: ConfigPort): ReadonlyMap<string, ModelCatalogFile> =>

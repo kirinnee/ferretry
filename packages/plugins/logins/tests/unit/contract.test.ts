@@ -141,9 +141,11 @@ describe('logins contract', () => {
     // The key taken out of the file says the same as `true`: nobody but the owner lets a login in that way either.
     expect(loginLoosening('a', off, {})).toHaveLength(1);
     expect(loginLoosening('a', off, off)).toEqual([]);
-    // Nobody had said anything, or a new login: it is as every other, with the mark written out or not.
-    expect(loginLoosening('a', {}, on)).toEqual([]);
-    expect(loginLoosening('a', undefined, on)).toEqual([]);
+    // A yes in words counts at once and also for a login with another address, so only the owner writes one, into a new file too.
+    expect(loginLoosening('a', {}, on)).toHaveLength(1);
+    expect(loginLoosening('a', undefined, on)).toHaveLength(1);
+    expect(loginLoosening('a', on, on)).toEqual([]);
+    // A new login that says nothing is as every other.
     expect(loginLoosening('a', undefined, {})).toEqual([]);
     expect(loginLoosening('a', on, off)).toEqual([]);
     expect(loginLoosening('a', on, {})).toEqual([]);

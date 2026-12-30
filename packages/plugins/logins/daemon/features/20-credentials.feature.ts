@@ -6,7 +6,7 @@ import { readSignInKinds } from '../adapters/credentials/store-kinds.ts';
 import { housekeepingClient } from '../adapters/credentials/housekeeping-client.ts';
 import { OwnedLoginStore } from '../adapters/credentials/owned-store.ts';
 import { codexTokenRefresh } from '../adapters/credentials/token-refresh.ts';
-import { LOGINS_CONFIG, LoginChanged, LoginsBudget, LoginsQuota, LoginsUsedBy } from '../../contract/index.ts';
+import { LoginChanged, LoginsBudget, LoginsQuota, LoginsUsedBy } from '../../contract/index.ts';
 import type { LoginId } from '../../contract/index.ts';
 import { CREDENTIAL_LIST_FRESH_MS, FleetCredentialsService } from '../lib/credentials/credentials-service.ts';
 import { CredentialStatusService } from '../lib/credentials/credential-status.ts';
@@ -112,11 +112,7 @@ export default {
           return quotas === 'unavailable' ? undefined : quotas.peek(id);
         },
       },
-      // A file that does not check keeps its last good version in effect: that version's mark is never trusted.
-      fileInEffect: id => {
-        const { state } = kernel.config.fileState(LOGINS_CONFIG, id);
-        return state === 'valid' || state === 'held';
-      },
+      fileInEffect: id => loginFileInEffect(kernel.config, id),
       // Usage owns the budgets and meters the spend: the standing shown is the one it measures (none when it is off).
       budget: {
         view: id => {

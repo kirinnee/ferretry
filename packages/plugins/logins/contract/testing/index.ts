@@ -182,6 +182,11 @@ export function fakeLogins(initial: readonly LoginView[] = []): FakeLogins {
     providerPlan: async id => plans.get(id) ?? err(`there is no login named ${id} the built-in agent can spend`),
     get: async id => logins.find(login => login.id === id),
     quota: async id => logins.find(login => login.id === id)?.usage,
+    autoMoveAnswers: async () => ({
+      logins: Object.fromEntries(
+        logins.flatMap(login => (login.allowAutoMove === true ? [[login.id, 'yes'] as const] : [])),
+      ),
+    }),
     renewNow: async (id, options) => {
       renewals.push({ loginId: id, reporter: options.reporter });
       return logins.some(login => login.id === id) ? renewAnswer : { outcome: 'refused', why: 'unknown_login' };

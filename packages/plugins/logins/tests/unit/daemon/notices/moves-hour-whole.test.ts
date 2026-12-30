@@ -1,0 +1,77 @@
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { FakeGate } from '@ferretry/core-gate/contract/testing';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { milliseconds } from '@ferretry/std';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { testHost } from '@ferretry/kernel/testing';
+import { type LoginsApi, LoginsPort, LoginsUsedBy } from '../../../../contract/index.ts';
+import daemon from '../../../../daemon/index.ts';
+import { emptyVault } from '../../../support/fake-vault.ts';
+
+/** From when ferrets move by themselves, through the whole Logins half: its files, its own state, its notices job and the port the Warden reads. */
+const HOUR = 3_600_000;
+const open: { stop(): Promise<void> }[] = [];
+afterEach(async () => {
+  for (const host of open.splice(0)) await host.stop();
+});
+
+const boot = async (logins: Record<string, unknown>) => {
+  let port: LoginsApi | undefined;
+  const runtimes = implementDaemon(
+    definePlugin({
+      id: 'runtimes',
+      title: 'Runtimes',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: ['runtime'],
+      needs: [LoginsPort],
+      hooks: { takes: [{ hook: LoginsUsedBy, key: 'runtimes' }] },
+    }),
+    {
+      build: (ctx: { needs: { logins: LoginsApi } }) => {
+        port = ctx.needs.logins;
+        return { hooks: { 'logins.used-by:runtimes': { of: () => [] } } };
+      },
+    } as never,
+  );
+  const asks = new StubAsksV2Store();
+  const host = await testHost({
+    plugins: [daemon, runtimes],
+    fakes: { gate: new FakeGate(), vault: emptyVault(), asks: asks.view('logins') },
+    config: { logins },
+  });
+  open.push(host);
+  if (port === undefined) throw new Error('nobody was handed the logins');
+  const answers = port.autoMoveAnswers;
+  return { host, answers: async () => await answers() };
+};
+const TWO = {
+  home: { harness: 'claude-code', store: 'host' },
+  work: { harness: 'claude-code', store: 'owned', allowAutoMove: true },
+};
+
+describe('from when ferrets move by themselves', () => {
+  test('a computer that has logins: an hour after the notice stands, and a yes in words is told apart', async () => {
+    const { host, answers } = await boot(TWO);
+    expect(await answers()).toEqual({ logins: { home: 'unset', work: 'yes' } });
+    await host.runJob('logins.notices');
+    const from = host.clock.nowMs() + HOUR;
+    expect(await answers()).toEqual({ logins: { home: 'unset', work: 'yes' }, from });
+    await host.clock.advance(milliseconds(5 * 60_000));
+    await host.runJob('logins.notices');
+    expect((await answers()).from).toBe(from);
+  });
+
+  test('a computer with no login at its first look has no hour; one whose only file is broken is no such computer', async () => {
+    const fresh = await boot({});
+    await fresh.host.runJob('logins.notices');
+    fresh.host.setConfig('logins', TWO);
+    expect(await fresh.answers()).toEqual({ logins: { home: 'unset', work: 'yes' }, from: 0 });
+
+    const broken = await boot({ home: { harness: 5 } });
+    await broken.host.runJob('logins.notices');
+    broken.host.setConfig('logins', TWO);
+    expect((await broken.answers()).from).toBeUndefined();
+  });
+});

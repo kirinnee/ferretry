@@ -1,6 +1,7 @@
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import type { LoginView } from '../../../contract/index.ts';
+import { movePlace } from './moves-allowed.ts';
 import type { LoginNoticeReader } from './types.ts';
 
 interface ReaderDeps {
@@ -29,7 +30,7 @@ export function loginNoticeReader(deps: ReaderDeps): LoginNoticeReader {
       return logins.map(login => ({
         id: login.id,
         ...(login.label === undefined ? {} : { label: login.label }),
-        harness: login.harness,
+        place: movePlace(login),
         ...(login.allowAutoMove === true
           ? { moves: deps.movesSet(login.id) ? ('set' as const) : ('unset' as const) }
           : {}),
