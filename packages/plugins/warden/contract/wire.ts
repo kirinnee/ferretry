@@ -1009,6 +1009,11 @@ export const WardenConfigViewSchema = z.strictObject({
    * fact about a reference, never the key. Absent from a daemon that predates it: the card then says what it did.
    */
   jevKey: z.enum(['named', 'not_named']).optional(),
+  /**
+   * `true` while `warden.yaml` is there, does not check, and no good older copy is in effect: the machine then runs on its own fail-closed
+   * numbers (`config` holds them), so a screen must not show them as the owner's. Absent otherwise (a file that reads, or a kept good copy).
+   */
+  unreadable: z.literal(true).optional(),
   /** On a save that also moved login marks: every file it meant to write and which are in effect (`one-press.ts`). */
   onePress: OnePressReportSchema.optional(),
 });

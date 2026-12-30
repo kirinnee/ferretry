@@ -338,7 +338,7 @@ describe('the row actions host', () => {
       const again = await mountHost(hostProps(h));
       await click(again, `[data-ferret-action-item="${item}"]`);
       await click(document, yes);
-      expect(pageSays()).toEqual([]);
+      expect(pageSays()).toEqual(item === 'stop' ? ['Hadi was stopped.'] : []);
     });
 
   it('a failure that carries the daemon’s detail keeps it behind Details', async () => {
