@@ -256,3 +256,33 @@ describe('a page that stands open while its topic is joined, and the topic it wa
     expect(words).not.toContain('WHY TWO');
   });
 });
+
+describe('what a screen reader says of a closed row', () => {
+  it('the rows under Closed say Archived, never Open', async () => {
+    const client = {
+      call: async (route: string, init?: { readonly query?: Record<string, string> }) => {
+        if (route === 'GET /v1/tidy') return { lines: [] };
+        if (route === 'GET /v1/topics' && init?.query?.state === 'archived')
+          return { rows: [{ id: 'A3', title: 'Topic A3', at: '2026-12-29T09:00:00.000Z' }], next: null };
+        throw new Error(`not asked for here: ${route}`);
+      },
+      subscribe: () => () => undefined,
+    };
+    mounted = await mount(
+      <ClosedFoot
+        now={Date.parse('2026-12-30T12:00:00.000Z')}
+        onOpen={() => undefined}
+        onReopen={() => undefined}
+        runtime={{ client, daemon: 'd' } as never}
+        version={0}
+      />,
+    );
+    await interact(() => undefined);
+    const root = mounted.container as HTMLElement;
+    await interact(() => root.querySelector<HTMLButtonElement>('[aria-expanded]')?.click());
+    await interact(() => undefined);
+    const said = root.querySelector('[data-topic-row="A3"]')?.textContent ?? '';
+    expect(said).toContain('Where it stands: Archived.');
+    expect(said).not.toContain('Where it stands: Open');
+  });
+});
