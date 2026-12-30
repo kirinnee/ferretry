@@ -26,6 +26,7 @@ import { wardenWorktreeTrashExemption } from './warden-worktree-trash-exemption.
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
 import { packStartPrinterExemption } from './pack-start-printer-exemption.ts';
 import { queuedLaunchExemption } from './queued-launch-exemption.ts';
+import { dddWithUlExemption } from './ddd-with-ul-exemption.ts';
 import { ulRealAsksExemption } from './ul-real-asks-exemption.ts';
 import { usageArchivedExemption } from './usage-archived-exemption.ts';
 import { valueWindowExemption } from './value-window-exemption.ts';
@@ -464,6 +465,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => tailHostExemption(edge), // The Tail link's daemon end and the Tail host's own database, named in its own file
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half
   ({ edge }) => ulRealAsksExemption(edge), // UL's one integration file over the real Asks
+  ({ edge }) => dddWithUlExemption(edge), // ddd's one integration file with the real UL beside it
   ({ edge }) => wardenMoveApprovalExemption(edge), // One real Asks/Warden approval-race integration test
   ({ edge }) => wardenBootRecoveryExemption(edge), // Warden's boot handoff proof drives core's real boot job
   ({ edge }) => streamingRealRedactionExemption(edge), // Live replies' real-redaction test

@@ -3,6 +3,7 @@ import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
 import { BoardPort } from '@ferretry/plugin-board/contract';
+import { UlSpaces } from '@ferretry/plugin-ul/contract';
 import { MARKS } from './contract/state.ts';
 
 const GUARD = {
@@ -84,6 +85,6 @@ export default definePlugin({
   instructions: [{ id: 'ddd', text: 'instructions/ddd.md', when: { role: 'lead' } }],
 
   data: { state: [MARKS] },
-  hooks: { takes: [{ hook: Places }] },
+  hooks: { takes: [{ hook: Places }, { hook: UlSpaces }] },
   permissions: { roots: ['work'] },
 });
