@@ -2712,6 +2712,26 @@ describe('a runtime on an OWN ACCOUNT of a tool that signs in by itself (Kiro)',
     expect((await there.apply(view.id)).status).toBe(200);
     expect(made).toEqual([[bundle.toolLogins, 'studio']]);
   });
+
+  test('an account of a copy that cannot be made does not undo the copy, and no log line names it', async () => {
+    const f = await world({ own: FILES.own, claude: { login: 'key', profile: 'plain' } });
+    const bundle = (await f.host.request('GET', '/v1/runtimes/export')).json<Record<string, unknown>>();
+    const there = await world({ claude: { login: 'key', profile: 'plain' } });
+    Object.assign(there.logins, {
+      adoptToolLogins: async () => {
+        throw new Error('no slot for work');
+      },
+    });
+    const staged = await there.proposal({
+      kind: 'clone.import',
+      mode: 'alongside',
+      bundle: { ...bundle, daemon: 'studio-daemon', machine: 'studio' },
+    });
+    expect((await there.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+    const said = there.host.logs.filter(line => line.level === 'warn' && line.message.includes('a copy names'));
+    expect(said).toEqual([expect.not.objectContaining({ fields: expect.anything() })]);
+    expect(JSON.stringify(there.host.logs)).not.toContain('no slot for work');
+  });
 });
 
 test('the mark alone is a change of account: the same name behind another kind of sign-in waits for the owner', () => {

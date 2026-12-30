@@ -17,7 +17,7 @@ import { type LoginsClient, refusalSentence } from './client.ts';
 import { readLogins } from './logins-api.ts';
 import { freeLoginId } from './logins-view.ts';
 
-export const readToolAccounts = async (client: LoginsClient): Promise<ToolLoginList> =>
+const readToolAccounts = async (client: LoginsClient): Promise<ToolLoginList> =>
   ToolLoginListSchema.parse(await client.call('GET /v1/logins/tool', { quiet: true }));
 
 /** Makes an empty slot with this name and answers its id. A name with an @ in it is an address: it stays the label and is no part of the id. */
@@ -43,7 +43,7 @@ export const removeToolAccount = async (client: LoginsClient, id: string): Promi
 
 export const accountName = (account: Pick<ToolLoginView, 'id' | 'label'>): string => account.label ?? account.id;
 
-export type ToolAccountsState =
+type ToolAccountsState =
   | { readonly kind: 'loading' }
   | { readonly kind: 'failed'; readonly sentence: string }
   | { readonly kind: 'ready'; readonly list: ToolLoginList };

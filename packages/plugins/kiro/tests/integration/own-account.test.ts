@@ -1,5 +1,5 @@
 /**
- * A ferret on an OWN ACCOUNT of Kiro, on a REAL disk: the kernel's real roots, Logins' real folder adapter and this plugin's real daemon half.
+ * A ferret on an OWN ACCOUNT of Kiro, on a REAL disk: the kernel's real roots, a loan as Logins makes it and this plugin's real daemon half.
  * The stand-in for `kiro-cli whoami` opens the very file Kiro would (`<data folder>/kiro-cli/data.sqlite3`) and says "signed in" by its words,
  * so a row that names account A proves A's file was asked and no other. Every account is made up and nothing of Kiro runs.
  */
@@ -13,8 +13,8 @@ import { emptyChildEnvironment, sampleLaunchSpec } from '@ferretry/core-ferrets/
 import type { FerretId, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { err, ok } from '@ferretry/std';
 import { toolLoginFolderNotOwn, toolLoginMissing, toolLoginOff } from '@ferretry/plugin-logins/contract';
-import { ToolLoginFolders } from '../../../logins/daemon/adapters/credentials/tool-login-folder.ts';
 import { fixture, launched } from '../support/harness-world.ts';
+import { lendAccount } from '../support/lent-accounts.ts';
 
 const open: { stop(): Promise<void> }[] = [];
 const made: string[] = [];
@@ -42,7 +42,6 @@ async function world(options: Parameters<typeof fixture>[0] = {}) {
   const logins = rootsPortFor(fs, place('logins'), ['credentials'], () => undefined, {
     shareCredentials: ['data.sqlite3', '.refresh.lock'],
   });
-  const folders = new ToolLoginFolders(logins.root('credentials'), logins);
   const accounts = new Map<string, { off?: true }>([
     ['work', {}],
     ['home', {}],
@@ -64,7 +63,7 @@ async function world(options: Parameters<typeof fixture>[0] = {}) {
             ? toolLoginOff('Kiro', id)
             : undefined,
       toolLoginCredential: async id => {
-        const lent = await folders.lend('kiro', id);
+        const lent = await lendAccount(logins, id);
         return lent === undefined ? err(toolLoginFolderNotOwn('Kiro', id)) : ok(lent);
       },
     },
@@ -74,12 +73,12 @@ async function world(options: Parameters<typeof fixture>[0] = {}) {
   const accountAt = (id: string) => join(home, 'state', 'logins', 'credentials', `kiro.${id}`);
   /** Kiro's own sign-in to this account: it writes into the file that is there. */
   const signInTo = async (id: string, words: string) => {
-    await folders.lend('kiro', id);
+    await lendAccount(logins, id);
     await writeFile(join(accountAt(id), 'data.sqlite3'), words);
   };
   /** One launch as Ferrets makes it: the sign-in is lent anew each time. */
   const specOn = async (id: string, ferret = f.spec.ferret): Promise<LaunchSpec> => {
-    const lent = await folders.lend('kiro', id);
+    const lent = await lendAccount(logins, id);
     if (lent === undefined) throw new Error('not lent');
     return {
       ...f.spec,

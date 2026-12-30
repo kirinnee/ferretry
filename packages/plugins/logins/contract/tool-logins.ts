@@ -12,7 +12,7 @@ import { LOGIN_NAME, LoginDisabledFileSchema, LoginIdSchema } from './wire.ts';
  * It is NOT a login file and never stands in `LoginsApi.list()`: whatever goes over the logins to move a ferret, renew, measure or choose
  * cannot meet one of these. A person chooses it at a runtime, and nothing else ever does.
  */
-export const ToolLoginFileSchema = z.strictObject({
+const ToolLoginFileSchema = z.strictObject({
   harness: HarnessKeySchema,
   /** The name a person gave it. The file's name stays its id. */
   label: z.string().trim().min(1).max(80).optional(),
@@ -108,7 +108,7 @@ export interface LentSignIn {
 export type ToolLoginCredential = Result<LentSignIn, string>;
 
 /** `GET /v1/logins/tool`, one account: never where its folder is. */
-export const ToolLoginViewSchema = z.strictObject({
+const ToolLoginViewSchema = z.strictObject({
   id: LoginIdSchema,
   harness: HarnessKeySchema,
   /** The tool as a person reads it. */

@@ -879,7 +879,7 @@ describe('Kiro on this machine’s own sign-in (a Google or other browser login 
     const f = await fixture({ signIn: 'host', whoami: 'signed-out' });
     expect(await f.probe.decide(ask('key'))).toEqual({ allow: true });
     expect(whoamiCalls(f)).toEqual([]);
-    f.spec.login = 'key' as never;
+    Object.assign(f.spec, { login: 'key' });
     const { run: keyed } = await launched(f, 'start');
     expect(keyed.command.some(part => part.startsWith(`XDG_DATA_HOME=${f.spec.home}/`))).toBe(true);
     expect(keyed.command).not.toContain('KIRO_API_KEY');

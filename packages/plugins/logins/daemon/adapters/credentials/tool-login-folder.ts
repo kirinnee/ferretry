@@ -7,7 +7,7 @@
 import type { FencedPath, RootHandle, RootsPort } from '@ferretry/kernel/contract';
 import type { LentSignIn } from '../../../contract/index.ts';
 
-export type ToolLoginRoot = Pick<
+type ToolLoginRoot = Pick<
   RootHandle,
   'resolve' | 'lstat' | 'entries' | 'ensurePrivateDirectory' | 'checkPrivateChain' | 'publish' | 'remove'
 >;

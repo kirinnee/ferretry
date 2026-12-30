@@ -40,7 +40,7 @@ const refuse = (message: string): never => {
   throw new ToolLoginRefusal('tool_login_refused', message);
 };
 
-export interface ToolLoginDeps {
+interface ToolLoginDeps {
   readonly files: () => ReadonlyMap<string, ToolLoginFile>;
   /** Whether there is nothing at all under this id: a file that cannot be read is something. */
   readonly free: (id: string) => boolean;

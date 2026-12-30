@@ -412,8 +412,9 @@ export class GenericRuntimes {
     this.#slots.delete(id);
     try {
       await this.deps.logins.adoptToolLogins?.(held.slots, held.from);
-    } catch (cause) {
-      this.deps.kernel.log.warn('the accounts a copy names could not all be made', { cause });
+    } catch {
+      // No cause: it could name an account.
+      this.deps.kernel.log.warn('the accounts a copy names could not all be made');
     }
   }
   /** A copy never takes away what another tool's runtime here starts with: the copy itself cannot see that it is used. */
