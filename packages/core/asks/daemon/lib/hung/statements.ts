@@ -17,7 +17,6 @@
  */
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { REQUEST_ROW_SQL } from '../../../contract/v2/request-rows.ts';
-import { chatOfSql } from '../chats/statements.ts';
 import type { Plan } from '../store/queries.ts';
 
 const OFFERED = '#offered';
@@ -424,9 +423,9 @@ export const planSpentOffers: Plan = {
 
 /**
  * WHOSE A REQUEST IS, the one rule of a ferret's chat, of the items that may show it and of `waiting`: the ferret that raised it, else the ferret it is about, else
- * the one in whose chat the question about a task stands (a watch), else the first ferret that waits on it (a setting it asked for names no other).
+ * the first ferret that waits on it (a setting it asked for names no other).
  */
-const BELONGS_TO = `COALESCE(from_ferret, CASE WHEN about_kind = 'ferret' THEN about_ref END, ${chatOfSql('asks.id')}, (SELECT json_extract(CASE WHEN json_valid(w.request_json) THEN w.request_json ELSE '{}' END, '$.waiting[0]') FROM ask_requests w WHERE w.ask_id = asks.id))`;
+const BELONGS_TO = `COALESCE(from_ferret, CASE WHEN about_kind = 'ferret' THEN about_ref END, (SELECT json_extract(CASE WHEN json_valid(w.request_json) THEN w.request_json ELSE '{}' END, '$.waiting[0]') FROM ask_requests w WHERE w.ask_id = asks.id))`;
 /** Whether the ferret `?1` waits on the Request at all (a Request may have several waiting). */
 const WAITS_ON_ME = `EXISTS (SELECT 1 FROM ask_requests w, json_each(CASE WHEN json_valid(w.request_json) THEN w.request_json ELSE '{}' END, '$.waiting') j WHERE w.ask_id = asks.id AND j.value = ?1)`;
 const MINE = `(${BELONGS_TO} = ?1 OR ${WAITS_ON_ME})`;

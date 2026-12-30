@@ -175,7 +175,6 @@ import {
   askFromOf,
   contextStandsFirst,
   drawnWithoutFerret,
-  isWatchAsk,
   staysAfterYes,
   waysOf,
 } from './ask-renderers.tsx';
@@ -406,12 +405,11 @@ export function AskPage({
       isRightQuestionRow({ type: shown.type, raiser: shown.raiser, raiseKey: shown.raiseKey }));
   // From its first frame the page knows (by its address) which ask it will draw: until it learns the item is neither an input nor such a question, it says
   // its card is coming, so the Requests window never stands over it for a frame while the card reads. It ends by itself (see `useRequestComing`).
-  const drawsRequest = isRight || (shown?.state === 'open' && isWatchAsk(shown));
-  const mayCome = shown === undefined ? row === undefined || row.request !== undefined : drawsRequest;
+  const mayCome = shown === undefined ? row === undefined || row.request !== undefined : isRight;
   useRequestComing(daemon, id, mayCome || (shown ?? row)?.type === undefined || (shown ?? row)?.type === 'input');
   // Such a question has no card here: the page itself is the card, and the window would only show the same buttons over it.
   const sheet = useRef<HTMLElement | null>(null);
-  useRequestInFront(daemon, drawsRequest ? id : undefined, sheet);
+  useRequestInFront(daemon, isRight ? id : undefined, sheet);
   const cardTitle = useRequestOnScreenTitle(daemon, id);
   const cardHere = onPage && shown?.type === 'input';
   const topicAt = onTopic !== undefined && !topicsOff && subject?.type === 'topic' ? subject : undefined;

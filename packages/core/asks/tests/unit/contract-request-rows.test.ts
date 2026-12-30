@@ -48,9 +48,6 @@ describe('requestMark', () => {
       ['git-accounts', 'gh-ask:leave:ab12:d1020:cd34:1'],
       ['tools', 'tool-ask:ab12'],
       ['tools', 'tools.update:p:jq:abc:1'],
-      // A watch that waits for a yes.
-      ['loops', 'loops.watch:F12:ab12'],
-      ['loops', 'loops.watch:F12:ab12:2'],
     ] as const)
       expect([raiser, key, requestMark(facts(raiser, key, { type: 'notice' }))]).toEqual([raiser, key, 'own']);
   });
@@ -75,10 +72,6 @@ describe('requestMark', () => {
     expect(requestMark(facts('git-accounts', 'gh-askX:ab12', { type: 'agenda' }))).toBeUndefined();
     expect(requestMark(facts('git-accounts', 'merge-press:ab12:1', { raisedBy: 'agent' }))).toBeUndefined();
     expect(requestMark(facts('stranger', 'tool-ask:ab12', { type: 'agenda' }))).toBeUndefined();
-    // Of Loops the watch alone: a stopped loop is a question with three answers, and a watch that began by itself is only told.
-    expect(requestMark(facts('loops', 'loops.held:F12:g1:3', { type: 'yesno' }))).toBeUndefined();
-    expect(requestMark(facts('loops', 'loops.alone:F12:g1', { type: 'notice' }))).toBeUndefined();
-    expect(requestMark(facts('loops', 'loops.watch:F12:ab12', { raisedBy: 'agent' }))).toBeUndefined();
   });
 
   test('what an older build made beside a Request is no Request any more: an ordinary item the owner closes', () => {

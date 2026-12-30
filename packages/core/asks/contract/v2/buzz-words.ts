@@ -28,8 +28,8 @@ export const REQUEST_PUSH_KIND = 'request';
 /** The filter key every other ask's push carries: the switch "Needs you" of a device hides it. A push with no key is hidden by no switch. */
 export const AGENDA_PUSH_KIND = 'agenda';
 
-/** The raise-key prefixes a Request is raised under: the Vault's input cards, every Accounts approval card and a watch that waits for a yes. */
-const REQUEST_KEY_PREFIXES = ['vault.input:', 'accounts.', 'loops.watch:'] as const;
+/** The raise-key prefixes a Request is raised under: the Vault's input cards and every Accounts approval card. */
+const REQUEST_KEY_PREFIXES = ['vault.input:', 'accounts.'] as const;
 
 /**
  * Whether an ask is a Request, the card the owner answers in the Requests modal: an `input` ask, or one raised under the
@@ -43,8 +43,6 @@ export const isRequestAsk = (ask: {
 }): boolean =>
   ask.type === 'input' ||
   (ask.raiseKey !== undefined && REQUEST_KEY_PREFIXES.some(p => ask.raiseKey?.startsWith(p))) ||
-  // A list row says no raise key, only the mark: of Loops nothing but a watch that waits for a yes has one.
-  (ask.raiser === 'loops' && ask.request === 'own') ||
   // Every yes is a Request (28 Dec 2026): a merge, a push, a GitHub command and a tool a ferret asks for say what every Request says.
   isRightQuestionRow(ask);
 

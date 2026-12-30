@@ -5,7 +5,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
 import { type AskId, nameTheFerret, requestSaid } from '../../../../contract/v2/index.ts';
-import { putInChat } from '../../../../daemon/lib/chats/statements.ts';
 import { RequestsService } from '../../../../daemon/lib/requests/service.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -149,26 +148,6 @@ const WAYS: Readonly<Record<string, (ferret: string) => Promise<AskId>>> = {
       { requestId: crypto.randomUUID() },
     );
     return raised.id as AskId;
-  },
-  'about a task that this ferret leads, in its chat': async ferret => {
-    nth += 1;
-    const asked = await rig.service().raise(
-      'git-accounts',
-      {
-        kind: 'reply',
-        title: `Something of a task, number ${String(nth)}`,
-        why: 'It is about the task.',
-        about: { kind: 'task', ref: `F${String(nth)}` },
-        raisedBy: 'daemon',
-      } as never,
-      { requestId: crypto.randomUUID(), raiseKey: `gh-ask:ab${String(nth)}:1` } as never,
-    );
-    await rig.store().commit({
-      request: { caller: 'asks', requestId: crypto.randomUUID(), digest: 'chat', result: '{}' },
-      statements: [...putInChat(Number(asked.slice(1)), ferret)],
-      changes: [],
-    });
-    return asked as AskId;
   },
 };
 

@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Statement } from '@ferretry/kernel/worker-db';
-import type { AskId, AskRef } from '../../../contract/v2/index.ts';
+import type { AskId } from '../../../contract/v2/index.ts';
 import { REQUEST_ROW_SQL } from '../../../contract/v2/request-rows.ts';
-import { planTaskAsk, planTaskAsks, putInChat } from '../chats/statements.ts';
+import { planTaskAsks, putInChat } from '../chats/statements.ts';
 import type { AsksStorePort } from '../store/ports.ts';
 import type { Plan } from '../store/queries.ts';
-import { idNumber, idText } from '../store/rows.ts';
+import { idText } from '../store/rows.ts';
 
 export interface WhoseItemDeps {
   readonly store: Pick<AsksStorePort, 'rows' | 'commit'>;
@@ -42,11 +42,6 @@ export async function itemsToTheirFerrets(deps: WhoseItemDeps): Promise<number> 
   ]);
   // What a watch or a loop asks is about the TASK and stays so: only the chat it stands in is written.
   return items + (await goAlong(deps, planTaskAsks, ({ id }, lead) => putInChat(id, lead)));
-}
-
-/** What the program just asked about a task stands in its ferret's chat at once, so that ferret can show it on an item: the tick comes later. */
-export async function toItsChat(deps: WhoseItemDeps, ask: AskRef): Promise<void> {
-  await goAlong(deps, planTaskAsk(idNumber(ask)), ({ id }, lead) => putInChat(id, lead));
 }
 
 interface OfTask {

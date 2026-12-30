@@ -1,6 +1,6 @@
 /**
- * EVERY REQUEST OF A FERRET CAN STAND ON ITS ITEM, on the real daemon with the real `fy`: a setting it asked for, a change of its own that is held, and a watch
- * that waits for a yes are each a Request (in the list of them, in the chat of the ferret), and each goes onto an item of that ferret with `from-request`.
+ * EVERY REQUEST OF A FERRET CAN STAND ON ITS ITEM, on the real daemon with the real `fy`: a setting it asked for and a change of its own that is held
+ * are each a Request (in the list of them, in the chat of the ferret), and each goes onto an item of that ferret with `from-request`.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -27,9 +27,6 @@ beforeAll(async () => {
     },
     { workOn: true },
   );
-  // The board of work outside any project is off on a new machine: the owner switches it on.
-  const on = await daemon.fy('owner', ['board', 'on', '--project', 'Unfiled']);
-  expect(on.code, on.err).toBe(0);
   for (const [ferret, title] of [
     ['lead', 'The garden page'],
     ['other', 'The boat house'],
@@ -169,75 +166,6 @@ describe('a Request stands on the item of the ferret that waits for it', () => {
     expect(await requestsOn(made.item)).toEqual([{ id: asked, state: 'open' }]);
     await answer(asked, 'no');
     expect((await requestsOn(made.item))[0]).toMatchObject({ state: 'ended', ended: { said: 'no' } });
-  });
-});
-
-describe('a watch that waits for a yes is a Request', () => {
-  test('it is in the list of them and in the chat of its ferret, and stands on its item', async () => {
-    const task = await daemon.fy('lead', [
-      'task',
-      'triage',
-      '--new',
-      '--kind',
-      'watch',
-      '--size',
-      'tiny',
-      '--risk',
-      'low',
-      '--title',
-      'Watch the shed',
-      '--ask',
-      'Tell me when the shed is dry.',
-      '--topic',
-      topics.lead,
-    ]);
-    const id = /\b(F\d+)\b/u.exec(task.out)?.[1] ?? '';
-    expect(id, task.err + task.out).not.toBe('');
-    /** Starts the watch with this command, and gives the number of the question that is asked about it. */
-    const start = async (command: string, before?: string): Promise<string> => {
-      const started = await daemon.fy('lead', [
-        ...['watch', 'start', id, '--probe', 'command', '--target', command],
-        ...['--every', '600', '--rule', 'exit-nonzero', '--wake', 'lead'],
-      ]);
-      expect(started.code, started.err).toBe(0);
-      expect(started.out).toContain('WAITING FOR THE OWNER');
-      return await until(`the question of the watch ${command}`, async () => {
-        const { rows } = await read<{ rows: { id: string; title: string }[] }>('/v1/agenda/asks?in=me&state=open');
-        const waits = rows.filter(row => /watch the shed/iu.test(row.title));
-        return waits.length === 1 && waits[0]?.id !== before ? waits[0]?.id : undefined;
-      });
-    };
-    const first = await start('true');
-    // Another command is another question: the first one is over, and a yes to it can start nothing.
-    const stopped = await daemon.fy('lead', ['watch', 'stop', id]);
-    expect(stopped.code, stopped.err).toBe(0);
-    const asked = await start('test -d .', first);
-    expect((await inChat('lead')).find(each => each.id === first)).toMatchObject({
-      state: 'ended',
-      ended: { said: 'other' },
-    });
-    expect({
-      list: (await listed()).includes(asked),
-      chat: (await inChat('lead')).some(each => each.id === asked),
-      other: (await inChat('other')).some(each => each.id === asked),
-    }).toEqual({ list: true, chat: true, other: false });
-    const made = await show('lead', 'I look at the shed for you', asked);
-    expect(made.code, made.err).toBe(0);
-    expect(await requestsOn(made.item)).toEqual([{ id: asked, state: 'open' }]);
-    const { digest } = JSON.parse((await daemon.fy('owner', ['watch', 'show', id, '--json'])).out) as {
-      digest: string;
-    };
-    const yes = await daemon.call(
-      'POST',
-      `/v1/watches/${id}/approve`,
-      { digest },
-      { 'x-fy-request-id': crypto.randomUUID() },
-    );
-    expect(yes.status, yes.text).toBe(200);
-    const over = await until('the end on the item', async () =>
-      (await requestsOn(made.item)).find(each => each.state === 'ended'),
-    );
-    expect(over).toMatchObject({ id: asked, ended: { said: 'yes' } });
   });
 });
 
