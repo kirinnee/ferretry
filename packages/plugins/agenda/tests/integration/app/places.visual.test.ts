@@ -492,20 +492,24 @@ for (const [width, wide] of [
  * "Context" of a notice (a program's item whose only answer is Got it, no tabs) show all their words, never a max height and never a More, however long: the page
  * rolls, and its Got it stays at the foot of the window, in the flow at the end, so the last line is never under it.
  */
-for (const [width, height, rows] of [
+for (const [width, height, rows, need] of [
   [390, 844, 0],
   [1280, 800, 0],
   [390, 844, 60],
   [390, 600, 60],
   [1280, 800, 60],
+  [390, 420, 60],
+  [390, 420, 60, 'need'],
 ] as const)
   check(
-    `a notice is never folded, and its Got it stays in sight, at ${width}x${height}${rows > 0 ? ` with ${rows} rows of words` : ''}`,
+    `a notice is never folded, and its Got it stays in sight, at ${width}x${height}${rows > 0 ? ` with ${rows} rows of words` : ''}${need === 'need' ? ' and words of what to do' : ''}`,
     () =>
       scene.open({ width, height, scheme: 'light' }, async (page, run) => {
-        await run.goto(`/?theme=studio-light&item=6${rows > 0 ? `&wall=${rows}` : ''}`);
-        await page.waitForSelector('[data-ask-part="about"]');
-        await page.waitForSelector('[data-ask-notice] section[data-asks-nothing] button');
+        await run.goto(
+          `/?theme=studio-light&item=6${rows > 0 ? `&wall=${rows}` : ''}${need === 'need' ? '&need=1' : ''}`,
+        );
+        await page.waitForSelector(need === 'need' ? '[data-ask-notice]' : '[data-ask-part="about"]');
+        await page.waitForSelector('[data-ask-notice] section[data-ask-answers] button');
         await settled(page);
         const seen = await page.evaluate(() => {
           const parts = ['about', 'background'].map(part => {
@@ -522,7 +526,7 @@ for (const [width, height, rows] of [
             };
           });
           const sheet = document.querySelector<HTMLElement>('.fy-ask-sheet') as HTMLElement;
-          const got = document.querySelector('[data-ask-notice] section[data-asks-nothing] button') as HTMLElement;
+          const got = document.querySelector('[data-ask-notice] section[data-ask-answers] button') as HTMLElement;
           const inSight = (): boolean => {
             const box = got.getBoundingClientRect();
             return box.top >= 0 && box.bottom <= window.innerHeight + 0.5;
@@ -532,29 +536,47 @@ for (const [width, height, rows] of [
             const rects = last.getClientRects();
             return rects[rects.length - 1]?.bottom ?? Number.NaN;
           };
+          // the foot (Got it and what stands with it) never takes more than half of the window
+          const foot = (got.closest('section') as HTMLElement).getBoundingClientRect().height;
           const start = inSight();
           sheet.scrollTop = Math.floor((sheet.scrollHeight - sheet.clientHeight) / 2);
           const middle = inSight();
           sheet.scrollTop = sheet.scrollHeight;
           const end = inSight();
           const clear = lastLine() <= got.getBoundingClientRect().top + 0.5;
-          return { parts, start, middle, end, clear, rolls: sheet.scrollHeight > sheet.clientHeight + 1 };
+          return {
+            parts,
+            foot,
+            high: window.innerHeight,
+            start,
+            middle,
+            end,
+            clear,
+            rolls: sheet.scrollHeight > sheet.clientHeight + 1,
+          };
         });
-        expect(
-          seen.parts.every(each => each.there),
-          'both boxes are drawn',
-        ).toBe(true);
-        expect(
-          seen.parts.map(each => [each.part, each.folded, each.more]),
-          'no max height, no More, however long',
-        ).toEqual([
-          ['about', false, false],
-          ['background', false, false],
-        ]);
+        // With words of what to do the boxes stand as the program's words; there only the foot and the reach of Got it are looked at.
+        if (need !== 'need') {
+          expect(
+            seen.parts.every(each => each.there),
+            'both boxes are drawn',
+          ).toBe(true);
+          expect(
+            seen.parts.map(each => [each.part, each.folded, each.more]),
+            'no max height, no More, however long',
+          ).toEqual([
+            ['about', false, false],
+            ['background', false, false],
+          ]);
+        }
         expect(
           [seen.start, seen.middle, seen.end],
           'Got it is in sight at the start, in the middle and at the end',
         ).toEqual([true, true, true]);
+        expect(
+          seen.foot <= seen.high / 2,
+          `the foot takes at most half of the window (${seen.foot} of ${seen.high})`,
+        ).toBe(true);
         expect(seen.clear, 'the last line of the words is free: not under Got it').toBe(true);
         if (rows > 0) expect(seen.rolls, 'a long notice rolls').toBe(true);
         expect(run.errors).toEqual([]);
