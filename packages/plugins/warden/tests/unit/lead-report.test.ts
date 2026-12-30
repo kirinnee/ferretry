@@ -177,6 +177,15 @@ describe('what a lead is told about a move that was refused', () => {
     should(leadMessage(report)).containEql('Wait for the owner');
   });
 
+  it('should say what is true when both switches are on: the hour still runs, or the two go to different addresses', () => {
+    const why = (asked: 'hour' | 'address') =>
+      buildLeadReport(WREN, { ...base, why: { code: 'not_allowed', asked } }).why;
+    should(why('hour')).containEql('have not begun yet');
+    should(why('hour')).containEql('without an answer it decides by itself then');
+    should(why('address')).containEql('go to different addresses');
+    for (const words of [why('hour'), why('address')]) should(words).not.containEql('do not both have');
+  });
+
   it('should say the target has no fresh reading, with the reading in the owner’s words', () => {
     // Act
     const report = buildLeadReport(WREN, {

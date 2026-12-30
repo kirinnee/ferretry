@@ -1,6 +1,7 @@
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import type { LoginView } from '../../../contract/index.ts';
+import { movePlace } from './moves-allowed.ts';
 import type { LoginNoticeReader } from './types.ts';
 
 interface ReaderDeps {
@@ -8,6 +9,8 @@ interface ReaderDeps {
   readonly list: () => Promise<{ readonly logins: readonly LoginView[] }>;
   /** A token login's issue time, from its file; `undefined` for any other login. */
   readonly tokenIssuedAt: (loginId: string) => Instant | undefined;
+  /** Where the login goes, as its file says it (`addressOf`). */
+  readonly address: (loginId: string) => string;
   /** Whether anybody ever wrote the login's answer to automatic moves into its file. */
   readonly movesSet: (loginId: string) => boolean;
   /** Ferrets, when that plugin is on. Absent: nobody is counted as waiting. */
@@ -29,7 +32,7 @@ export function loginNoticeReader(deps: ReaderDeps): LoginNoticeReader {
       return logins.map(login => ({
         id: login.id,
         ...(login.label === undefined ? {} : { label: login.label }),
-        harness: login.harness,
+        place: movePlace(login, deps.address(login.id)),
         ...(login.allowAutoMove === true
           ? { moves: deps.movesSet(login.id) ? ('set' as const) : ('unset' as const) }
           : {}),

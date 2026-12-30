@@ -96,13 +96,21 @@ test('taking a login out applies at once and asks nobody, whether its file said 
   }
 });
 
-test('a NEW login is as every other: with the mark written out or not, nobody is asked', async () => {
+test('a yes in words is the owner’s alone, where nothing was said and in a NEW file too: it counts before the hour after the notice is over', async () => {
+  const said = await world(UNSET, false);
+  expect((await said.port.write(LOGINS_CONFIG, 'work', { patch: { allowAutoMove: true } })).kind).toBe('held');
+  expect(said.marked()).toBeUndefined();
+
+  const born = await world(undefined, false);
+  const outcome = await born.port.write(LOGINS_CONFIG, 'work', 'harness: claude-code\nallowAutoMove: true\n');
+  expect(outcome.kind).toBe('held');
+  expect(born.marked()).toBeUndefined();
+});
+
+test('a NEW login that says nothing is as every other: nobody is asked', async () => {
   const w = await world(undefined, false);
 
-  const outcome = await w.port.write(LOGINS_CONFIG, 'work', 'harness: claude-code\nallowAutoMove: true\n');
-
-  expect(outcome.kind).toBe('written');
-  expect(w.marked()).toBe(true);
+  expect((await w.port.write(LOGINS_CONFIG, 'work', 'harness: claude-code\n')).kind).toBe('written');
   expect(w.asked).toEqual([]);
 });
 

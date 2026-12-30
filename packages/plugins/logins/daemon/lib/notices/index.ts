@@ -6,6 +6,8 @@ import type { LoginNoticeReader } from './types.ts';
 
 export { LoginNotices, endedEntry } from './service.ts';
 export { loginNoticeReader } from './reader.ts';
+export { StateNoticeMemory } from './memory.ts';
+export { autoMoveAnswers } from './moves-allowed.ts';
 export type { LoginNoticeReader, LoginNoticeRow, NoticeMemoryStore } from './types.ts';
 
 /** The notice job's id. A hint path may `jobs.kick` it by this id so the item appears in seconds, not at the next tick. */
@@ -22,13 +24,18 @@ const SUBSCRIPTION_REMINDERS_ENABLED = false;
  * The "a login ended" notice's registration seam: ONE machine agenda item per login and sign-in, edited and never
  * duplicated, closed when the login is signed in again, plus the once-only token reminder.
  */
-export function registerNotices(context: LoginsDaemonContext, reader: LoginNoticeReader): LoginNotices {
+export function registerNotices(
+  context: LoginsDaemonContext,
+  reader: LoginNoticeReader,
+  noLoginEver: () => Promise<boolean>,
+): LoginNotices {
   const { clock, jobs, log, state } = context.kernel;
   const notices = new LoginNotices({
     asks: () => context.uses.asks.current(),
     reader,
     memory: new StateNoticeMemory(state),
     nowMs: () => clock.nowMs(),
+    noLoginEver,
     warn: (message, fields) => log.warn(message, fields),
     subscriptionReminders: SUBSCRIPTION_REMINDERS_ENABLED,
   });
