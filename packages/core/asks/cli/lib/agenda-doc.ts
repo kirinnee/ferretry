@@ -192,6 +192,7 @@ export class AgendaDocController {
     if (json) return this.io.success(JSON.stringify(made, null, 2));
     const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${topicReference(made.topic)}` : '';
     this.io.success(`item ${made.id ?? ''} created${onTopic} (${made.etag ?? ''})`);
+    if (made.hint !== undefined) this.io.success(made.hint);
   }
 
   /** `fy agenda put <id> --file f` for a file with `type:`: the item written whole under the etag its `show --yaml` printed. */
@@ -213,6 +214,7 @@ export class AgendaDocController {
       throw error;
     });
     this.#put(id, result);
+    if (result.hint !== undefined) this.io.success(result.hint);
     if (result.hadTicked !== undefined && result.hadTicked.length > 0)
       this.io.success(
         `he had ticked: ${result.hadTicked.map(words => `«${words}»`).join(', ')} (no longer ticked: taken out or reworded)`,
@@ -261,6 +263,7 @@ export class AgendaDocController {
     readonly etag?: string;
     readonly topic?: string;
     readonly changed?: boolean;
+    readonly hint?: string;
     readonly hadTicked?: readonly string[];
     readonly detailChanged?: readonly string[];
   }> {

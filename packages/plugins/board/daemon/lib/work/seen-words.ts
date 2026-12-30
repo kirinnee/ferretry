@@ -1,8 +1,8 @@
 /** What a ferret is told about WHERE the owner sees a question for a yes (docs/board.md "The question for the yes is SEEN"). Pure. */
 import { formatTaskRef, type TaskId } from '../../../contract/index.ts';
 
-/** The open item the question stands on with its button, or that nobody sees it. */
-export type SeenNow = { readonly item: string } | 'nowhere';
+/** The open item the question stands on with its button, or that nobody sees it. `alsoAsks`: the item has a "Build it" of its own beside it. */
+export type SeenNow = { readonly item: string; readonly alsoAsks?: string } | 'nowhere';
 
 /** The one thing to do about a question no item shows, with its commands. */
 export const putItUp = (id: TaskId): string =>
@@ -11,6 +11,8 @@ export const putItUp = (id: TaskId): string =>
 /** What the answer of the command that wrote a plan or a design says. `undefined`: the question stands alone, or nobody could look. */
 export const seenSentence = (id: TaskId, seen: SeenNow | undefined): string => {
   if (seen === undefined) return 'Raise no second question about it.';
+  if (seen !== 'nowhere' && seen.alsoAsks !== undefined)
+    return `The owner sees it now, with Approve, on the item ^${seen.item}, and that item asks "${seen.alsoAsks}" of its own beside it. If it is the same question, write the item again as \`type: got-it\`, without options: Approve is its button. If it asks for anything else, say in its answers what.`;
   return seen === 'nowhere'
     ? `The owner does NOT see it yet: no open item of yours names ${formatTaskRef({ id })}. ${putItUp(id)}`
     : `The owner sees it now, with Approve, on the item ^${seen.item}: raise no second question about it.`;
