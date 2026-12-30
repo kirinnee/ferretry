@@ -74,9 +74,9 @@ const agendaBody = (topic: string, title: string, tasks: string[], rounds: unkno
   rounds,
   links: { tasks, artifacts: [] },
 });
-const raise = async (topic: string, title: string, tasks: string[]): Promise<Agenda> =>
+const raise = async (topic: string, title: string, tasks: string[], rounds?: unknown[]): Promise<Agenda> =>
   jsonBody(
-    await send('POST', '/v1/agendas', agentIn(LEAD), { agenda: agendaBody(topic, title, tasks), urgency: 1 }),
+    await send('POST', '/v1/agendas', agentIn(LEAD), { agenda: agendaBody(topic, title, tasks, rounds), urgency: 1 }),
   ) as unknown as Agenda;
 const readAgenda = async (id: string): Promise<Agenda> =>
   jsonBody(await send('GET', `/v1/agendas/${id}`, agentIn(LEAD))) as unknown as Agenda;
