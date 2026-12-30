@@ -748,7 +748,9 @@ describe('Skip is never a dead end', () => {
       });
       await pick(page, 'jev');
       const pending = run.runCommit().catch(() => undefined);
-      await interact(() => new Promise(resolve => setTimeout(resolve, 80)));
+      // The page's own wait (30 ms in this scene) is over after two short turns; no single wait here is long.
+      await interact(() => new Promise(resolve => setTimeout(resolve, 40)));
+      await interact(() => new Promise(resolve => setTimeout(resolve, 40)));
       await press(page, 'Skip');
       await settle();
       expect(answers).toEqual(['skipped']);
