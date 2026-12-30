@@ -215,7 +215,7 @@ export class TmuxController {
   /** Presses a chord as ONE tmux command (see `sendKeysArguments`). */
   async sendKeys(session: string, keys: readonly string[]): Promise<void> {
     const result = await this.commands.execute(sendKeysArguments(session, keys));
-    if (result.code !== 0) throw new Error(result.stderr.trim() || 'tmux could not send keys');
+    if (result.code !== 0) throw writeFailure(result, 'tmux could not send keys');
   }
 
   /**

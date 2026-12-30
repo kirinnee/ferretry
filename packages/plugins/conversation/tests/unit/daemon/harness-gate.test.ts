@@ -35,6 +35,12 @@ describe('the harness gate is OPEN, and the mapping it opened on cannot drift fr
     for (const line of [
       "export type HarnessRefusal = { readonly refused: RefusalCode | 'no_pane' | 'plugin_unavailable' };",
       [
+        'export type HarnessStopRefusal =',
+        '  | HarnessRefusal',
+        "  | { readonly refused: 'pane_moved' }",
+        "  | { readonly refused: 'turn_runs' };",
+      ].join('\n'),
+      [
         'export type HarnessDeliveryRefusal =',
         '  | HarnessRefusal',
         "  | { readonly refused: 'not_ready'; readonly why: PaneNotReadyReason }",
@@ -54,11 +60,11 @@ describe('the harness gate is OPEN, and the mapping it opened on cannot drift fr
         '  readonly working?: boolean;',
         '  /** The stop key was withheld: the pane showed an open structured-question form (`RunnerStopOutcome.questionOpen`). */',
         '  readonly questionOpen?: true;',
-        '}',
       ].join('\n'),
+      "  readonly turn?: 'stopped' | 'ended' | 'runs';\n}",
       '  deliver(delivery: HarnessPaneDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>>;',
       '  queue(text: string, options?: HarnessQueueOptions): Promise<Result<QueueOutcome, HarnessDeliveryFailure>>;',
-      '  interrupt(options?: HarnessInterruptOptions): Promise<Result<HarnessInterrupted, HarnessRefusal>>;',
+      '  interrupt(options?: HarnessInterruptOptions): Promise<Result<HarnessInterrupted, HarnessStopRefusal>>;',
     ])
       expect(port).toContain(line);
     expect(kinds).toContain("export type DeliveryOutcome = 'turn-started' | 'handled-local';");

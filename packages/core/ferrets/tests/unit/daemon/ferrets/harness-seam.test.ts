@@ -1,7 +1,12 @@
 import { PERSON_ORIGIN } from '../../../../contract/index.ts';
 import { describe, expect, test } from 'bun:test';
 import { targetRef } from '@ferretry/core-vault/contract';
-import type { HarnessDeliveryFailure, RunnerDeliveryFailure } from '../../../../contract/index.ts';
+import type {
+  Harness,
+  HarnessDeliveryFailure,
+  HarnessQueueGate,
+  RunnerDeliveryFailure,
+} from '../../../../contract/index.ts';
 import { FakeRunnerFailure, ferretId } from '../../../../contract/testing/index.ts';
 import { ActingRunner, additivesFixture, type AdditivesOptions } from './additives-fixture.ts';
 
@@ -227,6 +232,75 @@ describe('harness-refusals: interrupt presses the HARNESS’s stop key, only und
     expect(interactive.runner.pressed).toEqual([{ handle: interactive.handle, key: 'Escape' }]);
   });
 
+  describe('a harness whose own log says that a turn runs (Codex shows no work while it writes its answer)', () => {
+    /** An idle-looking pane, and a log that answers `said` in turn (the last one for ever). */
+    async function writing(...said: (HarnessQueueGate | undefined)[]) {
+      const f = await running({}, 'auto');
+      f.harness.turnStop = { key: 'Escape', safeWhenIdle: false };
+      f.runner.working = false;
+      const reads: (HarnessQueueGate | undefined)[] = [];
+      (f.harness as { queueGate?: Harness['queueGate'] }).queueGate = async () => {
+        const now = said[Math.min(reads.length, said.length - 1)];
+        reads.push(now);
+        return now;
+      };
+      return { ...f, reads };
+    }
+
+    test('is pressed once, and is stopped when the log says that the turn was cut off', async () => {
+      const f = await writing('after-turn', 'after-turn', 'after-turn', 'shut');
+      expect(await f.seam.interrupt()).toEqual({ ok: true, value: { pressed: true, working: false, turn: 'stopped' } });
+      expect(f.runner.pressed).toEqual([{ handle: f.handle, key: 'Escape' }]);
+      expect(f.runner.stops.map(entry => entry.stop)).toEqual([{ key: 'Escape', whenIdle: false, turnRuns: true }]);
+      expect(f.reads).toHaveLength(4);
+    });
+
+    test('is not called stopped when the turn came to its own end, nor for one read of the log that failed', async () => {
+      const ended = await writing('after-turn', undefined);
+      expect(await ended.seam.interrupt()).toMatchObject({ value: { pressed: true, turn: 'ended' } });
+      const failed = await writing('after-turn', undefined, 'shut');
+      expect(await failed.seam.interrupt()).toMatchObject({ value: { pressed: true, turn: 'stopped' } });
+    });
+
+    test('still runs when the log never says that it ended, or when the key was withheld; still one key at most', async () => {
+      const f = await writing('after-turn');
+      expect(await f.seam.interrupt()).toMatchObject({ value: { pressed: true, turn: 'runs' } });
+      expect(f.runner.pressed).toHaveLength(1);
+
+      const prompt = await writing('after-turn');
+      prompt.runner.stopTurn = async () => ({ pressed: false, working: false });
+      expect(await prompt.seam.interrupt()).toMatchObject({ value: { pressed: false, turn: 'runs' } });
+      prompt.runner.stopTurn = async () => ({ pressed: false, working: false, questionOpen: true });
+      expect(await prompt.seam.interrupt()).toEqual({
+        ok: true,
+        value: { pressed: false, working: false, questionOpen: true },
+      });
+    });
+
+    test('a log that names no running turn, and an unattended caller, leave the screen to decide as before', async () => {
+      for (const said of ['shut', undefined] as const) {
+        const f = await writing(said);
+        expect(await f.seam.interrupt()).toEqual({ ok: true, value: { pressed: false, working: false } });
+      }
+      const f = await writing('after-turn');
+      expect(await f.seam.interrupt({ refuseOverPrompt: true })).toEqual({
+        ok: true,
+        value: { pressed: false, working: false },
+      });
+      expect(f.runner.pressed).toEqual([]);
+    });
+
+    test('a send-now presses there too, and its words wait for the log: a turn that goes on takes none', async () => {
+      const f = await writing('after-turn', 'after-turn', 'shut');
+      expect((await f.seam.stopActive?.())?.ok).toBe(true);
+      expect(f.runner.pressed).toHaveLength(1);
+
+      const on = await writing('after-turn');
+      expect(await on.seam.stopActive?.()).toEqual({ ok: false, error: { refused: 'turn_runs' } });
+      expect(on.runner.pressed).toHaveLength(1);
+    });
+  });
+
   test('harness-refusals a harness that names no stop is refused, never guessed: nothing pressed, no signal', async () => {
     const f = await running();
     f.harness.turnStop = undefined;
@@ -262,6 +336,14 @@ describe('harness-refusals: interrupt presses the HARNESS’s stop key, only und
     expect(await f.seam.interrupt()).toEqual({ ok: false, error: { refused: 'no_pane' } });
     expect(f.runner.pressed).toEqual([]);
     expect(f.runner.signals).toEqual([]);
+  });
+
+  test('a stop whose key met a screen that kept moving is `pane_moved`: the pane is there', async () => {
+    const f = await running();
+    f.runner.fail = { kind: 'not_ready', why: 'busy' };
+    expect(await f.seam.interrupt()).toEqual({ ok: false, error: { refused: 'pane_moved' } });
+    f.runner.fail = { kind: 'not_ready', why: 'busy' };
+    expect(await f.seam.stopActive!()).toEqual({ ok: false, error: { refused: 'pane_moved' } });
   });
 
   test('harness-refusals an interrupt the runner could not classify rejects as it came', async () => {
@@ -576,7 +658,7 @@ describe('send path: the seam reaches the pane look and the composer acts throug
     gone.runner.fail = { kind: 'not_ready', why: 'exited' };
     expect(await gone.seam.stopActive!()).toEqual({ ok: false, error: { refused: 'no_pane' } });
     const odd = await running();
-    odd.runner.fail = { kind: 'not_ready', why: 'busy' };
+    odd.runner.fail = { kind: 'not_ready', why: 'dialog' };
     await expect(odd.seam.stopActive!()).rejects.toThrow();
   });
 });
