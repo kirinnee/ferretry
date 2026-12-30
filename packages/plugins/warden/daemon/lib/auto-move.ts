@@ -483,14 +483,23 @@ export function triedLine(tried: readonly MoveTargetTried[]): string {
 
 // ── The ledger ───────────────────────────────────────────────────────────────────────────────────
 
-/** What the Warden remembers about one ferret it moved, asked or held. */
 const STOPPED_JOBS_KEPT = 20;
 const STOPPED_COMMAND_KEPT = 2_000;
 /** The jobs a ferret must still hear of (masked, bounded): what it takes to name each and start it again. */
 const StoppedJobsSchema = z
-  .array(z.object({ pid: z.number().int().positive(), command: z.string().min(1).max(STOPPED_COMMAND_KEPT) }))
+  .array(
+    z.object({
+      pid: z.number().int().positive(),
+      command: z.string().min(1).max(STOPPED_COMMAND_KEPT),
+      /** The command is not what was run: a secret in it was taken out. */
+      masked: z.literal(true).optional(),
+    }),
+  )
   .max(STOPPED_JOBS_KEPT);
 
+export type StoppedJob = z.infer<typeof StoppedJobsSchema>[number];
+
+/** What the Warden remembers about one ferret it moved, asked or held. */
 export interface AutoMoveSessionMemory {
   /** When it was moved, within the last hour. */
   readonly moves: readonly string[];
@@ -623,19 +632,20 @@ export function sessionMemory(memory: AutoMoveMemory, sessionId: string): AutoMo
 export function withStoppedJobs(
   memory: AutoMoveMemory,
   sessionId: string,
-  jobs: readonly { readonly pid: number; readonly command: string; readonly age?: string }[],
+  jobs: readonly StoppedJob[],
 ): AutoMoveMemory {
   if (jobs.length === 0) return memory;
   return withSession(memory, sessionId, entry => ({
     ...entry,
     stoppedJobs: [
       ...(entry.stoppedJobs ?? []),
-      ...jobs.map(job => ({ pid: job.pid, command: job.command.slice(0, STOPPED_COMMAND_KEPT) })),
+      ...jobs.map(job => ({ ...job, command: job.command.slice(0, STOPPED_COMMAND_KEPT) })),
     ].slice(-STOPPED_JOBS_KEPT),
   }));
 }
 
-export const owedJobs = (memory: AutoMoveMemory, sessionId: string) => memoryOf(memory, sessionId).stoppedJobs ?? [];
+export const owedJobs = (memory: AutoMoveMemory, sessionId: string): readonly StoppedJob[] =>
+  memoryOf(memory, sessionId).stoppedJobs ?? [];
 
 /** The ferret was told. */
 export function withoutStoppedJobs(memory: AutoMoveMemory, sessionId: string): AutoMoveMemory {

@@ -43,6 +43,7 @@ async function kernelStart(pid: number): Promise<string> {
 async function pane(
   signal?: (pid: number, signal: 'SIGTERM' | 'SIGKILL') => void,
   command: readonly string[] = ['sh', '-c', 'sleep 300 & sleep 301 & wait'],
+  change: (host: ReturnType<typeof paneProcessHost>) => Partial<ReturnType<typeof paneProcessHost>> = () => ({}),
 ) {
   if (TMUX === null) throw new Error('tmux is required for this test and was not found');
   const root = await mkdtemp(join(tmpdir(), 'fy-identify-'));
@@ -63,7 +64,11 @@ async function pane(
     socketPath: socket,
     instantOf: () => 'then' as never,
     now: () => 'now' as never,
-    processes: signal === undefined ? paneProcessHost(spawn) : { ...paneProcessHost(spawn), signal },
+    processes: {
+      ...paneProcessHost(spawn),
+      ...(signal === undefined ? {} : { signal }),
+      ...change(paneProcessHost(spawn)),
+    },
     sleep: async ms => await Bun.sleep(ms),
     treeEnd: { stepMs: 500, pollMs: 25 },
   });
@@ -232,6 +237,69 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
     },
     30_000,
   );
+
+  for (const [name, broken] of [
+    ['the tree cannot be read', async () => ({ kind: 'unavailable', reason: 'made up' }) as const],
+    [
+      'the read of the tree throws',
+      async () => {
+        throw new Error('made up');
+      },
+    ],
+  ] as const)
+    it.skipIf(!linux)(`should say what ended and what still runs when ${name} after the first signal`, async () => {
+      // Arrange — one job that goes at the first signal, one that hears none; every look after a signal fails
+      let signalled = false;
+      const { runner, handle, host, rootPid } = await pane(
+        undefined,
+        ['sh', '-c', `sleep 301 & sh -c 'trap "" TERM; while :; do sleep 0.2; done' & wait`],
+        real => ({
+          signal: (pid, signal) => {
+            real.signal(pid, signal);
+            signalled = true;
+          },
+          tree: async pid => (signalled ? await broken() : await real.tree(pid)),
+        }),
+      );
+      let jobs: { readonly pid: number; readonly start: string; readonly argv: string }[] = [];
+      await waitFor(async () => {
+        const read = await host.tree(rootPid);
+        jobs = (read.kind === 'read' ? read.rows : [])
+          .filter(row => row.ppid === rootPid && /^(?:sleep 301|sh -c trap)/u.test(row.argv))
+          .map(row => ({ pid: row.pid, start: String(row.start), argv: row.argv }));
+        return jobs.length === 2;
+      }, 'both jobs');
+      const deaf = jobs.find(job => job.argv.startsWith('sh'))!;
+      const other = jobs.find(job => job.argv.startsWith('sleep'))!;
+
+      // Act
+      const left = await runner.endDescendants(
+        handle,
+        jobs.map(({ pid, start }) => ({ pid, start })),
+        FERRET,
+      );
+
+      // Assert — never an error, which would say that nothing was stopped
+      should(left).deepEqual([deaf.pid]);
+      should(await running(other.pid)).equal(false);
+    });
+
+  it.skipIf(!linux)('should fail when it cannot name what to end: no signal went out', async () => {
+    let reads = 0;
+    const { runner, handle, host, rootPid } = await pane(undefined, undefined, real => ({
+      // The proof reads the tree once; the naming after it cannot.
+      tree: async pid => {
+        reads += 1;
+        return reads > 1 ? ({ kind: 'unavailable', reason: 'made up' } as const) : await real.tree(pid);
+      },
+    }));
+    const [first] = (await sleepers(host, rootPid)).filter(row => row.argv.startsWith('sleep 30'));
+    if (first === undefined) throw new Error('a sleep was expected');
+    await should(runner.endDescendants(handle, [{ pid: first.pid, start: first.start }], FERRET)).be.rejectedWith(
+      /could not read what process/,
+    );
+    should(await running(first.pid)).equal(true);
+  });
 
   it.skipIf(!linux)('should say which job still runs when a signal does not reach it', async () => {
     const { runner, handle, host, rootPid } = await pane(() => {});

@@ -418,6 +418,7 @@ export interface Runner {
    * start, both read again right before every signal. What started under one of them meanwhile ends with it. Resolves with the numbers
    * of the named ones that STILL RUN; a target that is not proved (no start, not below this pane, the pane's own root, protected, a
    * pane that is another ferret's) is never signalled and is in that list while it runs. Absent: this runner ends no single process.
+   * It rejects only before the first signal; once one may have gone out it answers, and what it could not read again counts as running.
    */
   endDescendants?(
     handle: RunnerHandle,

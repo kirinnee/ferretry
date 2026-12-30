@@ -757,19 +757,35 @@ export class TmuxRunner implements Runner {
       return row === undefined || pid <= 1 || pid === root || chain.includes(pid) ? [] : [{ pid, start: row.start }];
     });
     const name = async (roots: readonly DoomedProcess[]) => await nameDoomed(host, roots, undefined, ferret);
+    // A naming that fails here fails the call: no signal went out yet.
+    const doomed = await name(proved);
+    // FROM HERE ON IT NEVER THROWS: a signal may have gone out, and "it failed" would be read as "nothing was stopped".
     const unended = new Set<number>();
+    const leaves = (left: readonly DoomedProcess[]): void => {
+      // What is left belongs to the target it was named below; one found later, below no target any more, counts for all of them.
+      for (const { root: above } of left)
+        for (const { pid } of proved) if (above === pid || !every.includes(above ?? 0)) unended.add(pid);
+    };
+    /** Only a sure answer says that a process is gone: one that cannot be read still runs. */
+    const runs = async (pid: number, start: string | number): Promise<boolean> => {
+      try {
+        const now = (await host.startOf(pid)) ?? (await host.processOf?.(pid))?.start;
+        return now !== undefined && String(now) === String(start);
+      } catch {
+        return true;
+      }
+    };
     try {
       const sleep = this.options.sleep ?? (async () => {});
-      await endDoomed(host, await name(proved), `the jobs of ${ferret}`, sleep, this.options.treeEnd, name);
+      await endDoomed(host, doomed, `the jobs of ${ferret}`, sleep, this.options.treeEnd, name);
     } catch (error) {
-      if (!(error instanceof StillRunningError)) throw error;
-      // What is left belongs to the target it was named below; one found later, below no target any more, counts for all of them.
-      for (const { root: above } of error.left)
-        for (const { pid } of proved) if (above === pid || !every.includes(above ?? 0)) unended.add(pid);
+      if (error instanceof StillRunningError) leaves(error.left);
+      // It broke off half way (a tree that could not be read again): each process that was named is looked at anew.
+      else for (const process of doomed) if (await runs(process.pid, process.start)) leaves([process]);
     }
     const still: number[] = [];
     for (const { pid, start } of targets)
-      if (unended.has(pid) || start === undefined || String(await host.startOf(pid)) === start) still.push(pid);
+      if (unended.has(pid) || start === undefined || (await runs(pid, start))) still.push(pid);
     return still;
   }
 

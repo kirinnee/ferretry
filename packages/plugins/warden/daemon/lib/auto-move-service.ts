@@ -62,6 +62,7 @@ import {
   rateLimitedSubjects,
   runtimeNamed,
   owedJobs,
+  type StoppedJob,
   recordMove,
   sessionMemory,
   triedLine,
@@ -1880,11 +1881,13 @@ export class WardenAutoMoveService {
   }
 
   /** The stopped jobs as they may be kept and told: masked, since a command can carry a credential. A mask that fails keeps the program alone. */
-  private async maskedJobs(jobs: readonly AgentJob[]): Promise<readonly AgentJob[]> {
-    const mask = this.ports.mask;
-    if (mask === undefined) return jobs;
+  private async maskedJobs(jobs: readonly AgentJob[]): Promise<readonly StoppedJob[]> {
+    const mask = this.ports.mask ?? (async (command: string) => command);
     return await Promise.all(
-      jobs.map(async job => ({ ...job, command: await mask(job.command).catch(() => programOf(job)) })),
+      jobs.map(async ({ pid, command }) => {
+        const shown = await mask(command).catch(() => programOf({ pid, command }));
+        return { pid, command: shown, ...(shown === command ? {} : { masked: true as const }) };
+      }),
     );
   }
 

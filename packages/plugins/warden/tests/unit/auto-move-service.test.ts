@@ -4067,7 +4067,9 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
       );
       const results = [await sweep(NOW, config()), await sweep(at(5), config())];
 
-      should(String(recorded.moves[0]?.note)).containEql('--key **** --watch').and.not.containEql('made-up-word');
+      should(String(recorded.moves[0]?.note))
+        .containEql("--key **** --watch' (a secret in it is not shown")
+        .and.not.containEql('made-up-word');
       const others = JSON.stringify([results, recorded.leads, recorded.notices, recorded.events]);
       should(others).containEql('pid 77 (feeder)').and.not.containEql('--key');
     });

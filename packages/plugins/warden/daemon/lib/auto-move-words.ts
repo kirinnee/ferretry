@@ -1,6 +1,6 @@
 import type { WardenAutoMoveTrigger, WardenConfig } from './protocol.ts';
 import type { AgentJob } from './foreign.ts';
-import type { AutoMoveSubject } from './auto-move.ts';
+import type { AutoMoveSubject, StoppedJob } from './auto-move.ts';
 import { dayTimeOf } from './time.ts';
 import { drivenMayRun } from './interactive-gate.ts';
 
@@ -38,24 +38,25 @@ const jobName = (job: AgentJob): string => {
     .slice(0, 24);
   return stem === '' ? 'job' : stem;
 };
-/** The line that starts a stopped job again, where it outlives the next move. */
-const startAgain = (job: AgentJob): string =>
-  job.command.length > COMMAND_MAX
+/** The line that starts a stopped job again, where it outlives the next move. Started with the mask in it, a command would run with the mask. */
+const startAgain = (job: StoppedJob): string =>
+  (job.command.length > COMMAND_MAX
     ? `fy job run --name ${jobName(job)} -- '<its command>' (it began with ${quoted(job.command.slice(0, 120))})`
-    : `fy job run --name ${jobName(job)} -- ${quoted(job.command)}`;
+    : `fy job run --name ${jobName(job)} -- ${quoted(job.command)}`) +
+  (job.masked === true ? ' (a secret in it is not shown: write it as you did)' : '');
 
-const list = (jobs: readonly AgentJob[]): string => jobs.map(job => `- ${startAgain(job)}`).join('\n');
+const list = (jobs: readonly StoppedJob[]): string => jobs.map(job => `- ${startAgain(job)}`).join('\n');
 const count = (jobs: readonly AgentJob[]): string =>
   jobs.length === 1 ? 'a background job' : `${String(jobs.length)} background jobs`;
 
 /** What a moved ferret is told of the jobs the Warden stopped for it: that they are over, and how to start each again. Empty for none. */
-const stoppedJobsWords = (jobs: readonly AgentJob[]): string =>
+const stoppedJobsWords = (jobs: readonly StoppedJob[]): string =>
   jobs.length === 0
     ? ''
     : ` To move you, it stopped ${count(jobs)} you had started. Nothing started ${jobs.length === 1 ? 'it' : 'them'} again. What you still need, start this way, and it stays through a move:\n${list(jobs)}`;
 
 /** The same for a ferret that is where it was, because the move was refused after its jobs were stopped. Empty for none. */
-export const notMovedWords = (jobs: readonly AgentJob[]): string =>
+export const notMovedWords = (jobs: readonly StoppedJob[]): string =>
   jobs.length === 0
     ? ''
     : ` It had stopped ${count(jobs)} of yours to move you, and the move did not happen. What you still need, start this way, and it stays through a move:\n${list(jobs)}\n`;
@@ -101,6 +102,6 @@ export const NO_LOGIN = /^no login could take it\. (.*)$/su;
 export const failureMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** The opening of the turn a moved ferret is handed: where it is now, why, and what was stopped. */
-export function moveNote(from: string, to: string, because: string, stopped: readonly AgentJob[]): string {
+export function moveNote(from: string, to: string, because: string, stopped: readonly StoppedJob[]): string {
   return `Ferretry's Warden moved you from ${from} to ${to} because ${because}.${stoppedJobsWords(stopped)}`;
 }

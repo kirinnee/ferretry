@@ -42,6 +42,28 @@ describe('what a moved ferret is told of the jobs that were stopped for it', () 
     should(words.length).be.below(700);
   });
 
+  it('should say that a masked command is not the one to start, so nobody runs it with the mask in it', () => {
+    // Act
+    const words = moveNote('a', 'b', 'a ended', [
+      { pid: 1, command: 'feeder --key ****', masked: true },
+      { pid: 2, command: 'make watch' },
+    ]);
+
+    // Assert
+    should(words.split('\n').slice(1)).eql([
+      "- fy job run --name feeder -- 'feeder --key ****' (a secret in it is not shown: write it as you did)",
+      "- fy job run --name make -- 'make watch'",
+    ]);
+  });
+
+  it('should only tell of a job that waits for a person, never say that it was started again or has to be', () => {
+    // Act
+    const words = move('gh auth login --web');
+
+    // Assert
+    should(words).containEql('Nothing started it again. What you still need, start this way');
+  });
+
   it('should tell a ferret that did not move the same, and that it did not', () => {
     // Act
     const words = notMovedWords([{ pid: 1, command: 'make watch' }]);
