@@ -154,6 +154,7 @@ test('the line its ferret gets is the sentence the chat’s rows are written ove
     { number: 2, page: 'end', says: says('Too long.') },
   ] as never;
   const at = { task: { ...task, id: 'F1' } as Task, version: 2 };
+  const done = { ...at, task: { ...at.task, work: { ...task.work, stage: 'done' } } as Task };
   const real: Record<string, DesignTold> = {
     'a yes to a design': { ...at, verb: 'approve' },
     'a yes to a design with words and comments': { ...at, verb: 'approve', note: 'In red', comments },
@@ -162,6 +163,10 @@ test('the line its ferret gets is the sentence the chat’s rows are written ove
     'a change of a design with no words': { ...at, verb: 'change' },
     'a design put aside': { ...at, verb: 'park' },
     'a design left open': { ...at, verb: 'park', later: true },
+    'a change of the design of a done task': { ...done, verb: 'change', words: 'Bigger', comments },
+    'a change of the design of a done task with no words': { ...done, verb: 'change' },
+    'the design of a done task left open': { ...done, verb: 'park' },
+    'a later design of a done task left open': { ...done, verb: 'park', later: true },
     'comments on a design': { ...at, verb: 'comments', comments },
   };
   for (const [name, told] of Object.entries(real)) expect(designLine(told)).toBe(LINES[name]?.message ?? '');
