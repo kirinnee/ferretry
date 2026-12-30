@@ -7,7 +7,7 @@ import { expect, test } from 'bun:test';
 import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
 import { checkTunnelFromHere, TUNNEL_CHECK_CAP_MS, TUNNEL_CHECK_NO_TUNNEL } from '../../../app/lib/tunnel-check.ts';
 
-const DAEMON = 'fy_daemon_a';
+const DAEMON = `fy_daemon_${'A'.repeat(43)}`;
 const TUNNEL = { kind: 'tunnel', tunnelUrl: 'https://abc.tunnel.example' } as const;
 
 /** One scripted address: what it does the moment it is dialled, and every socket the check opened, with what was said to it. */

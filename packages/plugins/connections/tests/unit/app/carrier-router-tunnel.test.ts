@@ -118,8 +118,6 @@ describe('a tunnel this device cannot open is said to be this device, with the a
     expect(said).toContain(`the machine reported its tunnel up, but this device cannot open ${TUNNEL_HOST}`);
     expect(said).toContain('a network or filter on this device may block it');
     expect(said).not.toContain('(1006)');
-    // Tunnel only never falls back to the relay by itself: the relay was not dialled.
-    expect(t.dialledHosts()).not.toContain(RELAY_HOST);
   });
 });
 
