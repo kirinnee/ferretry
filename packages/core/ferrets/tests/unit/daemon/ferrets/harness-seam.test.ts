@@ -264,6 +264,14 @@ describe('harness-refusals: interrupt presses the HARNESS’s stop key, only und
     expect(f.runner.signals).toEqual([]);
   });
 
+  test('a stop whose key met a screen that kept moving is `pane_moved`: the pane is there', async () => {
+    const f = await running();
+    f.runner.fail = { kind: 'not_ready', why: 'busy' };
+    expect(await f.seam.interrupt()).toEqual({ ok: false, error: { refused: 'pane_moved' } });
+    f.runner.fail = { kind: 'not_ready', why: 'busy' };
+    expect(await f.seam.stopActive!()).toEqual({ ok: false, error: { refused: 'pane_moved' } });
+  });
+
   test('harness-refusals an interrupt the runner could not classify rejects as it came', async () => {
     const f = await running();
     f.runner.stopTurn = async () => {
@@ -576,7 +584,7 @@ describe('send path: the seam reaches the pane look and the composer acts throug
     gone.runner.fail = { kind: 'not_ready', why: 'exited' };
     expect(await gone.seam.stopActive!()).toEqual({ ok: false, error: { refused: 'no_pane' } });
     const odd = await running();
-    odd.runner.fail = { kind: 'not_ready', why: 'busy' };
+    odd.runner.fail = { kind: 'not_ready', why: 'dialog' };
     await expect(odd.seam.stopActive!()).rejects.toThrow();
   });
 });
