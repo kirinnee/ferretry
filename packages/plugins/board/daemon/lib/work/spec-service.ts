@@ -20,6 +20,7 @@
  * - **Every version is kept**: the store writes each version as an immutable snapshot with the task. A change of mind moves what the
  *   old version had built or proven into history (`milestones.earlier`), so the new spec stands on none of it.
  */
+import type { AutonomyDraft } from './autonomy-word.ts';
 import {
   type Autonomy,
   type AskRef,
@@ -176,14 +177,6 @@ const openPulls = (task: Task): Pick<SpecApprovalDraft, 'pulls'> => {
 };
 
 /** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
-export interface AutonomyDraft {
-  readonly topic: AskRef;
-  /** The topic's name now: the question says it in its own words, so a later rename changes nothing the owner reads there. */
-  readonly title: string | undefined;
-  /** Loops is off: the item says no word of rounds. */
-  readonly loopsOff?: true;
-}
-
 /**
  * How a spec's question ends when its writer says so: the yes (`approved`), the owner's "Change" (`changes-asked`), "Not now" (`not-now`),
  * a newer version (`superseded`), or taken back. Whether the owner answered it in the agenda (the answer stays, and the time it ended) or
@@ -194,7 +187,10 @@ export type SpecClose = 'approved' | 'changes-asked' | 'not-now' | 'withdrawn' |
 /** The agendas a spec raises on its topic: the owner's yes to a spec, and the once-per-topic word. Both idempotent by their entry. */
 export interface SpecAsks {
   approval(draft: SpecApprovalDraft): Promise<void>;
+  /** Says to the lead of the topic, once, that its owner may let it go on without asking. */
   autonomy(draft: AutonomyDraft): Promise<void>;
+  /** Whether that was said, by the stories of the tasks on the topic. */
+  autonomySaid(draft: Pick<AutonomyDraft, 'topic' | 'tasks'>): Promise<boolean>;
   /** Ends the ask of an entry: closes it while it is open, or, once the owner answered it, records how that answer came out. */
   withdraw(entry: string, reason: SpecClose, note?: string): Promise<void>;
   /** Whether an entry's agenda was raised already, in ANY state (open, answered, closed without a pick, archived): one keyed look. */
@@ -240,6 +236,8 @@ export interface SpecEffects {
   designUnsettled?(task: TaskId): Promise<{ readonly version: number; readonly words?: string } | undefined>;
   /** Whether a task that was joined into this one, or into one above it, had no word of the owner's to go on by itself: then neither has this one. */
   joinedAsks?(task: Task): Promise<boolean>;
+  /** Puts something on a task for the owner to read, when no ferret can hear it. */
+  leaveToRead?(task: TaskId, line: string, toRead: string, key: string): Promise<void>;
   /** What other plugins add to the plan of `task` while this version of it is written (`places`); it never rejects. Absent: nobody adds. */
   planLines?(task: Task, version: number, markdown: string): Promise<readonly PlacePlanLine[]>;
 }
@@ -1624,12 +1622,17 @@ export class SpecService {
         .map(card => ({ task: card.id as string, ownerSaidYes: card.work?.spec?.approved?.via === 'owner' }));
       if (!topicWordDue({ wordKnown: false, standing: false, needsYes: true, task: task.id as string, onTopic }))
         return;
-      await this.asks.autonomy({ topic: placed, title: fields.title, ...this.loopsOff() });
+      const tasks = cards.filter(card => onTopic.some(each => each.task === (card.id as string)));
+      if (await this.asks.autonomySaid({ topic: placed, tasks })) return;
+      await this.asks.autonomy({
+        ...{ topic: placed, title: fields.title, task, tasks },
+        put: async (line, toRead, key) => await this.effects.leaveToRead?.(task.id, line, toRead, key),
+      });
     } catch (error) {
       await this.noteFailure(
         task.id,
         caller,
-        `the owner’s question about how this topic runs could not be raised: ${error instanceof Error ? error.message : String(error)}`,
+        `the lead of this topic could not be told that its owner may let it go on: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }
