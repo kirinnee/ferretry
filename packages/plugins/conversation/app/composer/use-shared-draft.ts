@@ -37,6 +37,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { type DaemonDraftStore, documentRestoreStore } from './drafts.ts';
 import { type DaemonFerretScope, daemonFerretKey } from './seam.ts';
 import type { DraftStreamClient } from './seam-drafts.ts';
+import type { DraftPassed } from './send-outbox.ts';
 import { openSharedDraftStream, type SharedDraftStreamLink } from './shared-draft-stream.ts';
 import {
   applyDisconnect,
@@ -48,6 +49,7 @@ import {
   type SharedDraftIdSource,
   type SharedDraftStep,
   type SharedDraftSyncState,
+  textsOnTheWay,
 } from './shared-draft-sync.ts';
 
 /** The text of a box that kept words (`keep-words.ts`) added to, with what stood there before them; none when no words were kept. */
@@ -89,6 +91,8 @@ export interface SharedDraftRemoteUpload {
 /** One press of send, as `useSharedDraft` remembers it. Opaque to the composer. */
 export interface SharedDraftSendMark {
   readonly scope: string;
+  /** What the machine's draft may be left at if this page goes before its last edits are answered; unset when all are. */
+  readonly passed?: DraftPassed;
 }
 
 /** How long a send waits for this device's last keystroke to be answered, to carry its clear. Never longer. */
@@ -629,11 +633,26 @@ export function useSharedDraft({
 
   const markSend = useCallback((): SharedDraftSendMark => {
     const current = state.current;
-    const mark: SharedDraftSendMark = { scope: scopeNow.current };
     const itemIds = current.items.map(item => item.id);
+    const texts = enabled && stateScope.current === scopeNow.current ? textsOnTheWay(current) : undefined;
+    const { item } = scopeObjectNow.current;
+    const mark: SharedDraftSendMark = {
+      scope: scopeNow.current,
+      ...(texts === undefined || current.position === undefined
+        ? {}
+        : {
+            passed: {
+              ...(item === undefined ? {} : { slot: item }),
+              generation: current.position.generation,
+              epoch: current.position.epoch,
+              texts,
+              ...(itemIds.length === 0 ? {} : { remove: itemIds }),
+            },
+          }),
+    };
     marked.current = { mark, op: diffToTextOp(current.text, ''), text: current.text, carried: false, itemIds };
     return mark;
-  }, []);
+  }, [enabled]);
 
   const sendClear = useCallback(
     (

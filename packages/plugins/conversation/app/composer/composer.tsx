@@ -1092,6 +1092,7 @@ export function Composer({
         // The clear the send carries, once this device's last keystroke is answered — a second at most, and nothing
         // at all (the send still goes) if it is not. The row is on screen before it is known.
         clear: shared.sendClear(mark),
+        passed: mark.passed,
       },
     );
     const instant = started.requestId !== undefined;
