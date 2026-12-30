@@ -735,14 +735,15 @@ it('Ferrets’ item of what is due to be deleted, which names no ferret, has its
   }
 });
 
-describe('Loops’ cards on the page', () => {
+describe('Loops’ card on the page', () => {
+  const WATCH_KEY = `loops.watch:F12:${'a'.repeat(64)}`;
   const loopsAsk = (over: Record<string, unknown> = {}) =>
     full(1, {
       type: 'task',
       raiser: 'loops',
       from: undefined,
       about: { kind: 'task', ref: 'F12' },
-      raiseKey: 'loops.held:F12:g1:3',
+      raiseKey: WATCH_KEY,
       ...over,
     } as never);
 
@@ -765,11 +766,11 @@ describe('Loops’ cards on the page', () => {
   it('draws the card for an item that names no ferret (Loops raises as the daemon), with the raise key', async () => {
     const { root, drawn } = await drawLoops(loopsAsk());
     expect(root.querySelector('[data-probe-input-form]')).not.toBeNull();
-    expect(drawn.at(-1)).toMatchObject({ raiseKey: 'loops.held:F12:g1:3', ferret: '' });
+    expect(drawn.at(-1)).toMatchObject({ raiseKey: WATCH_KEY, ferret: '' });
   });
 
   it('can be put off on its page, and has no second Not needed beside the card’s own', async () => {
-    const { root } = await drawLoops(loopsAsk({ type: 'reply', raiseKey: `loops.watch:F12:${'a'.repeat(64)}` }));
+    const { root } = await drawLoops(loopsAsk({ type: 'reply', raiseKey: WATCH_KEY }));
     await click(root, '[aria-label="More"]');
     await spin();
     expect(document.body.textContent).toContain('Copy link');

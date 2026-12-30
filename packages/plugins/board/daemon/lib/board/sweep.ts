@@ -40,7 +40,7 @@ export type SweepMemory = SweepFile;
 export const EMPTY_SWEEP_MEMORY: SweepMemory = { format: 1, sweptAt: null, nudged: {}, seen: {} };
 
 /** The go-ahead of one task, said once, when its last blocker ships. */
-export interface GoAhead {
+interface GoAhead {
   readonly cardId: TaskId;
   /** The ferret that owns the task. */
   readonly lead: string;

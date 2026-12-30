@@ -36,8 +36,8 @@ const PROGRAM_RAISES: Readonly<Record<string, readonly [times: number, why: stri
   'plugins/board/daemon/board-door.ts': [1, 'money: the limit of a day; a yes to a plan is seen on a ferret’s item'],
   // They go the Board's way next: its ferret first, else its lead, else the task.
   'plugins/loops/daemon/lib/items/owner-items.ts': [
-    3,
-    `${NEXT}: a watch that needs a yes (its ferret's own ask), the quiet line of one that started, a loop that stopped`,
+    2,
+    `${NEXT}: a watch that needs a yes (its ferret's own ask), the quiet line of one that started`,
   ],
   'plugins/loops/daemon/lib/items/lead-ended-items.ts': [1, `${NEXT}: a result whose lead has ended`],
   'plugins/loops/daemon/lib/items/stuck-run-items.ts': [1, `${NEXT}: a task that stopped moving; the full disk stays`],
