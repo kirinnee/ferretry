@@ -87,6 +87,7 @@ export default definePlugin({
         caller: 'person',
         capability: USE.pairing,
         noStore: true,
+        naturallyIdempotent: 'ends the one ask named with a no: a repeat finds it already ended and changes nothing',
         audit: { record: AUDIT.pairAskAnswered },
         guard: GUARD_NONE,
       }),
