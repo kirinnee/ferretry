@@ -2632,6 +2632,7 @@ route	POST /v1/board/tasks/:taskId/design/comments/send
 route	POST /v1/board/tasks/:taskId/design/missing
 route	POST /v1/board/tasks/:taskId/design/read
 route	POST /v1/board/tasks/:taskId/design/withdraw
+route	POST /v1/board/tasks/:taskId/hold
 route	POST /v1/board/tasks/:taskId/merge
 route	POST /v1/board/tasks/:taskId/merge/undo
 route	POST /v1/board/tasks/:taskId/on-merge

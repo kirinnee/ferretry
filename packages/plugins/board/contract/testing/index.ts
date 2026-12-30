@@ -56,7 +56,6 @@ export function fakeBoard(): BoardApi {
       const end = start + query.limit;
       return { cards: all.slice(start, end), nextCursor: end < all.length ? String(end) : null };
     },
-    // The fake has no sweep: no task is ever reminded.
     // The fake's views are all `active`, so no task is ever orphaned here.
     orphanedCards: async () => ({
       cards: [...tasks.values()].map(view).filter(each => each.activity === 'orphaned'),
