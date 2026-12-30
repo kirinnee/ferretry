@@ -1,6 +1,6 @@
 /**
- * THE PASS THAT OPENS WHAT IS JOINED ALREADY BETWEEN FERRETS, on a real `asks.sqlite`, made-up names. The joined state is the one an older build wrote: its
- * rows are made by the door that builds it (`fy agenda merge --same`), so what the pass reads is exactly what public wrote. The proof that decides: each
+ * THE PASS THAT OPENS WHAT IS JOINED ALREADY BETWEEN FERRETS, on a real `asks.sqlite`, made-up names. The joined state is the one an older build wrote, made by
+ * the fixture of it (no command makes it any more), so what the pass reads is what that build stored. The proof that decides: each
  * question is open again at its own ferret once, with everything that was written on it; what the owner answered stays answered and is handed over once; and
  * nothing is asked twice.
  */
@@ -170,8 +170,6 @@ const pair = async (mineShape: Shape = {}, theirShape: Shape = {}) => {
   await join('mara', mine, theirs, mineShape === TELLS);
   return { mine, theirs };
 };
-/** What is told to Mara about the item of Theo. */
-
 const waitsOn = async (id: string) =>
   String((await rows('SELECT waiting FROM asks WHERE id = ?', [num(id)]))[0]?.waiting);
 const toldOpened = async (ferret: string, id: string) =>
@@ -478,17 +476,16 @@ describe('asking back is no answer', () => {
   test('an asking back first and an answer after it: both are found, in that order, and the question stays closed', async () => {
     const { mine, theirs } = await pair();
     await askBack(theirs);
-    // Its ferret wrote a new round after the asking back, and the owner answered that.
-    tick += 1;
-    const { etag } = await read(theirs);
-    const next = document(await topicOf('theo'), {
-      title: 'Which seeds go there',
-      options: [{ label: 'Beans' }, { label: 'Peas' }],
-      recommended: 'Beans',
-      now: `It goes south. ${signs()}\n\nPick the seeds.`,
-    });
-    await topics.replaceItem('asks', theirs, { etag, item: next } as never, meta('theo'));
-    await answer(theirs, { type: 'choice', choice: 'beans', text: 'beans please' });
+    // The owner's answer after it (the ferret answered the question back): a second act on the item, as the answer of an item that was answered is written.
+    const other = await pair();
+    await answer(other.theirs);
+    await write(
+      `INSERT INTO ask_acts (answer_id, seq, ask_id, raiser, raise_key, by, effect, answer_json, at)
+       SELECT 'an_after' || seq, (SELECT max(seq) + 1 FROM ask_acts), ?, raiser, raise_key, by, effect, answer_json, at
+         FROM ask_acts WHERE ask_id = ? ORDER BY seq DESC LIMIT 1`,
+      num(theirs),
+      num(other.theirs),
+    );
     await unheardAnswer(mine);
     expect(await pass()).toBe(2);
     expect(await stateOf(mine)).toBe('archived');
