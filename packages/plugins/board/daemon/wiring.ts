@@ -31,6 +31,7 @@ import {
   type AnswersFile,
   type HeldLinesFile,
   type LeadNewsFile,
+  type PullsFile,
 } from '../contract/index.ts';
 import { milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
@@ -86,7 +87,6 @@ import {
   BoardSweep,
   requireValidTask,
   TaskAskLinks,
-  type FerretRoster,
   LivenessActivityDeriver,
   type startOnTask,
   BoardError,
@@ -112,6 +112,7 @@ import { isLineEntry } from './adapters/line-asks.ts';
 import { type DayLimitWiring, dayLimitWiring } from './day-limit-wiring.ts';
 import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
 import { type LeadNewsWiring, leadNewsWiring } from './lead-news-wiring.ts';
+import { type PullsWiring, pullsWiring } from './pulls-wiring.ts';
 import { specWiring } from './spec-wiring.ts';
 import { designStoreOf, designWiring } from './design-wiring.ts';
 import { startWiring } from './start-wiring.ts';
@@ -145,6 +146,7 @@ export interface BoardDefs {
   readonly answers: StateFileDef<string, AnswersFile>;
   readonly heldLines: StateFileDef<string, HeldLinesFile>;
   readonly leadNews: StateFileDef<string, LeadNewsFile>;
+  readonly pulls: StateFileDef<string, PullsFile>;
   readonly reviews: StateFileDef<string, ReviewsFile>;
   readonly loops: StateFileDef<string, LoopsFile>;
   readonly config: ConfigFileDef<BoardConfig>;
@@ -204,6 +206,7 @@ export interface BoardWorld {
   /** What the owner decided while a task's ferret was stopped. */
   readonly leadLines: Pick<LeadLinesWiring, 'look'>;
   readonly leadNews: LeadNewsWiring;
+  readonly pulls: PullsWiring;
   readonly dayLimit: DayLimitWiring;
   /** What the end of a watch window (E14) and of a round run does to a task. */
   readonly outcomes: WorkOutcomes;
@@ -691,11 +694,16 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     seed = (seed * 48271) % 2147483647;
     return (seed - 1) / 2147483646;
   };
-  const roster = async (): Promise<FerretRoster> => await liveness.roster();
   // ONE working-copies instance for the refile and the watcher, so a refile inside a tick reuses that tick's answers.
   const workingCopies = new GitSpawnCopies(kernel.spawn, kernel.clock);
+  const pulls = pullsWiring({
+    ...{ kernel, ferrets, store, clock, work, workPorts, host: service, diagnostics },
+    file: defs.pulls,
+    config: () => kernel.config.file(defs.config),
+    notices: { held: async () => [], reconcile: async () => undefined },
+  });
   const watch = githubWatchJob({
-    news: leadNews.tell,
+    pulls: pulls.looks,
     alerts: {
       mode: async ferret => await messages.mode(ferret),
       send: async (ferret, message, about) => {
@@ -714,8 +722,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       },
       machineId,
     },
-    roster,
-    helpers,
     refiler: {
       archived,
       board: {
@@ -1016,6 +1022,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const relane = async (task: string): Promise<void> => await service.relane(task as TaskId);
   return {
     leadNews,
+    pulls,
     loopNow,
     relane,
     topics: assembleTopics({

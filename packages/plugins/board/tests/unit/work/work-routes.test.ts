@@ -25,6 +25,7 @@ const record =
 const subsystem: WorkSubsystem = {
   triage: record('triage'),
   move: record('move'),
+  onMerge: record('onMerge'),
   hold: record('hold'),
   answer: record('answer'),
   unknown: record('unknown'),
@@ -57,6 +58,7 @@ describe('the Work routes', () => {
     const table = [
       ['POST /v1/board/tasks/:taskId/triage', 'triage', { triage: triage() }],
       ['POST /v1/board/tasks/:taskId/stage', 'move', { stage: 'spec' }],
+      ['POST /v1/board/tasks/:taskId/on-merge', 'onMerge', { to: 'built' }],
       ['POST /v1/board/tasks/:taskId/hold', 'hold', { ask: 'loops.trip:F1:g1:2', choice: 'more-rounds' }],
       ['POST /v1/board/tasks/:taskId/answer', 'answer', { answer: 'It is the pictures.', next: [] }],
       ['POST /v1/board/tasks/:taskId/unknown', 'unknown', { question: 'Which key?', size: 'small' }],
@@ -127,6 +129,7 @@ describe('workSubsystem', () => {
         openWork: to('spec.openWork'),
       },
       { answer: to('answers.answer'), unknown: to('answers.unknown') },
+      { say: to('onMerge.say') },
     );
     const caller = { kind: 'owner' } as never;
 
@@ -139,6 +142,7 @@ describe('workSubsystem', () => {
     await wired.approve('F1' as never, {} as never, caller, 'r4');
     await wired.supersede('F1' as never, {} as never, caller, 'r5');
     await wired.specState('F1' as never, caller);
+    await wired.onMerge('F1' as never, {} as never, caller, 'r6');
 
     should(made.map(line => line.split(':')[0])).deepEqual([
       'work.triage',
@@ -150,6 +154,7 @@ describe('workSubsystem', () => {
       'spec.approve',
       'spec.supersede',
       'spec.state',
+      'onMerge.say',
     ]);
     should(made[7]).endWith(',r5');
   });
