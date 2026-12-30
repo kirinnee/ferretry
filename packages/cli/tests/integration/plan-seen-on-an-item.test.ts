@@ -44,8 +44,8 @@ const itemOf = async (title: string): Promise<string> =>
   (await json<{ readonly rows: readonly Row[] }>('/v1/agenda/asks?in=me')).rows.find(row => row.title === title)?.id ??
   '';
 
-/** `mover`: who triages it and hands the plan in. A helper may not, its lead does. */
-const planned = async (wish: string, on = daemon, mover = 'f1'): Promise<string> => {
+/** `mover`: who triages it and hands the plan in. A helper may not, its lead does. `risk`: one about money is never low. */
+const planned = async (wish: string, on = daemon, mover = 'f1', risk = 'low'): Promise<string> => {
   const as = Object.assign(Object.create(on), {
     fy: async (who: string, args: string[]) => await on.fy(who === 'f1' ? mover : who, args),
   }) as RealDaemon;
@@ -55,7 +55,7 @@ const planned = async (wish: string, on = daemon, mover = 'f1'): Promise<string>
     ...(['--ask-source', 'the owner', '--assignee', 'f1', '--json'] as const),
   );
   const { id } = (made.json as { task: { id: string } }).task;
-  await shop.triage(id);
+  await shop.ran('f1', 'task', 'triage', id, '--kind', 'make', '--size', 'small', '--risk', risk);
   await shop.plan(id);
   return id;
 };
@@ -120,7 +120,7 @@ it('its lead says yes itself: work starts, no question is left and the owner was
 });
 
 it('one about money is the owner’s: its lead is refused, and reads whom to ask', async () => {
-  const id = await planned('Charge the guests');
+  const id = await planned('Charge the guests', daemon, 'f1', 'medium');
   expect((await spec(id)).state).toBe('waiting-owner');
   const refused = await daemon.fy('f1', ['task', 'approve', id]);
   expect(refused.code).not.toBe(0);

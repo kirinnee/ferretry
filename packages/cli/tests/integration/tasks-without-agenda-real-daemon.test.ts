@@ -61,7 +61,7 @@ const waiting = async (task: string): Promise<OpenQuestions['questions']> => {
   return (JSON.parse(read.text) as OpenQuestions).questions;
 };
 
-/** A task of the owner's, planned by its ferret. The owner says yes when it is about money, its lead otherwise. */
+/** A task of the owner's, planned by its ferret. The owner says yes when it is about money or deleting, its lead otherwise. */
 const planned = async (title: string): Promise<string> => {
   const made = await owner(
     `task new --kind feature --assignee f1 --ask-source https://example.test/chat/1 --json --ask`
@@ -114,7 +114,7 @@ describe('tasks and the agenda, each without the other, on a real daemon', () =>
   });
 
   it('the way back: a plan that waited while the agenda was off still waits on its task when it is on, and is answered there', async () => {
-    later = await planned('Charge guests for the gate');
+    later = await planned('Delete the old photos');
     await owner(['plugin', 'on', 'agenda']);
     expect(await badgesOf(later)).toContain('needs-you');
     expect(await stageOf(later)).toBe('spec');
