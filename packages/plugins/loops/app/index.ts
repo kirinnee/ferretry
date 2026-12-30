@@ -8,7 +8,7 @@ const loadSurfaces = (): Promise<Record<string, unknown>> => import(`./views/${'
 
 /**
  * The app half: the Watches tab of the Agenda's topic page (`agenda.topic-watches`), the checks in its Log tab (`agenda.topic-checks`), Work
- * E16, and the cards of this plugin's items. The rounds panels of a task's page are the `rounds` plugin's.
+ * E16, the watch on its task's own page (`card.detail`), and the cards of this plugin's items. The rounds panels of a task's page are the `rounds` plugin's.
  */
 export default implementApp(manifest, {
   build: ({ client }) => {
@@ -37,6 +37,9 @@ export default implementApp(manifest, {
         ),
         'topic-checks': lazyComponent<PanelProps>(
           async () => (await surfacesOf()).panels['topic-checks'] as AppComponent<PanelProps>,
+        ),
+        'task-watch': lazyComponent<PanelProps>(
+          async () => (await surfacesOf()).panels['task-watch'] as AppComponent<PanelProps>,
         ),
       },
     };
