@@ -1107,7 +1107,7 @@ export class BoardService {
 
   /**
    * WHETHER A FERRET MAY TAKE THIS TASK OUT OF ITS DROP, as the sentence that refuses it (`undefined`: it may). ONE function for both doors, the bring back and
-   * the stage move of a lead, so that the two never say different things. The ferret that dropped it, or a lead above that one, may. What the OWNER dropped,
+   * the stage move of a lead, so that the two never say different things. The ferret that dropped it, a lead above that one, or who leads the task now may (not when the dropper is a lead ABOVE the caller: that one is asked by name). What the OWNER dropped,
    * only the owner brings back; so does a drop nobody can name any more (the row is missing and the story no longer holds the drop: it may be one the owner made
    * before the row was kept). A drop of the daemon's own is brought back by a ferret that leads the task. A task that was JOINED into another does not come
    * back by this door at all: only the Undo of its join does. Who dropped it is read from where it is kept for good, and only then from the story.
@@ -1124,13 +1124,17 @@ export class BoardService {
       case 'unknown':
         return `${ref} was dropped and nothing says by whom any more: only the owner brings it back (on its page, or fy task bring-back ${task.id})`;
       case 'ferret': {
-        if (
-          dropper.ferret === caller.ferret ||
-          (await ancestorsOf(dropper.ferret, this.ports.parents)).includes(caller.ferret)
-        )
-          return undefined;
+        if (dropper.ferret === caller.ferret) return undefined;
         const name = await this.ports.names.nameOf(dropper.ferret);
-        return `${ref} was dropped by ${name}: only ${name}, a lead above them or the owner brings it back`;
+        // A lead ABOVE the caller dropped it: that one is asked, even by a ferret that leads the task now.
+        if ((await ancestorsOf(caller.ferret, this.ports.parents)).includes(dropper.ferret))
+          return `${ref} was dropped by ${name}, a lead above you: ask ${name}`;
+        if ((await ancestorsOf(dropper.ferret, this.ports.parents)).includes(caller.ferret)) return undefined;
+        // Whoever leads the task NOW may too (its lead may have changed since the drop).
+        const standing = await this.standing(caller, task);
+        const helpers = this.ports.helpers ?? NO_HELPERS;
+        if (await leadsTask(standing, async () => await isHelper(helpers, caller.ferret))) return undefined;
+        return `${ref} was dropped by ${name}: only ${name}, a lead above them, a lead of the task or the owner brings it back`;
       }
       case 'daemon': {
         const standing = await this.standing(caller, task);

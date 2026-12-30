@@ -81,7 +81,9 @@ describe('the row beside the drop says it', () => {
     const { said, task } = await bring(dropped(ferretActor('child')), caller, {
       row: { kind: 'ferret', ferret: 'child' },
     });
-    expect(said).toBe('&F1 was dropped by child: only child, a lead above them or the owner brings it back');
+    expect(said).toBe(
+      '&F1 was dropped by child: only child, a lead above them, a lead of the task or the owner brings it back',
+    );
     expect(task.dropped).not.toBeNull();
   });
 
@@ -127,12 +129,28 @@ describe('an OLD drop, with nothing written beside it', () => {
     expect((await bring(newer, OWNER)).said).toBe('back');
   });
 
+  test('a ferret drop: who leads the task NOW brings it back, a lead above the caller is asked by name', async () => {
+    const row = { kind: 'ferret', ferret: 'child' } as const;
+    // The task now belongs to another lead (it was handed over since the drop): that lead brings it back, a stranger of no standing does not.
+    const handed = { ...dropped(ferretActor('child')), owner: 'stranger', assignee: 'stranger' } as Task;
+    expect((await bring(handed, ferret('stranger'), { row })).said).toBe('back');
+    expect((await bring(handed, ferret('grandchild'), { row })).said).toBe(
+      '&F1 was dropped by child: only child, a lead above them, a lead of the task or the owner brings it back',
+    );
+    // A lead ABOVE the caller dropped it: that one is asked, even by the ferret that holds the task.
+    const above = { kind: 'ferret', ferret: 'lead' } as const;
+    expect((await bring(dropped(ferretActor('lead')), ferret('child'), { row: above })).said).toBe(
+      '&F1 was dropped by lizzette, a lead above you: ask lizzette',
+    );
+    expect((await bring(dropped(ferretActor('lead')), ferret('lead'), { row: above })).said).toBe('back');
+  });
+
   test('the story names a ferret: the rule for that ferret', async () => {
     const task = dropped(ferretActor('child'));
     expect((await bring(task, ferret('child'))).said).toBe('back');
     expect((await bring(task, ferret('lead'))).said).toBe('back');
     expect((await bring(task, ferret('stranger'))).said).toBe(
-      '&F1 was dropped by child: only child, a lead above them or the owner brings it back',
+      '&F1 was dropped by child: only child, a lead above them, a lead of the task or the owner brings it back',
     );
   });
 });
