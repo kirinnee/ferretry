@@ -66,7 +66,7 @@ describe('fleetModels', () => {
 });
 
 describe('defaultPrompt', () => {
-  it('should name the balanced tier first for everyday work (the one --auto takes first), then the strongest at high for a review with another family second, at its highest for planning, and fast for chores', () => {
+  it('should name the balanced tier first for everyday work (the one --auto takes first), then the strongest at high for planning and review with another family second, and fast for chores', () => {
     // Act
     const prompt = defaultPrompt(fleetModels(ALL, []), 'fy');
 
@@ -75,8 +75,7 @@ describe('defaultPrompt', () => {
       [
         "Pick each sub-task's model by the kind of work:",
         '- Everyday coding: sonnet, then gpt-mid.',
-        '- Review and checking: opus at high, more when the owner asks for it; for a second opinion from another family, gpt-5 at xhigh.',
-        '- Planning and the hardest or most critical code: opus at max.',
+        '- Planning, review and the hardest or most critical code: opus at high, more when the owner asks for it; for a second opinion from another family, gpt-5 at xhigh.',
         '- Mechanical chores and bulk edits: haiku at low.',
         'Prefer a login with quota left. When a model is refused, take the next one named here.',
       ].join('\n'),
@@ -84,7 +83,7 @@ describe('defaultPrompt', () => {
     should(RoutingPromptSchema.safeParse(prompt).success).be.true();
   });
 
-  it('should give each model it names the effort of its review first, and rule none of them out', () => {
+  it('should give each model it names the effort a start command carries, and rule none of them out', () => {
     // Arrange
     const models = fleetModels(ALL, []);
     const prompt = defaultPrompt(models, 'fy');
@@ -116,8 +115,7 @@ describe('defaultPrompt', () => {
     const prompt = defaultPrompt(fleetModels(ALL, here), 'fy');
 
     // Assert
-    should(prompt).containEql('checking: gpt-5 at xhigh; for a second opinion from another family, opus at high.');
-    should(prompt).containEql('critical code: gpt-5 at xhigh.');
+    should(prompt).containEql('critical code: gpt-5 at xhigh; for a second opinion from another family, opus at high.');
   });
 
   it('should keep another family as the everyday fallback when a second Sonnet version is listed', () => {
@@ -181,7 +179,6 @@ describe('defaultPrompt', () => {
     const none = defaultPrompt([], 'zz');
 
     // Assert
-    should(some).containEql('checking: opus.');
     should(some).containEql('critical code: opus.');
     should(some).not.containEql('Everyday');
     should(some).not.containEql('chores');
