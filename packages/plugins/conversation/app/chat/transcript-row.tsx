@@ -272,7 +272,7 @@ function OwnSendRow({
 }) {
   const pointer = entry.kind === 'user' ? entry.handoff : undefined;
   const { reading, source } = useHandoffReading(pointer?.name);
-  const draft = handedOverDraft(record);
+  const draft = handedOverDraft(record, pointer);
   const travelling = entry.kind === 'ledger';
   const boundary = travelling ? ledgerPlacementCopy(entry.placement ?? 'chronological') : undefined;
   const viaFile = pointer !== undefined || draft !== undefined;

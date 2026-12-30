@@ -117,6 +117,8 @@ export const settledForm = (
   if (expanded.has(record.sendId)) return 'expanded';
   // Never sent: it waits for a press, so it stands whole until it is sent again or put away.
   if (isNotSent(record)) return 'fresh';
+  // An answer that waits is still on its way: whole, until its next try stands for it.
+  if (record.answerWaits !== undefined) return 'fresh';
   const since = settledSince(record);
   return since !== undefined && nowMs - since < SETTLED_FRESH_MS ? 'fresh' : 'slim';
 };
@@ -436,6 +438,54 @@ const stillLanding = (
   );
 };
 
+/** How long a row that landed through a turn file may wait to be told whose it is. */
+const UNNAMED_ROW_MS = 3_000;
+/** How far this device's clock may be behind the machine's for such a row to wait at all. */
+const UNNAMED_AHEAD_MS = 1_000;
+
+/**
+ * Could this send have become a turn the ledger has not told of yet? Not one that says it waits: stuck before the ferret's box, or in the queue for a
+ * reason. A queue read that is a moment old still says "queued" of one that was just typed, and names no reason.
+ */
+const mayHaveLanded = (record: LedgerSendRecord): boolean =>
+  travelling(record) &&
+  record.turn === undefined &&
+  record.path === undefined &&
+  record.stuckAt === undefined &&
+  record.queue?.waitReason === undefined &&
+  isOwnSend(record);
+
+/**
+ * Until when a row that has JUST landed through a turn file is kept back, or `undefined`: a message of the reader's is on its way and the ledger has
+ * not said yet which turn that one became. The pointer names a turn and no send, so nobody can say yet whether this is that message: drawn now it
+ * would stand beside the message's own bubble, twice for a moment. The next ledger read says it. The row's own age bounds it.
+ */
+const unnamedUntil = (
+  entry: TranscriptEntry,
+  records: readonly LedgerSendRecord[],
+  nowMs: number,
+): number | undefined => {
+  const at = entry.at;
+  if (entry.kind !== 'user' || entry.handoff?.kind !== 'turn' || at === undefined) return undefined;
+  if (nowMs < at - UNNAMED_AHEAD_MS || nowMs >= at + UNNAMED_ROW_MS) return undefined;
+  const waits = records.some(
+    record =>
+      mayHaveLanded(record) && (instant(record.acceptedAt) ?? Number.POSITIVE_INFINITY) - RECORD_CLOCK_SLACK_MS <= at,
+  );
+  return waits ? at + UNNAMED_ROW_MS : undefined;
+};
+
+/** The next instant a row that is kept back shows by itself, though nothing new is read: the chat is drawn anew then. */
+export const nextUnnamedRow = (
+  entries: readonly TranscriptEntry[],
+  records: readonly LedgerSendRecord[],
+  nowMs: number,
+): number | undefined => {
+  if (!records.some(mayHaveLanded)) return undefined;
+  const times = entries.flatMap(entry => unnamedUntil(entry, records, nowMs) ?? []);
+  return times.length === 0 ? undefined : Math.min(...times);
+};
+
 /** A send drawn as a bubble of its own. */
 const ownBubble = (record: LedgerSendRecord): TranscriptEntry => ({
   id: sendRowId(record.sendId),
@@ -527,7 +577,7 @@ export const placeLedgerRows = (
       }));
     }
     const send = worn.get(index);
-    if (send === undefined) return [entry];
+    if (send === undefined) return unnamedUntil(entry, unplaced, nowMs) === undefined ? [entry] : [];
     // What could not be cut out was still read here: above the answer to it, never at the end of the conversation.
     return [{ ...entry, id: sendRowId(send.sendId), send }, ...(kept.get(index) ?? []).map(ownBubble)];
   });
@@ -610,7 +660,15 @@ export const isFerretryNoticeSend = (record: LedgerSendRecord): boolean =>
 /**
  * What the document of a send handed over through a FILE holds, or `undefined` for a send typed into the
  * agent directly. The send's stored message is exactly what the daemon wrote there, so the bubble can
- * draw the document's message — and name its files — before the document is ever read.
+ * draw the document's message — and name its files — before the document is ever read. A row whose pointer names this very
+ * send says it went through a file sooner than the ledger's next read does: without that the row had no words for a frame or two.
  */
-export const handedOverDraft = (record: LedgerSendRecord): ReturnType<typeof parseMessageAttachments> | undefined =>
-  record.path === 'turn-file' || record.path === 'native-file' ? parseMessageAttachments(record.message) : undefined;
+export const handedOverDraft = (
+  record: LedgerSendRecord,
+  pointer?: HandoffPointer,
+): ReturnType<typeof parseMessageAttachments> | undefined =>
+  record.path === 'turn-file' ||
+  record.path === 'native-file' ||
+  (pointer?.kind === 'queued' && pointer.sendId === record.sendId)
+    ? parseMessageAttachments(record.message)
+    : undefined;

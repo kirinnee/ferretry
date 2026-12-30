@@ -129,6 +129,10 @@ describe('fy agenda add --file (one door)', () => {
         /^Would ONE answer of the owner settle yours and one of these\? Then: fy agenda merge A13 --into <its number> --same --why "<reason>" \(/u,
       ),
     ]);
+    // A hint of the daemon and the list both stand, the hint first.
+    const both = await printed({ ...made, hint: 'The plan asks that already.', beside });
+    expect(both.slice(1, 3)).toEqual(['The plan asks that already.', expect.stringMatching(/^Open with the owner/u)]);
+    expect(both).toHaveLength(7);
     expect(await printed({ ...made, beside: { count: 0, items: 'none' } })).toHaveLength(1);
     expect(await printed(made)).toHaveLength(1);
   });
