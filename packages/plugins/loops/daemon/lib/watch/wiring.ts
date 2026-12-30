@@ -171,6 +171,7 @@ export function buildWatches(input: {
     resolveFerret: reference => ferrets.resolve(reference),
     folderOf,
     abort: task => timer.abort(task),
+    tell: (lead, sendId, message) => wake.send(lead, sendId, message),
     taskEnd: task => taskEndOf(input.board, task),
     started: input.started,
     changed: input.changed,

@@ -28,6 +28,7 @@ async function rig(
 ) {
   const r = await timerRig();
   const changed: string[] = [];
+  const told: { lead: string; message: string }[] = [];
   const service = new WatchService({
     store: options.wrap?.(r.store) ?? r.store,
     clock: r.time.clock,
@@ -38,10 +39,11 @@ async function rig(
     taskIsOwnedBy: async task => options.owned?.(task) ?? true,
     abort: () => undefined,
     started: () => undefined,
+    tell: async (lead, _sendId, message) => (told.push({ lead, message }), true),
     changed: task => void changed.push(task),
     taskEnd: r.taskEnd,
   });
-  return { ...r, service, changed };
+  return { ...r, service, changed, told };
 }
 
 const standing = async (r: Awaited<ReturnType<typeof rig>>, task: string) => {
@@ -169,28 +171,35 @@ describe('a person’s word stays the last word', () => {
   });
 });
 
-describe('an older watch that waits starts by itself under the same rules', () => {
-  test('one the lead started, with an end in 5 days: it starts, its question closes (changed), and a second pass says no', async () => {
+describe('an older watch that waits is never started in silence: its ferret is told once, and the row goes', () => {
+  test('one the lead started: it is stopped, its lead is told ONCE to start it again if it still needs it, and a second pass says no', async () => {
     const r = await rig();
     await r.start('F1', within(), false, 0, 'self');
     expect(await r.service.startAlone('F1')).toBe(true);
-    expect(await standing(r, 'F1')).toEqual({ approved: true, by: 'self' });
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+    expect(r.ran).toEqual([]);
+    expect(r.told).toHaveLength(1);
+    expect(r.told[0]?.lead).toBe('fy-lead');
+    expect(r.told[0]?.message).toContain('Start it again if you still need it');
     expect(r.changed).toContain('F1');
     expect(await r.service.startAlone('F1')).toBe(false);
+    expect(r.told).toHaveLength(1);
   });
 
-  test('one another ferret or the owner started stays waiting', async () => {
+  test('one another ferret or the owner started stays waiting, and nobody is told', async () => {
     const r = await rig();
     await r.start('F1', within(), false);
     expect(await r.service.startAlone('F1')).toBe(false);
     expect(await standing(r, 'F1')).toEqual({ approved: false, by: null });
+    expect(r.told).toEqual([]);
   });
 
-  test('a person who turned the question away bars the watch', async () => {
+  test('a person who turned the question away bars the watch: it is never retired by itself, and nobody is told', async () => {
     const r = await rig();
     await r.start('F1', within(), false, 0, 'self');
     await r.service.turnedAway('F1');
     expect(await r.service.startAlone('F1')).toBe(false);
+    expect(r.told).toEqual([]);
   });
 });
 
@@ -350,15 +359,6 @@ describe('a github watch that can never be read is refused at the start, and nob
 });
 
 describe('what is told and checked about a watch that began on its own', () => {
-  test('an older watch that still waits is not started by a yes that is stale by the time it is written', async () => {
-    const r = await rig({
-      wrap: store => Object.assign(Object.create(store) as WatchStore, { approve: async () => 'stale' as const }),
-    });
-    await r.start('F1', within(), false, 0, 'self');
-    expect(await r.service.startAlone('F1')).toBe(false);
-    expect(await standing(r, 'F1')).toEqual({ approved: false, by: null });
-  });
-
   test('the quiet line is raised for every watch its ferret started, not for a person’s start', async () => {
     const r = await rig();
     await r.service.start(FERRET, 'q1', 'F1', { spec: within() });

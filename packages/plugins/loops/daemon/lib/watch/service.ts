@@ -29,8 +29,16 @@ import { type Asker, approvalHolds, bindingDigest, GH_HINT, mayApprove, namesGh 
 import type { WatchSpec } from '../../../contract/index.ts';
 import type { GithubReader } from './probes.ts';
 import { endFacts } from './window-end.ts';
+import { wakeMessage } from './wake.ts';
 import { DAY_MS } from './step.ts';
 import type { WatchRecord, WatchStore } from './store.ts';
+
+/** What an older watch that waited for a yes is told when it is retired: its command is named so the ferret can start it again. */
+const retiredWords = (task: string, spec: WatchSpec): string =>
+  wakeMessage(
+    task,
+    `it waited for a yes that never came, so it did not run, and it is stopped now. Start it again if you still need it: fy watch start ${task} --probe ${spec.probe.kind} --target "${spec.probe.target}" --every ${String(spec.everySec)} (your own runtime asks as for any command).`,
+  );
 
 const RECENT = 20;
 /** The most active watches one pass of the owner's items reads. */
@@ -60,6 +68,8 @@ export interface WatchServiceDeps {
    * ferrets it started, however far down). A Board that cannot be read is no.
    */
   readonly taskIsOwnedBy: (task: string, ferret: FerretId) => Promise<boolean>;
+  /** Tells a ferret one line once (the same road a watch's wake goes): `false` when it could not be sent. */
+  readonly tell?: (lead: FerretId, sendId: string, message: string) => Promise<boolean>;
   /** Kills the probe in flight for a stopped watch. */
   readonly abort: (task: string) => void;
   /** Told once a watch was stored as started (never for a refused or replayed start). */
@@ -169,8 +179,10 @@ export class WatchService {
   }
 
   /**
-   * An older watch that is still waiting for a yes starts by itself under the same rules, when its starter was the lead and nothing was refused: the
-   * Owner items call this before they raise a question, and an open question closes when the watch runs. `true`: it was approved by this call.
+   * An older watch that is still waiting for a yes is NOT started in silence: its command was stored when a yes was asked for, and no runtime asked for it at
+   * this moment. Its ferret is told ONCE to start it again if it still needs it (the start then goes through its own runtime, as for any command), and the old row
+   * is stopped. Only a watch its lead started and nothing refused: a yes that was taken back, or a question a person answered No or Not now, bars it for good and is
+   * left alone. The Owner items call this before they raise a question, and the question closes in the pass that follows. `true`: the row was retired by this call.
    */
   async startAlone(task: string): Promise<boolean> {
     const row = await this.deps.store.get(task);
@@ -183,29 +195,13 @@ export class WatchService {
       row.creator !== row.lead
     )
       return false;
-    const folder = this.deps.folderOf(row.lead as FerretId);
-    if (folder === undefined) return false;
-    if ((await this.refusalFor(row.lead, row.lead as FerretId, task, row.spec, false)) !== undefined) return false;
-    const digest = bindingDigest({
-      spec: row.spec,
-      lead: row.lead,
-      folder,
-      startedAt: row.startedAt,
-      generation: row.generation,
-    });
-    if (
-      (await this.deps.store.approve(
-        'self',
-        `self:${task}:${String(row.generation)}`,
-        task,
-        digest,
-        row.generation,
-      )) === 'stale'
-    )
-      return false;
-    // True only when the row, read again, STANDS approved by this call.
-    const now = await this.deps.store.get(task);
-    if (now?.approvedDigest !== digest || now.approvedBy !== 'self') return false;
+    const now = this.deps.clock.now();
+    if ((await this.deps.store.finish(task, row, 'stopped', stopWatch(row.stats, now))) !== 'done') return false;
+    this.deps.abort(task);
+    // Told once, after the row is gone: a send that fails leaves nothing waiting, and the same request id would never be sent twice.
+    await this.deps
+      .tell?.(row.lead as FerretId, `watch-retired:${task}:${String(row.generation)}`, retiredWords(task, row.spec))
+      .catch(() => false);
     this.deps.changed?.(task);
     return true;
   }
