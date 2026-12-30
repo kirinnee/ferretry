@@ -15,12 +15,14 @@ import * as answers from './answers.ts';
 import { type Rest, type TopicsContext, type TopicsServiceDeps, topicsOff } from './context.ts';
 import * as itemWrites from './item-writes.ts';
 import * as lifecycle from './lifecycle.ts';
+import * as onePress from './one-press.ts';
 import * as ownAgendaParts from './own-agendas.ts';
 import * as cards from './cards.ts';
 import * as closing from './closing.ts';
 import * as joining from './joining.ts';
 import * as items from './joining-items.ts';
 import * as closingItems from './closing-items.ts';
+import * as standing from './standing-pass.ts';
 import * as deleting from './deleting.ts';
 import * as tidy from './tidy.ts';
 import * as reads from './reads.ts';
@@ -83,9 +85,13 @@ export class TopicsService {
     return agendaWrites.createAgenda(this.#ctx, ...args);
   }
 
-  raiseAgenda(caller: string, input: AgendaRaise, meta: RaiseMeta, ferret?: string) {
+  async raiseAgenda(caller: string, input: AgendaRaise, meta: RaiseMeta, ferret?: string) {
     // Through this class's own `createAgenda`, as before the cut: a case that wraps it sees this raise.
-    return agendaWrites.raiseAgenda(this.#ctx, caller, input, meta, (...args) => this.createAgenda(...args), ferret);
+    const make: typeof this.createAgenda = (...args) => this.createAgenda(...args);
+    const made = await agendaWrites.raiseAgenda(this.#ctx, caller, input, meta, make, ferret);
+    // The question is asked, whatever becomes of the other one: the clock looks again.
+    if (ferret !== undefined) await onePress.foldAll(this.#ctx).catch(() => undefined);
+    return made;
   }
 
   oneOff(
@@ -128,6 +134,15 @@ export class TopicsService {
 
   replaceItem(...args: Rest<typeof itemWrites.replaceItem>) {
     return items.orWhereItWent(this.#ctx, args[1], async () => await itemWrites.replaceItem(this.#ctx, ...args));
+  }
+
+  /** The item's own "Build it?" gives way to the Approve of the plan on it (`one-press.ts`): what its ferret is told, and the etag when it was written. */
+  onePress(ref: AskRef) {
+    return onePress.foldOne(this.#ctx, ref);
+  }
+
+  onePressAll() {
+    return onePress.foldAll(this.#ctx);
   }
 
   addFact(...args: Rest<typeof itemWrites.addFact>) {
@@ -280,6 +295,11 @@ export class TopicsService {
 
   dueTopics(...args: Rest<typeof lifecycle.dueTopics>) {
     return lifecycle.dueTopics(this.#ctx, ...args);
+  }
+
+  /** What is due for the questions that stand with another's: told, or open again. */
+  standingPass(...args: Rest<typeof standing.standingPass>) {
+    return standing.standingPass(this.#ctx, ...args);
   }
 
   reconcileArchivedTopics(...args: Rest<typeof lifecycle.reconcileArchivedTopics>) {

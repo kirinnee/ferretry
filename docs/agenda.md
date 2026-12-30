@@ -1207,6 +1207,11 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   - **Words press nothing:** an answer in words to the item makes its questions rest (the machine refuses a yes) until the ferret writes the item again, or the owner
     presses "Show the button now" (`POST /v1/agendas/:id/show-button`). After a day without a word from the ferret the question stands alone; for one raised with
     `onItemOnly` the plugin that raised it says it sooner (the Board: [board.md](board.md)).
+  - **One press for one plan** (`daemon/lib/topics/one-press.ts`): an open item that shows a waiting plan in a tab of its own (`from-work: spec`) and asks nothing but "Build it" or a no
+    (No, Not now, Not yet, Later, Change it) loses that question: it becomes a `got-it` with the buttons of the plan alone, its last paragraph, its reasons and what each answer does move into the tab "Why build it", and its
+    ferret hears one answer. It happens when the item is written, when the plan is put up, and every half minute for what an older program left. The mark is what the ferret set, never a guess from its sentences:
+    an item that only names the task, shows two plans, is joined with another item, offers any other answer, or speaks of money, a sign-in, deleting or going public keeps its question, and its ferret is told in the answer
+    of the command. Never the other way: "Build it" is no yes to a plan that waits. GAP: between the two writes, well under a second, both can be pressed.
   - A read says `hung` (what stands on it), `on` (the item it stands on) and `rests`. Where a question stands is kept in the key ledger (`raise_keys`, names that begin with
     `#`, which no caller can use), so an older program shows each question alone, as it always did.
 - **A yes has one place.** A spec or a design that waits for the owner is only read in every item but the one that asks: there it says "Version 4
@@ -1323,6 +1328,14 @@ unit test: 13 of 15 same things are found, 2 of 15 different ones are told for n
 
 The refusal names **three at most**, the best ones, the ferret's own first: number, title, first line, whose it is, and the one command that puts the words there. With
 `--new --reason` the same command goes through and nothing is asked again. A new task is told by the same judge ([board.md](board.md#every-wish-gets-its-task)).
+
+**What else is open is told after an item is made.** Two questions that one answer settles are often in words no rule finds alike ("Pay of the driver", "Van and wheels"),
+so the maker is asked, and nothing is refused: the answer to an `add` carries `beside`, and `fy` prints it under its own line. It lists the open items of the OTHER ferrets of the
+maker's project that wait for the owner, a question beside questions and one that only tells (`got-it`) beside those that only tell: how many, and fifteen at most, each on one line with its number, title, whose it is and the owner's words quoted in it (else its first
+box), 60 characters of each, a saved secret masked. The likely ones stand first (the same words compared, the owner's quoted ones too), then the newest; that order is all the score
+does. What stands in it is what the join takes, asked by the join's own checks: never one about money, deleting something or going public, a plan or one a right hangs on, nor one with no room
+for another tab, and an item the join would refuse gets no list. A message that brought several wishes is quoted by several different items, so equal quotes alone say nothing. Nothing is told to the owner, to a ferret in no project, after
+`--new`, or with nothing open beside it; and a list that cannot be made leaves the item as it is.
 
 ### Headers are one short line
 
@@ -1455,6 +1468,19 @@ leads to the other. The shape is the one of
   the other's topic when that is another open one (a ferret's own item only when it names its task and the owner has said nothing on it yet, so no word of theirs counts for other work), the two name each other (`beside` on both reads), and the answer of the command says so. Their version does not move, so a press on its way still
   counts. `--same` says that both ask the same: then an open question of the ferret's own closes as withdrawn, never as answered, and stands whole in the tab (one of another ferret only when that one is below it or ended for good: a stopped one still wants its answer); only while the other still waits for
   the owner, else it stays open.
+- **A lead's own question stands with another lead's** (`fy agenda merge A9 --into A7 --same --why "…"`, A9 its own and A7 another lead's of the same known project; `standing-items.ts`,
+  `standing-pass.ts`). The owner is asked once and both ferrets hear the answer.
+  - **What may.** Two plain items: both ask, or both only tell and wait for a Got it (never one of each: one press would mean two things); open, waiting for the owner, no Request, no question of the program, none a yes hangs on, and nothing about money, deleting or going public (`isHeavy`: what
+    follows and the options by `saysHeavy`; the title of a question only for a sum, something deleted or something public; the title of one that only tells is not read). The owner said nothing on A9 yet. Never the other way round, never by a helper. Without `--same` it is refused with the sentence that adds it; a ferret that stopped
+    less than 72 hours ago, no room for the tab, and a fourth question on one item are refused, and A9 stays as it is.
+  - **What the owner sees.** A9 as a tab of A7, with its words, its options and whose it is, every known secret value masked. The title, the question and the buttons of A7 are unchanged. A rewrite of A7 keeps the tab.
+  - **What the ferret of A9 hears.** The very text the ferret of A7 gets, in the same commit, under a line that says whose item it is and that it is no yes for its own tasks, plans or topics. It is
+    a message of the other ferret and never counts as the owner's word. Only the owner's or Ferretry's own message may start a stopped ferret, so when the answer to a question finds it stopped, a line of Ferretry's goes first and starts it, as an answer to its own item would (not when somebody stopped it after the answer; `wake` in the row, `drainer.ts`). That line holds no word of the owner. Everything else starts nobody. The first answer (their own words too), or "Not needed", ends the standing; a line added to that answer is told too. What they ask
+    back is told and the question goes on standing; a Later is not told.
+  - **When nobody answers there** (A7 is withdrawn, finished without an answer, closed by a lead or because the owner stopped its ferret, made a Request or given a yes to carry), A9 is open again by itself, once, on its own topic, and its ferret is told. The tab goes off A7 while that is still open, but not off a Request or one a yes hangs on: those are not written again. In a chain the item
+    next to the closed end opens, and what stood with it goes on standing with it.
+  - **How it is kept.** The `joined` fact holds `stands: { heard }`, the number of the newest act of the owner that was told. A pass at the start and every 30 seconds tells what an older build took and opens what nobody
+    answered; its one read finds only what is due, by the ending `+stands` of the mark. Gap: a line added to an answer while an older build runs is told only to the ferret of A7.
 - **Writing on the old number.** A ferret is told where to write now. A reply or a line of the owner goes to the end of the chain and to its ferret, once: the ferret gets the ordinary
   reply about the OLD item, whose title says where it went (`… (joined into ^A3)`), and on the other item only what the owner typed stands as the owner’s, and the Board does not count it for that item's task. The ferret that asked there hears of it too. What the owner
   types beside "Not needed" on a page from before the join goes the same way.

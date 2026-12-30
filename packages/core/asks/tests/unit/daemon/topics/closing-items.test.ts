@@ -6,6 +6,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { type AskId, type ItemDocument } from '../../../../contract/v2/index.ts';
 import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
+import { resolvedOf } from '../../../../daemon/lib/routes/project.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -252,6 +253,30 @@ describe('a lead above closes an item of a ferret below it', () => {
     gone('ferret-b');
     expect(await close('lead-up', far1)).toMatchObject({ closed: true });
     expect(await stateOf(far1)).toBe('archived');
+  });
+});
+
+describe('the owner reads who closed it, and what was put off stays put off', () => {
+  test('the resolved item names the lead, not the ferret that asked', async () => {
+    const mine = await item(await topic());
+    await close('lead-up', mine, 'not this year');
+    const found = await rig.store().ask(num(mine));
+    const closers = await rig.service().dismissers([num(mine)]);
+    expect(closers.get(num(mine))).toBe('lead-up');
+    expect(resolvedOf(found as never, closers)).toMatchObject({ resolvedBy: 'agent', resolvedBySession: 'lead-up' });
+    expect(resolvedOf(found as never)).toMatchObject({ resolvedBy: 'agent', resolvedBySession: 'ferret-a' });
+  });
+
+  test('an item the owner put off (Later) is closed, and the Undo gives it back put off with the same time', async () => {
+    const mine = await item(await topic());
+    tick += 1;
+    await rig.service().snooze('asks', mine as never, { until: '2027-01-05T00:00:00.000Z' }, meta('host'));
+    const before = await row(mine);
+    expect(before.snoozed_until).toBe('2027-01-05T00:00:00.000Z');
+    await close('lead-up', mine);
+    expect(await stateOf(mine)).toBe('archived');
+    await undo('lead-up', mine);
+    expect(await row(mine)).toMatchObject({ state: 'open', snoozed_until: before.snoozed_until });
   });
 });
 

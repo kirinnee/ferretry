@@ -126,6 +126,7 @@ export default implementDaemon(manifest, {
       store,
       redaction: kernel.redaction,
       reach: context.reach,
+      nameOf: async ferret => await callName(ferret),
       lineage: { isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret) },
       clock: {
         now,
@@ -264,6 +265,7 @@ export default implementDaemon(manifest, {
       schedule: { every: milliseconds(OUTBOX_DRAIN_MS) },
       run: async signal => void (await drainer.drain(signal)),
     });
+    const said = new Set<string>();
     kernel.jobs.add({
       id: 'asks-wake',
       schedule: { every: milliseconds(SNOOZE_WAKE_MS) },
@@ -271,6 +273,11 @@ export default implementDaemon(manifest, {
         await v2.wake();
         await v2.sweepActs();
         await requests.expireDue();
+        // Last, so nothing here holds up a Request; what breaks is said once.
+        for (const broke of await topics.onePressAll()) {
+          if (!said.has(broke)) warn(`asks: an item keeps its own question beside its plan: ${broke}`);
+          said.add(broke);
+        }
       },
     });
     // An item of the program goes with its task: to its ferret when it has none yet (an older build wrote none), and on when the task changes hands.
@@ -285,6 +292,17 @@ export default implementDaemon(manifest, {
       ['asks-whose-tick', { every: milliseconds(SNOOZE_WAKE_MS) }],
     ] as const)
       kernel.jobs.add({ id, schedule, run: async () => void (await itemsToTheirFerrets(whose)) });
+    // A question that stands with another's: what its ferret did not hear is told, and it is open again when the other closed without an answer. One
+    // indexed read when nothing stands.
+    for (const [id, schedule] of [
+      ['asks-standing', { onceAfterStart: true }],
+      ['asks-standing-tick', { every: milliseconds(SNOOZE_WAKE_MS) }],
+    ] as const)
+      kernel.jobs.add({
+        id,
+        schedule,
+        run: async () => void (await topics.standingPass(warn)),
+      });
     // Archives a crash stopped before their second activity read (only rows still marked `verify_pending`): once at start, then on
     // the housekeeping lane under the Pacer like the retention work. One indexed read when nothing is marked.
     for (const [id, schedule] of [

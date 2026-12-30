@@ -78,6 +78,18 @@ export const planDismissers = (ids: readonly number[]): Plan => ({
   params: [...ids, ids.length],
 });
 
+/**
+ * Who closed each of these items by the line of their close (`tidy`, kind `closed`: a lead that put away an item of a ferret below it, which ends
+ * as `withdrawn`): the fact counts only while the item is still at the version the close made. By primary key; at most one row per ask.
+ */
+export const planClosers = (ids: readonly number[]): Plan => ({
+  sql: `SELECT a.id AS ask_id, json_extract(v.content_json, '$.tidy.by') AS by
+          FROM asks a JOIN ask_versions v ON v.ask_id = a.id AND v.v = (SELECT max(w.v) FROM ask_versions w WHERE w.ask_id = a.id)
+         WHERE a.id IN (${ids.map(() => '?').join(', ')}) AND a.state = 'archived' AND a.close_reason = 'withdrawn'
+           AND json_extract(v.content_json, '$.tidy.kind') = 'closed' AND json_extract(v.content_json, '$.tidy.v') = a.version LIMIT ?`,
+  params: [...ids, ids.length],
+});
+
 /** The words one version of an ask kept (`ask_versions`, by primary key). */
 export const planVersion = (id: number, version: number): Plan => ({
   sql: 'SELECT v, at, summary, content_json FROM ask_versions WHERE ask_id = ? AND v = ?',
