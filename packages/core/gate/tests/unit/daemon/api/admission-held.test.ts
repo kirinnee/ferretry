@@ -60,6 +60,24 @@ describe('a device held to tags', () => {
     expect(declared.size).toBeGreaterThan(900);
   });
 
+  // An item, a request and a task take a device's word for the owner's own ('device:' is the owner there). That is true only
+  // while a device held to tags has no such door: whoever opens one has to tell the two apart in that part first.
+  test('it cannot say a word on an item, a request or a task, for there every device counts as the owner', async () => {
+    const w = heldWorld();
+    const doors = [...(await declaredRoutes())].filter(([key]) =>
+      /^(?:POST|PUT|PATCH|DELETE) .*\/(?:agendas?|requests|questions|answer|board)(?:\/|$)/u.test(key),
+    );
+    const keys = doors.map(([key]) => key);
+    expect(keys).toContain('POST /v1/agendas/:id/answer');
+    expect(keys).toContain('POST /v1/ferrets/:ferretId/answer');
+    expect(keys).toContain('POST /v1/board/tasks/:taskId/answer');
+    const open = doors.filter(
+      ([, route]) =>
+        admit(w, route, { path: route.path.replace(':ferretId', 'fa').replaceAll(/:\w+/gu, 'x') }).outcome === 'admitted',
+    );
+    expect(open.map(([key]) => key)).toEqual([]);
+  });
+
   test('every row names what a call may carry: each path parameter, and a ferret for a ferret’s row alone', () => {
     for (const [key, row] of Object.entries(HELD_ROUTES)) {
       const parameters = [...key.matchAll(/:(\w+)/gu)].map(match => match[1]);
