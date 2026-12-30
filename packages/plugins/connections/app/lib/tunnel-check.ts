@@ -18,7 +18,7 @@ export const TUNNEL_CHECK_CAP_MS = 4_000;
 export const TUNNEL_CHECK_NO_TUNNEL = 'this machine has published no tunnel to open';
 
 /** The little a check needs of a socket: it opens, fails or closes, and it can be closed. (A browser socket fits it.) */
-export interface CheckedSocket {
+interface CheckedSocket {
   onopen: (() => void) | null;
   onclose: ((event: { code: number; reason: string }) => void) | null;
   onerror: (() => void) | null;
