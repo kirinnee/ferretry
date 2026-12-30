@@ -1948,6 +1948,13 @@ describe('a program\u2019s question on its own page and the Requests window', ()
     expect(held()).toBe(false);
   });
 
+  it('the page of a watch that waits for a yes is its card too', async () => {
+    sight(true);
+    const watch = { type: 'yesno', raiser: 'loops', raiseKey: 'loops.watch:F12:ab12', request: 'own' };
+    const { atFirst, held } = await onScreen(watch);
+    expect([atFirst, held()]).toEqual([true, true]);
+  });
+
   it('out of sight it does not, and an ordinary question never does', async () => {
     sight(false);
     expect((await onScreen(COMMAND)).held()).toBe(false);

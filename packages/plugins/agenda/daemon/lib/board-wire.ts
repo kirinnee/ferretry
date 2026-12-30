@@ -1,5 +1,5 @@
 import type { AskFull, AskRow } from '@ferretry/core-asks/contract/v2';
-import { type AskItem, INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '@ferretry/core-asks/contract/v2';
+import { type AskItem, INPUT_LIST_WHY, inputListSubject } from '@ferretry/core-asks/contract/v2';
 
 /**
  * A v1-shaped item built from a v2 row or ask (C6, PLAN §13). The roll-up and the machine agenda keep their response
@@ -59,7 +59,7 @@ export function wireItem(row: AskRow, full?: AskFull): AskItem {
     source: 'agent-raised',
     sourceRef: null,
     // An input ask names a secret's target in its words: a list never carries them (relay-protocol §14), only the fixed sentences.
-    subject: secret ? INPUT_LIST_SUBJECT : row.title,
+    subject: secret ? inputListSubject(row.title) : row.title,
     why: secret ? INPUT_LIST_WHY : (full?.why ?? row.summary ?? row.title),
     howToResolve: secret ? 'Open it in the agenda.' : (full?.howToResolve ?? 'Open it in the agenda.'),
     waitingSince: row.at,
