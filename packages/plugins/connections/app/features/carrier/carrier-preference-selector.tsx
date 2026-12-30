@@ -46,7 +46,7 @@ import { TunnelProgram } from './tunnel-program.tsx';
 /** What each preference does, in plain words and as few as will do. */
 const CARRIER_PREFERENCE_DESCRIPTION: Readonly<Record<CarrierSetting, string>> = {
   default:
-    'This machine’s Cloudflare tunnel if it has one, else a relay: the first to answer. If neither answers, the address this device paired over.',
+    'Auto, because nothing was chosen: opens on what answers first, then moves once to the tunnel or to WebRTC as soon as that works. WebRTC asks Cloudflare’s public STUN server for the public address of this device and of the machine, and nothing else. Choose Relay only or Tunnel only to never use it. If nothing answers, the address this device paired over.',
   auto: 'Opens on what answers first. From a relay it moves once, to the tunnel or to WebRTC, as soon as that works.',
   direct: 'Straight to this machine’s own address. Works on the same network or over a VPN.',
   webrtc:
@@ -57,7 +57,7 @@ const CARRIER_PREFERENCE_DESCRIPTION: Readonly<Record<CarrierSetting, string>> =
 
 /** The same, in one line each: what a card says until "More" is pressed. The words Relay, WebRTC and tunnel stay; the reasons go behind "More". */
 const CARRIER_PREFERENCE_SHORT: Readonly<Record<CarrierSetting, string>> = {
-  default: 'Its tunnel if it has one, else a relay.',
+  default: 'Auto: whichever answers first, then a better way.',
   auto: 'Whichever answers first.',
   direct: 'This machine’s own address.',
   webrtc: 'Straight to the machine, also from elsewhere.',
@@ -169,7 +169,7 @@ const cannotRunReason = (sentence: string): string => sentence.replace(/^Tunnel:
 /** Said under Tunnel only for a machine whose tunnel is switched off. */
 const TUNNEL_OFF_NOTE = 'Off for this machine — tunnels are opt-in.';
 
-/** The settings that dial this machine's tunnel once it has one. The default does too (§15). */
+/** The settings that dial this machine's tunnel once it has one. The default is Auto, so it does too (§15). */
 export const walksTunnel = (setting: CarrierSetting): setting is 'default' | 'tunnel' | 'auto' =>
   setting === 'default' || setting === 'tunnel' || setting === 'auto';
 

@@ -4,7 +4,7 @@
  *
  * The shell owns the sealed session and the generated client; this owns which carrier each session's socket crosses:
  *
- * - **The walk** is the preference's order (`carrierOrder`; the unchosen default's is `DEFAULT_ORDER`, tunnel then relay): the daemon's own addresses of each kind in the daemon's
+ * - **The walk** is the preference's order (`carrierOrder`; nothing chosen is Auto's): the daemon's own addresses of each kind in the daemon's
  *   order, WebRTC through its dialer, a published tunnel, and the hosted relay last — reached only by exhaustion, and
  *   only when the daemon authored no rendezvous, so the directory never delays a direct-first attempt.
  * - **A published tunnel and the relay after it are RACED ONCE PER PAGE** (the default, and Auto): the first walk dials
@@ -78,7 +78,6 @@ import {
   type CarrierPreference,
   CARRIER_PREFERENCE_LABEL,
   carrierOrder,
-  DEFAULT_ORDER,
   DEFAULT_CARRIER_PREFERENCE,
 } from '../lib/carrier-preference.ts';
 import { ATTEMPT_LASTS_MS, type CarrierOutage, type ConnectionHealth } from '../lib/connection-health.ts';
@@ -393,8 +392,10 @@ const untriedProbe = (method: ConnectionMethod, detail: string): ConnectionProbe
 /** One walk's preference, and — when the preference leaves nothing to try — why. */
 interface WalkPlan {
   readonly preference: CarrierPreference;
-  /** The unchosen default: after the relay, the direct address this device paired over may carry the session. */
+  /** Nothing chosen (Auto by itself): after every other way, the direct address this device paired over may carry the session. */
   readonly fallsBackToPairedDirect: boolean;
+  /** Set when the walk reached that paired address as its LAST leg: a session on it stands in for the ways that did not carry. */
+  pairedLeg?: ConnectionMethod;
   why?: string;
   /** The relay is on but its address could not be determined (distinct from "no relay is offered"). */
   relayUndetermined?: boolean;
@@ -610,7 +611,7 @@ interface CarrierEntry {
   lookup: TunnelLookup | undefined;
 }
 
-const orderOf = (plan: WalkPlan) => (plan.fallsBackToPairedDirect ? DEFAULT_ORDER : carrierOrder(plan.preference));
+const orderOf = (plan: WalkPlan) => carrierOrder(plan.preference);
 
 export class CarrierRouter {
   readonly #entries = new Map<string, CarrierEntry>();
@@ -1208,7 +1209,7 @@ export class CarrierRouter {
     const preference = this.#preference(daemonId);
     return {
       preference,
-      fallsBackToPairedDirect: preference === 'relay' && this.deps.chosen?.(daemonId) === false,
+      fallsBackToPairedDirect: preference === 'auto' && this.deps.chosen?.(daemonId) === false,
     };
   }
 
@@ -1522,7 +1523,11 @@ export class CarrierRouter {
     // The unchosen default, and the relay carried nothing: the direct address this device paired over (that exact one;
     // nothing discovered, published later or guessed) is the last leg. A device with no such address gets no leg.
     const paired = plan.fallsBackToPairedDirect ? pairedDirect(daemon) : undefined;
-    if (paired !== undefined) yield this.#leg(daemon, paired, plan);
+    // Auto's own direct leg may be that very address and has been tried by now: it is not dialled a second time.
+    if (paired !== undefined && !authored.some(method => sameCarrier(method, paired))) {
+      plan.pairedLeg = paired;
+      yield this.#leg(daemon, paired, plan);
+    }
   }
 
   /**
@@ -1839,7 +1844,7 @@ export class CarrierRouter {
         // stands in for nothing that was ever offered, so no line says a relay failed. A relay that is ON but whose
         // address could not be read (the directory failed) IS a fallback, and says so with its own line.
         const noRelayOffered = plan.why === RELAY_UNAVAILABLE && plan.relayUndetermined !== true;
-        const standsIn = plan.fallsBackToPairedDirect && method.kind === 'direct' && !noRelayOffered;
+        const standsIn = plan.pairedLeg !== undefined && sameCarrier(method, plan.pairedLeg) && !noRelayOffered;
         const line = plan.relayUndetermined === true ? RELAY_UNDETERMINED_LINE : RELAY_FALLBACK_LINE;
         const answered = choiceFor([...passed, carrierProbe(method, { kind: 'answered', status: 101 })], plan);
         // The first race on the page decides, and every later walk shows what it decided (the walks waiting on it go on).
