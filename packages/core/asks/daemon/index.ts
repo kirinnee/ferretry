@@ -429,7 +429,15 @@ export default implementDaemon(manifest, {
           leadsNow: (raiseKey, leads) => v2.leadsNow(needer.id, raiseKey, leads),
           touchTopic: topic => topics.touch(topic),
           ...(needer.id === 'topics' ? { topicRoutes: objectRoutes.topics } : {}),
-          ...(needer.id === 'agenda' ? { itemJoinRoutes: objectRoutes.itemJoins } : {}),
+          ...(needer.id === 'agenda'
+            ? {
+                itemJoinRoutes: objectRoutes.itemJoins,
+                askedBack: {
+                  pending: (ferret?: string) => topics.pendingAsks(ferret),
+                  giveBack: (ref: AskRef, seen: string) => topics.giveBackAsked(ref, seen),
+                },
+              }
+            : {}),
           readTopic: topic => topics.readTopic(topic, { existing: false }),
           readAgenda: agenda => topics.readAgenda(agenda, { existing: false }),
           openTaskLinks: async (after, limit) => {

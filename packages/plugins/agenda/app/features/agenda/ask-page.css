@@ -1184,3 +1184,17 @@
 .fy-slot[data-slot='agenda.item-notes'] > .fy-panel > * {
   margin: var(--gap-sm) var(--ask-inset) 0;
 }
+/* What he asked back, and what the ferret answered on the item: two quiet lines over the item, which stands unchanged under them. */
+.fy-ask-asked {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs, 0.25rem);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fy-ask-asked__line {
+  margin: 0;
+}
+.fy-ask-asked__lead {
+  font-weight: 600;
+}

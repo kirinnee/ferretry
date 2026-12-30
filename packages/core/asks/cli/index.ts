@@ -198,7 +198,7 @@ export default implementCli(manifest, {
           return await topics(c => c.addItem(text(file), newItem === true, text(reason), json === true))(invocation);
         },
         'agenda answer <id> <text...>': goneVerb(
-          `\`fy agenda answer\` is gone: answer the owner by rewriting the item, ${ANSWER_ON_ITEM}: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f`,
+          `\`fy agenda answer\` is gone: answer the owner by rewriting the item, ${ANSWER_ON_ITEM}: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f; a question he asked back is answered ON the item: fy agenda reply <id> "<your answer>"`,
         ),
         'agenda show <id>': async invocation => {
           if (

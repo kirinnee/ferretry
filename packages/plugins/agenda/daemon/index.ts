@@ -2,6 +2,7 @@ import {
   AGENDA_PUSH_KIND,
   ASK_REFERENCE_SIGIL,
   AskIdSchema,
+  type AskRef,
   askBuzzPath,
   buzzBody,
   buzzTitle,
@@ -39,6 +40,7 @@ import {
   StateSeenStore,
 } from './adapters/state-stores.ts';
 import { AgendaModeService, adoptAgendaDefault } from './lib/agenda-mode.ts';
+import { ASKED_BACK_ID_PREFIX, ASKED_BACK_SWEEP_MS, AskedBackWatch } from './lib/asked-back-watch.ts';
 import { agendaArchiveKeeps } from './lib/archive-keeps.ts';
 import { agendaCompactionParts, agendaLaunchPart } from './lib/launch-parts.ts';
 import { stopBuzzKey, stopBuzzWords, worthABuzz } from './lib/buzz-policy.ts';
@@ -269,6 +271,61 @@ export default implementDaemon(manifest, {
      * Agenda's own (state/agenda/rest-nudges.json) and written before each send. The send is the turn-end check's: the same
      * Conversation port as `{ kind: 'agenda' }`, never reviving a stopped ferret, never the owner's words.
      */
+    /**
+     * THE QUESTION BACK (the owner asks something on an item instead of pressing): the item waits on its ferret, which is reminded ONCE at the first turn end
+     * after it was handed the question; the item then comes back to the owner by itself (ten minutes on at a turn end, the hour at the latest), with the
+     * honest line. A stopped ferret is never touched. The line is Agenda's own: with it off, nothing is typed and the item comes back all the same.
+     */
+    const askedBack = new AskedBackWatch(
+      {
+        pending: async ferret => (await asks.askedBack?.pending(ferret)) ?? [],
+        giveBack: async (item, seen) => (await asks.askedBack?.giveBack(item as AskRef, seen)) ?? false,
+        sends: async ferret => {
+          const read = await uses.conversation.current()?.sends(ferret as FerretId);
+          return (read?.sends ?? [])
+            .filter(send => send.withdrawn !== true)
+            .map(send => ({
+              sendId: send.sendId,
+              acceptedAt: send.acceptedAt,
+              message: send.message,
+              agenda: send.by?.feature === 'Agenda' || send.sendId.startsWith(ASKED_BACK_ID_PREFIX),
+            }));
+        },
+        running: async ferret => {
+          const summary = await ferrets.get(ferret as FerretId);
+          return summary !== undefined && summary.state !== 'stopped';
+        },
+        mayRemind: async ferret => {
+          if (!config().agendaNudge || uses.conversation.current() === undefined) return false;
+          const summary = await ferrets.get(ferret as FerretId);
+          return (
+            summary !== undefined &&
+            summary.state !== 'stopped' &&
+            summary.parent === undefined &&
+            !isBackground(summary) &&
+            ((await modeStore.recorded(ferret)) ?? config().agendaMode)
+          );
+        },
+        send: async (ferret, sendId, message) => {
+          const sent = await uses.conversation
+            .current()
+            ?.send(ferret as FerretId, { kind: 'agenda' }, { message, sendId, label: 'action' });
+          if (sent?.ok === false) throw new NudgeSendFailure(sent.error.code, sent.error.message);
+        },
+        now: () => Date.parse(String(clock.now())),
+        failed: (subject, error) =>
+          warn(`agenda could not give back a question to the owner (${subject}): ${String(error)}`),
+      },
+      BINARY_NAME,
+    );
+    kernel.jobs.add({
+      id: 'asked-back',
+      schedule: { every: milliseconds(ASKED_BACK_SWEEP_MS) },
+      run: async () => {
+        await askedBack.sweep();
+      },
+    });
+
     const restStore = new StateRestNudgeStore(state);
     const restNudger = new AgendaRestNudger(
       {
@@ -279,6 +336,7 @@ export default implementDaemon(manifest, {
         // Every ferret Ferrets still lists (stopped ones too: they can resume); a removed or archived one is not.
         roster: async () => (await ferrets.list()).map(ferret => ferret.id as string),
         enabled: () => config().agendaNudge,
+        asked: async () => new Set((await asks.askedBack?.pending())?.map(each => each.id) ?? []),
         rows: async () => await readRows(asks, { in: 'machine', state: ['open'] }),
         // Nothing is counted while Conversation is off: a count spent on a nudge that cannot be typed would be lost.
         running: async ferret => {
@@ -436,6 +494,11 @@ export default implementDaemon(manifest, {
         // A ferret's round ended: only one that finished its work is checked (an interrupted or failed round said nothing).
         'turn.ended': ({ ferret, outcome }) => {
           if (outcome !== 'completed') return;
+          void askedBack
+            .turnEnded(ferret)
+            .catch(error =>
+              warn(`agenda could not follow a question back at the end of a turn of ${ferret}: ${String(error)}`),
+            );
           void turnNudge
             .check(ferret)
             .catch(error => warn(`agenda could not check the end of a turn of ${ferret}: ${String(error)}`));

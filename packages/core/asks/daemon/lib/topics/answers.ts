@@ -26,6 +26,7 @@ import { type ObjectDb, planObject } from './statements.ts';
 import { numberOf, type StoredAgenda } from './service-parts.ts';
 import { planOpenActs } from '../hung/statements.ts';
 import { objectOf } from './write-parts.ts';
+import { holdsQuestion } from './question-words.ts';
 import type { TopicsContext } from './context.ts';
 import type { Told } from '../service.ts';
 
@@ -100,7 +101,12 @@ export async function answerAgenda(
     if (unmatched !== undefined) throw new AskRefusedError(unmatched, 'invalid');
   };
   if (parsed.reply.type !== 'later') {
-    const answer = late ? { effect: 'ask-again' as const, text: late, version } : answerOfReply(parsed.reply, version);
+    // Words alone that ask something back do not end the item: it stays open and waits on its ferret, who answers on it (`asked-back.ts`).
+    const answer = late
+      ? { effect: 'ask-again' as const, text: late, version }
+      : parsed.reply.type === 'words' && holdsQuestion(parsed.reply.text)
+        ? { effect: 'needs-info' as const, text: parsed.reply.text, version }
+        : answerOfReply(parsed.reply, version);
     return await ctx.deps.asks.answerAgenda(caller, ref, answer, parsed.etag, meta, check);
   }
   // A later with no time returns after LATER_DEFAULT_DAYS (the asks service sets it); the time recorded is what comes back.

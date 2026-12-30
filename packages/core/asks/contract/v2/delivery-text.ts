@@ -53,6 +53,13 @@ export function deliveryText(
     choiceLabel === undefined ? undefined : lineOf(choiceLabel),
   );
   if (item === undefined) return text;
+  // A question back on an item does not end it: the ferret answers ON the item, which leaves its question and options as they are.
+  const how =
+    answer.effect === 'needs-info'
+      ? [
+          `To answer: fy agenda reply ${ref} "<your answer>" (the question and its options stay as they are). If their words settle it, finish the item as you would: fy agenda done ${ref}.`,
+        ]
+      : [];
   const valuesOfField = (id: string): readonly string[] => {
     // A field may be named like an Object property (`constructor`): only the form's own values count.
     const value = answer.values !== undefined && Object.hasOwn(answer.values, id) ? answer.values[id] : undefined;
@@ -63,7 +70,9 @@ export function deliveryText(
   const added = askedLines(item, question =>
     question.id === undefined ? [...pressed, ...Object.values(answer.values ?? {}).flat()] : valuesOfField(question.id),
   );
-  return added.length === 0 ? text : [text, '', ...added].join('\n');
+  return added.length + how.length === 0
+    ? text
+    : [text, '', ...added, ...(added.length > 0 && how.length > 0 ? [''] : []), ...how].join('\n');
 }
 
 function told(

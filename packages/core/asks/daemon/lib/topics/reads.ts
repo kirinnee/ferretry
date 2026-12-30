@@ -45,6 +45,7 @@ import {
 } from './existing.ts';
 import { endOf, joinFactOf } from './joining.ts';
 import { joinsOfRead } from './joining-items.ts';
+import { askedOfRead } from './asked-back.ts';
 import { planPreviousBody, planPreviousStamp, previousAgenda, previousOf, previousTopic } from './previous.ts';
 import { type ObjectDb, type AgendasBefore, planAgendasOf, planObject, projectionOf } from './statements.ts';
 import {
@@ -191,6 +192,7 @@ export async function readAgenda(
     ...(object.answering === null ? {} : { answering: true as const }),
     ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
     ...(await joinsOfRead(ctx, row)),
+    ...(await askedOfRead(ctx, row)),
     topic,
     agenda: {
       title: row.title,

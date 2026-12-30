@@ -55,8 +55,23 @@ export type TopicRouteKey = (typeof TOPIC_ROUTE_KEYS)[number];
  * Joining agenda items and taking a join back. The Agenda plugin declares and mounts them, for it is the one that shows items; the handlers are
  * Asks' own and reach that plugin through {@link AsksApiV2.itemJoinRoutes}.
  */
-export const ITEM_JOIN_ROUTE_KEYS = ['POST /v1/agendas/:id/merge', 'POST /v1/agendas/:id/unmerge'] as const;
+export const ITEM_JOIN_ROUTE_KEYS = [
+  'POST /v1/agendas/:id/merge',
+  'POST /v1/agendas/:id/unmerge',
+  // The ferret answers a question back on the item itself (`fy agenda reply`): the same part declares it, Asks does it.
+  'POST /v1/agendas/:id/reply',
+] as const;
 export type ItemJoinRouteKey = (typeof ITEM_JOIN_ROUTE_KEYS)[number];
+
+/** A question the owner asked back that waits on the ferret now, for the part that reminds it: the item, its title, its ferret and when he asked. */
+export interface PendingAsk {
+  readonly id: string;
+  readonly title: string;
+  /** The ferret it waits on. */
+  readonly ferret: string;
+  /** The instant of his newest question. */
+  readonly askedAt: string;
+}
 
 /** What a notice is: a raise without a question's shape (no kind, options or fields). */
 export type NoticeInput = Omit<RaiseInput, 'kind' | 'options' | 'fields'>;
@@ -249,6 +264,16 @@ export interface AsksApiV2 {
   topicRoutes?: { readonly [K in TopicRouteKey]: RouteHandler };
   /** The handlers of {@link ITEM_JOIN_ROUTE_KEYS}: ONLY the Agenda plugin's view has them (it mounts them under its own manifest). */
   itemJoinRoutes?: { readonly [K in ItemJoinRouteKey]: RouteHandler };
+  /**
+   * The questions the owner asked back that wait on a ferret's answer, and the give-back of one it never answered. ONLY the Agenda plugin's view has
+   * them: it knows when a ferret's turn ended, and says so here (`daemon/lib/topics/asked-back.ts`).
+   */
+  askedBack?: {
+    /** The open items waiting on an answer to a question back; of one ferret, or of all when none is named. */
+    pending(ferret?: string): Promise<readonly PendingAsk[]>;
+    /** The item comes back to the owner with the honest line; `seen` is the instant of the newest question. Whether it came back. */
+    giveBack(ref: AskRef, seen: string): Promise<boolean>;
+  };
   /** Live topic fields, readable by any plugin. Absence of autonomy means the owner has not answered. */
   topicFields?(
     topic: AskRef,
