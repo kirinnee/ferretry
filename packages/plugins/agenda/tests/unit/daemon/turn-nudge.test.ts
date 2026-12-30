@@ -908,7 +908,11 @@ describe('an answer that stands only in the chat', () => {
     expect(off.sent[0]).toContain('stands only in this chat');
     expect(off.sent[0]).not.toMatch(/topic/iu);
     expect(answerNudgeMessage('fy', false)).not.toMatch(/topic/iu);
-    expect(answerNudgeMessage('fy', false)).toContain('If your reply holds no answer');
+    // Asked what is still needed, a ferret names its open items in the chat: that answer goes on no new item.
+    for (const topics of [true, false])
+      expect(answerNudgeMessage('fy', topics)).toEndWith(
+        ' If your reply holds no answer, result or question, or only names items that are open already, do nothing.',
+      );
   });
 
   test('the same turn that wrote on the agenda gets none: add, put, edit, done, topic new, topic put or an ask tool', async () => {

@@ -392,7 +392,7 @@ describe('fy agenda all', () => {
   test('the page ends on where the answer goes, last, with and without topics; a helper’s page does not carry it', async () => {
     const last = (page: string): string => page.trimEnd().split('\n').at(-1) ?? '';
     const said =
-      'Only what stands on the agenda is guaranteed to reach the owner, this chat may never be read: put your answer on an item (`fy agenda add --file f`, or `put` on an open one) BEFORE you write it here.';
+      'Only what stands on the agenda is guaranteed to reach the owner, this chat may never be read: put your answer on an item (`fy agenda add --file f`, or `put` on an open one) BEFORE you write it here. One that only names items that are open already needs none.';
     expect(last(await agendaAll(world(SIX).client, options()))).toBe(said);
     expect(last(await agendaAll(world([]).client, options()))).toBe(said);
     const helper = await agendaAll(world(SIX).client, options({ helper: true }));
