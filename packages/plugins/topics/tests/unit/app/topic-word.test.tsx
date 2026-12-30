@@ -64,7 +64,7 @@ describe('how a topic runs, on its page', () => {
     expect([wordOn(here), pressedOn(here)]).toEqual(['ask', ['Ask me first']]);
     // The one word is the lead's right to merge as well: whoever presses reads that, on either side.
     expect(here.querySelector('[data-topic-word]')?.textContent).toContain(
-      'comes to you first, and the lead is told to ask before it merges',
+      'comes to you first, and the lead is told to ask before it merges. With Keep going they do both without asking.',
     );
 
     await click(here, { text: 'Keep going' });

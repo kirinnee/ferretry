@@ -233,7 +233,11 @@ export class AsksSpecAsks implements SpecAsks {
     return { ...seen, ...(alsoAsks === undefined ? {} : { alsoAsks }) };
   }
 
-  async takeBack(entry: string, note: string): Promise<{ readonly id: string } | 'busy' | undefined> {
+  async takeBack(
+    entry: string,
+    note: string,
+    reason: 'superseded' | 'withdrawn' = 'superseded',
+  ): Promise<{ readonly id: string } | 'busy' | undefined> {
     const [row] = await this.rows(entry, ['open']);
     const read = row === undefined ? undefined : await this.asks.show(row.id);
     if (row === undefined || read === undefined) return undefined;
@@ -241,7 +245,7 @@ export class AsksSpecAsks implements SpecAsks {
     const closed = await this.asks.closeIfRevision(
       row.id,
       read.version,
-      { reason: 'superseded', note },
+      { reason, note },
       { requestId: requestIdOf('spec-take-back', row.id, String(read.version)) },
     );
     return closed.consumed ? { id: row.id } : 'busy';

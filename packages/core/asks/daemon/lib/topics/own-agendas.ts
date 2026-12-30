@@ -8,9 +8,13 @@
 
 import type { AskId, TopicRead } from '../../../contract/v2/index.ts';
 import { idText } from '../store/rows.ts';
+import { STANDING_OF_SQL } from '../../find/plans.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
+import { joinsOfRead } from './joining-items.ts';
+import { STANDS_MARKS } from './standing-items.ts';
 import { neighbourTopics, type NeighbourTopics } from './neighbours.ts';
 import { readTopic, topics as topicRows } from './reads.ts';
+import { numberOf } from './service-parts.ts';
 import { othersTopics } from './topic-writes.ts';
 
 /** The most open items one read gives: a ferret holds a handful, and the page that asks lists a dozen. */
@@ -65,6 +69,35 @@ export async function ownAgendas(ctx: TopicsContext, by: string): Promise<readon
   const open = await store.rows<Row>({ sql: OPEN, params: [by, OWN_AGENDAS_LISTED] });
   const answered = await store.rows<Row>({ sql: ANSWERED, params: [by, OWN_ANSWERED_LISTED] });
   return [...open.map(row => itemOf(row, 'open')), ...answered.map(row => itemOf(row, 'answered'))];
+}
+
+/** The most questions of its own that stand with another ferret's one read names. */
+const OWN_STANDING = 20;
+
+/** A question of the ferret that the owner is asked on another ferret's item: neither open nor answered, so no list of its own holds it. */
+interface OwnStanding {
+  readonly id: AskId;
+  readonly title: string;
+  /** The item it is asked on, and whose that is. */
+  readonly with: AskId;
+  readonly of: string;
+}
+
+/** The questions `by` asks with another ferret's open one, the newest first. */
+export async function ownStanding(ctx: TopicsContext, by: string): Promise<readonly OwnStanding[]> {
+  const { store, nameOf } = ctx.deps;
+  const rows = await store.rows<{ id: number }>({ sql: STANDING_OF_SQL, params: [STANDS_MARKS, by, OWN_STANDING] });
+  const found = await Promise.all(
+    rows.map(async ({ id }) => {
+      const mine = await store.ask(id);
+      const end = mine === undefined ? undefined : (await joinsOfRead(ctx, mine)).joinedInto;
+      const other = end === undefined ? undefined : await store.ask(numberOf(end));
+      if (mine === undefined || other === undefined) return [];
+      const name = other.from_ferret === null ? undefined : await nameOf?.(other.from_ferret).catch(() => undefined);
+      return [{ id: idText(id), title: mine.title, with: idText(other.id), of: name ?? 'another ferret' }];
+    }),
+  );
+  return found.flat();
 }
 
 /** The most open topics one read gives back whole: the page that asks lists a dozen and names the rest. */

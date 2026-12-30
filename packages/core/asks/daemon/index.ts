@@ -126,6 +126,7 @@ export default implementDaemon(manifest, {
       store,
       redaction: kernel.redaction,
       reach: context.reach,
+      nameOf: async ferret => await callName(ferret),
       lineage: { isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret) },
       clock: {
         now,
@@ -291,6 +292,17 @@ export default implementDaemon(manifest, {
       ['asks-whose-tick', { every: milliseconds(SNOOZE_WAKE_MS) }],
     ] as const)
       kernel.jobs.add({ id, schedule, run: async () => void (await itemsToTheirFerrets(whose)) });
+    // A question that stands with another's: what its ferret did not hear is told, and it is open again when the other closed without an answer. One
+    // indexed read when nothing stands.
+    for (const [id, schedule] of [
+      ['asks-standing', { onceAfterStart: true }],
+      ['asks-standing-tick', { every: milliseconds(SNOOZE_WAKE_MS) }],
+    ] as const)
+      kernel.jobs.add({
+        id,
+        schedule,
+        run: async () => void (await topics.standingPass(warn)),
+      });
     // Archives a crash stopped before their second activity read (only rows still marked `verify_pending`): once at start, then on
     // the housekeeping lane under the Pacer like the retention work. One indexed read when nothing is marked.
     for (const [id, schedule] of [
@@ -463,11 +475,13 @@ export default implementDaemon(manifest, {
             }
             return { links, next: page.next };
           },
+          standingItems: ferret => v2.standingItems(ferret),
           decisionOf: ref =>
             decisionOf(
               { readAgenda: id => topics.readAgenda(id, { existing: false }), ferretsOf: context.ferretsOf },
               ref,
             ),
+          ...(needer.id === 'agenda' ? { endStanding: ref => topics.endStanding(ref) } : {}),
           ...(needer.id === 'board' ? { addFact: (ref, fact, meta) => topics.addFact(ref, fact, meta) } : {}),
           raiseRequest: (input, meta) => requests.raise(needer.id, input, meta),
           endRequest: (ref, reason, meta) => requests.end(needer.id, ref, reason, meta),
