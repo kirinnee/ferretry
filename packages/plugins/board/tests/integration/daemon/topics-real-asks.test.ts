@@ -261,11 +261,15 @@ describe('a task nobody works on, over Asks’ real items', () => {
   test('is not named while an item of the ferret that ended waits for the owner, and is once it was answered or closed', async () => {
     const w = await ended();
     const topic = await topicOf('Rain barrels');
-    for (const id of ['F71', 'F72', 'F73', 'F74']) await w.put(id);
+    for (const id of ['F71', 'F72', 'F73', 'F74', 'F75', 'F76']) await w.put(id);
     const answered = await raise(topic.id, 'Which barrel is it?', ['F71']);
     const closed = await raise(topic.id, 'How deep is the pond?', ['F72']);
     // One that only tells wakes nobody.
     await raise(topic.id, 'The hose is mended', ['F73'], [{ action: GOT_IT, after: 'Nothing.' }]);
+    // One item about two tasks, which the owner put on Later: it comes back by the clock.
+    const later = await raise(topic.id, 'Where do the bulbs go?', ['F75', 'F76']);
+    const put = { etag: later.etag, reply: { type: 'later' } };
+    expect((await send('POST', `/v1/agendas/${later.id}/answer`, human, put)).status).toBe(200);
     w.ends();
     expect(await w.named()).toEqual(['F73', 'F74']);
 

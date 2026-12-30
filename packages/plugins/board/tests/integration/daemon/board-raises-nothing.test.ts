@@ -26,15 +26,15 @@ type Answer = { readonly status: number; readonly body: string };
 const okay = (answer: Answer): void => expect(answer.status === 200 ? 'ok' : answer.body).toBe('ok');
 
 /** What outlives the daemon: the agenda, the ferrets and what was said to them, the clock. */
-const outside = (agenda = true) => {
+const outside = (agenda = true, asksFirst = true) => {
   const clock = fixedClock('2026-12-08T12:00:00.000Z');
   const ferrets = new FakeFerrets();
   Object.assign(ferrets, { rosterComplete: async () => true });
   ferrets.add({ id: LEAD, name: 'sky', folder: '/work/f0' });
   ferrets.add({ id: FERRET, name: 'nova', folder: FOLDER });
   return {
-    /** Whether the Agenda is on. */
-    agenda,
+    /** Whether the Agenda is on, and whether the owner said "Ask me first" on the topic. */
+    ...{ agenda, asksFirst },
     ...{ clock, ferrets, store: new StubAsksV2Store(), talk: fakeConversation({ now: () => clock.now() as Instant }) },
     /** What Asks was told of each item: the question for a yes is seen on a ferret's item alone. */
     metas: new Map<string, RaiseMeta & { readonly agenda: AgendaRaise['agenda'] }>(),
@@ -50,6 +50,7 @@ type Booted = Awaited<ReturnType<typeof boot>>;
 type Kept = Outside & { readonly cards?: Booted['cards']; readonly id?: string };
 const started = async (kept: Kept) => {
   const { clock, ferrets, store, talk, metas, told, wroteOn } = kept;
+  const word = kept.asksFirst ? { autonomy: 'ask' } : {};
   const base = await boot({
     pluginInventory: () => [{ id: 'agenda', version: '5.0.0', core: false, on: kept.agenda }],
     ...{ clock, store, ...(kept.cards === undefined ? {} : { cards: kept.cards }) },
@@ -66,8 +67,8 @@ const started = async (kept: Kept) => {
               return id;
             };
           // The owner said "Ask me first" on the topic: every plan of it is theirs.
-          if (name === 'readTopic') return async () => ({ state: 'open', topic: { autonomy: 'ask' } });
-          if (name === 'topicFields') return async () => ({ autonomy: 'ask', pinned: [], title: 'Garden' });
+          if (name === 'readTopic') return async () => ({ state: 'open', topic: word });
+          if (name === 'topicFields') return async () => ({ ...word, pinned: [], title: 'Garden' });
           if (name === 'readAgenda')
             return async (id: string) => {
               const meta = metas.get(id);
@@ -75,7 +76,7 @@ const started = async (kept: Kept) => {
               const seen = meta.onItemOnly === true ? { onItemOnly: true } : {};
               return { id, agenda: meta.agenda, ...seen, ...(wroteOn.has(id) ? { talk: 1 } : {}) };
             };
-          if (name === 'topicFields') return async () => ({ autonomy: 'ask', pinned: [], title: 'Garden' });
+          if (name === 'topicFields') return async () => ({ ...word, pinned: [], title: 'Garden' });
           if (name === 'tell')
             return async (ferret: string, line: string, sendId: string) => {
               if (told.has(sendId)) return 'known';
@@ -542,22 +543,23 @@ describe('a task nobody works on, as the Warden asks for them', () => {
     return (await w.board().orphanedCards()).cards.map(card => card.id as string);
   };
 
-  test('one at work whose ferret ended is named; one whose plan waits for a yes is not, for there is nothing to work on yet', async () => {
-    const atWork = await world();
-    await atWork.put({ kind: 'make', stage: 'work', triage: triage() });
-    await atWork.store.write(
-      atWork.id as never,
-      async current => ({ task: { ...current, assignee: FERRET } as never, result: undefined }) as never,
-    );
-    stopped(atWork, FERRET, 'nova', { kind: 'warden' });
-    expect(await named(atWork)).toEqual([atWork.id]);
-    await atWork.host.stop();
-    for (const sends of [sendsPlan, sendsDesign]) {
-      const w = await world();
-      await sends(w);
-      stopped(w, FERRET, 'nova', { kind: 'warden' });
-      expect(await named(w)).toEqual([]);
-      await w.host.stop();
-    }
+  test('one at work whose ferret ended is named, and so is one whose plan or design waits on no item, whoever says the yes', async () => {
+    const atWork = async (w: World): Promise<void> => {
+      await w.put({ kind: 'make', stage: 'work', triage: triage() });
+      const taken = async (current: unknown) => ({
+        task: { ...(current as Task), assignee: FERRET },
+        result: undefined,
+      });
+      await w.store.write(w.id as never, taken as never);
+    };
+    for (const asksFirst of [true, false])
+      for (const has of [atWork, sendsPlan, sendsDesign]) {
+        const w = await world(outside(true, asksFirst));
+        await has(w);
+        expect(await named(w)).toEqual([]);
+        stopped(w, FERRET, 'nova', { kind: 'warden' });
+        expect(await named(w)).toEqual([w.id]);
+        await w.host.stop();
+      }
   });
 });
