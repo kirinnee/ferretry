@@ -5,15 +5,11 @@
  * nothing is asked twice.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { type AskId, AskFerretStoppedError, type ItemDocument } from '../../../../contract/v2/index.ts';
-import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
+import { type AskId, type ItemDocument } from '../../../../contract/v2/index.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { joinedByAnOlderBuild } from '../../../support/daemon/joined-by-an-older-build.ts';
 
-/** The ledger's name for a question that hangs on an item (`hung/statements.ts`). */
-const HOLDS = '#holds';
-const HOUR = 3_600_000;
 const START = Date.UTC(2026, 11, 30, 9, 0, 0);
 interface Facts {
   readonly project?: string;
@@ -175,8 +171,6 @@ const pair = async (mineShape: Shape = {}, theirShape: Shape = {}) => {
   return { mine, theirs };
 };
 /** What is told to Mara about the item of Theo. */
-const heard = async (theirs: string) =>
-  (await sentTo('mara', `^${theirs}`)).filter(each => each.id.startsWith('stands:'));
 
 const waitsOn = async (id: string) =>
   String((await rows('SELECT waiting FROM asks WHERE id = ?', [num(id)]))[0]?.waiting);
@@ -250,6 +244,7 @@ describe("a question that stood with another ferret's opens again at its own fer
     expect(await pass()).toBe(0);
     expect(await pass()).toBe(0);
     const joined = await pair();
+    await plainJoin(joined.mine);
     await write(
       `UPDATE ask_versions SET content_json = json_set(content_json, '$.tidy.by', 'boss') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)`,
       num(joined.mine),
@@ -483,7 +478,17 @@ describe('asking back is no answer', () => {
   test('an asking back first and an answer after it: both are found, in that order, and the question stays closed', async () => {
     const { mine, theirs } = await pair();
     await askBack(theirs);
-    await answer(theirs);
+    // Its ferret wrote a new round after the asking back, and the owner answered that.
+    tick += 1;
+    const { etag } = await read(theirs);
+    const next = document(await topicOf('theo'), {
+      title: 'Which seeds go there',
+      options: [{ label: 'Beans' }, { label: 'Peas' }],
+      recommended: 'Beans',
+      now: `It goes south. ${signs()}\n\nPick the seeds.`,
+    });
+    await topics.replaceItem('asks', theirs, { etag, item: next } as never, meta('theo'));
+    await answer(theirs, { type: 'choice', choice: 'beans', text: 'beans please' });
     await unheardAnswer(mine);
     expect(await pass()).toBe(2);
     expect(await stateOf(mine)).toBe('archived');
@@ -749,14 +754,18 @@ describe('where the opened question stands', () => {
       `${String(num(hanging.theirs))}/${String(num(plan)).padStart(12, '0')}/yes`,
       num(plan),
     );
-    const before = [asRequest.theirs, hanging.theirs].map(async each => (await read(each)).etag);
-    const etags = await Promise.all(before);
+    const stored = async (id: string) =>
+      (
+        await rows(
+          'SELECT a.version AS v, o.body_json AS body FROM asks a JOIN ask_objects o ON o.ask_id = a.id WHERE a.id = ?',
+          [num(id)],
+        )
+      )[0];
+    const etags = await Promise.all([asRequest.theirs, hanging.theirs].map(stored));
     expect(await pass()).toBe(2);
     expect(await stateOf(asRequest.mine)).toBe('open');
     expect(await stateOf(hanging.mine)).toBe('open');
-    expect(await Promise.all([asRequest.theirs, hanging.theirs].map(async each => (await read(each)).etag))).toEqual(
-      etags,
-    );
+    expect(await Promise.all([asRequest.theirs, hanging.theirs].map(stored))).toEqual(etags);
     await write("DELETE FROM raise_keys WHERE raiser = '#holds'");
   });
 });
@@ -832,12 +841,13 @@ describe('a join that did not stand and was answered at its end', () => {
   test('the end became a Request and the owner approved it: the question opens and hears nothing of the approval', async () => {
     const { mine, theirs } = await pair();
     await plainJoin(mine);
+    await answer(theirs);
+    // The other became a Request after the answer landed without its tell.
     await write(
       "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, ?, 'request', '2027-01-02T00:00:00.000Z', 'late')",
       num(theirs),
       JSON.stringify({ kind: 'other', default: 'no', yes: ['north'] }),
     );
-    await answer(theirs);
     expect(await pass()).toBe(1);
     expect(await stateOf(mine)).toBe('open');
     expect(await handedOf('mara', theirs)).toEqual([]);
@@ -917,8 +927,10 @@ describe('many at once, and rest', () => {
   test('a look over many marks that stay is cheap: one look takes this long', async () => {
     facts.theo = { project: 'garden', parent: 'mara' };
     for (let each = 0; each < 40; each += 1) {
-      const { mine } = await pair();
+      const { mine, theirs } = await pair();
       await plainJoin(mine);
+      // Room for the next one: a ferret may have twenty open at once.
+      await write("UPDATE asks SET state = 'dismissed' WHERE id = ?", num(theirs));
     }
     const started = performance.now();
     expect(await pass()).toBe(0);
