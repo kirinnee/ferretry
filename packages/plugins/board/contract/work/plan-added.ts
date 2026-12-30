@@ -8,15 +8,19 @@ import type { PlacePlanLine } from '@ferretry/core-asks/contract';
  * The section belongs to the plugins. For each new version it is taken out of the text and written anew from what they say then: with nothing to say
  * it is gone, so no plan asks the owner about something that no longer holds.
  */
-export const ADDED_SECTION = 'Also in this plan';
+export const ADDED_SECTION = 'Where it stands';
+/** What the section was called before: a stored plan has it, and a rewrite takes it out and writes the new one, never both. */
+const OLD_ADDED_SECTION = 'Also in this plan';
+/** The plan's own section the lines stand right behind: what the plan is for, so the first thing read after it is where it stands. */
+const GOAL_SECTION = 'Goal';
 
 const NEW = ' (new)';
 /** A line under the heading that the section is made of: a row, or nothing. */
 const OWN_LINE = /^(?:- .*)?$/u;
 
-/** Where the section's heading stands, however the line ends; -1 when there is none. */
+/** Where the section's heading stands, by either of its names and however the line ends; -1 when there is none. */
 const headingAt = (lines: readonly string[]): number =>
-  lines.findIndex(line => line.trimEnd() === `## ${ADDED_SECTION}`);
+  lines.findIndex(line => [ADDED_SECTION, OLD_ADDED_SECTION].some(name => line.trimEnd() === `## ${name}`));
 const isOwnLine = (line: string | undefined): boolean => OWN_LINE.test((line ?? '').trimEnd());
 
 /** The text without the section: its heading and the rows right under it. Every other line stays as it was written. */
@@ -26,21 +30,29 @@ const withoutAdded = (markdown: string): string => {
   if (from < 0) return markdown;
   let to = from + 1;
   while (to < lines.length && isOwnLine(lines[to])) to += 1;
-  return `${[...lines.slice(0, from), ...lines.slice(to)].join('\n').trimEnd()}\n`;
+  // A plan that has both names (an old section the plugin wrote and a new one) loses both.
+  return withoutAdded(`${[...lines.slice(0, from), ...lines.slice(to)].join('\n').trimEnd()}\n`);
 };
 
-/** The plan with these lines at its end and no older ones; a plan that never had any, and gets none, stays the same to the letter. */
-export const withAdded = (markdown: string, lines: readonly PlacePlanLine[]): string =>
-  lines.length === 0
-    ? withoutAdded(markdown)
-    : [
-        withoutAdded(markdown).trimEnd(),
-        '',
-        `## ${ADDED_SECTION}`,
-        '',
-        ...lines.map(line => `- ${line.text}${line.decision === true ? NEW : ''}`),
-        '',
-      ].join('\n');
+/**
+ * The plan with these lines right behind its `## Goal` section (at its end when it has none) and no older ones; a plan that never had any, and
+ * gets none, stays the same to the letter.
+ */
+export function withAdded(markdown: string, lines: readonly PlacePlanLine[]): string {
+  const bare = withoutAdded(markdown);
+  if (lines.length === 0) return bare;
+  const section = [
+    `## ${ADDED_SECTION}`,
+    '',
+    ...lines.map(line => `- ${line.text}${line.decision === true ? NEW : ''}`),
+    '',
+  ];
+  const all = bare.split('\n');
+  const goal = all.findIndex(line => line.trimEnd() === `## ${GOAL_SECTION}`);
+  const next = goal < 0 ? -1 : all.findIndex((line, at) => at > goal && /^## /u.test(line));
+  if (next < 0) return [bare.trimEnd(), '', ...section].join('\n');
+  return [all.slice(0, next).join('\n').trimEnd(), '', ...section, all.slice(next).join('\n')].join('\n');
+}
 
 /** The section's rows, in their words, each with whether it is a decision the owner has not made. */
 export const addedIn = (markdown: string): readonly PlacePlanLine[] => {

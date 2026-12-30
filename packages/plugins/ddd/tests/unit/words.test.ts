@@ -44,7 +44,9 @@ const biggest: Mark = {
 describe('what ddd says', () => {
   test('inside: a tag, one plan line that is no decision, and what the context is', () => {
     expect(tagOf(inside)).toEqual({ text: 'Orders', means: 'Stands in the bounded context Orders' });
-    expect(planLinesOf(inside)).toEqual([{ text: 'Stays in Orders.' }]);
+    expect(planLinesOf(inside)).toEqual([
+      { text: 'Stays in Orders: What a customer asked for, from the basket to the delivery day.' },
+    ]);
     expect(pageLines(inside)).toEqual([
       'Orders: What a customer asked for, from the basket to the delivery day.',
       'What belongs to it: services/orders, web/checkout',
@@ -54,9 +56,26 @@ describe('what ddd says', () => {
 
   test('a step over the border is a decision of its own in the plan, and stands on the page', () => {
     expect(planLinesOf(over)).toEqual([
-      { text: 'Stands in Orders.' },
+      { text: 'Stands in Orders: What a customer asked for, from the basket to the delivery day.' },
       { text: 'Crosses into Stock: needs the free amount', decision: true },
+      { text: 'Door into Stock: services/stock/api' },
     ]);
+    // A step into a part the contexts name no door for says so; the crossing line itself is the same to the letter.
+    const noDoor: Mark = { ...over, crossings: [{ context: 'Payments', why: 'takes the money' }] };
+    expect(planLinesOf(noDoor).map(line => line.text)).toEqual([
+      'Stands in Orders: What a customer asked for, from the basket to the delivery day.',
+      'Crosses into Payments: takes the money',
+      'Door into Payments: no door named yet',
+    ]);
+    // Five crossings fill the six lines: none is left out, the doors are.
+    const five: Mark = {
+      ...over,
+      crossings: Array.from({ length: 5 }, (_, at) => ({ context: 'Stock', why: `w${String(at)}` })),
+    };
+    const lines = planLinesOf(five).map(line => line.text);
+    expect(lines).toHaveLength(6);
+    expect(lines.filter(line => line.startsWith('Crosses into Stock:'))).toHaveLength(5);
+    expect(lines.some(line => line.startsWith('Door into'))).toBe(false);
     expect(pageLines(over).at(-1)).toBe('Crosses into Stock: needs the free amount');
     expect(pageLines(over)).not.toContain('Stands in Orders.');
     const many = Array.from({ length: CONTEXT_LIMITS.crossings + 2 }, (_, at) => ({
@@ -79,6 +98,7 @@ describe('what ddd says', () => {
     const text = workText(over, 'F12', 'fy');
     for (const part of [
       'F12 stands in the context Orders of this project. Stay inside it.',
+      'Begin each step of your plan\'s Approach with its context: "Orders: …".',
       'Folders: services/orders, web/checkout',
       'May use: Stock (for the free amount of a thing, through services/stock/api)',
       'Named crossings: Stock (needs the free amount)',
@@ -98,7 +118,8 @@ describe('what ddd says', () => {
 
   test('what the plan names is agreed, and what it does not name is asked for again', () => {
     const mark: Mark = { ...over, crossings: [...over.crossings, { context: 'Payments', why: 'takes the money' }] };
-    const named = '## Also in this plan\n\n- Stands in Orders.\n- Crosses into Stock: needs the free amount (new)\n';
+    const named =
+      '## Where it stands\n\n- Stands in Orders: What a customer asked for.\n- Crosses into Stock: needs the free amount (new)\n- Door into Stock: no door named yet\n';
     expect(agreedIn(mark, named).crossings).toEqual(over.crossings);
     expect(agreedIn(mark, named.replace(' (new)', '')).crossings).toEqual([]);
     expect(agreedIn(mark, undefined).crossings).toEqual([]);

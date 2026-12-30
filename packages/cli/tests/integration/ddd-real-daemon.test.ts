@@ -50,9 +50,14 @@ describe('ddd on', () => {
     const stands = (await ran('f1', 'ddd', id)).out;
     for (const word of ['Orders', 'Stock', 'needs the free amount']) expect(stands).toContain(word);
     await plan(id);
-    expect(await markdown(id)).toEndWith(
-      '## Also in this plan\n\n- Stands in Orders.\n- Crosses into Stock: needs the free amount (new)\n',
+    const stored = await markdown(id);
+    expect(stored).toContain(
+      '## Where it stands\n\n- Stands in Orders: What a customer asked for, up to the delivery day.\n- Crosses into Stock: needs the free amount (new)\n- Door into Stock: no door named yet\n',
     );
+    // Right behind the goal, before the other sections.
+    expect(stored.indexOf('## Goal')).toBeLessThan(stored.indexOf('## Where it stands'));
+    expect(stored.indexOf('## Where it stands')).toBeLessThan(stored.indexOf('## Done when'));
+    expect(stored).not.toContain('Also in this plan');
 
     // What the page of the task, and of an item about it, reads; it is the owner's and the task's own ferrets'.
     const page = await daemon.call('GET', `/v1/ddd/marks/${id}`);
@@ -73,6 +78,8 @@ describe('ddd on', () => {
     // It stays inside after all: the next version of the plan takes the crossing back.
     await ran('f1', 'ddd', 'set', id, 'Orders');
     await plan(id);
-    expect(await markdown(id)).toEndWith('## Also in this plan\n\n- Stays in Orders.\n');
+    expect(await markdown(id)).toContain(
+      '## Where it stands\n\n- Stays in Orders: What a customer asked for, up to the delivery day.\n',
+    );
   });
 });

@@ -73,14 +73,14 @@ An item Ferretry itself asks about a ferret (a permission, a merge) takes none a
 The plan, the ferret and the reviewer hear it through the general places ([places.md](places.md)); a page shows it in a slot it offers to every
 plugin. So Board, Agenda and Topics do not know this plugin, and with it off no page asks for anything.
 
-| Place        | What stands there                                                                                                 |
-| ------------ | ----------------------------------------------------------------------------------------------------------------- |
-| Page         | a small section on a task, a topic and an item: what the context is, its folders, what it may use, each crossing  |
-| Plan         | "Stays in Orders.", or one line for each crossing: a **new decision**, so that the owner's yes covers it          |
-| Ferret       | where it stands, what it may use, what is agreed, and how to say a crossing before the yes                        |
-| Reviewer     | the same border; a crossing is agreed only when the plan somebody said yes to names it, else a finding of its own |
-| Verbs        | after a triage or a plan of a task that names none: which contexts there are and how to name one                  |
-| `fy ddd F12` | what the context is, its folders, what it may use, each crossing                                                  |
+| Place        | What stands there                                                                                                                                                                                           |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Page         | a small section on a task, a topic and an item: what the context is, its folders, what it may use, each crossing                                                                                            |
+| Plan         | under "Where it stands", behind the goal: "Stays in Orders: <its sentence>", or "Stands in Orders: …" and for each crossing a **new decision** (so the owner's yes covers it) with the door it goes through |
+| Ferret       | where it stands, what it may use, what is agreed, and how to say a crossing before the yes                                                                                                                  |
+| Reviewer     | the same border; a crossing is agreed only when the plan somebody said yes to names it, else a finding of its own                                                                                           |
+| Verbs        | after a triage or a plan of a task that names none: which contexts there are and how to name one                                                                                                            |
+| `fy ddd F12` | what the context is, its folders, what it may use, each crossing                                                                                                                                            |
 
 An item with no mark of its own shows the contexts of the tasks it is about, with each of their crossings; a topic, those of its tasks. No page says
 that a thing stays inside: the plan of a task does. A tiny task that crosses a border stays tiny: its result says so.
