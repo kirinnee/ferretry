@@ -105,13 +105,49 @@ describe('fy agenda add --file (one door)', () => {
     expect(named.out.join('')).toContain('item A13 created on #T12 (A13.v1)');
   });
 
+  test('what else is open stands under that line, and an answer that says nothing of it, or something else, prints the line alone', async () => {
+    const beside = {
+      count: 3,
+      items: [
+        { id: 'A8', from: 'amber', title: 'Driver pay', words: 'What should we pay a driver?' },
+        { id: 'A5', from: 'cedar', title: 'Lamp in the cellar', words: 'It is dark there.' },
+      ],
+    };
+    const made = { id: 'A13', topic: 'T12', etag: 'A13.v1', changed: true };
+    const printed = async (reply: object, file = FILE) => {
+      const t = rig({ file, reply: () => reply });
+      expect(await t.verb('agenda add', [], { file: 'f.yaml' })).toBe(0);
+      return t.out.join('').trimEnd().split('\n');
+    };
+    expect(await printed({ ...made, beside })).toEqual([
+      expect.stringContaining('item A13 created on #T12 (A13.v1)'),
+      'Open with the owner from other ferrets of your project (3), the likeliest first:',
+      'A8 «Driver pay» (amber): "What should we pay a driver?"',
+      'A5 «Lamp in the cellar» (cedar): "It is dark there."',
+      'and 1 more',
+      expect.stringMatching(
+        /^Would ONE answer of the owner settle yours and one of these\? Then: fy agenda merge A13 --into <its number> --same --why "<reason>" \(/u,
+      ),
+    ]);
+    // A hint of the daemon and the list both stand, the hint first.
+    const both = await printed({ ...made, hint: 'The plan asks that already.', beside });
+    expect(both.slice(1, 3)).toEqual(['The plan asks that already.', expect.stringMatching(/^Open with the owner/u)]);
+    expect(both).toHaveLength(7);
+    expect(await printed({ ...made, beside: { count: 0, items: 'none' } })).toHaveLength(1);
+    expect(await printed(made)).toHaveLength(1);
+  });
+
   test('-f, --json and --new with its reason; words or a flag it does not have beside the file are refused, and nothing is sent', async () => {
     const short = rig({ file: FILE });
     expect(await short.verb('agenda add', [], { f: 'f.yaml', json: true, new: true, reason: 'another frame' })).toBe(0);
     expect(short.calls[0]?.body).toMatchObject({ newItem: { reason: 'another frame' } });
     expect(JSON.parse(short.out.join(''))).toMatchObject({ id: 'A13', etag: 'A13.v1' });
     for (const [args, flags, says] of [
-      [[], { file: 'f.yaml', kind: 'todo' }, 'unknown option --kind; it takes --json, --file, --new, --reason'],
+      [
+        [],
+        { file: 'f.yaml', kind: 'todo' },
+        'unknown option --kind; it takes --json, --file, --new, --same-as, --reason',
+      ],
       [[], { file: 'f.yaml', session: 'f2' }, 'unknown option --session'],
       [['Fit', 'it'], { file: 'f.yaml' }, 'it takes 0 words, not 2 (Fit it)'],
     ] as const) {

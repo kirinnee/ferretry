@@ -130,7 +130,7 @@ describe('one look at stuck work', () => {
 
     // Assert
     const last = subject.items.at(-1);
-    should(last?.item?.context).containEql('&F1');
+    should(last?.item?.howToResolve).containEql('&F1');
     should(last?.announce).be.true();
     should(subject.stored?.things['task:F1']?.listed).equal(at(DUE));
     should(subject.logs).be.empty();
@@ -162,7 +162,7 @@ describe('one look at stuck work', () => {
     await subject.sweep.look();
     subject.clock = DUE + 120;
     await subject.sweep.look();
-    should(subject.items.at(-1)?.item?.context).containEql('&F1');
+    should(subject.items.at(-1)?.item?.howToResolve).containEql('&F1');
     const joinedAt = subject.stored?.things['task:F1']?.listed;
     subject.clock = DUE + 125;
 
@@ -289,7 +289,7 @@ describe('one look at stuck work', () => {
     await subject.sweep.look();
 
     // Assert
-    should(subject.items.at(-1)?.item?.context).containEql('^A1');
+    should(subject.items.at(-1)?.item?.howToResolve).containEql('^A1');
     should(subject.items.at(-1)?.announce).be.true();
   });
 });
@@ -367,7 +367,7 @@ describe('what a look says to leads and to the item', () => {
     await subject.sweep.look();
 
     // Assert
-    should(subject.items.at(-1)?.item?.context).containEql('&F1');
+    should(subject.items.at(-1)?.item?.howToResolve).containEql('&F1');
     should(subject.items.at(-1)?.announce).be.true();
   });
 });
@@ -414,7 +414,7 @@ describe('a remembered card the board stopped calling stale', () => {
     await subject.sweep.look();
 
     // Assert
-    should(subject.items.at(-1)?.item?.context).containEql('&F2');
+    should(subject.items.at(-1)?.item?.howToResolve).containEql('&F2');
     should(subject.stored?.things['task:F2']?.listed).equal(at(DUE));
   });
 
@@ -584,7 +584,13 @@ describe('a task the board reminded that answered the reminder at once', () => {
 });
 
 describe('rows other watchers hold on the same item', () => {
-  const idle = (key: string, since = at(0)) => ({ key, line: `${key} stopped without saying done.`, since });
+  const idle = (key: string, since = at(0)) => ({
+    key,
+    title: `${key} stopped and never said done`,
+    name: key,
+    line: `${key} stopped without saying done.`,
+    since,
+  });
 
   it('should list them beside the tasks, announce them once, and remember them while they stay', async () => {
     // Arrange
@@ -597,7 +603,7 @@ describe('rows other watchers hold on the same item', () => {
     await subject.sweep.look();
 
     // Assert
-    should(subject.items[0]?.item?.context).containEql('idle:a stopped without saying done.');
+    should(subject.items[0]?.item?.howToResolve).containEql('idle:a stopped without saying done.');
     should(subject.items[0]?.announce).be.true();
     should(subject.items[1]?.announce).be.false();
     should(subject.stored?.things['idle:a']?.listed).equal(at(0));

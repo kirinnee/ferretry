@@ -1,5 +1,7 @@
 import {
   AgendaBodySchema,
+  AskIdSchema,
+  stripAskReferenceSigil,
   AgendaRoundSchema,
   AgendaCreateSchema,
   AgendaReplaceSchema,
@@ -13,6 +15,7 @@ import {
   MAX_OBJECT_FILE_BYTES,
   agendaChanges,
   changesText,
+  openBesideText,
   requireTopicId,
   topicReference,
 } from '@ferretry/core-asks/contract/v2';
@@ -30,6 +33,12 @@ const ChangePreviousSchema = z.object({
   of: z.string(),
   at: z.string(),
   agenda: z.unknown().optional(),
+});
+/** What else is open, in the answer to a new item. An older daemon says nothing of it, and what cannot be read is not printed. */
+const BesideSchema = z.object({
+  count: z.number().int().positive(),
+  more: z.literal(true).optional(),
+  items: z.array(z.object({ id: z.string(), from: z.string(), title: z.string(), words: z.string() })),
 });
 /** The two names the agenda verbs go by (one set of verbs, two homes). */
 export type AgendaVerbWords = 'topic agenda' | 'agenda doc';
@@ -175,24 +184,39 @@ export class AgendaDocController {
   // ─── items (plan number 4): `fy agenda add --file`, `fy agenda put --file`, `fy agenda show --yaml` of an item ──────────────────────────────
 
   /** `fy agenda add --file f`: a ferret writes an item (a file with `type:` and `topic:` or `newTopic:`); the daemon projects it. */
-  async addItem(file: string | undefined, distinct = false, reason?: string, json = false): Promise<void> {
+  async addItem(
+    file: string | undefined,
+    distinct = false,
+    reason?: string,
+    json = false,
+    sameAs?: string,
+  ): Promise<void> {
+    const other = sameAs === undefined ? undefined : sameAsId(sameAs, distinct, reason);
     const document = withTopicId(await this.#document(file, 'agenda add --file <path | ->'));
     if (distinct && (reason === undefined || reason.trim() === ''))
       throw new Error('--new needs --reason "<why this is a different question>"');
-    if (!distinct && reason !== undefined) throw new Error('--reason goes with --new');
+    if (!distinct && other === undefined && reason !== undefined)
+      throw new Error('--reason goes with --new or --same-as');
     if (document === null || typeof document !== 'object' || !('type' in document))
       throw new Error(`${file ?? 'the file'} needs \`type:\` (todo, choice, form, long-form or got-it): ${ITEM_HELP}`);
     // The command the old flags are answered with says so where nothing was typed: a gap never reaches the owner.
     const gaps = Object.entries(document).filter(([, value]) => JSON.stringify(value)?.includes(FILL_IN) === true);
     if (gaps.length > 0)
       throw new Error(`write ${gaps.map(([key]) => key).join(', ')} first: "${FILL_IN.trim()}" still stands there`);
-    const body = { item: document, ...(distinct ? { newItem: { reason: (reason as string).trim() } } : {}) };
+    const body = {
+      item: document,
+      ...(distinct ? { newItem: { reason: (reason as string).trim() } } : {}),
+      ...(other === undefined ? {} : { sameAs: other }),
+    };
     const made = await this.#sendItem('POST /v1/agendas', this.#parse(ItemCreateSchema, nullsAsWords(body), file));
     // An item that names no topic comes back with its own id, or none: then it stands on no topic and the line says so by saying nothing.
     if (json) return this.io.success(JSON.stringify(made, null, 2));
     const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${topicReference(made.topic)}` : '';
     this.io.success(`item ${made.id ?? ''} created${onTopic} (${made.etag ?? ''})`);
     if (made.hint !== undefined) this.io.success(made.hint);
+    if (made.joined !== undefined) this.io.success(joinedAtOnceText(made.id ?? '', made.joined));
+    const beside = BesideSchema.safeParse(made.beside);
+    if (beside.success) this.io.success(openBesideText(made.id ?? '', beside.data, document.type === 'got-it'));
   }
 
   /** `fy agenda put <id> --file f` for a file with `type:`: the item written whole under the etag its `show --yaml` printed. */
@@ -262,6 +286,8 @@ export class AgendaDocController {
     readonly id?: string;
     readonly etag?: string;
     readonly topic?: string;
+    readonly beside?: unknown;
+    readonly joined?: { readonly undoUntil: string; readonly notes: readonly string[] };
     readonly changed?: boolean;
     readonly hint?: string;
     readonly hadTicked?: readonly string[];
@@ -317,6 +343,27 @@ export class AgendaDocController {
     this.io.success(result.changed === true ? `${id} written (${result.etag ?? ''})` : `${id}: no change`);
   }
 }
+
+/** The item named with `--same-as`, and why this one belongs to it: both ask the same, or that question needs what was found. */
+function sameAsId(typed: string, distinct: boolean, reason: string | undefined): { id: string; why: string } {
+  if (distinct)
+    throw new Error('--same-as and --new cannot go together: it belongs to that item, or it is an item of its own');
+  const id = AskIdSchema.safeParse(stripAskReferenceSigil(typed.trim()));
+  if (!id.success) throw new Error(`"${typed}" is no agenda item: write its number, like --same-as A7`);
+  if (reason === undefined || reason.trim() === '')
+    throw new Error('--same-as needs --reason "<why it belongs to that item>"');
+  return { id: id.data, why: reason.trim() };
+}
+
+const undoDay = (instant: string): string =>
+  new Date(instant).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric' });
+
+/** Below the line of the item that was made: what it stands with now, and the way back. */
+const joinedAtOnceText = (
+  id: string,
+  joined: { readonly undoUntil: string; readonly notes: readonly string[] },
+): string =>
+  [...joined.notes, `Take it back with: fy agenda merge --undo ${id} (until ${undoDay(joined.undoUntil)})`].join('\n');
 
 /** `topic: T12` (or `"#T12"`) of a file, or of its `agenda:`, as the id the topic is kept under. */
 function withTopicId(document: unknown): unknown {
@@ -387,6 +434,10 @@ export function ticksComment(page: ItemPage): readonly string[] {
  */
 function olderDaemon(error: unknown): unknown {
   const message = error instanceof Error ? error.message : String(error);
+  if (/unrecognized key/iu.test(message) && /\bsameAs\b/u.test(message))
+    return new Error(
+      'nothing was made: this daemon is older than this fy and does not take --same-as yet: update the daemon (`fy update`), then write the item again',
+    );
   if (/unrecognized key/iu.test(message) && /\bitem\b/u.test(message))
     return new Error(
       'this daemon is older than this fy and does not take items yet: update the daemon (`fy update`), then write the item again',

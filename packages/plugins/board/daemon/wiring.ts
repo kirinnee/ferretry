@@ -13,6 +13,7 @@ import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { Archivable, ConfigFileDef, HookDecision, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
 import {
+  type AskRef,
   type BoardChangedEvent,
   type BoardConfig,
   type BoardProjectId,
@@ -295,8 +296,8 @@ export interface BoardWorld {
   readonly turnEnded: (ferret: string) => Promise<void>;
   /** A ferret stopped: a question it broke off on comes back into sight. */
   readonly ferretStopped: (ferret: string) => Promise<void>;
-  /** `asks.v2.changed` (Asks): the tasks' asks are read again on the next derivation, not on every one. */
-  readonly asksChanged: () => void;
+  /** `asks.v2.changed` (Asks): the tasks' asks are read again on the next derivation, not on every one; a topic's own word answers the question about it. */
+  readonly asksChanged: (ask?: string) => Promise<void>;
   /** `start.decide` (Ferrets), awaited BEFORE any launch: a start naming a task is refused here when it cannot be handed over. */
   readonly startDecide: (input: StartDecideInput) => Promise<HookDecision>;
   /** The task of a wish before the work on it: what a ferret hears beside a message and before it hands work over, and the one command. */
@@ -571,8 +572,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     await note(id, text, requestId);
     return true;
   };
+  const designStore = designStoreOf(kernel, serial);
   const leadLines = leadLinesWiring({
     kernel,
+    designs: designStore,
     file: defs.heldLines,
     asks,
     ferrets,
@@ -654,7 +657,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const designs = designWiring({
     above,
     items: () => !agendaOff(),
-    designs: designStoreOf(kernel, serial),
+    designs: designStore,
     ports: workPorts,
     host: service,
     spec: specs.service,
@@ -1225,8 +1228,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     turnEnded,
     ferretStopped: async (ferret: string) => await heldReady.turnEnded(ferret),
-    asksChanged: () => {
+    asksChanged: async ask => {
       askLinks.invalidate();
+      if (ask === undefined) return;
+      await specs.service
+        .wordSaid({ ferret: 'board', id: ask as AskRef['id'] })
+        .catch((error: unknown) => diagnostics.warn(`the question about ${ask} was not looked at: ${String(error)}`));
     },
     startDecide: async input => await admitNamedTask(ferretTasks, input),
     askFirst,

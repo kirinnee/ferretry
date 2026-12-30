@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { ASK_STATES, type AskFull, type AsksApiV2, clipAtWord } from '@ferretry/core-asks/contract/v2';
 import { prUrlParts } from '../../contract/index.ts';
 import type { NamedPull, OwnerItem } from '../lib/notices/service.ts';
+import { lineAsRead } from '../lib/notices/words.ts';
 import { allRows, boardKeyOf, entryOfKey } from './asks.ts';
 
 const ENTRY = 'pull-notices:';
@@ -39,7 +40,9 @@ const wordsOf = ({ about, lines }: OwnerItem) => {
  * standing item that says what is so now, and closes when nothing of it is left. One the owner closed comes back only when a line joins it.
  */
 export class PullNoticesAsks {
-  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close' | 'readAgenda'>) {}
+  constructor(
+    private readonly asks: Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close' | 'readAgenda' | 'standingItems'>,
+  ) {}
 
   /** `isEarly`: nobody can tell yet whether something is left that no ferret took, so that item stays. */
   async keep(items: readonly OwnerItem[], isEarly: boolean): Promise<void> {
@@ -51,9 +54,13 @@ export class PullNoticesAsks {
     for (const item of items) await this.one(item);
   }
 
-  /** The addresses of these pull requests that an open item of this ferret's own names already. */
+  /** The addresses of these pull requests that an open item of this ferret's own names already, or one that is asked with another ferret's open one. */
   async namedBy(ferret: string, pulls: readonly NamedPull[]): Promise<ReadonlySet<string>> {
-    const rows = await allRows(this.asks, { in: `ferret:${ferret}`, state: ['open'] });
+    const open = await allRows(this.asks, { in: `ferret:${ferret}`, state: ['open'] });
+    const standing = await Promise.all(
+      ((await this.asks.standingItems?.(ferret)) ?? []).map(async id => await this.asks.show(id)),
+    );
+    const rows = [...open, ...standing.flatMap(ask => (ask === undefined ? [] : [ask]))];
     const named = new Set<string>();
     for (const { id, about, raisedBy } of rows) {
       if (raisedBy !== 'agent') continue;
@@ -92,11 +99,9 @@ export class PullNoticesAsks {
   }
 }
 
-/** A task that got another title is no new line. */
-const withoutTitle = (line: string): string => line.replace(/ for “.*”/u, '');
-
 /**
- * Whether the owner closed the last one with every line on it. One the Board closed itself was read by nobody, and a line that came later is news, also when it
+ * Whether the owner closed the last one with every line on it, read as `lineAsRead` does: a task with another title, or a ferret with another name, is no
+ * new line. One the Board closed itself was read by nobody, and a line that came later is news, also when it
  * says the same: the checks are red once more.
  */
 const wasRead = (
@@ -105,10 +110,10 @@ const wasRead = (
   said: readonly string[],
 ): boolean => {
   if (closeReason === 'source-gone' || closedAt === undefined) return false;
-  const read = new Set((context ?? '').split('\n').map(withoutTitle));
+  const read = new Set((context ?? '').split('\n').map(lineAsRead));
   return lines
     .slice(0, LISTED)
-    .every((line, index) => read.has(withoutTitle(said[index] ?? '')) && Date.parse(line.at) <= Date.parse(closedAt));
+    .every((line, index) => read.has(lineAsRead(said[index] ?? '')) && Date.parse(line.at) <= Date.parse(closedAt));
 };
 
 /** An item of a ferret: all it says, and the tasks it is about. */
