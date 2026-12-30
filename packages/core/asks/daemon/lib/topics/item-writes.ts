@@ -13,6 +13,7 @@ import {
   type ItemDocument,
   MAX_PART,
   NOT_NEEDED,
+  type OpenBeside,
   doneStepsOf,
   itemWords,
   needOf,
@@ -71,6 +72,7 @@ import {
 import { topicRowOf, fitsOrRefuse, objectOf, createdOf, replacedOf } from './write-parts.ts';
 import { followedTopic } from './joining.ts';
 import { noNeighbourSentence, takesItemsOf } from './neighbours.ts';
+import { openBeside } from './open-beside.ts';
 import { createTopic, itemRefusal, nearTopics, nearOpen, topicRefusal } from './topic-writes.ts';
 import { madeItsTopic, hasAgendas, projectedOf } from './agenda-writes.ts';
 import { readAgenda } from './reads.ts';
@@ -119,7 +121,7 @@ export async function createItem(
   meta: RequestMeta,
   /** `near`: a ferret's item is compared with its own open ones, as `add` always was (felipe's check, one create at a time per ferret). */
   options: { readonly near?: boolean; readonly topicsOff?: true } = {},
-): Promise<{ readonly id: AskId; readonly etag: string; readonly topic: AskId }> {
+): Promise<{ readonly id: AskId; readonly etag: string; readonly topic: AskId; readonly beside?: OpenBeside }> {
   const parsed = ItemCreateSchema.parse(input);
   const { requestId } = RequestMetaSchema.parse(meta);
   const by = actorOf(caller, meta.by, 'raise');
@@ -132,9 +134,14 @@ export async function createItem(
   const make = async (queued: boolean) =>
     await itemCreatedOf(ctx, caller, parsed, newTopic, off, requestId, by, who, meta, near, queued);
   // A new topic is compared with the ferret's own topics, made, and given its item in ONE turn of the ferret's queue: two equal adds at once make one.
-  return newTopic !== undefined && near
-    ? await ctx.creates.run(`ferret:${by}`, async () => await make(true))
-    : await make(false);
+  const made =
+    newTopic !== undefined && near
+      ? await ctx.creates.run(`ferret:${by}`, async () => await make(true))
+      : await make(false);
+  // Written with --new, its ferret has looked and said why. The item stands: a list that cannot be read is left out and refuses nothing.
+  const beside =
+    near && parsed.newItem === undefined ? await openBeside(ctx, by, parsed.item).catch(() => undefined) : undefined;
+  return beside === undefined ? made : { ...made, beside };
 }
 
 async function itemCreatedOf(

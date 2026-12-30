@@ -157,7 +157,11 @@ export async function nearTopics(ctx: TopicsContext, by: string): Promise<readon
 }
 
 /** The newest open items of every other ferret (index `asks_sweep`: what is open has no closing time, so the rows stand in the order of their ids). */
-export const OTHER_ITEMS_SQL = `SELECT a.id, a.title, a.why, a.raiser, o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, a.waiting = 'ferret' AS answered FROM asks a INDEXED BY asks_sweep CROSS JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.state = 'open' AND a.closed_at IS NULL AND a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND a.raiser <> ? ORDER BY a.id DESC LIMIT ${String(OTHERS_READ)}`;
+export const otherItemsSql = (more: string, where = ''): string =>
+  `SELECT a.id, a.title, a.why, a.raiser, ${more} FROM asks a INDEXED BY asks_sweep CROSS JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.state = 'open' AND a.closed_at IS NULL AND a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND a.raiser <> ?${where} ORDER BY a.id DESC LIMIT ${String(OTHERS_READ)}`;
+export const OTHER_ITEMS_SQL = otherItemsSql(
+  "o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, a.waiting = 'ferret' AS answered",
+);
 
 /** How long an answered question is still the one a new item may repeat: three days, a weekend with its evening before. */
 const ANSWERED_FOR_MS = 72 * 60 * 60 * 1_000;

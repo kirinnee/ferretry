@@ -164,6 +164,40 @@ describe('what other ferrets of the project have open', () => {
   });
 });
 
+describe('an item that was made', () => {
+  it('is told of what the other ferrets of the project have open, under its own line; one of another project and --new are not', async () => {
+    const asks = (title: string, words: string): string =>
+      `type: choice\nnewTopic: ${title}\ntitle: ${title}\noverview:\n  - { label: Context, text: "The shop has none now." }\nnow: "> ${words}\\n\\nThe shop has none now. We looked at two of them last week, and both are kept for us until Friday.\\n\\nPick one of the two, then I order it."\ntabs: not-needed\noptions:\n  - { label: First }\n  - { label: Second }\nrecommended: First\nwhy: It is cheap.\nafter: I order it.\n`;
+    const van = await file(
+      'van.yaml',
+      asks('Pay of the driver', 'What does a driver earn who brings fruit to customers?'),
+    );
+    const theirs = idIn(await ran('fx-amber', 'agenda', 'add', '--file', van), 'A');
+
+    const wheels = await file(
+      'wheels.yaml',
+      asks('Van and wheels', 'Bring fruit to customers with a van, what does it cost?'),
+    );
+    const said = (await ran('fx-birch', 'agenda', 'add', '--file', wheels)).trimEnd().split('\n');
+    const mine = idIn(said[0] ?? '', 'A');
+    expect(said[0]).toContain(`item ${mine} created`);
+    expect(said[1]).toMatch(/^Open with the owner from other ferrets of your project \(\d+\), the likeliest first:$/u);
+    expect(said[2]).toBe(
+      `^${theirs} «Pay of the driver» (fx-amber): "What does a driver earn who brings fruit to customers?"`,
+    );
+    expect(said.at(-1)).toContain(`fy agenda merge ${mine} --into <its number> --same`);
+
+    const told = await file(
+      'told.yaml',
+      asks('Bell at the door', 'Is there a bell?').replace('newTopic: Bell at the door', 'newTopic: Entrance'),
+    );
+    expect(await ran('fx-cedar', 'agenda', 'add', '--file', told)).not.toContain('Open with the owner');
+    expect(
+      await ran('fx-birch', 'agenda', 'add', '--file', told, '--new', '--reason', 'it is the back door'),
+    ).not.toContain('Open with the owner');
+  });
+});
+
 describe('an item on the topic of another ferret of the project', () => {
   it('goes there by the words of the refusal, its answer goes to its ferret alone, and the lead reads whose it is', async () => {
     const shop = (await ran('fx-birch', 'topic', 'ls')).match(/#(T\d+) {2}Second shop/u)?.[1] as string;

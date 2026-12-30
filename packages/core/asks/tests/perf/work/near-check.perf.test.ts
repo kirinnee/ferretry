@@ -4,6 +4,7 @@ import { nearItems, nearRefusal } from '../../../daemon/lib/near.ts';
 import { topicRoutes } from '../../../daemon/lib/routes/topic-routes.ts';
 import type { TopicsContext } from '../../../daemon/lib/topics/context.ts';
 import { neighbourTopics } from '../../../daemon/lib/topics/neighbours.ts';
+import { openBeside } from '../../../daemon/lib/topics/open-beside.ts';
 import { othersTopics } from '../../../daemon/lib/topics/topic-writes.ts';
 import { TopicsService } from '../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../support/daemon/asks-db-rig.ts';
@@ -99,6 +100,17 @@ const looks: readonly (readonly [string, () => Promise<number>])[] = [
   [
     'the line that names the others',
     async () => (await neighbourTopics(ctx, LEAD, await othersTopics(ctx, LEAD))).count,
+  ],
+  [
+    'the list of what else is open',
+    async () =>
+      (
+        await openBeside(ctx, LEAD, {
+          title: 'New wood for the garden fence',
+          overview: [{ text: 'The boards are rotten.' }],
+          now: '> Which wood do we buy for the fence, and what does it cost?\n\nI ask two shops.',
+        })
+      )?.count ?? 0,
   ],
 ];
 const refusal = (open: Awaited<ReturnType<TopicsService['nearOpen']>>, card: string | undefined): number => {

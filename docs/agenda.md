@@ -1324,6 +1324,13 @@ unit test: 13 of 15 same things are found, 2 of 15 different ones are told for n
 The refusal names **three at most**, the best ones, the ferret's own first: number, title, first line, whose it is, and the one command that puts the words there. With
 `--new --reason` the same command goes through and nothing is asked again. A new task is told by the same judge ([board.md](board.md#every-wish-gets-its-task)).
 
+**What else is open is told after an item is made.** Two questions that one answer settles are often in words no rule finds alike ("Pay of the driver", "Van and wheels"),
+so the maker is asked, and nothing is refused: the answer to an `add` carries `beside`, and `fy` prints it under its own line. It lists the open items of the OTHER ferrets of the
+maker's project that wait for the owner: how many, and fifteen at most, each on one line with its number, title, whose it is and the owner's words quoted in it (else its first
+box), 60 characters of each, a saved secret masked. The likely ones stand first (the same words compared, the owner's quoted ones too), then the newest; that order is all the score
+does. A message that brought several wishes is quoted by several different items, so equal quotes alone say nothing. Nothing is told to the owner, to a ferret in no project, after
+`--new`, or with nothing open beside it; and a list that cannot be made leaves the item as it is.
+
 ### Headers are one short line
 
 A topic's `premise` is a **header**: one short line saying what the thing is, never the news or the

@@ -1,0 +1,83 @@
+/**
+ * WHAT ELSE IS OPEN, told to a ferret that has just made an item: the open questions of the other ferrets of its project, so that it can see
+ * whether one of them asks the same. No word rule finds "Pay of the driver" beside "Van and wheels", so nothing is judged here: the rule
+ * only puts the likely ones first. The item stands, nothing waits for a reply, and with nothing open beside it nothing is said.
+ */
+import { type OpenBeside, quotedIn } from '../../../contract/v2/index.ts';
+import { likenessTo, oneLine, type Quoting } from '../near.ts';
+import { idText } from '../store/rows.ts';
+import type { TopicsContext } from './context.ts';
+import { maskedTexts, ofNeighbours, OTHERS_READ } from './neighbours.ts';
+import { otherItemsSql } from './topic-writes.ts';
+
+/** The most it names. */
+export const BESIDE_NAMED = 15;
+/** How much of a title and of the words under it stands on its line. */
+const LINE_PART = 60;
+
+/** The open ones that wait for the owner, each with his words: the quoted lines of its "now", and what stands under "More" of its boxes. */
+export const OPEN_BESIDE_SQL = otherItemsSql(
+  "json_extract(o.body_json, '$.whereWeAre') AS now, (SELECT group_concat(json_extract(box.value, '$.more'), char(10)) FROM json_each(o.body_json, '$.page.overview') box) AS more",
+  " AND a.waiting IS NOT 'ferret'",
+);
+
+interface Row {
+  readonly id: number;
+  readonly title: string;
+  readonly why: string;
+  readonly raiser: string;
+  readonly now: string | null;
+  readonly more: string | null;
+}
+
+/** The owner's own words quoted in an item. */
+const saidIn = (now: string, more: string): string => `${quotedIn(now)}\n${more}`.trim();
+
+const cut = (words: string): string => {
+  const line = oneLine(words);
+  return line.length <= LINE_PART ? line : `${line.slice(0, LINE_PART - 1).trimEnd()}…`;
+};
+
+/** `undefined`: no other ferret of its project has an open question. */
+export async function openBeside(
+  ctx: TopicsContext,
+  by: string,
+  made: {
+    readonly title: string;
+    readonly now: string;
+    readonly overview?: readonly { readonly text: string; readonly more?: string | undefined }[] | undefined;
+  },
+): Promise<OpenBeside | undefined> {
+  const read = await ctx.deps.store.rows<Row>({ sql: OPEN_BESIDE_SQL, params: [by] });
+  const rows = (await ofNeighbours(ctx, by, read)).map(row => ({
+    row,
+    text: { title: row.title, ask: row.why, said: saidIn(row.now ?? '', row.more ?? '') } satisfies Quoting,
+  }));
+  if (rows.length === 0) return undefined;
+  const boxes = made.overview ?? [];
+  const score = likenessTo({
+    title: made.title,
+    ask: boxes[0]?.text ?? made.title,
+    said: saidIn(made.now, boxes.map(box => box.more ?? '').join('\n')),
+  });
+  // The rows come newest first, and a sort keeps the order of equals: the likely ones, then the newest.
+  const named = rows
+    .map(each => ({ ...each, near: score(each.text) }))
+    .sort((one, other) => other.near - one.near)
+    .slice(0, BESIDE_NAMED);
+  // Masked whole, cut after it: a secret cut in half is no longer known as one.
+  const words = await maskedTexts(
+    ctx,
+    named.flatMap(({ text }) => [text.title, text.said === '' ? text.ask : text.said]),
+  );
+  return {
+    count: rows.length,
+    ...(read.length === OTHERS_READ ? { more: true as const } : {}),
+    items: named.map(({ row }, at) => ({
+      id: idText(row.id),
+      from: row.raiser,
+      title: cut(words[at * 2] ?? ''),
+      words: cut(words[at * 2 + 1] ?? ''),
+    })),
+  };
+}

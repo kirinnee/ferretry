@@ -9,7 +9,7 @@
  * `@ferretry/std`, the one judge a new task is told by too. The numbers are computed by `tests/unit/daemon/near.test.ts` and
  * `packages/std/tests/unit/looks-alike.test.ts`; none is written here from memory.
  */
-import { ALIKE_SCORE, alikeTo, namesOf, wordsOf } from '@ferretry/std';
+import { ALIKE_SCORE, aboutOf, alikeTo, namesOf, wordsOf } from '@ferretry/std';
 
 /** What is compared of one item. */
 export interface NearText {
@@ -131,6 +131,34 @@ export function nearItem(created: NearNew, open: readonly NearCandidate[]): Near
   return best;
 }
 
+/** Two quotes are one message when this share of the words of the shorter one stands in the other. */
+const ONE_MESSAGE = 0.6;
+
+/** An item with the owner's own words quoted in it. */
+export interface Quoting extends NearText {
+  readonly said: string;
+}
+
+/**
+ * How near others stand to this one, 0 to 1, to ORDER a list and for nothing else: too many pairs of different things score high for a refusal
+ * to rest on it (the table in `near-quoted.test.ts`). It is the better of what the two say themselves and what the owner's words quoted in
+ * them say, never both glued together. TWO QUOTES OF ONE MESSAGE ARE NO EVIDENCE: a message with three wishes stands in the three items made
+ * of it, and would make them all the same. Then only their own words count.
+ */
+export function likenessTo(created: Quoting): (other: Quoting) => number {
+  const byAsk = alikeTo(created);
+  const bySaid = alikeTo({ title: created.title, ask: created.said });
+  const about = new Set(aboutOf(created.said));
+  return other => {
+    const quoted = aboutOf(other.said);
+    const shared = quoted.filter(word => about.has(word)).length;
+    const own = byAsk(other);
+    if (shared > 0 && shared / Math.min(about.size, quoted.length) >= ONE_MESSAGE) return own;
+    const words = { title: other.title, ask: other.said };
+    return Math.max(own, byAsk(words), bySaid(other), bySaid(words));
+  };
+}
+
 /** The most open ones one refusal names. */
 const NEAR_NAMED = 3;
 const ownFirst = (one: NearVerdict, other: NearVerdict): number => Number(other.own) - Number(one.own);
@@ -170,7 +198,8 @@ export interface NearWords {
 }
 
 /** Words of a title or an ask on one line: another ferret wrote them, so no line break or control sign of theirs stands in the sentence. */
-const oneLine = (words: string): string => words.replaceAll(/[\p{Cc}\s\u2028-\u202E\u2066-\u2069]+/gu, ' ').trim();
+export const oneLine = (words: string): string =>
+  words.replaceAll(/[\p{Cc}\s\u2028-\u202E\u2066-\u2069]+/gu, ' ').trim();
 
 const LINE_LENGTH = 100;
 /** The first line of what it asks, cut: enough to see whether it is the same thing. Nothing when it only says its title again. */

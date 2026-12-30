@@ -105,6 +105,34 @@ describe('fy agenda add --file (one door)', () => {
     expect(named.out.join('')).toContain('item A13 created on #T12 (A13.v1)');
   });
 
+  test('what else is open stands under that line, and an answer that says nothing of it, or something else, prints the line alone', async () => {
+    const beside = {
+      count: 3,
+      items: [
+        { id: 'A8', from: 'amber', title: 'Driver pay', words: 'What should we pay a driver?' },
+        { id: 'A5', from: 'cedar', title: 'Lamp in the cellar', words: 'It is dark there.' },
+      ],
+    };
+    const made = { id: 'A13', topic: 'T12', etag: 'A13.v1', changed: true };
+    const printed = async (reply: object, file = FILE) => {
+      const t = rig({ file, reply: () => reply });
+      expect(await t.verb('agenda add', [], { file: 'f.yaml' })).toBe(0);
+      return t.out.join('').trimEnd().split('\n');
+    };
+    expect(await printed({ ...made, beside })).toEqual([
+      expect.stringContaining('item A13 created on #T12 (A13.v1)'),
+      'Open with the owner from other ferrets of your project (3), the likeliest first:',
+      '^A8 «Driver pay» (amber): "What should we pay a driver?"',
+      '^A5 «Lamp in the cellar» (cedar): "It is dark there."',
+      'and 1 more',
+      expect.stringMatching(
+        /^(?:Would ONE answer of the owner settle yours and one of these\?|Does one of these already tell the owner this\?) Then: fy agenda merge A13 --into <its number> --same \(/u,
+      ),
+    ]);
+    expect(await printed({ ...made, beside: { count: 0, items: 'none' } })).toHaveLength(1);
+    expect(await printed(made)).toHaveLength(1);
+  });
+
   test('-f, --json and --new with its reason; words or a flag it does not have beside the file are refused, and nothing is sent', async () => {
     const short = rig({ file: FILE });
     expect(await short.verb('agenda add', [], { f: 'f.yaml', json: true, new: true, reason: 'another frame' })).toBe(0);
