@@ -218,36 +218,42 @@ function UndoLineLive({
         {undo.words}
       </p>
       <div className="flex min-w-0 flex-col gap-2" data-ferret-undo-foot="">
+        {/* The way back is there at once, whatever was seen: it lets nothing through, and its seconds run. */}
         <RequestButtons says={says}>
-          <span className="flex min-w-0 flex-wrap items-center gap-2">
-            {undo.kind === 'return' ? (
+          {look => (
+            <span className="flex min-w-0 flex-wrap items-center gap-2">
+              {undo.kind === 'return'
+                ? (look ?? (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      className="min-h-[44px]"
+                      data-ferret-undo-keep=""
+                      disabled={busy}
+                      onClick={() => void press('keep')}
+                    >
+                      Keep
+                    </Button>
+                  ))
+                : null}
               <Button
                 type="button"
-                variant="primary"
                 className="min-h-[44px]"
-                data-ferret-undo-keep=""
+                data-ferret-undo-press=""
+                data-request-at-once=""
                 disabled={busy}
-                onClick={() => void press('keep')}
+                onClick={() => void press('undo')}
               >
-                Keep
+                {busy
+                  ? 'Putting back…'
+                  : undo.passkey
+                    ? 'Undo (asks for your passkey)'
+                    : undo.kind === 'return'
+                      ? 'Undo now'
+                      : 'Undo'}
               </Button>
-            ) : null}
-            <Button
-              type="button"
-              className="min-h-[44px]"
-              data-ferret-undo-press=""
-              disabled={busy}
-              onClick={() => void press('undo')}
-            >
-              {busy
-                ? 'Putting back…'
-                : undo.passkey
-                  ? 'Undo (asks for your passkey)'
-                  : undo.kind === 'return'
-                    ? 'Undo now'
-                    : 'Undo'}
-            </Button>
-          </span>
+            </span>
+          )}
         </RequestButtons>
       </div>
     </div>
@@ -498,27 +504,32 @@ export function FerretAskCard({
         </p>
         <p className="m-0 break-words text-cell leading-base text-fg-muted">{RESTART_AND_FERRETS}</p>
         <RequestButtons says={says}>
-          <span className="flex min-w-0 flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="primary"
-              className="min-h-[44px]"
-              data-ferret-ask-restart=""
-              disabled={busy}
-              onClick={() => void restart()}
-            >
-              {busy && doing.act === 'restart' ? 'Restarting…' : 'Restart now'}
-            </Button>
-            <Button
-              type="button"
-              className="min-h-[44px]"
-              data-ferret-ask-later=""
-              disabled={busy}
-              onClick={() => void answer('later', 'It takes hold with the next restart.')}
-            >
-              With the next restart
-            </Button>
-          </span>
+          {look => (
+            <span className="flex min-w-0 flex-wrap items-center gap-2">
+              {look ?? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  className="min-h-[44px]"
+                  data-ferret-ask-restart=""
+                  disabled={busy}
+                  onClick={() => void restart()}
+                >
+                  {busy && doing.act === 'restart' ? 'Restarting…' : 'Restart now'}
+                </Button>
+              )}
+              <Button
+                type="button"
+                className="min-h-[44px]"
+                data-ferret-ask-later=""
+                data-request-at-once=""
+                disabled={busy}
+                onClick={() => void answer('later', 'It takes hold with the next restart.')}
+              >
+                With the next restart
+              </Button>
+            </span>
+          )}
         </RequestButtons>
       </section>
     );
