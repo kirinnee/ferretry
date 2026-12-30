@@ -890,6 +890,16 @@ describe('a machine that already has settings', () => {
     expect(answers).toEqual(['skipped']);
   });
 
+  it('after a refused press the page keeps room under its last button, so the frame’s note never covers Skip', async () => {
+    const failClosed = { jevUsdPerDay: 0.01, investigationUsdPerDay: 0.01, maxInvestigationsPerHour: 1 };
+    const { page, run } = await open({ exists: true, badFile: true, stored: 'set', config: { caps: failClosed } });
+    expect(page.container.querySelector('[data-warden-refusal-room]')).toBeNull();
+    await pick(page, 'jev');
+    await expect(interact(() => run.runCommit())).rejects.toThrow('cannot be read');
+    await settle();
+    expect(page.container.querySelector('[data-warden-refusal-room]')).not.toBeNull();
+  });
+
   it('the passkey line is not said while the file cannot be read: nothing will be asked then', async () => {
     const failClosed = { jevUsdPerDay: 0.01, investigationUsdPerDay: 0.01, maxInvestigationsPerHour: 1 };
     const { page } = await open({

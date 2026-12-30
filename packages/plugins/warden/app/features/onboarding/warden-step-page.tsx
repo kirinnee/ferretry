@@ -156,6 +156,8 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
   const [passkeyAsked, setPasskeyAsked] = useState(false);
   const [passkeySeen, setPasskeySeen] = useState<string | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  /** A press was refused: the frame's note stands over the end of the page, so the page keeps room under its last button. */
+  const [refused, setRefused] = useState(false);
   const asked = useRef(false);
   const heldSaid = useRef(false);
   /** Whether the person pressed Skip: the answer recorded is then `skipped`. */
@@ -315,12 +317,14 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       said(result);
     };
     const attempt = async (signal: AbortSignal): Promise<void> => {
+      setRefused(false);
       try {
         await save(signal);
         setStepUp(false);
       } catch (cause) {
         // A save the person skipped ends quietly: it is not an error to show on the page they have left.
         if (signal.aborted) return;
+        setRefused(true);
         if (!isStepUpRefusal(cause)) throw cause;
         // Said on the page itself, not only in the thrown text: a person who pressed Cancel in the passkey dialog must read why nothing was saved.
         setLine(NOTHING_SAVED);
@@ -557,6 +561,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
           </Button>
         </div>
       ) : null}
+      {refused ? <div className="wd-step__room" aria-hidden="true" data-warden-refusal-room="" /> : null}
     </div>
   );
 }

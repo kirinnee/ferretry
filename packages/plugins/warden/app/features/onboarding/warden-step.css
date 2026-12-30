@@ -215,3 +215,8 @@
   line-clamp: unset;
   overflow: visible;
 }
+
+/* After a refused press the frame's note stands over the end of the page: the last button must be able to scroll clear of it. */
+.wd-step__room {
+  min-height: 9rem;
+}
