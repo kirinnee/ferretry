@@ -103,10 +103,14 @@ test('an open item of each of the three old keys is closed as withdrawn by one p
     warn: () => undefined,
   });
   expect((await notices.reconcile()).closed).toBe(3);
-  const every = (await port.find({ keyPrefix: 'logins.moves-', state: ['open', 'answered', 'dismissed', 'archived'] }))
-    .rows;
-  expect(every.map(row => row.state)).not.toContain('open');
-  expect(every.filter(row => OLD_KEYS.includes(row.raiseKey as never))).toHaveLength(0);
+  expect((await port.find({ keyPrefix: 'logins.moves-', state: ['open'] })).rows).toHaveLength(0);
+  const closed = (await port.find({ keyPrefix: 'logins.moves-', state: ['answered', 'dismissed', 'archived'] })).rows;
+  const shown = (await Promise.all(closed.map(async row => await port.show(row.id)))).filter(each =>
+    OLD_KEYS.includes(each?.raiseKey as never),
+  );
+  // The three of this row (an earlier row of the file closed its own three under the same keys): every one of them was withdrawn.
+  expect(shown.length).toBeGreaterThanOrEqual(3);
+  expect(shown.map(each => each?.closeReason)).toEqual(shown.map(() => 'withdrawn'));
 });
 
 test('a close that fails is said once, in one line, tried again by the next pass, and then done', async () => {

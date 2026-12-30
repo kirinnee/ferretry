@@ -63,7 +63,7 @@ describe('a "no" to stopping background jobs that stands in the file of an older
     await boot({ 'config/warden.yaml': WARDEN });
     expect(await stopsJobs()).toBe(false);
     // Let the notices job run its pass: the line that used to say this once is gone.
-    await Bun.sleep(3_000);
+    await Bun.sleep(2_000);
     expect(
       (await titles()).filter(title => MOVES_WORDS.test(title)),
       await daemon.warnings(),
@@ -72,7 +72,7 @@ describe('a "no" to stopping background jobs that stands in the file of an older
 
     const restarted = await daemon.fy('owner', ['daemon', 'restart']);
     expect(restarted.code, restarted.err).toBe(0);
-    await Bun.sleep(1_500);
+    await Bun.sleep(1_000);
     expect(await stopsJobs()).toBe(false);
     expect((await titles()).filter(title => MOVES_WORDS.test(title))).toEqual([]);
     expect(await readFile(join(daemon.home, 'config/warden.yaml'), 'utf8')).toBe(WARDEN);
@@ -83,7 +83,7 @@ describe('a file that says nothing of background jobs', () => {
   it('has no item about it either and no memory of one, and the setting stays the one that stops them, over a restart too', async () => {
     await boot({});
     expect(await stopsJobs()).toBe(true);
-    await Bun.sleep(3_000);
+    await Bun.sleep(2_000);
     expect(
       (await titles()).filter(title => MOVES_WORDS.test(title)),
       await daemon.warnings(),
@@ -92,7 +92,7 @@ describe('a file that says nothing of background jobs', () => {
 
     const restarted = await daemon.fy('owner', ['daemon', 'restart']);
     expect(restarted.code, restarted.err).toBe(0);
-    await Bun.sleep(1_500);
+    await Bun.sleep(1_000);
     expect(await stopsJobs()).toBe(true);
     expect((await titles()).filter(title => MOVES_WORDS.test(title))).toEqual([]);
   });

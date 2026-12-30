@@ -234,8 +234,11 @@ describe('registerNotices', () => {
     const { notices, warnings } = build(asks, () => [alive], { read: async () => EMPTY, write: async () => {} });
     expect(await notices.reconcile()).toEqual({ raised: 0, closed: 3, reminded: 0 });
     expect(await oldOpen(asks)).toBe(0);
-    const every = (await asks.find({ keyPrefix: 'logins.moves-', state: ['answered', 'dismissed', 'archived'] })).rows;
-    expect(every.map(row => row.raiseKey).sort()).toEqual([...OLD_KEYS].sort());
+    const closed = (await asks.find({ keyPrefix: 'logins.moves-', state: ['answered', 'dismissed', 'archived'] })).rows;
+    expect(closed).toHaveLength(3);
+    const shown = await Promise.all(closed.map(async row => await asks.show(row.id)));
+    expect(shown.map(each => each?.raiseKey).sort()).toEqual([...OLD_KEYS].sort());
+    expect(shown.map(each => each?.closeReason)).toEqual(['withdrawn', 'withdrawn', 'withdrawn']);
     expect(await notices.reconcile()).toEqual({ raised: 0, closed: 0, reminded: 0 });
     expect(warnings).toEqual([]);
   });
