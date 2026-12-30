@@ -1,4 +1,9 @@
-import { FerretEndCauseSchema, PERSON_ORIGIN, START_EXPLAINED_MAX } from '../../../../contract/index.ts';
+import {
+  FerretEndCauseSchema,
+  PERSON_ORIGIN,
+  sendIdOfQueuedName,
+  START_EXPLAINED_MAX,
+} from '../../../../contract/index.ts';
 import { describe, expect, test } from 'bun:test';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -953,6 +958,30 @@ describe("ruling #45 (b): a queued message over 500 characters or 5 lines goes b
     expect(await readdir(`${w.folderOf(id)}/channel`)).toEqual(['queued-send-mw7a-0001.md']);
   });
 
+  test('a long answer on an item goes by file too: its send id has a colon, and the file has a name made of it', async () => {
+    const w = await world();
+    const { id } = await live(w);
+    const turns = (await w.service.turns(id as never))!;
+    const words = `FIXTURE answer\n${'x'.repeat(600)}`;
+    for (const [sendId, name] of [
+      ['deliver:an_a8e93694', 'queued-deliver__3a__an_a8e93694.md'],
+      ['deliver:an_a8e93694~2', 'queued-deliver__3a__an_a8e93694__7e__2.md'],
+      ['more:agd_1/0b5e-81', 'queued-more__3a__agd_1__2f__0b5e-81.md'],
+    ] as const) {
+      const file = await turns.writeQueued?.(sendId, words);
+      expect(file).toBe(`${w.folderOf(id)}/channel/${name}`);
+      expect(await readFile(file as string, 'utf8')).toBe(`${words}\n`);
+      // Read back by the id, which is what the name in a transcript's pointer says.
+      expect(await turns.readQueued?.(sendId)).toBe(words);
+      expect(sendIdOfQueuedName(name.slice('queued-'.length, -'.md'.length))).toBe(sendId);
+    }
+    // Two ids that differ only by case are two files, on a disk that ignores case as well.
+    expect(await turns.writeQueued?.('send-A', words)).not.toBe(await turns.writeQueued?.('send-a', words));
+    // Too long for a name, or none: it still goes, under a fresh one.
+    for (const sendId of ['x'.repeat(129), ''])
+      expect(await turns.writeQueued?.(sendId, words)).toMatch(/\/channel\/queued-[0-9a-f-]{36}\.md$/u);
+  });
+
   test("ruling #45 Ferrets' copy of the rule judges the same texts as Mailbox's (500/501 characters, 5/6 lines, tails, CRLF)", () => {
     // The same table stands in Mailbox's policy.test.ts: the row of a send says inline only if the box holds the text.
     for (const [text, byFile] of [
@@ -1248,15 +1277,54 @@ describe('ruling #45 BG-051 / BG-053: Conversation writes a send’s turn docume
     expect(await readdir(`${w.folderOf(id)}/channel`)).toEqual(['queued-send-mw7a-0007.md']);
   });
 
-  test('BG-053 FerretTurns.writeQueued refuses an id outside the grammar and writes nothing (the row names the file; none is invented)', async () => {
+  test('BG-053 FerretTurns.writeQueued writes inside channel/ and nowhere else, whatever the id: each its own file under a safe name', async () => {
     const w = await world();
     const id = await started(w);
     const turns = (await w.service.turns(id as never))!;
 
-    for (const sendId of ['../../escape', 'Send-Upper', '', 'a'.repeat(129)])
-      await expect(turns.writeQueued!(sendId, 'FIXTURE words')).rejects.toThrow('queued-message grammar');
+    const before = (await readdir(w.folderOf(id))).sort();
+    const ids = [
+      '../../escape',
+      '..',
+      '.',
+      '/etc/x',
+      '..\\..\\escape',
+      '\\',
+      'a\u0000b',
+      '-rf',
+      'grün 🌱',
+      'Send-Upper',
+      'send-upper',
+      '',
+      'a'.repeat(129),
+    ];
+    const files: string[] = [];
+    for (const sendId of ids) files.push(await turns.writeQueued!(sendId, `FIXTURE words of ${sendId}`));
 
-    await expect(readdir(`${w.folderOf(id)}/channel`)).rejects.toThrow();
+    const channel = `${w.folderOf(id)}/channel`;
+    for (const file of files) expect(file.slice(channel.length)).toMatch(/^\/queued-[a-z0-9_-]{1,128}\.md$/u);
+    expect((await readdir(channel)).sort()).toEqual(files.map(file => file.slice(channel.length + 1)).sort());
+    expect(new Set(files).size).toBe(ids.length);
+    expect((await readdir(w.folderOf(id))).sort()).toEqual([...new Set([...before, 'channel'])].sort());
+  });
+
+  test('a queued file is made new: a link that stands under its name is replaced, and what it points at is not written', async () => {
+    const w = await world();
+    const id = await started(w);
+    const turns = (await w.service.turns(id as never))!;
+    const channel = `${w.folderOf(id)}/channel`;
+    const outside = `${w.folderOf(id)}/outside.md`;
+    await writeFile(outside, 'FIXTURE of somebody else');
+    // The folder is made by the first write.
+    const file = await turns.writeQueued!('deliver:an_1', 'FIXTURE first');
+    await rm(file);
+    await symlink(outside, file);
+
+    expect(await turns.writeQueued!('deliver:an_1', 'FIXTURE words')).toBe(file);
+    expect(await readFile(outside, 'utf8')).toBe('FIXTURE of somebody else');
+    expect((await lstat(file)).isSymbolicLink()).toBe(false);
+    expect(await readFile(file, 'utf8')).toBe('FIXTURE words\n');
+    expect(await readdir(channel)).toEqual(['queued-deliver__3a__an_1.md']);
   });
 
   test('D-22 FerretTurns.readQueued reads back what writeQueued filed, and nothing for an unfiled or out-of-grammar id', async () => {

@@ -383,8 +383,8 @@ describe('a message the durable queue holds', () => {
     expect(sendReceipt(queued('queued')).detail).toBe('waiting for its turn');
   });
 
-  test('typing is one tick that says it is sending', () => {
-    expect(sendReceipt(queued('typing'))).toMatchObject({ kind: 'queued', name: 'Sending' });
+  test('typing is still the queue’s tick, and its words say that it is being typed', () => {
+    expect(sendReceipt(queued('typing'))).toMatchObject({ kind: 'queued', name: 'Queued' });
     expect(sendReceipt(queued('typing')).detail).toContain('being typed into the agent now');
   });
 
@@ -481,7 +481,7 @@ describe('a send the daemon said is stuck', () => {
     expect(sendReceipt(stuck)).toMatchObject({ kind: 'sending', name: 'Not delivered yet', chip: 'not delivered yet' });
     expect(sendBadge(stuck).label).toBe('not delivered yet');
     // Without the mark the queue's words stand, and a settled fate still outranks the mark.
-    expect(sendReceipt(record({ queue: typing }))).toMatchObject({ kind: 'queued', name: 'Sending' });
+    expect(sendReceipt(record({ queue: typing }))).toMatchObject({ kind: 'queued', name: 'Queued' });
     expect(sendReceipt(record({ fate: 'cancelled', stuckAt: STATE_AT, queue: typing })).kind).toBe('cancelled');
   });
 });

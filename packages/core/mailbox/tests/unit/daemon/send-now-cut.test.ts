@@ -74,8 +74,9 @@ function world(
       }),
       queueGate: async () => (options.waitsForTurn !== true ? undefined : cut ? 'shut' : 'after-turn'),
       interrupt: async () => {
+        const pressed = !cut;
         cut = true;
-        return { ok: true, value: { pressed: true, working: false } };
+        return { ok: true, value: { pressed, working: false } };
       },
       stopActive: async () => {
         stops.push('stop');
@@ -165,11 +166,13 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
 
   it('should let the owner’s words in before a letter that waited, after the owner’s stop and not after a ferret’s', async () => {
     const letter = { sendId: 'l', message: 'a letter', origin: AGENT, now: true, senderSessionId: PEER };
-    const stoppedBy = async (owner: boolean) => {
+    const stoppedBy = async (owner: boolean, again?: boolean) => {
       const w = world({ waitsForTurn: true });
       await w.send.submit(WORKER, letter);
       should(w.typed).be.empty();
       await w.send.interruptFerret(WORKER, undefined, owner);
+      // A second press at a ferret that rests already presses no key.
+      if (again !== undefined) await w.send.interruptFerret(WORKER, undefined, again);
       await w.send.submit(WORKER, { ...letter, sendId: 'l2', message: 'another letter' });
       return w;
     };
@@ -181,6 +184,8 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
     should(owners.typed[0]).containEql('my words');
 
     should((await stoppedBy(false)).typed.join('')).containEql('a letter');
+    for (const again of [true, false]) should((await stoppedBy(true, again)).typed).be.empty();
+    should((await stoppedBy(false, true)).typed.join('')).containEql('a letter');
   });
 
   it('should let a lead cut a helper of its helper, at any depth below it', async () => {

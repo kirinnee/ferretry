@@ -549,12 +549,14 @@ export function buildSendHalf(deps: SendHalfDeps) {
     if (!gate.interrupt) return pending(INTERRUPT_UNAVAILABLE);
     const id = parseSessionId(ferret);
     const at = Date.parse(clock.now());
-    const before = stops.stopped(id, at, undefined, byOwner);
+    const ownerAt = byOwner ? at : undefined;
+    const before = stops.stopped(id, at, undefined, ownerAt);
     const after = await interrupts.interrupt(id, options).catch((error: unknown) => {
       stops.restore(id, before);
       return sendRefusal(error);
     });
-    stops.stopped(id, at, cause, byOwner && after.pressed);
+    // One that pressed nothing (a second Stop at a ferret that rests already) takes nothing from the owner's stop before it.
+    stops.stopped(id, at, cause, after.pressed ? ownerAt : before?.ownerAtMs);
     return { view: { id: after.id, status: after.status, turn: after.turn, health: 'idle' }, pressed: after.pressed };
   };
   const interruptFerret = async (ferret: string, cause?: InterruptCause, byOwner = false): Promise<SessionView> =>
@@ -870,7 +872,15 @@ export function buildSendHalf(deps: SendHalfDeps) {
         .catch(() => undefined);
       return revised === undefined ? undefined : { typed: text, path: 'native-inline' };
     }
-    const file = await filing(sendId, text).catch(() => undefined);
+    const file = await filing(sendId, text).catch((error: unknown) => {
+      // Nothing is typed then and the message waits for the end of the turn: said here, for the queue only says "busy".
+      kernel.log.warn('a long message could not be written to its file, so it waits for the end of the turn', {
+        ferret,
+        sendId,
+        error: error instanceof Error ? error.name : 'unknown',
+      });
+      return undefined;
+    });
     if (file === undefined) return undefined;
     const pointer = queuedPayloadInstruction(file);
     const revised = await ledger
