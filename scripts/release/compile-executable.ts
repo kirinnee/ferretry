@@ -37,6 +37,8 @@
  * them), and a build for a target with no mapping, or with its prebuild missing, FAILS rather than
  * shipping a daemon whose peer-to-peer carrier can never start.
  *
+ * AND SO IS TINYASR'S LIBRARY, our own build of the light speech engine (`tiny-library.ts`).
+ *
  * AND EVERY WORKER THREAD'S PROGRAM IS EMBEDDED BESIDE THE ENTRY. A `bin/<name>.worker.ts` next to the
  * entry is compiled in as an extra entrypoint, so the binary holds it as `<root>/<name>.worker.js` —
  * the path `packages/daemon/src/adapters/runtime/bundled-worker.ts` resolves it by. Without this, a
@@ -60,6 +62,7 @@ import { pathToFileURL } from 'node:url';
 import type { BunPlugin } from 'bun';
 import { installedPrebuild, nodeDataChannelPrebuild } from './node-datachannel-prebuild.ts';
 import { durianBun } from '../../packages/plugins/conversation/app/vite-durian.ts';
+import { tinyLibraryFor, tinyLibraryModule } from './tiny-library.ts';
 import { pluginRegistryFor, pluginWorkers, type WorkerHalf } from './plugin-workers.ts';
 
 interface Rewrite {
@@ -131,6 +134,19 @@ const nodeDataChannelEmbedded = (target: string | undefined): BunPlugin => ({
         loader: 'js',
       };
     });
+  },
+});
+
+const TINY_LIBRARY_PATH = /voice[\\/]daemon[\\/]adapters[\\/]tiny-library-path\.ts$/;
+
+/** TinyASR's library, our own build, embedded per target like the addon above: `tiny-library.ts` says which and refuses a wrong one. */
+const tinyLibraryEmbedded = (target: string | undefined): BunPlugin => ({
+  name: 'tiny-library-embedded',
+  setup(build) {
+    build.onLoad({ filter: TINY_LIBRARY_PATH }, () => ({
+      contents: tinyLibraryModule(tinyLibraryFor(target, `bun-${process.platform}-${process.arch}`)),
+      loader: 'js',
+    }));
   },
 });
 
@@ -247,7 +263,7 @@ const result = await Bun.build({
   },
   define: options.define,
   external: UNUSED_OPTIONAL_MODULES,
-  plugins: [durianBun.partLists, playwrightPortable, nodeDataChannelEmbedded(options.target)],
+  plugins: [durianBun.partLists, playwrightPortable, nodeDataChannelEmbedded(options.target), tinyLibraryEmbedded(options.target)],
 });
 if (!result.success) {
   for (const log of result.logs) console.error(log);
