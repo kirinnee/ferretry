@@ -143,14 +143,7 @@ export class WishReader {
     const read = await this.#did(shown);
     const { stretches, ferrets, byPart, several } = this.#each(shown, read, whole);
 
-    const view =
-      found.task.dependsOn.length === 0
-        ? undefined
-        : await this.deps
-            .board()
-            ?.card(id)
-            .catch(() => undefined);
-    const still = new Set((view?.blockedBy ?? []).map(({ id: each }) => each as string));
+    const still = task.dependsOn.length === 0 ? new Set<string>() : await this.#blockers(id);
     const clock = oneClock(
       [...stretches, ...asked.waits, ...noRoomOf(task, whole), ...blockedOf(task, still, whole)],
       whole,
@@ -194,6 +187,12 @@ export class WishReader {
     };
     const sure = !asked.short && read !== undefined && read.every(({ status }) => status === 'read');
     return { wish, sure };
+  }
+
+  /** The tasks it still waits for, as Board says it now. */
+  async #blockers(id: TaskId): Promise<ReadonlySet<string>> {
+    const view = await this.deps.board()?.card(id);
+    return new Set((view?.blockedBy ?? []).map(blocker => blocker.id));
   }
 
   /** The holds of these tasks. A part that is over is held by nobody after its end; the task itself is asked about over all of `whole`. */

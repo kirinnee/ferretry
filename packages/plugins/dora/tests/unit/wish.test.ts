@@ -248,6 +248,28 @@ test('an ended wish that was read badly is not remembered', async () => {
   }
 });
 
+test('a task that still waits for another one says so until now, and only while the Board says it still does', async () => {
+  const other = { machineId: 'box', id: 'F9' };
+  const waiting = (blockedBy: readonly unknown[]) =>
+    read({
+      now: 5,
+      tasks: [
+        task('F1', {
+          ...onTime,
+          dependsOn: [{ task: other, until: 'shipped' }],
+          blockedBy,
+          history: story([
+            { h: 0, type: 'created', laneId: 'new' },
+            { h: 2, type: 'depended', task: other, until: 'shipped' },
+          ]),
+        }),
+      ],
+      ferrets: [lead],
+    });
+  expect(hours(await waiting([other]))).toEqual({ 'waiting-ferret': 3, nobody: 2 });
+  expect(hours(await waiting([]))).toEqual({ nobody: 5 });
+});
+
 test('a wish that has its yes is read once, two looks at one moment are one read, and one that runs is read again', async () => {
   const ended = reader({ now: 20, tasks: [builtTask('F1', onTime)], ferrets: [lead, builder], asks: [yes] });
   const first = await ended.wishes.read(F1);
