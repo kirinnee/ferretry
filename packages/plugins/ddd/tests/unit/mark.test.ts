@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Mark } from '../../contract/index.ts';
+import { CrossingSchema, type Mark } from '../../contract/index.ts';
 import { readContextsFile } from '../../daemon/lib/contexts-file.ts';
 import { MarkBook, type MarkStore, together } from '../../daemon/lib/mark-book.ts';
 import { markOf } from '../../daemon/lib/mark.ts';
@@ -114,4 +114,10 @@ describe('the marks in memory', () => {
     expect(await book.ofTopic('A10')).toBeUndefined();
     expect(together([])).toBeUndefined();
   });
+});
+
+test('a reason is one line: the two Unicode line ends become a space, and an ordinary one is refused before it comes here', () => {
+  const made = markOf(known, { contexts: ['Orders'], crossings: [{ context: 'Stock', why: 'a\u2028\u2029b\u2028' }] });
+  expect(made.ok && made.value.crossings).toEqual([{ context: 'Stock', why: 'a b' }]);
+  expect(CrossingSchema.safeParse({ context: 'Stock', why: 'a\nb' }).success).toBe(false);
 });
