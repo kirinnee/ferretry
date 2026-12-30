@@ -19,7 +19,7 @@ const textOf = (value: unknown, name: 'raiseKey' | 'subject'): string | undefine
 export function loopsAskRenderer(client: Pick<PluginClient, 'call'>) {
   return function LoopsAsk({ value }: RendererProps): ReactNode {
     const card = loopsAskCardOf(textOf(value, 'raiseKey'));
-    if (card === undefined) return null;
+    if (card === undefined || card.kind === 'held') return null;
     // Keyed by the whole card so a different watch is a fresh card.
     if (card.kind === 'alone')
       return (

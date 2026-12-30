@@ -10,19 +10,22 @@
  *  - CLOSE an open item when it is no longer true (approved, stopped, a new digest). The lead (and a
  *    watch's creator) is told FIRST under a fixed send id and the item closes AFTER: the open item is the marker, so a crash between the
  *    two sends no second message. A lead that could not be told for a reason other than being gone keeps the item open for the next pass.
- *  - OLD ITEMS: an open question of an earlier build about a stopped loop is closed (`superseded`): the lead has heard of the stop.
+ *  - OLD ITEMS: an open question of an earlier build about a stopped loop. That build told the lead to wait for the answer, so the lead is
+ *    told FIRST that nobody is asked any more, and the item closes AFTER (`superseded`). With no lead there it stays until the owner puts it away.
  *
  * It runs at boot, after a watch starts, is approved or stops, and every 15 seconds. One pass at a time; a failed pass is retried by
  * the next one and never throws.
  */
 import type { AskFindQuery, AskRow, AsksApiV2, CloseInput, RaiseInput } from '@ferretry/core-asks/contract/v2';
+import { TASK_ID_BODY } from '@ferretry/plugin-board/contract';
 import { createHash } from 'node:crypto';
 import type { LeadStanding } from '../lead-standing.ts';
 import {
   aloneAskKey,
   ALONE_ASK_PREFIX,
   loopsAskCardOf,
-  OLD_STOP_ASK_PREFIXES,
+  HELD_ASK_PREFIX,
+  OLD_TRIP_ASK_PREFIX,
   WATCH_ASK_PREFIX,
   watchAskKey,
 } from '../../../contract/index.ts';
@@ -32,6 +35,8 @@ import {
   aloneItemTitle,
   aloneItemWhy,
   refusedAnswerWords,
+  stopAskAnsweredWords,
+  stopAskOverWords,
   watchClosedWords,
   watchChangedWords,
   watchEndedWithTaskWords,
@@ -66,6 +71,8 @@ export interface WatchFacts {
 /** What an item says of the task it is about. */
 interface TaskAbout {
   readonly stage: string | undefined;
+  /** The ferret that leads it. */
+  readonly lead?: string | undefined;
   /** The task's own title, for the words the owner reads. */
   readonly title?: string | undefined;
   /** What the task's ferret wrote it is for. */
@@ -93,6 +100,9 @@ export interface ItemsDeps {
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
 
+/** `loops.trip:F12:g2:3`, `loops.held:F12:g2:3`: the task and the start of its loop. */
+const OLD_STOP_KEY = new RegExp(`^loops\\.(?:trip|held):(${TASK_ID_BODY}):(g[1-9][0-9]*):`, 'u');
+const OVER: ReadonlySet<string> = new Set(['done', 'dropped', 'superseded']);
 const OPEN = ['open'] as const;
 const ANY_STATE = ['open', 'answered', 'dismissed', 'archived'] as const;
 /** The most items one find pass reads of one kind; a longer list is read on the next passes as these close. */
@@ -154,6 +164,7 @@ export class OwnerItems {
     this.#registeredOn = asks;
     asks.registerSource({
       apply: async applying => {
+        if (OLD_STOP_KEY.test(applying.raiseKey ?? '')) return { refused: stopAskAnsweredWords() };
         const typed = applying.answer.text;
         let sentTo: string | undefined;
         const card = loopsAskCardOf(applying.raiseKey);
@@ -176,11 +187,22 @@ export class OwnerItems {
   // ── old items ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   private async closeOld(asks: ItemsAsks): Promise<void> {
-    for (const prefix of OLD_STOP_ASK_PREFIXES)
+    for (const prefix of [OLD_TRIP_ASK_PREFIX, HELD_ASK_PREFIX])
       for (const row of await this.openRows(asks, prefix))
-        await this.each('an old item could not be closed', row.id, () =>
-          this.close(asks, row, { reason: 'superseded' }, 'closed-old'),
-        );
+        await this.each('an old item could not be closed', row.id, async () => {
+          const [, task, generation] = OLD_STOP_KEY.exec((await asks.show(row.id))?.raiseKey ?? '') ?? [];
+          if (task !== undefined && !(await this.leadHeard(task, `loops.stop-over:${task}:${generation ?? ''}`)))
+            return;
+          await this.close(asks, row, { reason: 'superseded' }, 'closed-old');
+        });
+  }
+
+  /** Tells the lead of a stopped loop's task that the question is over. `false` while no lead is there to hear it; a task that is over needs none. */
+  private async leadHeard(task: string, sendId: string): Promise<boolean> {
+    const about = await this.deps.board.about(task);
+    if (about === undefined || OVER.has(about.stage ?? '')) return true;
+    if (about.lead === undefined || (await this.deps.leadStanding(about.lead)) !== 'live') return false;
+    return await this.deps.tell(about.lead, `${sendId}:${about.lead}`, stopAskOverWords(task));
   }
 
   // ── watches ─────────────────────────────────────────────────────────────────────────────────────────────────────────────

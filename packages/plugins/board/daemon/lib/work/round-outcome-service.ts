@@ -4,7 +4,13 @@
  * words. IT MOVES NO TASK: the lead hears of a pass and of a stop from the loop itself, and says where the task goes. A refusal is an ANSWER (a
  * `BoardError` the port turns into a refusal sentence); anything else thrown is the board being unavailable, and the caller asks again.
  */
-import { type RoundPass, RoundPassSchema, type TaskId, workLaneOfTask } from '../../../contract/index.ts';
+import {
+  type RoundMoved,
+  type RoundPass,
+  RoundPassSchema,
+  type TaskId,
+  workLaneOfTask,
+} from '../../../contract/index.ts';
 import { BoardError } from '../board/errors.ts';
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 import { unreadFields } from './unread-fields.ts';
@@ -17,8 +23,8 @@ export class RoundOutcomeService {
     private readonly host: WorkHost,
   ) {}
 
-  /** The judge passed `id` on `told.sha` under spec version `told.specVersion`: that is kept, once however often it is told. */
-  async passed(id: TaskId, told: RoundPass): Promise<void> {
+  /** The judge passed `id` on `told.sha` under spec version `told.specVersion`: that is kept, once however often it is told. It answers where the task stands. */
+  async passed(id: TaskId, told: RoundPass): Promise<RoundMoved> {
     const parsed = RoundPassSchema.safeParse(told);
     if (!parsed.success) throw invalid(`the board cannot read the pass: ${unreadFields(parsed.error)}`);
     const pass = parsed.data;
@@ -33,6 +39,7 @@ export class RoundOutcomeService {
         `the rounds judged spec version ${String(pass.specVersion)}, and &${id} holds version ${String(spec.version)} now`,
       );
     await this.ports.reviews.mark(id, { specVersion: pass.specVersion, sha: pass.sha, at: this.ports.clock.now() });
+    return { outcome: 'already', stage: task.work.stage };
   }
 
   /**

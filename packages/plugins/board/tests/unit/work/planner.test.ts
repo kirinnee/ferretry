@@ -1550,3 +1550,40 @@ describe('E6h-v2: the planner COMMITS what it decided, as intents, in its revers
     expect(intentOf(r, 'F1')).toBeUndefined();
   });
 });
+
+describe('a loop that stopped is begun again by its lead alone', () => {
+  const ownerHold = {
+    by: 'rounds',
+    ask: 'loops.trip:F1:g1:3',
+    since: NOW,
+    words: 'three rounds, one finding',
+  } as const;
+
+  test.each([[false], [true]])(
+    'a task an earlier build held stays as it is, with a slot free and dispatch on: %s',
+    async dispatching => {
+      const r = rig(
+        [named('F1', { kind: 'make', stage: 'stalled', resumeTo: 'work', ownerHold })],
+        { capacity: { defaultProject: { maxRunning: 4 } } },
+        { dispatching },
+      );
+      const report = await r.planner.tick();
+      expect(report.resumed).toEqual([]);
+      expect(report.intents ?? []).toEqual([]);
+      expect(r.writes).toEqual([]);
+      expect(r.tasks.get('F1')?.work).toMatchObject({ stage: 'stalled', ownerHold });
+    },
+  );
+
+  test('a task whose loop stops now stays at work, and no ferret is started on it', async () => {
+    const r = rig(
+      [named('F1', { kind: 'make' })],
+      { capacity: { defaultProject: { maxRunning: 4 } } },
+      { dispatching: true },
+    );
+    const report = await r.planner.tick();
+    expect(report.intents ?? []).toEqual([]);
+    expect(r.writes).toEqual([]);
+    expect(stageOf(r, 'F1')).toBe('work');
+  });
+});

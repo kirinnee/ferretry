@@ -113,7 +113,7 @@ describe('E17 review probes: the authoritative round detail', () => {
       detailFacts({ run: { ...RUN, state: 'tripped', reason: 'The same needs stayed open.' }, decision: NEEDS_TRIP }),
     );
     expect(view.judge).toMatchObject({ outcome: 'stop', reason: { message: 'The same needs stayed open.' } });
-    expect(view).not.toHaveProperty('breaker');
+    expect(view.breaker).toBeNull();
   });
 
   test('nothing, watch-only, notes, verify, missed rounds and an unreadable judgement stay explicit', async () => {

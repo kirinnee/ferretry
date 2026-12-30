@@ -12,7 +12,7 @@ import { CardTitleSchema } from './card-vocabulary.ts';
 import { AskIdTextSchema as AskIdSchema, CardRefSchema } from './refs.ts';
 import { MAX_ANSWER_LENGTH, MAX_NEXT_CHANGE, MAX_NEXT_TASKS, MAX_WORK_SPEC_BYTES, specBytes } from './work-wire.ts';
 import { APPROVERS } from './work/approval.ts';
-import { WorkReasonSchema } from './work-events.ts';
+import { WORK_REASON_MAX, WorkReasonSchema } from './work-events.ts';
 import { AssumptionSchema, DiscoveryOutcomeSchema, MAX_ASSUMPTIONS } from './work/discovery.ts';
 import { CardStageSchema } from './work/phases.ts';
 import { GivenTriageSchema, TRIAGE_ROUTES } from './work/triage.ts';
@@ -102,6 +102,27 @@ export const WorkUnknownRequestSchema = z.strictObject({
 });
 export type WorkUnknownRequest = z.infer<typeof WorkUnknownRequestSchema>;
 export type WorkUnknownRequestInput = z.input<typeof WorkUnknownRequestSchema>;
+
+/** What the owner can choose on a stop the rounds made (the Loops item's three buttons). Split is not offered. */
+export const WORK_HOLD_CHOICES = ['more-rounds', 'new-spec', 'drop'] as const;
+export const WorkHoldChoiceSchema = z.enum(WORK_HOLD_CHOICES);
+export type WorkHoldChoice = z.infer<typeof WorkHoldChoiceSchema>;
+
+/** The longest words an owner may add: the history reason also carries the choice's own label in front of them. */
+export const WORK_HOLD_WORDS_MAX = WORK_REASON_MAX - 32;
+
+/**
+ * `POST /v1/board/tasks/:taskId/hold`: the owner's disposition of a stop the rounds made. `ask` is the key of the stop he
+ * SAW (`work.ownerHold.ask`): the write acts only while that is still the task's current stop, so a press on an old item
+ * (or a second device's press after the first) is refused as already answered and writes nothing.
+ */
+export const WorkHoldRequestSchema = z.strictObject({
+  ask: z.string().min(1).max(200),
+  choice: WorkHoldChoiceSchema,
+  words: z.string().trim().min(1).max(WORK_HOLD_WORDS_MAX).optional(),
+});
+export type WorkHoldRequest = z.infer<typeof WorkHoldRequestSchema>;
+export type WorkHoldRequestInput = z.input<typeof WorkHoldRequestSchema>;
 
 /** The open-work list on the wire: the lines as a ferret reads them, how many open tasks there are, and how many the list was cut by. */
 export const OpenWorkWireSchema = z.strictObject({

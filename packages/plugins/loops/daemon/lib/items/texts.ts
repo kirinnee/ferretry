@@ -3,6 +3,7 @@
  * live state, and these words are what an app without the card (or with Loops blocked) shows. They say what is asked, and no command and no
  * id: the task is named by its title, and the card itself shows what to type where its buttons cannot be used.
  */
+import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { WATCH_ITEM_HEAD } from '../../../contract/ask-keys.ts';
 import { clipAtWord, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 
@@ -113,6 +114,14 @@ export const watchEndedWithTaskWords = (stage: 'dropped' | 'done' | 'superseded'
 /** Said to the owner when something answers an item through the generic path: the item stays, and what he typed is kept in the sentence. */
 export const refusedAnswerWords = (typed: string | undefined, sentTo: string | undefined): string =>
   `${typed === undefined ? '' : `Your words${sentTo === undefined ? '' : ` were sent to ${sentTo}`}: “${typed}”. `}This item is answered with its own buttons; nothing was approved or changed.`;
+
+/** Told to the lead of a loop an earlier build stopped and asked the owner about: that question is over, and the lead decides. */
+export const stopAskOverWords = (task: string): string =>
+  `${task}: nobody is asked any more about its loop that stopped, so wait for no answer. The task stays where it is: you decide (more rounds, a new plan, or drop it). Read them: ${SHOWN_COMMANDS.roundShow(task)}`;
+
+/** Said when he answers such a question while nobody leads the task: the item stays until he puts it away. */
+export const stopAskAnsweredWords = (): string =>
+  'Nobody leads this task now, so no ferret can take an answer. Press Not needed, or start a ferret on the task.';
 
 /** The fewest characters of the task's own title worth telling (an ellipsis and a word or two). */
 const MIN_TITLE_ROOM = 12;

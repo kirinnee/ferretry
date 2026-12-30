@@ -130,15 +130,52 @@ describe('the owner items: a watch waiting for approval', () => {
 });
 
 describe('the owner items: the questions an earlier build asked about a stopped loop', () => {
-  test('are closed as superseded under both their keys, tell nobody, and nothing is asked in their place', async () => {
+  const KEYS = ['loops.trip:F1:g1:1', 'loops.held:F12:g2:3'];
+  const old = async (raiseKeys: readonly string[]) => {
     const r = itemsRig();
-    for (const raiseKey of ['loops.trip:F1:g1:1', 'loops.trip:F12:g2:3', 'loops.held:F12:g2:3'])
+    for (const raiseKey of raiseKeys)
       await r.port.raise(
         { kind: 'choice', title: 'A stopped loop', why: 'It stopped.' } as never,
         { raiseKey } as never,
       );
+    return r;
+  };
+  const states = (r: Awaited<ReturnType<typeof old>>) => r.itemsList().map(item => item.closed?.reason ?? item.state);
+
+  test('their lead hears once that nobody is asked any more, and only then are they closed', async () => {
+    const r = await old(KEYS);
+    for (const task of ['F1', 'F12']) r.world.tasks.set(task, { stage: 'stalled', lead: 'fy-lead' });
+    r.world.alive.add('fy-lead');
+    r.world.tellOk = false;
     await r.items.reconcile();
-    expect(r.itemsList().map(i => i.closed?.reason)).toEqual(['superseded', 'superseded', 'superseded']);
+    expect(states(r)).toEqual(['open', 'open']);
+
+    r.world.tellOk = true;
+    await r.items.reconcile();
+    await r.items.reconcile();
+    expect(states(r)).toEqual(['superseded', 'superseded']);
+    expect(r.told.map(each => each.ferret)).toEqual(['fy-lead', 'fy-lead']);
+    expect(r.told[1]?.message).toBe(
+      'F12: nobody is asked any more about its loop that stopped, so wait for no answer. The task stays where it is: you decide (more rounds, a new plan, or drop it). Read them: fy round show F12',
+    );
+  });
+
+  test('stay while no lead is there to hear it, and say so to him who answers one', async () => {
+    const r = await old(['loops.held:F12:g2:3']);
+    r.world.tasks.set('F12', { stage: 'stalled', lead: 'gone' });
+    await r.items.reconcile();
+    expect(states(r)).toEqual(['open']);
+    expect(r.told).toHaveLength(0);
+    const apply = r.state.source?.apply as unknown as (a: unknown) => Promise<{ refused: string }>;
+    const said = await apply({ answerId: 'a', raiseKey: 'loops.held:F12:g2:3', answer: { effect: 'choose' } });
+    expect(said.refused).toContain('Not needed');
+  });
+
+  test('close without a word when the task is over or gone', async () => {
+    const r = await old(KEYS);
+    r.world.tasks.set('F12', { stage: 'done', lead: 'fy-lead' });
+    await r.items.reconcile();
+    expect(states(r)).toEqual(['superseded', 'superseded']);
     expect(r.told).toHaveLength(0);
   });
 });

@@ -70,6 +70,8 @@ export interface RoundBoard {
   about(task: string): Promise<
     | {
         readonly stage: string | undefined;
+        /** The ferret that leads it. */
+        readonly lead: string;
         /** Its premise, else its one line. */
         readonly purpose?: string | undefined;
         readonly title?: string | undefined;

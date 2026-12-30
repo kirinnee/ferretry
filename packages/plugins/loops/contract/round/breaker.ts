@@ -26,6 +26,7 @@ export const MISSED_ROUNDS_LIMIT = 2;
 
 /** What the owner may answer when the loop stops. The same four every time, so the answer is a button. */
 export const OWNER_CHOICES = ['more-rounds', 'split', 'change-spec', 'drop'] as const;
+export type OwnerChoice = (typeof OWNER_CHOICES)[number];
 
 export const BREAKER_REASONS = [
   'same-needs-open',

@@ -12,6 +12,7 @@ import { ensureDom, mount, type Mounted } from '@ferretry/app/testing';
 import { watchAskKey } from '../../contract/ask-keys.ts';
 import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
 import { loopsAskRenderer } from '../../app/features/ask-cards/renderer.tsx';
+import { taskStageBuilt } from '../../daemon/lib/rounds/stage-command.ts';
 import { passWords, tripWords } from '../../daemon/lib/rounds/lead-words.ts';
 import { watchItemContext } from '../../daemon/lib/items/texts.ts';
 import { buildWatchVerbs } from '../../cli/lib/watch-commands.ts';
@@ -27,7 +28,9 @@ afterEach(async () => {
 const PACKAGE = path.resolve(import.meta.dir, '../..');
 const TASK = 'F12';
 /** What every command of the table reads as for the task, placeholders left as they are. */
-const SHOWN = new Set(Object.values(SHOWN_COMMANDS).flatMap(build => [build(TASK), build('<task>')]));
+const SHOWN = new Set(
+  [...Object.values(SHOWN_COMMANDS), taskStageBuilt].flatMap(build => [build(TASK), build('<task>')]),
+);
 
 /** Every `fy watch|round|task <verb> <task>` with its flags, as written in a text (backticked or not). */
 const COMMAND =
@@ -64,7 +67,7 @@ describe('the text Loops produces shows only the table’s commands', () => {
 
   test('what a lead is told when rounds pass, and when they stop', () => {
     const pass = { task: TASK, sha: 'a'.repeat(40), pr: null, prLinks: 0, notes: 2 };
-    expect(expectShown(passWords(pass))).toEqual([SHOWN_COMMANDS.taskStageBuilt(TASK), SHOWN_COMMANDS.roundShow(TASK)]);
+    expect(expectShown(passWords(pass))).toEqual([taskStageBuilt(TASK), SHOWN_COMMANDS.roundShow(TASK)]);
     expect(expectShown(tripWords({ task: TASK, when: 'after round 3', text: 'The rounds ended.' }))).toEqual([
       SHOWN_COMMANDS.roundShow(TASK),
     ]);

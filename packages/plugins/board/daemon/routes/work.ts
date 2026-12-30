@@ -26,6 +26,7 @@ import {
   workWire,
 } from '../../contract/index.ts';
 import type { BoardCaller } from '../lib/board/index.ts';
+import { nothingHeld } from '../lib/work/nothing-held.ts';
 import { answer, boardAnswerer, boardCaller, FY_REQUEST_ID_HEADER, parseBody, pathParameter } from './http.ts';
 import { ApiError } from '@ferretry/kernel/contract';
 
@@ -39,7 +40,6 @@ export interface WorkSubsystem {
   /** Where the task goes once its pull requests are merged, said before by its lead. */
   onMerge(id: TaskId, request: OnMergeRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   move(id: TaskId, request: WorkStageRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
-  /** The owner's disposition of a stop the rounds made (more rounds, a new spec, drop it): one guarded write. */
   writeSpec(id: TaskId, request: WorkSpecRequest, caller: BoardCaller, requestId?: string): Promise<WorkSpecResponse>;
   approve(id: TaskId, request: WorkApproveRequest, caller: BoardCaller, requestId?: string): Promise<WorkSpecResponse>;
   /** Where approval stands now (nothing written): the label and the button of a screen. */
@@ -61,6 +61,7 @@ type WorkRoutes = {
     | 'POST /v1/board/tasks/:taskId/unknown'
     | 'POST /v1/board/tasks/:taskId/on-merge'
     | 'POST /v1/board/tasks/:taskId/stage'
+    | 'POST /v1/board/tasks/:taskId/hold'
     | 'PUT /v1/board/tasks/:taskId/spec'
     | 'POST /v1/board/tasks/:taskId/spec/approve'
     | 'GET /v1/board/tasks/:taskId/spec'
@@ -172,6 +173,10 @@ export function workRoutes(work: WorkSubsystem): WorkRoutes {
       const id = pathTaskId(call);
       const request = await parseBody(call, OnMergeRequestSchema);
       return await answer(async () => workWire(await work.onMerge(id, request, caller, requestIdOf(call))));
+    },
+    'POST /v1/board/tasks/:taskId/hold': async call => {
+      const id = pathTaskId(call);
+      return await answer(async () => await Promise.reject(nothingHeld(id)));
     },
     'PUT /v1/board/tasks/:taskId/spec': async call => {
       const caller = boardCaller(call);

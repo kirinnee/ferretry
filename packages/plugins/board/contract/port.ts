@@ -12,7 +12,7 @@ import type {
   TaskView,
   Progress,
 } from './wire.ts';
-import type { RoundPass } from './work-round.ts';
+import type { RoundMoved, RoundPass, RoundTrip } from './work-round.ts';
 import type { WindowEnd, WindowEnded } from './work-window.ts';
 
 export interface BoardRefusal {
@@ -109,6 +109,12 @@ export interface BoardApi {
    * caller works cannot make it skip or repeat another (paging with `cardsPage` can). Not limited to a page.
    */
   orphanedCards(): Promise<OrphanedTasks>;
+  /**
+   * When the board's sweep last reminded each open task's ferret (task id to instant): the sweep's own mark, which a reminder that
+   * woke the ferret leaves untouched on the card. A task the sweep never reminded, or that closed, is not in it. A daemon-side read
+   * for the Warden's stuck-work list, no route.
+   */
+  remindedAt(): Promise<Readonly<Record<string, string>>>;
   /** Daemon-only, for the Warden; additive. */
   readonly pullNotices?: PullNoticesWay;
   /** Daemon-only wait-list read: every open card/target pair, without pagination that could falsely close a wait. */
@@ -159,19 +165,25 @@ export interface BoardApi {
    */
   mergeGate?(pr: string): Promise<BoardMergeGateResponse>;
   /**
-   * Work (E14): what a watch window's end proves. The loops plugin tells the board HOW a window ended (its counter's facts);
-   * the board answers whether that proves the watch's parent make task (its approved spec names the watch in its `Proven check`), with the
-   * sentence and the commands its lead reads. It moves no task. A refusal is a permanent answer; a throw means the board is not available, and the
-   * caller asks again. Optional and additive, like `projectOf`.
+   * Work (E14): what a watch window's end does to tasks. The loops plugin tells the board HOW a window ended (its counter's facts);
+   * the board decides: the watch task is done, and a quiet, covered window proves its parent make task when that task's approved
+   * spec names the watch in its `Proven check`. Idempotent by the tasks' own stages. A refusal is a permanent answer (the lead
+   * moves the task by hand); a throw means the board is not available, and the caller asks again. Optional and additive, like
+   * `projectOf`: a board without it leaves the lead to move the tasks.
    */
   readonly work?: {
     windowEnded(watch: TaskId, end: WindowEnd): Promise<Result<WindowEnded, BoardRefusal>>;
     /**
-     * Work (the round outcome): the judge passed a make task: the board keeps that it was looked at, and refuses a pass judged against a spec
-     * version that is not the one the task holds. It moves no task. A refusal is a permanent answer in a sentence; a throw means the board is not
-     * available, and the caller asks again.
+     * Work (the round outcome): the judge passed a make task. The board moves it work → built by its own stage rules (waits, deadline),
+     * and refuses a pass judged against a spec version that is not the one the task holds. Idempotent by the task's stage. A refusal is a
+     * permanent answer in a sentence (the lead moves the task by hand); a throw means the board is not available, and the caller asks again.
      */
-    roundPassed(task: TaskId, pass: RoundPass): Promise<Result<void, BoardRefusal>>;
+    roundPassed(task: TaskId, pass: RoundPass): Promise<Result<RoundMoved, BoardRefusal>>;
+    /**
+     * Work (the round outcome): the breaker tripped. The board stalls the task with an OWNER HOLD that only the owner's disposition
+     * clears (a free slot or a new round start does not). Same answer and throw rules as {@link roundPassed}.
+     */
+    roundTripped(task: TaskId, trip: RoundTrip): Promise<Result<RoundMoved, BoardRefusal>>;
     /**
      * Work (the round runs): the tasks that have a round run NOW, the whole set at once (Loops reads it from its own runs and says it every
      * 15 seconds and at boot). A task at `work` with a run stands under Doing and counts as held; one whose run ended goes back. A caller

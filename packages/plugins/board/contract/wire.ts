@@ -1177,13 +1177,13 @@ export const BoardFileSchema = z.strictObject({
   project: BoardProjectIdSchema,
   switch: BoardSwitchSchema,
 });
-/** `state/board/sweep.json`: what the last sweep saw of the open tasks, and (`nudged`) when a lead was told that the ferret on one has ended. */
+/** `state/board/sweep.json`: what the last sweep saw and when each task was nudged. Open tasks only. */
 export const SweepFileSchema = z.strictObject({
   format: z.literal(1),
   sweptAt: InstantSchema.nullable(),
   nudged: z.record(z.string(), InstantSchema),
   seen: z.record(z.string(), z.looseObject({ blockedBy: z.array(z.string()) })),
-  /** Written by an earlier build only; read, so that its file is not called damaged, and written no more. */
+  /** The ferret each open task's last stale reminder was queued to: where the sweep takes it back from. Absent = none. */
   reminded: z.record(z.string(), z.string()).optional(),
 });
 export type SweepFile = z.infer<typeof SweepFileSchema>;

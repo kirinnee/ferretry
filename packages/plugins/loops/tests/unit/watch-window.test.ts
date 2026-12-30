@@ -218,7 +218,7 @@ const deliveryRig = async (
 
 const proven: BoardTold = {
   kind: 'told',
-  answer: { proof: 'proves', proved: 'F1', reason: 'It proves &F1 (next: fy task stage F1 done).' },
+  answer: { watch: 'kept', proof: 'none', reason: 'It proves &F1 (next: fy task stage F1 done).' },
 };
 
 describe('WindowEnds: a task that ended since', () => {
@@ -408,7 +408,7 @@ describe('WindowEnds: the board, then the lead', () => {
 });
 
 describe('windowBoard: the adapter over the Board port', () => {
-  const answered = { proof: 'none', reason: 'x' } as const;
+  const answered = { watch: 'kept', proof: 'none', reason: 'x' } as const;
   const end = { state: 'stopped', canProve: false, checks: 1, expected: 2 } as const;
 
   test('it asks the board and carries back its answer or its refusal', async () => {

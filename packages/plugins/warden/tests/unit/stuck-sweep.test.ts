@@ -314,7 +314,7 @@ describe('one look at stuck work', () => {
 });
 
 describe('what a look says to leads and to the item', () => {
-  it('should type ONE message to a lead for two things below it, and count both as told', async () => {
+  it('should type ONE message to a ferret for two things of its own, and count both as told', async () => {
     // Arrange
     const typed: string[] = [];
     const subject = rig({
@@ -335,7 +335,7 @@ describe('what a look says to leads and to the item', () => {
     should(typed[0]).containEql('&F2');
     should(subject.stored?.things['task:F1']?.lead).equal(at(DUE));
     should(subject.stored?.things['task:F2']?.lead).equal(at(DUE));
-    should(subject.stored?.things['task:F1']?.told).equal('lead');
+    should(subject.stored?.things['task:F1']?.told).equal('worker');
     should(subject.logs.find(log => log.type === 'warden.stuck_work_told')?.data.things).equal(2);
   });
 
