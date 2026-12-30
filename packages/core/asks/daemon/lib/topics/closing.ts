@@ -173,7 +173,7 @@ const UNFILED = 'unfiled';
  * project may tidy it, else nobody but the owner ever could. A living ferret above it is asked first; a living lead is written to. Throws the
  * sentence that says whom to write to, returns when `by` may.
  */
-async function mayTidyEnded(ctx: TopicsContext, by: string, lead: string, ref: string): Promise<void> {
+export async function mayTidyEnded(ctx: TopicsContext, by: string, lead: string, ref: string): Promise<void> {
   const whom = (await ctx.deps.nameOf?.(lead)) ?? 'the ferret that leads it';
   const owner = await ctx.deps.ferretFacts?.(lead);
   if (owner?.ended !== true) throw new AskForbiddenError(`${ref} belongs to another lead: write to ${whom}`);

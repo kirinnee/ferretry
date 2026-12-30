@@ -51,6 +51,13 @@ export const TOPIC_ROUTE_KEYS = [
 ] as const;
 export type TopicRouteKey = (typeof TOPIC_ROUTE_KEYS)[number];
 
+/**
+ * Joining agenda items and taking a join back. The Agenda plugin declares and mounts them, for it is the one that shows items; the handlers are
+ * Asks' own and reach that plugin through {@link AsksApiV2.itemJoinRoutes}.
+ */
+export const ITEM_JOIN_ROUTE_KEYS = ['POST /v1/agendas/:id/merge', 'POST /v1/agendas/:id/unmerge'] as const;
+export type ItemJoinRouteKey = (typeof ITEM_JOIN_ROUTE_KEYS)[number];
+
 /** What a notice is: a raise without a question's shape (no kind, options or fields). */
 export type NoticeInput = Omit<RaiseInput, 'kind' | 'options' | 'fields'>;
 
@@ -240,6 +247,8 @@ export interface AsksApiV2 {
   addFact?(ref: AskRef, fact: ItemFact, meta: RequestMeta & { readonly by: string }): Promise<boolean>;
   /** The handlers of {@link TOPIC_ROUTE_KEYS}: ONLY the Topics plugin's view has them (it mounts them under its own manifest). */
   topicRoutes?: { readonly [K in TopicRouteKey]: RouteHandler };
+  /** The handlers of {@link ITEM_JOIN_ROUTE_KEYS}: ONLY the Agenda plugin's view has them (it mounts them under its own manifest). */
+  itemJoinRoutes?: { readonly [K in ItemJoinRouteKey]: RouteHandler };
   /** Live topic fields, readable by any plugin. Absence of autonomy means the owner has not answered. */
   topicFields?(
     topic: AskRef,

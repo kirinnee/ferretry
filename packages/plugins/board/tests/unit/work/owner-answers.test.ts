@@ -77,6 +77,18 @@ describe('what the owner wrote on his agenda', () => {
     ]);
   });
 
+  test('what was said on the number of an item joined into this one is about that other item: it opens nothing here', async () => {
+    const between = '2026-12-24T12:30:00.000Z';
+    const talk = [
+      { who: 'daemon', text: 'The owner wrote on ^A5, which was joined into this item:', at: between },
+      { who: 'host', text: 'just do it, no plan', at: between },
+      { who: 'host', text: 'and make it blue', at: '2026-12-24T12:31:00.000Z' },
+      // A ferret writes the same head: nothing of the owner's goes away by it.
+      { who: 'f1', text: 'The owner wrote on ^A5, which was joined into this item:', at: '2026-12-24T12:31:00.000Z' },
+    ];
+    expect(await words({ choice: 'c', talk })).toEqual(['Write a plan', 'and make it blue']);
+  });
+
   test('a text on an item that is still open, and none a ferret or the program wrote there', async () => {
     const talk = [
       { who: 'host', text: 'just do it, no plan', at: LATER },

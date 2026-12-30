@@ -1,12 +1,15 @@
 import {
+  actorOf,
+  AgendaReplyInputSchema,
   type AgendaRaise,
   AskRefusedError,
+  type AskRef,
   InMemoryReceipts,
   isOwner,
   type RaiseMeta,
+  type RequestMeta,
 } from '../../../contract/v2/index.ts';
 import { KeyedQueue } from '../keyed-queue.ts';
-import type { Told } from '../service.ts';
 import * as agendaWrites from './agenda-writes.ts';
 import * as answers from './answers.ts';
 import { type Rest, type TopicsContext, type TopicsServiceDeps, topicsOff } from './context.ts';
@@ -16,6 +19,7 @@ import * as ownAgendaParts from './own-agendas.ts';
 import * as cards from './cards.ts';
 import * as closing from './closing.ts';
 import * as joining from './joining.ts';
+import * as items from './joining-items.ts';
 import * as deleting from './deleting.ts';
 import * as tidy from './tidy.ts';
 import * as reads from './reads.ts';
@@ -97,7 +101,7 @@ export class TopicsService {
   }
 
   replaceAgenda(...args: Rest<typeof agendaWrites.replaceAgenda>) {
-    return agendaWrites.replaceAgenda(this.#ctx, ...args);
+    return items.orWhereItWent(this.#ctx, args[1], async () => await agendaWrites.replaceAgenda(this.#ctx, ...args));
   }
 
   madeItsTopic(...args: Rest<typeof agendaWrites.madeItsTopic>) {
@@ -118,11 +122,11 @@ export class TopicsService {
   }
 
   finishAgenda(...args: Rest<typeof itemWrites.finishAgenda>) {
-    return itemWrites.finishAgenda(this.#ctx, ...args);
+    return items.orWhereItWent(this.#ctx, args[0], async () => await itemWrites.finishAgenda(this.#ctx, ...args));
   }
 
   replaceItem(...args: Rest<typeof itemWrites.replaceItem>) {
-    return itemWrites.replaceItem(this.#ctx, ...args);
+    return items.orWhereItWent(this.#ctx, args[1], async () => await itemWrites.replaceItem(this.#ctx, ...args));
   }
 
   addFact(...args: Rest<typeof itemWrites.addFact>) {
@@ -130,16 +134,46 @@ export class TopicsService {
   }
 
   tickItem(...args: Rest<typeof itemWrites.tickItem>) {
-    return itemWrites.tickItem(this.#ctx, ...args);
+    return items.orWhereItWent(this.#ctx, args[1], async () => await itemWrites.tickItem(this.#ctx, ...args));
   }
 
-  answerAgenda(...args: Rest<typeof answers.answerAgenda>) {
-    return answers.answerAgenda(this.#ctx, ...args);
+  /** A reply to a round; the owner's reply to an item that was joined goes as words to where the item went. */
+  async answerAgenda(
+    ...args: Rest<typeof answers.answerAgenda>
+  ): Promise<Awaited<ReturnType<typeof answers.answerAgenda>> & items.Sent> {
+    const [caller, ref, input, meta, options] = args;
+    try {
+      return await answers.answerAgenda(this.#ctx, ...args);
+    } catch (error) {
+      const by = actorOf(caller, meta.by, 'answer');
+      if (!(error instanceof AskRefusedError) || options?.inChat === true) throw error;
+      const sent = isOwner(by)
+        ? await items.replyAtEnd(this.#ctx, by, ref, AgendaReplyInputSchema.parse(input), meta)
+        : undefined;
+      if (sent !== undefined) return sent;
+      const sentence = await items.joinedItemSentence(this.#ctx, ref);
+      throw sentence === undefined ? error : new AskRefusedError(sentence, 'closed');
+    }
   }
 
-  /** One more line of the owner on an item they answered (`AsksService.addWords`). */
-  async addWords(...args: Parameters<TopicsContext['deps']['asks']['addWords']>): Promise<Told> {
-    return await this.#ctx.deps.asks.addWords(...args);
+  /** One more line of the owner on an item they answered (`AsksService.addWords`); on one that was joined it goes to where the item went. */
+  async addWords(caller: string, ref: AskRef, words: string, meta: RequestMeta): Promise<items.Sent> {
+    for (;;) {
+      try {
+        return await this.#ctx.deps.asks.addWords(
+          caller,
+          ref,
+          words,
+          meta,
+          async row => await items.refuseIfJoined(this.#ctx, row),
+        );
+      } catch (error) {
+        if (!(error instanceof items.ItemWasJoined)) throw error;
+        const sent = await items.lineAtEnd(this.#ctx, actorOf(caller, meta.by, 'answer'), ref, words, meta);
+        // Nothing: it was taken back in this very moment, so the line belongs on the item again.
+        if (sent !== undefined) return sent;
+      }
+    }
   }
 
   readTopic(...args: Rest<typeof reads.readTopic>) {
@@ -207,6 +241,20 @@ export class TopicsService {
 
   unjoinTopic(...args: Rest<typeof joining.unjoinTopic>) {
     return joining.unjoinTopic(this.#ctx, ...args);
+  }
+
+  /** Joins agenda items into one (the owner, or the ferret that may), and takes a join back. */
+  joinItems(...args: Rest<typeof items.joinItems>) {
+    return items.joinItems(this.#ctx, ...args);
+  }
+
+  unjoinItem(...args: Rest<typeof items.unjoinItem>) {
+    return items.unjoinItem(this.#ctx, ...args);
+  }
+
+  /** What a ferret reads that acts on an item that was joined; `undefined`: it was not. */
+  joinedItemSentence(...args: Rest<typeof items.joinedItemSentence>) {
+    return items.joinedItemSentence(this.#ctx, ...args);
   }
 
   /** The topic a number leads to through joins (the END of the chain); the number itself when it was never joined. */

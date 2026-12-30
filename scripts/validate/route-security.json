@@ -7684,6 +7684,23 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/agendas/:id/merge",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/agendas/:id/promote",
       "minimum": "operator",
       "caller": "any",
@@ -7693,6 +7710,23 @@
     {
       "table": "route",
       "key": "POST /v1/agendas/:id/show-button",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/agendas/:id/unmerge",
       "minimum": "operator",
       "caller": "any",
       "capability": {

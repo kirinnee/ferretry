@@ -536,6 +536,12 @@ export interface AgendaRead {
   /** Set while the raiser is applying the owner's reply to the current round: no whole write of the agenda is taken until it is recorded. */
   readonly answering?: true;
   readonly lead?: string;
+  /** Set on an item that was joined into another and still counts: the item its number now leads to (the END of the chain). Its own words stay whole here. */
+  readonly joinedInto?: AskId;
+  /** The items that closed into this one. Absent: none. */
+  readonly joinedHere?: readonly AskId[];
+  /** The items this one was joined with that wait for the owner by themselves: each stays as it is, and they name each other. Absent: none. */
+  readonly beside?: readonly AskId[];
   /** Whose topic this is: the one it names (an existing item names itself). */
   readonly topic: AskId;
   readonly agenda: Omit<AgendaBody, 'rounds'> & { readonly rounds: readonly AgendaRound[] };

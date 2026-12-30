@@ -44,6 +44,7 @@ import {
   topicAndGoal,
 } from './existing.ts';
 import { endOf, joinFactOf } from './joining.ts';
+import { joinsOfRead } from './joining-items.ts';
 import { planPreviousBody, planPreviousStamp, previousAgenda, previousOf, previousTopic } from './previous.ts';
 import { type ObjectDb, type AgendasBefore, planAgendasOf, planObject, projectionOf } from './statements.ts';
 import {
@@ -188,6 +189,7 @@ export async function readAgenda(
     // A reply to the current round is being applied by its raiser: the agenda takes no whole write until it is recorded.
     ...(object.answering === null ? {} : { answering: true as const }),
     ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
+    ...(await joinsOfRead(ctx, row)),
     topic,
     agenda: {
       title: row.title,

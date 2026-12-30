@@ -318,6 +318,8 @@ The start text also tells a ferret that the owner reads only the agenda (every a
 
 ## Joining topics
 
+Items are joined the same way: [agenda.md](agenda.md#joining-items).
+
 `fy topic merge T9 [T7 …] --into T4 --why "…"` joins topics into one (`POST /v1/topics/:id/merge`, `:id` is the topic they go into); `fy topic merge --undo T9`
 takes a join back (`POST /v1/topics/:id/unmerge`). The owner may join any topics. A lead ferret may join the topics it leads and those of ferrets
 below it, always says why, and leaves a line in the Agenda's list of what was closed, with Undo. A helper, another lead, a topic nobody leads, a

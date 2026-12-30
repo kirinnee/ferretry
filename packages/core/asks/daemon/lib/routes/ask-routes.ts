@@ -95,6 +95,15 @@ export interface AskRouteContext {
   readonly reach: FerretReach;
   /** The near check on a ferret's add. On unless a rig that raises one item many times says `false`. */
   readonly near?: boolean;
+  /** An item that was joined into another: what a ferret that acts on it reads (where to write now), and what the owner still says on it, taken there. */
+  readonly joinedItem?: {
+    readonly sentence: (ref: never) => Promise<string | undefined>;
+    readonly say: (
+      ref: never,
+      words: string,
+      meta: { requestId: string; by: string },
+    ) => Promise<{ readonly send?: string }>;
+  };
   /** `done --result` on an agenda (an object, not an old-kind item): the Topics part writes the Got it through its one door. */
   /** Whether agenda mode is on for a ferret: off, its own new item is refused (never a notice, an input or an approval). */
   readonly agendaOn?: AgendaOn;
@@ -750,9 +759,20 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const row = await service.row(request.id);
     // Visibility FIRST: a stranger's ask answers like an absent one, whatever the verb.
     const found = await readable(ctx, call, ferret, row);
-    if (found === undefined) return notThere();
-    const target = found.row;
     const ref = request.id as never;
+    if (found === undefined) {
+      // An item that was joined into another: a ferret that may read it is told where to write now, and what the owner typed beside "Not needed" on a
+      // page from before the join goes to where it went.
+      const went =
+        (await readable(ctx, call, ferret, row, true)) === undefined ? undefined : await ctx.joinedItem?.sentence(ref);
+      if (went === undefined) return notThere();
+      const typed = request.action === 'dismiss' ? (request.note ?? '').trim() : '';
+      if (ferretOf(call) !== undefined || typed === '' || ctx.joinedItem === undefined)
+        throw new NoEffectError(409, went, 'closed');
+      const { send } = await ctx.joinedItem.say(ref, typed, meta);
+      return jsonResponse({ ...(await snapshotFor(call, ferret)), ...(send === undefined ? {} : { send }) });
+    }
+    const target = found.row;
     const own = ferretOf(call) !== undefined && target.from_ferret === by;
     /** The send a ferret is told of this answer by: made of who gives it, so only this side knows it for sure. */
     let send: { readonly send?: string } = {};

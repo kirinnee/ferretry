@@ -100,6 +100,8 @@ export interface OwnerWordsWorld {
   readonly asks: {
     readonly rig: AsksRig;
     readonly topics: TopicsService;
+    /** The same service over the same rows, in a project where `lead` leads `below` (the one above knows no family). */
+    readonly family: (lead: string, below: string) => TopicsService;
     readonly call: (
       method: string,
       path: string,
@@ -569,7 +571,18 @@ export async function ownerWordsWorld(): Promise<OwnerWordsWorld> {
       },
       tasks: { lead, part, waiting, dropped, done, other },
     },
-    asks: { rig, topics, call: async (method, path, who, body) => await call(method, path, who, body) },
+    asks: {
+      rig,
+      topics,
+      family: (lead, below) =>
+        new TopicsService({
+          ...parts,
+          clock: { now: () => new Date().toISOString() },
+          isLeadOf: async (above: string, ferret: string) => above === lead && ferret === below,
+          projectOf: async () => 'garden',
+        } as never),
+      call: async (method, path, who, body) => await call(method, path, who, body),
+    },
     board,
     files: async () => ({ asks: rig.path, board: await boardFile() }),
     dump: async () => {
