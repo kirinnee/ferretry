@@ -363,8 +363,6 @@ function InputForm({
   const [states, setStates] = useState<Readonly<Record<string, FieldState>>>({});
   const [revealed, setRevealed] = useState<Readonly<Record<string, boolean>>>({});
   const [submit, setSubmit] = useState(() => defaultSubmit(request));
-  // A tick that is on from the start does something with the value: it is read before Send too. One that is off holds nobody up.
-  const entersByItself = offersPressEnter(request) && defaultSubmit(request);
   const [sending, setSending] = useState(false);
   // The clipboard read is on its way: Paste code shows it and cannot be pressed twice.
   const [pasting, setPasting] = useState(false);
@@ -573,7 +571,7 @@ function InputForm({
           if (ready) void send();
         }}
       >
-        {fields.map((field, at) => (
+        {fields.map(field => (
           <FieldInput
             disabled={off}
             field={field}

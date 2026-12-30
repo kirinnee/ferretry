@@ -5,7 +5,6 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { RequestCard } from '@ferretry/app';
-import { rememberOwn } from '@ferretry/std/testing/own-property';
 import {
   installManualClock,
   interact,
@@ -301,59 +300,44 @@ const allowing = (container: Element) =>
 describe('what is allowed is shown whole before it can be allowed', () => {
   const long = { name: 'Exact command', body: Array.from({ length: 60 }, (_, n) => `gh api line ${n}`).join('\n') };
 
-  it('in the window too only the half second is waited for, and nothing says to scroll', async () => {
-    STOOD_STILL.ms = still;
-    const clock = installManualClock();
-    try {
+  it('in the window too nothing says to scroll, and the buttons that allow stand once the words stand', async () => {
+    mounted = await mount(
+      <RightQuestionCard
+        ask={WHOLE.A4 as AskFull}
+        daemon="made-up"
+        give={async () => 'sent'}
+        onDone={never}
+        onRefresh={never}
+        tabs={[]}
+      />,
+    );
+    await interact(() => Promise.resolve());
+    expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
+    expect(allowing(mounted.container).map(button => button.disabled)).not.toContain(true);
+  });
+
+  it('a text longer than its box holds no button back for its end: every one stands once the text stands whole', async () => {
+    await withBoxSizes(600, async () => {
       mounted = await mount(
         <RightQuestionCard
-          ask={WHOLE.A4 as AskFull}
           daemon="made-up"
+          ask={WHOLE.A4 as AskFull}
           give={async () => 'sent'}
           onDone={never}
           onRefresh={never}
-          tabs={[]}
+          tabs={[long]}
         />,
       );
-      const off = () => allowing(mounted?.container as Element).map(button => button.disabled);
-      expect(off()).not.toContain(false);
+      await interact(() => Promise.resolve());
       expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
-      await interact(() => clock.advance(still));
-      expect(off()).not.toContain(true);
-    } finally {
-      clock.restore();
-    }
-  });
-
-  it('a text longer than its box holds no button back for its end: every one stands after the half second, with a line only for what was not shown', async () => {
-    STOOD_STILL.ms = still;
-    const clock = installManualClock();
-    try {
-      await withBoxSizes(600, async () => {
-        mounted = await mount(
-          <RightQuestionCard
-            daemon="made-up"
-            ask={WHOLE.A4 as AskFull}
-            give={async () => 'sent'}
-            onDone={never}
-            onRefresh={never}
-            tabs={[long]}
-          />,
-        );
-        expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
-        expect(mounted.container.querySelector('[data-read-to-end]')).toBeNull();
-        // The tab that holds the command stands in the card, whole.
-        expect(mounted.container.textContent).toContain('gh api line 59');
-        expect(allowing(mounted.container).every(button => button.disabled)).toBe(true);
-        await interact(() => clock.advance(still));
-        expect(allowing(mounted.container).every(button => !button.disabled)).toBe(true);
-        expect(mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.disabled).toBe(
-          false,
-        );
-      });
-    } finally {
-      clock.restore();
-    }
+      expect(mounted.container.querySelector('[data-read-to-end]')).toBeNull();
+      // The tab that holds the command stands in the card, whole.
+      expect(mounted.container.textContent).toContain('gh api line 59');
+      expect(allowing(mounted.container).every(button => !button.disabled)).toBe(true);
+      expect(mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.disabled).toBe(
+        false,
+      );
+    });
   });
 
   it('a text that was not read leaves no yes to press, says so, and Try again reads the list again', async () => {

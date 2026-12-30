@@ -524,7 +524,7 @@ describe('the row of answers', () => {
     }
   });
 
-  it('says over the buttons at the foot what came of a press, for the end of the card may be out of sight', async () => {
+  it('says over the buttons at the foot what came of a press, for the card may be out of sight', async () => {
     list([
       cardOf({
         render: () => (
@@ -539,10 +539,7 @@ describe('the row of answers', () => {
     const page = await here({}, () => (
       <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>
     ));
-    // Also while the way to the request stands there: a No can be refused before the end was seen.
     expect(page.find('footer [data-refused]')).not.toBeNull();
-    expect(page.find('footer [data-yes]')).toBeNull();
-    await interact(() => sees(1));
     await wait(150);
     const said = page.find('footer [data-refused]') as HTMLElement;
     const yes = page.find('footer [data-yes]') as HTMLElement;
