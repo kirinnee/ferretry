@@ -8,7 +8,6 @@
 - **Make** changes something that stays. **Act** does something once. **Watch** looks again and again ("watch this", "tell me when"), also what you watch already; it needs no yes.
 - **Tiny**, a clear job whose plan takes longer than the work: do it, check it, tell the result. No yes, no plan. It turns out larger (tests aside: over 1 file and 15 lines, or over 60 lines; or another way than you meant): triage it again before you go on. **Small or larger:** a spec first, and the owner's yes.
 - Never tiny: sign-in, money, deleting, going live. These always get a spec and the owner's yes, also when the idea is yours. Sign-in is all that decides who gets in: a code, a pass, a key. The board stops nothing: in these four change nothing before the yes, unless the owner says to just do it: triage as its own command and read its whole answer.
-- Board off (`fy board`): no `--new`, tasks only under yours (`--parent`).
 
 ### From a wish to work
 
@@ -22,4 +21,4 @@
 
 - The owner never works on the board: a task (`&F12`, also where a rule says `#F12`) asks nothing. Their wishes: top-level, never `--parent`.
 - Each step: `fy task show <id> --yaml`, rewrite what is stale (PRs in doneSoFar; howToTest: where, do, see), then `fy task patch <id> --file f`.
-- Only you move your tasks, forward and back, and nothing refuses it: `fy task stage <id> <stage> --reason "<why>"`. A move is no yes. Waiting: `fy task depend`/`block`.
+- Only you move your tasks, forward and back, and nothing refuses it: `fy task stage <id> <stage> --reason "<why>"`. A move is no yes. A merge wakes you; `fy task on-merge F12 built` moves it. `fy notice follow <PR>`. Wait: `fy task depend`/`block`.

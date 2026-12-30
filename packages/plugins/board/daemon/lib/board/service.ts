@@ -857,7 +857,7 @@ export class BoardService {
       id,
       seen === undefined ? undefined : prUpdateRequestName(id, seen, update),
       update,
-      { task: null, nudges: [] },
+      { task: null },
       async current => {
         const boardTask = this.requireCard(current, id);
         await refuseArchived(this.ports.archived, boardTask.projectId);
