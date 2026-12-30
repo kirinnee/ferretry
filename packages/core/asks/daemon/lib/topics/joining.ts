@@ -420,13 +420,15 @@ export async function joinedRefusal(
   return { sentence: joinedSentence(row.id, await endOf(ctx, row.id)) };
 }
 
-/** Whether something is joined into this topic that Undo can still take back (it must stay while that can be undone). */
-export async function joinedIntoLive(ctx: TopicsContext, topic: number): Promise<boolean> {
+/** The sentence of a topic that has something joined into it that Undo can still take back (it must stay while that can be undone), else `undefined`. */
+export async function joinedIntoRefusal(ctx: TopicsContext, topic: number): Promise<string | undefined> {
+  const sentence = (from: number): string =>
+    `${text(topic)} has something joined into it that can still be taken back: take that back first with fy topic merge --undo T${String(from)}`;
   const now = ctx.deps.clock.now();
   for (const id of await joinedInto(ctx, topic)) {
     const row = await ctx.deps.store.ask(id);
     const fact = row === undefined ? undefined : await joinFactOf(ctx, row);
-    if (fact !== undefined && fact.until > now) return true;
+    if (fact !== undefined && fact.until > now) return sentence(id);
   }
   // A fact that names the topic whatever else the join wrote (no list on the target, no record of what moved) still counts: it is read as it stands.
   const named = await ctx.deps.store.rows<{ id: number }>({
@@ -436,9 +438,9 @@ export async function joinedIntoLive(ctx: TopicsContext, topic: number): Promise
   });
   for (const { id } of named) {
     const fact = await tidyFactOf(ctx, id);
-    if (fact?.kind === 'joined' && fact.until > now) return true;
+    if (fact?.kind === 'joined' && fact.until > now) return sentence(id);
   }
-  return false;
+  return undefined;
 }
 
 /**

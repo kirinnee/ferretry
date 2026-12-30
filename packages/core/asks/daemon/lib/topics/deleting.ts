@@ -17,7 +17,7 @@ import { idText } from '../store/rows.ts';
 import { type ClosedFact, closedFactStatement, closedOf, mayTidy } from './closing.ts';
 import type { TopicsContext } from './context.ts';
 import { mark, numberOf } from './service-parts.ts';
-import { joinedIntoLive } from './joining.ts';
+import { joinedIntoRefusal } from './joining.ts';
 import { tidyFact, tidyFactOf, tidyFactsOf, writeTidy } from './tidy.ts';
 
 /** The open questions the PROGRAM raised on this topic (a plan, a design, a watch): a ferret leaves them a place, so it may not delete it. */
@@ -48,11 +48,8 @@ export async function deleteTopic(
     (await closedOf(ctx, row))?.deleted !== true
   )
     throw new AskForbiddenError(`${ref} was closed by the owner: only the owner takes it further`);
-  if (await joinedIntoLive(ctx, row.id))
-    throw new AskRefusedError(
-      `${ref} has something joined into it that can still be taken back: take that back first`,
-      'invalid',
-    );
+  const joined = await joinedIntoRefusal(ctx, row.id);
+  if (joined !== undefined) throw new AskRefusedError(joined, 'invalid');
   if (ferret !== undefined && (await programWaits(ctx, row.id)))
     throw new AskRefusedError(
       `${ref} holds a question the program waits on (a plan, a design or a watch): the answer comes first; fy topic close ${ref} puts the topic away and the question stays`,
