@@ -54,10 +54,12 @@ beforeAll(async () => {
       const script = String.raw`#!/bin/sh
 case "@ARG@" in --version|-v|auth) exec sh ${fake} "$@";; esac
 probe() {
+  # The three names at once: each is one whole program start, so one after another they cost three.
   for N in ${NAMES.join(' ')}; do
-    if fy secret use --with "$N" -- sh -c "[ -n \"\$$N\" ]" >/dev/null 2>>${results}.err; then r=GOT; else r="NOT GOT"; fi
-    echo "$FY_SESSION_ID $N $r" >> ${results}
+    ( if fy secret use --with "$N" -- sh -c "[ -n \"\$$N\" ]" >/dev/null 2>>${results}.err; then r=GOT; else r="NOT GOT"; fi
+      echo "$FY_SESSION_ID $N $r" >> ${results} ) &
   done
+  wait
 }
 probe
 ( while [ ! -e ${root}/helper-dir ]; do sleep 1; done
@@ -149,7 +151,10 @@ it('a ferret of the real start gets its own project’s secrets, a helper told a
     return started.json.id as string;
   };
   const answers = (all: string[], id: string): string[] =>
-    all.filter(line => line.startsWith(`${id} `)).map(line => line.slice(id.length + 1));
+    all
+      .filter(line => line.startsWith(`${id} `))
+      .map(line => line.slice(id.length + 1))
+      .sort();
 
   // A: the owner's own start in project one's folder.
   const a = await start(p1dir);
