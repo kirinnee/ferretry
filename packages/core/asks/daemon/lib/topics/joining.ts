@@ -148,15 +148,14 @@ export async function joinFactOf(
 export async function endOf(ctx: TopicsContext, start: number): Promise<number> {
   let at = start;
   const seen = new Set<number>([start]);
-  for (let hop = 0; hop < MAX_CHAIN; hop += 1) {
-    const row = await ctx.deps.store.ask(at);
+  for (let hop = 0; ; hop += 1) {
+    const row = hop < MAX_CHAIN ? await ctx.deps.store.ask(at) : undefined;
     if (row === undefined) return at;
     const fact = await joinFactOf(ctx, row);
     if (fact === undefined || seen.has(fact.into)) return at;
     at = fact.into;
     seen.add(at);
   }
-  return at;
 }
 
 /** The topics that were joined into `target` (directly) and still count: the numbers a board list of the target also holds. */

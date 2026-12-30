@@ -211,3 +211,21 @@ describe('a fact in the store that is no fact', () => {
     expect((await topics.topics('host', { state: ['archived'] })).rows.some(row => row.id === topic)).toBe(true);
   });
 });
+
+describe('the doors of a join', () => {
+  test('the owner joins a topic into another and takes it back through the two addresses; a body that names no topic is refused', async () => {
+    const into = await made('zeus');
+    const from = await made('zeus');
+    tick += 1;
+    const joined = await post(`/v1/topics/${into}/merge`, human, { from: [from], why: 'one plan' });
+    expect(joined.status).toBe(200);
+    expect(jsonBody(joined)).toMatchObject({ into, joined: [from], already: [] });
+    expect(await stateOf(from)).toBe('archived');
+    expect((await post(`/v1/topics/${into}/merge`, human, { from: [] })).status).toBe(400);
+    tick += 1;
+    const back = await post(`/v1/topics/${from}/unmerge`, human);
+    expect(back.status).toBe(200);
+    expect(jsonBody(back)).toMatchObject({ undone: true, topic: from });
+    expect(await stateOf(from)).toBe('open');
+  });
+});

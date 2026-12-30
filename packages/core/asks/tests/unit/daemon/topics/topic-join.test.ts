@@ -1198,3 +1198,102 @@ describe('an older join, and an older line with Undo, never come back', () => {
     expect([await said(), await stateOf(t4)]).toEqual(['refused', 'archived']);
   });
 });
+
+describe('what a join does when something around it fails or is not there', () => {
+  const failing = (over: Partial<ReturnType<typeof deps>>) => new TopicsService({ ...deps(), ...over });
+  /** A service whose first commit is preceded by another writer moving one topic's version. */
+  const racing = (id: AskId) => {
+    const inner = rig.store();
+    let armed = true;
+    return failing({
+      store: new Proxy(inner, {
+        get: (target, key) =>
+          key === 'commit'
+            ? async (mutation: Parameters<typeof inner.commit>[0]) => {
+                if (armed) {
+                  armed = false;
+                  await target.commit({
+                    request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
+                    statements: [{ sql: 'UPDATE asks SET version = version + 1 WHERE id = ?', params: [number(id)] }],
+                    changes: [],
+                  });
+                }
+                return await target.commit(mutation);
+              }
+            : (Reflect.get(target, key) as unknown),
+      }) as never,
+    });
+  };
+
+  test('a list of joined topics that is no list is read as none, and the join goes on', async () => {
+    const into = await made();
+    const from = await made();
+    await raw(
+      "UPDATE ask_versions SET content_json = json_set(content_json, '$.joinedFrom', 'not a list') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
+      [number(into), number(into)],
+    );
+    tick += 1;
+    expect((await topics.joinTopics('host', into, { from: [from] })).joined).toEqual([from]);
+    tick += 1;
+    await topics.unjoinTopic('host', from);
+  });
+
+  test('a number that is no topic is joined into nothing and joins nothing', async () => {
+    const into = await made();
+    const from = await made();
+    tick += 1;
+    expect(await refusal(topics.joinTopics('host', 'A99999' as AskId, { from: [from] }))).toContain('is no topic');
+    expect(await refusal(topics.joinTopics('host', into, { from: ['A99998' as AskId] }))).toContain(
+      '#T99998 is no topic',
+    );
+    expect(await refusal(topics.joinTopics('host', into, { from: [into] }))).toContain('cannot be joined into itself');
+  });
+
+  test('a topic with no words stored is refused in one sentence, and nothing moves', async () => {
+    const into = await made();
+    const from = await made();
+    await raw('DELETE FROM ask_objects WHERE ask_id = ?', [number(from)]);
+    tick += 1;
+    expect(await refusal(topics.joinTopics('host', into, { from: [from] }))).toContain('has no words to join');
+  });
+
+  test('the question about the joined topic that cannot be ended, and a lead that cannot be told, never undo the join', async () => {
+    const into = await made();
+    const from = await made();
+    await topics.raiseAgenda('board', agenda(from, 'choice'), { ...meta(), raiseKey: `board.autonomy:${from}` });
+    const down = failing({
+      asks: new Proxy(rig.service(), {
+        get: (target, key) =>
+          key === 'closeIfRevision'
+            ? async () => {
+                throw new Error('asks is down');
+              }
+            : (Reflect.get(target, key) as unknown),
+      }) as never,
+      tell: async () => {
+        throw new Error('the outbox is down');
+      },
+    });
+    tick += 1;
+    expect((await down.joinTopics('host', into, { from: [from] })).joined).toEqual([from]);
+    expect(await topics.topicEnd(number(from))).toBe(number(into));
+    tick += 1;
+    await topics.unjoinTopic('host', from);
+  });
+
+  test('a topic that changed while it was joined, or while the join was taken back, is told in one sentence and nothing is lost', async () => {
+    const into = await made();
+    const from = await made();
+    tick += 1;
+    expect(await refusal(racing(into).joinTopics('host', into, { from: [from] }))).toContain(
+      'changed while they were joined',
+    );
+    expect(await topics.topicEnd(number(from))).toBe(number(from));
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [from] });
+    tick += 1;
+    expect(await refusal(racing(from).unjoinTopic('host', from))).toContain('changed while the join was taken back');
+    tick += 1;
+    await topics.unjoinTopic('host', from);
+  });
+});

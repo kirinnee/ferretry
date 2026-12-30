@@ -781,6 +781,21 @@ describe('SpecService.approve', () => {
       should(world.raised.autonomy).have.length(0);
     });
 
+    it('should ask about the topic a joined one leads to, and end the question that was about the joined one alone, also when that cannot be ended', async () => {
+      const record = triage();
+      const world = workWorld(
+        [waiting(record, {}, { topic: TOPIC }), { ...waiting(record, {}, { topic: TOPIC }), id: F2 }],
+        { topics: { A4: { autonomy: undefined, pinned: [] } }, endsAt: { A7: 'A4' }, autonomyWithdrawFails: true },
+      );
+
+      await world.spec.approve(F1, { version: 1 }, OWNER);
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+
+      // Ending the joined topic's question failed and nothing broke: the owner is asked about the topic it stands on now.
+      should(world.raised.autonomy).have.length(1);
+      should(world.raised.withdrawn).not.containEql('autonomy:A7');
+    });
+
     it('should read a word given on the standing topic before this rule as "ask", and close the question still open there', async () => {
       const record = triage();
       const standing = { ferret: 'board', id: 'A900' } as const;
