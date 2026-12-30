@@ -54,8 +54,38 @@ describe('one press on a saved account, the whole way', () => {
     ]);
     should(w.cards).have.length(1);
     should(await w.pending()).eql([]);
-    should(await w.sign(SITE)).eql({ status: 'signed-in', account: { id: ACCOUNT, label: 'Work' }, profile: PROFILE });
-    should(w.windows).have.length(1);
+    // The next call looks at the page: the site holds the sign-in, so no step shows and nobody is asked.
+    w.siteShows([{ kind: 'home', origin: SITE }]);
+    should(await w.sign(SITE)).eql({
+      status: 'signed-in',
+      account: { id: ACCOUNT, label: 'Work' },
+      profile: PROFILE,
+      noStep: true,
+    });
+    should(w.windows).have.length(2);
+    should(w.windows[1]?.typed).eql([]);
+    should(await w.pending()).eql([]);
+  });
+
+  it('should ask once with the account on the request when the site signed out, though the graph still holds the sign-in', async () => {
+    const w = await wholeWayWorld({ site: TWO_PAGES, way: WAY });
+    await w.knownHere();
+
+    const answer = await w.sign(`${SITE}/start`);
+    const card = await w.request();
+    should(answer).eql({ status: 'waiting', request: card.id, window: 'machine' });
+    should(card.signIn?.saved?.entry).equal(ACCOUNT);
+    // One window to look, which typed nothing, and one for the request.
+    should(w.windows.map(each => each.typed)).eql([[], []]);
+
+    await w.press();
+    await w.until('both values to be typed', () => w.windows[1]?.typed.length === 2);
+    should(w.windows[0]?.typed).eql([]);
+    should(w.windows[1]?.typed).eql([
+      { origin: SITE, text: NAME },
+      { origin: SECOND, text: WORD },
+    ]);
+    should(w.cards).have.length(1);
   });
 
   it('should cover a name and a password asked one after the other at one address with one press, though no way is kept yet', async () => {

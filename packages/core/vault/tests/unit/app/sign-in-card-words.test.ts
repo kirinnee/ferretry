@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   addressView,
   neverSeesWords,
+  originFor,
   pressedWords,
   savingTimeOver,
   stepWords,
@@ -107,5 +108,24 @@ describe('the rest of the words', () => {
     expect(pressedWords(true)).toBe('A ferret pressed a button after your password.');
     expect(savingTimeOver('2026-12-27T00:10:00.000Z', Date.parse('2026-12-27T00:09:59.000Z'))).toBe(false);
     expect(savingTimeOver('2026-12-27T00:10:00.000Z', Date.parse('2026-12-27T00:10:00.000Z'))).toBe(true);
+  });
+});
+
+describe('the address a box is drawn at', () => {
+  const START = 'https://login.example.com';
+  const AUTH = 'https://accounts.example.com';
+  const at = (origin: string, kind: string, state: 'done' | 'now' | 'next') => ({ origin, kind, state }) as never;
+
+  it('should be the first step still to do that takes the value, wherever it is', () => {
+    const card = { start: START, steps: [at(START, 'username', 'done'), at(AUTH, 'password', 'now')] } as never;
+    expect(originFor(card, 'password')).toBe(AUTH);
+  });
+
+  it('should be the step asked now when no open step takes that value, and where the sign-in began when none is asked', () => {
+    const asked = { start: START, steps: [at(START, 'username', 'done'), at(AUTH, 'code', 'now')] } as never;
+    expect(originFor(asked, 'password')).toBe(AUTH);
+    expect(originFor(asked, undefined)).toBe(AUTH);
+    const over = { start: START, steps: [at(AUTH, 'password', 'done')] } as never;
+    expect(originFor(over, 'password')).toBe(START);
   });
 });

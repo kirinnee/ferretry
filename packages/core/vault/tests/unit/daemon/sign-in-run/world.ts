@@ -113,6 +113,8 @@ export function build(
   const world = {
     facts: pageFacts(['username', 'password']) as PageFacts | undefined,
     noSavedSignIns: false,
+    /** What the page answers to a write: `typed` unless a row says the target refused it. */
+    typeResult: 'typed' as 'typed' | 'target_changed',
     live: new Set<string>([FERRET, OTHER]),
   };
   const typed: string[] = [];
@@ -146,6 +148,7 @@ export function build(
             },
       type: async (_session, _target, list) => {
         if (options.typeGate !== undefined) await options.typeGate;
+        if (world.typeResult !== 'typed') return world.typeResult;
         typed.push(...list.map(value => value.text));
         return 'typed';
       },
