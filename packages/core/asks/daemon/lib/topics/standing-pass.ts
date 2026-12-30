@@ -160,7 +160,7 @@ export async function settleStanding(ctx: TopicsContext, id: number): Promise<vo
           outbox: toldBeside(
             [item],
             { id: on.id, ferret: end.from_ferret, name },
-            { what, text, sendId: `deliver:${act.answer_id}` },
+            { what, text, sendId: `deliver:${act.answer_id}`, at: act.at },
           ),
           result: undefined,
         };
