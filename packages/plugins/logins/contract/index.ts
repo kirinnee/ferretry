@@ -160,7 +160,7 @@ export interface LoginsApi {
   renewNow(id: string, options: RenewNowOptions): Promise<RenewNowAnswer>;
   /**
    * Reads these logins' usage NOW, once, for a caller that is about to move a ferret to one of them (Warden: a ferret stands near its
-   * limit and the number of its targets is too old). The free usage read only, at most once a minute for each login, never a token
+   * limit and the number of its targets is too old). The free usage read only, at most once in half a minute for each login (whoever asks), never a token
    * refresh, and nothing kept but the number. The terminal's own sign-in (`store: host`) is never read by it. Never throws: a login
    * that is not here, or whose read fails, keeps its last known number. Absent: a build without it, and the numbers stay as they were.
    */
@@ -321,7 +321,7 @@ export const LoginsBudget = defineHook('logins.budget', {
 export interface LoginQuotas {
   /** The last reading of one login, or `undefined` when nobody has watched it yet. A cache read: never asks a provider. */
   peek(loginId: string): ProviderQuotaReading | undefined;
-  /** Reads the quotas that are due (at most once a minute each); resolves when they have been read. */
+  /** Reads the quotas that are due (at most once in half a minute each); resolves when they have been read. */
   watch(): Promise<void>;
 }
 

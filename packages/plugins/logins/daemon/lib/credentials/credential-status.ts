@@ -787,7 +787,8 @@ export const HOST_FILE_READ_MS = 10 * 60 * 1_000;
  * THE ONE RULE FOR ASKING THE MAKER: a login whose free read was asked for less than this long ago is not asked again, whoever
  * wishes it (a move, Check now, a pass, a new sign-in): the wish is answered from what is kept. Ten wishes in one moment are one
  * request (the per-login flight), and ten in the next half minute are none. A login that was removed, or signed in again, is asked
- * at once ({@link CredentialStatusService.forgetRecord}). Only the terminal's own sign-in has a rule of its own
+ * at once ({@link CredentialStatusService.forgetRecord}); so is one whose last read brought NO number when a person presses Check now
+ * (that press is the proof that clears it), and one whose token a Check now has just renewed. A clock set back never holds a login. Only the terminal's own sign-in has a rule of its own
  * ({@link HOST_FILE_READ_MS}), because a ferret can write its file.
  */
 export const ASK_AGAIN_MS = 30 * 1_000;
@@ -1117,14 +1118,24 @@ export class CredentialStatusService {
       await renewing.catch(() => undefined);
       return await this.#flight.run(subject.id, async () => {
         const resolution = stored(subject.resolution);
-        const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
+        const local =
+          resolution === undefined
+            ? undefined
+            : await this.#activeRead(subject, resolution, this.#lastBroughtNothing(subject.id));
         return await this.#view(subject, false, local);
       });
     }
     return await this.#flight.run(subject.id, async () => {
       const resolution = stored(subject.resolution);
-      if (resolution !== undefined && isHarness(resolution, 'codex')) await this.#codexRefresh(subject.id, resolution);
-      const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
+      // A token this press just renewed is read at once, and so is a login whose last read brought nothing: the press was for that.
+      const renewed =
+        resolution !== undefined && isHarness(resolution, 'codex')
+          ? (await this.#codexRefresh(subject.id, resolution)).observation.kind === 'advanced'
+          : false;
+      const local =
+        resolution === undefined
+          ? undefined
+          : await this.#activeRead(subject, resolution, renewed || this.#lastBroughtNothing(subject.id));
       return await this.#view(subject, false, local);
     });
   }
@@ -1184,6 +1195,14 @@ export class CredentialStatusService {
   /** When the maker was last asked about each login: what {@link ASK_AGAIN_MS} limits a login by. */
   readonly #askedAt = new Map<string, number>();
 
+  /** Whether the last read of each login brought a number: a read that brought none does not hold back a person's Check now. */
+  readonly #broughtNumber = new Map<string, boolean>();
+
+  /** Whether a Check now is let through the hold: the last read of this login brought no number. */
+  #lastBroughtNothing(id: string): boolean {
+    return this.#broughtNumber.get(id) === false;
+  }
+
   /**
    * The free usage read of one login, asked for by a move that is about to be made (the number of a target). On demand only,
    * under the one rule of {@link ASK_AGAIN_MS}. It never refreshes a token (a Codex login is read, not renewed) and keeps nothing but
@@ -1194,7 +1213,12 @@ export class CredentialStatusService {
     if (subject.resolution.store === 'host') return await this.#view(subject, false);
     return await this.#flight.run(subject.id, async () => {
       const resolution = stored(subject.resolution);
-      const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
+      // A move is let through as a Check now is: when the last read of this login brought no number, the hold would be taken by the
+      // Warden for a real try that nobody made.
+      const local =
+        resolution === undefined
+          ? undefined
+          : await this.#activeRead(subject, resolution, this.#lastBroughtNothing(subject.id));
       return await this.#view(subject, false, local);
     });
   }
@@ -1237,12 +1261,15 @@ export class CredentialStatusService {
   async #activeRead(
     subject: CredentialSubject,
     resolution: StoredCredentialResolution,
+    through = false,
   ): Promise<LocalCredentialFacts | undefined> {
     const id = subject.id;
-    // The one rule: a login asked about a moment ago is not asked again. Marked before anything waits.
+    // The one rule: a login asked about a moment ago is not asked again (a mark in the future, from a clock set back, holds nothing).
+    // `through` is a Check now that the hold must not stop. Marked before anything waits.
     const asked = this.#askedAt.get(id);
-    if (asked !== undefined && this.ports.now() - asked < ASK_AGAIN_MS) return undefined;
-    this.#askedAt.set(id, this.ports.now());
+    const now = this.ports.now();
+    if (!through && asked !== undefined && asked <= now && now - asked < ASK_AGAIN_MS) return undefined;
+    this.#askedAt.set(id, now);
     const forgotten = this.#forgotten.get(id) ?? 0;
     let read: ActiveUsageRead | undefined;
     try {
@@ -1259,6 +1286,7 @@ export class CredentialStatusService {
     });
     // A read that began before the login was removed or signed in again may be of the account before: its number is not kept.
     const usage = (this.#forgotten.get(id) ?? 0) === forgotten ? activeUsageReading(source, result, at) : undefined;
+    this.#broughtNumber.set(id, usage !== undefined);
     let next: CredentialStatusHead = usage === undefined ? head : { ...head, activeUsage: usage };
     // Codex's usage read is NOT login evidence (it answers for a stale token): it never touches the
     // conclusion. Claude's is the proof, pinned to the digest of the very material whose token it sent —
@@ -1479,6 +1507,7 @@ export class CredentialStatusService {
   async forgetRecord(id: string): Promise<void> {
     this.#forgotten.set(id, (this.#forgotten.get(id) ?? 0) + 1);
     this.#askedAt.delete(id);
+    this.#broughtNumber.delete(id);
     await this.ports.record?.forget(id).catch(() => undefined);
     try {
       const { activeUsage, ...rest } = (await this.ports.heads.read(id)) ?? {};

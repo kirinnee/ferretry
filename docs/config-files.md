@@ -1130,10 +1130,10 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   a fresh reading can. **The Warden never moves a ferret onto an unknown login by itself**: it proposes it, and the
   approval says "no fresh reading: unknown (…)" instead of "has room". A login a session's pane proved out of quota
   stays out whatever its reading's age. Raising `staleAfterMs` trusts older numbers and is held for the owner; lowering
-  it is not held, since it can only make more logins unknown. **Where a number comes from.** A login a ferret
+  it is not held, since it can only make more logins unknown. **Under 30 s:** Logins asks a login's maker at most once in 30 s for everybody (the one rule for every wish for a number), so a `staleAfterMs` below 30 s leaves a gap: a number of 15 s is too old for the Warden and too young to be asked for again, and the login stays unknown until the half minute is over. Leave it at 30 s or more. **Where a number comes from.** A login a ferret
   works on tells its own number and its maker is not asked: Claude hands it to the status line (taken at most once in 30 s for each ferret), Codex
   writes it into its log, read every 30 s. The end of a turn starts a look of the Warden, so a resting ferret is moved seconds after the turn that
-  brought the number; a sweep is the fallback. The number of a **target** is asked for just before the move, at most once a minute.
+  brought the number; a sweep is the fallback. The number of a **target** is asked for just before the move, at most once in half a minute for each login (the one rule for every wish for a number).
   Declared GAPs: a login nobody works on is read by no timer and shows as unknown until a move or a person asks; a Codex login that holds an API key
   has no such window to ask for, so before its limit it is a target only while a ferret on it has just told a number; a number Codex wrote before Ferretry
   first looked at a ferret's turns is left out, and that ferret's next turn brings one. Two more declared GAPs: the Warden's own
