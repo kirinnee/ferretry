@@ -219,7 +219,12 @@ export async function raiseAgenda(
           tabs,
           about: ferret,
           offer:
-            thing === undefined || ferret === undefined ? undefined : { ferret, kind: thing.kind, thing: thing.thing },
+            thing === undefined || ferret === undefined
+              ? undefined
+              : {
+                  ...{ ferret, also: parsed.alsoOn ?? [], kind: thing.kind, thing: thing.thing },
+                  inner: parsed.onItemOnly === true,
+                },
         },
       )
     ).id;
