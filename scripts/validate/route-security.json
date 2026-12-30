@@ -7725,6 +7725,23 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/agendas/:id/reply",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/agendas/:id/show-button",
       "minimum": "operator",
       "caller": "any",

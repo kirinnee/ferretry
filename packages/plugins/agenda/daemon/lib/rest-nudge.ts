@@ -193,6 +193,11 @@ export interface AgendaRestNudgePorts extends RestNudgeStore {
   readonly enabled: () => boolean;
   /** Every open ask that may rest on its ferret, one bounded read; `truncated` when more was left behind. */
   readonly rows: () => Promise<{ readonly rows: readonly AskRow[]; readonly truncated: boolean }>;
+  /**
+   * The items that wait on an answer to a question the owner asked back: the watch of those has its own single reminder and gives them back by itself,
+   * so this nudge leaves them alone. Absent: none.
+   */
+  readonly asked?: () => Promise<ReadonlySet<string>>;
   /** Every ferret that still exists (live or stopped, not removed or archived): the rest are forgotten by the prune. */
   readonly roster: () => Promise<readonly string[]>;
   /** Whether the ferret can be nudged now: running (a stopped or gone one never is) and Conversation there to type it. */
@@ -221,7 +226,8 @@ export class AgendaRestNudger {
     if (!this.ports.enabled()) return 0;
     let nudged = 0;
     const read = await this.ports.rows();
-    const boards = boardsOf(read.rows);
+    const asked = (await this.ports.asked?.()) ?? new Set<string>();
+    const boards = boardsOf(read.rows.filter(row => !asked.has(row.id)));
     for (const [ferret, items] of boards) {
       try {
         if (await this.nudge(ferret, items, read.truncated)) nudged += 1;

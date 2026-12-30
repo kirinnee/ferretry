@@ -21,6 +21,7 @@ import {
 import { planOpenActs } from '../hung/statements.ts';
 import { idText } from '../store/rows.ts';
 import { insertMessage } from '../store/statements.ts';
+import { askedBackStands } from './asked-back.ts';
 import type { TopicsContext } from './context.ts';
 import {
   committed,
@@ -58,17 +59,6 @@ interface Told {
 type Kept = Moved & { readonly lines: number; readonly stood?: readonly number[] };
 
 const refused = (text: string): AskRefusedError => new AskRefusedError(text, 'invalid');
-
-/** Whether the owner said something back (a question, a line) after the last real answer, and its ferret has not answered since. */
-async function askedBack(ctx: TopicsContext, id: number): Promise<boolean> {
-  const found = await ctx.deps.store.one<{ n: number }>({
-    sql: `SELECT count(*) AS n FROM ask_acts
-           WHERE ask_id = ?1 AND effect IN ('needs-info', 'clarify') AND (by = 'host' OR by LIKE 'device:%')
-             AND seq > coalesce((SELECT max(seq) FROM ask_acts WHERE ask_id = ?1 AND effect NOT IN ('needs-info', 'clarify')), 0)`,
-    params: [id],
-  });
-  return (found?.n ?? 0) > 0;
-}
 
 /**
  * Whether the owner wrote a line on the item after ITS FERRET last wrote it: words nobody has read back to them. The time is the newest version the
@@ -126,11 +116,7 @@ export async function closeItem(
     const canAct = lead !== undefined && ['living', 'stopped'].includes((await standing(ctx, lead)).state);
     if (row.state === 'answered' && canAct)
       throw refused(`${item} is answered and its ferret still has to act on it: it stays until the ferret is done`);
-    if (
-      row.state === 'open' &&
-      canAct &&
-      ((row.waiting === 'ferret' && (await askedBack(ctx, id))) || (await wroteLine(ctx, id)))
-    )
+    if (row.state === 'open' && canAct && ((await askedBackStands(ctx, row)) || (await wroteLine(ctx, id))))
       throw refused(`the owner said something on ${item}: it stays until its ferret has answered`);
     const asking =
       row.state === 'open' &&

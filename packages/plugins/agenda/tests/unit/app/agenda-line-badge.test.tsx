@@ -48,7 +48,9 @@ describe('the badge text', () => {
   });
   it('does not count an information item, an item with the ferret, or a new answer', () => {
     expect(badge([info(1), info(2)])).toBeUndefined();
-    expect(badge([row(1, { waiting: 'ferret' }), row(2, { type: 'agenda', waiting: 'ferret' })])).toBeUndefined();
+    expect(
+      badge([row(1, { waiting: 'ferret' }), row(2, { type: 'agenda', waiting: 'ferret', gotIt: 'first' })]),
+    ).toBeUndefined();
     expect(badge([...many(2), info(7)])).toBe('2');
   });
   it('says n+ while more pages wait behind a list that was cut short', () => {

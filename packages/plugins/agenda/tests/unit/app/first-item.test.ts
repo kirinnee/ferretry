@@ -72,7 +72,7 @@ describe('the first item', () => {
       mine(1, { type: 'notice', noticeAs: 'told' }),
       mine(2, { waiting: 'snoozed' }),
       mine(3, { waiting: 'ferret' }),
-      mine(4, { type: 'agenda', waiting: 'ferret' }),
+      mine(4, { type: 'agenda', waiting: 'ferret', gotIt: 'first' }),
     ];
     expect(first(rows)).toBeUndefined();
     expect(first([])).toBeUndefined();

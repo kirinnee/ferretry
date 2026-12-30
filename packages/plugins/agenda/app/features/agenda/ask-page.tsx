@@ -191,6 +191,8 @@ import { YourAnswer } from './your-answer.tsx';
 import { PlanNewer, PlanUnseen } from './plan-newer.tsx';
 import { UnsentWords } from './unsent-words.tsx';
 import { AskJoined } from './ask-joined.tsx';
+import { AskAskedBack } from './ask-asked-back.tsx';
+import { askedBackOf } from '../../lib/asked-back.ts';
 import { AskSleeps } from './ask-sleeps.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
@@ -2110,6 +2112,16 @@ export function AskPage({
           <MergeCardsHere when={ferretsOwn}>
             <AddressesStay when={shown !== undefined && !ferretsOwn}>
               <div className="fy-ask-parts" inert={still}>
+                {/* What he asked back stands on top, and the item under it as it was (`asked` of its read). */}
+                {readyRound === undefined || !open || askedBackOf(readyRound) === undefined ? null : (
+                  <AskAskedBack
+                    asked={askedBackOf(readyRound) as NonNullable<ReturnType<typeof askedBackOf>>}
+                    docKey={`agenda:${id}:asked`}
+                    ferret={subject.from}
+                    names={names}
+                    waits={subject.waiting === 'ferret'}
+                  />
+                )}
                 <ItemOverview allows={allows} cards={cards} id={id} />
                 {readyRound !== undefined && factsInside ? needCards : null}
                 {planOn?.newer === undefined ? null : (

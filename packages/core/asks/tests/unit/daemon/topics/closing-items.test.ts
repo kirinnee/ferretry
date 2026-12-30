@@ -300,10 +300,10 @@ describe('what stays', () => {
 
   test('what the owner asked back stays until its ferret has answered; a gone ferret does not hold it', async () => {
     const [near, far1] = [await item(await topic()), await item(await topic('ferret-b'), choice(), 'ferret-b')];
-    // By the real road: the owner types words back on the open question (a clarify act: the item is answered, the ferret's turn).
+    // By the real road: the owner asks something back on the open question (a needs-info act: it stays open, on its ferret).
     for (const id of [near, far1]) await answer(id, { type: 'words', text: 'why not South?' });
     const before = await row(near);
-    expect(await refusal(close('lead-up', near))).toContain('still has to act on it');
+    expect(await refusal(close('lead-up', near))).toContain('said something on');
     expect(await row(near)).toEqual(before);
     gone('ferret-b');
     expect(await close('lead-up', far1)).toMatchObject({ closed: true });

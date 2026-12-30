@@ -35,7 +35,7 @@ const SELF_VALIDATING: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ],
   [
     'agenda', // `readVerb` re-reads the raw words against each verb's grammar …
-    new Set(['agenda merge']), // … but `merge` reads by name
+    new Set(['agenda merge', 'agenda reply']), // … but `merge` and `reply` read by name
   ],
   [
     'asks', // the item verbs (`agenda add|show|ls|done|dismiss`) read the same way …

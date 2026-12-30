@@ -597,7 +597,8 @@ export class AsksService {
                   ref,
                   etag,
                   durable: true,
-                  answerId: round.answerId,
+                  // A question back is no answer of the round: each one stands by itself, so asking three times is three acts, told in order.
+                  ...(answer.effect === 'needs-info' ? {} : { answerId: round.answerId }),
                 }),
               ),
             ),

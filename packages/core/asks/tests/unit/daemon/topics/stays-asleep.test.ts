@@ -253,7 +253,7 @@ describe('a Got it that waits for a press', () => {
     asked += 1;
     const title = `Paint wall number ${asked}?`;
     const id = await raise(pick(title));
-    await answer(id, words('Why is it so dear? Tell me when the paint is here.'));
+    await answer(id, words('Why is it so dear. Tell me when the paint is here.'));
     return { id, title };
   };
   const said = async (id: string) =>
@@ -335,7 +335,7 @@ describe('a Got it that waits for a press', () => {
       links: { tasks: [], artifacts: [] },
     };
     const id = (await ok(send('POST', '/v1/agendas', lead, { agenda: { ...agenda, rounds: [round('got-it')] } }))).id;
-    await answer(id, words('Which ones do you mean?'));
+    await answer(id, words('Which ones do you mean.'));
     const rounds = [round('got-it'), round('got-it')];
     const { etag } = await read(id);
     await ok(
@@ -502,7 +502,7 @@ describe('the owner’s own words instead of a press', () => {
 
   test('leave a form unfilled: it may be put again once it is explained, also after a Got it; unexplained it is refused', async () => {
     const id = await raise(form('The new shelf', 'I need its size.'));
-    await answer(id, words('What do you mean by big?'));
+    await answer(id, words('What do you mean by big.'));
     const same = await put(id, form('The new shelf', 'I need its size.'));
     expect(same.status).toBe(400);
     expect(String((jsonBody(same) as { error?: string }).error)).toContain(
@@ -533,7 +533,7 @@ describe('the owner’s own words instead of a press', () => {
 
   test('on a choice: the same question is refused with the way out, and another need asks it', async () => {
     const id = await raise(pick('Paint the fence?'));
-    await answer(id, words('Which side do you mean?'));
+    await answer(id, words('Which side do you mean.'));
     const same = await put(id, pick('Paint the fence?', { where: 'I mean the street side.' }));
     expect(same.status).toBe(400);
     expect(String((jsonBody(same) as { error?: string }).error)).toContain('asked you something back');
