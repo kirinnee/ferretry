@@ -1253,11 +1253,8 @@ export class SpecService {
     for (const other of await this.ports.store.many(fitsTasks(lines) as TaskId[])) {
       if (isFinished(other)) continue;
       const standing = await this.host.standing(caller, other);
-      const leads = await leadsTask(
-        standing,
-        async () => caller.kind !== 'ferret' || (await isHelper(helpers, caller.ferret)),
-      );
-      if (leads) continue;
+      // A helper never comes this far: its yes was refused before.
+      if (await leadsTask(standing, async () => false)) continue;
       const whose = await helpers.addressOf(other.owner).catch(() => other.owner);
       const ref = formatTaskRef(other);
       throw new BoardError(
