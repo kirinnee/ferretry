@@ -62,12 +62,16 @@ describe('how a topic runs, on its page', () => {
     const here = await draw(world);
     const there = await draw(world);
     expect([wordOn(here), pressedOn(here)]).toEqual(['ask', ['Ask me first']]);
-    expect(here.querySelector('[data-topic-word]')?.textContent).toContain('comes to you first');
+    // The one word is the lead's right to merge as well: whoever presses reads that, on either side.
+    expect(here.querySelector('[data-topic-word]')?.textContent).toContain(
+      'comes to you first, and the lead is told to ask before it merges',
+    );
 
     await click(here, { text: 'Keep going' });
     expect(puts).toEqual([{ etag: 'e1', topic: { ...opened().topic, autonomy: 'own' } }]);
     expect(headers[0]?.['x-fy-topic-owner-write']).toBe('1');
     expect([wordOn(here), pressedOn(here)]).toEqual(['own', ['Keep going']]);
+    expect(here.querySelector('[data-topic-word]')?.textContent).toContain('the lead decides when to merge');
     await interact(() => world.changed());
     await spin();
     expect([wordOn(there), pressedOn(there)]).toEqual(['own', ['Keep going']]);

@@ -1,6 +1,6 @@
 /**
  * HOW THIS TOPIC RUNS, on its own page: "Ask me first" or "Keep going", the owner's press. It is the same word the Board asks for once per topic
- * and `fy topic autonomy` writes. It stands on an open topic a ferret opened: on the project's own topic for approvals (no ferret opened it) every
+ * and `fy topic autonomy` writes, and it is the lead's right to merge too, so both sentences say so. It stands on an open topic a ferret opened: on the project's own topic for approvals (no ferret opened it) every
  * plan comes to the owner whatever is stored, so a press there would promise what does not happen.
  */
 import { topicAutonomy } from '@ferretry/core-asks/contract/v2';
@@ -11,11 +11,16 @@ import { type TopicWord, writeTopicWord } from '../lib/topic-word.ts';
 import { ActionButton } from '../shell.ts';
 
 const WORDS: readonly { readonly word: TopicWord; readonly label: string; readonly means: string }[] = [
-  { word: 'ask', label: 'Ask me first', means: 'Every plan to build something comes to you first.' },
+  {
+    word: 'ask',
+    label: 'Ask me first',
+    means: 'Every plan to build something comes to you first, and the lead is told to ask before it merges.',
+  },
   {
     word: 'own',
     label: 'Keep going',
-    means: 'Its ferrets build what they planned themselves without asking. Risky steps still come to you.',
+    means:
+      'Its ferrets build what they planned themselves without asking, and the lead decides when to merge. Risky steps still come to you.',
   },
 ];
 
