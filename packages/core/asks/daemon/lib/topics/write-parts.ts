@@ -36,7 +36,7 @@ import {
   wakeTopic,
   wordingOfObject,
 } from './statements.ts';
-import { closedSentenceOf } from './closing.ts';
+import { closedByFerret, closedSentenceOf, tellReopened } from './closing.ts';
 import { spokeWord } from './joining.ts';
 import { MAX_MESSAGE, reused, noDocument, mark, numberOf, type Who, type CreateOptions } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
@@ -246,6 +246,7 @@ export async function replacedOf(
           wake = undefined;
         }
       }
+      const shut = wake === undefined || row.raised_by !== 'agent' ? undefined : await closedByFerret(ctx, wake);
       const current = etagOf(idText(row.id), row.version);
       if (wordingOfObject(write) === row.wording && !reopen && pageChanged !== true) {
         // The same word again leaves no version, only the note that he said it.
@@ -301,6 +302,9 @@ export async function replacedOf(
         );
       const answer = unwrap(done);
       if (!answer.replayed) ctx.deps.publish.changed({ ask: idText(row.id) });
+      // Only what this write really opened: a close of the owner that landed in between left it shut (written without the wake).
+      if (!answer.replayed && shut !== undefined && (await ctx.deps.store.ask(shut.id))?.state === 'open')
+        await tellReopened(ctx, by, shut, idText(row.id));
       return JSON.parse(answer.result) as { etag: string; changed: boolean };
     });
   })) as { etag: string; changed: boolean };

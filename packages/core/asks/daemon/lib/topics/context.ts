@@ -56,7 +56,7 @@ export interface TopicsServiceDeps {
     { readonly ended: boolean; readonly project?: string; readonly parent?: string; readonly warden?: true } | undefined
   >;
   readonly nameOf?: (ferret: string) => Promise<string | undefined>;
-  /** The project a ferret was started in (its record's own stamp); none: unknown. A join across two leads needs both known and the same. */
+  /** The project a ferret works in; none: unknown, or in no project. A join across two leads needs both known and the same. */
   readonly projectOf?: (ferret: string) => Promise<string | undefined>;
   /**
    * One quiet line to a ferret, typed at its next turn: HELD, so it starts nobody and wakes nobody (a stopped ferret reads it when it runs).

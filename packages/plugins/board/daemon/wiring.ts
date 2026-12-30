@@ -142,6 +142,7 @@ import {
   BoardSwitchService,
   FerretBoardResolver,
   FerretProjects,
+  KeptRepositories,
   KeyedSerial,
   ProjectBoardService,
   SCRATCH_ROOTS,
@@ -239,6 +240,8 @@ export interface BoardWorld {
   readonly closeSearchIndex: () => Promise<void>;
   /** The boards there are: which one a ferret works on, each project's repo order and name. */
   readonly projectBoards: ProjectBoardService;
+  /** The project a ferret works in, for a reader that asks often. */
+  readonly ferretProject: (ferret: string) => Promise<BoardProjectId>;
   /** Asks' link from an ask to its task, and what a ferret's project is resolved from: what the project-needs read shares. */
   readonly askLinks: TaskAskLinks;
   readonly waiting: WaitingTasks;
@@ -344,6 +347,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const probe = new GitRepositoryProbe(kernel.spawn);
   const registry = new UsedProjects(needs.projects);
   const ferretProjects = new FerretProjects(facts, registry, probe, SCRATCH_ROOTS, () => resolvedHome(kernel.paths));
+  // The same rule for a reader that asks for many ferrets at a time (Asks, whose ferrets share a project): Git is asked about a folder once a minute.
+  const oftenAsked = new FerretProjects(
+    facts,
+    registry,
+    new KeptRepositories(probe, () => Math.floor(kernel.clock.nowMs() / 60_000)),
+    SCRATCH_ROOTS,
+    () => resolvedHome(kernel.paths),
+  );
   // An archived project's board is read-only (Projects, "Archived"): the project record says so. The board, Work, the switch and the refiler all ask it.
   const archived: ArchivedBoards = async projectId => {
     const found = await needs.projects()?.find(projectId as unknown as ProjectId);
@@ -1137,6 +1148,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       excerpts: async (ids, q, deadline) => await taskSearch.excerpts(ids, q, deadline),
     }),
     projectBoards,
+    ferretProject: async ferret => await oftenAsked.projectOf(ferret),
     askLinks,
     waiting: new WaitingTasks(cardsDb),
     projectFacts: { ferrets: facts, registry, probe },

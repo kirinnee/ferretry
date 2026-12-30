@@ -309,7 +309,7 @@ describe('InterruptCauseLog: who stopped the turn since a send was typed', () =>
 
   it('knows the owner’s own stop while it is the newest, and no other', () => {
     const log = new InterruptCauseLog();
-    log.stopped(ID, 1_000, 'speech-wins', true);
+    log.stopped(ID, 1_000, 'speech-wins', 1_000);
     should(log.ownerStoppedAt(ID)).equal(1_000);
     should(log.stoppedSince(ID, 0)).equal('speech-wins');
     log.stopped(ID, 2_000, undefined);
