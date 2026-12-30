@@ -114,7 +114,8 @@ export function movesDeps(ctx: DaemonContext<typeof manifest>, own: MovesOwn): M
       sessions: unbound('The session directory'),
       launch: own.launch ?? unbound('Launching a ferret'),
       // The gate: the pane's process tree below the root its runner names, over the kernel's own host facts. The project's
-      // configured servers are not read (no cwd read yet), so a server it cannot explain stays unclassified, never assumed.
+      // configured servers are not read (no cwd read yet): a tool server is known by the two lines it holds to the harness, and one
+      // that is not stays unclassified, never assumed.
       preflight: new MovePreflight(
         new PaneProcessInventory(new KernelProcessProbe(kernel.spawn, host, kernel.clock), {
           binaryName: own.clientName,
