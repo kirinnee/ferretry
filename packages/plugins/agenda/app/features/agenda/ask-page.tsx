@@ -1163,6 +1163,8 @@ export function AskPage({
           asks,
         },
   );
+  /** A NOTICE (a program's item whose only answer is Got it, no round and no tabs): its boxes are never folded, and its Got it stays at the foot of the window. */
+  const wholeNotice = shown?.type === 'notice' && readyRound === undefined;
   const more = tabs.tabs.filter(tab => !isWhereTab(tab) && !isLinksTab(tab) && !(waitsForEnd && !isMoreTab(tab)));
   const given = tabs.tabs.filter(isLinksTab);
   /** A notice is read and a topic only stands there, so neither is put off; a plugin that takes the answer itself offers its own No (MCP's cards have none). */
@@ -1927,6 +1929,7 @@ export function AskPage({
             docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
             label="What this is about"
             part="about"
+            whole={wholeNotice}
             program={notWanted}
             // A plugin may change how a NOTICE's description is drawn, open or closed, and no other kind of ask's (a question,
             // an option, an answer or the record of what was approved is drawn exactly as written).
@@ -2031,7 +2034,12 @@ export function AskPage({
     >
       <ReadWithIt read={readWithIt} when={readHere} />
       {/* Flat, from edge to edge, and the same in Sort quickly. */}
-      <article className="fy-ask-sheet" data-lasting={lasting ? '' : undefined} ref={sheet}>
+      <article
+        className="fy-ask-sheet"
+        data-ask-notice={wholeNotice ? '' : undefined}
+        data-lasting={lasting ? '' : undefined}
+        ref={sheet}
+      >
         <AskHead
           closeLabel={closeLabel}
           number={number}
@@ -2287,6 +2295,7 @@ export function AskPage({
                     docKey={`agenda:${id}:context`}
                     label="Background"
                     part="background"
+                    whole={wholeNotice}
                     text={once.background}
                   />
                 )}
@@ -2300,6 +2309,7 @@ export function AskPage({
                     key={tab.name}
                     label="Where we are"
                     part="where"
+                    whole={wholeNotice}
                     text={tab.body}
                   />
                 ))}

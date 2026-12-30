@@ -197,11 +197,11 @@ const NOTICE_WALL =
     5,
   );
 const noticeScene = new URLSearchParams(location.search).get('item') === '6';
-const wall = new URLSearchParams(location.search).get('wall') === '1';
+const wall = Number(new URLSearchParams(location.search).get('wall') ?? 0);
 const NOTICE = {
   ...row(60, { type: 'notice', raisedBy: 'daemon', title: 'The garden login has to sign in again', from: undefined }),
-  why: wall ? NOTICE_ABOUT + NOTICE_WALL : NOTICE_ABOUT,
-  context: wall ? NOTICE_CONTEXT + NOTICE_WALL : NOTICE_CONTEXT,
+  why: wall > 0 ? NOTICE_ABOUT + NOTICE_WALL.repeat(Math.ceil(wall / 20)) : NOTICE_ABOUT,
+  context: wall > 0 ? NOTICE_CONTEXT + NOTICE_WALL.repeat(Math.ceil(wall / 20)) : NOTICE_CONTEXT,
   version: 1,
 };
 
