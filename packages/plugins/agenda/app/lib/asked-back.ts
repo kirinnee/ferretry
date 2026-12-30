@@ -5,7 +5,13 @@ import { z } from 'zod';
  * small schema of its own: a daemon that does not say it gives nothing, and the item is drawn as it always was. A shape that does not fit is no key at all.
  */
 const WordsAt = z.object({ words: z.string(), at: z.string() });
-const AnswerRead = z.object({ by: z.string(), name: z.string().optional(), words: z.string(), at: z.string() });
+const AnswerRead = z.object({
+  by: z.string(),
+  name: z.string().optional(),
+  words: z.string(),
+  at: z.string(),
+  wrote: z.literal(true).optional(),
+});
 
 const AskedBackSchema = z.object({
   words: z.string().min(1),
@@ -20,6 +26,7 @@ const AskedBackSchema = z.object({
       words: z.string(),
       at: z.string(),
       lost: z.literal(true).optional(),
+      wrote: z.literal(true).optional(),
       stopped: z.literal(true).optional(),
     })
     .optional(),

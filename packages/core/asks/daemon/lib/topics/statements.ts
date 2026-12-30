@@ -161,7 +161,15 @@ const carryJoinKeys = (id: number, version: number): Statement[] =>
   });
 
 /** The words of one version (what the Log reads: an old premise moves there when the topic is rewritten). */
-function versionOf(id: number, version: number, at: string, write: ObjectWrite, by: string): Statement[] {
+function versionOf(
+  id: number,
+  version: number,
+  at: string,
+  write: ObjectWrite,
+  by: string,
+  /** The program wrote it (a join, a tab that comes off): it stands in the version, so no reader takes it for a write of the item's own ferret. */
+  program = false,
+): Statement[] {
   return [
     {
       sql: 'INSERT INTO ask_versions (ask_id, v, at, summary, content_json) VALUES (?, ?, ?, ?, ?)',
@@ -176,6 +184,7 @@ function versionOf(id: number, version: number, at: string, write: ObjectWrite, 
           context: write.context,
           document: write.document,
           ...(write.kind === 'agenda' ? { by } : {}),
+          ...(write.kind === 'agenda' && program ? { program: true } : {}),
         }),
       ],
     },
@@ -239,7 +248,7 @@ export function rewriteObject(input: {
       params: [JSON.stringify(write.document), at, actionOf(write), id],
       expectChanges: 1,
     },
-    ...versionOf(id, version + 1, at, write, input.by),
+    ...versionOf(id, version + 1, at, write, input.by, input.rests === true),
     // Its ferret has read what the person wrote: the buttons of what it still shows are back.
     ...(write.kind === 'agenda' && input.rests !== true ? [wakeHung(id)] : []),
   ];
