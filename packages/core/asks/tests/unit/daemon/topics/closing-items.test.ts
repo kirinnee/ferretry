@@ -492,6 +492,14 @@ describe('the door of a ferret’s agenda: the close alone', () => {
     expect(await stateOf(mine)).toBe('open');
   });
 
+  test('an item another ferret raised about this one stands on its own board: its dismiss there is answered as before, not as a lead’s close', async () => {
+    const about = await item(await topic('ferret-b'), choice(), 'ferret-b');
+    await write("UPDATE asks SET about_kind = 'ferret', about_ref = 'ferret-a' WHERE id = ?", num(about));
+    const answered = await act(agentIn('ferret-a'), { action: 'dismiss', id: about, note: 'x' });
+    expect(answered.status).not.toBe(404);
+    expect(await row(about)).not.toMatchObject({ state: 'archived' });
+  });
+
   test('a ferret of another board, a helper and a wrong board learn nothing; the owner’s press is as it always was', async () => {
     const mine = await item(await topic());
     const stranger = await act(agentIn('ferret-c'), { action: 'dismiss', id: mine, note: 'x' });
