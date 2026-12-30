@@ -98,13 +98,16 @@ describe('a lead is told when its task can go on', () => {
     const { stage } = (await shown(task)).work;
     // The daemon's clock stands hours ahead by now: the time is told by that clock.
     await Bun.write(join(daemon.home, '..', 'ahead'), '4');
-    const at = new Date(Date.now() + 4 * 3_600_000 + 15_000).toISOString();
+    const at = new Date(Date.now() + 4.5 * 3_600_000).toISOString();
 
     await ran('reed', 'task', 'snooze', task, 'the shop opens', '--until', at);
 
     // What the board remembers of what it has said, as it writes it after every look.
     const said = async (): Promise<boolean> =>
       (await Bun.file(join(daemon.home, 'state/board/sweep.json')).text()).includes(`${task}:due:snoozed:${at}`);
+    await Bun.sleep(1_500);
+    expect(await said()).toBe(false);
+    await Bun.write(join(daemon.home, '..', 'ahead'), '5');
     for (const end = Date.now() + 40_000; Date.now() < end && !(await said()); ) await Bun.sleep(500);
     expect(await said(), await daemon.warnings()).toBe(true);
     expect((await shown(task)).work.stage).toBe(stage);
