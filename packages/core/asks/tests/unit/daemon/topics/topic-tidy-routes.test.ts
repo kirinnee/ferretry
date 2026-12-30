@@ -99,7 +99,7 @@ describe('GET /v1/tidy', () => {
     expect(few.lines).toHaveLength(1);
 
     for (const bad of [
-      ['ask', 'banana'],
+      ['ask', 'A12x'],
       ['limit', 'many'],
       ['limit', '0'],
     ] as const) {
