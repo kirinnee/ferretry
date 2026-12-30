@@ -11,6 +11,9 @@
  */
 import { ALIKE_SCORE, aboutOf, alikeTo, namesOf, wordsOf } from '@ferretry/std';
 
+/** How the first message of an item starts that was raised beside a near one: what its ferret said with `--new` follows. */
+export const NEW_ITEM_REASON = 'Why this is a new item: ';
+
 /** What is compared of one item. */
 export interface NearText {
   readonly title: string;

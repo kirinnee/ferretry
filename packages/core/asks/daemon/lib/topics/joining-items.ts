@@ -570,7 +570,15 @@ async function joinOne(ctx: TopicsContext, by: string, fromId: number, asked: nu
     const whole =
       lines === undefined
         ? undefined
-        : joinedBody({ row: from.row, stored: from.stored, messages: lines, by: byName, at, why });
+        : joinedBody({
+            row: from.row,
+            stored: from.stored,
+            messages: lines,
+            by: byName,
+            at,
+            why,
+            same: input.same === true,
+          });
     const gained = withTab(from, into, stands ? await maskedTab(ctx, from, whole) : whole, at);
     // Without its words there the owner would answer a question of which they see nothing.
     if (stands && gained?.whole !== true)

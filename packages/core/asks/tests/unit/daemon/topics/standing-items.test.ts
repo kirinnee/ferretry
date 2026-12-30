@@ -316,6 +316,38 @@ describe('the owner is asked once, and both hear the answer', () => {
     expect(await stateOf(next.mine)).toBe('open');
   });
 
+  test('why mine was raised as a new one is not read on theirs; every other line of its ferret is, and mine keeps them all', async () => {
+    const [theirs, other] = [await item('theo'), await item('mara')];
+    const raise = async () => {
+      tick += 1;
+      const input = { item: document(await topicOf('mara')), newItem: { reason: 'the same as the one of Theo' } };
+      const { id } = await topics.createItem('asks', input, meta('mara'), { near: true });
+      tick += 1;
+      await write(
+        "INSERT INTO ask_messages (ask_id, seq, who, text, at) VALUES (?, 900, 'mara', 'Why this is a new item: said later', ?)",
+        num(id),
+        clock.now(),
+      );
+      return id;
+    };
+    const lines = async (id: string) =>
+      (await rows('SELECT text FROM ask_messages WHERE ask_id = ? ORDER BY seq', [num(id)])).map(each =>
+        String(each.text),
+      );
+    const tabOf = async (id: string) => JSON.stringify((await read(id)).page?.tabs);
+    const mine = await raise();
+    expect((await lines(mine))[0]).toBe('Why this is a new item: the same as the one of Theo');
+    expect(await join('mara', mine, theirs)).toMatchObject({ joined: [mine], tabs: 1 });
+    expect(await tabOf(theirs)).not.toContain('Why this is a new item: the same');
+    expect(await tabOf(theirs)).toContain('Why this is a new item: said later');
+    expect(await lines(mine)).toHaveLength(2);
+    // Joined for another reason than that it asks the same: the line is part of what was said.
+    const answered = await raise();
+    await answer(answered);
+    expect(await join('mara', answered, other, false)).toMatchObject({ joined: [answered] });
+    expect(await tabOf(other)).toContain('Why this is a new item: the same');
+  });
+
   test('mine opens again while theirs is still open: its tab goes off theirs, and the words of theirs stay', async () => {
     const { mine, theirs } = await pair(TELLS, TELLS);
     const { etag, page } = await read(theirs);
