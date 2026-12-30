@@ -1755,6 +1755,8 @@ describe('his answers on the agenda, as Asks stored them', () => {
       );
     expect(await ledger(sent({ by: { kind: 'owner', feature: 'Asks' } }))).toBe(false);
     expect(await ledger(sent({ sendId: 's1' }))).toBe(true);
+    // Nor is the press a plain yes once they wrote one more line on ANOTHER item ("wait, not the shed after all").
+    expect(await ledger(sent({ sendId: 'more:A5/r1', message: '^A5 wait, not the shed after all' }))).toBe(true);
     // For the brake: the same words, and only a ferret's own items are looked at.
     expect(await reader.besides('w3')).toEqual([
       { item: made.id, ferret: 'w3', names: [], at: presses[0]?.at ?? '', beside: 'and a test for it' },
