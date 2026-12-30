@@ -38,9 +38,16 @@ const placeOf = async (page: Page, text: string) => {
             if (
               change.target === node ||
               change.target === parent ||
-              [...change.removedNodes].some(gone => gone === node)
-            )
-              w.__moves?.push(`${change.type}@${Math.round(performance.now())}`);
+              [...change.removedNodes].some(gone => gone === node || gone.contains(node))
+            ) {
+              const label = (item: Node | null | undefined) =>
+                item instanceof Element
+                  ? `${item.tagName}.${String(item.className).slice(0, 30)}`
+                  : String(item?.nodeName);
+              w.__moves?.push(
+                `${change.type}@${Math.round(performance.now())} on ${label(change.target)} removed=${[...change.removedNodes].map(label).join(',').slice(0, 80)} added=${[...change.addedNodes].map(label).join(',').slice(0, 80)}`,
+              );
+            }
         });
         w.__watch.observe(document.body, { subtree: true, characterData: true, childList: true });
         w.__stamp = Math.round(performance.now());
