@@ -781,7 +781,7 @@ describe('Loops’ card on the page', () => {
     expect(root.querySelector('[data-ask-later-bar]')?.textContent).toContain('Back at');
   });
 
-  it('says what a watch is for BEFORE what is asked, whole; a stopped loop keeps its context to its card, and a closed item its place', async () => {
+  it('says what a watch is for BEFORE what is asked, whole, and a closed item its place', async () => {
     const words = 'It is for the task “The oak stands”. What for, in the ferret’s words: “It fell twice.”';
     const watch = {
       raiseKey: `loops.watch:F12:${'a'.repeat(64)}`,
@@ -799,9 +799,6 @@ describe('Loops’ card on the page', () => {
       ['about', false],
     ]);
     expect(open.root.querySelector('[data-ask-more-words]')).toBeNull();
-    await mounted?.unmount();
-    const held = await drawLoops(loopsAsk({ why: watch.why, context: words }));
-    expect(parts(held.root).map(([part]) => part)).toEqual(['about']);
   });
 
   it('with the renderer hidden or missing, the stored words and commands stay on the page, and the generic buttons cannot answer', async () => {

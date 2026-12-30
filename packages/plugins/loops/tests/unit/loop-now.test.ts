@@ -184,15 +184,15 @@ describe('every end is told', () => {
     });
   });
 
-  test('each end in words without ids: a pass, a question to the owner, the deadline, a stop with no reason', () => {
+  test('each end in words without ids: a pass, a loop that went round, the deadline, a stop with no reason', () => {
     const how = (state: string, reason: string | null) => endedNow({ state: state as never, reason });
     expect(how('passed', `passed on ${HEAD_A}`)).toEqual({ kind: 'ended', how: 'passed', words: 'The loop passed.' });
     expect(how('tripped', 'The round limit is used up. (round-cap)')).toEqual({
       kind: 'ended',
-      how: 'asked',
+      how: 'stopped',
       words: 'The round limit is used up.',
     });
-    expect(how('tripped', null)).toMatchObject({ how: 'asked', words: 'The loop stopped and waits for your answer.' });
+    expect(how('tripped', null)).toMatchObject({ how: 'stopped', words: 'The loop stopped.' });
     expect(how('tripped', 'The deadline has passed.')).toEqual({
       kind: 'ended',
       how: 'stopped',

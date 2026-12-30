@@ -1,18 +1,19 @@
 /**
  * STUCK WORK: the way UP. The Warden looks at work that is stuck: a task the board calls stale, and an item the owner replied to whose
- * ferret stays silent though Agenda nudged it. The board itself reminds nobody. Everybody above the ferret hears
+ * ferret stays silent though Agenda nudged it. The board itself reminds nobody. The ferret and everybody above it hear
  * of it before the owner does:
  *
- * 1. the ferret's LEAD hears, once: a live autonomous lead above it (`leadOf`), typed as a plain message. ONE message per lead per
+ * 0. a task: the FERRET that has it hears, once, while it lives and runs by itself (Agenda has reminded the one of an item already);
+ * 1. a period later the ferret's LEAD hears, once: a live autonomous lead above it (`leadOf`), typed as a plain message. ONE message per lead per
  *    look, naming up to {@link MAX_NAMED_TO_LEAD} things and "and N more": a lead with thirty finished helpers gets one message;
  * 2. after one more period the live autonomous lead ABOVE that one hears the same way, and so on up;
  * 3. a period after the last of them the thing is a row of the ONE machine item "Stuck work" (`stuck-item.ts`), SILENTLY: the
  *    design buzzes the phone for owner-only things alone. A row leaves it when the thing moves, and the item closes when it is empty.
  *
- * A ferret with no live lead goes straight to step 3 when its time comes.
+ * A ferret with no live lead goes from step 0 to step 3; one that has ended, or that the owner drives himself, begins at step 1.
  *
  * WHEN. Time is counted from this module's own first look. A task's period is its lane's threshold (the board's
- * `STALE_AFTER_MINUTES`), so its lead hears two thresholds past the first look; an item that rests on its
+ * `STALE_AFTER_MINUTES`), so its ferret hears two thresholds past the first look and its lead three; an item that rests on its
  * ferret gets its third nudge about 3.5 h after it began, so after {@link ITEM_PERIOD_MS} twice over it has had them all.
  * Counting begins with the first look of this build, and NOTHING is told or listed in the first {@link FIRST_LOOK_GRACE_MS}:
  * sixty tasks that were already stale at boot make no message. An agenda item's time is the Warden's OWN first sight of it resting
@@ -74,9 +75,9 @@ export interface RestingItem {
 /** What the way up remembers about one stuck thing: since when the Warden has seen it stuck, and each step already taken. */
 interface StuckSeen {
   readonly since: string;
-  /** When its lead was told (or when nobody above could be: then there is no lead to name). */
+  /** When the last one was told: the ferret itself, or one above it (or when nobody could be: then there is none to name). */
   readonly lead?: string;
-  /** The session its lead message went to: a row says "its lead :x was told" only for this one, and only when there is one. */
+  /** The session that message went to: a row says who was told only for this one, and only when there is one. */
   readonly told?: string;
   /** When it became a row of the item. */
   readonly listed?: string;
@@ -230,11 +231,12 @@ const lineOf = (ref: string, title: string, ending: string): string => {
 const titleOf = (name: string, ending: string): string =>
   `“${clipAtWord(name, Math.max(8, NOTICE_TITLE_LENGTH - ending.length - 2))}”${ending}`;
 
-/** That its lead was told, and when; nothing while nobody was. */
-const toldWords = (seen: StuckSeen, fleet: ReadonlyMap<string, WardenSessionView>): string =>
-  seen.lead === undefined || seen.told === undefined
-    ? ''
-    : ` Its lead ${ferretRef(seen.told, fleet)} was told at ${when(seen.lead)}.`;
+/** Who was told last, and when; nothing while nobody was. */
+const toldWords = (thing: Stuck, seen: StuckSeen, fleet: ReadonlyMap<string, WardenSessionView>): string => {
+  if (seen.lead === undefined || seen.told === undefined) return '';
+  const who = seen.told === thing.ferret ? 'It' : `Its lead ${ferretRef(seen.told, fleet)}`;
+  return ` ${who} was told at ${when(seen.lead)}.`;
+};
 
 /** The facts of a row, in the words of the owner: who has it, since when, and (only when it really happened) that its lead was told. */
 const rowOf = (
@@ -258,7 +260,7 @@ const rowOf = (
     key: thing.key,
     title,
     name: thing.title,
-    line: lineOf(thing.ref, thing.title, `: ${facts}${toldWords(seen, fleet)}`),
+    line: lineOf(thing.ref, thing.title, `: ${facts}${toldWords(thing, seen, fleet)}`),
     since: seen.since,
   };
 };
@@ -280,8 +282,21 @@ const leadLine = (
       : ended
         ? `your ferret ${who} has ended, and the owner’s answer waits for it.`
         : `your ferret ${who} has not gone on with it since at least ${when(seen.since)}, and reminders did not help.`;
-  return lineOf(thing.ref, thing.title, `: ${facts}${toldWords(seen, fleet)}`);
+  return lineOf(thing.ref, thing.title, `: ${facts}${toldWords(thing, seen, fleet)}`);
 };
+
+/** One line of the message to the ferret that has the task. */
+const ownLine = (thing: Stuck, seen: StuckSeen): string =>
+  lineOf(thing.ref, thing.title, `: it has not moved ${taskSince(thing, seen)} (in ${thing.laneName}).`);
+
+/** The ONE message a ferret is typed about its own tasks: the choice is its own. */
+const ownMessage = (lines: readonly string[], hidden: number, cli: string): string =>
+  [
+    lines.length + hidden === 1 ? 'A task of yours stands still:' : 'Tasks of yours stand still:',
+    ...lines.map(line => `- ${line}`),
+    ...(hidden > 0 ? [`…and ${String(hidden)} more.`] : []),
+    `You judge what is best: go on with it, move it to where it stands (\`${cli} task stage <id> <stage>\`), or say what it waits for (\`${cli} task block <id> "<what>"\`).`,
+  ].join('\n');
 
 /** The ONE message a lead is typed: what stands under it, and the ways out. */
 const leadMessage = (lines: readonly string[], hidden: number, cli: string): string =>
@@ -300,8 +315,8 @@ export const stuckTitle = (rows: readonly Pick<StuckRow, 'title' | 'name'>[]): s
 
 /**
  * Whom to tell about each stuck thing this sweep, which rows the machine item lists, and what to remember. Deterministic: the
- * same inputs give the same plan in the same order. A thing joins the memory at its first look; its lead is told after two of its
- * periods, the item lists it after three (one more period after the lead), and it is forgotten the moment it is not stuck.
+ * same inputs give the same plan in the same order. A thing joins the memory at its first look; its ferret is told after two of its
+ * periods, its lead after one more, the item lists it a period after the last of them, and it is forgotten the moment it is not stuck.
  */
 export function planStuckWork(input: StuckPlanInput): StuckPlan {
   const nowMs = instantMs(input.now) ?? 0;
@@ -314,6 +329,8 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
   const due = new Map<string, { thing: Stuck; seen: StuckSeen; ended: boolean }[]>();
   /** The live autonomous lead to type to, none when the owner does not let the Warden type alone (then the owner is the lead). */
   const leadFor = (ferret: string): string | undefined => (input.mayNudge ? leadOf(ferret, fleet) : undefined);
+  /** What the ferret that has the task hears itself, before anybody above it. */
+  const own = new Map<string, { thing: Stuck; seen: StuckSeen; ended: boolean }[]>();
   const alive = (id: string): boolean => {
     const session = fleet.get(id);
     return session !== undefined && !isTerminalStatus(session.state.status);
@@ -350,6 +367,10 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
       if (!(thing.kind === 'task' && ended) && waited < lastWord) continue;
       // The live autonomous lead above it; none when the line ends at the owner (a top-level ferret, or a lead the owner drives
       // in an interactive chat, where a typed message would land in the middle of their conversation).
+      if (thing.kind === 'task' && !ended && input.mayNudge && fleet.get(thing.ferret)?.config.mode === 'auto') {
+        own.set(thing.ferret, [...(own.get(thing.ferret) ?? []), { thing, seen, ended }]);
+        continue;
+      }
       const lead = leadFor(thing.ferret);
       if (lead !== undefined) {
         due.set(lead, [...(due.get(lead) ?? []), { thing, seen, ended }]);
@@ -361,28 +382,35 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
       list.push(rowOf(thing, stamped, fleet, ended));
       continue;
     }
-    // The lead was told: one more period, and it is the owner's to read. A thing nobody above can be told about is the owner's at once
+    // Somebody was told: one more period, and it goes on. A thing nobody could be told about is the owner's at once
     // (a row whose item was refused is tried again at the next look, not left waiting for a period).
     const leadMs = instantMs(seen.lead) ?? nowMs;
-    const waits = leadFor(thing.ferret) !== undefined && nowMs - leadMs < thing.periodMs;
+    const waits = (seen.told !== undefined || leadFor(thing.ferret) !== undefined) && nowMs - leadMs < thing.periodMs;
     if (waits) continue;
-    // The next one above the lead that was told, while there is one: the owner is the last to hear of it.
+    // The next one above the one that was told, while there is one: the owner is the last to hear of it.
     const above = seen.told === undefined ? undefined : leadFor(seen.told);
     if (above === undefined) list.push(rowOf(thing, seen, fleet, ended));
     else due.set(above, [...(due.get(above) ?? []), { thing, seen, ended }]);
   }
   const tell: StuckMessage[] = [];
-  for (const [sessionId, group] of due) {
+  const messages = [
+    ...[...own].map(([sessionId, group]) => ({ sessionId, group, line: ownLine, message: ownMessage })),
+    ...[...due].map(([sessionId, group]) => ({
+      sessionId,
+      group,
+      line: (thing: Stuck, seen: StuckSeen, ended: boolean) => leadLine(thing, seen, fleet, ended),
+      message: leadMessage,
+    })),
+  ];
+  for (const { sessionId, group, line, message } of messages) {
     const ordered = [...group].sort(
       (left, right) => left.seen.since.localeCompare(right.seen.since) || left.thing.key.localeCompare(right.thing.key),
     );
-    const lines = ordered
-      .slice(0, MAX_NAMED_TO_LEAD)
-      .map(entry => leadLine(entry.thing, entry.seen, fleet, entry.ended));
+    const lines = ordered.slice(0, MAX_NAMED_TO_LEAD).map(entry => line(entry.thing, entry.seen, entry.ended));
     tell.push({
       keys: ordered.map(entry => entry.thing.key),
       sessionId,
-      message: leadMessage(lines, ordered.length - lines.length, input.clientName),
+      message: message(lines, ordered.length - lines.length, input.clientName),
       fallbacks: ordered.map(entry => rowOf(entry.thing, entry.seen, fleet, entry.ended)),
     });
   }

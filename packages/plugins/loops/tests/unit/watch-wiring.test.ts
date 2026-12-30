@@ -190,7 +190,7 @@ describe('the watch wiring tells the board how a window ended (E14)', () => {
           told.push([task, end]);
           return {
             ok: true,
-            value: { proof: 'proves', proved: 'F9', reason: 'It proves &F9 (next: fy task stage F9 done).' },
+            value: { watch: 'kept', proof: 'none', reason: 'It proves &F9 (next: fy task stage F9 done).' },
           };
         },
       },

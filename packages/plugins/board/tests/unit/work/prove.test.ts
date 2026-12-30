@@ -124,8 +124,8 @@ describe('ProveService.windowEnded', () => {
 
     // Assert
     should(answer).deepEqual({
-      proof: 'proves',
-      proved: 'F1',
+      watch: 'kept',
+      proof: 'none',
       reason: 'It proves &F1 (next: fy task stage F2 done, then fy task stage F1 proven, then fy task stage F1 done).',
     });
     should(all(world)).equal(before);
@@ -142,8 +142,17 @@ describe('ProveService.windowEnded', () => {
     const none = await over.prove.windowEnded(F2, QUIET);
 
     // Assert
-    should(left).containEql({ proof: 'proves', reason: 'It proves &F1 (next: fy task stage F1 done).' });
-    should(none).deepEqual({ proof: 'already', proved: 'F1', reason: '&F1 was already proven.' });
+    should(left).containEql({
+      watch: 'already-done',
+      proof: 'none',
+      reason: 'It proves &F1 (next: fy task stage F1 done).',
+    });
+    should(none).deepEqual({
+      watch: 'already-done',
+      proof: 'already',
+      proved: 'F1',
+      reason: '&F1 was already proven.',
+    });
   });
 
   it('should prove nothing for a stopped watch, a window with a wake, or short coverage, and still name the watch’s own end', async () => {

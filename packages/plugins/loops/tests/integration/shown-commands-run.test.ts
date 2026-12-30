@@ -15,7 +15,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startOnFreePort } from '../../../../core/kernel/testing/free-port.ts';
 import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
-import { SHOWN_COMMANDS, SHOWN_FOR, type ShownCommand } from '../../contract/shown-commands.ts';
+import { SHOWN_COMMANDS, SHOWN_FOR } from '../../contract/shown-commands.ts';
+import { taskStageBuilt } from '../../daemon/lib/rounds/stage-command.ts';
+
+/** In the table still, and shown by nothing any more: what the owner's choice about a stopped loop typed. */
+const { taskStageWork: _work, taskDrop: _drop, taskSupersede: _supersede, ...STILL_SHOWN } = SHOWN_COMMANDS;
+const COMMANDS = { ...STILL_SHOWN, taskStageBuilt } as const;
+const FOR = { ...SHOWN_FOR, taskStageBuilt: 'holder' } as const;
+type ShownCommand = keyof typeof COMMANDS;
 
 /** The keys `type()` really ran; the last test says they are all of the table's. */
 const RAN = new Set<ShownCommand>();
@@ -241,7 +248,7 @@ const words = (line: string): string[] =>
 
 /** The shown line for `key` and the task, its placeholders filled with real values; nothing may stay in angle brackets. */
 const filled = (key: ShownCommand, task: string, digest?: string): string => {
-  const line = SHOWN_COMMANDS[key](task)
+  const line = COMMANDS[key](task)
     .replaceAll('<path>', leadFolder)
     .replaceAll('<builder-runtime>', RUNTIME)
     .replaceAll('<reviewer-runtime>', RUNTIME2)
@@ -266,8 +273,8 @@ async function type(
 ) {
   RAN.add(key);
   const line = `${filled(key, task, options.digest)}${options.also ?? ''}`;
-  const answer = await fy(words(line).slice(1), ACTOR_OF[SHOWN_FOR[key]]);
-  const said = `${line} (as ${SHOWN_FOR[key]}) exited ${String(answer.code)}: ${answer.err}${answer.out}`;
+  const answer = await fy(words(line).slice(1), ACTOR_OF[FOR[key]]);
+  const said = `${line} (as ${FOR[key]}) exited ${String(answer.code)}: ${answer.err}${answer.out}`;
   if (options.refusal !== undefined && answer.code !== 0) {
     expect(answer.code, said).toBe(1);
     expect(`${answer.err}${answer.out}`, said).toMatch(options.refusal);
@@ -370,9 +377,7 @@ describe('every command Loops shows runs against a real daemon', () => {
     const shown = await type('watchShow', ids.watch);
     expect(shown.out).toContain('WAITING FOR THE OWNER');
     // The status line itself names the approve command, with the digest it printed on its last line.
-    expect(shown.out).toContain(
-      SHOWN_COMMANDS.watchApprove(ids.watch, /digest: ([0-9a-f]+)/u.exec(shown.out)?.[1] ?? '?'),
-    );
+    expect(shown.out).toContain(COMMANDS.watchApprove(ids.watch, /digest: ([0-9a-f]+)/u.exec(shown.out)?.[1] ?? '?'));
   }, 90_000);
 
   test('watch approve: the unreadable-card fallback (with the real digest) approves the watch', async () => {
@@ -434,7 +439,7 @@ describe('every command Loops shows runs against a real daemon', () => {
   }, 90_000);
 
   test('every key of the table was run, as the one it is for', () => {
-    expect([...RAN].map(String).sort()).toEqual(Object.keys(SHOWN_COMMANDS).sort());
+    expect([...RAN].map(String).sort()).toEqual(Object.keys(COMMANDS).sort());
   });
 });
 

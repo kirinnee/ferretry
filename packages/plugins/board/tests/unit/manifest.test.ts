@@ -66,6 +66,8 @@ describe('board manifest', () => {
       ['POST /v1/board/tasks/:taskId/merge', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/merge/undo', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/on-merge', 'task.acted'],
+      // The owner's answer to a stop the rounds made: a person's act, audited as any other on a task.
+      ['POST /v1/board/tasks/:taskId/hold', 'task.acted'],
       // Work (E3'): the yes to a spec and a change of mind (the spec's own write is a PUT).
       ['POST /v1/board/tasks/:taskId/spec/approve', 'task.acted'],
       // A design: the owner's yes and taking one back. Asking which parts are missing, and noting a page as read, are no acts on a task.
@@ -101,7 +103,11 @@ describe('board manifest', () => {
     const person = new Set<string>(
       manifest.actions.routes.filter(route => route.caller === 'person').map(route => route.key),
     );
-    for (const key of ['PUT /v1/board/projects/:projectId/switch', 'POST /v1/board/tasks/:taskId/start'])
+    for (const key of [
+      'PUT /v1/board/projects/:projectId/switch',
+      'POST /v1/board/tasks/:taskId/start',
+      'POST /v1/board/tasks/:taskId/hold',
+    ])
       expect(person.has(key)).toBe(true);
     expect([...person].filter(key => key.includes('/plans'))).toEqual([]);
   });

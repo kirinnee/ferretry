@@ -77,6 +77,15 @@ describe('the Work routes', () => {
     }
   });
 
+  it('should answer a press on a hold of an earlier build in one sentence, and change nothing', async () => {
+    calls.length = 0;
+    const press = routes['POST /v1/board/tasks/:taskId/hold'](
+      call('F1', { ask: 'loops.trip:F1:g1:3', choice: 'drop' }),
+    );
+    await should(press).rejectedWith({ status: 400, message: /nothing is held for the owner any more/u });
+    should(calls).eql([]);
+  });
+
   it('should read where the yes stands with the task id and the caller, and write nothing', async () => {
     calls.length = 0;
     const response = await routes['GET /v1/board/tasks/:taskId/spec'](call('F1', {}));

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ensureDom, mount, type Mounted } from '@ferretry/app/testing';
-import { loopsAskCardOf, OLD_STOP_ASK_PREFIXES, watchAskKey } from '../../../contract/ask-keys.ts';
+import { loopsAskCardOf, watchAskKey } from '../../../contract/ask-keys.ts';
 import { loopsAskRenderer } from '../../../app/features/ask-cards/renderer.tsx';
 import { visibleParts } from '../../../app/lib/ask-words.ts';
 import { DIGEST, fakeClient, flush, watchRow } from './ask-cards-rig.ts';
@@ -15,7 +15,8 @@ afterEach(async () => {
 describe('the ask:loops renderer', () => {
   test('a key that names no card draws nothing and asks the daemon nothing', async () => {
     for (const raiseKey of [
-      ...OLD_STOP_ASK_PREFIXES.map(prefix => `${prefix}F12:g1:3`),
+      'loops.trip:F12:g1:3',
+      'loops.held:F12:g1:3',
       'vault.input:abc',
       'loops.watch:F12:short',
       '',

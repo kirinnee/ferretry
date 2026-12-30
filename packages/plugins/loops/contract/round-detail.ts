@@ -1,7 +1,7 @@
 /** The task detail's Loops-owned read. These are current runner facts, never an app reclassification of history. */
 import { z } from 'zod';
 import { FindingSchema } from './round/finding.ts';
-import { BreakerTripSchema } from './round/breaker.ts';
+import { BreakerTripSchema, OWNER_CHOICES } from './round/breaker.ts';
 import { ShaSchema } from './round/judge.ts';
 import { RoundStateSchema, RoundTaskSchema, VerdictAtSchema } from './rounds.ts';
 import { RoundRunStateSchema } from './round-run.ts';
@@ -44,6 +44,15 @@ export const RoundDetailSchema = z.strictObject({
   rulings: z.number().int().min(0),
   judge: JudgeSchema.nullable(),
   headStatus: z.string().nullable().default(null),
+  breaker: z
+    .strictObject({
+      choices: z.array(z.strictObject({ choice: z.enum(OWNER_CHOICES), label: z.string(), description: z.string() })),
+      askKey: z.string(),
+      askId: z.string().nullable(),
+      /** How the owner frees a HELD (stalled) task: the answer records the choice, this command lifts the hold. `null` when the trip holds nothing. */
+      hold: z.string().nullable().default(null),
+    })
+    .nullable(),
   /** The run's one design review (step back after round 3), once its reviewer answered: what the card shows beside the rounds. */
   stepBack: z
     .strictObject({

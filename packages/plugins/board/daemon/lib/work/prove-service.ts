@@ -27,17 +27,26 @@ export class ProveService {
     const parent = watch.parent === null ? undefined : await this.ports.store.get(watch.parent.id);
     const verdict = proofVerdict(watch, parent, end);
     // The watch first: a wait the parent holds on it is over with it.
-    const own = isOver(watch) ? [] : [`fy task stage ${watchId} done`];
+    const over = isOver(watch);
+    const standing = over ? ('already-done' as const) : ('kept' as const);
+    const own = over ? [] : [`fy task stage ${watchId} done`];
     if (verdict.kind === 'none' || parent === undefined)
       return {
+        watch: standing,
         proof: 'none',
         reason: `${verdict.kind === 'none' ? capital(verdict.reason) : 'It proves nothing'}${nextWords(own)}.`,
       };
     if (verdict.kind === 'already')
-      return { proof: 'already', proved: parent.id, reason: `&${parent.id} was already proven${nextWords(own)}.` };
+      return {
+        watch: standing,
+        proof: 'already',
+        proved: parent.id,
+        reason: `&${parent.id} was already proven${nextWords(own)}.`,
+      };
     return {
-      proof: 'proves',
-      proved: parent.id,
+      watch: standing,
+      // Nothing moved: the sentence says what the window proves and what its lead types.
+      proof: 'none',
       reason: `It proves &${parent.id}${nextWords([
         ...own,
         ...(verdict.from === 'built' ? [`fy task stage ${parent.id} proven`] : []),

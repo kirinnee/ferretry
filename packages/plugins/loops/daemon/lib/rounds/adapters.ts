@@ -129,6 +129,7 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
         ? undefined
         : {
             stage: view.work?.stage,
+            lead: view.owner,
             title: view.title,
             purpose: [view.premise, view.summary].find(words => words.trim() !== ''),
           };

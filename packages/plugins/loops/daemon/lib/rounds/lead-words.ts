@@ -6,6 +6,7 @@
  * `fy round show`.
  */
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
+import { taskStageBuilt } from './stage-command.ts';
 
 /** The longest message to a lead, `<task>: ` included. */
 export const LEAD_MESSAGE_MAX = 300;
@@ -83,7 +84,7 @@ export const passWords = (input: {
   const headWith = (reasonMax: number): string => {
     const next =
       input.refused === undefined
-        ? `Next: ${SHOWN_COMMANDS.taskStageBuilt(input.task)}.`
+        ? `Next: ${taskStageBuilt(input.task)}.`
         : reasonMax === 0
           ? 'The Board does NOT count it.'
           : `The Board does NOT count it (${clip(input.refused, reasonMax)}).`;

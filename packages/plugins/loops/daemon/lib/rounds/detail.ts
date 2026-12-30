@@ -114,6 +114,8 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
     rulings: ledger.rulings,
     judge,
     headStatus,
+    // Nobody is asked about a loop that stopped.
+    breaker: null,
     stepBack:
       input.stepBack === undefined
         ? null

@@ -1254,7 +1254,8 @@ A task whose triage put it in Spec, with no word of its plan written and no ferr
 as long as one in Triage, is never `orphaned`, and the owner's start gives it a ferret though its
 lead is alive ([Start a ferret on a task](#start-a-ferret-on-a-task)). It stands in Spec all the same.
 
-**The Board moves no task by itself and reminds nobody by the clock.** How long a task stood still is shown (`stale`), and nothing follows from it.
+**The Board moves no task by itself and reminds nobody by the clock.** How long a task stood still is shown (`stale`), and the Board does nothing about it (the Warden tells the ferret that has it, then the ones above). **One exception:** where the owner set a limit (how many
+ferrets run at once, or what a day may cost), a task at work waits for a free slot and goes on by itself when there is one.
 
 The **sweep** (`packages/plugins/board/daemon/lib/board/sweep.ts`) reads the open board on its own tick and says two things, each once: that a task can go
 ahead (below), and that a helper has ended (below). The first sight of a task is a
@@ -1552,8 +1553,9 @@ first write, the board's lane-move hook is asked of every lane change, and the c
 {sha, specVersion})`; the board keeps that somebody else looked at the work (`state/board/reviews.json`), and refuses a pass for a spec version the task
   no longer holds, or for a plan nobody said yes to, in a sentence (`daemon/lib/work/round-outcome-service.ts`). The lead then hears it once, with
   `fy task stage F12 built` as its next step. A run that stopped is told to the lead alone, with every reason: the task stays where it is, nobody is asked,
-  and the lead decides (more rounds, a new plan, or drop it). Both are a note on the task as well. A hold an earlier build left on a task
-  (`work.ownerHold`) holds nothing: its lead moves the task like any other, and it is gone with that move.
+  and the lead decides (more rounds, a new plan, or drop it). Both are a note on the task as well. A task an earlier build stopped (`stalled` with
+  `work.ownerHold`) is left alone until its lead moves it like any other, which takes the hold off: no free slot begins it. Its lead hears once that nobody is asked any more, and
+  then its old question closes; with no lead there it stays. The route `/hold` and the port's `roundTripped` still stand, answer that nothing is held, and change nothing.
   A run the Board's own Built ends from outside (a lead's move, the watcher) is `completed` in Loops, never `passed`: only the judge's recorded pass is
   proof for a merge (`judgePassed`).
 - **The four, with nobody to look** (`daemon/lib/work/unseen.ts`). A task about sign-in, money, deleting or going live (its wish says so, or, for this look alone, its triage says risk medium or high AND the approved plan's own Risk part does: `fourAtTheEnd`; there the deleting is known in other words too, "thrown away for good") that no passed loop has looked at, with Loops on or off: when its lead moves it to built or done, the answer and the story say that it went without a look by anybody else, and nobody is asked. The Board tells its lead nothing of "nothing left to prove" there. The owner's own "no loop" and "just do it" stand, and so does a merge. A helper's part of such a task is not judged beside the task itself. An item "Nobody else has looked at this yet." of before closes by itself, unanswered.
