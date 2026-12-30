@@ -53,11 +53,11 @@ const ADD_OPTIONS: readonly VerbOptionDecl[] = [
   { flag: '--new', help: 'this is a different question from the near open item that refused it (needs --reason)' },
   {
     flag: '--same-as <id>',
-    help: 'it asks what this open item of another ferret asks: the owner is asked once, there, your words stand with it whole, and the answer reaches you too (needs --reason)',
+    help: 'it asks what this open item of another ferret asks, or what you found is needed to answer that one: the owner is asked once, there, your words stand with it whole, and what they say reaches you too (needs --reason)',
   },
   {
     flag: '--reason <why>',
-    help: 'with --new: why it is a different question, shown on the item; with --same-as: why one answer settles both',
+    help: 'with --new: why it is a different question, shown on the item; with --same-as: why it belongs to that item',
   },
   { flag: '--json', help: 'print what was made as JSON' },
 ];
