@@ -331,15 +331,18 @@ test('a record handed over again after a stop is one line, wherever the first on
   await audit.recordOnce(back('ask-1', 'succeeded'));
   await audit.recordOnce(back('ask-1', 'succeeded'));
   await audit.recordOnce(back('ask-1', 'failed'));
-  // One that failed stands in the other store.
   await audit.recordOnce(back('ask-2', 'failed'));
   advance(AUDIT_FOLD_WINDOW_MS + 1);
   await audit.recordOnce(back('ask-2', 'failed'));
   await audit.recordOnce(back('ask-1', 'succeeded', 'ferret-ask-undo'));
+  // A line of a kind that is kept stands in the other store.
+  await audit.recordOnce(paired('host'));
+  await audit.recordOnce(paired('host'));
   expect(journal.lines.map(({ store, record }) => [store, record.subject, record.detail?.action])).toEqual([
-    ['kept', 'ask-1', 'ferret-ask-return'],
+    ['general', 'ask-1', 'ferret-ask-return'],
     ['general', 'ask-2', 'ferret-ask-return'],
-    ['kept', 'ask-1', 'ferret-ask-undo'],
+    ['general', 'ask-1', 'ferret-ask-undo'],
+    ['kept', 'dev-x', undefined],
   ]);
 });
 
