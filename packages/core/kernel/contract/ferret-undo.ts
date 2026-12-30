@@ -59,4 +59,6 @@ export const FerretUndoAnswerSchema = z.looseObject({
   outcome: z.enum(['undone', 'kept']),
   restartNeeded: z.boolean(),
   says: z.string(),
+  /** The titles of what the press was about (what the security log names). */
+  names: z.array(z.string()).optional(),
 });
