@@ -21,7 +21,6 @@ import * as cards from './cards.ts';
 import * as closing from './closing.ts';
 import * as joining from './joining.ts';
 import * as items from './joining-items.ts';
-import * as standing from './standing-pass.ts';
 import * as reopening from './reopen-pass.ts';
 import * as ending from './end-standing.ts';
 import * as deleting from './deleting.ts';
@@ -296,11 +295,6 @@ export class TopicsService {
 
   dueTopics(...args: Rest<typeof lifecycle.dueTopics>) {
     return lifecycle.dueTopics(this.#ctx, ...args);
-  }
-
-  /** What is due for the questions that stand with another's: told, or open again. */
-  standingPass(...args: Rest<typeof standing.standingPass>) {
-    return standing.standingPass(this.#ctx, ...args);
   }
 
   /** What is joined already between ferrets that are not one above the other is open again at its own ferret, once. */

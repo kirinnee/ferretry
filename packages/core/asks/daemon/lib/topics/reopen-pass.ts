@@ -108,7 +108,8 @@ const known = async (ctx: TopicsContext, ferrets: readonly string[]): Promise<bo
 
 /**
  * Where an item that opens again is seen: its own topic when that is open, one that was only put away by the machine (it wakes), the end of its chain when it was
- * joined into another and that is open. A topic the owner or its ferret closed, or that was deleted, sees nothing: `undefined`.
+ * joined into another and that is open, and an item on no topic where it is. A topic the owner closed, or anybody deleted, sees nothing: `undefined`; one its
+ * ferret or a lead closed wakes with the question that comes back to it.
  */
 async function topicInSight(
   ctx: TopicsContext,

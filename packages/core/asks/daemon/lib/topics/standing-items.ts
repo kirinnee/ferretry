@@ -11,7 +11,7 @@
  *    no answer to it ({@link standsWith}).
  *  - The first answer, or that the owner puts it away, ends the standing. A line they add to that answer is told too. What they ask back is told, and it goes on standing.
  *  - `heard` is the number of the newest act the standing ferret heard of (`ask_acts.seq`, which only grows). What it did not hear yet (an older build
- *    took the answer) is told by the pass (`standing-pass.ts`), which also opens the question again when the other is closed without an answer.
+ *    took the answer) is told by the pass (`reopen-pass.ts`), which also opens the question again when the other is closed without an answer.
  */
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { answeredInChat, askReference, isOwner } from '../../../contract/v2/index.ts';
