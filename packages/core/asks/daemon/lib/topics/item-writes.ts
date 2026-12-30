@@ -202,12 +202,13 @@ async function itemCreatedOf(
         );
       }
       const refused =
-        topicRefusal(topics, 'item') ??
-        // The same question under a NEW topic title is still the same question: the ferret's open items of every topic are compared.
-        itemRefusal(
+        (await topicRefusal(ctx, topics, 'item')) ??
+        // The same question under a NEW topic title is still the same question: the open items of every topic are compared.
+        (await itemRefusal(
+          ctx,
           nearItems({ title: item.title, ask, from: by, card: undefined }, await nearOpen(ctx, by, undefined)),
           'item',
-        );
+        ));
       if (refused !== undefined) throw new AskRefusedError(refused, 'invalid');
     }
   }
@@ -264,7 +265,8 @@ async function itemCreatedOf(
             reason: parsed.newItem?.reason,
             ...(queued || topic === undefined ? {} : { scope: topic }),
             sentence: async () =>
-              itemRefusal(
+              await itemRefusal(
+                ctx,
                 nearItems({ title: item.title, ask, from: by, card: topic }, await nearOpen(ctx, by, topic)),
                 'item',
               ),
