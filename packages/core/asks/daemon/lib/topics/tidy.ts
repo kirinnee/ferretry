@@ -46,6 +46,8 @@ export interface TidyFact {
   readonly into?: string;
   /** For a join: what moved, by number and kind only (never text); Undo reads it. */
   readonly moved?: unknown;
+  /** For a join: the question of the item stands with the other's, and up to which act of the owner its ferret heard (`standing-items.ts`). */
+  readonly stands?: { readonly heard: number; readonly done?: true };
 }
 
 /** The instant Undo ends, from the instant of the act. */
@@ -128,7 +130,10 @@ const standing = (row: FactRead): TidyFact | undefined => {
 };
 
 /** The facts that count now for these asks. */
-export async function tidyFactsOf(ctx: TopicsContext, ids: readonly number[]): Promise<ReadonlyMap<number, TidyFact>> {
+export async function tidyFactsOf(
+  ctx: { readonly deps: Pick<TopicsContext['deps'], 'store'> },
+  ids: readonly number[],
+): Promise<ReadonlyMap<number, TidyFact>> {
   const found = new Map<number, TidyFact>();
   if (ids.length === 0) return found;
   for (const row of await ctx.deps.store.rows<FactRead>(factsOfIds(ids))) {

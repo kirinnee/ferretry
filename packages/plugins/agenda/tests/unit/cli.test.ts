@@ -206,6 +206,12 @@ describe('fy agenda merge', () => {
     });
     expect(await t.verb('agenda merge', { args: ['A7'], options: { into: 'A3', why: 'x' } })).toBe(0);
     expect(t.out.join('')).toBe('nothing to join: ^A7\n');
+    // A reason names the number itself: it is not said twice.
+    const tied = world({
+      'POST /v1/agendas/:id/merge': { ...joined, joined: [], open: [], already: ['A7'], notes: ['^A7 is not answered yet'] },
+    });
+    expect(await tied.verb('agenda merge', { args: ['A7'], options: { into: 'A3', why: 'x' } })).toBe(0);
+    expect(tied.out.join('')).toBe('nothing to join\n^A7 is not answered yet\n');
     const wrong = world({});
     expect(await wrong.verb('agenda merge', { args: ['A7'], options: {} })).toBe(1);
     expect(wrong.err.join('')).toContain('name the items and where they go');
