@@ -455,7 +455,11 @@ describe('WardenOverview', () => {
       expect(view.container.querySelector('[data-warden-inbox="link"]')?.textContent).toContain(
         '1 Warden notification in Inbox',
       );
-      expect(listed).toEqual([`${open.title} — ${open.howToResolve}`]);
+      expect(listed).toHaveLength(1);
+      expect(listed[0]).toContain(open.title);
+      expect(listed[0]).toContain(open.howToResolve);
+      // Its words are drawn as on the item itself, so a link in them is a link here too.
+      expect(view.container.querySelector('[data-warden-notice] .fy-work-prose')).not.toBeNull();
     } finally {
       await view.unmount();
     }

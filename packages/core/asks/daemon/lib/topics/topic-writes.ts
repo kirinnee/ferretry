@@ -26,7 +26,8 @@ import { fitsOrRefuse, objectOf, createdOf, replacedOf, replacedExistingOf } fro
 import type { TopicsContext } from './context.ts';
 import { maskedTexts, newestOfNeighbours, ofNeighbours, OTHERS_READ } from './neighbours.ts';
 import { howItStands, standing } from './other-questions.ts';
-import { mayStand } from './joining-items.ts';
+import { writtenParts } from './asked-parts.ts';
+import { mayStand, takesQuestion } from './joining-items.ts';
 import { standsWith } from './standing-items.ts';
 import { TOLD_SQL } from '../../find/plans.ts';
 
@@ -112,27 +113,32 @@ export const topicRefusal = async (
     door,
   );
 
+/** What the way to join is read from, of an item that is not made yet. */
+type NewItem = Parameters<typeof writtenParts>[0];
+
 const TELLS_SQL = `SELECT ${TOLD_SQL} AS tells FROM ask_objects o WHERE o.ask_id = ? LIMIT 1`;
 
 /**
- * The open ones of another living ferret that a new item of this `type` could stand with: by the join's rule of kinds, and none it refuses. One that cannot be
+ * The open ones of another living ferret that the new item `made` could stand with: by the join's rule of kinds, and none it refuses. One that cannot be
  * asked about is none: the refusal is what counts, and it stands without the way.
  */
 const withJoins = async (
   ctx: TopicsContext,
   verdicts: readonly NearVerdict[],
-  type: string,
+  made: NewItem,
 ): Promise<readonly NearVerdict[]> =>
   await Promise.all(
     verdicts.map(async (verdict): Promise<NearVerdict> => {
       const { item, own } = verdict;
       if (own || item.page !== true || item.answered === true || item.gone !== undefined) return verdict;
       const id = numberOf(item.id);
-      const mine = type === 'got-it' ? 'tells' : 'asks';
+      const mine = made.type === 'got-it' ? 'tells' : 'asks';
       const joins = async (): Promise<Joins | undefined> => {
         const [kind] = await ctx.deps.store.rows<{ tells: number }>({ sql: TELLS_SQL, params: [id] });
         const theirs = kind?.tells === 1 ? 'tells' : 'asks';
-        if (kind === undefined || !standsWith(mine, theirs) || !(await mayStand(ctx, id))) return undefined;
+        if (kind === undefined || !standsWith(mine, theirs)) return undefined;
+        const takes = mine === 'asks' ? await takesQuestion(ctx, id, writtenParts(made)) : await mayStand(ctx, id);
+        if (!takes) return undefined;
         return mine === theirs ? mine : 'found';
       };
       const way = await joins().catch((): undefined => undefined);
@@ -140,15 +146,15 @@ const withJoins = async (
     }),
   );
 
-/** The refusal that names open items (and agendas in the old words, which keep their own verbs). `type` is that of a new item file. */
+/** The refusal that names open items (and agendas in the old words, which keep their own verbs). `made` is a new item file. */
 export const itemRefusal = async (
   ctx: TopicsContext,
   verdicts: readonly NearVerdict[],
   door: 'item' | 'old' = 'old',
-  type?: string,
+  made?: NewItem,
 ): Promise<string | undefined> =>
   nearRefusal(
-    type === undefined ? await readable(ctx, verdicts) : await withJoins(ctx, await readable(ctx, verdicts), type),
+    made === undefined ? await readable(ctx, verdicts) : await withJoins(ctx, await readable(ctx, verdicts), made),
     item => `^${item.id}`,
     item => (item.page === true ? 'item' : 'agenda'),
     door,

@@ -1,0 +1,52 @@
+/* WHAT ANOTHER FERRET BROUGHT (also-here.tsx): one line each right over the answers, its title whole on as many lines as it needs. */
+.fy-also-here {
+  display: grid;
+  min-width: 0;
+}
+.fy-also-here__line {
+  min-width: 0;
+  min-height: var(--control-h);
+  padding: var(--gap-xs) 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: max(14px, var(--text-sm));
+  line-height: 1.35;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.fy-also-here__title {
+  color: var(--accent);
+  font-weight: var(--weight-strong);
+}
+/* At the message box, on its edges. Many of them scroll in themselves: the answers and the box keep their place. */
+:is(.fy-ask-reply, .fy-ask-foot) > .fy-also-here {
+  max-height: calc(var(--app-h, 100dvh) * 0.25);
+  padding: 0 var(--ask-dock-gutter);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* Where there is little height the item keeps its room to read: the first line alone, with the number of the others. */
+.fy-also-here__more {
+  display: none;
+}
+html[data-keyboard='open'] :is(.fy-ask-reply, .fy-ask-foot) > .fy-also-here {
+  & > .fy-also-here__line:not(:first-child) {
+    display: none;
+  }
+  & .fy-also-here__more {
+    display: inline;
+  }
+}
+@media (max-height: 559.98px) {
+  :is(.fy-ask-reply, .fy-ask-foot) > .fy-also-here {
+    & > .fy-also-here__line:not(:first-child) {
+      display: none;
+    }
+    & .fy-also-here__more {
+      display: inline;
+    }
+  }
+}

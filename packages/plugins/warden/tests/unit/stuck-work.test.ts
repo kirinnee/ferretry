@@ -6,11 +6,11 @@ import {
   FIRST_LOOK_GRACE_MS,
   ITEM_PERIOD_MS,
   planStuckWork,
-  stuckTitle,
   type RestingItem,
   type StuckMemory,
   type StuckPlanInput,
 } from '../../daemon/lib/stuck-work.ts';
+import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { taskView as baseTaskView } from './board-fixtures.ts';
 import { session } from './sweep-harness.ts';
 
@@ -120,6 +120,7 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(due.tell).be.empty();
     should(due.list).have.length(1);
     should(due.list[0]?.line).containEql('&F1');
+    should(due.list[0]?.title).match(/^“.+” waits for .+$/u);
     should(due.list[0]?.line).containEql(
       'a ferret without a name has not moved it since Jul 30, 5:00 PM PDT (in Doing).',
     );
@@ -597,6 +598,32 @@ describe('stuck work: what a lead is told, and what the owner reads', () => {
     should(none?.line).not.containEql('was told');
   });
 
+  it('should fit every title in one line of a phone, with only the name of the thing cut', () => {
+    // Arrange
+    const long = 'The page of a task shows the last three rounds of its checks with who did them';
+    const memory = memoryOf({ 'task:F1': { since: at(0) }, 'task:F2': { since: at(0) } }, at(-600));
+    const tasks = [stale('F1', { title: long }), stale('F2', { title: long })];
+    const who = (status: 'stopped' | 'awaiting_user', name?: string) => {
+      const view = session({ id: 'worker', status });
+      return name === undefined ? view : named(view, name);
+    };
+    const titled = (view: WardenSessionView) => plan({ minutes: 5 * PERIOD, tasks, memory, fleet: [view] }).list;
+
+    // Act
+    const working = titled(who('awaiting_user', 'alvina'));
+    const ended = titled(who('stopped', 'alvina'));
+    const nameless = titled(who('stopped'));
+
+    // Assert
+    should(working[0]?.title).match(/^“The page of a task.*…” waits for :alvina$/u);
+    should(ended[0]?.title).match(/^“The page.*…” waits: :alvina has ended$/u);
+    should(nameless[0]?.title).match(/^“The.*…” waits: its ferret has ended$/u);
+    should(stuckItem(working)?.subject).match(/^“The page.*…” and 1 more are stuck$/u);
+    for (const rows of [working, ended, nameless])
+      for (const text of [rows[0]?.title ?? '', stuckItem(rows)?.subject ?? ''])
+        should(text.length).be.belowOrEqual(50);
+  });
+
   it('should say an ended ferret has ended, for a task and for an agenda item, and never claim a lead was told where none was', () => {
     // Arrange
     const worker = named(session({ id: 'worker', status: 'stopped' }), 'alvina');
@@ -707,20 +734,27 @@ describe('stuck work: what a lead is told, and what the owner reads', () => {
 });
 
 describe('the "Stuck work" item', () => {
-  const row = (key: string, since: string, line = `${key} is stuck.`) => ({ key, line, since });
+  const row = (key: string, since: string, line = `${key} is stuck.`) => ({
+    key,
+    title: `${key} waits`,
+    name: key,
+    line,
+    since,
+  });
 
   it('should close when nothing is stuck', () => {
     should(stuckItem([])).be.undefined();
   });
 
-  it('should say one thing in the singular and name its row', () => {
+  it('should name the one thing in its title and say its whole line in the box that is never cut', () => {
     // Act
     const item = stuckItem([row('task:F1', at(0), '&F1 “A” is stuck.')]);
 
     // Assert
-    should(item?.subject).equal('One thing is stuck');
-    should(item?.why).equal('Nobody below you moved it on. The line says who has it and since when.');
-    should(item?.context).equal('- &F1 “A” is stuck.');
+    should(item?.subject).equal('task:F1 waits');
+    should(item?.howToResolve).equal('&F1 “A” is stuck.');
+    should(item?.why).equal('Tell the ferret to go on, or that it can drop it.');
+    should(item?.context).equal('A thing leaves this item by itself when its work moves.');
   });
 
   it('should count several, oldest first, and say how many are not shown', () => {
@@ -731,10 +765,9 @@ describe('the "Stuck work" item', () => {
     const item = stuckItem(rows);
 
     // Assert
-    should(item?.subject).equal(stuckTitle(15));
-    should(item?.why).equal('Nobody below you moved them on. Each line says who has it and since when.');
-    should(item?.howToResolve).containEql('tell it to go on, or that it can drop it');
-    should(item?.howToResolve).not.containEql('close it');
+    should(item?.subject).equal('“task:F15” and 14 more are stuck');
+    should(item?.howToResolve).equal('Tell each ferret to go on, or that it can drop it.');
+    should(item?.why).equal('A thing leaves this item by itself when its work moves.');
     const lines = item?.context.split('\n') ?? [];
     should(lines[0]).containEql('task:F15');
     should(lines.at(-1)).equal('…and 3 more.');

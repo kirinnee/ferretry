@@ -61,7 +61,7 @@ function rig(
       stretch?: number;
       heldForLoad?: boolean;
       heldForHour?: boolean;
-      lastRows?: readonly { key: string; line: string; since: string }[];
+      lastRows?: readonly { key: string; title: string; name: string; line: string; since: string }[];
       overdue?: ReadonlySet<string>;
       port?: WardenIdleAlonePort | undefined;
       sends?: boolean;
@@ -362,7 +362,13 @@ describe('the way up', () => {
 
 describe('the rows of "Stuck work" are kept while the rule is held back', () => {
   const rows = [
-    { key: 'idle:child', line: ':rebecca stands still: its turn ended 2 hours ago.', since: iso(NOW - 120 * MINUTE) },
+    {
+      key: 'idle:child',
+      title: ':rebecca stopped and never said done',
+      name: ':rebecca',
+      line: ':rebecca stands still: its turn ended 2 hours ago.',
+      since: iso(NOW - 120 * MINUTE),
+    },
   ];
   it('held for load, or the internet down: the last rows stay, so an item does not leave and come back as new', async () => {
     const r = rig();
