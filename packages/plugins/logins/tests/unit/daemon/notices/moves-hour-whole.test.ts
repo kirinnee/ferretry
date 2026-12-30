@@ -46,6 +46,11 @@ const boot = async (logins: Record<string, unknown>) => {
   const answers = port.autoMoveAnswers;
   return { host, answers: async () => await answers() };
 };
+/** Two looks: the notice waits one for the plugin that knows whether background jobs hold a move, and here nobody does. */
+const looks = async (host: Awaited<ReturnType<typeof boot>>['host']): Promise<void> => {
+  await host.runJob('logins.notices');
+  await host.runJob('logins.notices');
+};
 const TWO = {
   home: { harness: 'claude-code', store: 'host' },
   work: { harness: 'claude-code', store: 'ferretry', allowAutoMove: true },
@@ -69,7 +74,7 @@ describe('from when ferrets move by themselves', () => {
   test('a computer that has logins: an hour after the notice stands, and a yes in words is told apart', async () => {
     const { host, answers } = await boot(TWO);
     expect(await answers()).toEqual(SAID);
-    await host.runJob('logins.notices');
+    await looks(host);
     const from = host.clock.nowMs() + HOUR;
     expect(await answers()).toEqual({ ...SAID, from });
     await host.clock.advance(milliseconds(5 * 60_000));
@@ -92,7 +97,7 @@ describe('from when ferrets move by themselves', () => {
     });
     expect((await answers()).addresses).toEqual({ own: '', token: '', gateway: GATE, signed: GATE });
     // The notice goes by the same one: each has one to swap with here, so all four are named and none apart.
-    await host.runJob('logins.notices');
+    await looks(host);
     expect((await answers()).from).toBeDefined();
   });
 

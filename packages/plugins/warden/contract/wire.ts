@@ -462,6 +462,13 @@ const AUTO_MOVE_WORDS =
 /** Moving a ferret acts only while the warden is on AND moving is. */
 const movesOn = (config: WardenConfig): boolean => config.enabled && config.autoMove.enabled;
 
+/**
+ * Whether the file itself holds a "no" to stopping background jobs while moving is on: written there by a person, or by the app of an older
+ * version, which wrote the whole section when one key of it was changed. The "no" is never turned; the owner is told of it once.
+ */
+export const jobsHoldMoves = (file: WardenFile): boolean =>
+  file.autoMove?.forceStopBackground === false && movesOn(effectiveWardenConfig(file));
+
 const AUTO_MOVE_TRIGGER_WORDS: Readonly<Record<(typeof WARDEN_AUTO_MOVE_TRIGGERS)[number], string>> = {
   rate_limited: 'whose login hit a usage limit',
   budget_exceeded: 'whose login passed its hard spend budget',

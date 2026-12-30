@@ -3,7 +3,12 @@ import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { LoginFile, NoticesState } from '../../../../contract/index.ts';
 import { ENDED_QUIET_URGENCY } from '../../../../contract/ended-urgency.ts';
 import { LoginNotices, type LoginNoticeRow } from '../../../../daemon/lib/notices/index.ts';
-import { autoMoveAnswers, movesAllowedWords, movesFrom } from '../../../../daemon/lib/notices/moves-allowed.ts';
+import {
+  autoMoveAnswers,
+  jobsHoldWords,
+  movesAllowedWords,
+  movesFrom,
+} from '../../../../daemon/lib/notices/moves-allowed.ts';
 
 const login = (id: string, moves?: LoginNoticeRow['moves'], place = 'claude-code anthropic '): LoginNoticeRow => ({
   ...{ id, place, signInCounter: 1 },
@@ -14,7 +19,11 @@ const NOW = Date.parse('2026-12-30T07:00:00.000Z');
 const HOUR = 3_600_000;
 const EMPTY: NoticesState = { format: 1, raised: {}, tokenReminded: {}, subscriptionReminded: {} };
 
-const world = (rows: readonly LoginNoticeRow[], noLoginEver?: () => Promise<boolean>) => {
+/** Who answers whether the settings keep jobs in the way; `undefined`: nobody brought an answer yet. */
+type JobsHold = () => (() => Promise<boolean>) | undefined;
+const HOLD: JobsHold = () => async () => true;
+
+const world = (rows: readonly LoginNoticeRow[], noLoginEver?: () => Promise<boolean>, jobsHold?: JobsHold) => {
   const store = new StubAsksV2Store();
   const asks = store.view('logins');
   const held = { rows, state: EMPTY, unread: false, now: NOW };
@@ -37,17 +46,21 @@ const world = (rows: readonly LoginNoticeRow[], noLoginEver?: () => Promise<bool
       },
       nowMs: () => held.now,
       ...(noLoginEver === undefined ? {} : { noLoginEver }),
+      ...(jobsHold === undefined ? {} : { jobsHold }),
       warn: message => void warned.push(message),
     });
   let notices = made();
   const pass = async () => await notices.reconcile();
-  const lines = async () =>
-    (await asks.find({ keyPrefix: 'logins.moves-allowed', state: ['open', 'answered', 'dismissed'] })).rows;
-  const context = async () => (await asks.show((await lines())[0]?.id as never))?.context?.split('\n');
+  const said = async (key: string) =>
+    (await asks.find({ keyPrefix: key, state: ['open', 'answered', 'dismissed'] })).rows;
+  const lines = async () => await said('logins.moves-allowed');
+  const jobs = async () => await said('logins.moves-jobs');
+  const contextOf = async (row: { readonly id: string } | undefined) => (await asks.show(row?.id as never))?.context;
+  const context = async () => (await contextOf((await lines())[0]))?.split('\n');
   const restart = () => {
     notices = made();
   };
-  return { store, asks, held, warned, view, pass, lines, context, restart };
+  return { store, asks, held, warned, view, made, pass, lines, jobs, contextOf, context, restart };
 };
 
 describe('the one line about ferrets that move by themselves now', () => {
@@ -216,5 +229,88 @@ describe('what is said about each login', () => {
       from: NOW + HOUR,
     });
     expect(answers({ 'moves:fresh': 1 }).from).toBe(0);
+  });
+});
+
+describe('the same line where the settings keep background jobs in the way', () => {
+  const STILL = 'Background jobs still hold a move on this computer.';
+  const WAY =
+    'To change that, open Settings › Warden and tick "Stop its background jobs if they are in the way".';
+
+  it('says both in one line, once, when nobody answered for the logins', async () => {
+    const w = world(TWO, undefined, HOLD);
+    expect((await w.pass()).raised).toBe(1);
+    expect((await w.pass()).raised).toBe(0);
+    const [line, ...more] = await w.lines();
+    expect(more).toEqual([]);
+    expect(await w.jobs()).toEqual([]);
+    expect(line?.title).toBe('Ferrets may now move between your logins');
+    const words = (await w.contextOf(line))?.split('\n');
+    expect(words?.slice(0, 3)).toEqual([
+      'You never set this for these logins, so they are allowed from then on:',
+      '- home',
+      '- work',
+    ]);
+    expect(words?.at(-1)).toBe(`${STILL} ${WAY}`);
+  });
+
+  it('says the jobs alone when every login was answered for', async () => {
+    const w = world([login('home', 'set'), login('work', 'set')], undefined, HOLD);
+    expect((await w.pass()).raised).toBe(1);
+    expect((await w.pass()).raised).toBe(0);
+    expect(await w.lines()).toEqual([]);
+    const [line, ...more] = await w.jobs();
+    expect(more).toEqual([]);
+    expect(line).toMatchObject({ title: 'Background jobs still hold a move', urgency: ENDED_QUIET_URGENCY });
+    expect(await w.contextOf(line)).toBe(WAY);
+  });
+
+  it('says the jobs one time more, never the logins again, to an owner who was told of the logins before', async () => {
+    const w = world(TWO);
+    await w.pass();
+    const [line] = await w.lines();
+    await w.store.view('agenda').answer(line?.id as never, { effect: 'dismiss' }, { requestId: 'away', by: 'host' });
+    const after = world(TWO, undefined, HOLD);
+    after.held.state = w.held.state;
+    expect((await after.pass()).raised).toBe(1);
+    expect((await after.pass()).raised).toBe(0);
+    expect(await after.lines()).toEqual([]);
+    expect(await after.jobs()).toHaveLength(1);
+    expect(after.held.state.raised).toEqual({ 'moves:allowed': NOW, 'moves:jobs': NOW });
+  });
+
+  it('stays word for word as it was when they do not, and says nothing of jobs when the answer fails', async () => {
+    for (const answer of [async () => false, async () => await Promise.reject(new Error('the file is away'))]) {
+      const [w, plain] = [world(TWO, undefined, () => answer), world(TWO)];
+      await w.pass();
+      await plain.pass();
+      expect(await w.contextOf((await w.lines())[0])).toBe((await plain.contextOf((await plain.lines())[0])) as string);
+      expect(await w.jobs()).toEqual([]);
+      expect(w.held.state.raised).toEqual({ 'moves:allowed': NOW });
+    }
+  });
+
+  it('waits one pass for whoever knows, so it is one line and not two, and no longer', async () => {
+    let answer: (() => Promise<boolean>) | undefined;
+    const late = world(TWO, undefined, () => answer);
+    const notices = late.made();
+    expect((await notices.reconcile()).raised).toBe(0);
+    answer = async () => true;
+    expect((await notices.reconcile()).raised).toBe(1);
+    expect(await late.contextOf((await late.lines())[0])).toContain(STILL);
+
+    const never = world(TWO, undefined, () => undefined);
+    const alone = never.made();
+    expect((await alone.reconcile()).raised).toBe(0);
+    expect((await alone.reconcile()).raised).toBe(1);
+    expect(await never.contextOf((await never.lines())[0])).not.toContain(STILL);
+  });
+
+  it('is not said where no ferret can move by itself, and keeps to the lengths of a notice', () => {
+    for (const rows of [[], [login('home', 'set')], [login('home', 'set'), login('work', 'set', 'codex openai ')]])
+      expect(jobsHoldWords(rows)).toBeUndefined();
+    const words = jobsHoldWords([login('home', 'set'), login('work', 'set')]);
+    expect(words?.subject.length).toBeLessThanOrEqual(50);
+    expect(words?.why.length).toBeLessThanOrEqual(160);
   });
 });

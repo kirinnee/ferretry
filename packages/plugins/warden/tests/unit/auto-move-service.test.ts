@@ -4126,6 +4126,34 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
       should(recorded.notices).have.length(1);
     });
 
+    it('should owe the ferret the job that ended while another survives: the move waits, and names it once it is made', async () => {
+      const other: AgentJob = { pid: 4343, command: '/usr/bin/feeder --watch' };
+      const running = { current: [job, other] as readonly AgentJob[] };
+      const { recorded, ledger, sweep } = stubborn(
+        {
+          stop: () => {
+            running.current = [other];
+            return { stopped: [job], survivors: [other] };
+          },
+        },
+        running,
+      );
+      await sweep(NOW, config());
+
+      const half = await sweep(at(5), config());
+
+      should(recorded.moves).deepEqual([]);
+      should(half.actions[0]?.detail).match(/still running after the Warden stopped them: pid 4343/u);
+      should(ledger().sessions.s1?.stoppedJobs).deepEqual([{ pid: 4242, command: job.command }]);
+
+      running.current = [];
+      await sweep(at(30), config());
+
+      should(recorded.moves).have.length(1);
+      should(String(recorded.moves[0]?.note)).containEql(job.command).and.not.containEql(other.command);
+      should(ledger().sessions.s1?.stoppedJobs).be.undefined();
+    });
+
     it('should hold for the jobs, and look again later, when they could not be stopped at all', async () => {
       const { recorded, ledger, sweep } = stubborn({
         stop: () => {

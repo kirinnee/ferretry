@@ -2,7 +2,7 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { RouteHandler } from '@ferretry/kernel/contract';
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesClaude, WardenDialogRulesCodex } from '../contract/dialog-rules.ts';
 import { WARDEN_CONFIG } from '../contract/state.ts';
-import { type WardenFile, wardenNamesJevKey } from '../contract/wire.ts';
+import { jobsHoldMoves, type WardenFile, wardenNamesJevKey } from '../contract/wire.ts';
 import manifest from '../manifest.ts';
 import { isLaunchChange } from './lib/launch-change.ts';
 import { wardenSignalTrigger } from './lib/triggers.ts';
@@ -112,6 +112,10 @@ export default implementDaemon(manifest, {
       lane: 'main',
       run: async () => {
         disarm = subsystem.arm();
+        // Logins says once that ferrets move by themselves now; whether the file still keeps their jobs in the way is asked of here.
+        ctx.uses.logins
+          .current()
+          ?.movesHeldByJobs?.(async () => jobsHoldMoves((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile));
       },
     });
 
