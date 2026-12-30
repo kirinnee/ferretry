@@ -120,5 +120,9 @@ export const notHisWords = (task: Task, quote: string): string =>
 /** How much of his sentence the history shows. */
 const MAX_LEAVE = 1_000;
 /** The line in the task's history once it has begun on his word: his sentence as he wrote it, so he sees what was taken for his leave. */
-export const leaveNote = (leave: string): string =>
-  `the owner's own words, taken as his leave to begin without a plan: "${leave.slice(0, MAX_LEAVE)}"`;
+const LEAVE_TAKEN = "the owner's own words, taken as his leave to begin without a plan:";
+export const leaveNote = (leave: string): string => `${LEAVE_TAKEN} "${leave.slice(0, MAX_LEAVE)}"`;
+
+/** Whether a line of a task's story is that one: only the Board writes it, once it found his sentence. What a ferret quotes is no leave. */
+export const isLeaveNote = (event: Task['history'][number]): boolean =>
+  event.type === 'note' && event.actor.kind === 'daemon' && event.text.startsWith(LEAVE_TAKEN);

@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { type AskRow, type AsksApiV2, clipAtWord } from '@ferretry/core-asks/contract/v2';
 import { formatTaskRef, type Task, type TaskId } from '../../contract/index.ts';
+import { WENT_ON } from '../lib/work/spec-rules.ts';
+import { rank, standsAt } from '../lib/work/step-back.ts';
 import { allRows, boardKeyOf, entryOfKey } from './asks.ts';
 
 /** The questions that wait for the owner's yes to one task: its plan and its design (`spec:F3:v1`, `design:F3:v2`). */
@@ -9,10 +11,16 @@ const TASK_OF = /^(?:spec|design):([A-Za-z0-9]+):/u;
 /** What the item keeps of the reason. */
 const MAX_NOTE = 1_000;
 
+/** Whether its lead went on past a plan the owner has not said yes to: the question about that plan can move nothing any more. */
+const wentOn = (task: Task): boolean =>
+  task.work.spec !== undefined && task.work.spec.approved === undefined && rank(standsAt(task)) > rank('spec');
+
 /**
  * A dropped task asks for no yes any more. Its open questions are taken back, however it was dropped, and the item says why: its own
  * buttons could only answer "that spec version is not waiting for a yes any more", so nobody could get rid of it. An answer the owner
  * gives in the same moment wins, and the board then says that nothing was moved. A task that is brought back is asked about again.
+ *
+ * The same for the question about a plan its lead went past without the yes: the move takes it back itself, and this finds what it could not reach.
  */
 export class DroppedAsks {
   constructor(
@@ -23,17 +31,31 @@ export class DroppedAsks {
 
   /** After a write of the task: nothing to do while it stands. It never rejects: the drop is written whatever happens here. */
   async over(task: Task): Promise<void> {
-    if (task.dropped === null) return;
-    const why = clipAtWord(`The task was dropped, so nothing is asked any more: ${task.dropped.reason}`, MAX_NOTE);
+    const on = task.dropped === null;
+    if (on && !wentOn(task)) return;
+    const why =
+      task.dropped === null
+        ? WENT_ON
+        : clipAtWord(`The task was dropped, so nothing is asked any more: ${task.dropped.reason}`, MAX_NOTE);
     try {
-      for (const kind of YES_OF) for (const row of await this.open(`${kind}:${task.id}:`)) await this.end(row, why);
+      // A design's own question can be answered at every stage: only a plan's is over.
+      for (const kind of on ? (['spec'] as const) : YES_OF)
+        for (const row of await this.open(`${kind}:${task.id}:`)) await this.end(row, why);
     } catch (error) {
-      this.warn(`the questions about ${formatTaskRef(task)}, which was dropped, stay open: ${String(error)}`);
+      this.warn(`the questions about ${formatTaskRef(task)}, which is over, stay open: ${String(error)}`);
     }
   }
 
-  /** Once after a start: a question that outlived its task (a stop between the two writes, or a build that never closed it) goes too. */
+  /** After a start and on the Board's clock: a question that outlived its task (Asks was away, or a stop came between the two writes) goes too. Never rejects. */
   async look(): Promise<void> {
+    try {
+      await this.all();
+    } catch (error) {
+      this.warn(`the questions nobody can answer any more were not looked at: ${String(error)}`);
+    }
+  }
+
+  private async all(): Promise<void> {
     const tasks = new Set<TaskId>();
     for (const kind of YES_OF)
       for (const row of await this.open(`${kind}:`)) {
