@@ -20,7 +20,7 @@ export interface FerretProjectFactSource {
 }
 
 export interface RepositoryProbe {
-  /** The git common directory containing `folder`, or `null` outside a repository. Never rejects. */
+  /** The git common directory containing `folder`, or `null` outside a repository. Rejects only from a probe that must be sure, and then the ferret's project is not known. */
   commonDirectory(folder: string): Promise<string | null>;
 }
 

@@ -25,6 +25,7 @@ import {
 import { isNotSent } from '../queue/not-sent.ts';
 import { joinQueue, readFerretQueue } from '../queue/send-queue.ts';
 import type { ConversationCaller } from './seam.ts';
+import { SEND_ANSWER_LIMIT_MS, SendNoAnswerError } from './send-no-answer.ts';
 import { unconfirmedSendOf } from './unconfirmed-send.ts';
 
 /** How long a failed send's request id is reused for the same words. */
@@ -124,12 +125,12 @@ export function composerApi(
     });
   const wait = options.wait ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
   /** `work`, or a failure when it has not answered in `ms`: a read that hangs must not hold the row "sending" for good. */
-  const within = <T>(work: Promise<T>, ms: number, abort: () => void): Promise<T> =>
+  const within = <T>(work: Promise<T>, ms: number, abort: () => void, failure?: Error): Promise<T> =>
     new Promise<T>((resolve, reject) => {
       const cancel = after(ms, () => {
         // The request itself is let go too: a read left open would cost the session for as long as the machine is slow.
         abort();
-        reject(new Error('the read of the send took too long'));
+        reject(failure ?? new Error('the read of the send took too long'));
       });
       work.then(
         value => {
@@ -165,7 +166,8 @@ export function composerApi(
     // The eight seconds are counted on the clock from the first no, pauses and looks together: a look that is slow
     // takes its share, and the last one is cut to what is left.
     const startedAt = now();
-    const left = (): number => UNSURE_GIVE_UP_MS - (now() - startedAt);
+    // Never more than the eight seconds: a clock set back while it waits cannot make more of it.
+    const left = (): number => Math.min(UNSURE_GIVE_UP_MS, UNSURE_GIVE_UP_MS - (now() - startedAt));
     let next = UNSURE_FIRST_LOOK_MS;
     while (left() > 0) {
       await wait(Math.min(next, left()));
@@ -209,12 +211,20 @@ export function composerApi(
       const key = failedSendKey(ferretId, input);
       const logical = requireValue(requestId ?? failed.recall(key) ?? newRequestId(), 'request id');
       try {
-        const answer = await client.call('POST /v1/ferrets/:ferretId/send', {
-          params: { ferretId: requireValue(ferretId, 'ferretId') },
-          body: { ...input, sendId: logical } satisfies SendRequest,
-          // The daemon refuses a send without it (`missing_request_id`) and one whose body names another id.
-          headers: { 'x-fy-request-id': logical },
-        });
+        const posting = new AbortController();
+        // Past the limit the page stops waiting and the send goes again under its id; the computer finishes the first.
+        const answer = await within(
+          client.call('POST /v1/ferrets/:ferretId/send', {
+            params: { ferretId: requireValue(ferretId, 'ferretId') },
+            body: { ...input, sendId: logical } satisfies SendRequest,
+            // The daemon refuses a send without it (`missing_request_id`) and one whose body names another id.
+            headers: { 'x-fy-request-id': logical },
+            signal: posting.signal,
+          }),
+          SEND_ANSWER_LIMIT_MS,
+          () => posting.abort(),
+          new SendNoAnswerError(),
+        );
         failed.forget(key);
         return SendResultSchema.parse(answer);
       } catch (error) {

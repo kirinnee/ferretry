@@ -202,6 +202,8 @@ export interface SessionMoveSubsystem {
    * Advisory — the move's own gate stays the final authority; no route serves it.
    */
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
+  /** The model and effort a move must not change (`MoveOptions.keep`); `undefined` when they are not known. No route serves it. */
+  keep(sessionId: string): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
   /** Stops exactly those jobs, read afresh, once `stillMay` says yes right before the first signal. */
   stopJobs(sessionId: string, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs>;
 }
