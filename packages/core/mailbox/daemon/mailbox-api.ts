@@ -24,10 +24,10 @@ import type { buildSendHalf, UnwiredSend } from './send-half.ts';
 import { actRefusal, refusalCode, sendActRefusal } from './lib/send-refusals.ts';
 import { passiveState } from './lib/passive-lead.ts';
 
-/** What the send half hands over, and the queue it and the routes read: everything the port and the routes need. */
 /** How long a cancel or an edit waits for a send of its id that is on its way in, before it says so; below the page's own limit for asking. */
 const UNDER_WAY_WAIT_MS = 15_000;
 
+/** What the send half hands over, and the queue it and the routes read: everything the port and the routes need. */
 export interface MailboxParts {
   readonly kernel: KernelPorts;
   readonly send: ReturnType<typeof buildSendHalf>;

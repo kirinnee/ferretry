@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { DaemonCallError } from '@ferretry/app';
 import { aboutItemText } from '@ferretry/core-asks/contract/v2';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { LedgerMessage } from '../../../../app/chat/ledger-message.tsx';
@@ -259,19 +260,24 @@ describe('editing a queued message', () => {
     expect(textOfNode(r.root)).toContain('just typed into the agent');
   });
 
-  test('a computer that does not answer changed nothing: the editor stays open with the new words in it', async () => {
-    const r = mount(
-      queued(),
-      actions(async () => {
-        throw new QueueActionError('The computer may already have this message.', 'other');
-      }, noop),
-    );
-    await chooseAction(r, 'edit');
-    await type(r, 'new words');
-    await tap(find(r, 'data-ledger-edit-save'));
-    const area = r.root.find(node => node.props['aria-label'] === 'Edit message' && node.type === 'textarea');
-    expect(area.props.value).toBe('new words');
-    expect(textOfNode(r.root)).toContain('may already have this message');
+  test('no answer, or a passkey that was not given, changed nothing: the editor stays open with the new words in it', async () => {
+    for (const [error, words] of [
+      [new QueueActionError('The computer may already have this message.', 'other'), 'may already have this message'],
+      [new DaemonCallError(401, 'unlock_required', 'this computer is locked'), 'this computer is locked'],
+    ] as const) {
+      const r = mount(
+        queued(),
+        actions(async () => {
+          throw error;
+        }, noop),
+      );
+      await chooseAction(r, 'edit');
+      await type(r, 'new words');
+      await tap(find(r, 'data-ledger-edit-save'));
+      const area = r.root.find(node => node.props['aria-label'] === 'Edit message' && node.type === 'textarea');
+      expect(area.props.value).toBe('new words');
+      expect(textOfNode(r.root)).toContain(words);
+    }
   });
 
   test('a 404 says the queue no longer has it', async () => {
