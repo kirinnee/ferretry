@@ -217,37 +217,39 @@ function UndoLineLive({
       <p className="m-0 break-words text-cell leading-base text-fg-muted" data-ferret-undo-words="">
         {undo.words}
       </p>
-      <RequestButtons says={says}>
-        <span className="flex min-w-0 flex-wrap items-center gap-2">
-          {undo.kind === 'return' ? (
+      <div className="flex min-w-0 flex-col gap-2" data-ferret-undo-foot="">
+        <RequestButtons says={says}>
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
+            {undo.kind === 'return' ? (
+              <Button
+                type="button"
+                variant="primary"
+                className="min-h-[44px]"
+                data-ferret-undo-keep=""
+                disabled={busy}
+                onClick={() => void press('keep')}
+              >
+                Keep
+              </Button>
+            ) : null}
             <Button
               type="button"
-              variant="primary"
               className="min-h-[44px]"
-              data-ferret-undo-keep=""
+              data-ferret-undo-press=""
               disabled={busy}
-              onClick={() => void press('keep')}
+              onClick={() => void press('undo')}
             >
-              Keep
+              {busy
+                ? 'Putting back…'
+                : undo.passkey
+                  ? 'Undo (asks for your passkey)'
+                  : undo.kind === 'return'
+                    ? 'Undo now'
+                    : 'Undo'}
             </Button>
-          ) : null}
-          <Button
-            type="button"
-            className="min-h-[44px]"
-            data-ferret-undo-press=""
-            disabled={busy}
-            onClick={() => void press('undo')}
-          >
-            {busy
-              ? 'Putting back…'
-              : undo.passkey
-                ? 'Undo (asks for your passkey)'
-                : undo.kind === 'return'
-                  ? 'Undo now'
-                  : 'Undo'}
-          </Button>
-        </span>
-      </RequestButtons>
+          </span>
+        </RequestButtons>
+      </div>
     </div>
   );
 }

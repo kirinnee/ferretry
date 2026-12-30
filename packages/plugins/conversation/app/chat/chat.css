@@ -68,13 +68,19 @@
 }
 /* In a low chat the strip rolls, so what must stay whole stands still: the row of buttons is held at the strip's foot (its own surface behind it, the strip's
    own padding under it), the line with the seconds stays first, and only the longer words between them roll. */
-.fy-transcript-lift [data-ferret-undo] > :last-child {
+.fy-transcript-lift [data-ferret-undo-foot] {
   background: var(--surface);
   bottom: 0;
   margin-bottom: calc(-1 * var(--flow-3));
   padding-bottom: var(--flow-3);
   position: sticky;
   z-index: 1;
+}
+/* After a failed press the reason stands ABOVE the buttons inside the held row, never over them: the row grows upward, a long reason rolls inside its own few lines so it never pushes the buttons or the line with the seconds out of the strip. */
+.fy-transcript-lift [data-ferret-undo-foot] [data-ferret-ask-failed] {
+  max-height: 6rem;
+  order: -1;
+  overflow-y: auto;
 }
 .fy-transcript-content {
   display: flex;
