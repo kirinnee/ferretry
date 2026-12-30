@@ -9,6 +9,8 @@ import {
 import { AttachmentGalleryProvider } from '../../../../app/composer/attachment-gallery.tsx';
 import { type HandoffSource, HandoffSourceProvider, HandoffView } from '../../../../app/chat/handoff-message.tsx';
 import { OPEN_SEND_SETTLE_MS } from '../../../../app/chat/ledger-message.tsx';
+import { QueueActionsContext } from '../../../../app/queue/queue-actions-context.tsx';
+import type { QueueActions } from '../../../../app/queue/send-queue.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
@@ -212,6 +214,41 @@ describe('the reader’s own send', () => {
     await view.unmount();
   });
 
+  it('lands while its editor stands open: the new words go to the message box at once, and the row it became says so', async () => {
+    const back: string[] = [];
+    const own: QueueActions = {
+      edit: async () => true,
+      cancel: async () => true,
+      wordsBack: words => void back.push(words),
+    };
+    const waiting = record({
+      acceptedAt: new Date(Date.now() - OPEN_SEND_SETTLE_MS - 1_000).toISOString(),
+      queue: { state: 'queued', stateAt: SENT, revision: 1, waitReason: 'busy' },
+    });
+    const drawn = (entry: TranscriptEntry) => (
+      <QueueActionsContext.Provider value={own}>{inSession(null, [entry])}</QueueActionsContext.Provider>
+    );
+    const view = await mount(drawn(travelling(waiting)));
+    await interact(() => must(view.container.querySelector<HTMLElement>('[data-ledger-more]'), 'the actions').click());
+    await interact(() => must(view.container.querySelector<HTMLElement>('[data-menu-key="edit"]'), 'Edit').click());
+    const box = must(view.container.querySelector<HTMLTextAreaElement>('[data-ledger-edit] textarea'), 'the editor');
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'ship it tomorrow');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(back).toEqual([]);
+
+    // In the conversation before the ledger has the last proof of it, then with it.
+    await view.render(drawn(landed(waiting)));
+    expect(back).toEqual(['ship it tomorrow']);
+    expect(view.container.querySelector('[data-ledger-edit]')).toBeNull();
+    expect(bubbleOf(view).textContent).toContain('Your new words are in the message box.');
+    await view.render(drawn(landed(record({ acceptedAt: waiting.acceptedAt, fate: 'delivered' }))));
+    expect(back).toHaveLength(1);
+    expect(bubbleOf(view).textContent).toContain('Your new words are in the message box.');
+    await view.unmount();
+  });
+
   it('lands through a queued file before the ledger said so: its own words stand in the very frame it lands', async () => {
     const handoffs = source();
     const pointer = queuedMessageInstruction('/s/channel/queued-send-1.md');
@@ -383,6 +420,57 @@ describe('a Ferretry notice is never the owner’s bubble', () => {
   it('keeps the reader’s own words as their bubble', async () => {
     const view = await mount(<TranscriptRow entry={travelling(record())} />);
     expect(labelOf(view)).toEqual([]);
+    await view.unmount();
+  });
+});
+
+describe('what the owner decided on a plan', () => {
+  const YES = `The owner approved the spec of &F1 (version 1): go on with it. When it is built and checked, finish it with \`fy task stage F1 built\`.`;
+  const told = (overrides: Partial<LedgerSendRecord> = {}) =>
+    record({ sendId: 'tell:board:spec-answer-7', message: YES, senderKind: 'human', ...overrides });
+  const own = (view: Mounted): HTMLElement | null =>
+    view.container.querySelector('[data-send-id="tell:board:spec-answer-7"]');
+
+  it('stands on their side in their words, on its way, landed and handed over through a file: no command, no version', async () => {
+    const pointer = { text: POINTER, handoff } as const;
+    for (const entry of [
+      travelling(told()),
+      landed(told({ fate: 'delivered' }), { text: YES }),
+      landed(told({ fate: 'delivered', path: 'turn-file' }), pointer),
+    ]) {
+      const view = await mount(<TranscriptRow entry={entry} />);
+      const bubble = must(own(view), 'the owner’s bubble');
+      expect(bubble.dataset.transcriptKind).toBe('user');
+      expect(bubble.textContent).toContain('You approved the plan of &F1');
+      for (const never of ['The owner', 'fy task', 'version', 'turn-009'])
+        expect(bubble.textContent).not.toContain(never);
+      await view.unmount();
+    }
+  });
+
+  it('what held the task back after the yes stands under their words, and is none of them', async () => {
+    const message = `The owner approved the design of &F1 (version 2), but &F1 could not go on by itself: one question is open. Settle that, then go on.`;
+    const view = await mount(<TranscriptRow entry={landed(told({ message }), { text: message })} />);
+    const quiet = must(own(view)?.querySelector('[data-held-back]'), 'the quiet line');
+    expect(quiet.textContent).toBe('&F1 could not go on by itself: one question is open.');
+    expect(own(view)?.textContent).toContain('You approved the design of &F1');
+    expect(own(view)?.textContent).not.toContain('Settle that');
+    await view.unmount();
+  });
+
+  it('any other line Ferretry worded for them is Ferretry’s: a quiet line, no bubble', async () => {
+    const send = told({ message: 'The task &F1 waits for its merge.' });
+    for (const entry of [travelling(send), landed(send, { text: send.message })]) {
+      const view = await mount(<TranscriptRow entry={entry} />);
+      expect(own(view)).toBeNull();
+      expect(view.container.querySelector('[data-ferretry-message="Agenda"]')?.textContent).toContain(send.message);
+      await view.unmount();
+    }
+  });
+
+  it('the same sentence typed by the person stays as they typed it', async () => {
+    const view = await mount(<TranscriptRow entry={landed(record({ message: YES }), { text: YES })} />);
+    expect(bubbleOf(view).textContent).toContain('The owner approved the spec of');
     await view.unmount();
   });
 });

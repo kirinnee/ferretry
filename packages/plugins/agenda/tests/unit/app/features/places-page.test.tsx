@@ -606,6 +606,15 @@ describe('the Inbox', () => {
     expect(waiting.root.querySelector('[data-asks-empty]')?.textContent).toBe('Nothing else needs an answer.');
   });
 
+  it('says under “All done” what is put off, with the press that shows it', async () => {
+    const { root } = await draw({ open: [row(5, { waiting: 'snoozed', snoozedUntil: '2099-01-01T10:00:00.000Z' })] });
+    expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('All done. Nothing needs an answer.');
+    expect(root.querySelector('[data-put-off]')?.textContent).toMatch(/^1 is put off\. It comes back at .*\.Show it$/u);
+    await click(root, '[data-put-off-show]');
+    expect(titles(root, 'inbox')).toEqual(['Ask 5']);
+    expect(root.querySelector('[data-put-off]')).toBeNull();
+  });
+
   describe('never says “All done” over a ferret that just asked something', () => {
     const PROMPT = 'GET /v1/ferrets/:ferretId/prompt';
     const line = (root: ParentNode) => root.querySelector('[data-asks-empty]')?.textContent;

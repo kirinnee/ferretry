@@ -160,16 +160,25 @@ import {
 import { ReadWithIt, RequestOnItem, useReadWhenOver } from './item/item-requests.tsx';
 import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
+import { AlsoHere } from './also-here.tsx';
 import { AnswersBelow } from './answers-below.tsx';
 import { NoteBeforeYes, NoteLine, noteOf } from './before-yes.tsx';
 import { DockAct, DockAnswers } from './dock-answers.tsx';
 import { type AskChoice, AskNeed } from './ask-need.tsx';
-import { askFormFor, askFromOf, contextStandsFirst, drawnWithoutFerret, staysAfterYes } from './ask-renderers.tsx';
+import {
+  askFormFor,
+  askFromOf,
+  contextStandsFirst,
+  drawnWithoutFerret,
+  staysAfterYes,
+  waysOf,
+} from './ask-renderers.tsx';
 import { itemTop, needPlace } from '../../lib/item-cards.ts';
 import { NowPart } from './item/now-part.tsx';
 import { PlanFirst } from './plan-pages.tsx';
 import { askedOf, currentRound, doneCount, itemDraftKey, itemPageOf, tasksOfItem } from '../../lib/item-page.ts';
 import { ItemBelow } from './item/item-below.tsx';
+import { NoticeWays } from './item/notice-ways.tsx';
 import { ItemOverview } from './item/item-overview.tsx';
 import { NOW_TAB, type PlanTabAt, TODO_TAB } from './item/item-parts.tsx';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
@@ -209,7 +218,7 @@ export interface AskPageProps {
   readonly onAnswering?: (() => Onward) | undefined;
   /** Sort quickly: the deck this page is a card of (`features/deck`). Without it the page is exactly the page. */
   readonly deck?: AskDeckSeam | undefined;
-  /** Sort quickly: Skip goes on to the next item and sends nothing. On its own the page's Skip is the way back. */
+  /** Skip goes on to the next item and sends nothing: in Answer quickly, and in the chat of one ferret. Without it the page's Skip is the way back. */
   readonly onSkip?: (() => void) | undefined;
   /** What the X is called: where it goes ("Back to the chat"). */
   readonly closeLabel?: string;
@@ -653,9 +662,10 @@ export function AskPage({
   /** The tab of the item that stands open, and the one a press in the page asks for. */
   const [itemTab, setItemTab] = useState('');
   const [goTab, setGoTab] = useState<
-    { readonly item: string; readonly tab: string; readonly turn: number } | undefined
+    { readonly item: string; readonly tab: string; readonly turn: number; readonly atTop?: boolean } | undefined
   >(undefined);
-  const goTo = (tab: string): void => setGoTab(held => ({ item: id, tab, turn: (held?.turn ?? 0) + 1 }));
+  const goTo = (tab: string, atTop = false): void =>
+    setGoTab(held => ({ item: id, tab, turn: (held?.turn ?? 0) + 1, atTop }));
   /**
    * The yes to a document stands on the item that shows it: whoever comes by its own address (a buzz, an old link) is led to that item. Only as the page opens:
    * nobody is taken off a page they read or type on.
@@ -1155,6 +1165,8 @@ export function AskPage({
           asks,
         },
   );
+  /** A NOTICE (a program's item whose only answer is Got it, no round and no tabs): its boxes are never folded, and its Got it stays at the foot of the window. */
+  const wholeNotice = shown?.type === 'notice' && readyRound === undefined;
   const more = tabs.tabs.filter(tab => !isWhereTab(tab) && !isLinksTab(tab) && !(waitsForEnd && !isMoreTab(tab)));
   const given = tabs.tabs.filter(isLinksTab);
   /** A notice is read and a topic only stands there, so neither is put off; a plugin that takes the answer itself offers its own No (MCP's cards have none). */
@@ -1283,7 +1295,11 @@ export function AskPage({
         }
         onOwnTime={() => setOwn(true)}
         // A notice on its own page has no Skip (the X does the same); in a deck Skip stays, or the menu mode would have no way on.
-        onSkip={shown.type === 'notice' && deck === undefined ? undefined : (onSkip ?? onBack)}
+        onSkip={
+          shown.type === 'notice' && deck === undefined
+            ? undefined
+            : ((request === undefined ? onSkip : undefined) ?? onBack)
+        }
       />
     ) : hasChanges ? (
       // A closed item is only read: what changed before it closed, and its link.
@@ -1847,6 +1863,18 @@ export function AskPage({
         )}
       </AskNeed>
     );
+  /** The way to a page of Settings the item is about, standing right over its answers ("Got it"), whichever way the item draws. */
+  const ways = (
+    <NoticeWays
+      daemon={daemon}
+      pages={waysOf({
+        raiser: shown?.raiser,
+        raisedBy: shown?.raisedBy,
+        raiseKey: shown?.raiseKey,
+        problemKey: readyRound?.request?.problemKey,
+      })}
+    />
+  );
   /** The answers stand under the last top card, before links and tabs: in an item's round they stand inside its rest. */
   /** A to-do and a long form are answered in their own parts: the need card stands with the top cards, the steps or sections under the last one. */
   const itemAskOf = (part: 'need' | 'answers') =>
@@ -1903,6 +1931,7 @@ export function AskPage({
             docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
             label="What this is about"
             part="about"
+            whole={wholeNotice}
             program={notWanted}
             // A plugin may change how a NOTICE's description is drawn, open or closed, and no other kind of ask's (a question,
             // an option, an answer or the record of what was approved is drawn exactly as written).
@@ -1940,6 +1969,10 @@ export function AskPage({
         </button>
       </div>
     );
+  /** What another ferret brought, over the answers: at the message box where they stand there, else right before them in the item. */
+  const alsoHere =
+    !open || readyRound === undefined ? null : <AlsoHere onOpen={tab => goTo(tab, true)} round={readyRound} />;
+  const alsoAtFoot = inDock || act !== undefined || requestFoot !== null;
   const belowLine = answersBelow === undefined || askedLine !== null ? null : <AnswersBelow below={answersBelow} />;
   /** He came back to an item he answered: where the answer is, and the one way on. */
   const stayedLine =
@@ -2007,7 +2040,12 @@ export function AskPage({
     >
       <ReadWithIt read={readWithIt} when={readHere} />
       {/* Flat, from edge to edge, and the same in Sort quickly. */}
-      <article className="fy-ask-sheet" data-lasting={lasting ? '' : undefined} ref={sheet}>
+      <article
+        className="fy-ask-sheet"
+        data-ask-notice={wholeNotice ? '' : undefined}
+        data-lasting={lasting ? '' : undefined}
+        ref={sheet}
+      >
         <AskHead
           closeLabel={closeLabel}
           number={number}
@@ -2232,6 +2270,7 @@ export function AskPage({
                               request={requests.bottom}
                             />
                           )}
+                          {alsoAtFoot ? null : alsoHere}
                           {steps === undefined ? null : (
                             <button
                               className="fy-ask-need__below"
@@ -2243,6 +2282,7 @@ export function AskPage({
                             </button>
                           )}
                           {open && asksSomething && !factsInside ? needCards : null}
+                          {ways}
                           {answersNode}
                           {steps === undefined ? itemAskOf('answers') : null}
                         </>
@@ -2262,6 +2302,7 @@ export function AskPage({
                     docKey={`agenda:${id}:context`}
                     label="Background"
                     part="background"
+                    whole={wholeNotice}
                     text={once.background}
                   />
                 )}
@@ -2275,10 +2316,16 @@ export function AskPage({
                     key={tab.name}
                     label="Where we are"
                     part="where"
+                    whole={wholeNotice}
                     text={tab.body}
                   />
                 ))}
-                {readyRound === undefined ? answersNode : null}
+                {readyRound === undefined ? (
+                  <>
+                    {ways}
+                    {answersNode}
+                  </>
+                ) : null}
                 {given.map(tab => (
                   <AskSection
                     docKey={`agenda:${id}:tab:${tab.name}`}
@@ -2325,6 +2372,7 @@ export function AskPage({
           {stayedLine}
           {belowLine}
           {askedLine}
+          {alsoAtFoot ? alsoHere : null}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
           {requestFoot}
           {readFirst}
@@ -2338,6 +2386,7 @@ export function AskPage({
           {stayedLine}
           {belowLine}
           {askedLine}
+          {alsoAtFoot ? alsoHere : null}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
           {requestFoot}
           {readFirst}

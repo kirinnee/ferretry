@@ -168,6 +168,20 @@ describe('one message box', () => {
     expect(hint(), 'its Send answers nothing').toBe('Or say what you want instead');
   });
 
+  test('"or just send" is said only while Send is awake with an empty box', async () => {
+    const hint = () => here().querySelector('[data-placeholder]')?.getAttribute('data-placeholder');
+    const asleep = () => must(here().querySelector('[data-composer-send]'), 'Send').hasAttribute('disabled');
+    const answerForm = () => undefined;
+    const item = { answersGoTo: 'ferret' as const, answerForm };
+    // A to-do, or a form with nothing filled in: Send has nothing to take along.
+    await open({ item: { ...item, fields: 'empty' } });
+    expect([hint(), asleep()]).toEqual(['Or say what you want instead', true]);
+    for (const fields of ['before', 'filled'] as const) {
+      await draw({ item: { ...item, fields } });
+      expect([hint(), asleep()], fields).toEqual(['Add words, or just send', false]);
+    }
+  });
+
   test('the chat under it comes late, or goes for a moment: the same box moves, with its words, its file on the way up and the caret', async () => {
     shared = client();
     const late = (chat: boolean) => (

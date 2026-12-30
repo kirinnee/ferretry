@@ -1,5 +1,5 @@
 /** What a ferret reads about the pull requests that wait for it (one message for all of them, and the two ways to answer), and what the owner reads. */
-import { clipAtWord } from '@ferretry/core-asks/contract/v2';
+import { clipAtWord, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { zonedWords } from '@ferretry/std';
 import { type NoticeStep, type PullNotice, prUrlParts } from '../../../contract/index.ts';
 
@@ -59,17 +59,68 @@ const TITLE_LENGTH = 60;
 /** The owner reads every time in this zone. */
 const OWNER_ZONE = 'America/Los_Angeles';
 
+const pullName = (url: string): string => {
+  const parts = prUrlParts(url);
+  return parts === null ? 'A pull request' : `Pull request ${String(parts.number)} of ${parts.repo}`;
+};
+
+/** The ferret that was told last and did not answer; absent when none was left to tell. */
+export interface LastTold {
+  readonly name: string;
+  readonly at: string;
+}
+
+/** The most a ferret's name takes in a title, so the number of the pull request always has room. */
+const TOLD_NAME_LENGTH = 18;
+/** The most a pull request takes in the title of a list of several things. */
+const LISTED_NAME_LENGTH = 24;
+
+/** A pull request in a title: its number, and its repository where that fits whole. The line under it is the link with the full name. */
+export const pullInTitle = (url: string, room = LISTED_NAME_LENGTH): string => {
+  const parts = prUrlParts(url);
+  if (parts === null) return 'A pull request';
+  const number = `PR ${String(parts.number)}`;
+  const named = `${number} of ${parts.repo.split('/').at(-1) ?? parts.repo}`;
+  return named.length <= room ? named : number;
+};
+
+/** The pull request nobody takes, as a title. */
+export const ownerTitle = (url: string, told: LastTold | undefined): string => {
+  const ending =
+    told === undefined
+      ? ' waits: no ferret has it'
+      : ` waits: ${clipAtWord(told.name, TOLD_NAME_LENGTH)} does not answer`;
+  return `${pullInTitle(url, NOTICE_TITLE_LENGTH - ending.length)}${ending}`;
+};
+
 /** One line for the owner: the pull request as a link and its task by the title. No id and no command: those are the ferret's words. */
 export const ownerLine = (
   { url, state, since, openedAt }: Pick<PullNotice, 'url' | 'state' | 'since' | 'openedAt'>,
-  { title, story }: { readonly title: string | undefined; readonly story: 'nobody' | 'again' | undefined },
+  {
+    title,
+    story,
+    told,
+  }: {
+    readonly title: string | undefined;
+    readonly story: 'nobody' | 'again' | undefined;
+    readonly told?: LastTold | undefined;
+  },
 ): string => {
-  const parts = prUrlParts(url);
-  const name = parts === null ? 'A pull request' : `Pull request ${String(parts.number)} of ${parts.repo}`;
+  const name = pullName(url);
   const task = title === undefined ? '' : ` for “${clipAtWord(title, TITLE_LENGTH)}”`;
   const line = `[${name}](${url})${task} ${FOR_OWNER[state]}`;
-  if (story === 'nobody') return `${line}. Whoever leads it was told and did not take it.`;
+  if (story === 'nobody')
+    return told === undefined
+      ? `${line}. There is no ferret left that could take it.`
+      : `${line}. ${told.name === 'its ferret' ? 'Its ferret' : told.name} was told on ${zonedWords(Date.parse(told.at), OWNER_ZONE, true)} and has not answered.`;
   if (story === undefined) return `${line}.`;
   const began = zonedWords(Date.parse(since ?? openedAt), OWNER_ZONE, true);
   return `${line}. It has been so since ${began}, and its ferret has taken it at least four times.`;
 };
+
+/** The last sentence of a line nobody took: who was told and when, or that nobody is left; the first form is the one of builds before the name stood in it. */
+const TOLD =
+  /\. (?:Whoever leads it was told and did not take it|There is no ferret left that could take it|\S.* was told on .* and has not answered)\.$/u;
+
+/** A line without what changes while the matter stays the same: the title of its task, and which ferret was told last. */
+export const lineAsRead = (line: string): string => line.replace(/ for “.*”/u, '').replace(TOLD, '.');

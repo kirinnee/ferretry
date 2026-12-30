@@ -4,6 +4,7 @@
  */
 
 import { AlertTriangle } from 'lucide-react';
+import { WorkProse } from '../../ui.ts';
 import type { WardenOpenNotice } from '../../wire.ts';
 
 export function OpenNotices({ notices }: { readonly notices: readonly WardenOpenNotice[] | undefined }) {
@@ -17,10 +18,11 @@ export function OpenNotices({ notices }: { readonly notices: readonly WardenOpen
           data-warden-notice=""
         >
           <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warn" aria-hidden="true" />
-          <span className="min-w-0 break-words">
+          <div className="min-w-0 break-words">
             <span className="font-semibold text-fg">{notice.title}</span>
-            {notice.howToResolve === '' ? null : <span className="text-muted"> — {notice.howToResolve}</span>}
-          </span>
+            {/* Drawn as the item draws it: it may name a pull request as a link. */}
+            {notice.howToResolve === '' ? null : <WorkProse className="text-muted" text={notice.howToResolve} />}
+          </div>
         </li>
       ))}
     </ul>

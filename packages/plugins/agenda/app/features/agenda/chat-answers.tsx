@@ -27,6 +27,7 @@ import { useFresh } from '../../hooks/use-fresh.ts';
 import { useGiveAnswer } from '../../hooks/use-give-answer.ts';
 import { forgetKept, peekKept } from '../../hooks/use-kept.ts';
 import { useMayAnswer } from '../../hooks/use-may-answer.ts';
+import { onwardTo } from '../../hooks/use-next-item.ts';
 import { takesWords } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { choiceSent, NOT_SURE, refusedLine } from '../../lib/answer-words.ts';
@@ -36,6 +37,7 @@ import { plainTitle, recommendedOf } from '../../lib/ask-view.ts';
 import { boxHolds, boxWords, emptyBoxOf, isTooLong, tooLong, withWords } from '../../lib/box-words.ts';
 import { actsWait, itemActsOf } from '../../lib/item-acts.ts';
 import { toneOf } from '../../lib/item-cards.ts';
+import { ferretPass } from '../../lib/ferret-pass.ts';
 import { askedOf, itemPageOf } from '../../lib/item-page.ts';
 import { plainAnswers } from '../../lib/plain-answers.ts';
 import { itemOnScreen } from '../../lib/reply-item.ts';
@@ -54,6 +56,9 @@ export type ItemAtBox = (
       }
     | undefined,
 ) => void;
+
+/** Tells which item stands over the message box with its answers, and none once they are gone. */
+type OnStand = (item: AskRow['id'] | undefined) => void;
 
 /** An answer the machine did not take, in words, until the owner has seen it. */
 interface Refused {
@@ -152,6 +157,7 @@ function Answers({
   onOpen,
   onBusy,
   onRefused,
+  onStand,
   itemAtBox,
 }: {
   readonly runtime: AgendaRuntime;
@@ -162,6 +168,7 @@ function Answers({
   /** A press is not on this device yet: the item has left its list, and the buttons stay until it is known how the press ended. */
   readonly onBusy: (busy: boolean) => void;
   readonly onRefused: (refused: Refused) => void;
+  readonly onStand: OnStand;
 }) {
   const { read, reload } = useAsk(runtime, row.id);
   const shown = read.kind === 'ready' ? read.ask : undefined;
@@ -178,8 +185,14 @@ function Answers({
     id: row.id,
     subject: shown,
     roundEtag: ready?.state === 'open' ? ready.etag : undefined,
-    // The chat stays: there is nowhere to go on to.
-    leaving: () => undefined,
+    // The chat stays: there is nowhere to go on to, and this was the only one that waited.
+    leaving: () =>
+      onwardTo(undefined, () => {
+        const of = `${daemon}/${ferret}`;
+        // Answered here it is no skipped one any more: the end speaks of what is left.
+        ferretPass.at(of, row.id);
+        ferretPass.end(of);
+      }),
     readAgain: () => {
       reload();
       setTurn(last => last + 1);
@@ -280,6 +293,11 @@ function Answers({
       choices,
       wordy: answers.some(answer => answer.needsText),
     });
+  useEffect(() => {
+    if (hidden) return undefined;
+    onStand(row.id);
+    return () => onStand(undefined);
+  }, [hidden, onStand, row.id]);
   const content = useRef<HTMLDivElement | null>(null);
   const full = useFootFull(content, !hidden);
   const inBox = useInBox(at, { daemon, ferret, item: row.id, drawn: !hidden });
@@ -363,6 +381,7 @@ export function ChatAnswers({
   ferret,
   row,
   onOpen,
+  onStand,
   itemAtBox,
 }: {
   /** Tells the chat's box that its arrow answers this item; absent on a computer whose chat knows no such thing. */
@@ -372,6 +391,7 @@ export function ChatAnswers({
   /** The one item that waits; `undefined` while there is none, or while it is not known to be the only one. */
   readonly row: AskRow | undefined;
   readonly onOpen: (row: AskRow) => void;
+  readonly onStand: OnStand;
 }) {
   const [busy, setBusy] = useState<AskRow>();
   const [refused, setRefused] = useState<Refused>();
@@ -403,6 +423,7 @@ export function ChatAnswers({
           onBusy={onBusy}
           onOpen={onOpen}
           onRefused={setRefused}
+          onStand={onStand}
           row={item}
           runtime={runtime}
         />

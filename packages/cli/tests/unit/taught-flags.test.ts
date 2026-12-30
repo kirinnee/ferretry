@@ -90,7 +90,7 @@ describe('the commands a ferret is taught', () => {
         named += 1;
         const strange = [...(match[1] as string).matchAll(/(?<=\s)--?([a-zA-Z][\w-]*)/gu)]
           .map(each => each[1] as string)
-          .find(name => !['file', 'new', 'reason', 'json', 'help'].includes(name));
+          .find(name => !['file', 'new', 'same-as', 'reason', 'json', 'help'].includes(name));
         if (strange !== undefined) wrong.push(`${relative('.', path)}: agenda add … --${strange}`);
       }
     should(named).be.above(20);

@@ -1071,6 +1071,16 @@ describe('ClaudeHarness', () => {
     expect(panes.require('f2' as FerretId)).toBe('%8');
   });
 
+  test('stop hands the runner the words with which Claude Code asks for its exit key again', async () => {
+    const { harness } = build();
+    const asked: unknown[] = [];
+    const listening = { key: 'tmux', stop: async (...args: unknown[]) => void asked.push(args) } as unknown as Runner;
+
+    await harness.stop(FERRET, '%7' as never, listening, 'polite');
+
+    expect(asked).toEqual([['%7', 'polite', FERRET, ['ctrl+c again to exit', 'ctrl+c again to close']]]);
+  });
+
   describe('the settings items’ launch flags (any flag, owner decision ^A525)', () => {
     const withItems = (items: ReadonlyMap<string, unknown>) =>
       build({

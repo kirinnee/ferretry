@@ -23,7 +23,6 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { askReference } from '@ferretry/core-asks/contract/v2';
-import { X } from 'lucide-react';
 import type { AskRow } from '../../../contract/index.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import type { AnswerOutcome, PostedAnswer } from '../../lib/ask-answers.ts';
@@ -82,6 +81,10 @@ export interface DeckProps {
   readonly place: 'Inbox';
   /** What else is open that the deck does not hold (the Requests, the other filter, a cut read): "empty" is never said while any of it waits. */
   readonly elsewhere?: Elsewhere;
+  /** Everything that is put off, the Requests too: while one is, the place is not "empty". */
+  readonly later?: readonly AskRow[] | undefined;
+  /** Back to the list, under Later. */
+  readonly onLater?: (() => void) | undefined;
   /** Back to the list. */
   readonly onClose: (notice?: string) => void;
   /** Runs `fn` after `ms` and returns how to cancel it: a test passes its own, so no real wait is armed. */
@@ -123,7 +126,17 @@ interface Lock {
 const wordsOf = (failure: unknown): string =>
   failure instanceof Error && failure.message !== '' ? failure.message : 'The machine did not take that.';
 
-export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = realAfter }: DeckProps) {
+export function Deck({
+  runtime,
+  rows,
+  start,
+  place,
+  elsewhere,
+  later,
+  onLater,
+  onClose,
+  after = realAfter,
+}: DeckProps) {
   // The item's head is the only one: the sheet the list stands in draws none over it.
   useOwnOverlayHead();
   const sort = useSortPreferences();
@@ -143,6 +156,7 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
   const { opened, order, toEnd, join, addNew, startPass, back, handle, putOff, putOffAdd, putOffDrop } = useDeckLap(
     start,
     rows,
+    later,
   );
   /** Items passed: skipped, put off, or answered (the deck does not come back to them unless Undo says so). */
   const [passed, setPassed] = useState<ReadonlySet<string>>(new Set());
@@ -209,6 +223,7 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
     rows,
     skipped,
     putOff,
+    later,
     back,
     ...(elsewhere === undefined ? {} : { elsewhere }),
   });
@@ -401,7 +416,7 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
       gone => {
         pass(now.id, true);
         handle(now.id);
-        putOffAdd(now.id);
+        putOffAdd(now.id, at);
         setBar({
           kind: 'later',
           id: now.id,
@@ -453,7 +468,10 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
           shown.id,
           'change',
           () => shown.gone.catch(() => undefined).then(() => shown.later(at.toISOString())),
-          () => setBar({ ...shown, at, changing: false }),
+          () => {
+            putOffAdd(shown.id, at);
+            setBar({ ...shown, at, changing: false });
+          },
           failure => setNotice(failure ?? NOT_SURE),
         );
 
@@ -494,30 +512,9 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
       </Button>
     ) : null,
   };
-  return (
-    <section
-      aria-label={`Answer quickly: ${place}`}
-      className="fy-deck"
-      data-deck=""
-      data-place={place}
-      onKeyDown={onKeyDown}
-      ref={surface}
-      tabIndex={-1}
-    >
-      {current === undefined ? (
-        <header className="fy-deck__bar">
-          <Button
-            aria-label={`Back to ${place}`}
-            data-deck-close=""
-            onClick={() => onClose()}
-            size="sm"
-            type="button"
-            variant="quiet"
-          >
-            <X aria-hidden="true" size={20} />
-          </Button>
-        </header>
-      ) : null}
+  /** What the last act did, with its way back: over the item, and at the end of the deck in the one block that stands there. */
+  const said = (
+    <>
       {bar === null ? null : bar.kind === 'sent' ? (
         <p className="fy-deck__bar-note" data-deck-sent="" role="status">
           <span>{bar.text}</span>
@@ -547,7 +544,7 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
               disabled={busy || fresh}
               onClick={() => setBar({ ...bar, changing: !bar.changing })}
               type="button"
-              variant="outline"
+              variant={current === undefined ? 'quiet' : 'outline'}
             >
               Change
             </Button>
@@ -556,7 +553,7 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
               disabled={busy || fresh}
               onClick={() => undo(bar)}
               type="button"
-              variant="outline"
+              variant={current === undefined ? 'quiet' : 'outline'}
             >
               Undo
             </Button>
@@ -569,10 +566,25 @@ export function Deck({ runtime, rows, start, place, elsewhere, onClose, after = 
           {notice}
         </p>
       )}
+    </>
+  );
+  return (
+    <section
+      aria-label={`Answer quickly: ${place}`}
+      className="fy-deck"
+      data-deck=""
+      data-place={place}
+      onKeyDown={onKeyDown}
+      ref={surface}
+      tabIndex={-1}
+    >
+      {current === undefined ? null : said}
       {current === undefined ? (
         <DeckEnd
           counts={counts}
+          last={said}
           onClose={() => onClose()}
+          onLater={onLater}
           onReview={review}
           onSortNew={() => {
             const again = new Set<string>(counts.fresh.map(each => each.id));
