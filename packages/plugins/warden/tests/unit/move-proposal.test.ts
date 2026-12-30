@@ -53,7 +53,7 @@ describe('the words of a move proposal', () => {
   it('should give the actual investigation approval rule without claiming the logins are unmarked', () => {
     const words = proposalWords({ ...proposal, trigger: 'verdict' }, 'Planner', 'investigation');
     should((words.details ?? []).join('\n')).containEql('This proposed move needs your approval');
-    should((words.details ?? []).join('\n')).not.containEql('not both marked');
+    should((words.details ?? []).join('\n')).not.containEql('one has it off');
   });
   it('should say that ONE question is for every ferret of a login that ended: no ferret as its subject, no number in the title, a Yes moves all', () => {
     // Arrange
@@ -89,7 +89,7 @@ describe('the words of a move proposal', () => {
     should(words.because).equal('claude-a-wrapper hit its usage limit');
     should(words.why).equal('Its login hit its usage limit. It moves to claude-b-wrapper once you approve.');
     should((words.details ?? []).join('\n')).containEql(
-      'moves a ferret to another login by itself only between two logins you marked',
+      'moves a ferret by itself only between two logins that both have "Allow automatic moves" on',
     );
     should(words.howToResolve).containEql('Reject to leave it on claude-a-wrapper');
     should((words.details ?? []).join('\n')).containEql('`fy ferret move f1 -a <runtime>`');

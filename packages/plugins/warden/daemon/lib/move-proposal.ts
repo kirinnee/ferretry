@@ -1,6 +1,6 @@
 /**
- * A MOVE TO ANOTHER LOGIN IS A PROPOSAL, NOT AN ACT, unless the owner marked both logins "allowed for automatic moves"
- * (`auto-move-allowed.ts`): a login carries no kind label, so without that mark the Warden has no licence to move a
+ * A MOVE TO ANOTHER LOGIN IS A PROPOSAL, NOT AN ACT, unless both logins are allowed for automatic moves
+ * (`auto-move-allowed.ts`): a login carries no kind label, so with one the owner took out the Warden has no licence to move a
  * ferret off its login by itself.
  *
  * The Warden still finds the login a ferret should go to (a limit hit, a login ended, a budget passed, a verdict), but it
@@ -109,7 +109,7 @@ export function proposalWords(
         readyWords(proposal.to, reading),
         reading !== undefined
           ? 'The new login has no fresh usage reading, so the Warden needs your approval.'
-          : 'The Warden moves a ferret to another login by itself only between two logins you marked "Allow automatic moves", and these are not both marked.',
+          : 'The Warden moves a ferret by itself only between two logins that both have "Allow automatic moves" on, and here one has it off.',
         'This is one question for all of them. You can also move one yourself: `fy ferret move <ferret> -a <runtime>`',
       ],
       recommendation: `Approve, so the ferrets on ${clipAtWord(proposal.from, 60)} carry on from where they stopped on ${clipAtWord(proposal.to, 60)}.`,
@@ -135,7 +135,7 @@ export function proposalWords(
         ? 'This proposed move needs your approval, even between logins marked allowed.'
         : reading !== undefined
           ? 'The new login has no fresh usage reading, so the Warden needs your approval.'
-          : 'The Warden moves a ferret to another login by itself only between two logins you marked "Allow automatic moves", and these are not both marked.',
+          : 'The Warden moves a ferret by itself only between two logins that both have "Allow automatic moves" on, and here one has it off.',
       `You can also move it yourself: \`fy ferret move ${proposal.sessionId} -a <runtime>\``,
     ],
     recommendation: `Approve, so ${who} carries on from where it stopped on ${clipAtWord(proposal.to, 60)}.`,
