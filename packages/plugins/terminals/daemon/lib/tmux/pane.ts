@@ -1,4 +1,5 @@
 import { recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
+import { boxStandsLast, isMenuRow, withEmptyBox } from '@ferretry/std/claude-box';
 import { COMPACTING_LINE } from '@ferretry/std/compaction-line';
 import type { PaneActivity, PaneMetadata, PaneState } from './contracts.ts';
 import { parseHarnessDialog } from './harness-dialog.ts';
@@ -114,8 +115,6 @@ const SPINNER_MARK = /^[^\S\n]*⏺\s*\S+…/mu;
 const INTERRUPTED_BANNER = 'tell the model what to do differently';
 
 const PROMPT = /^\s*[│|]?\s*[>›❯»](?:[\s ].*)?$/u;
-/** A numbered selector row (`❯ 1. Yes`) is a dialog's, never a composer's. */
-const SELECTOR_ROW = /^\s*[│|]?\s*[>›❯»]\s*\d+[.)]/u;
 
 export function parsePaneMetadata(value: string): PaneMetadata {
   const [dead, exitCode, cursorX, cursorY, height, width] = value.trimEnd().split('|');
@@ -242,7 +241,7 @@ function composerTop(lines: readonly string[]): number {
   const floor = Math.max(0, bottom - COMPOSER_WINDOW_LINES + 1);
   for (let index = bottom; index >= floor; index -= 1) {
     const line = lines[index] as string;
-    if (!PROMPT.test(line) || SELECTOR_ROW.test(line)) continue;
+    if (!PROMPT.test(line) || isMenuRow(lines, index)) continue;
     if (CODEX_PROMPT_ROW.test(line)) return index;
     // A Claude draft's later rows are drawn indented under the glyph; its prompt row is the flush one above them.
     let row = index;
@@ -282,12 +281,16 @@ const PERMISSION_WINDOW_LINES = 25;
  * The agent is not working and it is not the person's ordinary turn either: nothing moves until
  * somebody picks a choice. Recognition needs both halves — a permission question and at least two
  * numbered choices — within the bottom of the frame, because a choice list that has scrolled up is
- * history.
+ * history. So is one that stands above Claude's own message box: a ferret that asks "Would you like 1. … or 2. …?" is at
+ * rest and waits for the answer, which used to wait for the list to leave the screen.
  */
 export function paneShowsPermissionPrompt(pane: string): boolean {
   // Trailing blank rows first: a tall pane draws its prompt near the top and pads the rest, and those
   // rows would otherwise push the live prompt out of the window.
-  const lines = pane.replaceAll('\r\n', '\n').trimEnd().split('\n').slice(-PERMISSION_WINDOW_LINES);
+  // What stands in the message box is the person's, whatever it lists.
+  const frame = pane.replaceAll('\r\n', '\n').trimEnd().split('\n');
+  if (boxStandsLast(frame)) return false;
+  const lines = withEmptyBox(frame).slice(-PERMISSION_WINDOW_LINES);
   const choices = lines.filter(line => NUMBERED_CHOICE.test(line)).length;
   if (choices < 2) return false;
   const lower = lines.join('\n').toLowerCase();
@@ -500,10 +503,8 @@ function paneIsBusyOrBlocked(pane: string): boolean {
 export function idlePromptShown(pane: string): boolean {
   if (paneIsBusyOrBlocked(pane)) return false;
   if (pane.toLowerCase().includes(INTERRUPTED_BANNER)) return true;
-  return pane
-    .split('\n')
-    .slice(-30)
-    .some(line => PROMPT.test(line) && !SELECTOR_ROW.test(line));
+  const lines = pane.split('\n');
+  return lines.some((line, at) => at >= lines.length - 30 && PROMPT.test(line) && !isMenuRow(lines, at));
 }
 
 export function promptIsReady(pane: string, cursorY?: number, cursorX?: number): boolean {
@@ -512,7 +513,7 @@ export function promptIsReady(pane: string, cursorY?: number, cursorX?: number):
   const lines = pane.split('\n');
   if (cursorY !== undefined && cursorY >= 0 && cursorY < lines.length) {
     const line = lines[cursorY]!;
-    return (cursorX === undefined || cursorX <= 2) && PROMPT.test(line) && !SELECTOR_ROW.test(line);
+    return (cursorX === undefined || cursorX <= 2) && PROMPT.test(line) && !isMenuRow(lines, cursorY);
   }
   return lines.slice(-30).some(line => PROMPT.test(line));
 }
