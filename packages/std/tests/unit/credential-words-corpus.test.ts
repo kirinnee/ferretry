@@ -403,9 +403,12 @@ describe('CFG-LEAK the one word cutter, over the corpus', () => {
 
   // The cutter takes its two tests as a parameter so a reader that refuses more (a catalog's publish) is the SAME cutter
   // with a wider pair (britnee #41). Two pins over this one corpus, each command before the first word as well.
-  it('CFG-LEAK-R shownWord is literally shownWordWith(SHOWN_TESTS): deep-equal over the whole corpus', () => {
-    for (const first of FIRSTS) should(shownUnder(first)).eql(withUnder(first));
-  }, 20_000);
+  // One row for each `first` (the whole corpus under each of the three, nothing left out): the three together were one row of 8.4 s that a
+  // full machine stretched past its 20 s; each is a third of that and has its own limit.
+  for (const first of FIRSTS)
+    it(`CFG-LEAK-R shownWord is literally shownWordWith(SHOWN_TESTS): deep-equal over the whole corpus, the command before the first word being ${first === undefined ? 'nothing' : first}`, () => {
+      should(shownUnder(first)).eql(withUnder(first));
+    }, 20_000);
 
   // The publish tests are std's NARROW fleet tests plus the catalog's own rules; the display widens the name test to any
   // name that merely ENDS in key/token/secret/password. Every word the display hides and a catalog accepts is that zone

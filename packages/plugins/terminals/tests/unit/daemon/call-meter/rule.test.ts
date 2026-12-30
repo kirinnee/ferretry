@@ -417,42 +417,51 @@ function run(seed: number) {
 }
 
 describe('the at-least rule: a number is never above the truth of that command', () => {
-  it('holds over seeded runs of everything an honest meter must not be fooled by', () => {
-    const wrong: string[] = [];
-    const gap: string[] = [];
-    const below: number[] = [];
-    const counts: Record<string, number> = {};
-    for (let seed = 1; seed <= Number(process.env.SEEDS ?? 150); seed++)
-      for (const { pl, verdict, truth, memory, invisible } of run(seed)) {
-        const label = 'wait' in verdict ? 'wait' : `${verdict.how}${'reason' in verdict ? `/${verdict.reason}` : ''}`;
-        counts[label] = (counts[label] ?? 0) + 1;
-        if (!('how' in verdict) || verdict.how !== 'seen') continue;
-        // The declared gap (docs/call-meter.md): a command no look ever saw cannot be told from a neighbour's leader. It is counted, never hidden.
-        const out = invisible ? gap : wrong;
-        if (verdict.cpuMs > truth + 20)
-          out.push(`seed ${seed} ${pl.id} ${pl.mode}: said at least ${verdict.cpuMs}, true ${truth}`);
-        if (verdict.peakBytes !== null && verdict.peakBytes > memory * 4096)
-          out.push(`seed ${seed} ${pl.id} ${pl.mode}: said at least ${verdict.peakBytes / 4096} pages, true ${memory}`);
-        if (pl.work > 10_000 && truth > 0) below.push((truth - verdict.cpuMs) / truth);
-      }
-    below.sort((a, b) => a - b);
-    const kind = (w: string): string => (w.includes('pages') ? 'memory' : (w.split(' ')[3] ?? '?'));
-    console.log(
-      JSON.stringify({
-        counts,
-        wrong: wrong.length,
-        gap: gap.length,
-        wrongBy: Object.fromEntries(
-          [...new Set(wrong.map(kind))].map(k => [k, wrong.filter(w => kind(w) === k).length]),
-        ),
-        longSeen: below.length,
-        medianShortfall: below[Math.floor(below.length / 2)],
-        worstShortfall: below.at(-1),
-      }),
-    );
-    expect(wrong.slice(0, 10)).toEqual([]);
-    expect(counts.seen).toBeGreaterThan(0);
-  });
+  // THREE ROWS over the same seeds, in thirds (nothing left out, `SEEDS` still the total): the one row of 150 seeds took 2.7 s alone and 5.8 s on a full
+  // machine, past the 5 s a row has; each third has its own 5 s.
+  const seedCount = Number(process.env.SEEDS ?? 150);
+  for (const third of [0, 1, 2]) {
+    const from = 1 + Math.floor((seedCount * third) / 3);
+    const to = Math.floor((seedCount * (third + 1)) / 3);
+    it(`holds over seeded runs of everything an honest meter must not be fooled by (seeds ${from} to ${to})`, () => {
+      const wrong: string[] = [];
+      const gap: string[] = [];
+      const below: number[] = [];
+      const counts: Record<string, number> = {};
+      for (let seed = from; seed <= to; seed++)
+        for (const { pl, verdict, truth, memory, invisible } of run(seed)) {
+          const label = 'wait' in verdict ? 'wait' : `${verdict.how}${'reason' in verdict ? `/${verdict.reason}` : ''}`;
+          counts[label] = (counts[label] ?? 0) + 1;
+          if (!('how' in verdict) || verdict.how !== 'seen') continue;
+          // The declared gap (docs/call-meter.md): a command no look ever saw cannot be told from a neighbour's leader. It is counted, never hidden.
+          const out = invisible ? gap : wrong;
+          if (verdict.cpuMs > truth + 20)
+            out.push(`seed ${seed} ${pl.id} ${pl.mode}: said at least ${verdict.cpuMs}, true ${truth}`);
+          if (verdict.peakBytes !== null && verdict.peakBytes > memory * 4096)
+            out.push(
+              `seed ${seed} ${pl.id} ${pl.mode}: said at least ${verdict.peakBytes / 4096} pages, true ${memory}`,
+            );
+          if (pl.work > 10_000 && truth > 0) below.push((truth - verdict.cpuMs) / truth);
+        }
+      below.sort((a, b) => a - b);
+      const kind = (w: string): string => (w.includes('pages') ? 'memory' : (w.split(' ')[3] ?? '?'));
+      console.log(
+        JSON.stringify({
+          counts,
+          wrong: wrong.length,
+          gap: gap.length,
+          wrongBy: Object.fromEntries(
+            [...new Set(wrong.map(kind))].map(k => [k, wrong.filter(w => kind(w) === k).length]),
+          ),
+          longSeen: below.length,
+          medianShortfall: below[Math.floor(below.length / 2)],
+          worstShortfall: below.at(-1),
+        }),
+      );
+      expect(wrong.slice(0, 10)).toEqual([]);
+      expect(counts.seen).toBeGreaterThan(0);
+    });
+  }
 });
 
 const call = (id: string, start: number, end?: number, mode: HeardMode = 'stamped'): Heard => ({
