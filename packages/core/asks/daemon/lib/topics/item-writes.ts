@@ -13,6 +13,7 @@ import {
   type ItemDocument,
   MAX_PART,
   NOT_NEEDED,
+  type OpenBeside,
   doneStepsOf,
   itemWords,
   needOf,
@@ -71,8 +72,10 @@ import {
 import { topicRowOf, fitsOrRefuse, objectOf, createdOf, replacedOf } from './write-parts.ts';
 import { followedTopic } from './joining.ts';
 import { noNeighbourSentence, takesItemsOf } from './neighbours.ts';
+import { openBeside } from './open-beside.ts';
 import { createTopic, itemRefusal, nearTopics, nearOpen, topicRefusal } from './topic-writes.ts';
 import { madeItsTopic, hasAgendas, projectedOf } from './agenda-writes.ts';
+import { standingOn } from './standing-items.ts';
 import { readAgenda } from './reads.ts';
 import {
   asksTheOwner,
@@ -119,7 +122,7 @@ export async function createItem(
   meta: RequestMeta,
   /** `near`: a ferret's item is compared with its own open ones, as `add` always was (felipe's check, one create at a time per ferret). */
   options: { readonly near?: boolean; readonly topicsOff?: true } = {},
-): Promise<{ readonly id: AskId; readonly etag: string; readonly topic: AskId }> {
+): Promise<{ readonly id: AskId; readonly etag: string; readonly topic: AskId; readonly beside?: OpenBeside }> {
   const parsed = ItemCreateSchema.parse(input);
   const { requestId } = RequestMetaSchema.parse(meta);
   const by = actorOf(caller, meta.by, 'raise');
@@ -132,9 +135,16 @@ export async function createItem(
   const make = async (queued: boolean) =>
     await itemCreatedOf(ctx, caller, parsed, newTopic, off, requestId, by, who, meta, near, queued);
   // A new topic is compared with the ferret's own topics, made, and given its item in ONE turn of the ferret's queue: two equal adds at once make one.
-  return newTopic !== undefined && near
-    ? await ctx.creates.run(`ferret:${by}`, async () => await make(true))
-    : await make(false);
+  const made =
+    newTopic !== undefined && near
+      ? await ctx.creates.run(`ferret:${by}`, async () => await make(true))
+      : await make(false);
+  // Written with --new, its ferret has looked and said why. The item stands: a list that cannot be read is left out and refuses nothing.
+  const beside =
+    near && parsed.newItem === undefined
+      ? await openBeside(ctx, by, { ...parsed.item, id: made.id }).catch(() => undefined)
+      : undefined;
+  return beside === undefined ? made : { ...made, beside };
 }
 
 async function itemCreatedOf(
@@ -424,6 +434,27 @@ const sameAfterAnswer = (ref: AskRef, unchanged: readonly string[]): string =>
   `Not written: the owner answered this, and whereWeAre says word for word what they read before. Rewrite the whole item for their answer. If it still holds as it stands, say so: \`fy agenda put ${ref} --file f --still-true ${unchanged.join(',')}\`.`;
 
 /**
+ * The file with the tabs of the questions that stand with this item (`standing-items.ts`), as the join wrote them: its ferret's file may not hold one, and
+ * the owner would answer a question whose words are gone. Its ferret cannot take them away; an Undo of the join does.
+ */
+async function withStandingTabs(
+  ctx: TopicsContext,
+  id: number,
+  stored: StoredAgenda,
+  item: ItemReplace['item'],
+): Promise<ItemReplace['item']> {
+  const tabs = stored.page?.tabs ?? [];
+  if (tabs.length === 0) return item;
+  const standing = new Set((await standingOn(ctx.deps.store, id)).map(each => each.tab));
+  const kept = tabs.flatMap(tab =>
+    standing.has(tab.id) && 'body' in tab ? [{ id: tab.id, title: tab.title, body: tab.body }] : [],
+  );
+  if (kept.length === 0) return item;
+  const written = Array.isArray(item.tabs) ? item.tabs.filter(tab => !standing.has(tab.id)) : [];
+  return { ...item, tabs: [...written, ...kept] } as ItemReplace['item'];
+}
+
+/**
  * Rewrites an item whole, under the etag a read printed, in the agenda's own queue. The words go to the plain version again and the page is
  * built again; his ticks are NOT in the file: they are merged here from the stored page (kept for the same round and a step that still exists)
  * so a rewrite never drops them, and a rewrite after a reply adds the next round with none. The type may change; ticks go with the steps.
@@ -483,7 +514,7 @@ export async function replaceItem(
       const answered = row.state === 'answered';
       const projection = await projectedOf(
         ctx,
-        item,
+        await withStandingTabs(ctx, row.id, stored, item),
         topic,
         by,
         (stored.page?.tabs ?? []).flatMap(tab => ('fromRequest' in tab ? [tab.fromRequest] : [])),
