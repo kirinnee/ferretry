@@ -17,7 +17,8 @@ import { idText } from '../store/rows.ts';
 import { type ClosedFact, closedFactStatement, closedOf, mayTidy } from './closing.ts';
 import type { TopicsContext } from './context.ts';
 import { mark, numberOf } from './service-parts.ts';
-import { joinedIntoLive, tidyFact, tidyFactOf, tidyFactsOf, writeTidy } from './tidy.ts';
+import { joinedIntoLive } from './joining.ts';
+import { tidyFact, tidyFactOf, tidyFactsOf, writeTidy } from './tidy.ts';
 
 /** The open questions the PROGRAM raised on this topic (a plan, a design, a watch): a ferret leaves them a place, so it may not delete it. */
 const programWaits = async (ctx: TopicsContext, topic: number): Promise<boolean> =>

@@ -69,6 +69,7 @@ import {
   type StoredAgenda,
 } from './service-parts.ts';
 import { topicRowOf, fitsOrRefuse, objectOf, createdOf, replacedOf } from './write-parts.ts';
+import { followedTopic } from './joining.ts';
 import { createTopic, itemRefusal, nearTopics, nearOpen, topicRefusal } from './topic-writes.ts';
 import { madeItsTopic, hasAgendas, projectedOf } from './agenda-writes.ts';
 import { readAgenda } from './reads.ts';
@@ -214,7 +215,7 @@ async function itemCreatedOf(
   }
   const topic: AskId | undefined =
     newTopic === undefined
-      ? item.topic
+      ? await followedTopic(ctx, item.topic)
       : (
           await createTopic(
             ctx,
@@ -468,7 +469,10 @@ export async function replaceItem(
           `${ref} carries request fields (expiry, yes, match): it is written with today's body, not as an item`,
           'invalid',
         );
-      requireSameTopic(object, item.topic, off, { moved: 'the topic of an item cannot change', unnamed });
+      requireSameTopic(object, await followedTopic(ctx, item.topic), off, {
+        moved: 'the topic of an item cannot change',
+        unnamed,
+      });
       const topic = idText(object.topic_id as number);
       const stored = JSON.parse(object.body_json) as StoredAgenda;
       const answered = row.state === 'answered';

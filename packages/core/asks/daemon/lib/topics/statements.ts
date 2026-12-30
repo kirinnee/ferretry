@@ -135,6 +135,21 @@ export function insertObject(input: {
   ];
 }
 
+/**
+ * What a topic keeps about the topics joined into it, copied from the version before onto the one just written (nothing when there is none):
+ * the list of them (`joinedFrom`) and when the owner last spoke about its word (`wordSpokenAt`).
+ */
+const carryJoinKeys = (id: number, version: number): Statement[] =>
+  ['joinedFrom', 'wordSpokenAt'].map(key => {
+    const before = `(SELECT p.content_json -> '$.${key}' FROM ask_versions p
+                  WHERE p.ask_id = ? AND p.v < ? AND json_valid(p.content_json) ORDER BY p.v DESC LIMIT 1)`;
+    return {
+      sql: `UPDATE ask_versions SET content_json = json_set(content_json, '$.${key}', json(${before}))
+          WHERE ask_id = ? AND v = ? AND ${before} IS NOT NULL`,
+      params: [id, version, id, version, id, version],
+    };
+  });
+
 /** The words of one version (what the Log reads: an old premise moves there when the topic is rewritten). */
 function versionOf(id: number, version: number, at: string, write: ObjectWrite, by: string): Statement[] {
   return [
@@ -154,6 +169,8 @@ function versionOf(id: number, version: number, at: string, write: ObjectWrite, 
         }),
       ],
     },
+    // The topics joined into a topic are named in its newest row (`joinedFrom`); every version written after carries the list on.
+    ...(write.kind === 'topic' ? carryJoinKeys(id, version) : []),
     // An agenda keeps what was said on it (History); a topic's old pages are only good for "What changed".
     ...(write.kind === 'agenda' ? keepWords(id) : [pruneVersions(id)]),
   ];
@@ -282,6 +299,11 @@ const notClosedByOwnerSql = (table: string): string => `NOT (${table}.state = 'a
     AND (SELECT CASE WHEN json_valid(v.content_json) THEN json_extract(v.content_json, '$.closed.by') END FROM ask_versions v WHERE v.ask_id = ${table}.id ORDER BY v.v DESC LIMIT 1) IS 'owner'
     AND (SELECT CASE WHEN json_valid(v.content_json) THEN json_extract(v.content_json, '$.closed.v') END FROM ask_versions v WHERE v.ask_id = ${table}.id ORDER BY v.v DESC LIMIT 1) IS ${table}.version)`;
 
+/** A topic that was joined into another (its fact counts: archived and still at the version the join made) is never woken by a write. */
+const notJoinedSql = (table: string): string => `NOT (${table}.state = 'archived'
+    AND (SELECT CASE WHEN json_valid(v.content_json) THEN json_extract(v.content_json, '$.tidy.kind') END FROM ask_versions v WHERE v.ask_id = ${table}.id ORDER BY v.v DESC LIMIT 1) IS 'joined'
+    AND (SELECT CASE WHEN json_valid(v.content_json) THEN json_extract(v.content_json, '$.tidy.v') END FROM ask_versions v WHERE v.ask_id = ${table}.id ORDER BY v.v DESC LIMIT 1) IS ${table}.version)`;
+
 /**
  * An agenda written on a topic brings the topic back in the same transaction: an archived topic is open again (its version moves, so
  * a reader's etag is refused), an open one is left as it is. Changes no row when the topic is gone or is no topic, which refuses the write.
@@ -289,7 +311,7 @@ const notClosedByOwnerSql = (table: string): string => `NOT (${table}.state = 'a
 export const wakeTopic = (id: number, at: string): Statement => ({
   sql: `UPDATE asks SET closed_at = CASE WHEN state = 'archived' THEN ? ELSE closed_at END,
           version = version + CASE WHEN state = 'archived' THEN 1 ELSE 0 END, state = 'open'
-        WHERE id = ? AND kind = 'topic' AND state IN ('open', 'archived') AND ${notClosedByOwnerSql('asks')}`,
+        WHERE id = ? AND kind = 'topic' AND state IN ('open', 'archived') AND ${notClosedByOwnerSql('asks')} AND ${notJoinedSql('asks')}`,
   params: [at, id],
   expectChanges: 1,
 });
