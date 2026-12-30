@@ -12,17 +12,17 @@
  * WRITTEN FIRST, THEN SAID. The telling stands in the file with the name of its message before the message goes out, so a stop in between is repaired by the next
  * beat: the same name is the same message, and one that never arrived is sent again.
  */
-import {
-  type NoticeList,
-  type NoticeTakeRequest,
-  type NoticeTakeResponse,
-  type NoticeStep,
-  type NoticeTold,
-  type PullNotice,
-  type PullNoticeLeft,
-  type PullNoticesFile,
-  type PullNoticesWay,
-  type TaskId,
+import type {
+  NoticeList,
+  NoticeTakeRequest,
+  NoticeTakeResponse,
+  NoticeStep,
+  NoticeTold,
+  PullNotice,
+  PullNoticeLeft,
+  PullNoticesFile,
+  PullNoticesWay,
+  TaskId,
 } from '../../../contract/index.ts';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { BoardCaller } from '../board/index.ts';
@@ -39,6 +39,8 @@ export const NOTICE_BEAT_MS = 20_000;
 const GATHER_MS = 60_000;
 /** The Warden asks every minute; one that did not ask for this long is not there. */
 const WARDEN_AWAY_MS = 3 * 60_000;
+/** How often the items of a lead are read again for the pull requests they name. */
+const NAMED_AGAIN_MS = 60_000;
 /** The name in the file for the last step: the owner reads an item and gets no message. */
 const OWNER = 'owner';
 /** Who has the news that nobody took. */
@@ -48,6 +50,13 @@ const NOBODY = 'nobody';
 export interface NamedPull {
   readonly url: string;
   readonly task?: TaskId;
+}
+
+/** Which pull requests the items of one lead name, as of `atMs`. */
+interface NamedLook {
+  readonly key: string;
+  readonly atMs: number;
+  readonly urls: ReadonlySet<string>;
 }
 
 /** One line before the owner. `at`: since when it stands there. */
@@ -133,6 +142,8 @@ export class Notices implements PullNotices {
   private askedMs: number;
   /** What the owner's items say now, by the beat that wrote them. */
   private itemsSay: string | undefined;
+  /** What the items of each lead named at the last look; only the leads of now are in it. */
+  private named: ReadonlyMap<string, NamedLook> = new Map();
   /** The messages on their way, by their id. A ferret that has to be started first takes minutes, and nobody else waits for that. */
   private readonly onTheWay = new Map<string, Promise<void>>();
 
@@ -401,9 +412,7 @@ export class Notices implements PullNotices {
   private async left(): Promise<readonly OwnerLine[]> {
     const { open } = await this.ports.read();
     return await this.forOwner(
-      open.filter(
-        each => (isWaiting(each) && lastOf(each)?.step === 'owner') || takenAgainSince(each) !== undefined,
-      ),
+      open.filter(each => (isWaiting(each) && lastOf(each)?.step === 'owner') || takenAgainSince(each) !== undefined),
     );
   }
 
@@ -419,20 +428,32 @@ export class Notices implements PullNotices {
       byLead.set(lead, [...(byLead.get(lead) ?? []), line]);
     }
     const items: OwnerItem[] = [];
+    const looked = new Map<string, NamedLook>();
     for (const [lead, lines] of byLead) {
       if (lead === undefined) {
         items.push({ about: 'merge', lines });
         continue;
       }
       // The ferret has asked for this merge itself: one thing stands before the owner once.
-      const named = await this.ports.namedBy(lead, lines);
-      if (named === undefined) return;
-      const others = lines.filter(each => !named.has(each.url));
+      const look = await this.namedBy(lead, lines);
+      if (look === undefined) return;
+      looked.set(lead, look);
+      const others = lines.filter(each => !look.urls.has(each.url));
       if (others.length > 0) items.push({ about: 'merge', lead, lines: others });
     }
+    this.named = looked;
     if (left.length > 0) items.push({ about: 'nobody', lines: left });
     const say = JSON.stringify([items, isEarly]);
     if (say !== this.itemsSay && (await this.ports.items(items, isEarly))) this.itemsSay = say;
+  }
+
+  /** What this ferret's own items name. They are read whole for it, so the same question is asked once a minute. */
+  private async namedBy(lead: string, lines: readonly OwnerLine[]): Promise<NamedLook | undefined> {
+    const key = lines.map(each => each.url).join(' ');
+    const last = this.named.get(lead);
+    if (last?.key === key && Math.abs(this.nowMs() - last.atMs) < NAMED_AGAIN_MS) return last;
+    const urls = await this.ports.namedBy(lead, lines);
+    return urls === undefined ? undefined : { key, atMs: this.nowMs(), urls };
   }
 
   private nowMs(): number {

@@ -229,6 +229,26 @@ describe('a take', () => {
     expect(world.items).toEqual([]);
   });
 
+  it('should come back in one message for all that were taken within some minutes, but no wait before its end', async () => {
+    const { world, notices, pass } = noticesWorld({ F1: 'lead', F2: 'other' });
+    const isRed = [seen('red')];
+    await notices.reconcile([11, 12, 13].map(pull => look({ task: 'F1' }, isRed, pull)));
+    await notices.reconcile([look({ task: 'F2' }, isRed, 14), look({ task: 'F1' }, isRed, 15)]);
+    await pass(2);
+    for (const n of [1, 2, 3]) {
+      await notices.take({ notices: [n] }, ferret('lead'));
+      world.ms += MINUTE;
+    }
+    await notices.take({ notices: [4] }, ferret('other'));
+    await notices.take({ notices: [5], waitMinutes: 60, why: 'the release' }, ferret('lead'));
+    const before = world.said.length;
+    await pass(59);
+    expect(world.said.slice(before).map(each => [each.to, each.text.match(/^- \d+/gmu)])).toEqual([
+      ['lead', ['- 1', '- 2', '- 3']],
+    ]);
+    expect(world.file.open.map(each => each.taken !== undefined)).toEqual([false, false, false, true, true]);
+  });
+
   it('should be one take when it is said twice, and none when it is a wait on purpose', async () => {
     const { world, notices, pass } = noticesWorld({ F1: 'lead' });
     await notices.reconcile([look({ task: 'F1' }, [seen('red')])]);

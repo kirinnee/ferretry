@@ -99,7 +99,11 @@ const withoutTitle = (line: string): string => line.replace(/ for “.*”/u, ''
  * Whether the owner closed the last one with every line on it. One the Board closed itself was read by nobody, and a line that came later is news, also when it
  * says the same: the checks are red once more.
  */
-const wasRead = ({ context, closeReason, closedAt }: AskFull, { lines }: OwnerItem, said: readonly string[]): boolean => {
+const wasRead = (
+  { context, closeReason, closedAt }: AskFull,
+  { lines }: OwnerItem,
+  said: readonly string[],
+): boolean => {
   if (closeReason === 'source-gone' || closedAt === undefined) return false;
   const read = new Set((context ?? '').split('\n').map(withoutTitle));
   return lines
@@ -118,7 +122,13 @@ interface Said {
  * enough: another repository has a #12 too, and one that is wrongly left out waits in silence.
  */
 const isNamed = ({ text, tasks }: Said, { url, task }: NamedPull): boolean => {
-  if (text.split(url).slice(1).some(rest => !/^\d/u.test(rest))) return true;
+  if (
+    text
+      .split(url)
+      .slice(1)
+      .some(rest => !/^\d/u.test(rest))
+  )
+    return true;
   const parts = prUrlParts(url);
   if (parts === null) return false;
   const repo = parts.repo.replaceAll('.', '\\.');

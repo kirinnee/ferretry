@@ -888,7 +888,8 @@ export default definePlugin({
         options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
       }),
       verb('notice take', {
-        summary: 'say that you have what these notices tell you; what is still true an hour later is open again (then 2, 4, 8, 24 hours)',
+        summary:
+          'say that you have what these notices tell you; what is still true an hour later is open again (then 2, 4, 8, 24 hours)',
         args: [{ name: 'number', help: 'the number of the notice (41), or several', variadic: true }],
         options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
       }),

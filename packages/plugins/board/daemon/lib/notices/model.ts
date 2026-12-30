@@ -107,14 +107,21 @@ const looked = (file: PullNoticesFile, look: PullLook, at: string): PullNoticesF
 export const reconciled = (file: PullNoticesFile, looks: readonly PullLook[], at: string): PullNoticesFile =>
   looks.reduce((now, look) => looked(now, look, at), file);
 
+/** What the same ferret took a moment later comes back with the first of them: one message, not one for each. */
+const TOGETHER_MS = 5 * 60_000;
+
 /** Takes that have run out: the notice is open again and is told afresh. */
 export const reopened = (file: PullNoticesFile, nowMs: number): PullNoticesFile => {
-  const isOut = ({ taken }: PullNotice): boolean => taken?.until !== undefined && Date.parse(taken.until) <= nowMs;
-  if (!file.open.some(isOut)) return file;
+  const isOut = ({ taken: now }: PullNotice, early = 0): boolean =>
+    now?.until !== undefined && Date.parse(now.until) - early <= nowMs;
+  const back = new Set(file.open.filter(each => isOut(each)).map(each => each.taken?.by));
+  if (back.size === 0) return file;
+  const isBack = (each: PullNotice): boolean =>
+    isOut(each) || (each.taken?.why === undefined && back.has(each.taken?.by) && isOut(each, TOGETHER_MS));
   return {
     ...file,
     open: file.open.map(each => {
-      if (!isOut(each)) return each;
+      if (!isBack(each)) return each;
       const { taken: _out, ...open } = each;
       return { ...open, told: [] };
     }),
@@ -142,11 +149,7 @@ export const takenAgainSince = ({ takes, taken: now, waitsFor }: PullNotice): st
   waitsFor === 'lead' && now?.why === undefined ? takes?.[TOLD_AT_TAKE - 1] : undefined;
 
 /** Marks these as taken. */
-export const taken = (
-  file: PullNoticesFile,
-  numbers: ReadonlySet<number>,
-  take: NoticeTaken,
-): PullNoticesFile => ({
+export const taken = (file: PullNoticesFile, numbers: ReadonlySet<number>, take: NoticeTaken): PullNoticesFile => ({
   ...file,
   open: file.open.map(each => (numbers.has(each.n) ? takenBy(each, take) : each)),
 });
