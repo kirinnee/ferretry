@@ -65,7 +65,7 @@ describe('what is no longer on the board', () => {
 
   test('one whose history was deleted is not left out in silence: it is counted as one that cannot be read', async () => {
     rig = await boardDbRig();
-    const done = { laneId: 'done', visibility: 'public', assignee: BUILDER } as Partial<Task>;
+    const done = { laneId: 'done', visibility: 'public', assignee: BUILDER, createdAt: day(1) } as Partial<Task>;
     await put({ id: id('F1'), ...done, closed: 12 });
     await put({ id: id('F2'), ...done, closed: 12, archived: 19 });
     await put({ id: id('F3'), ...done, ...under('F1'), closed: 12, archived: 19 });

@@ -76,6 +76,7 @@
 }
 .fy-weekbars p:last-of-type {
   grid-row: 3;
+  padding-top: var(--gap-md);
 }
 .fy-weekbars button {
   display: grid;
