@@ -371,7 +371,7 @@ export class VoiceStream implements SocketHandler {
   private async warmUp(): Promise<void> {
     try {
       // One half second of silence loads the models now, so the first word is not what pays for the load.
-      await this.call(() => this.parts.engine.detectSpeech(new Float32Array(SECOND / 2)));
+      await this.call(() => this.parts.engine.detectSpeech(new Float32Array(SECOND / 2), this.start?.language));
       if (this.ended) return;
       this.phase = 'idle';
     } catch (error) {
@@ -438,7 +438,7 @@ export class VoiceStream implements SocketHandler {
   private async listen(deadlineMs?: number): Promise<boolean> {
     let at = this.samples.length;
     if (at < SECOND / 4) return false;
-    let spans: readonly VoiceSpan[] = await this.call(() => this.parts.engine.detectSpeech(this.samples.slice(0, at)));
+    let spans: readonly VoiceSpan[] = await this.call(() => this.parts.engine.detectSpeech(this.samples.slice(0, at), this.start?.language));
     if (this.headless) {
       // The rest of a sentence whose beginning was given up is passed over, never a turn of its own: up to the first real pause (or a
       // mute) in what was looked at. What follows that pause is a new sentence and is looked at now, whole.
@@ -529,7 +529,7 @@ export class VoiceStream implements SocketHandler {
     const mutes = this.uplink.mutes;
     if (this.spansHole() || at - this.seenLength > BEHIND) return this.failTurn('engine_behind');
     const from = Math.max(this.turnStart, Math.min(this.seenLength - SECOND, at - (this.doneSamples + SECOND))); // the pause + 1 s, back to the last point scanned: no unscanned gap
-    const spans = await this.call(() => this.parts.engine.detectSpeech(this.samples.slice(from, at)));
+    const spans = await this.call(() => this.parts.engine.detectSpeech(this.samples.slice(from, at), this.start?.language));
     // Sound was dropped at the cap while the engine held this call: the turn would go with a hole in it.
     if (this.spansHole()) return this.failTurn('engine_behind');
     this.seenLength = at;
@@ -561,7 +561,7 @@ export class VoiceStream implements SocketHandler {
 
   /** This turn's stream, opened at the first audio (it may wait for another chat's turn to end: the engine holds one at a time). */
   private stream(): Promise<VoiceTurn> {
-    this.opened ??= this.call(() => this.parts.engine.openTurn());
+    this.opened ??= this.call(() => this.parts.engine.openTurn(this.start?.language));
     return this.opened;
   }
 

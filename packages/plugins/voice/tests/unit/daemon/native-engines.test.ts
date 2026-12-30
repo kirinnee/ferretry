@@ -689,6 +689,8 @@ class SpeechThreadFake implements SpeechThread {
         return { id: 1, ok: true as const, kind: 'transcribe' as const, text: 'hello', decodeMs: 100 };
       case 'detect':
         return { id: 1, ok: true as const, kind: 'detect' as const, spans: [] };
+      default:
+        throw new Error('not used here');
     }
   }
   async terminate() {

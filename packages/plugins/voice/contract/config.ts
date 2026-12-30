@@ -1,7 +1,7 @@
 import { defineConfig } from '@ferretry/kernel/contract';
 import { NonEmptyStringSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { VoiceGoogleChoiceSchema } from './engine.ts';
+import { VoiceMachineEngineSchema } from './engine.ts';
 import {
   ELEVENLABS_DEFAULT_DAILY_CHARS,
   ELEVENLABS_DEFAULT_MODEL,
@@ -99,11 +99,11 @@ export const VoiceConfigSchema = z.strictObject({
    */
   defaultEngine: VoiceEngineSchema.optional(),
   /**
-   * Which Google model the MACHINE's speech engine uses (voice mode on this machine): `google` (the larger Parakeet) or
-   * `google-small` (smaller download and memory, less accurate). A person's pick; never a default switch. Absent: nothing was picked, so a
-   * fresh Install takes the native engine where the machine has one; a machine that already has Google's files keeps them (the larger model).
+   * What turns speech into words on the MACHINE (voice mode on this machine): `tiny` (TinyASR: needs less power, makes more mistakes),
+   * `fast` (Parakeet), `google` or `google-small`. A person's pick; never a default switch. Absent: nothing was picked, so a fresh Install takes
+   * TinyASR, and a machine that already has another engine's files keeps that one until its person asks for the lighter one.
    */
-  machineEngine: VoiceGoogleChoiceSchema.optional(),
+  machineEngine: VoiceMachineEngineSchema.optional(),
   /**
    * Whether a small keyword model listens for "stop", "wait", "hold on", "pause", "cancel" and "no" while a reply plays, so the person's
    * word cuts it even when the speech detector heard nothing. Off (or the model not installed) is today's path alone, exactly.
