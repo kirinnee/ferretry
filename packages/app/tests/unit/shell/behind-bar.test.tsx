@@ -136,6 +136,17 @@ describe('one part of a computer is closed', () => {
     expect(more.textContent).toMatch(/Starting|Downloading|An update is running/u);
   });
 
+  test('while nothing is known of a newer version it says only that; the names of the closed parts wait for a press on the words', async () => {
+    await open({ accounts: { contract: 'older' } }, undefined, { ...DOOR, behind: null });
+    const words = must(bar()?.querySelector<HTMLElement>('[aria-expanded]'), 'the words');
+    const more = must(document.getElementById(words.getAttribute('aria-controls') ?? ''), 'the rest');
+    expect(more.hidden).toBe(false);
+    expect(more.textContent).toContain('Could not see yet whether a newer version is there.');
+    expect(more.textContent).not.toContain('Closed:');
+    await interact(() => words.click());
+    expect(more.textContent).toContain('laptop is older than this app. Closed: ');
+  });
+
   test('while it updates the line stands alone; a computer that is silent for no such reason has its bar with the ways on', async () => {
     const dead = (): Element | null => document.querySelector('[data-dead-bar]');
     const updated = await open({ accounts: { contract: 'older' } });
