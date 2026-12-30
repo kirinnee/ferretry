@@ -86,9 +86,11 @@ describe('the agenda context Asks binds from agenda.context, over real lineage',
       get: async id =>
         id === 'gone'
           ? ({ id, mode: 'auto', updatedAt: '1', ended: true, projectId: 'garden', parent: 'lead' } as never)
-          : id === 'busy'
-            ? ({ id, mode: 'auto', updatedAt: '1' } as never)
-            : undefined,
+          : id === 'lead'
+            ? ({ id, mode: 'auto', updatedAt: '1', projectId: 'garden' } as never)
+            : id === 'busy'
+              ? ({ id, mode: 'auto', updatedAt: '1' } as never)
+              : undefined,
     };
     const { facts } = bind({ ferrets: known });
     expect(await facts?.('gone')).toEqual({ ended: true, project: 'garden', parent: 'lead' });

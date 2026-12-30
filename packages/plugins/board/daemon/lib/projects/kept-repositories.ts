@@ -10,9 +10,18 @@ export const MAX_KEPT_FOLDERS = 4_096;
 export class KeptRepositories implements RepositoryProbe {
   readonly #kept = new Map<string, Promise<string | null>>();
 
-  constructor(private readonly probe: RepositoryProbe) {}
+  #span: number | undefined;
+
+  /** @param span the span of time it is now, by its number: when it turns, every answer is forgotten. Absent: only {@link forget} does. */
+  constructor(
+    private readonly probe: RepositoryProbe,
+    private readonly span?: () => number,
+  ) {}
 
   async commonDirectory(folder: string): Promise<string | null> {
+    const span = this.span?.();
+    if (span !== this.#span) this.forget();
+    this.#span = span;
     const held = this.#kept.get(folder);
     if (held !== undefined) return await held;
     const answer = this.probe.commonDirectory(folder);

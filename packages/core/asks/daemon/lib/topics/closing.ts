@@ -184,11 +184,11 @@ export async function mayTidyEnded(ctx: TopicsContext, by: string, lead: string,
   }
   const mine = await ctx.deps.ferretFacts?.(by);
   // Work outside any repository all sits on ONE shared board (Unfiled): that is no project two leads have in common.
-  if (owner.project === UNFILED)
+  if (owner.project === undefined || owner.project === UNFILED)
     throw new AskForbiddenError(
-      `${ref} belongs to ${whom}, who has ended, outside any project: ask the owner or the lead above it`,
+      `${ref} belongs to ${whom}, who has ended, outside any project this machine knows of: ask the owner or the lead above it`,
     );
-  if (owner.project === undefined || mine?.project !== owner.project)
+  if (mine?.project !== owner.project)
     throw new AskForbiddenError(`${ref} belongs to ${whom}, who has ended, in another project: ask the owner`);
 }
 

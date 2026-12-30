@@ -1,4 +1,4 @@
-import type { AgendaBoardContext, AgendaFerretsContext } from '../../contract/index.ts';
+import type { AgendaBoardContext, AgendaContextSession, AgendaFerretsContext } from '../../contract/index.ts';
 import { MACHINE_AGENDA_ID } from '../../contract/snapshot/agenda.ts';
 import type { Lineage, SubFerretDirectory } from '../lib/sub-ferret/index.ts';
 import type { RaiserLook } from '../lib/background-raise.ts';
@@ -6,6 +6,8 @@ import type { FerretReach } from '../lib/routes/visibility.ts';
 
 /** Deepest lead chain the lineage walk follows (Ferrets' own bound); a longer one is not a lineage. */
 const MAX_LINEAGE_DEPTH = 16;
+/** The id of work outside every project: all of it stands on ONE board, and that is no project two ferrets share. */
+const UNFILED = 'unfiled';
 
 /** Where one half of the context is read from: the `agenda.context:<key>` provider, or none while its plugin is off. */
 export type AgendaContextSource = (
@@ -21,9 +23,9 @@ export interface BoundAgendaContext {
   readonly look: (ferret: string) => Promise<RaiserLook | undefined>;
   /** The task a ferret works on: an ask that names none belongs to it. */
   readonly focus: { focusOf(ferret: string): Promise<{ readonly id: string } | null> };
-  /** The ferrets of a task; none while no plugin has tasks. */
-  /** The project a ferret was started in, from its record; `undefined` for one that names none or cannot be read. */
+  /** The project a ferret works in; `undefined` for none, for one nobody knows and for one nobody can say (see `projectKnown`). */
   readonly projectOf: (ferret: string) => Promise<string | undefined>;
+  /** The ferrets of a task; none while no plugin has tasks. */
   readonly ferretsOf: (task: string) => Promise<readonly string[]>;
   /** What the tidy-up rules read of one ferret: whether it ENDED FOR GOOD, its project and who started it. `undefined` when it cannot be read (then it is living). */
   readonly facts?: (ferret: string) => Promise<
@@ -72,6 +74,39 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
       return { readable: false };
     }
   };
+  /** One ferret's own project: the record's stamp where there is one; else the Board's answer, from the folder in the record (a start writes no stamp). */
+  const ownProject = async (session: AgendaContextSession): Promise<string | undefined> => {
+    if (session.projectId !== undefined && session.projectId !== UNFILED) return session.projectId;
+    const found = await board()?.projectOf?.(session.id);
+    return found === UNFILED ? undefined : found;
+  };
+  /** The lead at the top of a ferret's chain, itself for a lead; `undefined` for a chain that cannot be read or never ends. */
+  const rootOf = async (session: AgendaContextSession): Promise<AgendaContextSession | undefined> => {
+    let at = session;
+    for (let depth = 0; depth < MAX_LINEAGE_DEPTH; depth += 1) {
+      if (at.parent === undefined) return at;
+      const above = await ferrets()?.get(at.parent);
+      if (above === undefined) return undefined;
+      at = above;
+    }
+    return undefined;
+  };
+  /**
+   * WHICH PROJECT A FERRET WORKS IN: one answer for everything that asks whether two ferrets share one (whose topics and items a ferret is told
+   * of, on whose topics its items stand, whose it may join or tidy). A HELPER answers its root lead's project, and only when its own is the same:
+   * the lead that starts it chooses its folder, and may name another project's. Work outside every project, a chain that cannot be read, a Board
+   * that is off and a read that fails are all NO project, so nobody is let in by an answer that is missing.
+   */
+  const projectKnown = async (session: AgendaContextSession): Promise<string | undefined> => {
+    try {
+      const root = await rootOf(session);
+      if (root === undefined) return undefined;
+      const project = await ownProject(root);
+      return project === undefined || root === session || (await ownProject(session)) === project ? project : undefined;
+    } catch {
+      return undefined;
+    }
+  };
   return {
     sessions: {
       // The machine agenda is the daemon's own board, not a ferret: Ferrets knows no such session, and the owner's
@@ -102,9 +137,10 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
       try {
         const session = await ferrets()?.get(id);
         if (session === undefined) return undefined;
+        const project = await projectKnown(session);
         return {
           ended: session.ended === true,
-          ...(session.projectId === undefined ? {} : { project: session.projectId }),
+          ...(project === undefined ? {} : { project }),
           ...(session.parent === undefined ? {} : { parent: session.parent }),
           ...(session.origin === 'warden' ? { warden: true as const } : {}),
         };
@@ -113,12 +149,12 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
       }
     },
     focus: { focusOf: async id => (await board()?.focusOf(id)) ?? null },
-    projectOf: async id =>
-      (
-        await ferrets()
-          ?.get(id)
-          .catch(() => undefined)
-      )?.projectId,
+    projectOf: async id => {
+      const session = await ferrets()
+        ?.get(id)
+        .catch(() => undefined);
+      return session === undefined ? undefined : await projectKnown(session);
+    },
     ferretsOf: async task => (await board()?.ferretsOf?.(task)) ?? [],
     tasksOf: async ferret => await board()?.tasksOf?.(ferret),
     reach: {
