@@ -2,10 +2,9 @@
  * AN OPEN ITEM OF ANOTHER FERRET (2026-12-30). A lead that closes or deletes a topic puts away a question somebody else may be working on: an
  * open item on the topic whose ferret is neither the one who acts nor a ferret below it. Refused, by name, so the lead writes to that ferret or
  * joins the topic into another one (the item goes along). The owner is never refused. An item no ferret made (the owner's own) is no other
- * ferret's; an item a ferret asked for counts, a plan the Board raised for another lead among them. The topic's own lead belongs to the one who
- * acts once `mayTidy` let it through (a lead above, or a lead of the project taking the topic of one that ended for good), and so does a ferret
- * that has ended for good with nobody living above it: it answers nobody, its item stays open with the owner. A ferret that is only STOPPED,
- * however long, can be started again and still wants its answer: its open question keeps the topic, its own topic too. The check is read first for the sentence and written again INTO the commit as a guard (`noOthersQuestionGuard`), so a question that
+ * ferret's; an item a ferret asked for counts, a plan the Board raised for another lead among them. A ferret that is stopped, however long, or
+ * that ended for good is no exception, on its own topic too: an open question for the owner is never put away with a topic by another lead (one
+ * that ended can have one: a join closed it, and an Undo opened it again after its ferret had gone into the archive). The check is read first for the sentence and written again INTO the commit as a guard (`noOthersQuestionGuard`), so a question that
  * comes in the same moment turns the act into a refusal by name instead of putting it away.
  */
 import { AskRefusedError } from '../../../contract/v2/index.ts';
@@ -65,7 +64,7 @@ export async function standing(ctx: TopicsContext, ferret: string): Promise<Stan
   return { state: first.state, free };
 }
 
-/** Looks at the open items of ferrets on the topic: the ferrets that may stand beside `by` (itself, the topic's lead and those below it), and the first item of any other. */
+/** Looks at the open items of ferrets on the topic: the ferrets that may stand beside `by` (itself and those below it), and the first item of any other. */
 async function lookAt(
   ctx: TopicsContext,
   topic: number,
@@ -81,16 +80,11 @@ async function lookAt(
     params: [topic, by],
   });
   const mine: string[] = [by];
-  /** Below `by`, or ended for good with no living ferret above it: that one answers nobody, its item stays open with the owner, and is no reason to refuse. */
-  const mayStand = async (ferret: string): Promise<boolean> => {
-    if ((await ctx.deps.isLeadOf?.(by, ferret)) === true) return true;
-    const stands = await standing(ctx, ferret);
-    return stands.state === 'ended' && stands.free;
-  };
-  if (lead !== undefined && lead !== by && (await mayStand(lead))) mine.push(lead);
+  const below = async (ferret: string): Promise<boolean> => (await ctx.deps.isLeadOf?.(by, ferret)) === true;
+  if (lead !== undefined && lead !== by && (await below(lead))) mine.push(lead);
   for (const row of rows) {
     if (mine.includes(row.from_ferret)) continue;
-    if (await mayStand(row.from_ferret)) mine.push(row.from_ferret);
+    if (await below(row.from_ferret)) mine.push(row.from_ferret);
   }
   const other = rows.find(row => !mine.includes(row.from_ferret));
   return other === undefined ? { mine } : { mine, other: { item: other.id, ferret: other.from_ferret } };
@@ -117,7 +111,7 @@ export async function refuseIfOthersQuestion(
     }
     if (stands.state !== 'living')
       throw new AskRefusedError(
-        `${where}, who ${how} (${item}): the owner answers it first, or join the topic into another, the question goes along.`,
+        `${where}, who ${how} (${item}): the owner answers it first, or join the topic into another, the question goes along: fy topic merge ${idText(topic).replace('A', 'T')} --into <topic> --why "…"`,
         'invalid',
       );
     throw new AskRefusedError(
