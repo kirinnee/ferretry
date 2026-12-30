@@ -13,7 +13,7 @@ export function ferretWaits(ferrets: Pick<FerretsApi, 'get' | 'purgeDone'>): Wai
           kind: 'ferret-rests',
           ref: found.id,
           words: `${found.name ?? 'the ferret'} has finished or needs you`,
-          short: 'its ferret has finished',
+          short: 'its ferret has finished or needs you',
         },
       ];
     },

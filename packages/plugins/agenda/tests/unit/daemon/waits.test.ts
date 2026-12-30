@@ -165,7 +165,7 @@ describe('what an item can wait for', () => {
     expect((await w.waits.canWait('A1', ['F12'])).map(each => each.short)).toEqual([
       'its task is done',
       'pull request 41 is merged',
-      'its ferret has finished',
+      'its ferret has finished or needs you',
     ]);
     expect((await w.waits.canWait('A1', ['F13', 'F12'])).map(each => each.short)).toEqual([
       '&F13 is done',
