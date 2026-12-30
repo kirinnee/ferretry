@@ -1280,10 +1280,18 @@ To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yam
 A ferret's `add` (a question or an update: a choice, a yes/no, a form, a reply) that repeats one of its own open items, or any ferret's open item on the same task, is refused
 with the command that rewrites it: `fy agenda put A12 --file f`. When the near item belongs to another ferret the sentence names whose it is and says to tell that ferret
 (`fy send`), never a command that would be refused. A different question passes with `--new --reason "<why>"`; the reason is the item's first message, written
-with it, and part of the request. `topic new` and `topic agenda new` are checked the same way against the ferret's open topics and the open agendas on that topic. Notices, approvals, inputs, tasks,
+with it, and part of the request. `topic new` is checked the same way against the ferret's open topics and the 50 newest open ones of other ferrets, `topic agenda new` against the open agendas on that topic. Notices, approvals, inputs, tasks,
 reviews, a plugin's or the machine's raise and the owner are never compared. A near-looking pair is two titles that share most of their meaningful words (0.6; 0.3 on one task, or one title's words inside the other's);
 two titles that differ in exactly one meaningful word on each side are allowed unless on the same task. **Known miss:** "Allow network access" and "Allow disk access" on one task are refused; pass `--new --reason`. The check runs after a replay of the same request id and one
 ferret's raises (and one task's, and one topic's) go one at a time, so a lost response is replayed and two at once cannot both pass.
+
+**The same thing in other words** is told too (`alikeTo`, `packages/std/src/looks-alike.ts`): "New wood for the garden fence" finds "Garden fence posts". The words are
+compared by their stems ("fences", "fencing"), light words ("new", "approve") left out; two look alike when on average 0.6 of the words of each title stand in the other one, in
+its title or the first 300 characters of its ask, and at least two words are shared. Titles that name different numbers never do. The table of pairs the number rests on is the
+unit test: 13 of 15 same things are found, 2 of 15 different ones are told for nothing. One the owner answered is never told for its likeness alone.
+
+The refusal names **three at most**, the best ones, the ferret's own first: number, title, first line, whose it is, and the one command that puts the words there. With
+`--new --reason` the same command goes through and nothing is asked again. A new task is told by the same judge ([board.md](board.md#every-wish-gets-its-task)).
 
 ### Headers are one short line
 
