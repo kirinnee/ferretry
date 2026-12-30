@@ -861,6 +861,7 @@ export class WardenSweepService {
         ...wardenConfigWarnings(stored.config, resolved),
       ],
       login: resolved.login,
+      ...(unread === undefined ? {} : { unreadable: true as const }),
     };
   }
 
