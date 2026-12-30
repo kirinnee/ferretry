@@ -57,6 +57,8 @@ describe.skipIf(process.platform !== 'linux')('a ferret whose login is full whil
   };
   /** The logins that are full: whoever is asked there meets the limit. */
   const full = new Set<string>();
+  /** The model does not answer these words before it is let. */
+  let slow: { readonly words: string; readonly until: Promise<void> } | undefined;
 
   beforeAll(async () => {
     world = await TwoLoginsWorld.start('claude-code');
@@ -70,7 +72,8 @@ describe.skipIf(process.platform !== 'linux')('a ferret whose login is full whil
     await Bun.write(before, `#!/bin/sh\necho $$ > ${path.join(folder, 'old-tools')}\nfy mcp serve\n`);
     await chmod(before, 0o755);
     written.add('old-tools');
-    world.model.script = async ({ ferret: asked, login }) => {
+    world.model.script = async ({ ferret: asked, login, latest }) => {
+      if (slow !== undefined && wordsOf(latest).includes(slow.words)) await slow.until;
       if (login !== undefined && full.has(login)) return { act: 'limit', resetsAt: RESETS_AT };
       while (!plans.has(asked)) await planned.promise;
       return plans.get(asked)?.shift();
@@ -86,15 +89,6 @@ describe.skipIf(process.platform !== 'linux')('a ferret whose login is full whil
     await world?.stop();
   });
 
-  /** The Warden began to wait five minutes earlier than it did; nothing where it does not wait at this moment. */
-  const fiveMinutesOn = async (id: string): Promise<void> => {
-    const file = path.join(world.daemon.home, 'state/warden/state.json');
-    const state = JSON.parse(await readFile(file, 'utf8')) as Record<string, any>;
-    const entry = Object.values(state).find(value => value?.sessions?.[id]?.asked !== undefined)?.sessions[id];
-    if (entry === undefined) return;
-    entry.asked.at = new Date(Date.parse(entry.asked.at) - 5 * 60_000).toISOString();
-    await writeFile(file, JSON.stringify(state));
-  };
   const said = async (id: string): Promise<string> => JSON.stringify(await world.wardenSaid(id));
   /** Looks, round after round, until the Warden wrote these words down of the ferret. */
   const looksUntil = async (id: string, words: string): Promise<void> =>
@@ -160,10 +154,24 @@ describe.skipIf(process.platform !== 'linux')('a ferret whose login is full whil
     // The next look waits for the job; a message comes meanwhile.
     await looksUntil(ferret, 'waits up to 5 minutes');
     expect(commandOf(unkept)).toContain('work.js');
-    await world.send(ferret, LATER);
-    // The message is tried on the full login first: a look in just that moment finds the ferret at work, and the wait begins again after it.
+    // It is tried on the full login first: a look in just that moment finds the ferret at work. That is no end of the wait, and no failure.
+    const since = await world.waitsSince(ferret);
+    expect(since).toBeDefined();
+    const answer = Promise.withResolvers<void>();
+    slow = { words: LATER, until: answer.promise };
+    try {
+      await world.send(ferret, LATER);
+      await met('the message is tried', () => heard(ferret, LATER)?.login === 'first');
+      const before = await said(ferret);
+      for (let look = 0; look < 3; look += 1) await world.look();
+      expect(await said(ferret)).toBe(before);
+      expect(await world.waitsSince(ferret)).toBe(since);
+    } finally {
+      slow = undefined;
+      answer.resolve();
+    }
     await met('it is on the other login', async () => {
-      await fiveMinutesOn(ferret);
+      await world.waitedFiveMinutes(ferret);
       await world.look();
       return (await world.loginOf(ferret)) === 'second';
     });

@@ -32,6 +32,8 @@ export interface MoveTargetView {
   readonly status: SessionStatus;
   /** Whose turn it is (the turn watch's answer); only `working` means a turn is in progress. See {@link InflightReport.midTurn}. */
   readonly turnState?: SessionTurnState;
+  /** Its turn was cut by a usage limit and the harness asks what to do about it: no turn runs, whatever `turnState` says (`limitCutTurn`). */
+  readonly cutByLimit?: boolean;
   /** The session is stopped on a tool-permission prompt; see `AssembleInflightReportInput.awaitingPermission`. */
   readonly awaitingPermission?: boolean;
   readonly turn: number;
@@ -157,7 +159,7 @@ export class MovePreflight {
         : collected;
     const codex = await this.countBackgroundTerminals(view);
     const openTools = withoutRequesterTool(joinOpenTools(view.openTools ?? [], chatTail), call);
-    const atPrompt = view.turnState === 'your-turn' && view.awaitingPermission !== true;
+    const atPrompt = (view.turnState === 'your-turn' || view.cutByLimit === true) && view.awaitingPermission !== true;
     const processesMarked = withUnkeptJobs(processes, view.openTools === undefined ? undefined : openTools, atPrompt);
     const report = assembleInflightReport({
       status: view.status,
