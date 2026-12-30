@@ -10,6 +10,6 @@ describe('the sentence for how a turn ended', () => {
   );
 
   test('a turn with no words still says so', () => {
-    expect(outcomeSentence({ turn: 1, outcome: 'dropped', code: 'no_words' })).toBe('No words that time.');
+    expect(outcomeSentence({ turn: 1, outcome: 'dropped', code: 'no_words' })).toBe('I did not catch that. Say it again.');
   });
 });

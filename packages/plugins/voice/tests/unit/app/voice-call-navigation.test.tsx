@@ -876,7 +876,7 @@ describe('the call bar says what did not go, after a move', () => {
   test('a turn with no words says so; a backchannel and a stop are silent on purpose, as in the chat', async () => {
     const r = await away();
     await frame(r, { state: 'listening', turn: 1, last: { turn: 1, outcome: 'dropped', code: 'no_words' } });
-    expect(note('outcome')).toContain('No words that time.');
+    expect(note('outcome')).toContain('I did not catch that. Say it again.');
     for (const code of ['backchannel', 'stop_word']) {
       await frame(r, { state: 'listening', turn: 2, last: { turn: 2, outcome: 'dropped', code } });
       expect(note('outcome')).toBeNull();
@@ -905,7 +905,7 @@ describe('the call bar says what did not go, after a move', () => {
       ...words('buy it now today', 1, true),
     });
     expect(note('refused')).toContain('buy it now today');
-    expect(note('outcome')).toBeNull(); // the chip says it: not "No words that time." as well
+    expect(note('outcome')).toBeNull(); // the chip says it: not "I did not catch that." as well
     const before = r.sent.length;
     await click('[data-call-bar-claim]');
     const claims = r.sent
@@ -1157,7 +1157,7 @@ describe('the call bar: every refused turn, its 6 s, its press, and a dropped co
   });
 
   test.each(['other_speaker', 'speaker_unsure', 'echo'])(
-    'a refused turn (%s) with a chip never says "No words that time." afterwards',
+    'a refused turn (%s) with a chip never says "I did not catch that." afterwards',
     async code => {
       const r = await away();
       await refuse(r, code);

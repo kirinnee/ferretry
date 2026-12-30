@@ -10,6 +10,7 @@ import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import type { EnginePathsPort, ReplyThread } from '../../../daemon/lib/engine/ports.ts';
 import type { ReplyCall } from '../../../daemon/lib/reply/protocol.ts';
 import { warmRoutes } from '../../../daemon/lib/stream/warm.ts';
+import { warmCall } from '../../support/daemon/warm-call.ts';
 import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
 import { nextTurn } from '../../support/turns.ts';
 
@@ -404,8 +405,8 @@ describe('the reply voice: use', () => {
       reply: engine,
       log: { info: () => undefined },
     })['POST /v1/voice/warm'];
-    await press();
-    await press();
+    await press(warmCall());
+    await press(warmCall());
     await engine.warm(); // joins the same load, so it is over here
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(threads).toHaveLength(loadsBefore + 1);
@@ -436,7 +437,7 @@ describe('the reply voice: use', () => {
       engine: { view: async () => ({ state: 'ready' }) as never, warm: async () => undefined },
       reply: engine,
       log: { info: (_message, fields) => void logged.push(fields) },
-    })['POST /v1/voice/warm']();
+    })['POST /v1/voice/warm'](warmCall());
     await new Promise(resolve => setTimeout(resolve, 0));
     letGo();
     expect((await removing).state).toBe('not_installed');

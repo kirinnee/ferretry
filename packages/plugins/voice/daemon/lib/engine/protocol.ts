@@ -1,4 +1,4 @@
-import type { HeardWord, VoiceSpan } from '../../../contract/index.ts';
+import type { HeardWord, TinyLanguage, VoiceSpan } from '../../../contract/index.ts';
 
 /**
  * What the daemon and the speech worker (in the voice host) say to each other. Audio moves as transferred buffers; model files
@@ -31,6 +31,13 @@ interface SpeechPaths {
   readonly tokens: string;
 }
 
+/** One of TinyASR's packs: the languages it hears, its model and the voice finder, both read and hashed by the worker. */
+export interface TinyPackFiles {
+  readonly languages: readonly TinyLanguage[];
+  readonly model: PinnedFile;
+  readonly finder: PinnedFile;
+}
+
 export type SpeechRequest =
   | {
       readonly id: number;
@@ -48,6 +55,18 @@ export type SpeechRequest =
       readonly paths: SpeechPaths;
       readonly files: Readonly<Record<NativeLoadRole, PinnedFile>>;
     }
+  /** Loads TinyASR: our library by its path, the pause check's two files, and the first pack. */
+  | {
+      readonly id: number;
+      readonly kind: 'load';
+      readonly engine: 'tiny';
+      readonly library: string;
+      readonly threads: number;
+      readonly pack: TinyPackFiles;
+      readonly files: Readonly<Record<NativeLoadRole, PinnedFile>>;
+    }
+  /** Another language's pack, beside those a TinyASR thread already holds. */
+  | { readonly id: number; readonly kind: 'pack'; readonly pack: TinyPackFiles }
   /** Loads voice detection alone (Silero): Google's engine decodes in a child of its own and only needs the pause found here. */
   | {
       readonly id: number;
@@ -57,13 +76,21 @@ export type SpeechRequest =
     }
   /** Loads the native addon alone, to learn whether this machine can run it, before the models are downloaded. */
   | { readonly id: number; readonly kind: 'probe'; readonly addon: string }
+  /** The same for TinyASR's library. */
+  | { readonly id: number; readonly kind: 'probe-tiny'; readonly library: string }
   /**
    * Lets go of the native engine's handles and runs the garbage collector until their finalizers have freed the models. A
    * worker that is only terminated keeps them: Bun frees a native handle when the collector gets to it, on a later turn of
    * the event loop, and a terminated worker never has one. Measured: each load that was only terminated kept 0.5-0.7 GB.
    */
   | { readonly id: number; readonly kind: 'release' }
-  | { readonly id: number; readonly kind: 'transcribe'; readonly samples: Float32Array }
+  /** `language`: what the speaker speaks. Only TinyASR reads it, and it must have it. */
+  | {
+      readonly id: number;
+      readonly kind: 'transcribe';
+      readonly samples: Float32Array;
+      readonly language?: TinyLanguage;
+    }
   | { readonly id: number; readonly kind: 'detect'; readonly samples: Float32Array };
 
 /**
@@ -114,6 +141,8 @@ export type SpeechCall = SpeechRequest extends infer R ? (R extends unknown ? Om
 type SpeechAnswer =
   | { readonly kind: 'load'; readonly loadMs: number; readonly memoryMb: number }
   | { readonly kind: 'probe'; readonly version: string }
+  | { readonly kind: 'probe-tiny' }
+  | { readonly kind: 'pack' }
   | { readonly kind: 'release' }
   | {
       readonly kind: 'transcribe';

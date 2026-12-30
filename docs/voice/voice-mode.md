@@ -616,7 +616,7 @@ Wherever the person is after a move, the call bar (`features/call/call-notes.tsx
   voice" / "not sent, too short" / "not sent, sounded like the reply") and **That was me**, which sends them to the **call's**
   ferret, never the one on screen. Its 6 s start when it can be seen (a visible page, not hovered or focused); the chat's chip
   counts from the same rule. A turn that was claimed and sent stays sent (the machine shows a claim's result for 2 s only);
-  a late or failed claim says so in the bar. A refusal that has a chip never also says "No words that time."
+  a late or failed claim says so in the bar. A refusal that has a chip never also says "I did not catch that."
 - **how the last turn ended** (a failed or cancelled turn) with a dismiss; a dismissal is forgotten when the outcome goes.
 - **the machine's kept words ("Not sent")** with Send and Drop, shared with the chat through the voice-mode store.
 - **"Listening" is never said before the person can be heard.** The machine is ready before the microphone is (the browser may ask for it, then the sound
