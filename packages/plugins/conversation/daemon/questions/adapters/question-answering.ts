@@ -22,6 +22,11 @@ import {
   ANSWER_MAY_HAVE_LANDED,
   ANSWER_NOT_DELIVERED,
   FORM_UNREADABLE,
+  BOXES_BESIDE_WORDS,
+  NOTHING_TYPED_SEND_AGAIN,
+  OTHER_WORDS_STAND,
+  wordsTooLong,
+  wordsLeftOnForm,
   isQuestionScopedRequestId,
   RELOAD_THE_APP,
   answerPaused,
@@ -34,6 +39,8 @@ import {
   StructuredQuestionAttemptFailed,
   StructuredQuestionAttemptPaused,
   StructuredQuestionAttemptUnreadable,
+  StructuredQuestionAttemptWordsStand,
+  StructuredQuestionAttemptWordsTyped,
   type StructuredQuestionFailureContext,
   StructuredQuestionRefused,
   StructuredQuestionService,
@@ -181,11 +188,17 @@ export function buildQuestionAnswering(deps: QuestionAnsweringDeps) {
           if (expect.kind === 'question') lastTyped.set(pending, expect);
           return;
         }
-        // Only a cursor that is still where the last arrow was heading may heal; a replaced or unreadable form never does.
-        if (refusal.refusal !== 'cursor-moved' || poll >= polls)
+        // Only a cursor that is still where the last arrow was heading, or words the form has not drawn yet, may heal; a
+        // replaced or unreadable form never does. Nothing is pressed meanwhile, and after the limit nothing is pressed at all.
+        if ((refusal.refusal !== 'cursor-moved' && refusal.refusal !== 'text-not-drawn') || poll >= polls)
           throw new StructuredQuestionDriveError(refusal.message, 'none', {
             phase: 'input-binding',
-            reason: refusal.refusal === 'cursor-missing' ? 'cursor-missing' : 'input-unbound',
+            reason:
+              refusal.refusal === 'cursor-missing'
+                ? 'cursor-missing'
+                : refusal.refusal === 'text-not-drawn' || refusal.refusal === 'text-differs'
+                  ? refusal.refusal
+                  : 'input-unbound',
           });
         await deps.sleep(pollMs);
       }
@@ -444,6 +457,28 @@ export function buildQuestionAnswering(deps: QuestionAnsweringDeps) {
               undefined,
               error.message,
               error.failure.progress,
+            );
+          if (error instanceof StructuredQuestionAttemptWordsTyped)
+            throw new SessionAnswerError(
+              'unreadable',
+              wordsLeftOnForm(error.how),
+              undefined,
+              error.message,
+              error.progress,
+            );
+          if (error instanceof StructuredQuestionAttemptWordsStand)
+            throw new SessionAnswerError(
+              'unreadable',
+              error.why === 'boxes'
+                ? BOXES_BESIDE_WORDS
+                : error.why === 'long'
+                  ? wordsTooLong(error.maxLetters ?? 0)
+                  : error.why === 'busy'
+                    ? NOTHING_TYPED_SEND_AGAIN
+                    : OTHER_WORDS_STAND,
+              undefined,
+              error.message,
+              error.progress,
             );
           if (error instanceof StructuredQuestionAttemptUnreadable)
             throw new SessionAnswerError('unreadable', FORM_UNREADABLE, undefined, error.message, error.progress);
