@@ -1361,7 +1361,8 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(labels(root)).toEqual([`Approve${PICK}`, 'Change', 'Not now']);
     expect(root.querySelector('button[data-recommended]')?.getAttribute('data-answer')).toBe('approve');
     expect(root.querySelector('[data-now-part="answers"]')?.textContent?.replace(/\s+/gu, ' ')).toBe(
-      'What each answer doesApprove: The spec is right: start the work. My pickBecause approve starts the work when you say yes.Change: It needs changes. ',
+      // "My pick" and its reason are one line, under the words of the answer.
+      'What each answer doesApprove: The spec is right: start the work.My pick Because approve starts the work when you say yes.Change: It needs changes. ',
     );
     expect(root.querySelector('[data-ask-recommend]')?.textContent).toContain(
       'Because approve starts the work when you say yes.',
