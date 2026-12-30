@@ -186,7 +186,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       }
       setLoaded({
         config: view.config,
-        unreadable: file.unreadable === true,
+        unreadable: view.unreadable === true,
         fresh: !wardenFileExists(file),
         accounts,
       });
@@ -195,7 +195,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       setLlm(
         startingDraft(
           accounts === 'off' ? [] : accounts,
-          (file.unreadable === true ? USUAL_CAPS : view.config.caps).investigationUsdPerDay,
+          (view.unreadable === true ? USUAL_CAPS : view.config.caps).investigationUsdPerDay,
           view.config.accounts,
           view.config.layers.llm,
         ),

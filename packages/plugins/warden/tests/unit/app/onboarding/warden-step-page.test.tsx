@@ -30,7 +30,7 @@ const settle = async (): Promise<void> => {
 };
 
 /** What `GET /v1/config/file` really returns for `warden.yaml` (core/kernel/host/config/routes.ts). */
-const fileReply = (exists: boolean, unreadable = false) => ({ exists, unreadable });
+const fileReply = (exists: boolean) => ({ exists });
 
 /** What the daemon client throws for `403 grant_step_up_required` (a message that is raw wire text, never shown). */
 const stepUpRefusal = (): Error =>
@@ -60,7 +60,7 @@ const account = (id: string, over: Partial<PickerAccount> = {}): PickerAccount =
 
 interface Scene {
   readonly exists?: boolean;
-  /** The file is there, does not check, and no good older copy is in effect (the daemon then runs on its fail-closed $0.01). */
+  /** The machine reports the file as unreadable (it does not check and no good older copy is in effect: it runs on its fail-closed $0.01). */
   readonly badFile?: boolean;
   /** The Jev key as the secret store says; a test may change it between reads with `setStored`. */
   readonly stored?: JevStored;
@@ -101,6 +101,7 @@ const open = async (scene: Scene = {}) => {
     accounts: [],
     warnings: [],
     jevKey: stored === 'not_named' ? 'not_named' : 'named',
+    ...(scene.badFile === true ? { unreadable: true as const } : {}),
     ...extra,
   });
   const deps: WardenStepDeps = {
@@ -125,7 +126,7 @@ const open = async (scene: Scene = {}) => {
     }),
     readFile: async () => {
       if (scene.unreadable === true) throw new Error('The file could not be read.');
-      return fileReply(scene.exists ?? false, scene.badFile === true);
+      return fileReply(scene.exists ?? false);
     },
     readKey: async () => {
       if (keyHold !== undefined) await keyHold;

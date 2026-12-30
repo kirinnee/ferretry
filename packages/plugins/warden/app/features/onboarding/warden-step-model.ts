@@ -196,8 +196,6 @@ export const suggestSmallModel = (models: readonly SuggestableModel[]): string |
  */
 export interface WardenFileRead {
   readonly exists: boolean;
-  /** The file is there and does not check: the machine then runs on its own fail-closed numbers ($0.01 a day), which are no price to show. */
-  readonly unreadable?: boolean;
 }
 
 /** What a machine with nothing set would spend: the numbers the cards show while the file cannot be read (and say so). */
