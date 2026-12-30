@@ -10,7 +10,7 @@
  * an answer holds the lock until the machine has said. A new card is inert for half a second, whole, so the thumb that pressed the last one cannot act on it.
  *
  * The list is taken ONCE when the deck opens. An item answered, put off or closed elsewhere drops out; one raised since waits for
- * "All sorted", which offers it.
+ * the end of the deck, which names it and offers it (deck-end.ts); what was skipped is asked about there, and a review pass runs those alone.
  */
 
 import {
@@ -33,7 +33,10 @@ import { AskPage } from '../agenda/ask-page.tsx';
 import { type DeckHead, DeckHeadContext } from './deck-head.ts';
 import { useSortPreferences } from '../../lib/sort-preferences.ts';
 import { deckActions } from './deck-actions.ts';
-import { arrivals, isTyped, keepOpen, openDeck } from './deck-order.ts';
+import { endCounts } from './deck-end.ts';
+import { DeckEnd } from './deck-end.tsx';
+import { keepOpen } from './deck-order.ts';
+import { useDeckLap } from './use-deck-lap.ts';
 import type { AskDeckSeam, DeckFact, LaterAct } from './deck-seam.ts';
 import { plainTitle } from '../../lib/ask-view.ts';
 import { NOT_SURE, refusedLine, sentLine } from '../../lib/answer-words.ts';
@@ -125,7 +128,10 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   const laterPick = useRef<NonNullable<AskDeckSeam['laterAt']>>(() => undefined);
   const skipNow = useRef<() => void>(() => undefined);
   const onwardNow = useRef<() => Onward>(() => onwardTo(undefined, () => undefined));
-  const [opened, setOpened] = useState(() => openDeck(start));
+  const { opened, order, toEnd, join, addNew, startPass, back, handle, putOff, putOffAdd, putOffDrop } = useDeckLap(
+    start,
+    rows,
+  );
   /** Items passed: skipped, put off, or answered (the deck does not come back to them unless Undo says so). */
   const [passed, setPassed] = useState<ReadonlySet<string>>(new Set());
   /** Items skipped on the way: they stay open, and the end says so. */
@@ -154,7 +160,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
 
   // The card of the item on its way stays on screen while it runs; nothing stays pinned after it settles.
   const live = keepOpen(
-    opened,
+    order,
     rows,
     new Set([lock?.item, unsure, stays].filter((id): id is string => id !== undefined && id !== null)),
   );
@@ -184,11 +190,19 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   useEffect(() => {
     if (current === undefined) surface.current?.focus({ preventScroll: true });
   }, [current]);
-  const position = current === undefined ? opened.length : opened.indexOf(current) + 1;
-  const later = arrivals(opened, rows);
-  const typed = rows.filter(isTyped).length;
-  const stay = rows.filter(row => skipped.has(row.id)).length;
-  const endTitle = stay === 0 ? 'All sorted.' : 'That was the last one.';
+  const position = current === undefined ? order.length : order.indexOf(current) + 1;
+  const counts = endCounts({ opened, order, rows, skipped, putOff, back });
+  /** Starts a pass again with the skipped ones alone, in the order they were shown; a skip there asks the same question again. */
+  const review = (): void => {
+    const again = new Set<string>(counts.skipped);
+    if (again.size === 0) return;
+    startPass(counts.skipped);
+    setPassed(before => new Set([...before].filter(id => !again.has(id))));
+    setSkipped(new Set());
+    setStays(null);
+    setUnsure(null);
+    setNotice(null);
+  };
   const focusNext = useRef<HTMLDivElement | null>(null);
   const surface = useRef<HTMLElement | null>(null);
 
@@ -216,12 +230,13 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
         setNotice(refusedLine(plainTitle(refusal.title ?? ''), refusal.message));
         continue;
       }
-      setOpened(known => [...known.filter(each => each !== id), id]);
+      toEnd(id);
+      putOffDrop(id);
       pass(id, false);
       setBar(held => (held?.kind === 'later' && held.id === id ? null : held));
       setNotice(`${refusedLine(plainTitle(refusal.title ?? ''), refusal.message)} It comes again at the end.`);
     }
-  }, [refusals, opened, passed, pass, daemon]);
+  }, [refusals, opened, passed, pass, daemon, toEnd, putOffDrop]);
 
   const seam = useMemo<AskDeckSeam>(
     () => ({
@@ -231,6 +246,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       onSent: (id, sent) => {
         if (lockNow.current?.item !== id || lockNow.current.act !== 'answer') return;
         pass(id, true);
+        handle(id);
         setUnsure(null);
         setNotice(null);
         setBar(sent?.sent === 'closed' ? null : { kind: 'sent', text: sentLine(sent) });
@@ -246,7 +262,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       },
       onward: () => onwardNow.current(),
       onUndone: id => {
-        setOpened(known => [...known.filter(each => each !== id), ...known.filter(each => each === id)]);
+        toEnd(id);
         pass(id, false);
         setNotice('It is back. It comes again at the end.');
       },
@@ -260,7 +276,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
         free();
       },
     }),
-    [pass, take, free],
+    [pass, take, free, toEnd, handle],
   );
 
   /** The one fact of the card on screen: an id never pairs with another item's version or Later. */
@@ -345,6 +361,8 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       () => act(at.toISOString()),
       gone => {
         pass(now.id, true);
+        handle(now.id);
+        putOffAdd(now.id);
         setBar({
           kind: 'later',
           id: now.id,
@@ -381,6 +399,8 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
           () => shown.gone.catch(() => undefined).then(() => shown.later(null)),
           () => {
             pass(shown.id, false);
+            putOffDrop(shown.id);
+            join(shown.id);
             setBar(null);
           },
           failure => setNotice(failure === undefined ? NOT_SURE : `Could not undo: ${failure}`),
@@ -426,7 +446,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   /** What this deck adds to the item's own head: where in the row it is, and Skip where it is a button. */
   const head: DeckHead = {
     at: position,
-    of: opened.length,
+    of: order.length,
     still: busy || fresh,
     laterTitle: `Later${arrowOf('later')}`,
     tools: skipButton ? (
@@ -500,42 +520,18 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
         </p>
       )}
       {current === undefined ? (
-        <div className="fy-deck__done" data-deck-done="">
-          <h2 className="fy-deck__done-title">{endTitle}</h2>
-          {stay === 0 ? null : (
-            <p data-deck-stay="">
-              {stay} stay{stay === 1 ? 's' : ''} open.
-            </p>
-          )}
-          {/* One heading and one line: what stays, or that nothing is open; a further line only when new items came meanwhile. */}
-          {stay === 0 && later.length === 0 && typed === 0 ? <p>Nothing is open.</p> : null}
-          {later.length === 0 ? null : (
-            <p>{`${later.length} new ${later.length === 1 ? 'item' : 'items'} came in while you sorted.`}</p>
-          )}
-          {typed === 0 ? null : (
-            <p data-deck-typed="">
-              {typed === 1 ? '1 item wants a typed value.' : `${typed} items want a typed value.`}{' '}
-              {typed === 1 ? 'It is' : 'They are'} in the list.
-            </p>
-          )}
-          <div className="fy-deck__done-tools">
-            {later.length === 0 ? null : (
-              <Button
-                onClick={() => {
-                  setOpened(known => [...known, ...openDeck(later)]);
-                  setNotice(null);
-                }}
-                type="button"
-                variant="primary"
-              >
-                Sort the new ones
-              </Button>
-            )}
-            <Button onClick={() => onClose()} type="button" variant="secondary">
-              Back to {place}
-            </Button>
-          </div>
-        </div>
+        <DeckEnd
+          counts={counts}
+          onClose={() => onClose()}
+          onReview={review}
+          onSortNew={() => {
+            const again = new Set<string>(counts.fresh.map(each => each.id));
+            addNew(counts.fresh);
+            setPassed(before => new Set([...before].filter(id => !again.has(id))));
+            setNotice(null);
+          }}
+          place={place}
+        />
       ) : (
         <SwipeCard
           capture={() =>

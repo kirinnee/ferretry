@@ -1,0 +1,260 @@
+/** THE END OF THE DECK on screen: the question for the skipped ones, Review skipped, an empty inbox, new ones, ones that came back, Later. */
+
+import { afterEach, describe, expect, it } from 'bun:test';
+import { type ReactNode, useState } from 'react';
+import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
+import type { AskRow } from '../../../../contract/index.ts';
+import { Deck } from '../../../../app/features/deck/deck.tsx';
+import { resetSortPreferencesStore, SORT_PREFERENCES_SLOT } from '../../../../app/lib/sort-preferences.ts';
+import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { askWorld, full, row } from '../../../support/app/ask-world.ts';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
+
+ensureDom();
+parkLongWaits();
+
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  globalThis.localStorage?.removeItem(SORT_PREFERENCES_SLOT);
+  resetSortPreferencesStore();
+  await mounted?.unmount();
+  mounted = null;
+});
+
+const choice = (n: number) => full(n, { type: 'choice', options: [{ label: 'Blue' }, { label: 'Red' }] });
+const timers: (() => void)[] = [];
+const after = (_ms: number, fn: () => void) => {
+  timers.push(fn);
+  return () => undefined;
+};
+const settle = async () => {
+  await interact(() => {
+    for (const fire of timers.splice(0)) fire();
+  });
+};
+const skipFrom = async (root: ParentNode): Promise<void> => {
+  await click(root, '[data-ask-more]');
+  await click(document.body, { text: 'Skip' });
+  await settle();
+};
+
+/** The deck over a list that a test can change while it is open. */
+const live: { set: (rows: readonly AskRow[]) => void } = { set: () => undefined };
+function Host({ start, onClose, children }: { start: readonly AskRow[]; onClose: () => void; children: ReactNode }) {
+  const [rows, setRows] = useState(start);
+  live.set = setRows;
+  return (
+    <>
+      {children}
+      <HostDeck onClose={onClose} rows={rows} start={start} />
+    </>
+  );
+}
+let table: ReturnType<typeof tableOf>;
+function HostDeck({
+  rows,
+  start,
+  onClose,
+}: {
+  rows: readonly AskRow[];
+  start: readonly AskRow[];
+  onClose: () => void;
+}) {
+  return <Deck after={after} onClose={onClose} place="Inbox" rows={rows} runtime={table.runtime} start={start} />;
+}
+
+const open = async (n: number, onClose: () => void = () => undefined, more = 0) => {
+  const world = askWorld();
+  for (let each = 1; each <= n + more; each += 1) world.daemon.asks[`A${each}`] = choice(each);
+  table = tableOf(world);
+  timers.length = 0;
+  const start = Array.from({ length: n }, (_, each) => row(each + 1));
+  mounted = await mountShell(
+    <Host onClose={onClose} start={start}>
+      {null}
+    </Host>,
+  );
+  await spin();
+  await settle();
+  return mounted.container;
+};
+const card = (root: ParentNode) => root.querySelector('[data-ask-page]')?.getAttribute('data-ask');
+const count = (root: ParentNode) => root.querySelector('.fy-ask-head [data-deck-count] .sr-only')?.textContent;
+const done = (root: ParentNode) => root.querySelector('[data-deck-done]');
+const labels = (root: ParentNode) => [...(done(root)?.querySelectorAll('button') ?? [])].map(b => b.textContent);
+const variant = (root: ParentNode, text: string) =>
+  [...(done(root)?.querySelectorAll('button') ?? [])].find(b => b.textContent === text)?.dataset.variant;
+const answer = async (root: ParentNode) => {
+  await click(root, '[data-answer="choice-0"]');
+  await spin();
+  await settle();
+};
+const wide = () => {
+  const before = window.matchMedia;
+  window.matchMedia = ((query: string) =>
+    ({
+      matches: query.includes('min-width'),
+      addEventListener() {},
+      removeEventListener() {},
+    }) as unknown as MediaQueryList) as typeof window.matchMedia;
+  return () => {
+    window.matchMedia = before;
+  };
+};
+
+describe('the end of the deck: the skipped ones', () => {
+  it('asks "You skipped 3. Look at them again?" with ONE filled button, Review skipped, and a quiet Later', async () => {
+    const root = await open(3);
+    for (let each = 0; each < 3; each += 1) await skipFrom(root);
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('You skipped 3. Look at them again?');
+    expect(labels(root)).toEqual(['Review skipped', 'Later']);
+    expect(variant(root, 'Review skipped')).toBe('primary');
+    expect(variant(root, 'Later')).toBe('quiet');
+    expect(done(root)?.querySelectorAll('[data-variant="primary"]')).toHaveLength(1);
+  });
+
+  it('Review skipped starts the deck anew with those alone, in the same order', async () => {
+    const root = await open(3);
+    await skipFrom(root); // A1
+    await answer(root); // A2 answered
+    await skipFrom(root); // A3
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('You skipped 2. Look at them again?');
+    await click(root, '[data-deck-review]');
+    await settle();
+    expect(card(root)).toBe('A1');
+    expect(count(root)).toBe('1 of 2');
+    expect(done(root)).toBeNull();
+    await skipFrom(root);
+    expect(card(root)).toBe('A3');
+    expect(count(root)).toBe('2 of 2');
+  });
+
+  it('a skip in the review asks the same question again, and never starts a pass by itself', async () => {
+    const root = await open(2);
+    await skipFrom(root);
+    await skipFrom(root);
+    await click(root, '[data-deck-review]');
+    await settle();
+    await skipFrom(root);
+    await skipFrom(root);
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('You skipped 2. Look at them again?');
+    expect(card(root)).toBeUndefined();
+    await spin();
+    await settle();
+    expect(card(root)).toBeUndefined();
+    expect(done(root)).not.toBeNull();
+  });
+
+  it('answering the last skipped one in the review ends on the empty inbox', async () => {
+    const root = await open(2);
+    await skipFrom(root);
+    await skipFrom(root);
+    await click(root, '[data-deck-review]');
+    await settle();
+    await answer(root);
+    await answer(root);
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('Your inbox is empty.');
+  });
+
+  it('Later closes the deck and starts no pass', async () => {
+    let closed = 0;
+    const root = await open(2, () => {
+      closed += 1;
+    });
+    await skipFrom(root);
+    await skipFrom(root);
+    await click(root, '[data-deck-leave]');
+    expect(closed).toBe(1);
+  });
+
+  it('a refused answer that comes back at the end stands before the question', async () => {
+    const root = await open(2);
+    await skipFrom(root); // A1 skipped
+    table.world.daemon.answer = { status: 409, message: 'It moved.' };
+    await click(root, '[data-answer="choice-0"]'); // A2, refused
+    await spin();
+    await settle();
+    // The refused one is a card again: no question yet.
+    expect(done(root)).toBeNull();
+    expect(card(root)).toBe('A2');
+    await skipFrom(root);
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('You skipped 2. Look at them again?');
+  });
+});
+
+describe('the end of the deck: what is left open besides', () => {
+  it('says "Your inbox is empty." and offers the way back when nothing is left', async () => {
+    const root = await open(1);
+    await answer(root);
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('Your inbox is empty.');
+    expect(labels(root)).toEqual(['Back to Inbox']);
+  });
+
+  it('names an item that came in meanwhile and never says empty while it waits; its button is the filled one', async () => {
+    const root = await open(1, () => undefined, 1);
+    await answer(root);
+    await interact(() => live.set([row(1), row(2)]));
+    await spin();
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('All sorted.');
+    expect(done(root)?.textContent).toContain('1 new item came in while you sorted.');
+    expect(root.textContent).not.toContain('inbox is empty');
+    expect(variant(root, 'Sort the new ones')).toBe('primary');
+    await click(root, '[data-deck-sort-new]');
+    await settle();
+    expect(card(root)).toBe('A2');
+  });
+
+  it('with skipped and new ones both left, Review skipped is filled and Sort the new ones is quiet', async () => {
+    const root = await open(1, () => undefined, 1);
+    await skipFrom(root);
+    await interact(() => live.set([row(1), row(2)]));
+    await spin();
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('You skipped 1. Look at it again?');
+    expect(done(root)?.textContent).toContain('1 new item came in while you sorted.');
+    expect(variant(root, 'Review skipped')).toBe('primary');
+    expect(variant(root, 'Sort the new ones')).toBe('quiet');
+    expect(done(root)?.querySelectorAll('[data-variant="primary"]')).toHaveLength(1);
+  });
+
+  it('an item answered here that the list dropped and holds again is named like a new one; one still on its way out is not', async () => {
+    const root = await open(2);
+    await answer(root);
+    await answer(root);
+    // Both answered, the list has not dropped them yet: on their way out.
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('Your inbox is empty.');
+    // The list drops A1 and A2 ...
+    await interact(() => live.set([]));
+    await spin();
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('Your inbox is empty.');
+    // ... and A1 is open again (something happened).
+    await interact(() => live.set([row(1)]));
+    await spin();
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('All sorted.');
+    expect(done(root)?.textContent).toContain('1 new item came in while you sorted.');
+    await click(root, '[data-deck-sort-new]');
+    await settle();
+    expect(card(root)).toBe('A1');
+  });
+
+  it('says how many come back after a Later, which is not open; an Undo takes the line away', async () => {
+    const restore = wide();
+    try {
+      const root = await open(1);
+      await interact(() =>
+        root
+          .querySelector('[data-deck]')
+          ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })),
+      );
+      await spin();
+      expect(done(root)?.querySelector('h2')?.textContent).toBe('Your inbox is empty.');
+      expect(done(root)?.textContent).toContain('1 comes back later.');
+      await settle();
+      await click(root, '[data-deck-undo-button]');
+      await spin();
+      expect(card(root)).toBe('A1');
+      expect(done(root)).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+});
