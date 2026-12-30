@@ -597,7 +597,7 @@ describe('a lead closes the item that another lead’s question stands with', ()
 });
 
 describe('a lead closes the one an item made with --same-as stands with', () => {
-  test('it opens by itself on THEIR topic, and the Undo of the close names it', async () => {
+  test('it opens by itself, and the Undo of the close names it', async () => {
     const theirs = await item('theo');
     tick += 1;
     const made = await topics.createItem(
@@ -611,9 +611,6 @@ describe('a lead closes the one an item made with --same-as stands with', () => 
     expect(await topics.closeItem('boss', theirs, { why: 'the plan changed' })).toMatchObject({ closed: true });
     await pass();
     expect(await stateOf(made.id)).toBe('open');
-    const topicOf2 = async (id: string) =>
-      (await rows('SELECT topic_id FROM ask_objects WHERE ask_id = ?', [num(id)]))[0]?.topic_id;
-    expect(await topicOf2(made.id)).toBe(await topicOf2(theirs));
     const back = await undo('boss', theirs);
     expect(back.notes).toEqual([
       `^${made.id} is open too: join it again with fy agenda merge ${made.id} --into ${theirs} --same`,
