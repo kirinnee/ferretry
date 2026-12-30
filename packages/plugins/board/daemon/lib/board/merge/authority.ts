@@ -4,10 +4,17 @@
  * above the ended one that lives is asked first; an end is read from the record, and one that cannot be read is no end. All work outside a repository
  * lies on the one board "Unfiled", so that board says nothing about whose folder it was: there only the owner, or a lead above, tidies it.
  */
-import { type BoardProjectId, formatTaskRef, type Task, UNFILED_PROJECT_ID } from '../../../../contract/index.ts';
+import {
+  type BoardProjectId,
+  formatTaskRef,
+  type Task,
+  UNFILED_PROJECT_ID,
+  unreadOf,
+} from '../../../../contract/index.ts';
 import { type BoardCaller, type BoardStanding, effectiveAssignee, mayDo } from '../authority.ts';
 import { BoardError } from '../errors.ts';
 import { taskCategory } from '../graph.ts';
+import { unreadRefusal } from '../task-actions.ts';
 import { type HelperDirectory, helperRefusal } from '../helper-limits.ts';
 import { ancestorsOf } from '../lineage.ts';
 import type { FerretParents } from '../ports.ts';
@@ -65,6 +72,11 @@ export const requireMayJoin = async (ports: MergeAuthorityPorts, caller: BoardCa
     );
   if ((await ports.projectOf(caller.ferret)) !== task.projectId)
     throw new BoardError('forbidden', `${ref} is on another project than the one you work on: ask the owner`);
+};
+
+/** What waits to be read on a task ends with the task, so no ferret joins it away before the owner has it. */
+export const requireRead = (caller: BoardCaller, task: Task): void => {
+  if (caller.kind === 'ferret' && unreadOf(task) !== undefined) throw new BoardError('forbidden', unreadRefusal(task));
 };
 
 /** One project, unless the owner says so. */
