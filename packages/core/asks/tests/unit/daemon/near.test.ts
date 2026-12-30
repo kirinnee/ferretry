@@ -283,6 +283,17 @@ describe('near items: the refusal', () => {
     );
   });
 
+  it('several, one of them put away: where to read what the owner said, and no way to write on it', () => {
+    const text = said([
+      verdict('A12', 'Fence posts', { ask: 'Which wood do we buy?' }),
+      verdict('A9', 'Fence height', { answered: true, putAway: true }),
+    ]);
+    should(text).containEql(
+      '2. ^A9 «Fence height» (yours, put away by the owner as not needed)\n   what they said: fy agenda show A9; do not ask it again\n',
+    );
+    should(text).not.containEql('agenda done A9');
+  });
+
   it('topics: an item file is put on the own one, a topic file is written into it', () => {
     const two = [verdict('A4', 'Garden fence'), verdict('A5', 'Fence')];
     should(said(two, 'item', 'topic')).containEql('put the item on it: `topic: T4` instead of `newTopic:`');
