@@ -7,6 +7,7 @@ import {
   readOwnerReply,
   withoutOurParts,
 } from '@ferretry/core-asks/contract/v2';
+import { promptOfAssignedTask } from '@ferretry/core-ferrets/contract';
 import { parseHandoffPointer, type TranscriptEvent } from '@ferretry/plugin-conversation/contract';
 
 /**
@@ -428,6 +429,16 @@ export const silentNudgeMessage = (binary: string): string =>
 const DELIVERED_ANSWER = /^\s*The owner answered \^([A-Za-z][0-9]+) \(.*\): [^\n]*([\s\S]*)$/u;
 
 /**
+ * The owner's words in a turn's document. The first one opens with Ferretry's heading ("# Assigned task") and a sub-ferret's carries
+ * Ferretry's own rules after a line of three dashes: neither is the owner speaking, so "Wait for work, please" is read as that, not as
+ * an order with a heading in front of it. Any other document is its text.
+ */
+function ownersWordsIn(document: string): string {
+  const prompt = promptOfAssignedTask(document);
+  return prompt === undefined ? document : (prompt.split(/\n---\n/u)[0] ?? prompt);
+}
+
+/**
  * The words a turn was opened with. A turn that opens on a pointer ("Read the queued message file …", "Read the file …/turn-NNN.md") holds its
  * words in the ledger (or the turn's document), not in the opener; anything else is the opener itself. A pointer that names nothing known is the
  * opener, which reads as nothing.
@@ -438,8 +449,7 @@ function turnWords(opener: string, sends: readonly NudgeSend[], documents: reado
   if (pointer?.kind === 'turn')
     return (
       sends.find(send => send.turn === pointer.turn)?.message ??
-      documents.find(document => document.turn === pointer.turn)?.text ??
-      opener
+      ownersWordsIn(documents.find(document => document.turn === pointer.turn)?.text ?? opener)
     );
   return opener;
 }
