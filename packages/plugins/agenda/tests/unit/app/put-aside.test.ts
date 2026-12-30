@@ -90,16 +90,18 @@ describe('the items of a ferret that is being stopped', () => {
     t.time.at = 2_000;
     // It leaves now, with the item still open, and lands after the closing, before the read that follows it.
     const line = t.world.client();
+    const { conditional } = line;
+    if (conditional === undefined) throw new Error('this client reads the list without its tag');
     const slow = Promise.withResolvers<void>();
     const served = Promise.withResolvers<void>();
     const held = {
       ...line,
-      conditional: (async (...call: Parameters<typeof line.conditional>) => {
-        const answer = await line.conditional(...call);
+      conditional: (async (...call: Parameters<typeof conditional>) => {
+        const answer = await conditional(...call);
         served.resolve();
         await slow.promise;
         return answer;
-      }) as typeof line.conditional,
+      }) as typeof conditional,
     };
     const early = t.store.refresh(D, held);
     await served.promise;
