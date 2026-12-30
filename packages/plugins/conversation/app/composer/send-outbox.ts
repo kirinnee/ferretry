@@ -14,10 +14,11 @@
 // Ferrets are independent of each other.
 
 import { RECORD_FORMAT } from '@ferretry/app';
+import { ownWordsOf } from '@ferretry/core-asks/contract/v2';
 import type { DraftSent, DraftSnapshot } from '../../contract/index.ts';
 import { attachmentErrorMessage } from './attachments.ts';
 import { fullJitterDelay } from '../features/outbox-backoff/full-jitter.ts';
-import { carrierDelivery, withReferences } from './seam.ts';
+import { type AboutItem, carrierDelivery, messageText } from './seam.ts';
 import { plainName } from '../../contract/stored-file-names.ts';
 
 /** A file chosen for a message that has not been uploaded yet; it goes up as part of the drain, before the send. */
@@ -41,6 +42,8 @@ export interface OutboxEntry {
    * leaves after a reload or a reconnect is still about the item it was typed for.
    */
   readonly references?: readonly string[];
+  /** The item it is a reply to, as it stood on the screen at the press, for the same reason. */
+  readonly about?: AboutItem;
   /** Files already on the daemon. */
   readonly attachmentIds: readonly string[];
   /** The name each of `attachmentIds` goes by in this message, in the same order (the number a person wrote). Absent: the stored names. */
@@ -241,6 +244,8 @@ export interface OutboxEnqueue {
   readonly now?: boolean;
   /** The Agenda items it is about; see {@link OutboxEntry.references}. */
   readonly references?: readonly string[];
+  /** See {@link OutboxEntry.about}. */
+  readonly about?: AboutItem | undefined;
   /**
    * See {@link OutboxEntry.sharedDraft}. A promise is the clear that is still being worked out: the row shows at once
    * and the send leaves when it settles.
@@ -439,6 +444,7 @@ export class SendOutbox {
       ferretId: input.ferretId,
       message: input.message,
       ...(input.references === undefined || input.references.length === 0 ? {} : { references: [...input.references] }),
+      ...(input.about === undefined ? {} : { about: input.about }),
       attachmentIds: [...(input.attachmentIds ?? [])],
       ...(input.attachmentNames === undefined ? {} : { attachmentNames: [...input.attachmentNames] }),
       ...(input.uploaded === undefined || input.uploaded.length === 0 ? {} : { uploaded: [...input.uploaded] }),
@@ -505,7 +511,9 @@ export class SendOutbox {
     const entry = await this.#settled(id);
     if (entry === undefined) return 'elsewhere';
     const { reason: _reason, refused: _refused, ...rest } = entry;
-    const next: OutboxEntry = { ...rest, message: text };
+    // What it is about is kept beside the words, so an editor that gives back the whole text gives the words of it.
+    const about = rest.about !== undefined || rest.references !== undefined;
+    const next: OutboxEntry = { ...rest, message: about ? ownWordsOf(text) : text };
     this.#entries.set(id, next);
     this.#publish();
     await this.#persist(next);
@@ -651,7 +659,7 @@ export class SendOutbox {
       const result = await (viaThis ? via : (sender as OutboxSender)).send(
         entry.ferretId,
         {
-          message: withReferences(current.message, current.references ?? []),
+          message: messageText(current.message, current.references ?? [], current.about),
           ...(current.attachmentIds.length === 0 ? {} : { attachmentIds: [...current.attachmentIds] }),
           ...(current.attachmentNames === undefined || current.attachmentNames.every(name => name === '')
             ? {}

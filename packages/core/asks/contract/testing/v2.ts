@@ -1468,6 +1468,7 @@ export const withAgendas = (view: AsksApiV2): AsksApiV2 =>
               about: task === undefined ? { kind: 'machine' } : { kind: 'task', ref: task },
               raisedBy: 'daemon',
               ...(action?.type === 'choice' ? { options: action.options.map(option => ({ label: option.id })) } : {}),
+              ...(input.urgency === undefined ? {} : { urgency: input.urgency }),
             },
             meta,
           )) as AskId;

@@ -41,3 +41,4 @@ export * from './reference-proof.ts';
 export * from './mode-switch.ts';
 export * from './mode-switch-wiring.ts';
 export * from './stored-file-names.ts';
+export * from './typed-words.ts';

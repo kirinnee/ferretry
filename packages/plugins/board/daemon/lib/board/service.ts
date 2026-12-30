@@ -147,6 +147,8 @@ export interface BoardServiceDependencies {
   readonly dropped?: (task: Task) => Promise<unknown>;
   /** Told of a dropped task a person brought back, once: what waited for a yes is asked again, and its ferret hears it. Never rejects. */
   readonly broughtBack?: (task: Task) => Promise<unknown>;
+  /** Told that another ferret leads the task now: only an adoption gives it one. Its open question goes with it (`NotShown`). Never rejects. */
+  readonly adopted?: () => Promise<unknown>;
   /** Which tasks have a round run now (`round-runs.ts`), so the views read them under Doing. Absent: none is known. */
   readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
   readonly changes: BoardChangeSink;
@@ -832,6 +834,7 @@ export class BoardService {
     if (outcome.task !== null) {
       await this.afterWrite(caller, outcome.task, [...new Set([task.projectId, outcome.task.projectId])]);
       if (request.action === 'bring-back') await this.ports.broughtBack?.(outcome.task);
+      if (request.action === 'adopt') await this.ports.adopted?.();
     }
     return await this.view(id);
   }

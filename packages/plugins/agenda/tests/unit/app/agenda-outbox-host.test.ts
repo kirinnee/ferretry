@@ -11,6 +11,11 @@ const fakeFleet = () => {
       return () => log.push(`withdraw ${daemon}`);
     },
     answers: {
+      replies: {
+        connected: (daemon: string, live: boolean) => {
+          log.push(`${daemon} ${live ? 'connected' : 'away'}`);
+        },
+      },
       outbox: {
         drainDaemon: async (daemon: string) => {
           log.push(`drain ${daemon}`);
@@ -36,18 +41,18 @@ describe('the outbox host', () => {
     const stop = hostAgendaOutbox(fleet, { daemon: 'daemon-a', client: client as never });
     expect(log).toEqual(['offer daemon-a']);
     for (const listener of listeners) listener(false);
-    expect(log).toEqual(['offer daemon-a']);
+    expect(log).toEqual(['offer daemon-a', 'daemon-a away']);
     for (const listener of listeners) listener(true);
-    expect(log).toEqual(['offer daemon-a', 'drain daemon-a']);
+    expect(log).toEqual(['offer daemon-a', 'daemon-a away', 'daemon-a connected', 'drain daemon-a']);
     stop();
-    expect(log.at(-1)).toBe('withdraw daemon-a');
+    expect(log.slice(-2)).toEqual(['daemon-a connected', 'withdraw daemon-a']);
     expect(listeners.size).toBe(0);
   });
 
   test('works over a client with no feed', () => {
     const { fleet, log } = fakeFleet();
     hostAgendaOutbox(fleet, { daemon: 'daemon-a', client: {} as never })();
-    expect(log).toEqual(['offer daemon-a', 'withdraw daemon-a']);
+    expect(log).toEqual(['offer daemon-a', 'daemon-a connected', 'withdraw daemon-a']);
   });
 });
 

@@ -23,6 +23,20 @@ afterEach(async () => {
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
 });
 
+/** A reply to an item as a ferret is handed it: its question and choices are the ferret's, the pick and words below it are the person's. */
+const REPLY_LINES = [
+  '',
+  'What you asked: May I merge it without waiting?',
+  'The choices: Always merge without asking me | Just this once',
+];
+const pressedText = [
+  'The owner answered ^A7 (Merge the fix): chose',
+  'Always merge without asking me (always)',
+  ...REPLY_LINES,
+].join('\n');
+const aboutText = (words: string): string =>
+  ['The owner wrote about ^A7 (Merge the fix):', words, ...REPLY_LINES, 'Nothing was answered.'].join('\n');
+
 const T1 = '2026-11-09T10:00:00.000Z';
 const T2 = '2026-11-09T10:05:00.000Z';
 
@@ -98,6 +112,30 @@ describe('FerretLessonSessions', () => {
       at: T2,
       turn: 2,
     });
+  });
+
+  it('quotes only what the owner TYPED: a press alone is passed over for the message before it, and an item beside words never counts', async () => {
+    const sessionsOf = (messages: { role: 'user' | 'assistant'; text: string; timestamp?: string }[]) =>
+      sessions(new FakeFerrets(), transcriptOf(messages));
+
+    // The last message is a press: the quote is the message before it, and its turn is that message's.
+    expect(
+      await sessionsOf([
+        { role: 'user', text: 'Use bun, not Python.', timestamp: T1 },
+        { role: 'user', text: pressedText, timestamp: T2 },
+      ]).latestOwnerMessage('f1'),
+    ).toEqual({ text: 'Use bun, not Python.', at: T1, turn: 1 });
+    // Words under an item: the words alone.
+    expect(
+      await sessionsOf([
+        { role: 'user', text: 'first', timestamp: T1 },
+        { role: 'user', text: aboutText('Always use metric.'), timestamp: T2 },
+      ]).latestOwnerMessage('f1'),
+    ).toEqual({ text: 'Always use metric.', at: T2, turn: 2 });
+    // Only presses: nothing typed, so nothing to quote.
+    expect(
+      await sessionsOf([{ role: 'user', text: pressedText, timestamp: T1 }]).latestOwnerMessage('f1'),
+    ).toBeUndefined();
   });
 
   it('answers nothing when the transcript cannot be read, has no owner turn, or ends on a blank or undated one', async () => {

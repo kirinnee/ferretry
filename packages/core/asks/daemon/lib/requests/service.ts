@@ -43,6 +43,7 @@ import {
   requireOwnerOrRaiser,
   SHARED_KEY_PROMOTION,
   sharedProblemKey,
+  answerSendId,
   deliveryText,
 } from '../../../contract/v2/index.ts';
 import type { AsksService } from '../service.ts';
@@ -603,7 +604,7 @@ export class RequestsService {
         row.raised_by === 'agent' && row.from_ferret !== null
           ? [
               {
-                effectId: `deliver:${answerId}`,
+                effectId: answerSendId(answerId),
                 kind: 'deliver',
                 payload: JSON.stringify({
                   ferret: row.from_ferret,
