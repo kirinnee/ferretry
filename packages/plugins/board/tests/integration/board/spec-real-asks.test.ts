@@ -463,6 +463,18 @@ describe('the lead decides who says yes, through real Asks', () => {
     expect((await standingOn(made.id)).filter(each => each.state === 'open')).toEqual([]);
   });
 
+  test('a Change of the owner’s, then their yes on the task’s page: the version after that is its lead’s again', async () => {
+    const { wiring, world, lead, agenda, reply, drain } = await waiting(856);
+    await reply(agenda, 'change', 'make it smaller');
+    await drain();
+    const rewritten = async () => (await wiring.service.write(id(856), { markdown: spec() }, lead)).approval;
+    expect(await rewritten()).toMatchObject({ state: 'waiting-owner', reasons: [{ code: 'he-said-no' }] });
+    await wiring.service.approve(id(856), { version: 2 }, OWNER);
+    const task = world.store.cards.get(id(856))!;
+    world.store.cards.set(id(856), { ...task, work: { ...task.work, stage: 'spec' } });
+    expect(await rewritten()).toMatchObject({ state: 'waiting-lead', approver: 'lead' });
+  });
+
   test('the owner’s press just before it: the lead’s yes is refused, and theirs counts', async () => {
     const { wiring, world, lead, agenda, reply, drain } = await waiting(852);
     await reply(agenda, 'change', 'make it smaller');
