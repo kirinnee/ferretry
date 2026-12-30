@@ -8,11 +8,14 @@ export function TopicRows({
   rows,
   onOpen,
   now,
+  stands = 'Open',
 }: {
   readonly rows: TopicList['rows'];
   readonly onOpen: (topic: string) => void;
   /** A fixed clock for "started N ago". */
   readonly now?: number | undefined;
+  /** What a screen reader says of where each topic stands: Open on the list, Archived under Closed and Earlier. */
+  readonly stands?: 'Open' | 'Archived';
 }) {
   return (
     <ul className="fy-topics">
@@ -22,7 +25,7 @@ export function TopicRows({
             <TopicMark size={16} />
             <span className="fy-topics__head">
               <span className="fy-topics__title">{row.title}</span>
-              <ItemNumber facts={{ stands: 'Open' }} kind="topic" text={topicReference(row.id)} within />
+              <ItemNumber facts={{ stands }} kind="topic" text={topicReference(row.id)} within />
             </span>
             <span className="fy-topics__meta">{startedAgo(row.at, now ?? Date.now())}</span>
           </button>

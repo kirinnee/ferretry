@@ -57,6 +57,11 @@ class FakeSessionMove implements SessionMoveSubsystem {
     return [];
   }
 
+  /** Nor the model and effort a move has to keep. */
+  async keep(): ReturnType<SessionMoveSubsystem['keep']> {
+    return undefined;
+  }
+
   /** Nor does a route serve the stop. */
   async stopJobs(): ReturnType<SessionMoveSubsystem['stopJobs']> {
     return { stopped: [], survivors: [] };
@@ -704,6 +709,9 @@ describe('the session move mount, replayed', () => {
     }
     async blockingJobs() {
       return await this.#views.blockingJobs();
+    }
+    async keep() {
+      return await this.#views.keep();
     }
     async stopJobs() {
       return await this.#views.stopJobs();

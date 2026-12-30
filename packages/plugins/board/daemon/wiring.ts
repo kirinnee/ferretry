@@ -56,6 +56,7 @@ import {
   FerretProjectStamps,
   FerretsProjectFacts,
   GitRepositoryProbe,
+  SureRepositoryProbe,
   UsedProjects,
 } from './adapters/projects/index.ts';
 import { ConversationMessages } from './adapters/messages.ts';
@@ -348,10 +349,13 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const registry = new UsedProjects(needs.projects);
   const ferretProjects = new FerretProjects(facts, registry, probe, SCRATCH_ROOTS, () => resolvedHome(kernel.paths));
   // The same rule for a reader that asks for many ferrets at a time (Asks, whose ferrets share a project): Git is asked about a folder once a minute.
+  // Rights hang on this answer, so a Git that cannot say gives none and it rejects; it is never the folder's path instead.
   const oftenAsked = new FerretProjects(
     facts,
     registry,
-    new KeptRepositories(probe, () => Math.floor(kernel.clock.nowMs() / 60_000)),
+    new KeptRepositories(new SureRepositoryProbe(kernel.spawn, kernel.paths), () =>
+      Math.floor(kernel.clock.nowMs() / 60_000),
+    ),
     SCRATCH_ROOTS,
     () => resolvedHome(kernel.paths),
   );
@@ -494,6 +498,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     adopted: async () => await notShown.look(),
     broughtBack: async task => await backAgain(task),
     cameAlong: async (id, ferret) => await merges.cameAlong(id, ferret),
+    joined: async id => await merges.standsJoined(id),
     rounds,
     changes: {
       changed: async (_ferret: string, event: BoardChangedEvent) => {

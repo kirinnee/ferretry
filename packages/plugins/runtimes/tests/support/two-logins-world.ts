@@ -233,10 +233,10 @@ export class TwoLoginsWorld {
     return await this.ok('GET', `/v1/ferrets/${id}`);
   }
 
-  /** The login the ferret is on now. */
+  /** The login the ferret is on now, by either of its runtimes: a login that is added brings one of its own name, and the Warden may take that one. */
   async loginOf(id: string): Promise<LoginName | undefined> {
     const { runtime } = await this.read(id);
-    return LOGINS.find(login => runtimeOf(login) === runtime);
+    return LOGINS.find(login => runtimeOf(login) === runtime || login === runtime);
   }
 
   async state(id: string, wanted: string): Promise<void> {
@@ -281,6 +281,22 @@ export class TwoLoginsWorld {
   /** One round of the Warden, now. */
   async look(): Promise<any> {
     return await this.ok('POST', '/v1/warden/run', {});
+  }
+
+  /** Since when the Warden waits for this ferret's jobs, by its own note; nothing where it does not. `change` moves that note. */
+  async waitsSince(id: string, change?: (at: number) => number): Promise<string | undefined> {
+    const file = path.join(this.daemon.home, 'state/warden/state.json');
+    const state = JSON.parse(await readFile(file, 'utf8')) as Record<string, any>;
+    const asked = Object.values(state).find(value => value?.sessions?.[id]?.asked !== undefined)?.sessions[id].asked;
+    if (asked === undefined || change === undefined) return asked?.at;
+    asked.at = new Date(change(Date.parse(asked.at))).toISOString();
+    await writeFile(file, JSON.stringify(state));
+    return asked.at;
+  }
+
+  /** The Warden began to wait for its jobs five minutes earlier than it did. */
+  async waitedFiveMinutes(id: string): Promise<void> {
+    await this.waitsSince(id, at => at - 5 * 60_000);
   }
 
   /** What the Warden wrote down of this ferret, newest first. */
