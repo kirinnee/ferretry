@@ -132,6 +132,8 @@ describe('a word of the owner counts for no other work after a join (the Board r
       { id: 'red', label: 'Red' },
       { id: 'blue', label: 'Blue' },
     ],
+    recommended: 'red',
+    why: 'It is nearer.',
   } as const;
   const by = (who: string) => ({ requestId: crypto.randomUUID(), by: who });
   const tools = (world: OwnerWordsWorld, topics: OwnerWordsWorld['asks']['topics']) => {
@@ -216,7 +218,19 @@ describe('a word of the owner counts for no other work after a join (the Board r
         from as never,
         {
           etag,
-          agenda: { ...agenda, topic: there, rounds: [...agenda.rounds, { action: PICK, after: 'And then.' }] },
+          agenda: {
+            title: agenda.title,
+            topic: there,
+            premise: agenda.premise,
+            context: agenda.context,
+            whereWeAre: 'One more colour came up.',
+            rounds: [
+              ...agenda.rounds.map(({ action, after }) => ({ action, after })),
+              { action: PICK, after: 'And then.' },
+            ],
+            links: agenda.links,
+          },
+          stillTrue: ['premise', 'context'],
         } as never,
         by(FERRET),
       );
