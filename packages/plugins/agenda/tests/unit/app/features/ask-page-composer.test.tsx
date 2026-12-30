@@ -6,7 +6,6 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { registerComposerQuoteTarget, STOOD_STILL, viewerClock } from '@ferretry/app';
-import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { ensureDom, interact, type Mounted, mount, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { type ReactNode, useEffect } from 'react';
@@ -18,7 +17,6 @@ import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { AGENDA_CONVERSATION_SLOT } from '../../../../contract/index.ts';
 import { click, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full, page, row, tabsPage } from '../../../support/app/ask-world.ts';
-import { boxSizes } from '../../../support/app/box-sizes.ts';
 import { waitFor } from '../../../support/app/learning-dom.ts';
 import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
@@ -55,6 +53,8 @@ const closePage = async (): Promise<void> => {
   // The next page is not one a press led to: its box would take no Send for half a second.
   answeredNotice.clear();
 };
+const STAYS_OPEN = 'Your words are in the chat. This stays open until you answer it.';
+
 afterEach(closePage);
 
 const FERRET = 'ferret-1';
@@ -425,7 +425,7 @@ describe('the composer under an open ask', () => {
     expect(await marked(CHOICE)).toBe(false);
   });
 
-  describe('a yes that lets something through waits for the end of its text', () => {
+  describe('a yes that lets something through', () => {
     const COMMAND = {
       ...CHOICE,
       title: 'Zoe wants to run a GitHub command',
@@ -440,129 +440,35 @@ describe('the composer under an open ask', () => {
       { name: 'More about this', body: 'Asked twice today.' },
     ];
     const still = STOOD_STILL.ms;
-    let restoreSizes: (() => void) | undefined;
     beforeEach(() => {
       STOOD_STILL.ms = 5;
     });
     afterEach(() => {
       STOOD_STILL.ms = still;
-      restoreSizes?.();
-      restoreSizes = undefined;
     });
     const button = (root: ParentNode, key: string) => root.querySelector<HTMLButtonElement>(`[data-answer="${key}"]`);
-    const line = (root: ParentNode) => root.querySelector<HTMLButtonElement>('[data-read-first]');
+    const line = (root: ParentNode) => root.querySelector<HTMLButtonElement>('[data-text-unread]');
 
-    it('stands with the whole command in the card, and the yes comes when its end was seen; a no never waits', async () => {
-      restoreSizes = boxSizes(600);
-      const { root, box } = await open(COMMAND, TABS);
+    it('stands with the whole command in the card, and its yes can be pressed without reading to any end', async () => {
+      const { root, box, posts } = await open(COMMAND, TABS);
       // Send and Enter are a message to the ferret here, whatever is typed: this question is answered by a press alone.
       expect(box.props.answerForm).toBeUndefined();
-      const text = root.querySelector<HTMLElement>('.fy-ask-need__facts [data-read-to-end]') as HTMLElement;
+      const text = root.querySelector<HTMLElement>('.fy-ask-need__facts') as HTMLElement;
       expect(text.textContent).toContain('gh pr edit 7 --add-label tidy');
       expect(text.textContent).toContain('In octo/demo, as @zoe-made-up.');
       // It is not said a second time below; what is only more about it stays folded in its own part.
       const parts = [...root.querySelectorAll('[data-ask-part="tab"]')].map(each => each.textContent ?? '');
       expect(parts).toHaveLength(1);
       expect(parts[0]).toContain('More about this');
-      expect(button(root, 'choice-0')?.disabled).toBe(true);
       expect(button(root, 'choice-1')?.disabled).toBe(false);
-      expect(line(root)?.textContent).toBe('Read to the end first');
-      expect(line(root)?.dataset.noteLine).toBe('');
-      // The line leads to the end of the text itself, whatever stands under it.
-      const led: unknown[] = [];
-      text.scrollIntoView = where => void led.push(where);
-      await click(root, '[data-read-first]');
-      // Nothing moves here, so both sides are tried at once first; then it goes to the end, which is what is missing.
-      expect(led).toEqual([
-        { block: 'end', behavior: 'instant' },
-        { block: 'start', behavior: 'instant' },
-        { block: 'end', behavior: 'smooth' },
-      ]);
-      await interact(() => {
-        text.scrollTop = 500;
-        text.dispatchEvent(new Event('scroll'));
-      });
       await waitFor(() => button(root, 'choice-0')?.disabled === false, 'the yes');
-      // The line keeps its room, so no button moves under a finger.
-      expect(line(root)?.dataset.noteLine).toBe('in-sight');
-    });
-
-    it('while the end is in sight and only has to stay there, a press on the line moves nothing; out of sight again, it leads there', async () => {
-      // No time goes by here: the end is seen and never long enough.
-      STOOD_STILL.ms = still;
-      restoreSizes = boxSizes(600);
-      const { root } = await open(COMMAND, TABS);
-      const text = root.querySelector<HTMLElement>('.fy-ask-need__facts [data-read-to-end]') as HTMLElement;
-      const led: unknown[] = [];
-      text.scrollIntoView = where => void led.push(where);
-      const stands = (top: number) =>
-        interact(() => {
-          text.scrollTop = top;
-          text.dispatchEvent(new Event('scroll'));
-        });
-      await stands(500);
-      expect(button(root, 'choice-0')?.disabled).toBe(true);
-      await click(root, '[data-read-first]');
-      await click(root, '[data-read-first]');
-      expect(led).toEqual([]);
-      expect(text.scrollTop).toBe(500);
-      // The end came in sight and nothing was drawn since: the press itself looks first.
-      await stands(0);
-      text.scrollTop = 500;
-      await click(root, '[data-read-first]');
-      expect(led).toEqual([]);
-      await stands(0);
-      await click(root, '[data-read-first]');
-      expect(led.at(-1)).toEqual({ block: 'end', behavior: 'smooth' });
-    });
-
-    it('a press while the first line stands there and does not count yet moves nothing; the way goes on by itself once it counts', async () => {
-      // No time goes by here: the first line stands there and is never long enough.
-      STOOD_STILL.ms = still;
-      restoreSizes = boxSizes(600);
-      const putBack = [rememberOwn(Range.prototype, 'getClientRects'), rememberOwn(document, 'elementFromPoint')];
-      try {
-        const { root } = await open(COMMAND, TABS);
-        const text = root.querySelector<HTMLElement>('.fy-ask-need__facts [data-read-to-end]') as HTMLElement;
-        document.elementFromPoint = () => text;
-        Range.prototype.getClientRects = () => [new DOMRect(8, 40, 200, 16)] as unknown as DOMRectList;
-        const led: unknown[] = [];
-        text.scrollIntoView = where => void led.push(where);
-        await click(root, '[data-read-first]');
-        await click(root, '[data-read-first]');
-        expect(led).toEqual([]);
-        await interact(() => text.setAttribute('data-read-began', ''));
-        await waitFor(() => led.length > 0, 'the way goes on');
-        expect(led.at(-1)).toEqual({ block: 'end', behavior: 'smooth' });
-        // The end comes in sight by itself while the first line is waited for: nothing is left to lead to.
-        text.removeAttribute('data-read-began');
-        text.scrollTop = 0;
-        await interact(() => text.dispatchEvent(new Event('scroll')));
-        await click(root, '[data-read-first]');
-        led.length = 0;
-        text.scrollTop = 500;
-        await interact(() => text.dispatchEvent(new Event('scroll')));
-        await interact(() => text.setAttribute('data-read-began', ''));
-        await spin();
-        expect(led).toEqual([]);
-        // The page closed in such a moment: nothing moves any more.
-        text.scrollTop = 0;
-        await interact(() => text.dispatchEvent(new Event('scroll')));
-        text.removeAttribute('data-read-began');
-        await click(root, '[data-read-first]');
-        led.length = 0;
-        await mounted?.unmount();
-        mounted = null;
-        text.setAttribute('data-read-began', '');
-        await spin();
-        expect(led).toEqual([]);
-      } finally {
-        for (const back of putBack) back();
-      }
+      expect(root.textContent).not.toMatch(/Read to the end/u);
+      STOOD_STILL.ms = 0;
+      await click(root, '[data-answer="choice-0"]');
+      expect(JSON.stringify(posts()[0]?.body)).toContain('Allow once');
     });
 
     it('stays off while the whole text could not be read, and the line reads it again', async () => {
-      restoreSizes = boxSizes(100);
       let isDown = true;
       const { root } = await open(COMMAND, TABS, {
         before: ({ world }) => {
@@ -578,18 +484,15 @@ describe('the composer under an open ask', () => {
       expect(button(root, 'choice-0')?.disabled).toBe(true);
       expect(button(root, 'choice-1')?.disabled).toBe(false);
       isDown = false;
-      await click(root, '[data-read-first]');
+      await click(root, '[data-text-unread]');
       await waitFor(() => button(root, 'choice-0')?.disabled === false, 'the yes');
       expect(root.querySelector('.fy-ask-need__facts')?.textContent).toContain('gh pr edit 7 --add-label tidy');
     });
 
-    it('a question that is rewritten under a finger brings new buttons, and its yes waits again', async () => {
-      restoreSizes = boxSizes(100);
+    it('a question that is rewritten under a finger brings new buttons', async () => {
       const { root, world } = await open(COMMAND, TABS);
       await waitFor(() => button(root, 'choice-0')?.disabled === false, 'the yes');
       const under = button(root, 'choice-0') as HTMLButtonElement;
-      restoreSizes();
-      restoreSizes = boxSizes(600);
       world.daemon.asks.A1 = full(1, { from: FERRET, ...(COMMAND as object), why: 'In octo/other.', version: 2 });
       await interact(() => world.changed());
       await waitFor(
@@ -597,22 +500,9 @@ describe('the composer under an open ask', () => {
         'the new words',
       );
       expect(under.isConnected).toBe(false);
-      expect(button(root, 'choice-0')?.disabled).toBe(true);
     });
 
-    it('the same words asked anew are another question: what was seen of the one before does not count', async () => {
-      restoreSizes = boxSizes(100);
-      const { root, world } = await open(COMMAND, TABS);
-      await waitFor(() => button(root, 'choice-0')?.disabled === false, 'the yes');
-      restoreSizes();
-      restoreSizes = boxSizes(600);
-      world.daemon.asks.A1 = full(1, { from: FERRET, ...(COMMAND as object), version: 2 });
-      await interact(() => world.changed());
-      await waitFor(() => button(root, 'choice-0')?.disabled === true, 'the yes waits again');
-    });
-
-    it('a yes that can last has four answers at the bottom, two and two; the three that allow wait, the no does not; each is said in "Now"', async () => {
-      restoreSizes = boxSizes(600);
+    it('a yes that can last has four answers at the bottom, two and two; each is said in "Now"', async () => {
       const last = { label: 'For 1 hour', description: 'Also what comes later in acme/app.' };
       const { root } = await open(
         {
@@ -624,25 +514,13 @@ describe('the composer under an open ask', () => {
       const dock = root.querySelector<HTMLElement>('[data-dock-place="answers"]') as HTMLElement;
       expect(dock.dataset.pairs).toBe('');
       const all = [...dock.querySelectorAll<HTMLButtonElement>('[data-answer]')];
-      expect(all.map(each => [each.textContent, each.disabled])).toEqual([
-        ['Allow this command', true],
-        ['No', false],
-        ['For 1 hour', true],
-        ['For today', true],
-      ]);
+      expect(all.map(each => each.textContent)).toEqual(['Allow this command', 'No', 'For 1 hour', 'For today']);
       expect(root.querySelectorAll('.fy-ask-sheet [data-answer]')).toHaveLength(0);
       expect(root.querySelector('[data-ask-said]')?.textContent).toContain('Also what comes later in acme/app.');
-      expect(line(root)?.textContent).toBe('Read to the end first');
-      const text = root.querySelector<HTMLElement>('.fy-ask-need__facts [data-read-to-end]') as HTMLElement;
-      await interact(() => {
-        text.scrollTop = 500;
-        text.dispatchEvent(new Event('scroll'));
-      });
       await waitFor(() => all.every(each => !each.disabled), 'every answer');
     });
 
-    it('a permission stands at the bottom too, and its Approve waits as every yes that allows', async () => {
-      restoreSizes = boxSizes(600);
+    it('a permission stands at the bottom too, and its Approve can be pressed from the start', async () => {
       const ask = {
         type: 'permission',
         title: 'Install the photo tool',
@@ -653,25 +531,18 @@ describe('the composer under an open ask', () => {
         [...root.querySelectorAll<HTMLButtonElement>('[data-dock-place="answers"] [data-answer]')].find(
           each => each.textContent === label,
         );
-      expect([at('Approve')?.disabled, at('Reject')?.disabled]).toEqual([true, false]);
-      const text = root.querySelector<HTMLElement>('.fy-ask-need__facts [data-read-to-end]') as HTMLElement;
-      expect(text.textContent).toContain('It may read the folder photos.');
-      await interact(() => {
-        text.scrollTop = 500;
-        text.dispatchEvent(new Event('scroll'));
-      });
+      expect(at('Reject')?.disabled).toBe(false);
+      expect(root.querySelector('.fy-ask-need__facts')?.textContent).toContain('It may read the folder photos.');
       await waitFor(() => at('Approve')?.disabled === false, 'the yes');
     });
 
-    it('a yes that comes free under the finger is no press: nothing is sent, the line says so, and the next press counts', async () => {
-      restoreSizes = boxSizes(100);
+    it('a yes that comes free under the finger is no press: nothing is sent, the page says so, and the next press counts', async () => {
       const { root, posts } = await open(COMMAND, TABS);
       await waitFor(() => button(root, 'choice-0')?.disabled === false, 'the yes');
       STOOD_STILL.ms = 60_000;
       await click(root, '[data-answer="choice-0"]');
       expect(posts()).toHaveLength(0);
-      expect(line(root)?.textContent).toBe('Too soon, not sent. Press again.');
-      expect(line(root)?.dataset.noteLine).toBe('');
+      expect(root.textContent).toContain('Too soon, not sent. Press again.');
       STOOD_STILL.ms = 0;
       await click(root, '[data-answer="choice-0"]');
       expect(posts()).toHaveLength(1);
@@ -1269,7 +1140,7 @@ describe('the composer under an open ask', () => {
           options: [{ label: 'Cloud' }, { label: 'Home server' }],
         } as never,
       },
-      { over: { type: 'permission', raiser: 'tools', why: 'The old disk is full.' } as never, waits: true },
+      { over: { type: 'permission', raiser: 'tools', why: 'The old disk is full.' } as never },
       {
         over: {
           type: 'choice',
@@ -1278,7 +1149,6 @@ describe('the composer under an open ask', () => {
           why: 'The old disk is full.',
           options: [{ label: 'Allow once' }, { label: 'No' }],
         } as never,
-        waits: true,
       },
       {
         over: { type: 'agenda' } as never,
@@ -1299,7 +1169,7 @@ describe('the composer under an open ask', () => {
         },
       },
     ];
-    for (const { over, before, waits } of items) {
+    for (const { over, before } of items) {
       const limited = await open(over, undefined, {
         ...(before === undefined ? {} : { before }),
         place: placeOf({ kind: 'refused', refusal: 'device-not-granted' }),
@@ -1309,8 +1179,6 @@ describe('the composer under an open ask', () => {
       expect(limited.root.querySelector('[data-answer]')).toBeNull();
       const names = [...limited.root.querySelectorAll('[data-offered-names] li')].map(each => each.textContent);
       expect(names.length).toBeGreaterThan(1);
-      // No yes will come here, so nothing asks to be read first.
-      expect(limited.root.querySelector('[data-read-first]')).toBeNull();
       await limited.type('Cloud');
       // Where Send would answer, it says why it does not. The words beside a plain choice are an ordinary message, not this page's.
       const { answerForm } = limited.box.props as { readonly answerForm?: () => unknown };
@@ -1328,14 +1196,13 @@ describe('the composer under an open ask', () => {
       const buttons = [...full.root.querySelectorAll('[data-answer]')].map(each => each.textContent ?? '');
       expect(names.map(name => buttons.some(says => says.startsWith(name ?? '?')))).toEqual(names.map(() => true));
       expect(full.root.querySelectorAll('[data-answer]').length).toBeGreaterThan(0);
-      expect(full.root.querySelector('[data-read-first]') !== null).toBe(waits === true);
       await mounted?.unmount();
       release?.();
     }
     expect(new Set(asked)).toEqual(new Set(['POST /v1/ferrets/:ferretId/agenda']));
   });
 
-  it('a risky yes held back for the words in the box keeps its word, and another word drops the held pick', async () => {
+  it('a risky yes is one press: the words of the box go along, and the word a computer of before asks for goes by itself', async () => {
     const action = {
       type: 'choice',
       options: [
@@ -1361,12 +1228,8 @@ describe('the composer under an open ask', () => {
         };
       },
     });
-    const word = root.querySelector('[data-ask-confirm-word]') as HTMLInputElement;
+    expect(root.querySelector('.fy-ask-sheet input')).toBeNull();
     await type('do it tonight');
-    // Words in the message box are never taken for the word.
-    await click(root, '[data-answer="allow"]');
-    expect([posts(), box.messages], 'a press that does not count sends no words either').toEqual([[], []]);
-    await typeInto(word, 'garden-plan');
     await click(root, '[data-answer="allow"]');
     await spin();
     expect(box.messages).toEqual(['do it tonight']);
@@ -1783,6 +1646,43 @@ describe('words typed on an item a ferret raised', () => {
     expect(reading.posts()).toEqual([]);
   });
 
+  it('while a yes waits on the item they are words about it: it stays with its Approve, and so does the page', async () => {
+    const act = {
+      id: 'A10',
+      kind: 'spec',
+      thing: 'F1',
+      version: 1,
+      asked: 1,
+      title: 'Approve the spec: The gate',
+      state: 'open',
+    };
+    const { root, box, posts } = await open(ITEM, undefined, colour({ hung: [act] }));
+    expect(box.props.answerForm, 'the words answer nothing by themselves').toBeUndefined();
+    await interact(() => (box.props.onReplied as () => void)());
+    await spin();
+    expect(box.closed, 'only an answer goes on').toBe(0);
+    expect(answeredNotice.snapshot()).toBeNull();
+    expect(root.querySelector('[data-ask-hint]')?.textContent).toBe(STAYS_OPEN);
+    expect(root.querySelector<HTMLButtonElement>('[data-answer="act:yes"]')).not.toBeNull();
+    expect(posts()).toEqual([]);
+    expect(root.textContent).not.toMatch(/reads it first|Show the button/u);
+  });
+
+  it('while a Request waits on the item they are words about it too; once it is over they are the answer again', async () => {
+    const page = await open(ITEM, undefined, colour({ requests: [{ id: 'A12', state: 'open' }] }));
+    expect(page.box.props.answerForm, 'the words answer nothing by themselves').toBeUndefined();
+    expect(page.box.props.about).toMatchObject({ needsPress: true });
+    await interact(() => (page.box.props.onReplied as () => void)());
+    await spin();
+    expect([page.box.closed, page.posts()]).toEqual([0, []]);
+    expect(page.root.querySelector('[data-ask-hint]')?.textContent).toBe(STAYS_OPEN);
+    await mounted?.unmount();
+    const ended = { said: 'yes', at: '2026-12-09T23:14:00.000Z', by: 'device:phone' };
+    const over = await open(ITEM, undefined, colour({ requests: [{ id: 'A12', state: 'ended', ended }] }));
+    expect(over.box.props.answerForm).toBeDefined();
+    expect(over.box.props.about).not.toHaveProperty('needsPress');
+  });
+
   it.each([
     ['a part of the machine asks', { raisedBy: 'daemon', raiser: 'board' }, {}],
     ['it is a Request', {}, { request: { place: 'request', yes: [] } }],
@@ -1791,9 +1691,7 @@ describe('words typed on an item a ferret raised', () => {
     expect(box.props.answerForm).toBeUndefined();
     expect(box.props.about, 'the ferret is told that nothing was answered').toMatchObject({ needsPress: true });
     await interact(() => (box.props.onReplied as () => void)());
-    expect(root.querySelector('[data-ask-hint]')?.textContent).toBe(
-      'Your words are in the chat. This stays open until you answer it.',
-    );
+    expect(root.querySelector('[data-ask-hint]')?.textContent).toBe(STAYS_OPEN);
   });
 });
 

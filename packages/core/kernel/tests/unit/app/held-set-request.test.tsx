@@ -3,7 +3,7 @@
  * file that moved or joined is marked and not ticked, one refusal never stops the others.
  */
 import { describe, expect, it } from 'bun:test';
-import { interact, mount, must, unseenFoot } from '@ferretry/app/testing';
+import { footButtons, interact, mount, must } from '@ferretry/app/testing';
 import type { ConfigPending } from '../../../app/config-files/api.ts';
 import {
   type AskSetPasskey,
@@ -86,11 +86,10 @@ describe('the card of a list of held changes', () => {
     expect(named.from).toBe('f-wren');
     expect(named.anywhere).toBeUndefined();
     expect(heldSetCard(base).from).toBeUndefined();
-    // Nothing of the list is allowed unseen: only the refusal stands at the foot of the window until its end was in sight.
+    // Nothing waits for the end of the list: the yes and the refusal both stand at the foot of the window from the start.
     const alone = heldSetCard({ ...base, files: FILES.map(each => ({ ...each, alone: true })) });
-    expect(await unseenFoot(alone)).toEqual({ look: true, atOnce: ['Refuse 3'], other: [] });
-    // A refusal that may drop more than the card names waits for the end too.
-    expect(await unseenFoot(named)).toEqual({ look: true, atOnce: [], other: [] });
+    expect(await footButtons(alone)).toEqual(['Approve 3 changes', 'Refuse 3']);
+    expect(await footButtons(named)).toEqual(['Approve 3 changes', 'Refuse 3']);
   });
 
   it('puts every file on top under Can cost money or give a right today (no sentence is known harmless yet) and hides nothing', async () => {

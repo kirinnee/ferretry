@@ -86,34 +86,27 @@ function PairAskCard({
         it.
       </p>
       <RequestButtons says={says}>
-        {look => (
-          <span className="flex min-w-0 flex-wrap items-center gap-2">
-            {look ?? (
-              <Button
-                type="button"
-                variant="primary"
-                className="min-h-[44px]"
-                data-pair-ask-allow=""
-                disabled={busy}
-                onClick={() =>
-                  pairPhoneRequests.open(daemon, { id: ask.id, name: ask.name, askedRights: ask.askedRights })
-                }
-              >
-                Allow: open Add a device
-              </Button>
-            )}
-            <Button
-              type="button"
-              className="min-h-[44px]"
-              data-pair-ask-no=""
-              data-request-at-once=""
-              disabled={busy}
-              onClick={() => void refuse()}
-            >
-              {busy ? 'Saying no…' : 'No'}
-            </Button>
-          </span>
-        )}
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="primary"
+            className="min-h-[44px]"
+            data-pair-ask-allow=""
+            disabled={busy}
+            onClick={() => pairPhoneRequests.open(daemon, { id: ask.id, name: ask.name, askedRights: ask.askedRights })}
+          >
+            Allow: open Add a device
+          </Button>
+          <Button
+            type="button"
+            className="min-h-[44px]"
+            data-pair-ask-no=""
+            disabled={busy}
+            onClick={() => void refuse()}
+          >
+            {busy ? 'Saying no…' : 'No'}
+          </Button>
+        </span>
       </RequestButtons>
     </section>
   );

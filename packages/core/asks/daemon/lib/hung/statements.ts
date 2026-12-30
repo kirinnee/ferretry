@@ -7,7 +7,6 @@
  *             ferret whose item may have it: the one that leads the thing, and those above it.
  *   #on       `<question>`                     → the item it stands on. Stays when the question is over: history.
  *   #holds    `<item>/<question>/<offer key>`  → the question. The same the other way round, for a read of the item.
- *   #rests    `<question>`                     → itself. The person wrote to the item and its ferret has not answered yet.
  *   #inner    `<question>`                     → itself. It is seen on an item only: while it waits and stands on none, no list, count, chat or push has it.
  *   #shows    `<item>/<Request>`              → a Request the item shows and that WAITS. The Request is moved nowhere: it keeps its row, its window and its buzz.
  *             Only so that a waiting one is counted on the item, and no Got it is taken for it.
@@ -23,7 +22,6 @@ import type { Plan } from '../store/queries.ts';
 const OFFERED = '#offered';
 const ON = '#on';
 const HOLDS = '#holds';
-const RESTS = '#rests';
 const INNER = '#inner';
 const SHOWS = '#shows';
 
@@ -182,7 +180,7 @@ export const planOffersOf = (question: number): Plan => ({
   params: [question],
 });
 
-/** Other ferrets lead the work now: the offers are written anew, and the item of a ferret that is none of them lets go of the question, which rests no more. */
+/** Other ferrets lead the work now: the offers are written anew, and the item of a ferret that is none of them lets go of the question. */
 export function offerAnew(
   offer: Omit<Parameters<typeof insertOffers>[0], 'inner'>,
   question: number,
@@ -194,10 +192,6 @@ export function offerAnew(
       sql: `UPDATE asks SET about_kind = 'ferret', about_ref = ?2 WHERE id = ?1 AND state = 'open'`,
       params: [question, offer.ferret],
       expectChanges: 1,
-    },
-    {
-      sql: `DELETE FROM raise_keys WHERE raiser = '${RESTS}' AND raise_key = CAST(?1 AS TEXT) AND ${left}`,
-      params: [question, theirs],
     },
     { sql: `DELETE FROM raise_keys WHERE raiser = '${HOLDS}' AND ask_id = ?1 AND ${left}`, params: [question, theirs] },
     {
@@ -262,7 +256,7 @@ export function settleHung(id: number, freed: readonly number[], overdue = false
       params: [id],
     },
     {
-      sql: `DELETE FROM raise_keys WHERE (raiser = '${OFFERED}' OR (raiser IN ('${RESTS}', '${INNER}') AND raise_key = CAST(?1 AS TEXT))) AND ask_id = ?1 AND EXISTS (SELECT 1 FROM asks q WHERE q.id = ?1 AND q.state <> 'open')`,
+      sql: `DELETE FROM raise_keys WHERE (raiser = '${OFFERED}' OR (raiser = '${INNER}' AND raise_key = CAST(?1 AS TEXT))) AND ask_id = ?1 AND EXISTS (SELECT 1 FROM asks q WHERE q.id = ?1 AND q.state <> 'open')`,
       params: [id],
     },
     {
@@ -326,30 +320,6 @@ function FRESH(columns: string): string {
     WHERE f.raiser = '${OFFERED}' AND substr(f.raise_key, 1, instr(f.raise_key, '/') - 1) = host.from_ferret AND NOT EXISTS (SELECT 1 FROM raise_keys h WHERE h.raiser = '${HOLDS}' AND h.raise_key = ${heldKey('o.ask_id', 'f.ask_id', 'f.raise_key')})`;
 }
 
-/** The person answered the item itself: what still waits on it rests, until its ferret writes again or the person asks for the button. */
-export const restHung = (item: number): Statement => ({
-  sql: `INSERT INTO raise_keys (raiser, raise_key, ask_id) SELECT '${RESTS}', CAST(h.ask_id AS TEXT), h.ask_id FROM raise_keys h JOIN asks q ON q.id = h.ask_id
-        WHERE ${held('?1')} AND q.state = 'open' ON CONFLICT (raiser, raise_key) DO NOTHING`,
-  params: [item],
-});
-
-/** Its ferret wrote the item again and still shows the thing: the button is back. What it took off goes on resting, wherever it stands then. */
-export const wakeHung = (item: number): Statement => ({
-  sql: `DELETE FROM raise_keys WHERE raiser = '${RESTS}' AND raise_key IN (SELECT CAST(h.ask_id AS TEXT) FROM raise_keys h WHERE ${held('?1')} AND ${offerOf('h.raise_key', '?1')} IN (${shown('?1')}))`,
-  params: [item],
-});
-
-/** The person asks for the button of one question now. */
-export const showButton = (question: number): Statement => ({
-  sql: `DELETE FROM raise_keys WHERE raiser = '${RESTS}' AND raise_key = CAST(?1 AS TEXT)`,
-  params: [question],
-});
-
-export const planRests = (question: number): Plan => ({
-  sql: `SELECT ask_id AS id FROM raise_keys WHERE raiser = '${RESTS}' AND raise_key = CAST(?1 AS TEXT) LIMIT 1`,
-  params: [question],
-});
-
 export const planInner = (question: number): Plan => ({
   sql: `SELECT ask_id AS id FROM raise_keys WHERE raiser = '${INNER}' AND raise_key = CAST(?1 AS TEXT) LIMIT 1`,
   params: [question],
@@ -367,7 +337,6 @@ export interface HeldDb {
   readonly close_reason: string | null;
   readonly answered_by: string | null;
   readonly answer_json: string | null;
-  readonly rests: number;
   /** The label of the option that was pressed. */
   readonly label: string | null;
 }
@@ -375,7 +344,6 @@ export interface HeldDb {
 /** What stands on an item, the open ones first, each half in the order it was asked; one more than `limit` says that there are more. */
 export const planHeld = (item: number, limit: number): Plan => ({
   sql: `SELECT q.id, q.state, q.title, q.version, q.raiser, q.raise_key, q.closed_at, q.close_reason, q.answered_by, q.answer_json,
-          EXISTS (SELECT 1 FROM raise_keys r WHERE r.raiser = '${RESTS}' AND r.raise_key = CAST(q.id AS TEXT)) AS rests,
           (SELECT json_extract(p.value, '$.label') FROM ask_objects o, json_each(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.rounds[#-1].action.options') p
             WHERE o.ask_id = q.id AND p.type = 'object' AND json_extract(CASE WHEN p.type = 'object' THEN p.value END, '$.id') = json_extract(CASE WHEN json_valid(q.answer_json) THEN q.answer_json END, '$.choice') LIMIT 1) AS label
         FROM raise_keys h JOIN asks q ON q.id = h.ask_id WHERE ${held('?1')} ORDER BY q.state <> 'open', q.id LIMIT ?2`,
