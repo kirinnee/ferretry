@@ -4,7 +4,7 @@
  * the lead is let through on another ferret's board opens for the close alone.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { type AskId, type ItemDocument } from '../../../../contract/v2/index.ts';
+import type { AskId, ItemDocument } from '../../../../contract/v2/index.ts';
 import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { resolvedOf } from '../../../../daemon/lib/routes/project.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
@@ -303,8 +303,9 @@ describe('what stays', () => {
     for (const id of [near, far1]) {
       await write("UPDATE asks SET waiting = 'ferret' WHERE id = ?", num(id));
       await write(
-        "INSERT INTO ask_acts (answer_id, seq, ask_id, raiser, by, effect, answer_json, at) VALUES (?, (SELECT coalesce(max(seq), 0) + 1 FROM ask_acts), ?, 'asks', 'host', 'needs-info', '{}', '2026-12-27T10:00:00.000Z')",
+        "INSERT INTO ask_acts (answer_id, seq, ask_id, raiser, by, effect, answer_json, at) VALUES (?, ?, ?, 'asks', 'host', 'needs-info', '{}', '2026-12-27T10:00:00.000Z')",
         crypto.randomUUID(),
+        2_000_000_000 + num(id),
         num(id),
       );
     }
@@ -317,8 +318,11 @@ describe('what stays', () => {
 
   test('a line the owner wrote on it after its ferret last wrote it keeps it too', async () => {
     const mine = await item(await topic());
-    tick += 1;
-    await topics.addWords('asks', mine as never, 'wait, not this one', meta('device:phone'));
+    await write(
+      "INSERT INTO ask_messages (ask_id, seq, who, text, at) SELECT ?, coalesce(max(seq), 0) + 1, 'device:phone', 'wait, not this one', '2100-01-01T00:00:00.000Z' FROM ask_messages WHERE ask_id = ?",
+      num(mine),
+      num(mine),
+    );
     const before = await row(mine);
     expect(await refusal(close('lead-up', mine))).toContain('said something on');
     expect(await row(mine)).toEqual(before);
