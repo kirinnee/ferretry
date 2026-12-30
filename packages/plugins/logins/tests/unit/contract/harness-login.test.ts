@@ -59,6 +59,17 @@ const schemaCases: SchemaCase[] = [
   { name: 'codex flow', schema: harnessLogin.CodexLoginFlowSchema, value: codexAwaiting },
   { name: 'harness flow', schema: harnessLogin.HarnessLoginFlowSchema, value: codexAwaiting },
   {
+    name: 'claude flow with a code on its way',
+    schema: harnessLogin.HarnessLoginFlowSchema,
+    value: {
+      harness: 'claude-code',
+      ...flowShape,
+      state: 'awaiting-code',
+      verificationUrl: CLAUDE_URL,
+      checking: true,
+    },
+  },
+  {
     name: 'start request',
     schema: harnessLogin.HarnessLoginStartRequestSchema,
     value: { loginId: 'claude-kirin' },
