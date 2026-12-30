@@ -163,6 +163,99 @@ describe('one part of a computer is closed', () => {
     expect(dead()).not.toBeNull();
   });
 
+  describe('another device updated the computer while this page stayed open', () => {
+    /** The computer is older than this page at the first look; then somebody else's press makes it newer (or only says it was updated). */
+    const updatedElsewhere = async (builds: { app: number; daemon: number }, daemonAfter: number) => {
+      const clock = installManualClock();
+      const door = { ...DOOR };
+      await open({ accounts: { contract: 'older' } }, builds, door);
+      expect(bar()?.dataset.behindBar).toBe('update');
+      builds.daemon = daemonAfter;
+      Object.assign(door, { behind: false, last: { ok: true, ended: '2026-12-30T15:00:00.000Z' } });
+      // The next look of the door, and the answers that follow it.
+      await interact(() => clock.advance(31_000));
+      await settle();
+      return clock;
+    };
+
+    test('the line learns that the computer is newer now: one Reload, and never "takes a minute" beside "Updated"', async () => {
+      const clock = await updatedElsewhere({ app: 2, daemon: 1 }, 3);
+      try {
+        expect(bar()?.dataset.behindBar).toBe('reload');
+        expect(bar()?.textContent).toContain('Some parts are closed until you reload.');
+        expect(bar()?.textContent).not.toContain('Updating takes a minute');
+        expect(bar()?.textContent).not.toContain('Updated.');
+        const reloads = [...must(bar(), 'the line').querySelectorAll('button')].filter(b => b.textContent === 'Reload');
+        expect(reloads).toHaveLength(1);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    test('a computer that says it was updated and still looks older says only that: no "takes a minute", and no Reload that would change nothing', async () => {
+      const clock = await updatedElsewhere({ app: 2, daemon: 1 }, 1);
+      try {
+        expect(bar()?.dataset.behindBar).toBe('update');
+        expect(bar()?.textContent).not.toContain('Updating takes a minute');
+        expect(bar()?.textContent).toContain('Some parts are closed. This computer was updated.');
+        expect([...must(bar(), 'the line').querySelectorAll('button')].map(b => b.textContent)).not.toContain('Reload');
+      } finally {
+        clock.restore();
+      }
+    });
+
+    test('the page asks only which build the computer is: the list of its parts is not read again, so a lost answer cannot take the page away', async () => {
+      const builds = { app: 2, daemon: 1 };
+      const clock = installManualClock();
+      try {
+        const door = { ...DOOR };
+        const transport = await open({ accounts: { contract: 'older' } }, builds, door);
+        const lists = (): number => transport.paths().filter(path => path.endsWith('/v1/plugins')).length;
+        const before = lists();
+        builds.daemon = 3;
+        Object.assign(door, { behind: false, last: { ok: true, ended: '2026-12-30T15:00:00.000Z' } });
+        await interact(() => clock.advance(31_000));
+        await settle();
+        expect(bar()?.dataset.behindBar).toBe('reload');
+        expect(lists()).toBe(before);
+        expect(document.querySelector('[data-testid="read"]')).not.toBeNull();
+      } finally {
+        clock.restore();
+      }
+    });
+
+    test('the answer to the first askings is lost or still the old build: the page asks again, and the line says so meanwhile', async () => {
+      const builds = { app: 2, daemon: 1 };
+      const clock = installManualClock();
+      try {
+        const door = { ...DOOR };
+        await open({ accounts: { contract: 'older' } }, builds, door);
+        // The computer is newer from now on, yet its first two answers to "which build are you" still say the old one.
+        let reads = 0;
+        Object.defineProperty(builds, 'daemon', {
+          configurable: true,
+          get: () => {
+            reads += 1;
+            return reads <= 2 ? 1 : 3;
+          },
+        });
+        Object.assign(door, { behind: false, last: { ok: true, ended: '2026-12-30T15:00:00.000Z' } });
+        await interact(() => clock.advance(31_000));
+        await settle();
+        expect(bar()?.dataset.behindBar).toBe('update');
+        expect(bar()?.textContent).toContain('Some parts are closed. This computer was updated.');
+        // The page asks again, with an end, and the line turns into the one that says to reload as soon as one answer says it.
+        await interact(() => clock.advance(10_000));
+        await settle();
+        expect(bar()?.dataset.behindBar).toBe('reload');
+        expect(bar()?.textContent).toContain('Some parts are closed until you reload.');
+        expect(reads).toBeLessThan(8);
+      } finally {
+        clock.restore();
+      }
+    });
+  });
+
   test('a computer without the press: the button shows the command', async () => {
     await open({ accounts: { contract: 'older' } }, undefined, { ...DOOR, can: 'line' });
     const how = [...must(bar(), 'the line').querySelectorAll('button')].find(b => b.textContent === 'How to update');
