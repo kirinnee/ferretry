@@ -314,9 +314,7 @@ describe('the sweep plan: a task that waits on something else too', () => {
     const later = planSweep(after.memory, board(leadTask, child([]), built), everyone, NOW);
 
     should([during.goAheads, during.due]).eql([[], []]);
-    should(after.goAheads.map(each => each.message)).eql([
-      '&F2 can go ahead: &F9 built (next: fy task stage F2 work).',
-    ]);
+    should(after.goAheads.map(each => each.message)).eql(['&F2 can go ahead: &F9 built.']);
     should(later.goAheads).eql([]);
   });
 

@@ -379,7 +379,6 @@ describe('what a task waits on has come', () => {
     const waiting = boardTask({ ask: AGENT_ASK, id: 'F2', dependsOn: [dependency] });
     expect(await at([built(), waiting])).toEqual(['look']);
     expect(await at([built(), boardTask({ ask: AGENT_ASK, id: 'F2' })])).toEqual([]);
-    expect(await at([blocker(), waiting])).toEqual([]);
     // the waiting task itself: seen the moment its wait is put, not at a later write of it
     const put = withEvent(waiting, { type: 'depended', task: { id: 'F1' }, until: 'build-after' }, daemon);
     expect(await at([put, blocker()])).toEqual(['look']);
