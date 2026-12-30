@@ -659,15 +659,15 @@ describe('the checks a ferret meets (checks on)', () => {
 
   test('a choice that ends with the line "You asked:" is the same question after he answered it: the same words again are sent back', async () => {
     const topic = await makeTopic('Asked again shed');
-    const asked = todo(topic.id, {
+    const choice = {
       type: 'choice',
       steps: undefined,
       options: [{ label: 'Green' }, { label: 'Grey' }],
       recommended: 'Green',
       why: 'It fits the garden.',
       need: 'You asked: can it do X?',
-    });
-    const made = await makeItem(topic.id, asked);
+    };
+    const made = await makeItem(topic.id, todo(topic.id, choice));
     const before = await read(made.id);
     expect(
       (
@@ -681,11 +681,13 @@ describe('the checks a ferret meets (checks on)', () => {
       'PUT',
       `/v1/agendas/${made.id}`,
       agentIn(LEAD),
-      { etag: (await read(made.id)).etag, item: { ...asked, where: 'The base is level, and dry.' } },
+      // Another sentence in the box (written as the file is made, not as a key of the converted one), the same question.
+      { etag: (await read(made.id)).etag, item: todo(topic.id, { ...choice, where: 'The base is level, and dry.' }) },
       { strict: true },
     );
-    expect(again.status).toBe(400);
-    expect((jsonBody(again) as { error: string }).error).toContain('the owner already answered this');
+    const { error } = jsonBody(again) as { error: string };
+    expect([again.status, error]).toEqual([400, expect.stringContaining('the owner already answered this')]);
+    expect(error).not.toContain('gone');
   });
 
   test('finished: the lines over it stay, and the result is all of "Now"', async () => {
