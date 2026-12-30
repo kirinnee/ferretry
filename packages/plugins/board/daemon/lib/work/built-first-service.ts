@@ -161,7 +161,7 @@ export class BuiltFirstService {
       });
       // The send itself found it stopped: there is no second try, so the owner has it now, unless the Board may not start it (the owner's stop).
       if (outcome === 'stopped' && most === MAX_TOLD && (await this.stoppedFor(ferret)) !== undefined)
-        await this.askOwner(task, kind, who.name, { ...facts, stopped: true });
+        await this.askOwner(task, kind, who.name, facts);
     }
     // Told twice and nothing came of it: a lead that runs is held back by nothing, and the Board says no more (no item, no push). It asks
     // the owner on its own item if it wants his word.
@@ -225,7 +225,7 @@ export class BuiltFirstService {
       if (!(await this.ports.boardOn(name, task.createdAt)) || (await this.ports.skipped(name))) continue;
       const facts = await this.factsOf(task, kind, who);
       if (facts === undefined || (kind === 'work' && facts.noRounds !== undefined)) continue;
-      await this.askOwner(task, kind, who.name, { ...facts, stopped: true });
+      await this.askOwner(task, kind, who.name, facts);
     }
   }
 

@@ -59,6 +59,7 @@ const world = async (
       }),
     },
   );
+  let viewed: AsksApiV2 | undefined;
   const ferrets = new FakeFerrets();
   ferrets.add({ id: LEAD, name: 'nova', folder: FOLDER, runtime: 'haiku-one' as never });
   ferrets.add({ id: HELPER, parent: LEAD, folder: FOLDER });
@@ -66,7 +67,10 @@ const world = async (
   const talk = fakeConversation({ now: () => time.now() });
   const base = await boot({
     store: new StubAsksV2Store(),
-    through: view => through(withAgendas(view)),
+    through: view => {
+      viewed = withAgendas(view);
+      return through(viewed);
+    },
     uses: { conversation: talk },
     realFerrets: { plugins: [rounds] as never, fakes: { ferrets } },
     spawn: (_program, args) => {
@@ -119,7 +123,38 @@ const world = async (
       task: { ...(current as object), work: { kind: 'make', topic: TOPIC, ...block } } as never,
       result: undefined,
     }));
-  return { ...base, id: made.id, machine, talk, turn, again, read, items, press, put, ferrets };
+  /** An item as the Board raised it BEFORE a lead was left to decide: two presses. It stands in Asks still, and can be answered. */
+  const oldItem = async (kind: 'before' | 'work' = 'before') => {
+    await viewed?.raiseAgenda?.(
+      {
+        agenda: {
+          title: 'Not looked at: Badge colour',
+          premise: 'nova changed files in its folder, but the task has no plan you said yes to.',
+          context: '- nova changed files in its folder, but the task has no plan you said yes to.',
+          whereWeAre: 'It stands where it was.',
+          rounds: [
+            {
+              action: {
+                type: 'choice',
+                options: [
+                  { id: 'review', label: 'Have it reviewed', detail: 'You get a short plan for your yes.' },
+                  { id: 'leave-open', label: 'Leave it', detail: 'Nothing moves, and nothing is taken back.' },
+                ],
+                recommended: 'review',
+                why: 'Only the ferret that wrote it has seen it.',
+              },
+              after: 'nova is told what you pressed.',
+            },
+          ],
+          links: { tasks: [made.id], artifacts: [] },
+        },
+        urgency: 1,
+      } as never,
+      { requestId: `old-item-${kind}`, raiseKey: `board.built-first:${made.id}:${kind}` },
+      'f1',
+    );
+  };
+  return { ...base, id: made.id, machine, talk, turn, again, read, items, press, put, ferrets, oldItem };
 };
 
 /** The plan of a small task, sent as its ferret sends it; `decision` is its one line under Decisions. */
@@ -343,16 +378,29 @@ describe('a lead that builds before its task is at work', () => {
     await w.host.stop();
   });
 
-  test('Leave it on an item raised for an ended lead: nothing moves, the task says so, and nobody is asked again', async () => {
+  test('Leave it on an item raised before: nothing moves, the task says so, and nobody is asked again', async () => {
     const w = await world();
-    endsByItself(w);
-    await w.turn(WISH, [edit('src/card.ts')]);
+    await w.oldItem();
     await w.press('leave-open');
     await w.turn('go on', [edit('src/card.ts')]);
     expect(w.items()).toHaveLength(1);
     const task = await w.store.get(w.id as never);
     expect(task?.work.stage).toBe('triage');
     expect(JSON.stringify(task?.history)).toContain('the owner leaves it as it is');
+    await w.host.stop();
+  });
+
+  test('Have it reviewed on an item raised before: its lead is sent for a plan once, and no new item comes', async () => {
+    const w = await world();
+    await w.turn(WISH, [edit('src/card.ts')]);
+    await w.oldItem();
+    const before = (await w.read()).length;
+    await w.press('review');
+    const told = (await w.read()).slice(before);
+    expect(told).toHaveLength(1);
+    expect(told[0]).not.toMatch(/\bloops?\b|\brounds?\b|somebody else/iu);
+    expect(told[0]).toContain('fy task spec --template make');
+    expect(w.items()).toHaveLength(1);
     await w.host.stop();
   });
 
