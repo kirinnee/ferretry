@@ -14,7 +14,7 @@ import type { AskList } from '../../lib/ask-store.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import { ferretOrder } from '../../lib/ferret-order.ts';
 import { ferretPass } from '../../lib/ferret-pass.ts';
-import { inboxRows } from '../../lib/places.ts';
+import { inboxRows, parkedRequestsOf, requestsOf } from '../../lib/places.ts';
 import { Button } from '../../shell.ts';
 import { ferretEnd, REVIEW_FERRET, mayBeMore, putOffOf } from '../deck/deck-end.ts';
 import { PutOffLine } from '../deck/put-off-line.tsx';
@@ -31,7 +31,7 @@ export function FerretEnd({
   /** This ferret's own list, as the number beside the message box counts it. */
   readonly list: AskList;
   readonly onOpen: (row: AskRow) => void;
-  /** Opens this ferret's list, where what he put off stands. */
+  /** Opens this ferret's list, where the items he put off stand. A Request he put off is not in it. */
   readonly onList: (() => void) | undefined;
 }) {
   const daemon = runtime.connection.daemonId;
@@ -44,15 +44,15 @@ export function FerretEnd({
   if (pass?.ended !== true) return null;
   // Whatever the number counts, also an item another ferret raised about this one.
   const needs = ferretOrder(inboxRows(list.rows, 'needs'), []);
+  const later = inboxRows(list.rows, 'later');
   const end = ferretEnd({
     name: ferretLabel(names, ferret) ?? 'this ferret',
     needs,
     skipped: pass.skipped,
-    requests: requests.list.rows.filter(
-      row => row.request !== undefined && row.state === 'open' && row.waiting === 'owner',
-    ).length,
-    unknown: mayBeMore(list, requests.list),
-    putOff: putOffOf(inboxRows(list.rows, 'later')),
+    requests: requestsOf(requests.list.rows).length,
+    // The Requests as they were read at an earlier end say nothing about this one.
+    unknown: mayBeMore(list, requests.list) || (requests.list.readAt ?? 0) < pass.endedAt,
+    putOff: putOffOf([...later, ...parkedRequestsOf(requests.list.rows)]),
   });
   if (end === undefined) return null;
   if (end.kind === 'skipped')
@@ -88,7 +88,7 @@ export function FerretEnd({
       {end.putOff === undefined ? (
         <span>{end.title}</span>
       ) : (
-        <PutOffLine before={end.title} onShow={onList} putOff={end.putOff} />
+        <PutOffLine before={end.title} onShow={later.length === 0 ? undefined : onList} putOff={end.putOff} />
       )}
     </div>
   );

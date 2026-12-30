@@ -15,6 +15,8 @@ interface Pass {
   readonly skipped: ReadonlySet<string>;
   /** He came to the end and has not gone on since. */
   readonly ended: boolean;
+  /** When he came to it (epoch ms): what was read before says nothing about it. */
+  readonly endedAt: number;
   /** The end is news: what asks nothing is said only so long. */
   readonly news: boolean;
 }
@@ -30,7 +32,7 @@ const set = (next: Pass | undefined): void => {
   pass = next;
   for (const listener of listeners) listener();
 };
-const mine = (of: string): Pass => (pass?.of === of ? pass : { of, skipped: NONE, ended: false, news: false });
+const mine = (of: string): Pass => (pass?.of === of ? pass : { of, skipped: NONE, ended: false, endedAt: 0, news: false });
 
 export const ferretPass = {
   subscribe: (listener: () => void): (() => void) => {
@@ -52,7 +54,7 @@ export const ferretPass = {
   },
   /** An answer, a Later or a Skip led to no further item. */
   end: (of: string): void => {
-    set({ ...mine(of), ended: true, news: true });
+    set({ ...mine(of), ended: true, endedAt: Date.now(), news: true });
     timer = setTimeout(() => {
       if (pass?.of === of && pass.news) set({ ...pass, news: false });
     }, NEWS_MS);

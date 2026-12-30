@@ -354,4 +354,28 @@ describe('the end of the deck: what is left open besides', () => {
       restore();
     }
   });
+
+  it('goes by the list once that shows it under Later: one its ferret closed then is not put off any more', async () => {
+    const restore = wide();
+    try {
+      const root = await open(1);
+      await interact(() =>
+        root
+          .querySelector('[data-deck]')
+          ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })),
+      );
+      await spin();
+      const sent = table.world.daemon.asked.find(each => JSON.stringify(each.body ?? {}).includes('snooze'));
+      const until = /\d{4}-\d\d-\d\dT[\d:.]+Z/u.exec(JSON.stringify(sent?.body))?.[0];
+      expect(until).toBeDefined();
+      laterNow = [row(1, { waiting: 'snoozed', ...(until === undefined ? {} : { snoozedUntil: until }) })];
+      await interact(() => live.set([]));
+      expect(done(root)?.querySelector('h2')?.textContent).toBe('1 is put off. It comes back at 9:00 AM tomorrow.');
+      laterNow = [];
+      await interact(() => live.set([]));
+      expect(done(root)?.querySelector('h2')?.textContent).toBe('Your inbox is empty.');
+    } finally {
+      restore();
+    }
+  });
 });
