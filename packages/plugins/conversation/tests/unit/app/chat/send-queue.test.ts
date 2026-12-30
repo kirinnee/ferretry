@@ -3,10 +3,11 @@ import { queuePage, type QueuedMessage, sendPage } from '@ferretry/core-mailbox/
 import { DaemonCallError } from '@ferretry/app';
 import { type CallHandler, fakeClient } from '../../../support/app/fake-client.ts';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
-import type { OutboxEntry } from '../../../../app/composer/send-outbox.ts';
+import type { OutboxEntry, OutboxReach } from '../../../../app/composer/send-outbox.ts';
 import {
   ASK_LIMIT_MS,
   effectiveQueueState,
+  LOOK_LIMIT_MS,
   joinOutbox,
   joinQueue,
   QueueActionError,
@@ -855,6 +856,63 @@ describe('queueActions', () => {
       .cancel({ sendId: 'not-cancelled' })
       .catch(() => undefined);
     expect(takenBackIds().has('not-cancelled')).toBe(false);
+  });
+
+  test('a 409 for an edit that was made already, its answer lost, is "saved": the words the ferret got are looked at first', async () => {
+    const LOOK = 'GET /v1/ferrets/:ferretId/sends/:sendId';
+    const refuse: CallHandler = () => {
+      throw new DaemonCallError(409, 'refused', 'server words');
+    };
+    const edit = async (look: CallHandler, outbox?: Parameters<typeof queueActions>[3]) =>
+      await queueActions(fakeClient({ [PATCH]: refuse, [LOOK]: look }), 's', () => undefined, outbox)
+        .edit({ sendId: 'm1' }, ' new words ')
+        .catch((reason: unknown) => (reason as QueueActionError).kind);
+    const has =
+      (message: string, fate = 'delivered') =>
+      (): unknown => ({ sendId: 'm1', message, fate });
+    expect(await edit(has('new words'))).toBe(true);
+    expect(await edit(has('old words'))).toBe('typed');
+    // It did not go: "saved" would hide that.
+    expect(await edit(has('new words', 'cancelled'))).toBe('typed');
+    expect(await edit(has('new words', 'timed_out'))).toBe('typed');
+    expect(
+      await edit(() => {
+        throw new DaemonCallError(503, 'unreachable', 'server words');
+      }),
+    ).toBe('typed');
+    // The same behind this device's own copy, which puts what the message is about in front of the words.
+    const outbox = {
+      edit: async (_id: string, text: string, ask?: (whole: string) => Promise<OutboxReach>) => {
+        await ask?.(`^A3 ${text.trim()}`);
+        return 'typed' as const;
+      },
+      cancel: async () => 'gone' as const,
+    };
+    expect(await edit(has('^A3 new words'), outbox)).toBe(true);
+    expect(await edit(has('^A3 old words'), outbox)).toBe('typed');
+  });
+
+  test('a computer that refuses the edit and is then silent: the look ends by itself and the edit is too late', async () => {
+    jest.useFakeTimers();
+    try {
+      const looks: AbortSignal[] = [];
+      const silent = {
+        call: async (route: string, given: { readonly signal?: AbortSignal }) => {
+          if (route === PATCH) throw new DaemonCallError(409, 'refused', 'server words');
+          if (given.signal !== undefined) looks.push(given.signal);
+          return await new Promise(() => undefined);
+        },
+      };
+      const asked = queueActions(silent as never, 's', () => undefined)
+        .edit({ sendId: 'm1' }, 'new words')
+        .catch((reason: unknown) => (reason as QueueActionError).kind);
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      jest.advanceTimersByTime(LOOK_LIMIT_MS);
+      expect(await asked).toBe('typed');
+      expect(looks.map(signal => signal.aborted)).toEqual([true]);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test('any other failure is passed on as it came, and no client answers false', async () => {

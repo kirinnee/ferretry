@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
 import { ensureDom, RouterProvider, render, runAsync, settleUntil } from '@ferretry/app/testing';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
+import { showBox } from '../../../../app/composer/instant-send.ts';
+import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { MemoryOutboxBackend } from '../../../../app/composer/send-outbox.ts';
 import {
   createDaemonOutbox,
@@ -186,6 +188,35 @@ describe('QueuePanel', () => {
     expect(edit?.body).toEqual({ text: 'better words' });
     await press('Cancel message');
     expect(client.callsTo(CANCEL)[0]?.params).toEqual({ ferretId: 's1', messageId: 'q1' });
+  });
+
+  test('an edit that comes too late puts the new words into the ferret’s message box and closes the editor', async () => {
+    let shown = '';
+    const gone = showBox(daemonFerretScope(daemonConnection('d1'), 's1'), {
+      read: () => shown,
+      write: words => {
+        shown = words;
+      },
+    });
+    const client = daemon({ '/v1/ferrets/s1/queue': { messages: [queued('q1', 'the first words')] } });
+    client.on(EDIT, () => {
+      throw new DaemonCallError(409, 'send_refused', 'typed');
+    });
+    open(client);
+    await settleUntil(() => rowIds().includes('q1'), 'queue shown', runAsync);
+    const button = (label: string): ReactTestInstance =>
+      (mounted as ReactTestRenderer).root.find(node => node.type === 'button' && text(node) === label);
+    await runAsync(async () => button('Edit').props.onClick());
+    const area = (): ReactTestInstance[] =>
+      (mounted as ReactTestRenderer).root.findAll(
+        node => node.type === 'textarea' && node.props['aria-label'] === 'Message text',
+      );
+    await runAsync(async () => area()[0]?.props.onChange({ target: { value: 'the new words' } }));
+    await runAsync(async () => button('Save').props.onClick());
+    await settleUntil(() => area().length === 0, 'editor closed', runAsync);
+    gone();
+    expect(shown).toBe('the new words');
+    expect(page()).toContain('Your new words are in the message box.');
   });
 
   test('a slower, older answer to the window poll never replaces a newer one that landed first', async () => {
