@@ -49,15 +49,17 @@
   font-size: 15px;
   line-height: 1.4;
 }
-/* The words of the card stand in the card's own flow, so the name beside them and the "More" after them are one line with them. */
-.fy-item-cards .fy-item-card > div,
+/* The words of the card stand in the card's own flow, so the name beside them and the "More" after them are one line with them. The OUTER box of the words stays a box (inline: it holds the height while the words load and takes the focus back); only the inner one is none. */
+.fy-item-cards .fy-item-card > div {
+  display: inline;
+}
 .fy-item-cards .fy-item-card .fy-work-prose {
   display: contents;
 }
 .fy-item-cards .fy-item-card .fy-work-prose > p:last-child {
   display: inline;
 }
-/* "More" ends the last words. A target may be a finger tall (44 px); the line is not taller for it: the press area is the button's own pseudo-element. */
+/* "More" ends the last words. A target may be a finger tall (44 px); the line is not taller for it: the press area is the button's own pseudo-element. It reaches 4 px up (a link or an explained word right over More keeps its own press) and the rest down, where only the air between the cards lies. */
 .fy-item-card > .fy-ask-part__more {
   position: relative;
   display: inline;
@@ -68,7 +70,7 @@
 .fy-item-card > .fy-ask-part__more::after {
   content: '';
   position: absolute;
-  inset: -12px -6px;
+  inset: -4px -6px -19px;
 }
 .fy-item-card__more {
   margin: 4px 0 0;

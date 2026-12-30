@@ -551,7 +551,7 @@ check(
           seen: lines.filter(line => line.bottom <= limit).length,
           cards,
           moreAtEnd: box !== undefined && box.height < 30,
-          press: { up: hit(-21), down: hit(21) },
+          press: { up: hit(-12), farUp: hit(-21), down: hit(21) },
         };
       }, FIRST_SIGHT);
       expect(
@@ -571,8 +571,9 @@ check(
         'three boxes of two lines each',
       ).toBe(true);
       expect(seen.moreAtEnd, '"More" ends the words, on their line').toBe(true);
-      expect(seen.press, 'a press 21 px above and below its middle is still on "More" (44 px)').toEqual({
+      expect(seen.press, 'a press 12 px above and 21 px below its middle is on "More"; 21 px above it is the line over it, not "More" (44 px: 4 up, the rest down)').toEqual({
         up: true,
+        farUp: false,
         down: true,
       });
       expect(run.errors).toEqual([]);
