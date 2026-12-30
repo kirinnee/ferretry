@@ -47,6 +47,8 @@ const PAGE = 100;
 const MAX_CHAIN = 16;
 /** How many rounds a pass makes over a chain: one for each link that has to open before the one in front of it. */
 const ROUNDS = 4;
+/** How long a pass waits for what cannot be read yet, from the start of the daemon. */
+const HOUR_MS = 3_600_000;
 /** The most acts one look reads. */
 const ACTS_MOST = 200;
 
@@ -267,16 +269,14 @@ async function settleJoined(ctx: TopicsContext, id: number, force: boolean): Pro
     const word = await ownersWord(ctx, way, stands?.heard ?? 0, stands === undefined);
     if (word !== undefined) {
       const endFerret = end === undefined ? undefined : ferretOf(end);
-      // An answer that gives a right (the end became a Request, or a yes hangs on it) is told to nobody else, and it does not count: a question that stood with it opens
-      // and is asked by itself; one that only joined stays closed, as the owner's answer there.
+      // An answer that gives a right (the end became a Request, or a yes hangs on it) is told to nobody else, and it does not count, whether the question stood
+      // with it or only joined: it opens and is asked by itself.
       if (
-        end === undefined ||
-        endObject === undefined ||
-        endFerret === undefined ||
-        !(await givesNoRight(store, end, endObject))
+        end !== undefined &&
+        endObject !== undefined &&
+        endFerret !== undefined &&
+        (await givesNoRight(store, end, endObject))
       ) {
-        if (stands === undefined) return nothing('stays');
-      } else {
         const on = word.ask_id === end.id ? end : await store.ask(word.ask_id);
         const body =
           on === undefined ? undefined : on.id === end.id ? endObject : await store.one<ObjectDb>(planObject(on.id));
@@ -533,9 +533,11 @@ export async function reopenPass(
   warn: (message: string) => void = () => undefined,
   most = PAGE,
   /** The daemon's: once a whole look finds nothing opened, handed, later or waiting, it is `quiet` and the pass rests until the daemon starts again. */
-  rest?: { quiet: boolean },
+  rest?: { quiet: boolean; startedAt?: number },
 ): Promise<number> {
   if (rest?.quiet === true) return 0;
+  const now = Date.parse(ctx.deps.clock.now());
+  if (rest !== undefined) rest.startedAt ??= now;
   let changed = 0;
   let unsettled = false;
   const failed = (what: string, id: number, error: unknown): void =>
@@ -587,6 +589,8 @@ export async function reopenPass(
     after = (tied.at(-1) as { id: number }).id;
   }
   // A look that opened nothing, waited for nothing and failed on nothing has seen it all: there is nothing more to do until the next start.
-  if (rest !== undefined && changed === 0 && !unsettled) rest.quiet = true;
+  // What cannot be read (a ferret that is deleted never answers) is waited for the first hour of the daemon, and no longer.
+  if (rest !== undefined && changed === 0 && (!unsettled || now - (rest.startedAt ?? now) >= HOUR_MS))
+    rest.quiet = true;
   return changed;
 }

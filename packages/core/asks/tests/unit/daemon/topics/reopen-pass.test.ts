@@ -646,6 +646,20 @@ describe('an answer that gives a right, and the question it was given to', () =>
 });
 
 describe('a join that did not stand and was answered at its end', () => {
+  test('the end became a Request and the owner approved it: the question opens and hears nothing of the approval', async () => {
+    const { mine, theirs } = await pair();
+    await plainJoin(mine);
+    await write(
+      "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, ?, 'request', '2027-01-02T00:00:00.000Z', 'late')",
+      num(theirs),
+      JSON.stringify({ kind: 'other', default: 'no', yes: ['north'] }),
+    );
+    await answer(theirs);
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('open');
+    expect(await handedOf('mara', theirs)).toEqual([]);
+  });
+
   test('its ferret hears it once, quiet and held, and the question stays closed with the answer to be read', async () => {
     const { mine, theirs } = await pair();
     await plainJoin(mine);
@@ -702,6 +716,19 @@ describe('many at once, and rest', () => {
     expect(await topics.reopenPass(undefined, undefined, rest)).toBe(0);
     expect(await stateOf(mine)).toBe('archived');
     expect(await pass()).toBe(1);
+  });
+
+  test('a ferret that is deleted is waited for the first hour of the daemon and no longer', async () => {
+    const { mine } = await pair();
+    delete facts.mara;
+    const rest = { quiet: false };
+    expect(await topics.reopenPass(undefined, undefined, rest)).toBe(0);
+    expect(rest.quiet).toBe(false);
+    tick += 3601;
+    expect(await topics.reopenPass(undefined, undefined, rest)).toBe(0);
+    expect(rest.quiet).toBe(true);
+    facts.mara = { project: 'garden' };
+    expect(await stateOf(mine)).toBe('archived');
   });
 
   test('a look over many marks that stay is cheap: one look takes this long', async () => {
