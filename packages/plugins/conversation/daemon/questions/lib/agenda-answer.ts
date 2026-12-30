@@ -1,3 +1,4 @@
+import { formWords } from '@ferretry/core-asks/contract';
 import type { Question } from '../../../contract/index.ts';
 import type { StructuredQuestionAnswer } from '../../seams/protocol.ts';
 
@@ -11,10 +12,72 @@ export interface AgendaAnswerSaid {
 }
 
 export type AgendaAnswerMapping =
-  | { readonly ok: true; readonly answers: readonly StructuredQuestionAnswer[] }
+  | {
+      readonly ok: true;
+      readonly answers: readonly StructuredQuestionAnswer[];
+      /** Words that go to the ferret as an ordinary message once the form has gone: the owner's own words beside a pick. */
+      readonly followedBy?: string;
+    }
   | { readonly ok: false; readonly reason: string };
 
-type Asked = Pick<Question, 'options' | 'multiple'>;
+type Asked = Pick<Question, 'options' | 'multiple' | 'header' | 'text'>;
+
+/**
+ * The form the board makes of a question, one field for each question it asks (the first, then each of `more`): the same
+ * fields `questionFields` of the question card builds, so a name is named as the card names it.
+ */
+const fieldsOf = (asked: readonly Asked[]) =>
+  asked.map((each, index) => ({
+    id: String(index + 1),
+    type: 'text',
+    label: each.text.trim() === '' ? 'Your answer' : each.text,
+    ...(each.header === undefined || each.header.trim() === '' ? {} : { name: each.header }),
+  }));
+
+/** What the card's words say for a field left empty, and the text of every line before its value, both taken from `formWords` itself. */
+const SKIPPED = formWords([{ id: '1', type: 'text', label: 'x' }] as never, []).replace(/^1\. x: /u, '');
+const linePrefixes = (asked: readonly Asked[]): readonly string[] =>
+  formWords(fieldsOf(asked) as never, [])
+    .split('\n')
+    .map(line => line.slice(0, line.length - SKIPPED.length));
+
+/**
+ * A form card answered in WORDS (a page that holds no small ids for it sends the card's own numbered lines, `1. Part 1: Blue`,
+ * `(skipped)` for a field left empty, then the typed words after an empty line). Read by the exact shape `formWords` makes of THIS
+ * question — every part in order, by its number and its very name; a value runs to the line that begins the next part (the last
+ * one to the empty line), so a value with a line break is still that value. `undefined` when it does not begin like the shape, so
+ * a reply that merely begins with a number is still a reply; `'refuse'` when it begins exactly like the shape but does not fit it
+ * to its end, because typing the card's own lines into the form as the owner's words is the fault this exists to prevent.
+ */
+function readFormWords(
+  asked: readonly Asked[],
+  text: string,
+): { readonly values: readonly string[]; readonly words: string } | 'refuse' | undefined {
+  const lines = text.split('\n');
+  const prefixes = linePrefixes(asked);
+  if (prefixes.length !== asked.length || prefixes.length === 0) return undefined;
+  const begins = lines[0]?.startsWith(prefixes[0] ?? '\u0000') === true;
+  const values: string[] = [];
+  let at = 0;
+  for (const [index, prefix] of prefixes.entries()) {
+    const line = lines[at];
+    if (line === undefined || !line.startsWith(prefix)) return begins ? 'refuse' : undefined;
+    const next = prefixes[index + 1];
+    const value = [line.slice(prefix.length)];
+    at += 1;
+    while (at < lines.length) {
+      const following = lines[at] ?? '';
+      if (next === undefined ? following === '' : following.startsWith(next)) break;
+      value.push(following);
+      at += 1;
+    }
+    const joined = value.join('\n').trim();
+    values.push(joined === SKIPPED ? '' : joined);
+  }
+  const rest = lines.slice(at);
+  if (rest.length > 0 && rest[0] !== '') return begins ? 'refuse' : undefined;
+  return { values, words: rest.join('\n').trim() };
+}
 
 /**
  * Whether an owner act carries the owner's WORDS for a form: a clarification, a choice, or a form's own values. A
@@ -101,6 +164,24 @@ export function agendaAnswers(question: Question, said: AgendaAnswerSaid): Agend
     return { ok: true, answers: asked.map((each, index) => answerFor(each, values[String(index + 1)] ?? '')) };
   }
   const text = said.text?.trim() ?? '';
+  const form = readFormWords(asked, text);
+  if (form === 'refuse')
+    return {
+      ok: false,
+      reason:
+        'the reply begins like the question’s own numbered lines but does not match all of them, so nothing was typed; send each part again as its own line',
+    };
+  if (form !== undefined) {
+    // The words are the owner's own; the form takes ONE answer for each question, so words are never typed as the
+    // numbered lines they came with, and never dropped: they either are the answer or the answer is refused.
+    const picks = asked.map((each, index) => answerFor(each, form.values[index] ?? ''));
+    if (form.words === '') return { ok: true, answers: picks };
+    // One question, nothing picked: the words are the answer. Otherwise the picks go through the form, and the words follow
+    // as an ordinary message once it has gone (the way the chat sends them), never typed into the form.
+    if (asked.length === 1 && (form.values[0] ?? '') === '')
+      return { ok: true, answers: asked.map(each => answerFor(each, form.words)) };
+    return { ok: true, answers: picks, followedBy: form.words };
+  }
   const [only] = asked;
   if (only !== undefined && asked.length === 1) return { ok: true, answers: [answerFor(only, text)] };
   const parts = numberedAnswers(text, asked.length);

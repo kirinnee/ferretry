@@ -1,4 +1,4 @@
-import { type ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
+import { type ApplyingAnswer, isOwner } from '@ferretry/core-asks/contract/v2';
 import { statusOf, type SessionView } from '@ferretry/core-mailbox/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { err, milliseconds, ok } from '@ferretry/std';
@@ -40,7 +40,7 @@ import { built, type ConversationFeature } from './types.ts';
 export default {
   id: 'questions',
   register: f => {
-    const { kernel, ferrets, asks, clock } = f;
+    const { kernel, ferrets, asks, clock, mailbox } = f;
     /** The one lane of each ferret's `question.json`: its writer, the exact-id clear and the withdrawal (r4 #2). */
     const questionSerial = new KeyedSerialExecutor();
     /** The Agenda's card for each stored question (Asks' source `question`), for either harness: one path. */
@@ -115,6 +115,65 @@ export default {
       }
       await questionAsks.reconcile(stored);
     };
+    /** Words an Agenda answer carried beside its pick, not yet taken by the ferret's queue. */
+    interface OwedWords {
+      readonly ferret: string;
+      readonly by: string;
+      readonly text: string;
+      readonly sendId: string;
+      tries: number;
+    }
+    const owedWords = new Map<string, OwedWords>();
+    /** How many looks (two seconds each) a refused send is tried again, about ten minutes, before it is said on the Agenda. */
+    const WORDS_TRIES = 300;
+    let flushingWords = false;
+    /**
+     * Sends each owed words once the form has gone: under the answerer's own name (the owner's, or a lead's own), with the id made
+     * from the answer, so a repeat never sends them twice. A refused send is tried again at the next look; a ferret that is gone, or
+     * a send that never takes, is said on the Agenda where the owner wrote them.
+     */
+    const flushOwedWords = async (): Promise<void> => {
+      if (flushingWords || owedWords.size === 0) return;
+      flushingWords = true;
+      try {
+        for (const owed of [...owedWords.values()]) {
+          const target = tryParseSessionId(owed.ferret);
+          const lead = isOwner(owed.by) ? undefined : tryParseSessionId(owed.by);
+          // A lead answering is no owner: its words go under its own name, and an answerer that is no ferret sends nothing.
+          const caller =
+            lead !== undefined
+              ? ({ kind: 'ferret', ferret: lead } as const)
+              : ({ kind: 'owner', feature: 'questions' } as const);
+          const sendable = target !== undefined && (isOwner(owed.by) || lead !== undefined);
+          const outcome =
+            !sendable || target === undefined
+              ? ('gone' as const)
+              : await mailbox
+                  .send(target, caller, { message: owed.text, sendId: owed.sendId })
+                  .then(async sent =>
+                    sent.ok
+                      ? ('taken' as const)
+                      : (await ferrets.get(target)) === undefined
+                        ? ('gone' as const)
+                        : ('later' as const),
+                  )
+                  .catch(() => 'later' as const);
+          owed.tries += 1;
+          if (outcome === 'taken') owedWords.delete(owed.sendId);
+          else if (outcome === 'gone' || owed.tries >= WORDS_TRIES) {
+            owedWords.delete(owed.sendId);
+            kernel.log.warn(
+              `conversation could not send the words that went with an answer to the question of ${owed.ferret}`,
+            );
+            // The owner's own words are said to the owner; a lead's words are not his, so the log line is all there is.
+            if (isOwner(owed.by))
+              await questionAsks.wordsLost(owed.ferret, owed.text, owed.sendId).catch(askFailure('say'));
+          }
+        }
+      } finally {
+        flushingWords = false;
+      }
+    };
     /**
      * The owner's answer on the Agenda is typed into the ferret's own question form BEFORE the card counts as answered
      * (the store runs this first). The card's raise key names the ferret and the tool-use id together: the question it
@@ -169,6 +228,13 @@ export default {
         });
         // The Agenda records this answer and resolves the card: nothing is owed.
         deferred.delete(key);
+        // Words beside a pick follow the form as an ordinary message. They are sent AFTER this apply, never inside it (the board
+        // is mid-mutation here), once, under an id made from this answer; a send that is refused is tried again at the watch's looks.
+        if (mapped.followedBy !== undefined) {
+          const sendId = `agenda-words:${answer.answerId}`;
+          owedWords.set(sendId, { ferret: found.ferret, by: answer.by, text: mapped.followedBy, sendId, tries: 0 });
+          setTimeout(() => void flushOwedWords(), 0);
+        }
         return 'applied';
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);
@@ -309,6 +375,8 @@ export default {
         void (async () => {
           // The Agenda first (once after boot, then only what failed before is retried), so a card never waits on a look.
           if (answersDue) await drainAnswers();
+          // Not awaited: one slow send must not hold the look at the questions of every other ferret (one flush runs at a time).
+          void flushOwedWords();
           if (!questionAsksReconciled) {
             if (reconcileWait > 0) reconcileWait -= 1;
             else

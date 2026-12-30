@@ -137,7 +137,15 @@ describe('the input boundary: a key goes only to the form it was meant for', () 
 
     it('accepts a long typed answer the pane cut with an ellipsis, and refuses a different one', () => {
       expect(refusal(claude('Deploy?', ['Yes', 'No', 'Ask the on-…'], 2), typed)).toBeUndefined();
-      expect(refusal(claude('Deploy?', ['Yes', 'No', 'Something else'], 2), typed)).toBe('unbound');
+      expect(refusal(claude('Deploy?', ['Yes', 'No', 'Something else'], 2), typed)).toBe('text-differs');
+    });
+
+    it('waits for words the row has not drawn yet (its placeholder, or only their beginning) and refuses other words at once', () => {
+      expect(refusal(claude('Deploy?', ['Yes', 'No', 'Other'], 2), typed)).toBe('text-not-drawn');
+      expect(refusal(claude('Deploy?', ['Yes', 'No', 'Ask the'], 2), typed)).toBe('text-not-drawn');
+      expect(refusal(claude('Deploy?', ['Yes', 'No', 'Ask the on-call first'], 2), typed)).toBeUndefined();
+      expect(refusal(claude('Deploy?', ['Yes', 'No', 'Ask somebody else'], 2), typed)).toBe('text-differs');
+      expect(refusal(claude('Deploy?', ['Yes', 'No'], 1), typed)).toBe('unbound');
     });
 
     it('still refuses a permission prompt, a different row count, a changed other row and an unreadable cursor', () => {
