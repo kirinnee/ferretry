@@ -66,6 +66,9 @@ export const plantTalk = async (home: string): Promise<void> => {
       name: 'Tal',
       role: 'lead',
       mode: 'interactive',
+      // Started by a person (the owner at the machine), as the daemon's start rules want: a record that does not say who
+      // first started it is treated as started by another ferret and never launches inside the state home.
+      birth: 'person',
       harness: 'claude-code',
       runner: 'tmux',
       runtime: 'claude-default',
