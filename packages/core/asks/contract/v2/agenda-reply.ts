@@ -23,7 +23,7 @@ import { ASK_REFERENCE_SIGIL_CLASS } from '../snapshot/ask-reference.ts';
 import { COMMIT_LABEL, COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import { optionIds } from './item-page.ts';
 import {
-  ANSWER_TAIL,
+  ANSWER_TAILS,
   type AskedPart,
   cutAddedPart,
   fencedWords,
@@ -159,8 +159,8 @@ const itemsNamed = (id: string, title: string): readonly OwnerReplyItem[] => {
 
 /** The title of an answered item, without what the ferret is told behind it when the answer is the owner's own words. */
 const titleAnswered = (title: string, effect: string): string => {
-  const tail = `) (${ANSWER_TAIL}`;
-  return effect === 'clarify' && title.endsWith(tail) ? title.slice(0, -tail.length) : title;
+  const tail = ANSWER_TAILS.map(told => `) (${told}`).find(each => title.endsWith(each));
+  return effect === 'clarify' && tail !== undefined ? title.slice(0, -tail.length) : title;
 };
 
 const readForm = (form: string): ReadForm | undefined => {

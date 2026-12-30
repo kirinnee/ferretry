@@ -4,7 +4,7 @@
  */
 import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { ANSWER_TAIL } from '../../../../contract/v2/reply-part.ts';
+import { ASKED_TAIL } from '../../../../contract/v2/reply-part.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -489,7 +489,7 @@ describe('the owner’s own words instead of a press', () => {
       .db()
       .read<{ payload: string }>("SELECT payload FROM outbox WHERE payload LIKE '%Paint the bench%' LIMIT 5");
     expect(told.ok ? told.value.map(row => (JSON.parse(row.payload) as { text?: string }).text) : told).toEqual([
-      `The owner answered ^${id} (Paint the bench?) (${ANSWER_TAIL}): clarify\nYes, but only the outside.\n\nWhat you asked: Pick one.\nThe choices: Yes | No`,
+      `The owner answered ^${id} (Paint the bench?) (${ASKED_TAIL}): clarify\nYes, but only the outside.\n\nWhat you asked: Pick one.\nThe choices: Yes | No`,
     ]);
     await ok(put(id, got('Paint the bench?', 'The outside is green.')));
     expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
@@ -542,6 +542,20 @@ describe('the owner’s own words instead of a press', () => {
       put(id, pick('Paint the fence?', { where: 'I mean the street side.', need: 'Say yes for the street side.' })),
     );
     expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+  });
+
+  test('a wish of their own on a choice: put again word for word it is refused, and with the new last paragraph their ferret is told of, it is theirs again', async () => {
+    const id = await raise(pick('Paint the ladder?'));
+    await answer(id, words('The footer says 2025.'));
+    const same = await put(id, pick('Paint the ladder?'));
+    expect([same.status, String((jsonBody(same) as { error?: string }).error)]).toEqual([
+      400,
+      expect.stringContaining('already answered this'),
+    ]);
+    expect(await turn(id)).toEqual({ state: 'answered', waiting: 'ferret' });
+    await ok(put(id, pick('Paint the ladder?', { need: 'This is still open: pick one.' })));
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+    expect((await read(id)).agenda.rounds.at(-1)?.reply).toBeUndefined();
   });
 
   test('leave the steps of a list as they were ticked: words finish no step', async () => {
