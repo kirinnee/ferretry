@@ -16,7 +16,8 @@
  *   - several replies:             the first line, then "and 2 more"
  *   - a message that is no reply:  the text as it is (the caller makes it one line and cuts it, as before)
  *
- * What a ferret wrote (a title, the label of the pressed choice) is one line; the person's own words stay whole. The words, or the pick, come first
+ * What a ferret wrote (a title, the label of the pressed choice) is one line and is NEVER cut here: a list masks a row's words from the text as written
+ * and only then cuts it, and a value the vault masks that is cut first is no longer found. The person's own words stay whole. The words, or the pick, come first
  * and the title last, so a caller's cut takes the title. A reply from a text that holds no title is named by what was done alone.
  *
  * Where it is used: a conversation's list row (preview, latest), its Continue panel (last exchanges), the chat search's hit and the Queue page's
@@ -25,9 +26,6 @@
 import { type OwnerReplyPart, readOwnerReply, splitBurst } from '@ferretry/core-asks/contract/v2';
 import { parseMessageAttachments } from '@ferretry/core-mailbox/contract';
 import { typedWordsOf } from './typed-words.ts';
-
-/** A pressed choice's label is shown to this many letters: it is a ferret's, and a long one would push the title off the line. */
-const LABEL_MAX = 60;
 
 /** A button that is not a choice of the item: the word the button itself carries. */
 const BUTTON_WORD: Readonly<Record<string, string>> = {
@@ -40,18 +38,13 @@ const BUTTON_WORD: Readonly<Record<string, string>> = {
 /** A form's lines in the part's words ("1. Colour: red"): what the machine put there when a form was sent. */
 const FORM_LINES = /(?:^|\n)[0-9]+\. /u;
 
-const clipped = (label: string): string => {
-  const one = label.replace(/\s+/gu, ' ').trim();
-  return one.length <= LABEL_MAX ? one : `${one.slice(0, LABEL_MAX - 1).trimEnd()}…`;
-};
-
 /** The pressed button or choice, as the person read it. `undefined` when no button was pressed. */
 const pickedOf = (part: OwnerReplyPart): string | undefined => {
   if (part.nothingAnswered === true) return undefined;
   const button = part.act === undefined ? undefined : BUTTON_WORD[part.act];
   if (button !== undefined) return button;
   if (part.kind !== 'answer') return undefined;
-  if (part.choice !== undefined && part.choice.trim() !== '') return clipped(part.choice);
+  if (part.choice !== undefined && part.choice.trim() !== '') return part.choice.trim();
   return part.unlabelled === undefined ? undefined : 'an option';
 };
 
@@ -68,7 +61,7 @@ const headOf = (part: OwnerReplyPart): string | undefined => {
 
 /** The line of ONE reply: the words if the person typed any, else what was pressed, then the item's title. */
 const lineOfPart = (part: OwnerReplyPart, words: string): string => {
-  const title = part.items.at(0)?.title?.replace(/\s+/gu, ' ').trim() ?? '';
+  const title = part.items.at(0)?.title?.trim() ?? '';
   const named = (head: string): string => (title === '' ? head : `${head}: ${title}`);
   const picked = pickedOf(part);
   if (picked !== undefined) return words === '' ? named(`Picked "${picked}"`) : `${picked}: ${words}`;

@@ -108,15 +108,17 @@ describe('replyLineOf: what a list shows for a reply', () => {
     expect(line.slice(0, 120)).toBe(`${head}${'T'.repeat(120 - head.length)}`);
   });
 
-  test('a long label is cut at 60 letters, a title with a line break is one line', () => {
+  test('a long label is never cut here: a list masks the row from the text as written and cuts after, so a value past the 60th letter is still found', () => {
+    const value = `sk-live-${'x'.repeat(90)}`;
+    const label = `Use the key ${value} please`;
     const long: ReplyItem = {
       ...ITEM,
-      questions: [{ question: 'Q?', choices: [{ id: optionIds(['L'.repeat(100)])[0] ?? '', label: 'L'.repeat(100) }] }],
+      questions: [{ question: 'Q?', choices: [{ id: optionIds([label])[0] ?? '', label }] }],
     };
-    const line = replyLineOf(
-      press({ effect: 'choose', choice: optionIds(['L'.repeat(100)])[0] ?? '' }, long, 'L'.repeat(100)),
-    );
-    expect(line).toBe(`Picked "${'L'.repeat(59)}…": Which bed first`);
+    const line = replyLineOf(press({ effect: 'choose', choice: optionIds([label])[0] ?? '' }, long, label));
+    expect(line).toBe(`Picked "${label}": Which bed first`);
+    // the caller masks the whole value first: nothing of it is left, and nothing of its first letters either
+    expect(line.split(value).join('[secret:KEY]')).toBe('Picked "Use the key [secret:KEY] please": Which bed first');
   });
 });
 
