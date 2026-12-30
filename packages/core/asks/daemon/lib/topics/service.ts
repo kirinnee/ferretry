@@ -132,6 +132,11 @@ export class TopicsService {
     return itemWrites.loneRequests(this.#ctx, ferret);
   }
 
+  /** What to tell a ferret that asked for something beside an item of its own that waits. */
+  besideItem(ferret: string, request?: AskRef) {
+    return itemWrites.besideItem(this.#ctx, ferret, request);
+  }
+
   createItem(...args: Rest<typeof itemWrites.createItem>) {
     return itemWrites.createItem(this.#ctx, ...args);
   }

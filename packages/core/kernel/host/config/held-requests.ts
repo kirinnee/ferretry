@@ -89,6 +89,8 @@ export interface HeldRequestAsks {
     input: { readonly reason: 'approved' | 'refused' },
     meta: { readonly requestId: string },
   ): Promise<void>;
+  /** One sentence for a ferret that asked for something while an item of its own waits for the owner (the contract of Asks). */
+  besideItem?(ferret: string, request?: string): Promise<string | undefined>;
   /** Types one notice into a ferret's pane once (the same `sendId` twice is one message). Present on the kernel's view of Asks. */
   tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;
   find(query: {
@@ -100,6 +102,19 @@ export interface HeldRequestAsks {
   }): Promise<{ readonly rows: readonly { readonly id: string }[]; readonly next: string | null }>;
   show(ref: string): Promise<{ readonly raiseKey?: string; readonly closeReason?: string } | undefined>;
 }
+
+/** The sentence to say beside an ask, or nothing: a word more is never a reason for an ask to fail. */
+export const besideItem = async (
+  asks: HeldRequestAsks | undefined,
+  ferret: string,
+  request?: string,
+): Promise<string | undefined> => {
+  try {
+    return await asks?.besideItem?.(ferret, request);
+  } catch {
+    return undefined;
+  }
+};
 
 /** Asks as the kernel binds it (the same name Asks provides under; the kernel is the needer `kernel`). */
 export const HeldRequestAsksPort = definePort<HeldRequestAsks>('asks.v2');
@@ -416,6 +431,8 @@ export interface HeldRequests {
   writing(by: HeldWriter, path: string): (heldEtag?: string) => void;
   /** Whether the owner can be told: Asks is bound and takes Requests. */
   live(): boolean;
+  /** What to say beside "it is held" to a ferret whose own item waits for the owner too; nothing when Asks cannot say. */
+  beside?(ferret: string): Promise<string | undefined>;
   /** The Request and who made one held edit, for the status view (the author is one sentence the card draws as it is). */
   about(edit: Pick<HeldConfigEdit, 'path' | 'etag'>): {
     readonly ask?: string;
@@ -1008,6 +1025,7 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
       };
     },
     live: () => usable() !== undefined,
+    beside: async ferret => await besideItem(options.asks(), ferret),
     about: edit => {
       const entry = tracked.get(heldKeyOf(edit));
       const author = entry?.author ?? claimedAuthor(edit);

@@ -238,6 +238,8 @@ export function world(acts: RowSettings = {}) {
   };
   return Object.assign(w, {
     store,
+    /** What the daemon's half holds of Asks. */
+    view,
     clock,
     disk,
     state,

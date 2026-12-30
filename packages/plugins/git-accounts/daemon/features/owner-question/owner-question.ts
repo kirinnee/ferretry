@@ -279,6 +279,7 @@ export class OwnerQuestions {
     const asks = this.deps.asks();
     const { kind, words } = question;
     if (asks === undefined) return { yes: false, sentence: words.noAgenda };
+    let isNew = false;
     const hold = question.book.hold(async current => {
       const row = current === undefined ? undefined : await asks.show(current as AskId);
       // A yes already spent buys nothing more (the send may have failed): the owner is asked again.
@@ -295,6 +296,7 @@ export class OwnerQuestions {
       const full = question.book.full?.();
       if (full !== undefined) throw new NoRoom(full);
       const once = randomUUID();
+      isNew = true;
       return String(
         await asks.raise(question.raise, {
           requestId: `${kind.name}:${once}`,
@@ -321,7 +323,15 @@ export class OwnerQuestions {
       const answer = await this.#look(asks, question, raised);
       if (answer !== undefined && (answer.yes || answer.waiting !== true)) return answer;
     }
-    return { yes: false, sentence: words.waiting(raised), waiting: true, ask: raised };
+    // Said once, with the first answer: an item of the same ferret that waits too may be about this very thing.
+    const beside = isNew ? await this.#beside(asks, question, raised) : '';
+    return { yes: false, sentence: `${words.waiting(raised)}${beside}`, waiting: true, ask: raised };
+  }
+
+  async #beside(asks: AsksApiV2, { raise }: OwnerQuestion, raised: string): Promise<string> {
+    if (raise.about?.kind !== 'ferret') return '';
+    const said = await asks.besideItem?.(raise.about.ref, raised as AskId).catch(() => undefined);
+    return said === undefined ? '' : ` ${said}`;
   }
 
   /** What stands on the question right now; `undefined` when nothing that says something does. */

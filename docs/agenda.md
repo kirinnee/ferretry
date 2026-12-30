@@ -1200,6 +1200,10 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   its window: the item only counts it, takes no "Got it" while one waits, and stays with him until he read it: a press on the item itself is its "Got it" too, one in the window (or a Request that ran out) is not. A ferret can show only its own Requests and its helpers';
   any other number is refused with one sentence that does not say whether it exists. `GET /v1/agendas/:id` gives `requests: [{id, state, ended?: {said, at, by}}]`:
   numbers and how each ended, never its words. `contract/v2/request-end.ts` owns how an end is read from the record.
+- **One deed is asked once** (`topics/lone-request.ts`). A ferret that raises an item while a Request of its own waits on no item is sent back ONCE for that Request, with the line to write; the
+  same item again goes through. The other way round, an item first and then the Request, the answer to what it asked for (a command or a merge, a setting, a plugin) names its open item beside it
+  (`besideItem` of `asks.v2`, one sentence for every door). The program joins nothing by itself: only the ferret knows whether both are about one thing. GAP: a command the coding agent itself asks for
+  has no answer to say it in.
 - **An item holds the yes to what it shows.** The Board's question about a spec or a design (raise key `board.spec:F12:v4`, `board.design:F12:v2`) stands on the open
   item of that task's ferret that is about the task, whichever of the two came first, and is then no row of its own in any list or count. An item is about a task when it shows its spec or design
   in a tab (`from-work: spec`), links it (`links: {tasks: [F12]}`), or links none and names that ONE task in its words as `&F12`; of several the one with the tab has it, then the one about the fewest tasks,

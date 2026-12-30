@@ -491,6 +491,10 @@ export default implementDaemon(manifest, {
           ...(needer.id === 'board' ? { addFact: (ref, fact, meta) => topics.addFact(ref, fact, meta) } : {}),
           raiseRequest: (input, meta) => requests.raise(needer.id, input, meta),
           endRequest: (ref, reason, meta) => requests.end(needer.id, ref, reason, meta),
+          besideItem: async (ferret, request) =>
+            hooks.provider(AgendaModes, 'agenda') === 'unavailable'
+              ? undefined
+              : await topics.besideItem(ferret, request),
           requestPush: ref => requests.push(ref),
           // The permission gate: with the Topics plugin off, no topic has a stored permission to read (it counts as `ask`) and none is applied.
           topicFields: async topic => (topicsLive() ? await fields.topicFields(topic) : undefined),

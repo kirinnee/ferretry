@@ -5,7 +5,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { AskId } from '../../../../contract/v2/index.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
-import { loneRequestSentence, saysWhichRequest } from '../../../../daemon/lib/topics/lone-request.ts';
+import {
+  besideItemSentence,
+  loneRequestSentence,
+  saysWhichRequest,
+} from '../../../../daemon/lib/topics/lone-request.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { agentIn, jsonBody, routeDispatcher } from '../routes/support.ts';
@@ -14,9 +18,10 @@ const WREN = 'f-wren';
 const now = () => '2026-12-30T18:00:00.000Z';
 let rig: AsksRig;
 let door: ReturnType<typeof routeDispatcher>;
+let topics: TopicsService;
 beforeEach(async () => {
   rig = await asksRig({ now: now as never });
-  const topics = new TopicsService({
+  topics = new TopicsService({
     store: rig.store(),
     asks: rig.service(),
     clock: { now: now as never },
@@ -100,6 +105,47 @@ describe('an item raised while a yes of the same ferret waits', () => {
     await request('git-accounts', 'git-accounts.signed-out:1');
     await request('git-accounts', 'gh-ask:ab3:1', 'f-tal');
     expect((await add('The garden can open')).status).toBeLessThan(300);
+  });
+});
+
+describe('a Request made while an item of the same ferret waits', () => {
+  test('is told with the item, the number and the commands; not once that item shows it', async () => {
+    const made = await add('The garden can open');
+    const own = /A\d+/u.exec(made.said)?.[0] ?? 'no item';
+    const waits = await request();
+    const said = await topics.besideItem(WREN, waits);
+    expect(said).toContain(`Your item ${own} ("The garden can open") waits for the owner too. Is it about this?`);
+    expect(said).toContain(
+      `fy agenda show ${own} --yaml > f, add {id: yes, from-request: ${waits}} to its tabs, fy agenda put ${own} --file f.`,
+    );
+    expect(await topics.besideItem('f-tal', waits)).toBeUndefined();
+    await add('The push of the garden', { tabs: [{ id: 'push', 'from-request': waits }] });
+    // The one that shows it is not named; the other still is.
+    expect(await topics.besideItem(WREN, waits)).toBe(said as string);
+  });
+
+  test('says nothing beside no item, nor beside one that shows it or is no item of its own words', async () => {
+    const waits = await request();
+    expect(await topics.besideItem(WREN, waits)).toBeUndefined();
+    expect((await add('The garden can open', { tabs: [{ id: 'push', 'from-request': waits }] })).status).toBeLessThan(
+      300,
+    );
+    expect(await topics.besideItem(WREN, waits)).toBeUndefined();
+  });
+
+  test('has no number of a held setting yet: it says when `waiting` finds it, and names the others by number', () => {
+    expect(besideItemSentence([], undefined)).toBeUndefined();
+    const said = besideItemSentence(
+      [
+        { ref: 'A12', title: 'x'.repeat(100) },
+        { ref: 'A9', title: 'Gate' },
+        { ref: 'A8', title: 'Pond' },
+      ],
+      undefined,
+    );
+    expect(said).toContain(`("${'x'.repeat(79)}…") waits for the owner too (so do A9, A8).`);
+    expect(said).toContain('asked once, in two minutes: the request is made by then: fy agenda show A12');
+    expect(said).toContain('add {id: yes, from-request: waiting} to its tabs');
   });
 });
 

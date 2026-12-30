@@ -70,6 +70,13 @@ const settings = (more: Partial<Parameters<typeof world>[0]> = {}) =>
 const MORE = [{ path: 'limits.yaml', key: ['fleet', 'memoryMax'], value: '40G' }];
 
 describe('an ask for settings changes nothing, and shows every line', () => {
+  test('an item of the same ferret that waits too is named beside the answer', async () => {
+    const w = await settings();
+    w.state.waitsToo = true;
+    expect(await w.set(MORE)).toEndWith('and do not ask again. Your item A5 waits too (ferret-wren, A1).');
+    w.stop();
+  });
+
   test('what it says now, what it would say, what it loosens; the item and its chat; no value in the item', async () => {
     const w = await settings();
     expect(await w.set(MORE)).toContain('Asked the owner to change limits.yaml. Nothing has changed yet.');

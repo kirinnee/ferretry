@@ -403,6 +403,7 @@ describe('config_read / config_validate / config_write', () => {
           return etag => void told.push(`settled ${etag ?? 'none'}`);
         },
         live: () => true,
+        beside: async ferret => `Your item A5 waits too, ${ferret}.`,
         about: edit =>
           edit.path === 'voice.yaml'
             ? { ask: 'A7', madeByLine: 'Made by the ferret :wren.' }
@@ -423,7 +424,10 @@ describe('config_read / config_validate / config_write', () => {
       `settled ${answer.etag as string}`,
     ]);
     expect(answer.summary).toContain('so it is held; the earlier version stays in effect until the owner decides');
-    expect(answer.summary).toContain('The owner has been asked to confirm it in Settings.');
+    // An item of the same ferret that waits too may be about this: it is said beside the answer.
+    expect(answer.summary).toEndWith(
+      'The owner has been asked to confirm it in Settings. Your item A5 waits too, wren.',
+    );
     expect(answer.summary).not.toContain('--confirms');
     expect(answer.summary).not.toContain('agenda add');
     expect(fs).toBeDefined();

@@ -112,7 +112,13 @@ export async function world(options: Options = {}) {
   const told: { ferret: string; text: string; sendId: string }[] = [];
   const dismissed = new Set<string>();
   const standing: Record<string, 'here' | 'away' | 'ended' | 'gone'> = { [WREN]: 'here', [HERON]: 'here' };
-  const state = { nowMs: options.nowMs ?? Date.parse('2026-12-29T18:00:00Z'), tellFails: false, changes: 0 };
+  const state = {
+    nowMs: options.nowMs ?? Date.parse('2026-12-29T18:00:00Z'),
+    tellFails: false,
+    changes: 0,
+    waitsToo: false,
+    besideFails: false,
+  };
   const timers = new Set<() => void>();
   /** The timers with the moment they are due: `advance` runs only the due ones, as a clock does. */
   const timed = new Map<() => void, number>();
@@ -120,6 +126,10 @@ export async function world(options: Options = {}) {
     raiseRequest: async input => {
       raised.push(input);
       return { id: `A${String(raised.length)}` };
+    },
+    besideItem: async (ferret, request) => {
+      if (state.besideFails) throw new Error('asks is busy');
+      return state.waitsToo ? `Your item A5 waits too (${ferret}, ${request}).` : undefined;
     },
     endRequest: async (ref, reason) => {
       ended.push(ref);

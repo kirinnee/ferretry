@@ -440,6 +440,18 @@ describe('POST /v1/config/confirm', () => {
     expect(w.asked.at(-1)).toMatchObject({ plugin: 'updates', path: 'updates.yaml', act: 'confirm' });
   });
 
+  test('pressed once more after the yes, or answered no then, it does nothing: what is in effect stays', async () => {
+    const w = world();
+    const { etag } = await heldRaise(w);
+    const press = async (route: 'POST /v1/config/confirm' | 'POST /v1/config/discard') =>
+      json(await w.handlers[route](call(request('POST', [], { path: 'updates.yaml', etag }))));
+    expect(await press('POST /v1/config/confirm')).toEqual({ path: 'updates.yaml', confirmed: true });
+    expect(await press('POST /v1/config/confirm')).toEqual({ path: 'updates.yaml', confirmed: false });
+    expect(await press('POST /v1/config/discard')).toEqual({ path: 'updates.yaml', discarded: false });
+    expect(w.files.port('updates').file(updatesDef)).toMatchObject({ limit: 50 });
+    expect(w.files.held()).toEqual([]);
+  });
+
   test('R-0274 an edit that moved on disk after the review, with the SAME 12-character etag prefix, is never confirmed', async () => {
     // Two texts whose etags under TEST_ETAG_KEY agree on the first 12 hex characters (a birthday search on 48 bits).
     const reviewed = 'limit: 6\nnote: a8776176\n';

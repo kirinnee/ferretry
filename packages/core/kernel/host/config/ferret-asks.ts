@@ -42,7 +42,7 @@ import type { ConfigFileRead, ConfigFilesWriter, Log } from '../../contract/port
 import type { z } from 'zod';
 import { hideCredentialValues } from './held-for-agents.ts';
 import type { HeldRequestAsks, HeldRequestInput } from './held-requests.ts';
-import { HIDDEN_SENTENCE, safeSentence } from './held-requests.ts';
+import { besideItem, HIDDEN_SENTENCE, safeSentence } from './held-requests.ts';
 import { currentActor, currentStanding } from '../call-scope.ts';
 import { rankOf } from './confirm-set.ts';
 import { pathsOf, type PreparedFile, prepareSettings } from './ferret-ask-settings.ts';
@@ -735,11 +735,15 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
     return undefined;
   };
 
-  const put = async (row: FerretAskRow): Promise<void> => {
+  /** Answers what to say beside "asked": an item of the same ferret that waits too may be about this very thing. */
+  const put = async (row: FerretAskRow): Promise<string> => {
     await save({ ...state, asks: [...state.asks, row] });
     await raiseItem(row);
     sources.changed(openCount());
     lookSoon();
+    const { item } = state.asks.find(other => other.id === row.id) ?? row;
+    const beside = item === undefined ? undefined : await besideItem(sources.asks(), row.ferret, item);
+    return beside === undefined ? '' : ` ${beside}`;
   };
 
   const askSettings: FerretAsks['askSettings'] = async (input, ferret) =>
@@ -757,8 +761,8 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
       };
       const waits = mayStand(row);
       if (waits !== undefined) return waits;
-      await put(row);
-      return `Asked the owner to change ${paths}. Nothing has changed yet. You are told the answer: go on with what you can do without it, and do not ask again.`;
+      const beside = await put(row);
+      return `Asked the owner to change ${paths}. Nothing has changed yet. You are told the answer: go on with what you can do without it, and do not ask again.${beside}`;
     });
 
   const ask: FerretAsks['ask'] = async (input, ferret) =>
@@ -798,9 +802,9 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
       const row: PluginsRow = { ...common(ferret, why), wish: 'plugins', asked, ids: [...ids], to };
       const waits = mayStand(row);
       if (waits !== undefined) return waits;
-      await put(row);
+      const beside = await put(row);
       const others = ids.filter(id => !asked.includes(id));
-      return `Asked the owner to turn ${names(asked)} ${to}${others.length === 0 ? '' : ` (with ${names(others)})`}. Nothing has changed yet, and it takes a restart of the machine after the yes, which is the owner's too. You are told the answer: go on with what you can do without it, and do not ask again.`;
+      return `Asked the owner to turn ${names(asked)} ${to}${others.length === 0 ? '' : ` (with ${names(others)})`}. Nothing has changed yet, and it takes a restart of the machine after the yes, which is the owner's too. You are told the answer: go on with what you can do without it, and do not ask again.${beside}`;
     });
 
   const markRow = async (row: FerretAskRow, phase: FerretAskRow['phase']): Promise<void> =>

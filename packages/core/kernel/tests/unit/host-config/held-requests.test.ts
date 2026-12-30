@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { HeldConfig, Log } from '../../../contract/ports.ts';
 import {
+  besideItem,
   HELD_KEY_PREFIX,
   RETRY_MS,
   HIDDEN_SENTENCE,
@@ -168,6 +169,23 @@ const settle = async (): Promise<void> => {
 const settleLong = async (): Promise<void> => {
   for (let turn = 0; turn < 400; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
 };
+
+describe('an item of the ferret that waits too', () => {
+  test('is Asks’ own sentence; an Asks that knows none, fails or is not there says nothing', async () => {
+    const asks = (besideItem?: HeldRequestAsks['besideItem']) => ({ ...fakeAsks(), besideItem }) as HeldRequestAsks;
+    const said = async (ferret: string, request?: string) => `${ferret} ${request ?? 'no number'}`;
+    expect(await besideItem(asks(said), 'wren')).toBe('wren no number');
+    expect(await besideItem(asks(said), 'wren', 'A1')).toBe('wren A1');
+    expect(await besideItem(asks(), 'wren')).toBeUndefined();
+    expect(await besideItem(undefined, 'wren')).toBeUndefined();
+    expect(
+      await besideItem(
+        asks(async () => Promise.reject(new Error('busy'))),
+        'wren',
+      ),
+    ).toBeUndefined();
+  });
+});
 
 describe('the Request for one held edit', () => {
   test('is a Requests-place loosened-limit Request that never expires, defaults to no yes and recommends Refuse', () => {

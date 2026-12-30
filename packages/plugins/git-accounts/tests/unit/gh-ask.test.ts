@@ -13,6 +13,33 @@ const RELEASE = ['release', 'create', 'v2', '--notes', 'New things'];
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
 
+describe('an item of the same ferret that waits for the owner too', () => {
+  test('is named once, with the first answer, and with the number of the question', async () => {
+    const w = world();
+    const asked: string[] = [];
+    Object.assign(w.view, {
+      besideItem: async (ferret: string, request: string) => {
+        asked.push(`${ferret} ${request}`);
+        return 'Your item A5 waits too.';
+      },
+    });
+    expect(await w.gh(RELEASE)).toEqual({
+      refused: expect.stringMatching(/^Still waiting.* Your item A5 waits too\.$/u),
+    });
+    const again = (await w.gh(RELEASE)) as { refused: string };
+    expect(again.refused).toStartWith('Still waiting');
+    expect(again.refused).not.toContain('A5');
+    expect(asked).toEqual([`willow ${w.last()?.id}`]);
+  });
+
+  test('that cannot be read is no reason for the question to fail', async () => {
+    const w = world();
+    Object.assign(w.view, { besideItem: async () => Promise.reject(new Error('busy')) });
+    expect(await w.gh(RELEASE)).toEqual({ refused: expect.stringContaining('Still waiting') });
+    expect(w.open()).toHaveLength(1);
+  });
+});
+
 describe('a yes lets exactly the command through that was shown, once', () => {
   /** Every command that can be asked, and what is sent after the yes. */
   const COMMANDS: readonly (readonly [readonly string[], readonly string[]])[] = [

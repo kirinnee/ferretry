@@ -30,6 +30,15 @@ describe('an ask changes nothing', () => {
     w.stop();
   });
 
+  test('an item of the same ferret that waits too is named beside the answer, with the number of this one; Asks that cannot say is no reason to fail', async () => {
+    const w = await world();
+    w.state.waitsToo = true;
+    expect(await w.wish(['board'])).toEndWith(`and do not ask again. Your item A5 waits too (${WREN}, A1).`);
+    w.state.besideFails = true;
+    expect(await w.wish(['packs'], 'on', HERON)).toEndWith('and do not ask again.');
+    w.stop();
+  });
+
   test('the same wish again is the open ask; another wish of the same ferret waits its turn; another ferret does not ask it twice', async () => {
     const w = await world();
     await w.wish(['board']);

@@ -170,6 +170,12 @@ export interface AsksApiV2 {
    * (`joined`; `covered` when a yes already given covers the late joiner). Any other caller is refused. While topics are off it has no topic.
    */
   raiseRequest?(input: RequestRaiseInput, meta: RequestMeta): Promise<RequestRaised>;
+  /**
+   * One sentence for a ferret that asked for something just now while an item of its own waits for the owner: is that item about this very thing, then it shows
+   * the request there and the owner is asked once. `request` is the number of what it asked, when it has one already. The caller says it beside its own answer.
+   * `undefined`: no such item, or no Agenda. Absent on an older Asks.
+   */
+  besideItem?(ferret: string, request?: AskRef): Promise<string | undefined>;
   /** A Request ends because its cause did (a reset, a signed-in-elsewhere): closed by its raiser with the reason written on it. */
   endRequest?(ref: AskRef, reason: EndReason, meta: RequestMeta): Promise<RequestEnded>;
   /**

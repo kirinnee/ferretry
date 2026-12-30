@@ -447,6 +447,15 @@ export const planLoneRequests = (ferret: string): Plan => ({
   params: [ferret],
 });
 
+/** The items a ferret wrote itself that wait for the owner and show no Request that waits, the newest first: one of them may be about a Request made just now. */
+export const planOwnWaiting = (ferret: string): Plan => ({
+  sql: `SELECT a.id, a.title FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id
+        WHERE a.raiser = ?1 AND a.state = 'open' AND a.waiting IS NOT 'ferret' AND a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL
+          AND json_type(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.page') IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM raise_keys s WHERE ${showing('a.id')}) ORDER BY a.id DESC LIMIT 4`,
+  params: [ferret],
+});
+
 /** The ferrets one Request belongs to by the same rule: whose it is, and each that waits on it. */
 export const planFerretsOfRequest = (request: number): Plan => ({
   sql: `SELECT ${BELONGS_TO} AS ferret FROM asks WHERE id = ?1 UNION SELECT j.value FROM ask_requests w, json_each(CASE WHEN json_valid(w.request_json) THEN w.request_json ELSE '{}' END, '$.waiting') j WHERE w.ask_id = ?1`,

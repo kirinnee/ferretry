@@ -57,8 +57,8 @@ import { pointerProblem } from './pointer-step.ts';
 import { idNumber, idText } from '../store/rows.ts';
 import { storableText, UNSTORABLE_TEXT_MESSAGE } from '../../../contract/v2/text.ts';
 import { COUNTS_AS_OPEN, MAX_OPEN_PER_FERRET } from '../store/statements.ts';
-import { planLone, planLoneRequests } from '../hung/statements.ts';
-import type { LoneRequest } from './lone-request.ts';
+import { planLone, planLoneRequests, planOwnWaiting } from '../hung/statements.ts';
+import { besideItemSentence, type LoneRequest } from './lone-request.ts';
 import { type ObjectDb, type ObjectWrite, planObject, tickPage, wordingOfObject } from './statements.ts';
 import {
   reused,
@@ -819,4 +819,17 @@ export async function loneYes(
 export async function loneRequests(ctx: TopicsContext, ferret: string): Promise<readonly LoneRequest[]> {
   const rows = await ctx.deps.store.rows<{ readonly id: number; readonly title: string }>(planLoneRequests(ferret));
   return rows.map(({ id, title }) => ({ ref: idText(id), title }));
+}
+
+/** What to tell a ferret that asked for something just now while an item of its own waits: it may be about that very thing. */
+export async function besideItem(
+  ctx: TopicsContext,
+  ferret: string,
+  request: AskRef | undefined,
+): Promise<string | undefined> {
+  const rows = await ctx.deps.store.rows<{ readonly id: number; readonly title: string }>(planOwnWaiting(ferret));
+  return besideItemSentence(
+    rows.map(({ id, title }) => ({ ref: idText(id), title })),
+    request,
+  );
 }

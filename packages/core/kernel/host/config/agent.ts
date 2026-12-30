@@ -45,7 +45,7 @@ export interface AgentConfigSources {
   /** An instant as an ISO string. */
   now(): string;
   /** The raiser of the owner's Requests for held edits; absent: the owner is not told by the daemon. */
-  readonly held?: Pick<HeldRequests, 'writing' | 'live' | 'about'>;
+  readonly held?: Pick<HeldRequests, 'writing' | 'live' | 'about' | 'beside'>;
 }
 
 const NOT_A_FILE =
@@ -242,14 +242,16 @@ export function agentConfig(sources: AgentConfigSources): AgentConfig {
     switch (outcome.kind) {
       case 'written':
         return { summary: `Wrote ${path}; it is in effect.`, etag: outcome.etag };
-      case 'held':
+      case 'held': {
+        const live = sources.held?.live() === true;
+        const beside = live && ferret !== undefined ? await sources.held?.beside?.(ferret) : undefined;
         return {
-          summary:
-            sources.held?.live() === true
-              ? `Wrote ${path}, but it loosens what this machine allows (${outcome.sentences.join('; ')}), so it is held; the earlier version stays in effect until the owner decides. The owner has been asked to confirm it in Settings.`
-              : `Wrote ${path}, but it loosens what this machine allows (${outcome.sentences.join('; ')}), so it waits for the owner to confirm it; the earlier version stays in effect until then. Only the owner confirms it: in Settings › Files with a passkey, or with ${sources.binary} config confirm ${path} at the machine. Nothing you run confirms it, and the owner is not told by itself: ask them to look with a to-do, never an item whose answer reads as an approval (a sub-ferret tells its lead instead):\n${lookAtHeld(sources.binary, path)}`,
+          summary: live
+            ? `Wrote ${path}, but it loosens what this machine allows (${outcome.sentences.join('; ')}), so it is held; the earlier version stays in effect until the owner decides. The owner has been asked to confirm it in Settings.${beside === undefined ? '' : ` ${beside}`}`
+            : `Wrote ${path}, but it loosens what this machine allows (${outcome.sentences.join('; ')}), so it waits for the owner to confirm it; the earlier version stays in effect until then. Only the owner confirms it: in Settings › Files with a passkey, or with ${sources.binary} config confirm ${path} at the machine. Nothing you run confirms it, and the owner is not told by itself: ask them to look with a to-do, never an item whose answer reads as an approval (a sub-ferret tells its lead instead):\n${lookAtHeld(sources.binary, path)}`,
           etag: outcome.etag,
         };
+      }
       case 'conflict':
         return { summary: `Nothing was written: ${path} changed since it was read; read it again and redo the edit.` };
       case 'refused': {
