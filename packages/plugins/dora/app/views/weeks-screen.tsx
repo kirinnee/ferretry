@@ -8,7 +8,7 @@ import { endpointsClient, type PluginClient, type ScreenProps } from '@ferretry/
 import { type ReactNode, useMemo } from 'react';
 import { DoraEndpoints, type Week, type Weeks } from '../../contract/index.ts';
 import { onThisMachine } from '../lib/address.ts';
-import { medianText, weekFacts, weekTitle } from '../lib/week-words.ts';
+import { medianText, weekFacts, weeksShown, weekTitle } from '../lib/week-words.ts';
 import { lengthText } from '../lib/words.ts';
 
 type Client = Pick<PluginClient, 'call'>;
@@ -44,13 +44,17 @@ function WeekRow({ week, back }: { readonly week: Week; readonly back: number })
 }
 
 function Body({ weeks }: { readonly weeks: Weeks }): ReactNode {
+  const shown = weeksShown(weeks.weeks);
   return (
     <>
       <ol className="fy-weeks__list">
-        {weeks.weeks.map((week, back) => (
+        {shown.map((week, back) => (
           <WeekRow back={back} key={week.to} week={week} />
         ))}
       </ol>
+      {shown.length === weeks.weeks.length ? null : (
+        <p className="fy-weeks__fact">Nothing was finished in the {weeks.weeks.length - shown.length} weeks before.</p>
+      )}
       {weeks.notes.map(note => (
         <p className="fy-weeks__fact" key={note}>
           {note}

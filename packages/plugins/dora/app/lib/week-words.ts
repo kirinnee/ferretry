@@ -8,6 +8,10 @@ const day = (at: string): string => new Date(at).toLocaleDateString('en-US', { m
 export const weekTitle = (week: Pick<Week, 'from' | 'to'>, back: number): string =>
   back === 0 ? 'Last 7 days' : `${day(week.from)} to ${day(week.to)}`;
 
+/** The weeks worth a row: up to the oldest one in which something was finished, and the newest always. */
+export const weeksShown = <W extends Pick<Week, 'finished'>>(weeks: readonly W[]): readonly W[] =>
+  weeks.slice(0, Math.max(1, weeks.findLastIndex(({ finished }) => finished > 0) + 1));
+
 /** How long they took: the one itself, else the middle one. */
 export const medianText = (count: number, ms: number): string =>
   count === 1 ? `in ${lengthText(ms)}` : `half of them within ${lengthText(ms)}`;

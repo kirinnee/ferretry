@@ -1,6 +1,7 @@
 .fy-weeks {
   max-width: 44rem;
-  padding: var(--gap-md);
+  padding: calc(var(--gap-md) * 2) var(--gap-md);
+  background: var(--surface);
 }
 .fy-weeks h1,
 .fy-weeks h2 {
@@ -43,6 +44,10 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--gap-sm);
-  min-height: 44px;
   overflow-wrap: anywhere;
+}
+.fy-weeks a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
 }

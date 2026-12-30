@@ -31,6 +31,9 @@ const weeks: Weeks = {
       slowest: [{ id: 'F7', title: 'Paint the garden door', ms: 28 * HOUR }],
     },
     { ...quiet, from: '2026-11-02T12:00:00.000Z', to: '2026-11-09T12:00:00.000Z' },
+    { ...quiet, finished: 1, medianMs: HOUR, from: '2026-10-26T12:00:00.000Z', to: '2026-11-02T12:00:00.000Z' },
+    { ...quiet, from: '2026-10-19T12:00:00.000Z', to: '2026-10-26T12:00:00.000Z' },
+    { ...quiet, from: '2026-10-12T12:00:00.000Z', to: '2026-10-19T12:00:00.000Z' },
   ],
   notes: ['One thing is not in it.'],
 };
@@ -55,10 +58,12 @@ describe('the page of the last weeks', () => {
     const { box, asked } = await open([weeks]);
     expect(asked).toEqual([['GET /v1/dora/tasks/:taskId/weeks', { taskId: 'F7' }]]);
     const rows = [...box.querySelectorAll('.fy-weeks__list > li')].map(row => row.textContent);
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     for (const words of ['Last 7 days', '2 finished', 'half of them within 5 h', 'Paint the garden door', '1 day 4 h'])
       expect(rows[0]).toContain(words);
     expect(rows[1]).toContain('Nothing was finished.');
+    expect(rows[2]).toContain('in 1 h');
+    expect(box.textContent).toContain('Nothing was finished in the 2 weeks before.');
     expect(box.textContent).toContain('One thing is not in it.');
     expect([...box.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual(['/task/F7', '/task/F7']);
   });
