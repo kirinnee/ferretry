@@ -215,25 +215,50 @@ const samples = async (): Promise<{ pressed: number; log: Sample[] }> =>
     return { pressed: lr.pressed, log: lr.log };
   });
 
-const brief = (text: string): string => {
-  try {
-    const json = JSON.parse(text) as { sends?: { sendId: string; fate?: string; queue?: { state?: string } }[] };
-    if (json.sends !== undefined)
-      return `[${json.sends.map(send => `${send.sendId.slice(-8)}:${send.fate ?? '?'}:${send.queue?.state ?? '-'}`).join(' ')}]`;
-  } catch {
-    /* not JSON: the text itself */
-  }
-  return text.replace(/\s+/gu, ' ').slice(0, 220);
+const pick = (object: Record<string, unknown>, keys: readonly string[]): string =>
+  keys
+    .map(key => {
+      const value = object[key];
+      const shown =
+        typeof value === 'string'
+          ? key.toLowerCase().includes('id')
+            ? value.slice(-8)
+            : value.slice(11, 23)
+          : JSON.stringify(value);
+      return `${key}=${shown ?? '-'}`;
+    })
+    .join(' ');
+const firstArray = (json: unknown): Record<string, unknown>[] => {
+  if (Array.isArray(json)) return json as Record<string, unknown>[];
+  if (typeof json === 'object' && json !== null)
+    for (const value of Object.values(json)) if (Array.isArray(value)) return value as Record<string, unknown>[];
+  return [];
 };
-/** The machine's own answers about the ferret's sends and its queue, every 250 ms, as clock times. */
-const poll = async (ms: number): Promise<{ at: number; sends: string; queue: string }[]> => {
-  const out: { at: number; sends: string; queue: string }[] = [];
+const brief = (text: string, keys: readonly string[]): string => {
+  try {
+    return `[${firstArray(JSON.parse(text))
+      .map(each => pick(each, keys))
+      .join(' | ')}]`;
+  } catch {
+    return text.replace(/\s+/gu, ' ').slice(0, 200);
+  }
+};
+const SEND_KEYS = ['sendId', 'fate', 'withdrawn', 'acceptedAt', 'attempt', 'path', 'turn'] as const;
+const QUEUE_KEYS = ['id', 'state', 'waitReason', 'stateAt'] as const;
+/** The machine's own answers about the ferret's sends and its queue, every 500 ms, as clock times; with what the stand-in has typed. */
+const poll = async (ms: number): Promise<{ at: number; sends: string; queue: string; typed: number }[]> => {
+  const out: { at: number; sends: string; queue: string; typed: number }[] = [];
   const stop = Date.now() + ms;
   while (Date.now() < stop) {
     const sends = await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}/sends`);
     const queue = await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}/queue`);
-    out.push({ at: Date.now(), sends: brief(sends.text), queue: brief(queue.text) });
-    await sleep(250);
+    out.push({
+      at: Date.now(),
+      sends: brief(sends.text, SEND_KEYS),
+      queue: brief(queue.text, QUEUE_KEYS),
+      typed: (await typedLines()).length,
+    });
+    await sleep(500);
   }
   return out;
 };
@@ -253,6 +278,14 @@ const LONG_TYPED = (token: string): string[] =>
           ' and so on',
         ),
   );
+const textOf = (name: string, token: string): string[] => {
+  if (name === 'typed long') return LONG_TYPED(token);
+  if (name === 'typed one line')
+    return [`${token} ${'water the fern bed first and let the rose bed wait, '.repeat(60)}`.slice(0, 2946)];
+  if (name === 'typed 11 short lines')
+    return Array.from({ length: 11 }, (_, at) => `${at === 0 ? token : 'Line'} ${at + 1}: water the fern bed`);
+  return [`${token} a short word about the shelves`];
+};
 
 const press = async (name: string): Promise<void> => {
   if (name === 'short item') {
@@ -311,7 +344,7 @@ const press = async (name: string): Promise<void> => {
   const editor = page.locator('[data-live-editor]:visible').last();
   await editor.click({ timeout: 8_000 });
   const token = `ZQ${Math.random().toString(36).slice(2, 7)}`;
-  const lines = name === 'typed long' ? LONG_TYPED(token) : [`${token} a short word about the shelves`];
+  const lines = textOf(name, token);
   for (const [at, line] of lines.entries()) {
     if (at > 0) await page.keyboard.press('Shift+Enter');
     await page.keyboard.insertText(line);
@@ -326,14 +359,21 @@ const press = async (name: string): Promise<void> => {
     .click({ timeout: 8_000 });
 };
 
-for (const name of ['short item', 'form', 'typed long', 'typed short'] as const)
+for (const name of [
+  'short item',
+  'form',
+  'typed long',
+  'typed short',
+  'typed one line',
+  'typed 11 short lines',
+] as const)
   describe(`matrix at work: ${name}`, () => {
     beforeAll(boot);
     afterAll(shut);
     test('what the chat and the machine say from the press on', async () => {
       await setBusy(true);
       await sleep(3_500);
-      const polling = poll(12_000);
+      const polling = poll(75_000);
       // The press starts the polling clock too: the first looks are a little before it.
       await press(name);
       if (name !== 'short item' && name !== 'form')
@@ -360,9 +400,24 @@ for (const name of ['short item', 'form', 'typed long', 'typed short'] as const)
               .join(' '),
         );
       console.log(`MATRIX ${name} CHAT:\n${lines.join('\n')}`);
-      console.log(
-        `MATRIX ${name} MACHINE:\n${looks.map(look => `  +${look.at - pressed}ms sends=${look.sends} queue=${look.queue}`).join('\n')}`,
+      const changes = looks.filter(
+        (look, at) =>
+          at === 0 ||
+          `${look.sends}${look.queue}${look.typed}` !==
+            `${looks[at - 1]?.sends}${looks[at - 1]?.queue}${looks[at - 1]?.typed}`,
       );
+      console.log(
+        `MATRIX ${name} MACHINE (every change of the answers):\n${changes.map(look => `  +${look.at - pressed}ms sends=${look.sends} queue=${look.queue} typed.log lines=${look.typed}`).join('\n')}`,
+      );
+      for (const mark of [1_000, 3_000, 10_000, 65_000]) {
+        const near = looks.reduce(
+          (best, look) => (Math.abs(look.at - pressed - mark) < Math.abs(best.at - pressed - mark) ? look : best),
+          looks[0] as (typeof looks)[number],
+        );
+        console.log(
+          `MATRIX ${name} AT +${mark / 1000}s (look at +${near.at - pressed}ms): sends=${near.sends} queue=${near.queue} typed.log lines=${near.typed}`,
+        );
+      }
       const seen = log.filter(sample => sample.t >= pressed).flatMap(sample => sample.rows.filter(mine));
       const lastRows = log.at(-1)?.rows.filter(mine) ?? [];
       console.log(`MATRIX ${name} RESULT: row drawn ${seen.length > 0}, still drawn at the end ${lastRows.length > 0}`);
