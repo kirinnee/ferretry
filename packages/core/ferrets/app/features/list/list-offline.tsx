@@ -15,10 +15,15 @@ const LIST_SHUT_TAIL = ' Its ferrets show when it answers.';
  */
 export function useListOffline(daemon: string | undefined, waiting: boolean): ReactNode {
   const away = useMachineAway(daemon ?? '');
+  return waiting && away && daemon !== undefined ? <ListOfflineLine daemon={daemon} /> : null;
+}
+
+/** The line itself, for a machine already known to be away. */
+export function ListOfflineLine({ daemon }: { readonly daemon: string }) {
   // `fy-sbar__empty` is the list's own inner space for its empty and failed lines: the sentence lines up with the rows and the Find box.
-  return waiting && away && daemon !== undefined ? (
+  return (
     <div className="fy-sbar__empty">
       <MachineOfflineLine daemon={daemon} away words={listOfflineWords} shutTail={LIST_SHUT_TAIL} />
     </div>
-  ) : null;
+  );
 }

@@ -28,6 +28,15 @@ export interface WayShutPorts {
   readonly daemons: Pick<DaemonList, 'snapshot'>;
 }
 
+/** How the way being tried reads after "Trying": the way's name, not the choice's ("Relay", not "Relay only"). */
+const TRYING_NAME: Readonly<Record<CarrierPreference, string>> = {
+  auto: 'Auto',
+  direct: 'Direct',
+  webrtc: 'WebRTC',
+  tunnel: 'the tunnel',
+  relay: 'Relay',
+};
+
 /** Said on the press for the one choice that has its own way back: the one press goes to Relay, which this device can reach. */
 export const TUNNEL_ESCAPE_ACTION = 'Back to Relay';
 /** Said on the press for every other narrowed choice: the choice is forgotten and the default walk follows. */
@@ -81,7 +90,7 @@ export class WayShutBook implements WayShutSource {
     if (settled?.kind === 'spent') return this.#keep(daemon, 'none', undefined);
     // Pressed: the line stands until there is an answer, whatever the old outage reads as under the new choice.
     if (settled?.kind === 'trying') {
-      const trying = settled.after === undefined ? 'the default way' : CARRIER_PREFERENCE_LABEL[settled.after];
+      const trying = settled.after === undefined ? 'the default way' : TRYING_NAME[settled.after];
       return this.#keep(daemon, `trying|${settled.from}|${trying}`, {
         choice: CARRIER_PREFERENCE_LABEL[settled.from],
         trying,

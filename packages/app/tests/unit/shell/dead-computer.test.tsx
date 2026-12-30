@@ -276,6 +276,7 @@ describe('only the way this device chose gets no answer: the machine is not call
 
   test('Settings’ list of computers says it too, beside one that is really off', async () => {
     const way = fixedWay(shut());
+    const held = shut(); // one value: a store snapshot is the same object while the fact is the same
     const { view } = await render({
       computers: [
         { id: 'd1', name: 'Maple', behaviour: HANGS },
@@ -283,7 +284,7 @@ describe('only the way this device chose gets no answer: the machine is not call
       ],
       path: DEVICE_SETTINGS_HREF,
       // Only Maple's way is in doubt: Birch, really off, is said as before.
-      wayShut: { ...way.held, of: id => (id === 'd1' ? shut() : undefined) },
+      wayShut: { ...way.held, of: id => (id === 'd1' ? held : undefined) },
     });
     const maple = view.container.querySelector('[data-computer="d1"]');
     expect(maple?.querySelector('.fy-dead__state')?.textContent).toBe('No answer over “Tunnel only”. It may be on.');

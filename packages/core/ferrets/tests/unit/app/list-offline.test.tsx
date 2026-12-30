@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import type { ShellModel } from '@ferretry/app';
-import { interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
-import { useListOffline } from '../../../app/features/list/list-offline.tsx';
+import { type Mounted, mount, ShellContext } from '@ferretry/app/testing';
+import { ListOfflineLine } from '../../../app/features/list/list-offline.tsx';
 
 /**
  * What the ferret list says while its machine has not answered (the list's own words, and the one sentence all three
@@ -33,22 +33,12 @@ const shell = (way: unknown): ShellModel =>
     },
   }) as unknown as ShellModel;
 
-function List() {
-  return <>{useListOffline('d1', true)}</>;
-}
-
-const afterAway = async (): Promise<void> => {
-  // A machine is "away" once it has not answered for 3 s without a break.
-  await interact(() => new Promise(resolve => setTimeout(resolve, 3_200)));
-};
-
 test('a machine that is really off: the list says it is offline, as before', async () => {
   view = await mount(
     <ShellContext.Provider value={shell(undefined)}>
-      <List />
+      <ListOfflineLine daemon="d1" />
     </ShellContext.Provider>,
   );
-  await afterAway();
   expect(view.container.textContent).toContain('Nova is offline. The ferret list can’t be read until it is back.');
 });
 
@@ -57,10 +47,9 @@ test('only the chosen way gets no answer: the same sentence as the other lines, 
     <ShellContext.Provider
       value={shell({ choice: 'Tunnel only', act: { label: 'Back to Relay', run: () => undefined } })}
     >
-      <List />
+      <ListOfflineLine daemon="d1" />
     </ShellContext.Provider>,
   );
-  await afterAway();
   expect(view.container.textContent).toContain(
     'This device can’t reach Nova over “Tunnel only”. Nova may be on: try another way. Its ferrets show when it answers.',
   );
