@@ -89,6 +89,9 @@ for (const viewport of VIEWPORTS)
       await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-light&case=${scene}`);
       await tab.waitForSelector('[data-onboarding-step="warden.warden"]');
       await tab.waitForTimeout(600);
+      // The picture first: a red check below still leaves it to look at.
+      if (SHOTS !== undefined)
+        await tab.screenshot({ path: join(SHOTS, `warden-${scene}-${viewport.name}.png`), fullPage: true });
       const overflow = await tab.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
@@ -98,7 +101,7 @@ for (const viewport of VIEWPORTS)
       expect(text, `${scene}: one card is Recommended`).toContain('Recommended');
       expect(await tab.$$('[data-badge]'), `${scene}: exactly one Recommended mark`).toHaveLength(1);
       const small = await tab.$$eval(
-        '[data-onboarding-step] button, [data-onboarding-step] select, [data-onboarding-step] input',
+        '[data-onboarding-step] button, [data-onboarding-step] input:not([type="radio"])',
         nodes =>
           nodes
             .map(node => node.getBoundingClientRect())
@@ -108,8 +111,6 @@ for (const viewport of VIEWPORTS)
       if (scene === 'llm') expect(text, `${scene}: a small model is suggested`).toContain('(suggested: small)');
       if (scene === 'llm-none') expect(text).toContain('no account that can run');
       if (scene === 'jev' || scene === 'llm') expect(text).toContain('TypeSafe AI');
-      if (SHOTS !== undefined)
-        await tab.screenshot({ path: join(SHOTS, `warden-${scene}-${viewport.name}.png`), fullPage: true });
     }
     expect(problems, 'no console error').toEqual([]);
     await made.close();

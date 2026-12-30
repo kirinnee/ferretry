@@ -9,7 +9,8 @@ import {
 
 describe('the Warden setup answer contract', () => {
   test('an answer is saved, skipped or declined, and nothing else', () => {
-    for (const answer of ['saved', 'skipped', 'declined']) expect(WardenSetupAnswerSchema.parse(answer)).toBe(answer);
+    for (const answer of ['saved', 'skipped', 'declined'] as const)
+      expect(WardenSetupAnswerSchema.parse(answer)).toBe(answer);
     for (const answer of ['none', 'yes', '', 'Saved', 1])
       expect(WardenSetupAnswerSchema.safeParse(answer).success).toBe(false);
   });
@@ -18,7 +19,7 @@ describe('the Warden setup answer contract', () => {
     expect(WardenSetupAnswerViewSchema.parse({ answer: 'none' })).toEqual({ answer: 'none' });
     expect(WardenSetupAnswerViewSchema.parse({ answer: 'saved', at: '2026-12-29T10:00:00+00:00' })).toEqual({
       answer: 'saved',
-      at: '2026-12-29T10:00:00.000Z',
+      at: '2026-12-29T10:00:00.000Z' as never,
     });
     expect(WardenSetupAnswerViewSchema.safeParse({ answer: 'maybe' }).success).toBe(false);
     expect(WardenSetupAnswerViewSchema.safeParse({ answer: 'none', at: 'yesterday' }).success).toBe(false);
