@@ -52,11 +52,16 @@ export class QueueingSends {
     private readonly kind: SendSenderKind,
     /** The part of Ferretry this producer is — Board, Warden, Agenda… — shown as the sender chip. */
     private readonly feature?: string,
+    /** Who within that part: the guest's device. */
+    private readonly name?: string,
   ) {}
 
   /** Who a message is from, as data: the app's sender chip, never text in the body. */
   private authorOf(sender: SendSenderKind): QueueAuthor {
-    const feature = this.feature === undefined ? {} : { feature: this.feature };
+    const feature = {
+      ...(this.feature === undefined ? {} : { feature: this.feature }),
+      ...(this.name === undefined ? {} : { name: this.name }),
+    };
     if (sender === 'agent') return { kind: 'ferret' };
     return sender === 'daemon' ? { kind: 'ferretry', ...feature } : { kind: 'owner', ...feature };
   }

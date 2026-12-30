@@ -18,7 +18,11 @@ export interface SenderFlags {
   /** The session monitor is waking a ferret whose declared wait ended. */
   readonly monitor?: true | undefined;
   /** Who the request says it is: a part of Ferretry sending in the owner's name (`{ kind: 'owner', feature }`) is a person's send that says so. */
-  readonly by?: { readonly kind: string; readonly feature?: string | undefined } | undefined;
+  readonly by?:
+    | { readonly kind: string; readonly feature?: string | undefined; readonly name?: string | undefined }
+    | undefined;
+  /** A guest is speaking: the daemon's lane, its author the device `by` names. */
+  readonly guest?: true | undefined;
   /** An agent's credential that names no ferret: the daemon's, never a person's. */
   readonly unnamedAgent: boolean;
 }
@@ -68,6 +72,7 @@ export class Senders {
     if (flags.monitor === true) return this.monitor;
     if (flags.terminals === true) return this.terminals;
     if (flags.notice === true) return this.notice;
+    if (flags.guest === true) return new QueueingSends(this.ports, 'daemon', 'Guest', flags.by?.name);
     if (flags.unnamedAgent) return this.unnamed;
     const feature = flags.by?.kind === 'owner' ? flags.by.feature : undefined;
     if (feature === undefined) return this.owner;
