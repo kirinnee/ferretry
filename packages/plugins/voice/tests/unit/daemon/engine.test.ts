@@ -8,6 +8,7 @@ import type { EnginePathsPort, SpeechThread } from '../../../daemon/lib/engine/p
 import { LOAD_ROLES, type SpeechCall } from '../../../daemon/lib/engine/protocol.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
 import { warmRoutes } from '../../../daemon/lib/stream/warm.ts';
+import { warmCall } from '../../support/daemon/warm-call.ts';
 import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
 
 const BODY = new TextEncoder().encode('speech file');
@@ -81,6 +82,8 @@ class FakeThread implements SpeechThread {
         return { id: 1, ok: true as const, kind: 'probe' as const, version: '2.0.3' };
       case 'release':
         return { id: 1, ok: true as const, kind: 'release' as const };
+      default:
+        throw new Error('not used here');
     }
   }
   async terminate(why?: string) {
@@ -380,8 +383,8 @@ describe('the speech engine: use', () => {
       reply: { view: async () => ({ state: 'absent' }), warm: async () => undefined },
       log: { info: () => undefined },
     })['POST /v1/voice/warm'];
-    await press();
-    await press();
+    await press(warmCall());
+    await press(warmCall());
     hold.release?.();
     await engine.detectSpeech(new Float32Array(16_000)); // joins the same load, so it is over here
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -415,7 +418,7 @@ describe('the speech engine: use', () => {
       engine,
       reply: { view: async () => ({ state: 'absent' }), warm: async () => undefined },
       log: { info: (_message, fields) => void logged.push(fields) },
-    })['POST /v1/voice/warm']();
+    })['POST /v1/voice/warm'](warmCall());
     await new Promise(resolve => setTimeout(resolve, 0));
     letGo();
     expect((await removing).state).toBe('not_installed');
@@ -434,7 +437,7 @@ describe('the speech engine: use', () => {
       engine,
       reply: { view: async () => ({ state: 'absent' }), warm: async () => undefined },
       log: { info: () => undefined },
-    })['POST /v1/voice/warm']();
+    })['POST /v1/voice/warm'](warmCall());
     expect(JSON.parse(answered.body)).toEqual({ loading: false });
     hold.release?.();
     await engine.settled();

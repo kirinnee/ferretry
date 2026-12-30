@@ -7,6 +7,7 @@
  *    on several threads, reading the three graphs from their own paths. About six times faster than the other;
  *  - WebAssembly (`@sherpaw/asr`, the same runtime the app ships), one thread: the fallback for a machine with no native
  *    build or whose native library would not start.
+ * Or the words are TINYASR's (`tiny-ffi.ts`), a much lighter model on our own build of its library.
  * Silero VAD v5 runs on onnxruntime-web in both: it costs about 10 ms per second of audio, a native one would save a
  * tenth of that, and its per-chunk probabilities (which the pause decision reads) are not exposed by sherpa's detector.
  *
@@ -34,9 +35,11 @@ import {
 import { readPinned } from './pinned.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../lib/engine/spans.ts';
 import { heardWords } from '../lib/engine/heard-words.ts';
-import type { HeardWord } from '../../contract/index.ts';
+import type { HeardWord, TinyLanguage } from '../../contract/index.ts';
+import { TinyModels } from '../lib/tiny/core.ts';
 import { collectNative, type Handle, loadAddon, type NativeAddon, track } from './native-addon.ts';
 import { restingCpu } from './resting-threads.ts';
+import { openTiny } from './tiny-ffi.ts';
 
 interface SherpaModule {
   FS_createPath(parent: string, path: string, canRead: boolean, canWrite: boolean): void;
@@ -72,7 +75,7 @@ interface Heard {
 }
 
 /** Whichever engine is loaded: both turn 16 kHz samples into words, and say how many ms they took. */
-type Decode = (samples: Float32Array) => Heard;
+type Decode = (samples: Float32Array, language: TinyLanguage | undefined) => Heard;
 
 /** A sherpa result (either engine's): its text, and its words when it carries token times. */
 const heardOf = (result: { readonly text?: unknown }): Heard => {
@@ -81,6 +84,8 @@ const heardOf = (result: { readonly text?: unknown }): Heard => {
 };
 
 let decode: Decode | undefined;
+/** TinyASR's packs, when that is what this thread was loaded with. */
+let tiny: TinyModels | undefined;
 let vad: ort.InferenceSession | undefined;
 
 /** The keyword spotter of THIS thread (a thread loads either the speech engine or the spotter, never both) and each stream's handle. */
@@ -192,6 +197,28 @@ async function loadNative(request: Extract<SpeechRequest, { kind: 'load'; engine
   return performance.now() - started;
 }
 
+/** Reads one pack, hashing what it reads, and unpacks it: the library is only ever handed bytes, never a path. */
+async function addPack(models: TinyModels, pack: Extract<SpeechRequest, { kind: 'pack' }>['pack']): Promise<void> {
+  const [model, finder] = [await readPinned(pack.model), await readPinned(pack.finder)];
+  models.add(
+    pack.languages,
+    Bun.gunzipSync(model as Uint8Array<ArrayBuffer>),
+    Bun.gunzipSync(finder as Uint8Array<ArrayBuffer>),
+  );
+}
+
+async function loadTiny(request: Extract<SpeechRequest, { kind: 'load'; engine: 'tiny' }>): Promise<number> {
+  const started = performance.now();
+  const before = process.memoryUsage().rss;
+  const models = new TinyModels(openTiny(request.library), request.threads);
+  await addPack(models, request.pack);
+  await loadVad(await readPinned(request.files['ort-wasm']), await readPinned(request.files.vad));
+  tiny = models;
+  decode = (samples, language) => models.hear(samples, language ?? 'en');
+  heapBytes = Math.max(0, process.memoryUsage().rss - before);
+  return performance.now() - started;
+}
+
 const KWS_FEATURE_DIM = 80;
 /** What the spotter fires on: the library's own thresholds, as measured on the AEC rig (docs/voice/host.md). */
 const KWS_THRESHOLD = 0.25;
@@ -249,10 +276,13 @@ function hearKeyword(key: number, samples: Float32Array): { keyword: string; ago
   return undefined;
 }
 
-function transcribe(samples: Float32Array): { text: string; decodeMs: number; words?: readonly HeardWord[] } {
+function transcribe(
+  samples: Float32Array,
+  language: TinyLanguage | undefined,
+): { text: string; decodeMs: number; words?: readonly HeardWord[] } {
   if (decode === undefined) throw new Error('the speech models are not loaded');
   const started = performance.now();
-  const heard = decode(samples);
+  const heard = decode(samples, language);
   return { ...heard, text: heard.text.trim(), decodeMs: performance.now() - started };
 }
 
@@ -303,19 +333,30 @@ async function answer(request: SpeechRequest | KeywordRequest): Promise<SpeechRe
           ? await loadVadOnly(request)
           : request.engine === 'native'
             ? await loadNative(request)
-            : await loadWasm(request);
+            : request.engine === 'tiny'
+              ? await loadTiny(request)
+              : await loadWasm(request);
       return { id: request.id, ok: true, kind: 'load', loadMs, memoryMb: memoryMb() };
     }
     case 'probe':
       return { id: request.id, ok: true, kind: 'probe', version: String(loadAddon(request.addon).version) };
+    case 'probe-tiny':
+      openTiny(request.library);
+      return { id: request.id, ok: true, kind: 'probe-tiny' };
+    case 'pack':
+      if (tiny === undefined) throw new Error('TinyASR is not loaded');
+      await addPack(tiny, request.pack);
+      return { id: request.id, ok: true, kind: 'pack' };
     case 'release':
       decode = undefined;
+      tiny?.free();
+      tiny = undefined;
       spotting = undefined;
       keywordStreams.clear();
       await collectNative();
       return { id: request.id, ok: true, kind: 'release' };
     case 'transcribe':
-      return { id: request.id, ok: true, kind: 'transcribe', ...transcribe(request.samples) };
+      return { id: request.id, ok: true, kind: 'transcribe', ...transcribe(request.samples, request.language) };
     case 'detect':
       return { id: request.id, ok: true, kind: 'detect', spans: await detect(request.samples) };
   }
@@ -329,6 +370,8 @@ self.onmessage = event => {
     (self as unknown as { postMessage(reply: unknown): void }).postMessage({ probe: true, ok: true });
     return;
   }
+  // TinyASR's test and its further models are a probe and a load like the others (`native/install.ts` reads these words).
+  const what = request.kind === 'probe-tiny' ? 'probe' : request.kind === 'pack' ? 'load' : request.kind;
   // A failure says what failed and nothing it held: an error here could carry decoded words.
   void answer(request).then(
     reply => self.postMessage(reply),
@@ -337,7 +380,7 @@ self.onmessage = event => {
         id: request.id,
         ok: false,
         // Only a load or a probe says why: its error names a file or a runtime, never audio. A decode's could hold what was said.
-        sentence: `The speech engine could not ${request.kind}${request.kind === 'load' || request.kind === 'probe' ? `: ${String((error as Error)?.message ?? error).slice(0, 300)}` : ''}.`,
+        sentence: `The speech engine could not ${what}${['load', 'probe'].includes(what) ? `: ${String((error as Error)?.message ?? error).slice(0, 300)}` : ''}.`,
       }),
   );
 };

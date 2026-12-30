@@ -157,7 +157,7 @@ export function CallNotes({ board, call }: { readonly board: CallBoard; readonly
   useEffect(() => {
     if (outcome === null) setDismissed(null);
   }, [outcome]);
-  // The chip of a turn says more than "No words that time." about the same turn.
+  // The chip of a turn says more than "I did not catch that." about the same turn.
   const sentence =
     outcome === null || key === dismissed || (refused !== undefined && refused.turn >= outcome.turn)
       ? null

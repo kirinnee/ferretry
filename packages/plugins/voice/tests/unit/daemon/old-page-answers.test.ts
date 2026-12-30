@@ -6,6 +6,7 @@ import {
   VOICE_DETAIL_QUERY,
   VOICE_PACE_QUERY,
   VOICE_STOP_WORDS_QUERY,
+  VOICE_TINY_QUERY,
   VOICE_WAITING_QUERY,
   type VoiceEngineView,
   VoiceEngineViewSchema,
@@ -32,6 +33,7 @@ const call = (asked: boolean): CallContext =>
               [VOICE_STOP_WORDS_QUERY, ['1']],
               [VOICE_PACE_QUERY, ['1']],
               [VOICE_WAITING_QUERY, ['1']],
+              [VOICE_TINY_QUERY, ['1']],
             ]
           : [],
       ),
@@ -143,6 +145,42 @@ describe('an engine answer for a page that did not ask for the newer fields', ()
       });
     }
   }
+});
+
+describe('a page that does not know TinyASR', () => {
+  const FOUR = (selected: string) => ({
+    selected,
+    options: ['tiny', 'fast', 'google', 'google-small'].map(id => ({ id, ...OPTION })),
+  });
+  const seen = async (raw: object) => {
+    const view = VoiceEngineViewSchema.parse({ ...base, state: 'ready', ...raw }) as VoiceEngineView;
+    const answer = async () => view;
+    const routes = engineRoutes({
+      view: answer,
+      install: answer,
+      cancelInstall: answer,
+      fetchStopWords: answer,
+      remove: answer,
+    });
+    const old = JSON.parse((await routes['GET /v1/voice/engine'](between)).body);
+    expect(BaseVoiceEngineViewSchema.safeParse(JSON.parse((await routes['GET /v1/voice/engine'](call(false))).body)).success).toBe(true);
+    return old as VoiceEngineView;
+  };
+  const RUNS = { kind: 'tiny', threads: 2, sentence: 'Speech works.' };
+
+  test('reads it as a fast engine, with nothing to choose and no lighter model', async () => {
+    const old = await seen({ runtime: RUNS, choice: FOUR('tiny'), lighter: { sizeBytes: 5 } });
+    expect(old.runtime).toEqual({ ...RUNS, kind: 'native' } as VoiceEngineView['runtime']);
+    expect([old.choice, old.lighter]).toEqual([undefined, undefined]);
+  });
+
+  test("still chooses between Google's two where one of them was picked or runs", async () => {
+    const old = await seen({ choice: FOUR('google-small') });
+    expect([old.choice?.selected, old.choice?.options.map(option => option.id)]).toEqual([
+      'google-small',
+      ['google', 'google-small'],
+    ]);
+  });
 });
 
 describe('a reply voice answer for a page that did not ask for the newer fields', () => {
