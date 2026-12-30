@@ -539,6 +539,20 @@ describe('only a person’s stop bars a ferret', () => {
     expect(await standing(r, 'F2')).toEqual({ approved: true, by: 'self' });
   });
 
+  test('a start that waits for a yes (a device that may only ask) over a barred row goes in as waiting, and the bar stays', async () => {
+    const r = await rig();
+    await r.service.start(FERRET, 'q1', 'F1', { spec: within() });
+    await r.service.stop({ kind: 'owner' }, 'F1');
+    const limited: Asker = { caller: { kind: 'owner' }, governance };
+    const row = await r.service.start(limited, 'q2', 'F1', { spec: within() });
+    expect(row.state).toBe('active');
+    expect(row.approval).toBe('pending');
+    expect(await standing(r, 'F1')).toEqual({ approved: false, by: 'barred' });
+    await expect(r.service.start(FERRET, 'q3', 'F1', { spec: within() })).rejects.toThrow(
+      'only the owner starts it again',
+    );
+  });
+
   test('a person’s stop bars it, as before', async () => {
     const r = await rig();
     await r.service.start(FERRET, 'q1', 'F1', { spec: within() });

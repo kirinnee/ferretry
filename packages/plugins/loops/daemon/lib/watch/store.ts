@@ -243,7 +243,7 @@ export class WatchStore {
                   generation = watches.generation + 1
                   WHERE (watches.state <> 'active'
                     OR (? = 1 AND watches.approved_digest IS NULL AND watches.approved_by IS NULL))
-                    AND NOT (excluded.approved_by = 'self' AND watches.approved_by IS '${BARRED}')`,
+                    AND NOT (excluded.approved_by IS 'self' AND watches.approved_by IS '${BARRED}')`,
           params: [
             watch.task,
             JSON.stringify(watch.spec),
