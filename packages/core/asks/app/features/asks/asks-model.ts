@@ -118,12 +118,6 @@ export const permissionResponse = (decision: 'approve' | 'reject'): AgendaRespon
   decision,
 });
 
-/** The typed words as an answer, or nothing when there are none. */
-export const replyResponse = (text: string): AgendaResponse | undefined => {
-  const answer = text.trim();
-  return answer === '' ? undefined : { kind: 'open-question', answer };
-};
-
 /** What an ask IS, in plain words, from the control its kind calls for. The one place a kind becomes a header. */
 export const headlineOf = (control: AskControl): string => {
   switch (control.kind) {

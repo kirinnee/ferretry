@@ -218,6 +218,8 @@ export interface RequestRowsProps {
   readonly daemon: string | undefined;
   /** The ferret's name as a link to its chat (the list across ferrets names each). */
   readonly ferretLink: (ask: WaitingAsk) => ReactNode;
+  /** The way to the message box where a question answered in words is answered. */
+  readonly answerLink: (ask: WaitingAsk) => ReactNode;
 }
 
 /** A list refused although the asks were read: it is read again quietly once, and asks for the passkey itself only when it is refused still. */
@@ -239,7 +241,7 @@ function useRefusedStill<Read extends { readonly status: string }>(
 /** Not read yet, or refused and tried again by itself. */
 const coming = (read: { readonly status: string }): boolean => read.status === 'loading' || read.status === 'confirm';
 
-export function RequestRows({ asks, questions, requests, cards, daemon, ferretLink }: RequestRowsProps) {
+export function RequestRows({ asks, questions, requests, cards, daemon, ferretLink, answerLink }: RequestRowsProps) {
   const a = asks.read;
   const q = questions.read;
   const r = requests.read;
@@ -324,7 +326,7 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
         kind: control.kind === 'reply' ? 'secret' : control.kind === 'permission' ? 'permission' : 'question',
         title: headingOf(ask.item),
         who: callsignWords(ask.ferret.name),
-        card: <AskCard answer={asks.answer} ask={ask} ferretLink={ferretLink(ask)} />,
+        card: <AskCard answer={asks.answer} answerLink={answerLink(ask)} ask={ask} ferretLink={ferretLink(ask)} />,
         onCard: onCard(ask.item.id),
       };
     }),
