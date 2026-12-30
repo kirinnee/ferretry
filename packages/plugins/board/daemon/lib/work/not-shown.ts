@@ -1,18 +1,20 @@
 /**
  * A PLAN OR A DESIGN NOBODY SHOWED (docs/board.md "The yes stands on the ferret's item"). The question for the owner's yes is seen only on an open item
- * of the ferret that leads the task, and the answer of that ferret's own command says so. Where no item shows it:
+ * of the ferret that leads the task, and the answer of that ferret's own command says so. Where no item shows it, the Board raises NOTHING for the owner
+ * (the owner's rule: the Board tells a ferret and the ferret decides). It goes along the one road (`one-road.ts`):
  *
- *   1. the ferret hears it ONCE more: a minute after its turn ended, or, while it works on, ten minutes after the question went out of sight;
- *   2. ten minutes later, when it does nothing, or at once when it has ended for good, the owner gets ONE plain notice that opens the task's page. The Approve
- *      is there. Thirty minutes after the question went out of sight the notice comes, whatever the ferret does.
+ *   1. when the ferret that leads the task has had a moment to show it (a minute after its turn ended, ten minutes while it works on), or at once when it
+ *      has stopped or ended, the ferret hears it ONCE, and one that ended by itself is started for it;
+ *   2. it did nothing in ten minutes, or it cannot hear: the nearest ferret above it that can, once;
+ *   3. nobody is left, or that one did nothing either: it stands on the TASK, where the owner reads it and finds the whole plan and Approve.
  *
  * A question whose item the owner answered with words RESTS: its button is away until the ferret writes that item again. Nobody sees it then either, so the
- * same holds. Every time a question goes out of sight counts anew; only the owner's own Got it keeps the notice away.
+ * same holds. Every time a question goes out of sight counts anew; only the owner's own Got it keeps it away.
  *
- * Nothing here says yes, moves a task or raises the question itself. The second word leaves a line in the task's story, written before it is sent, so a restart
- * forgets no word; the notice is known by its key. Whatever cannot be read says nothing now, but never for longer than that.
+ * Nothing here says yes, moves a task or raises a question itself.
  */
 import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
+import type { Road, RoadWord } from './one-road.ts';
 import { putItUp } from './seen-words.ts';
 
 /** One open question for a yes, and whether anybody can see it. */
@@ -43,43 +45,16 @@ export type LeadStands =
 /** A turn that ended without showing it will not show it: the ferret has a moment to begin the next one, no more. */
 const RESTED_MS = 60_000;
 const WAIT_MS = 10 * 60_000;
-/** A turn that never ends, or a ferret nobody can read, hides a question no longer than this. */
-const AT_MOST_MS = 30 * 60_000;
 
-/** What is due for a question nobody sees. `toldAt`: when its ferret heard the second word; `lead` is missing while nobody can tell. */
-export const dueFor = (
-  /** Since when nobody sees it. */
-  hiddenSince: number,
-  lead: LeadStands | undefined,
-  toldAt: number | undefined,
-  now: number,
-): 'nothing' | 'tell' | 'notice' => {
-  if (lead?.is === 'over') return 'notice';
+/**
+ * Whether the road for a question nobody sees begins now. `hiddenSince`: since when nobody sees it; `lead` is missing while nobody can tell. A ferret that
+ * works or rests has a moment to show it itself; one that stopped or ended has none (the road passes it over for its lead).
+ */
+export const beginsFor = (hiddenSince: number, lead: LeadStands | undefined, now: number): boolean => {
+  if (lead?.is === 'over' || lead?.is === 'stopped') return true;
   const hidden = now - hiddenSince;
-  if (toldAt === undefined && (lead?.is === 'working' || lead?.is === 'resting')) {
-    const rested = lead.is === 'resting' && Math.min(hidden, now - lead.since) >= RESTED_MS;
-    return rested || hidden >= WAIT_MS ? 'tell' : 'nothing';
-  }
-  // Told, or nobody to tell: a stopped ferret is started for nothing. The one that was told has ten minutes, also after a time in which nobody could look.
-  if (now - (toldAt ?? hiddenSince) < WAIT_MS) return 'nothing';
-  if (hidden >= AT_MOST_MS) return 'notice';
-  return lead === undefined || lead.is === 'working' || now - lead.since < WAIT_MS ? 'nothing' : 'notice';
-};
-
-const TOLD = 'told its ferret once more that the owner cannot see';
-const toldNote = (question: YesQuestion): string =>
-  `${TOLD} the question about ${question.of} version ${String(question.version)} (^${question.id})`;
-
-/** How often the second word about this question went out, and when last, read from the story. */
-const toldOf = (
-  task: Pick<Task, 'history'>,
-  question: YesQuestion,
-): { readonly times: number; readonly at?: number } => {
-  const lines = task.history.filter(
-    event => event.type === 'note' && event.actor.kind === 'daemon' && event.text === toldNote(question),
-  );
-  const last = lines.at(-1);
-  return last === undefined ? { times: 0 } : { times: lines.length, at: Date.parse(last.at) };
+  if (lead?.is === 'resting' && Math.min(hidden, now - lead.since) >= RESTED_MS) return true;
+  return hidden >= WAIT_MS;
 };
 
 /** The second word: what is missing, and the one thing to do. */
@@ -94,23 +69,43 @@ const secondWord = (task: Pick<Task, 'id'>, question: Pick<YesQuestion, 'of' | '
   return [`${waits} no open item of yours names ${ref}.`, putItUp(task.id)].join(' ');
 };
 
+/** The same for the ferret above: whose task it is, and what to do. */
+const leadWord = (
+  task: Pick<Task, 'id'>,
+  question: Pick<YesQuestion, 'of' | 'version' | 'stands'>,
+  name: string,
+): string => {
+  const ref = formatTaskRef(task);
+  const waits = `The ${question.of} of ${ref} (version ${String(question.version)}), which ${name} leads, waits for the owner's yes, and the owner cannot see it:`;
+  return question.stands === 'rests'
+    ? `${waits} they answered an item that names ${ref}, and Approve is away until that item is written again. Ask ${name} to write it again, or write it yourself (fy agenda put). Words are no yes.`
+    : `${waits} no open item names ${ref}. Ask ${name} to put it up, or do it yourself. ${putItUp(task.id)}`;
+};
+
+/** What is left on the task when nobody did it: one line, and what the owner reads when he opens the task. */
+const leftLine = (question: Pick<YesQuestion, 'of'>): string =>
+  `A ${question.of} waits for your yes. Approve is on this page.`;
+const leftText = (question: Pick<YesQuestion, 'of' | 'version'>): string =>
+  `No ferret showed you the ${question.of} (version ${String(question.version)}) when it was written. The whole ${question.of} is on this page, with Approve while it is open.`;
+/** Whether a mark says that a plan or a design waits, and nothing else. */
+const isMark = (line: string): boolean => line === leftLine({ of: 'spec' }) || line === leftLine({ of: 'design' });
+
 export interface NotShownPorts {
   readonly questions: {
     /** Every open question for a yes to a plan or a design. */
     open(): Promise<readonly YesQuestion[]>;
-    /** Raises the notice about a question, or finds the one that is open or that the owner closed: never a second beside it. */
-    notice(question: YesQuestion, task: Task, runs: boolean): Promise<void>;
     /** Says who leads the task of a question now. `true`: another ferret than before. */
     ledBy(question: YesQuestion, task: Task): Promise<boolean>;
-    /** Closes the notices whose question is not one of these. */
-    keepOnly(questions: ReadonlySet<string>): Promise<void>;
   };
   readonly get: (id: TaskId) => Promise<Task | undefined>;
   /** `undefined`: nobody can tell now. */
   readonly lead: (ferret: string) => Promise<LeadStands | undefined>;
-  readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
-  /** One message to a ferret, once per key. */
-  readonly tell: (ferret: string, text: string, key: string, task: TaskId) => Promise<void>;
+  /** The one road: one look for every question that is due. */
+  readonly road: Road['look'];
+  /** Puts a line on the task, where the owner finds it: `line` is what the list says, `toRead` what he reads there. Twice must be as once. */
+  readonly leave: (task: TaskId, line: string, toRead: string, key: string) => Promise<void>;
+  /** Ends every mark that says one of these lines and nothing else, on every task but these. */
+  readonly over: (mine: (line: string) => boolean, still: ReadonlySet<string>, why: string) => Promise<void>;
   readonly nowMs: () => number;
   readonly warn: (message: string) => void;
 }
@@ -118,9 +113,6 @@ export interface NotShownPorts {
 export class NotShown {
   /** When each open question was last seen on an item, or went to another lead: what came before that is over. Kept while the daemon runs; after a start the time it was asked counts. */
   private readonly lastSeen = new Map<string, number>();
-
-  /** When the word about each question went out, for a story that has grown past what is read of it: a word that is forgotten would keep the notice away for good. */
-  private readonly toldAt = new Map<string, number>();
 
   /** One look at a time: the clock's and one after a task changed hands say nothing twice. */
   private looking: Promise<void> = Promise.resolve();
@@ -138,48 +130,55 @@ export class NotShown {
       const open = await this.ports.questions.open();
       const here = new Set(open.map(question => question.id));
       for (const id of this.lastSeen.keys()) if (!here.has(id)) this.lastSeen.delete(id);
-      for (const id of this.toldAt.keys()) if (!here.has(id)) this.toldAt.delete(id);
-      const hidden = open.filter(question => question.stands !== 'seen');
       for (const question of open) if (question.stands === 'seen') this.lastSeen.set(question.id, this.ports.nowMs());
-      // Shown, answered or taken back: the notice about it says nothing true any more.
-      await this.ports.questions.keepOnly(new Set(hidden.map(question => question.id)));
-      for (const question of open)
-        await this.one(question).catch((error: unknown) => this.failed(`&${question.task}`, error));
+      // What the owner reads on a task is true only while nobody shows the question: a yes, or an item that shows it after all, takes the mark off.
+      const still = new Set<string>(open.filter(question => question.stands !== 'seen').map(question => question.task));
+      await this.ports.over(isMark, still, 'it is shown now').catch((error: unknown) => this.failed('any task', error));
+      const words: RoadWord[] = [];
+      for (const question of open) {
+        const word = await this.one(question).catch((error: unknown) => this.failed(`&${question.task}`, error));
+        if (word !== undefined) words.push(word);
+      }
+      if (words.length > 0) await this.ports.road(words);
     } catch (error) {
       this.failed('any task', error);
     }
   }
 
-  private async one(question: YesQuestion): Promise<void> {
+  /** What the road has to say about one question, when it is due. */
+  private async one(question: YesQuestion): Promise<RoadWord | undefined> {
     const task = await this.ports.get(question.task);
     // One whose task is dropped or gone is taken back elsewhere (`dropped-asks.ts`).
-    if (task === undefined || task.dropped !== null) return;
+    if (task === undefined || task.dropped !== null) return undefined;
     // The task was handed on, or the question is one of before this rule: it goes to an item of the ferret that leads the task now, when one names it. Where it
     // stands then is read at the next look.
     if (await this.ports.questions.ledBy(question, task)) {
       this.lastSeen.set(question.id, this.ports.nowMs());
-      return;
+      return undefined;
     }
-    if (question.stands === 'seen') return;
+    if (question.stands === 'seen') return undefined;
     const hiddenSince = Math.max(question.askedAt, this.lastSeen.get(question.id) ?? 0);
-    const told = toldOf(task, question);
-    const last = Math.max(told.at ?? 0, this.toldAt.get(question.id) ?? 0);
-    const toldAt = last >= hiddenSince ? last : undefined;
-    const lead = await this.ports.lead(task.owner);
-    const due = dueFor(hiddenSince, lead, toldAt, this.ports.nowMs());
-    if (due === 'nothing') return;
-    if (due === 'notice') {
-      // One nobody can read is not said to have stopped: nobody knows it.
-      await this.ports.questions.notice(question, task, lead?.is !== 'stopped' && lead?.is !== 'over');
-      return;
-    }
-    const key = `not-shown-${question.id}-${String(told.times + 1)}`;
-    await this.ports.note(task.id, toldNote(question), `board.${key}`);
-    await this.ports.tell(task.owner, secondWord(task, question), key, task.id);
-    this.toldAt.set(question.id, this.ports.nowMs());
+    if (!beginsFor(hiddenSince, await this.ports.lead(task.owner), this.ports.nowMs())) return undefined;
+    // Every time it goes out of sight is an occasion of its own.
+    const key = `not-shown:${question.id}:${String(hiddenSince)}`;
+    return {
+      task: task.id,
+      key,
+      since: new Date(hiddenSince).toISOString(),
+      ferret: task.owner,
+      what: `the owner cannot see the ${question.of} of ${formatTaskRef(task)} (version ${String(question.version)})`,
+      line: secondWord(task, question),
+      leadLine: async name => leadWord(task, question, name),
+      settled: async () => {
+        const now = (await this.ports.questions.open()).find(each => each.id === question.id)?.stands;
+        return now !== 'alone' && now !== 'rests';
+      },
+      leave: async () => await this.ports.leave(task.id, leftLine(question), leftText(question), key),
+    };
   }
 
-  private failed(what: string, error: unknown): void {
+  private failed(what: string, error: unknown): undefined {
     this.ports.warn(`whether the owner sees the question about ${what} was not looked at: ${String(error)}`);
+    return undefined;
   }
 }

@@ -33,6 +33,7 @@ import {
   type TaskId,
   type TaskKind,
   TASK_KIND_PREFIX,
+  unreadOf as notReadOf,
 } from '../../../contract/index.ts';
 import type { DbFailure, DbResult } from '@ferretry/kernel/worker-db';
 import { BOARD_UNSURE_MESSAGE } from '../../../contract/unsure.ts';
@@ -751,6 +752,7 @@ export class SqliteTaskStore implements BoardStore, TogetherStore {
   private cardStatements(task: Task, loaded: Loaded | undefined) {
     const row = cardRow(task, this.local, loaded?.closedAt ?? null, this.options.rounds?.has(task.id) === true);
     requireRowBudget(task, row);
+    const isBack = row.closed_at === null || notReadOf(task) !== undefined;
     return [
       loaded === undefined
         ? {
@@ -759,16 +761,16 @@ export class SqliteTaskStore implements BoardStore, TogetherStore {
             expectChanges: 1,
           }
         : {
-            // A write that leaves the card OPEN brings it back from the archive (H1, as a session's archive does); a write
+            // A write that leaves the card OPEN, or with something the owner has not read, brings it back from the archive (H1, as a session's archive does); a write
             // to a card that stays closed and archived restarts the purge clock (N1): it stays archived, from now.
             sql: `UPDATE tasks SET ${UPDATE_COLUMNS}${
-              row.closed_at === null
+              isBack
                 ? ', archived_at = NULL'
                 : ', archived_at = CASE WHEN archived_at IS NULL THEN NULL ELSE ? END'
             }, version = version + 1 WHERE id = ? AND version = ?`,
             params: [
               ...cardParams(row).slice(1),
-              ...(row.closed_at === null ? [] : [this.options.now()]),
+              ...(isBack ? [] : [this.options.now()]),
               task.id,
               loaded.version,
             ],
