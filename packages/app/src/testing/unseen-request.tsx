@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { RequestBody } from '../shell/request-card.tsx';
 import type { RequestCard } from '../shell/request-kinds.ts';
-import { mount } from './dom.ts';
+import { ensureDom, mount } from './dom.ts';
 import { installManualClock } from './manual-clock.ts';
 
 /** What stands at the foot of the window while the end of a card was never in sight. */
@@ -37,6 +37,8 @@ export async function unseenFoot(card: RequestCard): Promise<UnseenFoot> {
       </>
     );
   };
+  // The DOM first: registering it puts happy-dom's own timers over whatever clock stands before it.
+  ensureDom();
   const clock = installManualClock();
   const mounted = await mount(<Window />).catch((caught: unknown) => {
     clock.restore();
