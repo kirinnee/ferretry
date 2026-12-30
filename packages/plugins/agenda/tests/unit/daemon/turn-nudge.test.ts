@@ -274,7 +274,15 @@ describe('the last finished turn of a transcript tail', () => {
 
 describe('what the owner asked or ordered', () => {
   test('a plain wait asks nothing; a question mark, an order and any other words do', () => {
-    for (const waits of ['Wait for work, please', 'wait', 'Ok, stand by.', 'please hold on', 'Just sit tight for now'])
+    for (const waits of [
+      'Wait for work, please',
+      'wait',
+      'Ok, stand by.',
+      'please hold on',
+      'Just sit tight for now',
+      'Wait until I am back',
+      'hold on, wait for further instructions',
+    ])
       expect(askedSomething(waits), waits).toBe(false);
     for (const asks of [
       'Wait, why is the page slow?',
@@ -282,6 +290,13 @@ describe('what the owner asked or ordered', () => {
       'Fix the typo in the readme',
       'Wait for the build to finish, then run the tests and tell me what failed.',
       'Hold the release until I say so, and list what is left',
+      // A word of waiting with an order behind it is an order: the whole sentence must be known.
+      'Wait, revert that',
+      'hold on, use the old one instead',
+      'Wait until its green then merge it',
+      'pause the loop and tell me why',
+      'Pause the deploy',
+      'ok wait, dont deploy that',
     ])
       expect(askedSomething(asks), asks).toBe(true);
   });

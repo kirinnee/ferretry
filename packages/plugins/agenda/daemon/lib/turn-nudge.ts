@@ -383,15 +383,27 @@ const terse = (opener: string, reply: string): boolean =>
  * Words that ask nothing and order nothing: "Wait for work, please", "stand by", "hold on". The check is for a question of the owner's
  * that has no item, so a message that only tells the ferret to wait gets none, whatever the ferret answers.
  */
-const WAITING =
-  /^\W*(?:(?:ok(?:ay)?|then|now|please|just|and|so)\W+)*(?:wait|hold on|stand by|standby|idle|pause|sit tight)\b/iu;
-const WAITING_WORDS_MAX = 8;
+const WAIT_START =
+  /^\W*(?:(?:ok(?:ay)?|then|now|please|just|and|so)\W+)*(?:wait|hold on|stand by|standby|idle|sit tight)\b/iu;
+/** The only words that may follow a word of waiting: any other word is an order or a question ("Wait, revert that"), and in doubt it asks. */
+const WAIT_REST: ReadonlySet<string> = new Set(
+  'for work more now please here a moment while bit some something new task tasks further order orders instruction instructions until i am back say so tell you me know hear from on again there just few minute minutes second seconds thanks thank ok okay'.split(
+    ' ',
+  ),
+);
 
-/** Whether the owner's words ask something or give an order: a question mark, or anything that is not a plain "wait". */
+/** Whether the owner's words ask something or give an order: a question mark, or anything but a sentence that is wholly a wait. */
 export const askedSomething = (words: string): boolean => {
   const said = words.trim();
   if (said.includes('?')) return true;
-  return !(WAITING.test(said) && said.split(/\s+/u).length <= WAITING_WORDS_MAX);
+  const waiting = WAIT_START.exec(said);
+  if (waiting === null) return true;
+  const rest =
+    said
+      .slice(waiting[0].length)
+      .toLowerCase()
+      .match(/[\p{L}\p{N}']+/gu) ?? [];
+  return !rest.every(word => WAIT_REST.has(word));
 };
 
 /** The words for an answer that stands only in the chat. */
