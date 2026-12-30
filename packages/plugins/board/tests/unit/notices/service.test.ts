@@ -194,6 +194,53 @@ describe('a take', () => {
     expect(world.file.open[0]?.told.map(each => each.step)).toEqual(['first']);
   });
 
+  it('should last longer each time while it is still so, and be told to the owner from the fourth on', async () => {
+    const { world, notices, pass } = noticesWorld({ F1: 'lead' });
+    const isRed = [look({ task: 'F1' }, [seen('red', 'head-1', { since: '2026-12-29T23:00:00.000Z' })])];
+    await notices.reconcile(isRed);
+    await pass(2);
+    const lasted: number[] = [];
+    for (let times = 1; times <= 6; times += 1) {
+      const [held] = (await notices.take({ notices: [1] }, ferret('lead'))).taken;
+      lasted.push((Date.parse(held?.taken?.until ?? '') - Date.parse(held?.taken?.at ?? '')) / (60 * MINUTE));
+      await pass(1);
+      expect(world.items.map(each => each.lines.map(line => line.line))).toEqual(
+        times < 4
+          ? []
+          : [
+              [
+                '[Pull request 12 of acme/app](https://github.com/acme/app/pull/12) for “Water the garden” has red checks. It has been so since Tue, Dec 29, 3:00 PM PST, and its ferret has taken it at least four times.',
+              ],
+            ],
+      );
+      const line = world.items[0]?.lines[0]?.at;
+      world.ms = Date.parse(held?.taken?.until ?? '');
+      await pass(2);
+      // The line stands from the fourth take on: an item the owner has closed does not come back with the fifth.
+      if (times > 3) expect(world.items[0]?.lines[0]?.at).toBe(line as string);
+    }
+    expect(lasted).toEqual([1, 2, 4, 8, 24, 24]);
+    // A new push begins at an hour again, and is no matter of the owner's.
+    await notices.reconcile([look({ task: 'F1' }, [seen('red', 'head-2')])]);
+    await pass(2);
+    const [fresh] = (await notices.take({ notices: [2] }, ferret('lead'))).taken;
+    expect(Date.parse(fresh?.taken?.until ?? '') - Date.parse(fresh?.taken?.at ?? '')).toBe(60 * MINUTE);
+    await pass(1);
+    expect(world.items).toEqual([]);
+  });
+
+  it('should be one take when it is said twice, and none when it is a wait on purpose', async () => {
+    const { world, notices, pass } = noticesWorld({ F1: 'lead' });
+    await notices.reconcile([look({ task: 'F1' }, [seen('red')])]);
+    await pass(2);
+    for (let times = 0; times < 5; times += 1) await notices.take({ notices: [1] }, ferret('lead'));
+    expect(world.file.open[0]?.takes).toHaveLength(1);
+    await notices.take({ notices: [1], waitMinutes: 30, why: 'the release' }, ferret('lead'));
+    expect(world.file.open[0]?.takes).toHaveLength(1);
+    await notices.take({ notices: [1] }, ferret('lead'));
+    expect(world.file.open[0]?.takes).toHaveLength(2);
+  });
+
   it('should end when the owner of the wait said, and keep the reason', async () => {
     const { world, notices, pass } = noticesWorld({ F1: 'lead' });
     await notices.reconcile([look({ task: 'F1' }, [seen('green')])]);

@@ -1,5 +1,6 @@
 /** What a ferret reads about the pull requests that wait for it (one message for all of them, and the two ways to answer), and what the owner reads. */
 import { clipAtWord } from '@ferretry/core-asks/contract/v2';
+import { zonedWords } from '@ferretry/std';
 import { type NoticeStep, type PullNotice, prUrlParts } from '../../../contract/index.ts';
 
 /** How many notices one message names. */
@@ -45,21 +46,30 @@ const FOR_OWNER: Readonly<Record<PullNotice['state'], string>> = {
   red: 'has red checks',
   changes: 'has a review that asks for changes',
   conflict: 'can not be merged until its branch is brought up to date',
-  green: 'is green, and nobody has merged it',
+  green: 'is not merged yet',
   hangs: 'has checks that do not end',
   'no-checks': 'has no checks, though others of its repository have some',
   merged: 'is merged, and its task was not moved on',
   closed: 'was closed without a merge, and its task is still open',
-  'owner-merge': 'is green',
+  'owner-merge': 'waits for its merge',
   review: 'has a new review',
   comment: 'has a new comment',
 };
 const TITLE_LENGTH = 100;
+/** The owner reads every time in this zone. */
+const OWNER_ZONE = 'America/Los_Angeles';
 
 /** One line for the owner: the pull request as a link and its task by the title. No id and no command: those are the ferret's words. */
-export const ownerLine = ({ url, state }: Pick<PullNotice, 'url' | 'state'>, title: string | undefined): string => {
+export const ownerLine = (
+  { url, state, since, openedAt }: Pick<PullNotice, 'url' | 'state' | 'since' | 'openedAt'>,
+  { title, story }: { readonly title: string | undefined; readonly story: 'nobody' | 'again' | undefined },
+): string => {
   const parts = prUrlParts(url);
   const name = parts === null ? 'A pull request' : `Pull request ${String(parts.number)} of ${parts.repo}`;
   const task = title === undefined ? '' : ` for “${clipAtWord(title, TITLE_LENGTH)}”`;
-  return `[${name}](${url})${task} ${FOR_OWNER[state]}.`;
+  const line = `[${name}](${url})${task} ${FOR_OWNER[state]}`;
+  if (story === 'nobody') return `${line}. Whoever leads it was told and did not take it.`;
+  if (story === undefined) return `${line}.`;
+  const began = zonedWords(Date.parse(since ?? openedAt), OWNER_ZONE, true);
+  return `${line}. It has been so since ${began}, and its ferret has taken it at least four times.`;
 };

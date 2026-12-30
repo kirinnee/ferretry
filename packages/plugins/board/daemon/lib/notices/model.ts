@@ -4,6 +4,7 @@
  */
 import {
   MAX_NOTICE_LINE,
+  NOTICE_TAKE_HOURS,
   type NoticeOver,
   type NoticeTaken,
   type PullNotice,
@@ -120,18 +121,35 @@ export const reopened = (file: PullNoticesFile, nowMs: number): PullNoticesFile 
   };
 };
 
-/** Marks these as taken. News that is taken is taken for good. */
+const HOUR_MS = 60 * 60_000;
+
+/** One take. A wait on purpose has the end it was given; an "I have it" lasts longer each time; news is taken for good. */
+const takenBy = (notice: PullNotice, take: NoticeTaken): PullNotice => {
+  if (notice.once === true) return { ...notice, taken: { by: take.by, at: take.at } };
+  if (take.until !== undefined) return { ...notice, taken: take };
+  // Said twice in a row it is one take.
+  const isAnew = notice.taken === undefined || notice.taken.why !== undefined;
+  const takes = [...(notice.takes ?? []), ...(isAnew ? [take.at] : [])].slice(0, NOTICE_TAKE_HOURS.length);
+  const hours = NOTICE_TAKE_HOURS[Math.max(takes.length, 1) - 1] ?? 1;
+  return { ...notice, takes, taken: { ...take, until: new Date(Date.parse(take.at) + hours * HOUR_MS).toISOString() } };
+};
+
+/** From this take on the owner reads that it is still so. */
+const TOLD_AT_TAKE = 4;
+
+/** Since when the owner should know that its ferret takes it again and again; `undefined`: not yet, or it is waited with on purpose. */
+export const takenAgainSince = ({ takes, taken: now, waitsFor }: PullNotice): string | undefined =>
+  waitsFor === 'lead' && now?.why === undefined ? takes?.[TOLD_AT_TAKE - 1] : undefined;
+
+/** Marks these as taken. */
 export const taken = (
   file: PullNoticesFile,
   numbers: ReadonlySet<number>,
-  take: NoticeTaken & { readonly until: string },
-): PullNoticesFile => {
-  const { until: _end, ...forGood } = take;
-  return {
-    ...file,
-    open: file.open.map(each => (numbers.has(each.n) ? { ...each, taken: each.once === true ? forGood : take } : each)),
-  };
-};
+  take: NoticeTaken,
+): PullNoticesFile => ({
+  ...file,
+  open: file.open.map(each => (numbers.has(each.n) ? takenBy(each, take) : each)),
+});
 
 /** Nobody has it: it is to be told, and told again. */
 export const isWaiting = (notice: PullNotice): boolean =>

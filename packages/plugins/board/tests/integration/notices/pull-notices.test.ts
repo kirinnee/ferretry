@@ -23,14 +23,16 @@ const FILE = manifest.data.state.find(each => each.name === 'pull-notices') as u
 const LEAD = ferretId('f1');
 const BOSS = ferretId('f2');
 
-const world = (folder = new MemoryStateFolder()) => {
+const world = (folder = new MemoryStateFolder(), store = new StubAsksV2Store(), startMs = START) => {
   const said: string[] = [];
-  const time = { ms: START };
+  const time = { ms: startMs };
   let minted = 0;
   const conversation = fakeConversation();
-  const store = new StubAsksV2Store();
+  store.at = () => new Date(time.ms).toISOString() as never;
   const plain = store.view('board');
   const refuses = { asks: false };
+  /** The tasks each item of the lead links. */
+  const linked = new Map<string, readonly string[]>();
   const asks = {
     ...plain,
     find: async (...asked: Parameters<typeof plain.find>) => {
@@ -38,6 +40,7 @@ const world = (folder = new MemoryStateFolder()) => {
       return await plain.find(...asked);
     },
     show: async (...asked: Parameters<typeof plain.show>) => await plain.show(...asked),
+    readAgenda: async (id: unknown) => ({ agenda: { links: { tasks: linked.get(String(id)) ?? [] } } }) as never,
     // Every item of these tests is held to the owner's words: no id, no command, no path.
     raise: async (...asked: Parameters<typeof plain.raise>) => {
       const { title, why, context, howToResolve } = asked[0] as unknown as Record<string, string | undefined>;
@@ -86,7 +89,18 @@ const world = (folder = new MemoryStateFolder()) => {
   const owner = async (id: AskId | undefined): Promise<void> => {
     await store.view('agenda').answer(id as AskId, { effect: 'done' }, { requestId: 'got-it', by: 'host' });
   };
-  return { owner, folder, said, conversation, ferrets, notices, pass, sent, items, refuses };
+  /** An item the lead writes itself. */
+  const asksItself = async (title: string, tasks: readonly string[] = []): Promise<void> => {
+    const id = await store.view(LEAD).raise(
+      {
+        ...{ kind: 'notice', title, why: 'It is ready.', raisedBy: 'agent', urgency: 2 },
+        about: { kind: 'ferret', ref: LEAD },
+      } as never,
+      { requestId: `own-${title}` },
+    );
+    linked.set(id as string, tasks);
+  };
+  return { asksItself, owner, folder, store, time, said, conversation, ferrets, notices, pass, sent, items, refuses };
 };
 
 describe('a pull request that waits for its lead', () => {
@@ -133,9 +147,9 @@ describe('a pull request nobody takes, with no Warden there', () => {
     expect(said.filter(each => each.includes('could not be kept'))).toHaveLength(1);
     refuses.asks = false;
     await pass(1);
-    expect(items().map(each => each.title)).toEqual(['A pull request waits and no ferret took it']);
+    expect(items().map(each => each.title)).toEqual(['A pull request does not move on']);
     expect(items().map(each => each.context)).toEqual([
-      '- [Pull request 12 of acme/app](https://github.com/acme/app/pull/12) for “Board store” has red checks.',
+      '- [Pull request 12 of acme/app](https://github.com/acme/app/pull/12) for “Board store” has red checks. Whoever leads it was told and did not take it.',
     ]);
     await notices.reconcile([look({ task: 'F1' }, [])]);
     await pass(1);
@@ -174,13 +188,95 @@ describe('a pull request nobody takes, with no Warden there', () => {
     expect(items()[0]?.context).toMatch(/^- \[Pull request 12 of acme\/app\]\(https:\S+\) for “Board store” \w.*\.$/u);
   });
 
+  it.each(['the owner read it', 'the Board closed it itself'])('should stand there anew when it is so again: %s', async how => {
+    const { notices, ferrets, pass, items, owner } = world();
+    for (const id of [LEAD, BOSS])
+      ferrets.add({ id, state: 'stopped', cause: { kind: 'completed', at: new Date(START).toISOString() } as never });
+    const isRed = [look({ task: 'F1' }, [seen('red')])];
+    await notices.reconcile(isRed);
+    await pass(4);
+    if (how === 'the owner read it') await owner(items()[0]?.id);
+    await pass(1);
+    expect(items()).toHaveLength(how === 'the owner read it' ? 0 : 1);
+    await notices.reconcile([look({ task: 'F1' }, [])]);
+    await pass(1);
+    expect(items()).toEqual([]);
+    await notices.reconcile(isRed);
+    await pass(4);
+    expect(items().map(each => each.title)).toEqual(['A pull request does not move on']);
+  });
+
+  it('should stand as it is over a restart, with no other item in between', async () => {
+    const first = world();
+    const end = ({ ferrets }: ReturnType<typeof world>): void => {
+      for (const id of [LEAD, BOSS])
+        ferrets.add({ id, state: 'stopped', cause: { kind: 'completed', at: new Date(START).toISOString() } as never });
+    };
+    end(first);
+    await first.notices.reconcile([look({ task: 'F1' }, [seen('red')])]);
+    await first.pass(4);
+    const [item] = first.items();
+    const again = world(first.folder, first.store, first.time.ms);
+    end(again);
+    for (let minute = 0; minute < 5; minute += 1) {
+      await again.pass(1);
+      expect(again.items().map(each => each.id)).toEqual([item?.id] as never);
+    }
+    // The Warden is there again: what is left is a row of its own item.
+    await again.notices.way.due();
+    await again.pass(1);
+    expect(again.items()).toEqual([]);
+  });
+
+  it('should not leave out one of another repository with the same number, nor one an item only mentions', async () => {
+    const { notices, pass, items, asksItself } = world();
+    const at = (repo: string): ReturnType<typeof look> => {
+      const { of } = look({ task: 'F1' }, [], 7);
+      return {
+        of: { ...of, pull: `acme/${repo}#7`, url: `https://github.com/acme/${repo}/pull/7` },
+        trueNow: [seen('owner-merge', 'head-1', { waitsFor: 'owner' })],
+      };
+    };
+    const lines = () => items().flatMap(each => (each.raisedBy === 'daemon' ? (each.context ?? '').match(/7 of \S+(?=\])/gu) : []));
+    await notices.reconcile([at('first'), at('second')]);
+    await asksItself('Which colour? As in PR #7, and acme/first-things.');
+    await pass(1);
+    expect(lines()).toEqual(['7 of acme/first', '7 of acme/second']);
+    await asksItself('May I merge PR #7 of acme/first?');
+    await pass(1);
+    expect(lines()).toEqual(['7 of acme/second']);
+    // The number is enough on an item about the very task.
+    await asksItself('May I merge PR #7?', ['F1']);
+    await pass(1);
+    expect(lines()).toEqual([]);
+  });
+
+  it('should leave out a merge its lead asks for on an item of its own, and say it once that is closed', async () => {
+    const { notices, pass, items, owner, asksItself, refuses, said } = world();
+    const waits = (pull: number) => look({ task: 'F1' }, [seen('owner-merge', 'head-1', { waitsFor: 'owner' })], pull);
+    await asksItself('May I merge PR #1?', ['F1']);
+    await asksItself('Look at https://github.com/acme/app/pull/2 please');
+    await notices.reconcile([1, 2, 11, 21].map(waits));
+    await pass(1);
+    const lines = () =>
+      items().flatMap(each => (each.raisedBy === 'daemon' ? (each.context ?? '').match(/request \d+/gu) : []));
+    expect(lines()).toEqual(['request 11', 'request 21']);
+    refuses.asks = true;
+    await pass(1);
+    expect(said.filter(each => each.includes('could not be kept'))).toHaveLength(1);
+    refuses.asks = false;
+    await owner(items().find(each => each.title.includes('PR #1'))?.id);
+    await pass(1);
+    expect(lines()).toEqual(['request 1', 'request 11', 'request 21']);
+  });
+
   it('should name twelve of many on the item', async () => {
     const { notices, ferrets, pass, items } = world();
     for (const id of [LEAD, BOSS])
       ferrets.add({ id, state: 'stopped', cause: { kind: 'completed', at: new Date(START).toISOString() } as never });
     await notices.reconcile(Array.from({ length: 14 }, (_, index) => look({ task: 'F1' }, [seen('red')], index + 1)));
     await pass(4);
-    expect(items().map(each => each.title)).toEqual(['14 pull requests wait and no ferret took it']);
+    expect(items().map(each => each.title)).toEqual(['14 pull requests do not move on']);
     expect(items()[0]?.context).toContain('…and 2 more.');
   });
 

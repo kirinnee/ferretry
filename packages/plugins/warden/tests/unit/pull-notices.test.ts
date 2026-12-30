@@ -88,7 +88,7 @@ it('what is left is a row of the item, by its number', () => {
   expect(pullNoticeRows([{ n: 4, line: 'acme/app#1: two checks fail.', since: 's' }])).toEqual([
     {
       key: 'pull-notice:4',
-      line: 'acme/app#1: two checks fail. Whoever leads it was told and did not take it.',
+      line: 'acme/app#1: two checks fail.',
       since: 's',
     },
   ]);

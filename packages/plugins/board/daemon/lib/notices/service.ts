@@ -13,7 +13,6 @@
  * beat: the same name is the same message, and one that never arrived is sent again.
  */
 import {
-  NOTICE_TAKE_MS,
   type NoticeList,
   type NoticeTakeRequest,
   type NoticeTakeResponse,
@@ -29,7 +28,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { BoardCaller } from '../board/index.ts';
 import type { SerialRun } from '../projects/serial.ts';
 import type { HeldPull, PullLook, PullNotices } from '../pulls/types.ts';
-import { heldOf, isOwners, isWaiting, reconciled, reopened, taken } from './model.ts';
+import { heldOf, isOwners, isWaiting, reconciled, reopened, taken, takenAgainSince } from './model.ts';
 import { type FerretNow, type NoticeFate, outOfTime, RESEND_MS, stepAfter, WAKES_AN_HOUR, wakesNow } from './way-up.ts';
 import { noticeMessage, ownerLine, type ToldLine } from './words.ts';
 
@@ -45,6 +44,17 @@ const OWNER = 'owner';
 /** Who has the news that nobody took. */
 const NOBODY = 'nobody';
 
+/** A pull request as an item may name it. */
+export interface NamedPull {
+  readonly url: string;
+  readonly task?: TaskId;
+}
+
+/** One line before the owner. `at`: since when it stands there. */
+export interface OwnerLine extends PullNoticeLeft, NamedPull {
+  readonly at: string;
+}
+
 /**
  * One item before the owner. `merge`: pull requests that only wait for the owner's merge, on the item of the ferret that leads them; `nobody`: what no ferret took,
  * where no Warden keeps the list.
@@ -52,7 +62,7 @@ const NOBODY = 'nobody';
 export interface OwnerItem {
   readonly about: 'merge' | 'nobody';
   readonly lead?: string;
-  readonly lines: readonly PullNoticeLeft[];
+  readonly lines: readonly OwnerLine[];
 }
 
 /** What a notice needs of its task. */
@@ -88,8 +98,13 @@ export interface NoticesPorts {
   readonly nameOf: (ferret: string) => Promise<string>;
   /** How long a ferret at rest may leave a notice untaken. */
   readonly limitMs: () => number;
-  /** Keeps exactly these items before the owner, and closes every other one of these. `false`: it was refused, and is tried again. */
-  readonly items: (items: readonly OwnerItem[]) => Promise<boolean>;
+  /** Which of these pull requests an open item of this ferret names already; `undefined`: nobody can tell now. */
+  readonly namedBy: (ferret: string, pulls: readonly NamedPull[]) => Promise<ReadonlySet<string> | undefined>;
+  /**
+   * Keeps exactly these items before the owner, and closes every other one of these; `isEarly`: but the one for what nobody took. `false`: it was refused, and is
+   * tried again.
+   */
+  readonly items: (items: readonly OwnerItem[], isEarly: boolean) => Promise<boolean>;
   readonly mintSendId: () => string;
   readonly now: () => string;
   readonly bin: string;
@@ -171,7 +186,9 @@ export class Notices implements PullNotices {
       const steps = isAlone ? (await this.overdue(file)).filter(each => !isFresh.has(each.notice.n)) : [];
       await this.tell(fresh, [...steps, ...this.withNobody(waiting, hearers)]);
     }
-    await this.keepItems(isAlone ? await this.left() : []);
+    // Right after a start nobody knows yet who keeps the list of what no ferret took, the Warden or the Board: its item stays as it stands.
+    const isEarly = !isAlone && this.askedMs === this.startedMs;
+    await this.keepItems(isAlone ? await this.left() : [], isEarly);
   }
 
   /** The notices of this ferret, and of those below it; a person sees them all. */
@@ -192,15 +209,15 @@ export class Notices implements PullNotices {
       ).map(each => each.n),
     );
     const at = this.ports.now();
-    const lasts = request.waitMinutes === undefined ? NOTICE_TAKE_MS : request.waitMinutes * 60_000;
+    const { waitMinutes, why } = request;
+    const isWait = waitMinutes !== undefined && why !== undefined;
     const file = await this.change(current =>
       mine.size === 0
         ? current
         : taken(current, mine, {
             by: caller.kind === 'ferret' ? caller.ferret : 'owner',
             at,
-            until: new Date(Date.parse(at) + lasts).toISOString(),
-            ...(request.why === undefined ? {} : { why: request.why }),
+            ...(isWait ? { until: new Date(Date.parse(at) + waitMinutes * 60_000).toISOString(), why } : {}),
           }),
     );
     const mineNow = file.open.filter(each => mine.has(each.n));
@@ -229,13 +246,23 @@ export class Notices implements PullNotices {
   }
 
   /** How the owner reads them, in the same order. */
-  private async forOwner(notices: readonly PullNotice[]): Promise<readonly PullNoticeLeft[]> {
+  private async forOwner(notices: readonly PullNotice[]): Promise<readonly OwnerLine[]> {
     const tasks = await this.tasksOf(notices);
-    return notices.map(each => ({
-      n: each.n,
-      line: ownerLine(each, each.task === undefined ? undefined : tasks.get(each.task)?.title),
-      since: each.since ?? each.openedAt,
-    }));
+    return notices.map(each => {
+      const last = lastOf(each);
+      const isLeft = last?.step === 'owner' && isWaiting(each);
+      const again = isLeft ? undefined : takenAgainSince(each);
+      const line = ownerLine(each, {
+        title: each.task === undefined ? undefined : tasks.get(each.task)?.title,
+        story: isLeft ? 'nobody' : again === undefined ? undefined : 'again',
+      });
+      return {
+        ...{ n: each.n, line, url: each.url },
+        ...(each.task === undefined ? {} : { task: each.task }),
+        since: each.since ?? each.openedAt,
+        at: again ?? last?.at ?? each.openedAt,
+      };
+    });
   }
 
   /** Whom each notice waits for now, `undefined`: everybody it could be is over for good. While nobody can tell, it is not in it, and the next beat asks again. */
@@ -370,33 +397,42 @@ export class Notices implements PullNotices {
     };
   }
 
-  /** What only the owner is left for. */
-  private async left(): Promise<readonly PullNoticeLeft[]> {
+  /** What only the owner is left for, and what a ferret takes again and again. */
+  private async left(): Promise<readonly OwnerLine[]> {
     const { open } = await this.ports.read();
-    return await this.forOwner(open.filter(each => isWaiting(each) && lastOf(each)?.step === 'owner'));
+    return await this.forOwner(
+      open.filter(
+        each => (isWaiting(each) && lastOf(each)?.step === 'owner') || takenAgainSince(each) !== undefined,
+      ),
+    );
   }
 
   /** One item for each lead whose pull requests wait for the owner's merge, and one for what nobody took. */
-  private async keepItems(left: readonly PullNoticeLeft[]): Promise<void> {
+  private async keepItems(left: readonly OwnerLine[], isEarly: boolean): Promise<void> {
     const merges = (await this.ports.read()).open.filter(isOwners);
     const hearers = await this.hearersOf(merges);
     // While nobody can tell whose they are, the items stay as they stand.
     if (merges.some(each => !hearers.has(each.n))) return;
-    const byLead = new Map<string | undefined, PullNoticeLeft[]>();
+    const byLead = new Map<string | undefined, OwnerLine[]>();
     for (const line of await this.forOwner(merges)) {
       const lead = hearers.get(line.n);
       byLead.set(lead, [...(byLead.get(lead) ?? []), line]);
     }
-    const items: readonly OwnerItem[] = [
-      ...[...byLead].map(([lead, lines]) => ({
-        about: 'merge' as const,
-        ...(lead === undefined ? {} : { lead }),
-        lines,
-      })),
-      ...(left.length === 0 ? [] : [{ about: 'nobody' as const, lines: left }]),
-    ];
-    const say = JSON.stringify(items);
-    if (say !== this.itemsSay && (await this.ports.items(items))) this.itemsSay = say;
+    const items: OwnerItem[] = [];
+    for (const [lead, lines] of byLead) {
+      if (lead === undefined) {
+        items.push({ about: 'merge', lines });
+        continue;
+      }
+      // The ferret has asked for this merge itself: one thing stands before the owner once.
+      const named = await this.ports.namedBy(lead, lines);
+      if (named === undefined) return;
+      const others = lines.filter(each => !named.has(each.url));
+      if (others.length > 0) items.push({ about: 'merge', lead, lines: others });
+    }
+    if (left.length > 0) items.push({ about: 'nobody', lines: left });
+    const say = JSON.stringify([items, isEarly]);
+    if (say !== this.itemsSay && (await this.ports.items(items, isEarly))) this.itemsSay = say;
   }
 
   private nowMs(): number {

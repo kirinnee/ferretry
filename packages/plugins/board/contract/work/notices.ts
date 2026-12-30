@@ -8,8 +8,11 @@ import { BoardInstantSchema, CardIdSchema, FerretRefSchema } from '../refs.ts';
 
 /** The longest line a notice keeps; the rest is cut. */
 export const MAX_NOTICE_LINE = 600;
-/** A take lasts this long: what is still true then is open again, so an "I have it" that was forgotten is found. */
-export const NOTICE_TAKE_MS = 60 * 60_000;
+/**
+ * How long a take lasts, in hours: the first, the second and so on, and from the fifth on the last. What is still true then is open again, so an "I have it" that
+ * was forgotten is found, and one that nobody can cure today does not wake its ferret every hour. A new push is a new notice, and begins at the first.
+ */
+export const NOTICE_TAKE_HOURS = [1, 2, 4, 8, 24] as const;
 /** The longest anybody may wait on purpose. */
 export const MAX_NOTICE_WAIT_MS = 24 * 60 * 60_000;
 
@@ -77,6 +80,8 @@ const PullNoticeSchema = z.strictObject({
   openedAt: BoardInstantSchema,
   told: z.array(NoticeToldSchema).default([]),
   taken: NoticeTakenSchema.optional(),
+  /** When it was taken, the first times (no wait on purpose): so long it is still so. */
+  takes: z.array(BoardInstantSchema).max(NOTICE_TAKE_HOURS.length).optional(),
 });
 export type PullNotice = z.infer<typeof PullNoticeSchema>;
 
