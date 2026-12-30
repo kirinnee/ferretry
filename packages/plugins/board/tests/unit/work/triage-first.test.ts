@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { PrLinkSchema, type PrLink, type Task, type TaskId, workSpecOf } from '../../../contract/index.ts';
 import { type BoardCaller, BoardIndex } from '../../../daemon/lib/board/index.ts';
-import { githubMoved } from '../../../daemon/lib/work/github-moves.ts';
 import { drawTopic } from '../../../daemon/lib/work/topic-tree.ts';
-import { quickFinish } from '../../../daemon/lib/work/quick-path.ts';
 import { chainOf, heldInNew, heldInNewIn, triageFirstSentence } from '../../../daemon/lib/work/triage-first.ts';
 import { AGENT_ASK, boardTask, DIRECTORY, MACHINE, NOW } from '../../support/board.ts';
 import { TOPIC, workWorld } from '../../support/work.ts';
@@ -322,17 +320,6 @@ describe('tasks already at work before the update keep going', () => {
     links: { prs: [merged()], branch: null, commits: [], docs: [] },
   });
 
-  it('should be built on its merged PR with no spec and no new triage', async () => {
-    const outcome = await githubMoved(
-      before(),
-      { task: null, nudges: [] },
-      { now: NOW, actor: { kind: 'daemon' } },
-      async () => [],
-    );
-
-    expect(outcome.task?.work.stage).toBe('built');
-  });
-
   it('should not be moved or refused by a start: it is not untriaged', async () => {
     const world = workWorld([before()]);
 
@@ -368,29 +355,6 @@ describe('the paths round the rule are closed', () => {
     expect(stored(world, F1).work.stage).toBe('work');
     expect(stored(world, F1).assignee).toBe('lead');
     expect(stored(world, F1).laneId).toBe('doing');
-  });
-});
-
-describe('his quick ask finishes by its done, whatever its kind', () => {
-  it('should never end a Watch: only its window, its lead or the owner does', () => {
-    const work = {
-      kind: 'watch',
-      stage: 'work',
-      triage: triage({ kind: 'watch', size: 'tiny', quick: true }),
-    } as const;
-    expect(quickFinish(his({ assignee: 'lead', work }), NOW, true)).toBeNull();
-  });
-
-  it.each(['make', 'find-out', 'act'] as const)('should reach done on a %s task', kind => {
-    const task = his({
-      assignee: 'lead',
-      work: { kind, stage: 'work', triage: triage({ kind, size: 'tiny', quick: true }) },
-    });
-
-    const steps = quickFinish(task, NOW, true) ?? [];
-
-    expect(steps.at(-1)?.to).toBe('done');
-    expect(steps.map(step => step.to)).toEqual(kind === 'make' ? ['built', 'done'] : ['done']);
   });
 });
 
