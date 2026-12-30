@@ -22,8 +22,18 @@ export interface LlmDraft {
 export const usableAccounts = (accounts: readonly PickerAccount[]): readonly PickerAccount[] =>
   accounts.filter(account => account.available);
 
-/** The draft a first look at the accounts gives: the first usable account and its suggested small model. Nothing paid is chosen by this: the card already was. */
-export const startingDraft = (accounts: readonly PickerAccount[], dailyUsd: number): LlmDraft => {
+/**
+ * The draft a first look gives. A machine that already has a list of accounts begins from the FIRST one and ITS model (a model it
+ * does not name is the account's own default): the page never swaps what stands. Only an empty list gets a suggestion: the first
+ * usable account and its small model. Nothing paid is chosen by this: the card already was.
+ */
+export const startingDraft = (
+  accounts: readonly PickerAccount[],
+  dailyUsd: number,
+  configured: readonly { readonly agent: string; readonly model?: string | undefined }[] = [],
+): LlmDraft => {
+  const own = configured[0];
+  if (own !== undefined) return { agent: own.agent, model: own.model ?? '', limit: String(dailyUsd) };
   const first = usableAccounts(accounts)[0];
   return {
     agent: first?.wrapper ?? null,
@@ -48,7 +58,10 @@ export interface LlmSectionProps {
 export function LlmSection({ accounts, draft, onChange }: LlmSectionProps) {
   const ids = { account: useId(), model: useId(), limit: useId() };
   const usable = accounts === 'off' ? [] : usableAccounts(accounts);
-  if (usable.length === 0)
+  // An account the machine already names that cannot run now is SHOWN, never swapped for another.
+  const kept =
+    draft.agent !== null && !usable.some(candidate => candidate.wrapper === draft.agent) ? draft.agent : null;
+  if (usable.length === 0 && kept === null)
     return (
       <div className="wd-llm" data-warden-llm="none">
         <p className="wd-llm__line" data-tone="warn">
@@ -57,21 +70,27 @@ export function LlmSection({ accounts, draft, onChange }: LlmSectionProps) {
         </p>
       </div>
     );
-  const account = usable.find(candidate => candidate.wrapper === draft.agent) ?? usable[0];
+  const account =
+    kept === null ? (usable.find(candidate => candidate.wrapper === draft.agent) ?? usable[0]) : undefined;
   const suggested = account === undefined ? undefined : suggestSmallModel(account.models);
   const limit = parseDailyLimit(draft.limit);
-  const accountOptions: readonly SelectOption[] = usable.map(candidate => ({
-    value: candidate.wrapper,
-    label: candidate.who === undefined ? candidate.displayName : `${candidate.displayName} (${candidate.who})`,
-  }));
+  const accountOptions: readonly SelectOption[] = [
+    ...(kept === null ? [] : [{ value: kept, label: `${kept} (cannot run now)` }]),
+    ...usable.map(candidate => ({
+      value: candidate.wrapper,
+      label: candidate.who === undefined ? candidate.displayName : `${candidate.displayName} (${candidate.who})`,
+    })),
+  ];
+  const listed = (account?.models ?? []).filter(model => model.available);
   const modelOptions: readonly SelectOption[] = [
     { value: '', label: 'This account’s own default' },
-    ...(account?.models ?? [])
-      .filter(model => model.available)
-      .map(model => ({
-        value: model.id,
-        label: `${model.label ?? model.id}${model.id === suggested ? ' (suggested: small)' : ''}`,
-      })),
+    ...(draft.model !== '' && !listed.some(model => model.id === draft.model)
+      ? [{ value: draft.model, label: draft.model }]
+      : []),
+    ...listed.map(model => ({
+      value: model.id,
+      label: `${model.label ?? model.id}${model.id === suggested ? ' (suggested: small)' : ''}`,
+    })),
   ];
   return (
     <div className="wd-llm" data-warden-llm="">
@@ -80,7 +99,7 @@ export function LlmSection({ accounts, draft, onChange }: LlmSectionProps) {
         <SelectBox
           id={ids.account}
           label="Account"
-          value={account?.wrapper ?? ''}
+          value={kept ?? account?.wrapper ?? ''}
           options={accountOptions}
           onChange={next => onChange(withAccount(draft, usable, next))}
         />
@@ -106,6 +125,12 @@ export function LlmSection({ accounts, draft, onChange }: LlmSectionProps) {
           onChange={event => onChange({ ...draft, limit: event.target.value })}
         />
       </label>
+      {kept === null ? null : (
+        <p className="wd-llm__line" data-tone="warn" data-warden-llm-kept="">
+          {kept} cannot run now. It stays as it is: nothing is swapped. Pick another account only if you want to change
+          it.
+        </p>
+      )}
       {limit.ok ? (
         <p className="wd-llm__line">
           Investigations stop for the day at ${limit.usd}.{' '}

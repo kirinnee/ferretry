@@ -441,12 +441,8 @@ describe('the LLM Warden: account, small model, daily limit', () => {
     });
     await pick(page, 'llm');
     await interact(() => run.runCommit());
-    expect(patches).toEqual([
-      {
-        layers: { jev: true, llm: true },
-        accounts: [{ agent: 'larch-work', model: 'larch-small' }, { agent: 'larch-home' }],
-      },
-    ]);
+    // The machine's own first account stands (never swapped for the suggestion); only the layers change.
+    expect(patches).toEqual([{ layers: { jev: true, llm: true } }]);
   });
 
   it('refuses a limit that is not a number, with the reason, and writes nothing', async () => {
@@ -619,13 +615,80 @@ describe('a save the machine never answers', () => {
 });
 
 describe('Skip is never a dead end', () => {
-  it('records skipped, writes the free answer and goes on, with no question and no key', async () => {
-    const { page, run, patches, answers } = await open({ exists: true });
+  it('on a machine WITHOUT a warden.yaml records skipped, writes the free answer and goes on, with no question and no key', async () => {
+    const { page, run, patches, answers } = await open({ exists: false });
     await pick(page, 'llm');
     await press(page, 'Skip');
-    expect(patches).toEqual([{ layers: { jev: false, llm: false } }]);
+    expect(patches).toEqual([{ enabled: true, layers: { jev: false, llm: false } }]);
     expect(answers).toEqual(['skipped']);
     expect(run.events.slice(-2)).toEqual(['done', 'next']);
+  });
+
+  it('on a machine WITH a warden.yaml writes the record alone: what the file says stays', async () => {
+    const { page, run, patches, answers } = await open({
+      exists: true,
+      stored: 'set',
+      config: { enabled: false, layers: { jev: true, llm: true } },
+    });
+    await press(page, 'Skip');
+    expect(patches).toEqual([]);
+    expect(answers).toEqual(['skipped']);
+    expect(run.events.slice(-2)).toEqual(['done', 'next']);
+  });
+
+  it('is never dropped by a save that is still open, and a write that lands after it is written back', async () => {
+    let release: () => void = () => undefined;
+    const { page, run, patches, answers } = await open({
+      exists: true,
+      stored: 'set',
+      slow: new Promise<void>(resolve => (release = resolve)),
+    });
+    await pick(page, 'jev');
+    const pending = run.runCommit().catch(() => undefined);
+    await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
+    await press(page, 'Skip');
+    // Skip did not wait for the old write, and the person is on their way.
+    expect(answers).toEqual(['skipped']);
+    expect(run.events.slice(-2)).toEqual(['done', 'next']);
+    release();
+    await interact(() => pending);
+    await settle();
+    // The old write landed (Jev on), then the rules were written once more: the file says rules.
+    expect(patches.length).toBe(2);
+    expect(patches.at(-1)?.layers).toEqual({ jev: false, llm: false });
+  });
+});
+
+describe('a machine that already has settings', () => {
+  const own = (over: Partial<Scene> = {}): Scene => ({
+    exists: true,
+    stored: 'set',
+    config: { layers: { jev: true, llm: true }, accounts: [{ agent: 'larch-home', model: 'larch-mid' }] },
+    ...over,
+  });
+
+  it('opens on the account and the model that stand, never the first usable one, and saves untouched with no write', async () => {
+    const { page, run, patches, answers } = await open(own());
+    const [accountBox, modelBox] = boxes(page);
+    expect(accountBox?.textContent).toContain('Home');
+    expect(modelBox?.textContent).toContain('Larch Mid');
+    await interact(() => run.runCommit());
+    expect(patches).toEqual([]);
+    expect(answers).toEqual(['saved']);
+  });
+
+  it('shows an account that cannot run now, says so, and does not swap it', async () => {
+    const { page, run, patches } = await open(
+      own({ accounts: [account('larch-work'), account('larch-home', { available: false })] }),
+    );
+    expect(page.container.querySelector('[data-warden-llm-kept]')?.textContent).toContain('cannot run now');
+    await interact(() => run.runCommit());
+    expect(patches).toEqual([]);
+  });
+
+  it('says that a file which switches the Warden off will be turned on by saving', async () => {
+    const { page } = await open(own({ config: { enabled: false } }));
+    expect(page.container.querySelector('[data-warden-off]')?.textContent).toContain('switched off');
   });
 });
 

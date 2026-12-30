@@ -35,6 +35,7 @@ import {
   heldLine,
   parseDailyLimit,
   patchFor,
+  restoreOf,
   WARDEN_CHOICES,
   type WardenChoice,
   type WardenFileRead,
@@ -153,6 +154,17 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
   const heldSaid = useRef(false);
   /** Whether the person pressed Skip: the answer recorded is then `skipped`. */
   const skipping = useRef(false);
+  /** Writes sent and not yet answered; the machine may answer one long after the page has gone (it can wait for a passkey). */
+  const writes = useRef(0);
+  /** The person said no (Skip, or left the page) while a write was open: if it lands later, the old settings are written back, once. */
+  const leftBehind = useRef(false);
+  const restored = useRef(false);
+  useEffect(
+    () => () => {
+      if (writes.current > 0) leftBehind.current = true;
+    },
+    [],
+  );
 
   const load = useCallback(async (): Promise<void> => {
     setFailed(null);
@@ -171,7 +183,13 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       setLoaded({ config: view.config, fresh: !wardenFileExists(file), accounts });
       setStored(await deps.readKey(view.jevKey));
       setChoice(choiceOf(view.config));
-      setLlm(startingDraft(accounts === 'off' ? [] : accounts, view.config.caps.investigationUsdPerDay));
+      setLlm(
+        startingDraft(
+          accounts === 'off' ? [] : accounts,
+          view.config.caps.investigationUsdPerDay,
+          view.config.accounts,
+        ),
+      );
       step?.ready();
     } catch (cause) {
       setFailed(reasonOf(cause));
@@ -231,10 +249,16 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
           candidate => candidate.wrapper === llm.agent,
         );
         const limit = parseDailyLimit(llm.limit);
-        if (account === undefined)
+        // The account the machine already names stands even when it cannot run now: it is kept, never swapped.
+        const kept = llm.agent !== null && loaded.config.accounts[0]?.agent === llm.agent;
+        if (account === undefined && !kept)
           throw new Error('There is no account to investigate with. Press Skip to go on with rules.');
         if (!limit.ok) throw new Error(limit.why);
-        pick = { agent: account.wrapper, ...(llm.model === '' ? {} : { model: llm.model }), dailyUsd: limit.usd };
+        pick = {
+          agent: account?.wrapper ?? (llm.agent as string),
+          ...(llm.model === '' ? {} : { model: llm.model }),
+          dailyUsd: limit.usd,
+        };
       }
       let nameKey = false;
       if (choiceSpends(choice)) {
@@ -247,10 +271,27 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
         }
         nameKey = key === 'not_named';
       }
-      const result = await deps.client.updateConfig(
-        patchFor(choice, { base: loaded.config, fresh: loaded.fresh, llm: pick }),
-        { nameJevKey: nameKey },
-      );
+      const patch = patchFor(choice, { base: loaded.config, fresh: loaded.fresh, llm: pick });
+      // A page opened and saved untouched writes nothing new: no change and no key to name is no request.
+      const nothing = Object.keys(patch).length === 0 && !nameKey;
+      const result = nothing
+        ? {}
+        : await (async () => {
+            const writing = deps.client.updateConfig(patch, { nameJevKey: nameKey });
+            writes.current += 1;
+            // The write is not cancelled by a Skip or by leaving: when it lands AFTER one, what stood before is written back once.
+            const landed = (): void => {
+              writes.current -= 1;
+              if (leftBehind.current && !restored.current) {
+                restored.current = true;
+                void deps.client.updateConfig(restoreOf(loaded)).catch(() => undefined);
+              }
+            };
+            void writing.then(landed, landed);
+            return await writing;
+          })();
+      // The person said no while this write was open: what it did is written back above, and no answer of "saved" replaces their "skipped".
+      if (leftBehind.current) return;
       // The person's answer is the machine's record; a record that could not be written costs only a second offer.
       await deps.writeAnswer(answer).catch(() => undefined);
       said(result);
@@ -319,14 +360,38 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
     offer?.onClose();
   }, [step, offer]);
 
-  /** Skip: rules only, recorded as skipped. Never a dead end, whatever is missing. */
+  /**
+   * Skip: recorded as skipped, and never a dead end, whatever is missing or still open. On a machine WITH a `warden.yaml` it writes the
+   * record alone (what the file says stays); only without a file are the rules written. A save that is still open is not waited for
+   * (it may be waiting for a passkey): it is left behind, and when it lands after this Skip the old settings are written back.
+   */
   const skip = useCallback((): void => {
     skipping.current = true;
     heldSaid.current = false;
     asked.current = true;
+    if (writes.current > 0 || inflight.current !== null) {
+      leftBehind.current = true;
+      void (async () => {
+        await deps.writeAnswer('skipped').catch(() => undefined);
+        step?.busy(null);
+        step?.done();
+        step?.next();
+        offer?.onClose();
+      })();
+      return;
+    }
+    if (loaded !== null && !loaded.fresh) {
+      void (async () => {
+        await deps.writeAnswer('skipped').catch(() => undefined);
+        step?.done();
+        step?.next();
+        offer?.onClose();
+      })();
+      return;
+    }
     setChoice('rules');
     setSkipAsked(true);
-  }, []);
+  }, [deps, step, offer, loaded]);
   // The save follows the pick: it is registered by the effect above in the SAME render this one runs in, so the press goes on from here, never on a timer.
   useEffect(() => {
     if (!skipAsked || choice !== 'rules' || loaded === null) return;
@@ -396,6 +461,11 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       ) : null}
       {choiceSpends(choice) ? <JevKeyField stored={stored} keyUrl={deps.keyUrl} onSave={saveKey} /> : null}
       {choice === 'llm' ? <LlmSection accounts={loaded.accounts} draft={llm} onChange={setLlm} /> : null}
+      {!loaded.fresh && !loaded.config.enabled ? (
+        <p className="wd-step__line" data-warden-off="">
+          The Warden is switched off on this machine. Saving here turns it on.
+        </p>
+      ) : null}
       {held === undefined ? null : (
         <p className="wd-step__line" data-warden-held="">
           {held}

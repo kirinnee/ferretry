@@ -12,6 +12,7 @@ import { Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { WardenStepPage, type WardenStepDeps } from '../features/onboarding/warden-step-page.tsx';
 import { readSetupAnswer } from '../lib/setup-answer.ts';
+import { wardenClientOf } from '../lib/warden-client.ts';
 import { depsOf, useJevKeyUrl } from './warden-onboarding.tsx';
 
 export type WardenOfferState = 'reading' | 'shown' | 'none';
@@ -21,14 +22,25 @@ export const WARDEN_OFFER_TITLE = 'Want the Warden to work harder?';
 export const WARDEN_OFFER_WHY =
   'It watches with rules only now, which is free. A Jev key and an LLM account let it tell a stuck ferret from a slow one and get it going.';
 
-/** Whether the offer line stands: only while no answer of a person is on record. */
+/**
+ * Whether the offer line stands: only while no answer of a person is on record AND what it says is true: "rules only now, free"
+ * is shown only where the Warden is ON and both paid layers are OFF. A machine set up by hand with Jev or the LLM on (it costs
+ * money already), or with the Warden off, is offered nothing; a settings read that fails shows nothing.
+ */
 export function useWardenOffer(client: PluginClient): { readonly state: WardenOfferState; readonly close: () => void } {
   const [state, setState] = useState<WardenOfferState>('reading');
   useEffect(() => {
     let live = true;
-    void readSetupAnswer(client).then(answer => {
-      if (live) setState(answer === 'none' ? 'shown' : 'none');
-    });
+    void (async () => {
+      const answer = await readSetupAnswer(client);
+      if (answer !== 'none') return 'none' as const;
+      const { config } = await wardenClientOf(client).config();
+      return config.enabled && !config.layers.jev && !config.layers.llm ? ('shown' as const) : ('none' as const);
+    })()
+      .catch(() => 'none' as const)
+      .then(next => {
+        if (live) setState(next);
+      });
     return () => {
       live = false;
     };

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'bun:test';
 import { createWardenNeedsPanel } from '../../../app/views/warden-home.tsx';
 import { withOffer, WARDEN_OFFER_TITLE } from '../../../app/views/warden-offer.tsx';
 import { writeSetupAnswer } from '../../../app/lib/setup-answer.ts';
-import { wardenStatus } from '../../support/app/warden.ts';
+import { wardenConfig, wardenStatus } from '../../support/app/warden.ts';
 
 ensureDom();
 
@@ -13,11 +13,13 @@ type Record = 'none' | 'saved' | 'skipped' | 'declined';
 const settle = async (): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, 20)));
 
 /** One machine: its status, and the one small record a person's answer leaves (kept as the daemon keeps it: across a remount). */
-const machine = (start: Record | 'broken') => {
+const machine = (start: Record | 'broken', settings: Parameters<typeof wardenConfig>[0] = {}) => {
   let answer: Record | 'broken' = start;
   const client = {
     call: async (route: string, options?: { readonly body?: { readonly answer?: Record } }) => {
       if (route === 'GET /v1/warden/status') return wardenStatus({ lastSweepAt: new Date().toISOString() });
+      if (route === 'GET /v1/warden/config')
+        return { config: wardenConfig({ accounts: [], ...settings }), accounts: [], warnings: [], jevKey: 'named' };
       if (route === 'GET /v1/warden/setup-answer') {
         if (answer === 'broken') throw new Error('could not read');
         return { answer };
@@ -58,6 +60,38 @@ describe('the one quiet offer on the first page', () => {
       expect(view.container.textContent).toContain(WARDEN_OFFER_TITLE);
       expect(view.container.querySelectorAll('.fy-need')).toHaveLength(1);
       expect(count(view)).toBe('1');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  for (const [why, settings] of [
+    ['Jev is already on (it costs money, and the line says "free")', { layers: { jev: true, llm: false } }],
+    ['the LLM Warden is already on', { layers: { jev: true, llm: true } }],
+    ['the Warden is switched off', { enabled: false }],
+  ] as const)
+    it(`offers nothing where ${why}`, async () => {
+      const view = await draw(machine('none', settings).client);
+      try {
+        await settle();
+        expect(view.container.textContent).not.toContain(WARDEN_OFFER_TITLE);
+        expect(count(view)).toBe('0');
+      } finally {
+        await view.unmount();
+      }
+    });
+
+  it('shows nothing when the settings cannot be read', async () => {
+    const base = machine('none').client;
+    const view = await draw({
+      call: async (route: string, options?: unknown) => {
+        if (route === 'GET /v1/warden/config') throw new Error('could not read');
+        return (base.call as (route: string, options?: unknown) => Promise<unknown>)(route, options);
+      },
+    } as unknown as PluginClient);
+    try {
+      await settle();
+      expect(view.container.textContent).not.toContain(WARDEN_OFFER_TITLE);
     } finally {
       await view.unmount();
     }

@@ -1111,18 +1111,69 @@ describe('daemon setup › how the Warden helps', () => {
     expect(same.bodies(W.patch)).toEqual([]);
     expect(same.report).toContain('The Warden already works this way (rules and Jev). Nothing to change.');
     const off = await run({
-      answers: ['y', ''],
+      answers: ['y', '1'],
       routes: { ...present, [W.config]: wardenConfig({ enabled: false, layers: { jev: true, llm: true } }) },
     });
     expect(off.bodies(W.patch)).toEqual([{ enabled: true, layers: { jev: false, llm: false } }]);
   });
 
-  test('switching the LLM Warden on keeps the accounts already named, behind the new one', async () => {
+  test('Enter all the way on a machine that already runs the LLM Warden changes nothing: the brackets are what stands', async () => {
     const result = await run({
-      answers: ['y', '3', '', '2'],
+      answers: ['y', '', '', '', ''],
       secrets: [''],
       routes: {
         [W.file]: { exists: true },
+        [W.secrets]: { secrets: [{ name: 'JEV_API_KEY' }] },
+        [W.runtimes]: catalogOf(
+          runtime('claude-work', { name: 'work' }),
+          runtime('codex-main', {
+            name: 'main',
+            harness: 'codex',
+            models: models(false, { id: 'm', label: 'M' }, FAST),
+          }),
+        ),
+        [W.config]: wardenConfig({
+          jevKey: 'named',
+          layers: { jev: true, llm: true },
+          accounts: [{ agent: 'codex-main', model: 'm' }],
+        }),
+      },
+    });
+    expect(result.asked).toContain('Pick 1, 2 or 3 [3]:');
+    expect(result.asked).toContain('Number [2]:');
+    expect(result.asked.some(question => question.startsWith('Model [M]'))).toBe(true);
+    expect(result.bodies(W.patch)).toEqual([]);
+    expect(result.report.join('\n')).toContain('Nothing to change.');
+  });
+
+  test('an account the machine names that cannot launch now is kept as it is, never swapped for another', async () => {
+    const result = await run({
+      answers: ['y', '', ''],
+      secrets: [''],
+      routes: {
+        [W.file]: { exists: true },
+        [W.secrets]: { secrets: [{ name: 'JEV_API_KEY' }] },
+        [W.config]: wardenConfig({
+          jevKey: 'named',
+          layers: { jev: true, llm: true },
+          accounts: [{ agent: 'codex-main', model: 'm' }],
+        }),
+      },
+    });
+    expect(result.report.join('\n')).toContain('The account codex-main cannot run now. It stays as it is');
+    expect(result.bodies(W.patch)).toEqual([]);
+  });
+
+  test('switching the LLM Warden on keeps the accounts already named, behind the new one', async () => {
+    const result = await run({
+      answers: ['y', '3', '1', '2'],
+      secrets: [''],
+      routes: {
+        [W.file]: { exists: true },
+        [W.runtimes]: catalogOf(
+          runtime('claude-work', { name: 'work' }),
+          runtime('codex-main', { name: 'main', harness: 'codex' }),
+        ),
         [W.secrets]: { secrets: [{ name: 'JEV_API_KEY' }] },
         [W.config]: wardenConfig({ jevKey: 'named', accounts: [{ agent: 'codex-main', model: 'm' }] }),
       },

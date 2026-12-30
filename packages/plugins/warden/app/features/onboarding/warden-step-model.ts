@@ -74,8 +74,8 @@ export interface WardenLlmPick {
   readonly dailyUsd: number;
 }
 
-/** The most a limit typed here may be: a sanity bound, not a policy (the machine holds a raise for the owner anyway). */
-const MAX_DAILY_USD = 1000;
+/** The most a limit typed here may be: the machine's own bound (it refuses a daily cap above 100). */
+const MAX_DAILY_USD = 100;
 
 /** The limit as a number, or why it is not one. Whole cents only. */
 export const parseDailyLimit = (
@@ -94,7 +94,7 @@ export interface PatchInput {
   /** The LLM pick, when the card is the LLM one and an account is chosen. */
   readonly llm?: WardenLlmPick | undefined;
   /** The settings in effect now (the defaults when there is no file): a key that already holds the value is not written again. */
-  readonly base?: Pick<WardenConfig, 'enabled' | 'accounts' | 'caps'> | undefined;
+  readonly base?: Pick<WardenConfig, 'enabled' | 'accounts' | 'caps' | 'layers'> | undefined;
   /** There is no `warden.yaml` yet: the first answer also writes the switch, so the machine that answered has a file. */
   readonly fresh?: boolean | undefined;
 }
@@ -111,9 +111,15 @@ const sameAccounts = (left: readonly WardenAccount[], right: readonly WardenAcco
  */
 export const patchFor = (choice: WardenChoice, input: PatchInput = {}): WardenConfigPatch => {
   const { llm, base, fresh } = input;
+  // A layer pair the file already holds is not written again: a page opened and saved untouched writes nothing new.
+  const sameLayers =
+    fresh !== true &&
+    base?.layers !== undefined &&
+    base.layers.jev === LAYERS[choice].jev &&
+    base.layers.llm === LAYERS[choice].llm;
   const patch: Record<string, unknown> = {
     ...(fresh === true || base?.enabled === false ? { enabled: true } : {}),
-    layers: { ...LAYERS[choice] },
+    ...(sameLayers ? {} : { layers: { ...LAYERS[choice] } }),
   };
   if (choice !== 'llm' || llm === undefined) return patch as WardenConfigPatch;
   const chosen: WardenAccount = llm.model === undefined ? { agent: llm.agent } : { agent: llm.agent, model: llm.model };
@@ -124,6 +130,23 @@ export const patchFor = (choice: WardenChoice, input: PatchInput = {}): WardenCo
   }
   return patch as WardenConfigPatch;
 };
+
+/**
+ * What puts the machine back as the page found it: the layers (always), and the accounts and the investigation cap an LLM save may
+ * have changed. With no file the page found the free answer, so that is what is written back. Used once, when a save that was open
+ * lands after the person said no.
+ */
+export const restoreOf = (found: {
+  readonly config: Pick<WardenConfig, 'enabled' | 'accounts' | 'caps' | 'layers'>;
+  readonly fresh: boolean;
+}): WardenConfigPatch =>
+  (found.fresh
+    ? { layers: { ...LAYERS.rules } }
+    : {
+        layers: { jev: found.config.layers.jev, llm: found.config.layers.llm },
+        accounts: found.config.accounts,
+        caps: { investigationUsdPerDay: found.config.caps.investigationUsdPerDay },
+      }) as WardenConfigPatch;
 
 /** Which card the settings in effect already spell: the highest layer that is on. */
 export const choiceOf = (config: Pick<WardenConfig, 'layers'>): WardenChoice =>

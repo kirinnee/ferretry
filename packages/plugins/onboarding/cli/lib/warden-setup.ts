@@ -92,10 +92,24 @@ const TITLE: Readonly<Record<WardenChoice, string>> = {
 /** An amount the way the page says it: `$0.50`, `$2`. */
 export const dollars = (value: number): string => (Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`);
 
-/** The answer to "which of the three"; an empty answer is the free one, and 3 is only taken when it was offered. */
-export function parseChoice(answer: string, llmOffered: boolean): WardenChoice | undefined {
+/** What the settings in effect already spell: the highest layer that is on (the same reading as the page's). */
+export const choiceNow = (layers: { readonly jev: boolean; readonly llm: boolean }): WardenChoice =>
+  layers.llm ? 'llm' : layers.jev ? 'jev' : 'rules';
+
+const NUMBER: Readonly<Record<WardenChoice, string>> = { rules: '1', jev: '2', llm: '3' };
+
+/**
+ * The answer to "which of the three". An empty answer is what STANDS now (the free one on a new machine): Enter all the way changes
+ * nothing. 3 is only taken when it was offered (an account that can run), though Enter on a machine whose LLM layer is on keeps it.
+ */
+export function parseChoice(
+  answer: string,
+  llmOffered: boolean,
+  current: WardenChoice = 'rules',
+): WardenChoice | undefined {
   const word = answer.trim().toLowerCase();
-  if (word === '' || word === '1' || word === 'rules') return 'rules';
+  if (word === '') return current;
+  if (word === '1' || word === 'rules') return 'rules';
   if (word === '2' || word === 'jev') return 'jev';
   if (llmOffered && (word === '3' || word === 'llm')) return 'llm';
   return undefined;
@@ -239,13 +253,35 @@ async function askKey(
   return { typed, available: typed !== '' || stored };
 }
 
-/** The account, its model and the daily limit: what the LLM Warden runs on and may spend. */
+/**
+ * The account, its model and the daily limit: what the LLM Warden runs on and may spend. A machine that already names an account
+ * begins from it and ITS model (Enter keeps them); only a machine with none is given a suggestion. An account that cannot run now
+ * is kept as it is, said once, never swapped.
+ */
 async function askLlm(
   prompt: OnboardPrompt,
   say: (text: string) => void,
   accounts: readonly RuntimeView[],
   currentLimit: number,
+  configured: WardenAccount | undefined,
 ): Promise<{ account: WardenAccount; limit: number }> {
+  const askLimit = async (): Promise<number> =>
+    await askUntil(
+      prompt,
+      say,
+      `Daily limit for the LLM Warden, in dollars [${dollars(currentLimit)}]:`,
+      answer => parseLimit(answer, currentLimit),
+      'Please answer a number above 0 and up to 100.',
+      currentLimit,
+    );
+  if (configured !== undefined && !accounts.some(runtime => runtime.wrapper === configured.agent)) {
+    say(`The account ${configured.agent} cannot run now. It stays as it is: nothing is swapped.`);
+    return { account: configured, limit: await askLimit() };
+  }
+  const first = Math.max(
+    0,
+    accounts.findIndex(runtime => runtime.wrapper === configured?.agent),
+  );
   say(
     [
       'Which account should the LLM Warden use?',
@@ -255,18 +291,41 @@ async function askLlm(
   const runtime = await askUntil(
     prompt,
     say,
-    'Number [1]:',
+    `Number [${first + 1}]:`,
     answer => {
       const word = answer.trim();
-      if (word === '') return accounts[0];
+      if (word === '') return accounts[first];
       return /^\d+$/u.test(word) ? accounts[Number(word) - 1] : undefined;
     },
     `Please answer a number from 1 to ${accounts.length}.`,
-    accounts[0] as RuntimeView,
+    accounts[first] as RuntimeView,
   );
+  const standing = runtime.wrapper === configured?.agent ? configured : undefined;
   const suggestion = suggestModel(runtime);
   let model: string | undefined;
-  if (suggestion === undefined)
+  if (standing !== undefined) {
+    // The model that stands (or the account's own default, when none is named): Enter keeps it.
+    const known = (runtime.models?.choices ?? []).find(choice => choice.id === standing.model);
+    const shown = standing.model === undefined ? "the account's own default" : (known?.label ?? standing.model);
+    const choices = (runtime.models?.choices ?? []).filter(choice => choice.available);
+    const custom = runtime.models?.catalog.customIds === true;
+    const answer = await askUntil<{ id: string | undefined }>(
+      prompt,
+      say,
+      `Model [${shown}] (Enter keeps it, or type another id, or "none" for the account's own default):`,
+      typed => {
+        const word = typed.trim();
+        if (word === '') return { id: standing.model };
+        if (word.toLowerCase() === 'none') return { id: undefined };
+        const found = choices.find(choice => choice.id === word || choice.label.toLowerCase() === word.toLowerCase());
+        if (found !== undefined) return { id: found.id };
+        return custom ? { id: word } : undefined;
+      },
+      `${nameOf(runtime)} does not offer that model.`,
+      { id: standing.model },
+    );
+    model = answer.id;
+  } else if (suggestion === undefined)
     say(`No small model is listed for ${nameOf(runtime)}, so the Warden uses that account's own default.`);
   else {
     const choices = (runtime.models?.choices ?? []).filter(choice => choice.available);
@@ -288,14 +347,7 @@ async function askLlm(
     );
     model = answer.id;
   }
-  const limit = await askUntil(
-    prompt,
-    say,
-    `Daily limit for the LLM Warden, in dollars [${dollars(currentLimit)}]:`,
-    answer => parseLimit(answer, currentLimit),
-    'Please answer a number above 0 and up to 100.',
-    currentLimit,
-  );
+  const limit = await askLimit();
   return { account: { agent: runtime.wrapper, ...(model === undefined ? {} : { model }) }, limit };
 }
 
@@ -343,13 +395,14 @@ export async function askWarden(deps: SetupDeps, prompt: OnboardPrompt, flags: S
           : `  3) + LLM investigation (${dollars(caps.investigationUsdPerDay)} a day, recommended): finds out why a ferret is stuck and gets it going, on one of your accounts.`,
       ].join('\n'),
     );
+    const standing = choiceNow(view.config.layers);
     let choice = await askUntil<WardenChoice>(
       prompt,
       say,
-      'Pick 1, 2 or 3 [1]:',
-      answer => parseChoice(answer, accounts.length > 0),
+      `Pick 1, 2 or 3 [${NUMBER[standing]}]:`,
+      answer => parseChoice(answer, accounts.length > 0, standing),
       accounts.length > 0 ? 'Please answer 1, 2 or 3.' : 'Please answer 1 or 2.',
-      'rules',
+      standing,
     );
 
     let keyAvailable = false;
@@ -358,12 +411,16 @@ export async function askWarden(deps: SetupDeps, prompt: OnboardPrompt, flags: S
       const key = await askKey(deps, prompt, flags, say);
       typed = key.typed;
       keyAvailable = key.available;
-      if (!keyAvailable) {
+      // A machine that already runs this way keeps it when no key can be looked at here: Enter all the way changes nothing.
+      if (!keyAvailable && choice !== standing) {
         choice = 'rules';
         skippedKey = true;
       }
     }
-    const llm = choice === 'llm' ? await askLlm(prompt, say, accounts, caps.investigationUsdPerDay) : undefined;
+    const llm =
+      choice === 'llm'
+        ? await askLlm(prompt, say, accounts, caps.investigationUsdPerDay, view.config.accounts[0])
+        : undefined;
 
     const patch = buildPatch({
       current: view.config,

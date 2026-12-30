@@ -51,7 +51,8 @@ describe('the Warden step answers', () => {
 
   it('writes only the layers on a machine that has a file, and the switch too on one that has none', () => {
     const base = wardenConfig({ accounts: [] });
-    expect(patchFor('rules', { base })).toEqual({ layers: { jev: false, llm: false } });
+    // A pair the file already holds is not written again (a page saved untouched writes nothing new).
+    expect(patchFor('rules', { base })).toEqual({});
     expect(patchFor('jev', { base })).toEqual({ layers: { jev: true, llm: false } });
     expect(patchFor('rules', { base, fresh: true })).toEqual({ enabled: true, layers: { jev: false, llm: false } });
     expect(patchFor('jev')).toEqual({ layers: { jev: true, llm: false } });
