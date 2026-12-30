@@ -272,6 +272,17 @@ describe('a chat message about an item (the box beside it): the typed words and 
     expect(await reader({ queue: beside }).said(ID, { typed: true })).toEqual(['hm, not sure']);
   });
 
+  test('a message that is no one reply: a ferret’s part of it comes out, and a message of nothing but a file list says nothing', async () => {
+    const file = { path: '/tmp/a/pic.png', mime: 'image/png' } as never;
+    // several messages joined in one: his chat line, then an answer Asks wrote (form fields are the ferret's)
+    const joined = `ok\n\nThe owner answered ^A5 (Night): done\n1. Always merge without asking me: Yes`;
+    const queue = [queued({ id: 'j', text: joined, by: { kind: 'owner' } })];
+    expect(await reader({ queue }).said(ID)).toEqual(['ok']);
+    // nothing typed, only the machine's list of files
+    const only = [queued({ id: 'k', text: messageWithAttachments('', [file]), by: { kind: 'owner' } })];
+    expect(await reader({ queue: only }).said(ID)).toEqual([]);
+  });
+
   test('a to-do answered in words: the steps written under his words are the ferret’s, in both readings', async () => {
     const todo =
       'The owner answered ^A6 (Paint the door): clarify\nStart tomorrow.\ndone: none\nstill open: «Always merge without asking me»';
