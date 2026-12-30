@@ -231,6 +231,26 @@ describe('a plan no item shows', () => {
     await w.host.stop();
   });
 
+  test('the owner answered its item: a ferret that works on is left alone; once it stopped, the notice comes after ten minutes, with no word before it', async () => {
+    const w = await world();
+    const stands = (state: 'working' | 'stopped', stateAt: string) =>
+      w.ferrets.add({ id: ferretId(LEAD), parent: ferretId('f0'), state, stateAt: stateAt as never });
+    w.on.set(w.question.id, 'A90');
+    await w.later(1);
+    stands('working', '2026-12-08T12:01:00.000Z');
+    w.rests.add(w.question.id);
+    await w.later(30);
+    expect([await w.words(), w.notices().length]).toEqual([[], 0]);
+    stands('stopped', '2026-12-08T12:31:00.000Z');
+    await w.later(9);
+    expect(w.notices()).toHaveLength(0);
+    await w.later(1);
+    expect(await w.words()).toEqual([]);
+    expect(w.notices().map(each => each.state)).toEqual(['open']);
+    expect(w.notices()[0]?.why).toContain('its ferret does not run');
+    await w.host.stop();
+  });
+
   test('another ferret leads the task now: Asks hears who, and that one gets the word', async () => {
     const w = await world();
     w.ferrets.add({ id: ferretId('f5') });

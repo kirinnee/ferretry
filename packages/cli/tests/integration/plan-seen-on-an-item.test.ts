@@ -120,9 +120,9 @@ it('its ferret has ended and another one took the task over: the plan leaves the
   const taken = await daemon.fy('f2', ['task', 'adopt', id, '--reason', 'its ferret has ended']);
   expect(taken.code === 0 ? 'ok' : taken.out + taken.err).toBe('ok');
   expect(await hungOn(old)).toEqual([]);
-  const said = await show('Tool shed, again', id, 'f2');
+  const said = await show('Rakes and spades', id, 'f2');
   expect(said.code === 0 ? 'ok' : said.out + said.err).toBe('ok');
-  expect(await hungOn(await itemOf('Tool shed, again'))).toEqual([id]);
+  expect(await hungOn(await itemOf('Rakes and spades'))).toEqual([id]);
   expect((await spec(id)).state).toBe('waiting-owner');
 });
 
