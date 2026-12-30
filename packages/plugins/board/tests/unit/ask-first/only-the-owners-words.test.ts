@@ -138,7 +138,8 @@ const readerOf = (message: QueuedMessage) =>
 /** The same message as the send ledger holds it: what Board's ledger reader and the rule about wishes read. */
 const sendOf = (text: string, by: Case['by']) => ({
   v: 1,
-  sendId: 'send-1',
+  // Asks' delivery of an answer carries its own send id; a chat message does not.
+  sendId: by.feature === 'Asks' ? 'deliver:send-1' : 'send-1',
   acceptedAt: AT,
   senderKind: 'human',
   message: text,
@@ -206,16 +207,13 @@ describe('every door reads only what the owner typed', () => {
         expect(await ledger.wroteSince(FERRET, '2026-12-24T11:00:00.000Z')).toBe(
           each.said.length > 0 && each.by.feature === undefined,
         );
-        const sent = sentOf({
-          sendId: 'send-1',
-          message: each.text,
-          at: AT,
-          byPerson: true,
-          byOwner: each.by.feature === undefined,
-        });
-        none([sent.text]);
-        // Asks' delivery of a press says nothing of his: only the words he typed beside it are his, a chat message's are
+        // The rule about wishes reads the ledger's row: his chat message is the typed words, an answer Asks delivered is no message of his
+        const [row] = await ledger.all(FERRET);
+        const sent = sentOf(row as never);
+        if (sent.byOwner) none([sent.text]);
         if (each.by.feature === undefined) for (const word of each.typed) expect(sent.text).toContain(word);
+        // a press, a field or a step is nothing for a wish to be made of
+        if (each.said.length === 0) expect(sent.byOwner).toBe(false);
       });
 
       test('the rule door: a ferret’s choice or field written down as a rule stays a note', async () => {
