@@ -716,7 +716,8 @@ shown, then `and N more`; a pressed one beyond them is still shown.
 
 **Words written in the ferret's chat while items wait**, which are not taken for the answer of one (`aboutWaitingText`), are one reply that names them all in its
 head, each with its title, and there says what the ferret does with them: `The owner wrote about ^A5 (title), ^A6 (title) (these all wait: if the words clearly
-answer one of them, act on them and settle it; if it is not clear which, ask):`. With several, each question begins with its sign (`What you asked: ^A5: …`, and
+answer one of them, act on them and settle it; if they are a wish of their own, they are no part of any of them, and what they lead to goes on an item of its own; if it is not clear, ask):`.
+One item alone says there that it only waited while the words were written; one that takes only a press, that a press alone answers it. Words written ON an item say none of this: they are about it. With several, each question begins with its sign (`What you asked: ^A5: …`, and
 `^A6 (only a press on it counts): …` where that is so), in the order of the list until about 6,000 letters are full; from there on an item goes by its sign and title alone. Every line below the head is one that a reader of a single item knows too, so an older computer gives
 none of it back as the owner's words. The chat shows the words and the titles.
 
