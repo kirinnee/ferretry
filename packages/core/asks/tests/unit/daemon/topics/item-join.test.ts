@@ -831,10 +831,10 @@ describe('what stays open, and what takes no other item', () => {
   test('one the owner answered in words of their own closes, and the words stand in the tab as the reply to it', async () => {
     const on = await topic();
     const [into, from] = [await item(on), await item(on)];
-    await answer(from, { type: 'words', text: 'which letters?' });
+    await answer(from, { type: 'words', text: 'which letters.' });
     expect(await stateOf(from)).toBe('answered');
     expect(await join('ferret-a', into, from)).toMatchObject({ joined: [from], open: [] });
-    expect((await tabsOf(into))[0]?.body).toContain('The owner: which letters?');
+    expect((await tabsOf(into))[0]?.body).toContain('The owner: which letters.');
     expect(await read(from)).toMatchObject({ closedAs: 'answered' });
   });
 

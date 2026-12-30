@@ -227,6 +227,7 @@ export function agendaRoutes(parts: AgendaRouteParts) {
   return {
     'POST /v1/agendas/:id/merge': parts.joins?.['POST /v1/agendas/:id/merge'] ?? noJoins,
     'POST /v1/agendas/:id/unmerge': parts.joins?.['POST /v1/agendas/:id/unmerge'] ?? noJoins,
+    'POST /v1/agendas/:id/reply': parts.joins?.['POST /v1/agendas/:id/reply'] ?? noJoins,
     'GET /v1/agenda/open': (async call => {
       const page = AgendaOpenPageSchema.parse(await parts.rollup.page(queryOf(call)));
       // The tag is a digest of the exact page served, so a device that holds this page asks again for the cost of a header (`304`).

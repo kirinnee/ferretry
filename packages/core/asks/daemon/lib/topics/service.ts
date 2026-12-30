@@ -12,6 +12,7 @@ import {
 import { KeyedQueue } from '../keyed-queue.ts';
 import * as agendaWrites from './agenda-writes.ts';
 import * as answers from './answers.ts';
+import * as askedBack from './asked-back.ts';
 import { type Rest, type TopicsContext, type TopicsServiceDeps, topicsOff } from './context.ts';
 import * as itemWrites from './item-writes.ts';
 import * as lifecycle from './lifecycle.ts';
@@ -137,6 +138,25 @@ export class TopicsService {
 
   replaceItem(...args: Rest<typeof itemWrites.replaceItem>) {
     return items.orWhereItWent(this.#ctx, args[1], async () => await itemWrites.replaceItem(this.#ctx, ...args));
+  }
+
+  /** The ferret answers a question back ON the item; its question and options stay as they are. */
+  replyToAsked(...args: Rest<typeof askedBack.replyToAsked>) {
+    return items.orWhereItWent(this.#ctx, args[1], async () => await askedBack.replyToAsked(this.#ctx, ...args));
+  }
+
+  /** The items of a ferret that wait on an answer to a question back, and the give-back of one the ferret never answered. */
+  pendingAsks(...args: Rest<typeof askedBack.pendingAsks>) {
+    return askedBack.pendingAsks(this.#ctx, ...args);
+  }
+
+  /** Whether the owner's newest question on the item has no answer of its ferret (a give-back is none). */
+  askedBackStands(...args: Rest<typeof askedBack.askedBackStands>) {
+    return askedBack.askedBackStands(this.#ctx, ...args);
+  }
+
+  giveBackAsked(...args: Rest<typeof askedBack.giveBack>) {
+    return askedBack.giveBack(this.#ctx, ...args);
   }
 
   /** The item's own "Build it?" gives way to the Approve of the plan on it (`one-press.ts`): what its ferret is told, and the etag when it was written. */

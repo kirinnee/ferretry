@@ -15,7 +15,14 @@
  *    took the answer) is told by the pass (`standing-pass.ts`), which also opens the question again when the other is closed without an answer.
  */
 import type { Statement } from '@ferretry/kernel/worker-db';
-import { answeredInChat, askReference, isOwner, saysHeavy, titleSaysHeavy } from '../../../contract/v2/index.ts';
+import {
+  answeredInChat,
+  askReference,
+  isOwner,
+  saysHeavy,
+  titleSaysHeavy,
+  withoutQuestionBackLine,
+} from '../../../contract/v2/index.ts';
 import { planOpenActs } from '../hung/statements.ts';
 import type { AsksStorePort } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
@@ -245,7 +252,8 @@ export function toldBeside(
         // The other ferret's message, never the owner's word to this one.
         payload: JSON.stringify({
           ferret,
-          text: `${heads[said.what]}\n\n${said.text}`,
+          // The line that tells the item's own ferret how to answer is not for this one: it is for the other ferret to answer.
+          text: `${heads[said.what]}\n\n${said.what === 'back' ? withoutQuestionBackLine(said.text) : said.text}`,
           hold: true,
           ...(said.what === 'answered' && !tells ? wakes(refs, other, there.name, said.at) : {}),
           from: there.ferret,

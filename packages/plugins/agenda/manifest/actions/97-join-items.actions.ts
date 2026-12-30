@@ -18,7 +18,11 @@ const join = {
 } as const;
 
 export default manifestFragment({
-  routes: [route('POST /v1/agendas/:id/merge', join), route('POST /v1/agendas/:id/unmerge', join)],
+  routes: [
+    route('POST /v1/agendas/:id/merge', join),
+    route('POST /v1/agendas/:id/unmerge', join),
+    route('POST /v1/agendas/:id/reply', join),
+  ],
   cli: [
     verb('agenda merge', {
       summary:
@@ -33,6 +37,15 @@ export default manifestFragment({
         },
         { flag: '--undo <item>', help: 'take back the join of this item, like A7, instead of joining (for 30 days)' },
       ],
+    }),
+    verb('agenda reply', {
+      summary:
+        'answer what the owner asked back on an item, ON the item: your words stand beside it, the question and its options stay as they are, and it goes back to them',
+      args: [
+        { name: 'id', help: 'the item, like ^A3' },
+        { name: 'text', help: 'your answer, in words', variadic: true },
+      ],
+      options: [],
     }),
   ],
 });

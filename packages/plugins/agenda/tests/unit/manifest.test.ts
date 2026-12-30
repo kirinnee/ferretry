@@ -3,9 +3,9 @@ import { ITEM_JOIN_ROUTE_KEYS } from '@ferretry/core-asks/contract/v2';
 import manifest from '../../manifest.ts';
 
 describe('agenda manifest', () => {
-  test('declares the owner-facing routes and the two that join items; the other item routes are Asks’ and push subscriptions are Access’; push/seen is Agenda’s', () => {
+  test('declares the owner-facing routes and the three of items (join, take a join back, answer a question back); the other item routes are Asks’ and push subscriptions are Access’; push/seen is Agenda’s', () => {
     const keys = manifest.actions.routes.map(route => route.key);
-    expect(keys).toHaveLength(17);
+    expect(keys).toHaveLength(18);
     expect(keys.filter(key => key.includes('/v1/agendas'))).toEqual([...ITEM_JOIN_ROUTE_KEYS]);
     expect(keys.filter(key => key.includes('/push'))).toEqual(['POST /v1/push/seen']);
     expect(keys.some(key => /\/agenda(\/|$)/.test(key) && key.includes(':ferret/agenda'))).toBe(false);

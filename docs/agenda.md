@@ -1507,6 +1507,30 @@ leads to the other. The shape is the one of
   its reply and is left alone. An older build shows an ordinary archived item and the tab. If it writes the item with the tab again, only the list of joined numbers is lost.
 - Gap: items of the older kind (a notice, a flat question) are not joined.
 
+### A question back does not end the item
+
+The owner's words with no press and no form answer an item (any round of one a ferret raised). Words that **ask something back** do not: a question
+mark that ends a sentence, outside code, quoted lines, links and addresses (`daemon/lib/topics/question-words.ts`, one function, a table of rows; in
+doubt it is no question and the words answer, as before). A press with words beside it is always an answer.
+
+- **The item stays open on its ferret.** The words go as the effect `needs-info`: the row is open and `waiting: ferret` (the state a result written on an
+  answered item already has, so every list, count and "waits for you" already read it), the plan's button rests, and the ferret is told his words with
+  the item as he read it and one sentence on how to answer. The item keeps its number, title, options and tabs; the page says **You asked: …** over it, and he
+  can still choose. His press is the answer, and what the ferret writes later is refused (it brings nothing back).
+- **The ferret answers ON the item**: `fy agenda reply ^A3 "…"` (`POST /v1/agendas/:id/reply`, declared by this plugin like `merge`, done by Asks). Its words stand
+  beside the item (**<name> answered: …**), `now` is not touched, the turn goes to the owner, first in what waits, and the plan's button is back. Taking his words as an
+  answer, it finishes the item as before (`fy agenda done`). Asked three times, it stands three times, in order; the page shows the newest, the rest are counted.
+- **Never stuck, never lost** (`daemon/lib/asked-back-watch.ts`). At the first turn end after the ledger shows the ferret was handed the question, it is reminded
+  ONCE, in one line, and that moment starts the clock. The first turn end at least ten minutes after it gives the item back by itself, with the same options and the line
+  **No answer on the item; the last thing <name> wrote is in the chat** (a link to it); a ferret that does not run again within the hour is given the same by the sweep.
+  Turn ends before the hand-over count for nothing. With the reminder off (the machine switch, or the ferret's agenda mode) no line is sent and the item comes
+  back all the same. A **stopped** ferret answers nothing: after the same hour (from his question) the item comes back too, with **<name> is stopped and has not answered** and its options as they were; he may press one or start the ferret. A late answer of the ferret is still taken.
+  Nothing lives only in the process: every update restarts the daemon, and the watch then finds the open questions again in Asks' rows and the start of its clock in the send ledger (the reminder's own send), else in the time of his question,
+  so the hour never begins anew; at most two reminders are ever sent for one question.
+- **In lists** such an item reads **You asked, <name> is on it** under "Waiting on a ferret": "New answers" is for results (its round is a Got it, `gotIt` on the row); one that still asks and waits on its ferret is no result.
+- **Nothing new is stored.** His words are the act row of the answer, the ferret's a line of the item, and the read says both in one key beside `agenda`
+  (`asked`: the newest question, how many stand, the answer). An older build reads the row as open and waiting on its ferret.
+
 ### The agenda home
 
 Only the owner's own ferret's agenda asks the owner. The **home** of a session (`AgendaHomes`,

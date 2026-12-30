@@ -2603,6 +2603,7 @@ route	POST /v1/agendas
 route	POST /v1/agendas/:id/answer
 route	POST /v1/agendas/:id/merge
 route	POST /v1/agendas/:id/promote
+route	POST /v1/agendas/:id/reply
 route	POST /v1/agendas/:id/show-button
 route	POST /v1/agendas/:id/unmerge
 route	POST /v1/agent/config
@@ -3107,6 +3108,7 @@ verb	agenda mode
 verb	agenda open
 verb	agenda patch
 verb	agenda put
+verb	agenda reply
 verb	agenda rule add
 verb	agenda rule drop
 verb	agenda rule replace

@@ -9,6 +9,7 @@ import {
 import manifest from '../manifest.ts';
 import { describeClear, renderOpen } from './lib/render.ts';
 import { JoinItemsController } from './lib/join-items.ts';
+import { ReplyItemController } from './lib/reply-item.ts';
 import { readVerb } from './lib/verb-flags.ts';
 
 const text = (value: string | boolean | readonly string[] | undefined): string | undefined =>
@@ -98,6 +99,15 @@ export default implementCli(manifest, {
             if (undo === undefined)
               await joins.merge(args, text(options.into), text(options.why), options.same === true);
             else await joins.undo(undo);
+            return 0;
+          } catch (error) {
+            return fail(error instanceof Error ? error.message : String(error));
+          }
+        },
+
+        'agenda reply': async ({ args }) => {
+          try {
+            await new ReplyItemController(client as never, { success: say }).reply(args[0], args.slice(1));
             return 0;
           } catch (error) {
             return fail(error instanceof Error ? error.message : String(error));
