@@ -28,6 +28,19 @@ export const launchRoots = (
     }
     return false;
   },
+  // The runtime a project is linked to, found the same way: a ferret started in any folder the project owns follows it.
+  runtimeOf: async folders => {
+    const projects = await registry.list();
+    const at = await home?.().catch(() => undefined);
+    for (const folder of folders) {
+      const owner = projectOwningFolder(projects, folder, await commonDirectoryOf(folder).catch(() => undefined), at);
+      // An archived project starts nothing, so it links nothing: the start is refused for the archive in its own words.
+      if (owner === undefined || owner.archivedAt !== undefined) continue;
+      const runtime = settingsOf(owner.id)?.defaults?.runtime;
+      if (runtime !== undefined) return { project: owner.name, runtime };
+    }
+    return undefined;
+  },
   // The repository list is asked by project id; the directory is the one registration recorded, never a caller's.
   repository: async (project, commonDirectory) => {
     const found = await registry.find(project as ProjectId);

@@ -23,6 +23,18 @@ export interface LaunchRootsSource {
    * (docs/browser-mode.md, "Secure mode"). `false` when no project holds it or the project says nothing.
    */
   secureBrowser?(folders: readonly string[]): Promise<boolean>;
+  /**
+   * The runtime the registered project holding `folder` (or its real path) is linked to (its `defaults.runtime`), with the
+   * project's name for a sentence; `undefined` when no project holds the folder or the project names none. The ONE
+   * resolver that finds the project (`projectOwningFolder`), the same as {@link secureBrowser}.
+   */
+  runtimeOf?(folders: readonly string[]): Promise<ProjectRuntime | undefined>;
+}
+
+/** The runtime a project is linked to, and the project's name. */
+export interface ProjectRuntime {
+  readonly project: string;
+  readonly runtime: string;
 }
 
 /** The one key `launch.roots` is provided under. */

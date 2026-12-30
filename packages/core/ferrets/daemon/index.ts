@@ -54,6 +54,7 @@ import {
   FerretLaunchRecordFiles,
   LAUNCH_ROOTS_KEY,
   LaunchRoots,
+  type ProjectRuntime,
   Logins,
   MachineCredentials,
   type LoginKind,
@@ -736,6 +737,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     ready,
     // Every start asks it (secure-browser.ts), so no caller of `FerretsApi.start` can skip a project's secure default.
     projectSecureBrowser: async folder => await projectSecureBrowser(folder),
+    // The runtime the project holding a folder is linked to (a start naming nothing follows it, runtime-default.ts).
+    projectRuntime: async folder => await projectRuntime(folder),
     wholeRoster: () => hydrated && !missingRecord,
     archived: archivedSummaryReader(kernel.state, registry),
     archivedRecord: archivedRecordReader(kernel.state, registry),
@@ -1186,6 +1189,15 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     const bound = await kernel.paths.bindDirectory(folder).catch(() => undefined);
     const real = bound?.ok === true ? [bound.value.realPath] : [];
     return await found.secureBrowser([folder, ...real]);
+  };
+
+  /** The runtime the project holding `folder` is linked to; asked as spelled AND as it really is, like {@link projectSecureBrowser}. */
+  const projectRuntime = async (folder: string): Promise<ProjectRuntime | undefined> => {
+    const found = hooks.provider(LaunchRoots, LAUNCH_ROOTS_KEY);
+    if (found === 'unavailable' || found.runtimeOf === undefined) return undefined;
+    const bound = await kernel.paths.bindDirectory(folder).catch(() => undefined);
+    const real = bound?.ok === true ? [bound.value.realPath] : [];
+    return await found.runtimeOf([folder, ...real]);
   };
 
   /** S47: an agent reaches only its own ferret and its helpers'; a person is unaffected. */

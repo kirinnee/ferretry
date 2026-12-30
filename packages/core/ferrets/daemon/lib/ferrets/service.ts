@@ -168,7 +168,7 @@ import type { SessionId } from '../session-id.ts';
 import type { SessionEffectAdmission } from '../session/effects/types.ts';
 import type { StartAdmission } from './start-admission.ts';
 import { SessionMoveError } from '../runtime/mounts/session-move.ts';
-import type { AgentControl, LimitsFile } from '../../../contract/index.ts';
+import type { AgentControl, LimitsFile, ProjectRuntime } from '../../../contract/index.ts';
 import { type FerretTokenDirectory, issueToken, type TokenEntry } from '../tokens/tokens.ts';
 import type { SessionSpawnRequest } from '../session/provenance/types.ts';
 import {
@@ -263,6 +263,12 @@ export interface FerretsPorts {
    * guess "not secure".
    */
   projectSecureBrowser?(folder: string): Promise<boolean>;
+  /**
+   * The runtime the project holding `folder` is linked to, with the project's name; `undefined` when no project holds it, the
+   * project names none, or Projects is off. A start that names no runtime, login or harness follows it ahead of the machine's
+   * default; a read that throws refuses the start (it cannot tell, so it does not fall to the machine's).
+   */
+  projectRuntime?(folder: string): Promise<ProjectRuntime | undefined>;
   harness(key: HarnessKey): Harness | undefined;
   harnessKeys(): readonly HarnessKey[];
   runner(ferret: FerretId): Runner | undefined;
@@ -765,6 +771,13 @@ function tellDecided(options: ServiceResumeOptions | undefined, disposition: 'ru
 
 const failed = (code: StartFailure['code'], reason: string): Result<never, StartFailure> =>
   err({ code, reason } as StartFailure);
+
+/**
+ * The refusal of a start that followed its PROJECT's runtime: it names the project and the runtime, then Runtimes' own
+ * reason (gone, off, signed out, over its budget). Nothing else is tried in its place.
+ */
+const followedRefusal = (followed: ProjectRuntime, reason: string): string =>
+  `project ${followed.project} uses runtime ${followed.runtime}, so the ferret was not started: ${reason.replace(/[.\s]+$/, '')}. Name another runtime with --runtime, or change the project's runtime.`;
 
 /**
  * A `start.decide` taker's `no` as a start failure. The taker's `code` is read through Ferrets' own closed list; an
@@ -1405,6 +1418,8 @@ export class FerretsService
     let chosenWhy: string | undefined;
     let resolved: Result<RuntimeAccount | undefined, StartFailure> | undefined;
     let asked: string | undefined;
+    // The project whose runtime this start follows, once one is chosen: a later refusal (a login paused or over its budget) names it.
+    let followedProject: ProjectRuntime | undefined;
     for (const [index, pick] of picks.value.entries()) {
       // One fresh value per try: it says whether Runtimes' own check ended THIS try, never an earlier one.
       const ended = { value: false };
@@ -1412,7 +1427,8 @@ export class FerretsService
       request = pick.request;
       const fallback = await this.defaultRuntimeFor(request);
       if (!fallback.ok) return fallback;
-      asked = request.runtime ?? fallback.value;
+      asked = request.runtime ?? fallback.value.runtime;
+      const followed = request.runtime === undefined ? fallback.value.project : undefined;
       const tried = await this.resolveRuntime(
         asked,
         {
@@ -1425,6 +1441,9 @@ export class FerretsService
         launchMode(request.options?.mode),
       );
       let refusal: StartFailure | undefined = tried.ok ? undefined : tried.error;
+      // A project's own runtime that cannot serve says so by the project's name and never falls to another one.
+      if (refusal !== undefined && followed !== undefined)
+        refusal = { ...refusal, reason: followedRefusal(followed, refusal.reason) };
       if (tried.ok) {
         const unserved = await this.ports.modelRefusal?.(tried.value?.runtime ?? asked, request.options?.model);
         if (unserved !== undefined) {
@@ -1434,6 +1453,7 @@ export class FerretsService
       }
       if (refusal === undefined) {
         resolved = tried;
+        followedProject = followed;
         chosenWhy = skipped.length === 0 ? pick.why : `${pick.why ?? ''} Skipped: ${skipped.join('; ')}.`.trim();
         break;
       }
@@ -1503,7 +1523,15 @@ export class FerretsService
                 },
                 request,
               );
-        if (!decided.decision.allow) return refusedBy(decided.decision);
+        if (!decided.decision.allow)
+          return refusedBy(
+            followedProject === undefined
+              ? decided.decision
+              : {
+                  ...decided.decision,
+                  reason: `${decided.decision.reason} (project ${followedProject.project} uses runtime ${followedProject.runtime})`,
+                },
+          );
         const notice =
           [chosenWhy, decided.notice ?? admission.released?.notice]
             .filter((line): line is string => line !== undefined)
@@ -3806,18 +3834,38 @@ export class FerretsService
     );
   }
 
-  /** The default runtime when this start chose nothing (no runtime, login or harness), else none; a failed lookup refuses. */
-  private async defaultRuntimeFor(request: StartRequest): Promise<Result<string | undefined, StartFailure>> {
-    if (request.runtime !== undefined || request.login !== undefined || request.harness !== undefined)
-      return ok(undefined);
-    if (this.ports.defaultRuntime === undefined) return ok(undefined);
+  /**
+   * The runtime this start follows when it chose nothing (no runtime, login or harness): the one the project holding its folder
+   * is linked to, else the machine's default; none when it chose something. A failed lookup refuses.
+   */
+  private async defaultRuntimeFor(
+    request: StartRequest,
+  ): Promise<Result<{ readonly runtime?: string; readonly project?: ProjectRuntime }, StartFailure>> {
+    if (request.runtime !== undefined || request.login !== undefined || request.harness !== undefined) return ok({});
+    const linked = await this.projectRuntimeFor(request);
+    if (!linked.ok) return linked;
+    if (linked.value !== undefined) return ok({ runtime: linked.value.runtime, project: linked.value });
+    if (this.ports.defaultRuntime === undefined) return ok({});
     const lookup = this.ports.defaultRuntime().then(
-      name => ok(name),
+      name => ok(name === undefined ? {} : { runtime: name }),
       () => failed('refused', 'the machine’s default runtime could not be looked up, so the ferret was not started'),
     );
     return await this.withinDeadline(
       lookup,
       failed('refused', 'the machine’s default runtime could not be looked up in time; try again'),
+    );
+  }
+
+  /** The runtime the project holding this start's folder is linked to, if any; a lookup that fails refuses (never the machine's). */
+  private async projectRuntimeFor(request: StartRequest): Promise<Result<ProjectRuntime | undefined, StartFailure>> {
+    if (this.ports.projectRuntime === undefined) return ok(undefined);
+    const lookup = this.ports.projectRuntime(request.workFolder ?? request.folder).then(
+      linked => ok(linked),
+      () => failed('refused', 'the project’s runtime could not be looked up, so the ferret was not started'),
+    );
+    return await this.withinDeadline(
+      lookup,
+      failed('refused', 'the project’s runtime could not be looked up in time; try again'),
     );
   }
 

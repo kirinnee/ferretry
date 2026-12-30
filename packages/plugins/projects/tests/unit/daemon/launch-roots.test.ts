@@ -48,3 +48,31 @@ describe('the secure-browser default a started folder gets', () => {
     expect(await roots(broken).secureBrowser?.(['/home/k/scratch/wt'])).toBe(false);
   });
 });
+
+describe('the runtime a project is linked to, for a ferret started in its folder', () => {
+  const linked = (extra: Partial<ProjectInfo> = {}) => {
+    const project = make('77777777-7777-4777-8777-777777777777', '/work/garden', {
+      git: { commonDirectory: '/work/garden/.git' },
+      ...extra,
+    });
+    return launchRoots(
+      { list: async () => [BROAD, project] } as unknown as ProjectRegistry,
+      id => (id === project.id ? ({ defaults: { runtime: 'garden-rt' } } as ProjectSettings) : undefined),
+      async folder => (folder === '/home/k/scratch/wt' ? '/work/garden/.git' : undefined),
+    );
+  };
+
+  test('a folder in the project, and a work tree made by hand elsewhere, follow it with the project name', async () => {
+    expect(await linked().runtimeOf?.(['/work/garden/src'])).toEqual({ project: 'garden', runtime: 'garden-rt' });
+    expect(await linked().runtimeOf?.(['/home/k/scratch/wt'])).toEqual({ project: 'garden', runtime: 'garden-rt' });
+  });
+
+  test('a project that links nothing, and a folder nobody owns, follow nothing', async () => {
+    expect(await roots(async () => undefined).runtimeOf?.(['/work/repo'])).toBeUndefined();
+    expect(await linked().runtimeOf?.(['/nowhere'])).toBeUndefined();
+  });
+
+  test('an archived project follows nothing: its start is refused for the archive, in its own words', async () => {
+    expect(await linked({ archivedAt: AT }).runtimeOf?.(['/work/garden/src'])).toBeUndefined();
+  });
+});
