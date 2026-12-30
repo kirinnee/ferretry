@@ -128,6 +128,7 @@ interface FerretsApiAtBase {
     caller?: FerretId,
   ): Promise<Result<FerretSummary, MoveFailure>>;
   adoptTitle?(ferret: FerretId, title: string): Promise<'adopted' | 'kept'>;
+  moveKeep?(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
   backgroundJobs?(ferret: FerretId): Promise<readonly AgentJob[]>;
   stopBackgroundJobs?(ferret: FerretId, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs>;
   compactAt?(ferret: FerretId, caller?: FerretId): Promise<CompactAt | undefined>;

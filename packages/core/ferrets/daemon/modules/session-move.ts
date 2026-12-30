@@ -8,6 +8,7 @@ import { StateMoveReportStore } from '../adapters/moves/state-move-report.ts';
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
 import { type DaemonStorage, InvalidStateDocumentError } from '../adapters/storage/session-storage.ts';
 import { agentJobsMessage, agentJobsMessageId } from '../lib/moves/agent-jobs.ts';
+import { launchToKeep } from '../lib/moves/login-plan.ts';
 import type { ObservedSession } from '../lib/moves/outcome-render.ts';
 import type { MovePreflight } from '../lib/moves/preflight-service.ts';
 import type { MovePane } from '../lib/moves/process-inventory-port.ts';
@@ -328,6 +329,14 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
       // final authority on every move, so a pane that cannot be observed answers no jobs here and the gate refuses it, as it
       // does without the Warden — this read can never wedge a move that would otherwise go through.
       return parts.preflight.visibleJobs(await inspect(id, await subject(id)));
+    },
+    keep: async reference => {
+      const id = existing(reference);
+      const { config, state } = await subject(id);
+      const known = launchToKeep(config, state, undefined);
+      const runtime = parts.restart.record(id)?.runtime;
+      if (known !== undefined || runtime === undefined) return known;
+      return launchToKeep(config, state, await parts.login.catalog(runtime).catch(() => undefined));
     },
     stopJobs: async (reference, stillMay) => {
       const id = existing(reference);

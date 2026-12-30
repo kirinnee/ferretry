@@ -1095,6 +1095,8 @@ autoMigrate:
   investigations off (a rule, listed as an `auto` resume under Recent triggers; once per reset; only while
   `mayActAlone.resume` is on, and never under something of yours). The same one notice says when, in Pacific time.
   A ferret whose limit shows no reset time waits for you.
+- **On what.** The same model and effort. A ferret that was started with no model named and has not answered yet (its very first turn met a
+  full login) runs on the model its runtime launches with, and keeps that one; where nothing says which that is, it is not moved.
 - **Never** while the ferret has an input open, a sign-in waiting on your phone,
   holds a secure copy, handed a terminal or browser to the owner, or waits on a permission prompt or a dialog; never a Warden or anything a Warden started; never more than
   `maxMovesPerHour` times an hour.

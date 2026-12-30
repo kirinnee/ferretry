@@ -237,7 +237,7 @@ function register({
       return ferret === undefined ? undefined : (ferret.runtime ?? ferret.harness);
     },
     launchOf: async sessionId => {
-      return await ferrets.launchFacts(sessionId as FerretId).catch(() => undefined);
+      return await ferrets.moveKeep?.(sessionId as FerretId).catch(() => undefined);
     },
     conversationOf: async sessionId => await ferrets.boundConversation?.(sessionId as FerretId).catch(() => undefined),
     ledger: moveLedger,

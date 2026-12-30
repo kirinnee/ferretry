@@ -376,6 +376,12 @@ export interface LifecycleApi {
    */
   adoptTitle?(ferret: FerretId, title: string): Promise<'adopted' | 'kept'>;
   /**
+   * What a move that must change neither hands back as {@link MoveOptions.keep}: the model and effort the ferret runs on. As `launchFacts`,
+   * and also known for a ferret started with no model named that has not answered yet: it runs on the model its runtime launches with.
+   * `undefined`: not known. Rejects when its documents cannot be read. Unbound (no moves module): absent.
+   */
+  moveKeep?(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
+  /**
    * The Warden's alone (a refusal otherwise): the ferret's OWN background jobs — what its tool shell left running — that
    * keep a move from going ahead, read fresh from the move's own safety check. A job Ferretry keeps (`fy job`) rides the
    * move and is never listed. Empty when nothing of the agent's is in the way. Rejects when the pane cannot be read, so
