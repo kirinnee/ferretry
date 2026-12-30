@@ -77,6 +77,8 @@ interface Scene {
   readonly slow?: Promise<void>;
   readonly saveWaitMs?: number;
   readonly noticeMs?: number;
+  /** What the machine says about the passkey before a press; absent: the page asks nothing. */
+  readonly passkeyAsked?: boolean;
 }
 
 const open = async (scene: Scene = {}) => {
@@ -124,6 +126,7 @@ const open = async (scene: Scene = {}) => {
     ...(scene.keyUrl === undefined ? {} : { keyUrl: scene.keyUrl }),
     ...(scene.saveWaitMs === undefined ? {} : { saveWaitMs: scene.saveWaitMs }),
     ...(scene.noticeMs === undefined ? {} : { noticeMs: scene.noticeMs }),
+    ...(scene.passkeyAsked === undefined ? {} : { readPasskeyAsked: async () => scene.passkeyAsked === true }),
     readAccounts: async () => scene.accounts ?? [account('larch-work'), account('larch-home')],
     readAnswer: async () => scene.answer ?? 'none',
     writeAnswer: async answer => void answers.push(answer),
@@ -535,6 +538,30 @@ describe('a change the machine may hold for the owner', () => {
   });
 });
 
+describe('the passkey is said BEFORE the press', () => {
+  it('says at once, on a paid choice, that saving asks for the passkey and where to go without one', async () => {
+    const { page } = await open({ passkeyAsked: true });
+    expect(page.container.querySelector('[data-warden-passkey-ahead]')).toBeNull();
+    await pick(page, 'jev');
+    await settle();
+    const said = page.container.querySelector('[data-warden-passkey-ahead]')?.textContent ?? '';
+    expect(said).toContain('asks for your passkey');
+    expect(said).toContain('add one in Settings');
+    expect(said).toContain('Skip for now');
+    await pick(page, 'rules');
+    expect(page.container.querySelector('[data-warden-passkey-ahead]')).toBeNull();
+  });
+
+  it('says nothing when no passkey will be asked, or when that cannot be read', async () => {
+    for (const passkeyAsked of [false, undefined]) {
+      const { page } = await open(passkeyAsked === undefined ? {} : { passkeyAsked });
+      await pick(page, 'llm');
+      await settle();
+      expect(page.container.querySelector('[data-warden-passkey-ahead]')).toBeNull();
+    }
+  });
+});
+
 describe('a save that waits for the machine (a passkey sheet, or no passkey at all)', () => {
   it('says at once what it may be waiting for and shows it on Next, then takes both away when the answer comes', async () => {
     let release: () => void = () => undefined;
@@ -549,12 +576,12 @@ describe('a save that waits for the machine (a passkey sheet, or no passkey at a
     expect(said).toContain('Waiting for the machine');
     expect(said).toContain('passkey');
     expect(said).toContain('Skip for now');
-    expect(run.events).toContain('busy:Waiting…');
+    expect(run.events.some(event => event.startsWith('busy:Waiting for the machine'))).toBe(true);
     release();
     await pending;
     await settle();
     expect(page.container.querySelector('[data-warden-waiting]')).toBeNull();
-    expect(run.events.at(-1)).not.toBe('busy:Waiting…');
+    expect(run.events.at(-1)).toBe('busy:null');
     expect(patches).toHaveLength(1);
   });
 

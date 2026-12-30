@@ -8,6 +8,7 @@ import { WardenStepPage, type WardenStepDeps } from '../features/onboarding/ward
 import { readAccountPickerCatalog } from '../lib/account-picker.ts';
 import { putJevKey, readJevStored } from '../lib/jev-key.ts';
 import { readSetupAnswer, writeSetupAnswer } from '../lib/setup-answer.ts';
+import { readPasskeyAsked } from '../lib/grants.ts';
 import { readSpeedups } from '../lib/speedups.ts';
 import { wardenClientOf } from '../lib/warden-client.ts';
 
@@ -30,6 +31,7 @@ export const depsOf = (client: PluginClient): Omit<WardenStepDeps, 'keyUrl'> => 
   },
   readAnswer: () => readSetupAnswer(client),
   writeAnswer: answer => writeSetupAnswer(client, answer),
+  readPasskeyAsked: () => readPasskeyAsked(client),
 });
 
 /** Where to get a Jev key, from the machine's own Speed-ups description (absent with Voice off: the page then names no link). */

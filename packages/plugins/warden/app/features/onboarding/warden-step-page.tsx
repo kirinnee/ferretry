@@ -57,6 +57,8 @@ export interface WardenStepDeps {
   readonly readAccounts: () => Promise<readonly PickerAccount[] | 'off'>;
   readonly readAnswer: () => Promise<SetupAnswerRead | 'unreadable'>;
   readonly writeAnswer: (answer: WardenSetupAnswer) => Promise<void>;
+  /** Whether a save that turns something on will ask this device for a passkey now (read when a paid choice is picked). Absent: nothing is said before the press. */
+  readonly readPasskeyAsked?: (() => Promise<boolean>) | undefined;
   /** How long a save may wait for the machine before the page says so and gives Next back (a passkey tap takes a while). Tests shorten it. */
   readonly saveWaitMs?: number | undefined;
   /** How soon a save that has not answered says what it may be waiting for. Tests shorten it. */
@@ -66,8 +68,14 @@ export interface WardenStepDeps {
 /** How soon, with no answer yet, the page says what the save may be waiting for. */
 export const WAIT_NOTICE_MS = 1_500;
 
+/** What the frame's own status line says on the wait: the likeliest reason, short. */
+const SAVE_BUSY = 'Waiting for the machine. If it asks for your passkey, confirm it there.';
+
 /** Said at once when a save does not answer quickly: the likeliest reason, and the way out. Never a silent dark button. */
-export const SAVE_WAITING =
+export const PASSKEY_AHEAD =
+  'Saving this asks for your passkey. If this device has none, add one in Settings first, or press Skip for now.';
+
+const SAVE_WAITING =
   'Waiting for the machine. If it asks for your passkey, confirm it there. A device with no passkey cannot confirm: press Skip for now, or add a passkey in Settings.';
 
 /** How long Next waits for the machine's answer to a save before the page says it did not answer. */
@@ -136,6 +144,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
   const [saving, setSaving] = useState(false);
   const [skipAsked, setSkipAsked] = useState(false);
   const [waiting, setWaiting] = useState<string | null>(null);
+  const [passkeyAsked, setPasskeyAsked] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const asked = useRef(false);
   const heldSaid = useRef(false);
@@ -168,6 +177,20 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       step?.ready();
     }
   }, [deps, step, offer]);
+
+  // A paid choice turns something on, which is a loosening: say BEFORE the press that the passkey will be asked for, never after a dark button.
+  const readAhead = deps.readPasskeyAsked;
+  useEffect(() => {
+    if (choice === null || !choiceSpends(choice) || readAhead === undefined) return;
+    let live = true;
+    void readAhead().then(
+      asked => live && setPasskeyAsked(asked),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [choice, readAhead]);
 
   const started = useRef(false);
   useEffect(() => {
@@ -249,7 +272,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       const notice = setTimeout(() => {
         noticed = true;
         setWaiting(SAVE_WAITING);
-        step?.busy('Waiting…');
+        step?.busy(SAVE_BUSY);
       }, deps.noticeMs ?? WAIT_NOTICE_MS);
       const clear = (): void => {
         clearTimeout(notice);
@@ -373,6 +396,11 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
           {held}
         </p>
       )}
+      {passkeyAsked && choiceSpends(choice) ? (
+        <p role="status" className="wd-step__line" data-warden-passkey-ahead="">
+          {PASSKEY_AHEAD}
+        </p>
+      ) : null}
       {waiting === null ? null : (
         <p role="status" className="wd-step__line" data-warden-waiting="">
           {waiting}

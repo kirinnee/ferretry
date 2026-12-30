@@ -23,3 +23,17 @@ export const readGrants = async (client: Pick<PluginClient, 'call'>): Promise<Gr
     })),
   };
 };
+
+/**
+ * Whether the next LOOSENING save from this device will ask for a passkey now: the machine governs this caller, the call did not arrive
+ * on the host, and no recent step-up is held. Read BEFORE the press so the page can say it at once; `false` when it cannot be read (the
+ * save then says what happened, as before). It cannot say whether the device HAS a passkey: only that one will be asked for.
+ */
+export const readPasskeyAsked = async (client: Pick<PluginClient, 'call'>): Promise<boolean> => {
+  try {
+    const view = GrantsViewSchema.parse(await client.call<unknown>(GRANTS_ROUTE, { quiet: true }));
+    return view.governed && !view.hostLocal && !view.steppedUp;
+  } catch {
+    return false;
+  }
+};
