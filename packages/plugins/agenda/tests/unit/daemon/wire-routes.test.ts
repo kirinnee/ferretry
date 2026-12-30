@@ -392,9 +392,9 @@ test('joining items: declared here and mounted with the very handlers Asks gave;
   const declared = manifest.actions.routes.map(route => route.key);
   for (const key of ITEM_JOIN_ROUTE_KEYS) expect(declared).toContain(key);
   const given = Object.fromEntries(ITEM_JOIN_ROUTE_KEYS.map(key => [key, async () => ({ marker: key })])) as never;
-  const built = agendaRoutes({ joins: given } as AgendaRouteParts);
+  const built = agendaRoutes({ joins: given } as unknown as AgendaRouteParts);
   for (const key of ITEM_JOIN_ROUTE_KEYS) expect(built[key] as unknown).toBe((given as Record<string, unknown>)[key]);
-  const bare = agendaRoutes({} as AgendaRouteParts);
+  const bare = agendaRoutes({} as unknown as AgendaRouteParts);
   for (const key of ITEM_JOIN_ROUTE_KEYS) {
     const refused = await (bare[key] as unknown as (call: never) => Promise<unknown>)({} as never).catch(
       (error: unknown) => error,

@@ -3,7 +3,7 @@ import { askReference } from '../../contract/v2/index.ts';
 const names = (ids: readonly string[]): string => ids.map(askReference).join(', ');
 
 /** What a print of an item says of a join: where it went, or which items it goes together with. */
-const joinWords = (
+export const joinWords = (
   id: string,
   read: { readonly joinedInto?: string | undefined; readonly beside?: readonly string[] | undefined },
 ): readonly string[] => [

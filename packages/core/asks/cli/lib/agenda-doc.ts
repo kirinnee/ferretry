@@ -16,7 +16,7 @@ import {
   requireTopicId,
   topicReference,
 } from '@ferretry/core-asks/contract/v2';
-import { joinWords } from './join-items.ts';
+import { joinWords } from './join-words.ts';
 import { documentYaml, lostWordsIn, readConfigText } from '@ferretry/std/yaml';
 import { z } from 'zod';
 import { FILL_IN } from './old-add.ts';

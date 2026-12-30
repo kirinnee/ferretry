@@ -207,11 +207,11 @@ const askParam = (call: CallContext): string => {
 
 const CHILDREN: ReadonlySet<string> = new Set(['tabs', 'messages', 'versions']);
 
-/** The routes Agenda declares, one handler each (today's descriptors live in the manifest). */
 const noJoins = async (): Promise<never> => {
   throw new NoEffectError(503, 'joining items is not available on this build', 'unavailable');
 };
 
+/** The routes Agenda declares, one handler each (today's descriptors live in the manifest). */
 export function agendaRoutes(parts: AgendaRouteParts) {
   const ferretMayTouch = (call: CallContext, target: string): void => {
     const caller = ferretOf(call);
