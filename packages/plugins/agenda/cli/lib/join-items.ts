@@ -84,7 +84,10 @@ export class JoinItemsController {
     );
     this.io.success(
       [
-        `${askReference(done.item)} stands on its own again, as it was before ${askReference(done.from)}`,
+        // The Undo of a close names the item itself: it is open again, not "before" another one.
+        done.item === done.from
+          ? `${askReference(done.item)} is open again, as it was before it was closed`
+          : `${askReference(done.item)} stands on its own again, as it was before ${askReference(done.from)}`,
         ...done.notes,
       ].join('\n'),
     );
