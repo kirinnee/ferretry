@@ -1055,7 +1055,7 @@ turning it back on from off is held for the owner); with it off the lead is only
 > as "is moved once you approve". The approval is also when its background jobs are looked at: while
 > jobs that block the move are running, your Yes is **kept** (`state/warden/approved-waits.json`, written before the Yes is answered), the row says
 > "It moves to <login> as soon as its background jobs end (at most 60 minutes; none for a login that ended)", and the move is made without a second Yes once they have ended.
-> The 60 minutes are fixed and count from your click; `waitMinutes` does not change them, and `forceStopBackground` changes nothing about it today (see **Background jobs** below).
+> The 60 minutes are fixed and count from your click; `waitMinutes` does not change them, and `forceStopBackground` does not either: a move you approved stops no job (see **Background jobs** below).
 
 **On by default** (owner ruling 2026-11-15; v4 shipped it off). Unless `warden.yaml` says `enabled: false` under
 this section — an explicit `false` is kept exactly as written, including in a home converted from v4 — a ferret
@@ -1070,8 +1070,8 @@ autoMigrate:
   enabled: true
   when: [rate_limited, login_ended] # a usage limit; the login's sign-in ended
   targets: [] # empty: any ready login of the same harness and provider; or runtimes, in order
-  forceStopBackground: false # not in effect yet: the Warden stops no background job
-  waitMinutes: 10 # a move by itself waits this long for the ferret’s background jobs to end
+  forceStopBackground: true # after the wait, stop the background jobs that Ferretry does not keep; false: the ferret stays
+  waitMinutes: 5 # a move by itself waits this long for the ferret’s background jobs to end
   maxMovesPerHour: 1 # 1 to 6, per ferret
   minHeadroomPercent: 20 # 0 to 90: a target must have at least this share of its quota left
   nearLimitPercent: 95 # 50 to 100: a login this full (5-hour or weekly window) has its idle ferrets moved; 100 = off. By hand only (the form does not offer it): a version before this one refuses a file that names it
@@ -1089,12 +1089,14 @@ autoMigrate:
   a hard list:** a ferret goes to a login on it or nowhere, however much room another login has — a login
   you did not list is never a candidate. When nothing qualifies
   the owner is told once, in one line naming every login tried and why it was refused.
-- **One question for a login that ended.** When the source or a target is not marked "Allow automatic moves", the first ferret of an ended login asks you ONE question ("Move X to Y?"); the other ferrets of the same end wait behind it, and each one's lead is told once. A **Yes** moves every one of them onto the login you said Yes to, each once, without asking again; a **No** leaves them all where they are until the login is signed in and ends anew. The question closes by itself when the login is signed in again before you answered, and a Yes in that very minute moves nothing and says the login works again. A restart in between keeps all of it (the memory is in the ledger).
+- **One question for a login that ended.** When the source or a target has "Allow automatic moves" off, the first ferret of an ended login asks you ONE question ("Move X to Y?"); the other ferrets of the same end wait behind it, and each one's lead is told once. A **Yes** moves every one of them onto the login you said Yes to, each once, without asking again; a **No** leaves them all where they are until the login is signed in and ends anew. The question closes by itself when the login is signed in again before you answered, and a Yes in that very minute moves nothing and says the login works again. A restart in between keeps all of it (the memory is in the ledger).
 - **A No is kept for the login.** Your No to a question about a login (an ended one, or one at its limit) holds for every ferret of that login for that end or that limit — also when the ferret it was asked about has since stopped, and also between two logins marked allowed. A new sign-in, or a later limit, is asked anew. **The terminal's own sign-in is never offered in a question** (a move to it is always refused, because its account is not read): if it is the only login left, the ferret is "no login could take it" with one line to its lead.
 - **Nowhere to go.** The ferret stays where it is and **resumes by itself at the reset time its login showed**, with Jev and
   investigations off (a rule, listed as an `auto` resume under Recent triggers; once per reset; only while
   `mayActAlone.resume` is on, and never under something of yours). The same one notice says when, in Pacific time.
   A ferret whose limit shows no reset time waits for you.
+- **On what.** The same model and effort. A ferret that was started with no model named and has not answered yet (its very first turn met a
+  full login) runs on the model its runtime launches with, and keeps that one; where nothing says which that is, it is not moved.
 - **Never** while the ferret has an input open, a sign-in waiting on your phone,
   holds a secure copy, handed a terminal or browser to the owner, or waits on a permission prompt or a dialog; never a Warden or anything a Warden started; never more than
   `maxMovesPerHour` times an hour.
@@ -1126,12 +1128,14 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   replaced by the best candidate, and the action says so; with no candidate, the move is refused with the
   reason. The sweep prompt lists every candidate with the reason it was or was not usable. When no
   mover is wired in, the move is refused, never done unchecked.
-- **Background jobs.** The Warden does not stop a ferret's background jobs. While jobs that block the move are running, the move
-  is not made; jobs Ferretry keeps running move along and block nothing. **A move the Warden makes by itself** (between two logins you
-  marked "Allow automatic moves") **waits `waitMinutes`** for those jobs to end: the wait starts at the first sweep that sees them
+- **Background jobs.** Jobs Ferretry keeps (`fy job run`) move along and block nothing. For the others that block the move, **a move the Warden makes by itself** (between two logins that
+  have "Allow automatic moves" on) **waits `waitMinutes`** (5 unless you write another): the wait starts at the first sweep that sees them
   (one line under Recent actions says so), each later sweep reads the jobs again, and a job that ends by itself lets the move go on at
-  once. When the wait has run out the ferret stays where it is, the lead is told once with the names of the jobs, and the Warden
-  checks again at later sweeps. The wait is read again at every sweep, and it is the same with `forceStopBackground` on or off. **A move you
+  once. When the wait has run out the Warden **stops those jobs and moves the ferret**, and tells it each command with the line that starts it again
+  (`fy job run --name <name> -- '<command>'`). Where the file says nothing of it, that begins one hour after a quiet notice told you so ([auto-moves.md](auto-moves.md)); written `true`, at
+  once. A job is stopped from its shell down, so nothing that stood behind it on the same line is started. With `forceStopBackground: false` nothing is stopped: the ferret stays where it is, the lead is
+  told once with the names of the jobs, and the Warden checks again at later sweeps. The wait is read again at every sweep. A move made BEFORE the limit
+  stops nothing: it waits, without a word, until the jobs have ended or the login is full. **A move you
   approved waits too, for a fixed 60 minutes from your click** (not `waitMinutes`): the Yes is kept in `approved-waits.json`, every sweep reads the
   jobs again, and the ferret is moved once, with no second Yes, when they are gone. Nothing else moves, or asks about, that ferret meanwhile.
   The Yes ends with one row saying why when the ferret is gone or was moved by a person, a No came after it, or the 60 minutes ran out
@@ -1144,19 +1148,19 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   person's move, the ferret is gone or the two days are over, and when the login of the Yes cannot take it any more the Warden asks ONE new question
   and moves it to no other login by itself. A move that was being made when the daemon stopped is looked at, never repeated: on the new login it
   is done, on the old one the row tells you to move it yourself (`fy ferret move <id> -a <login>`). A damaged file keeps no Yes: move it by hand.
-  A ferret off its login, or at its limit, is not asked to end its jobs: it cannot answer. **Not in effect yet:**
-  `forceStopBackground` is read but the part that stops a job is not built, so `true`
-  and `false` give the same result (one warning says so when it is not at its default).
-- **How the forced stop is meant to work once it is built** (a declared GAP: today nothing stops a job): the Warden stops only the jobs the ferret started from its own
-  tool shell, under its own tmux pane — children first, SIGTERM then SIGKILL. Each one is followed by its pid and
-  start time wherever it goes (a child its dying shell left behind included), and signalled only while it is
-  still the same process, so a reused pid is never hit; init, the daemon and its parent are never signalled. Any
-  job that survives keeps the ferret where it is. **The move is never forced**: after the jobs are stopped the
-  migration's safety check reads the pane afresh, and anything else in the way — work it cannot see, a blocker
-  that is not one of the ferret's jobs — still keeps the ferret where it is. The ferret is told the stopped jobs'
-  commands; your notice and Recent triggers name only their pids and programs, since a command line can carry a
+  A ferret off its login, or at its limit, is not asked to end its jobs: it cannot answer.
+- **How the stop works.** Every check of the move runs first, so no job ends for a move that is then refused, and whether something of yours is open on
+  the ferret is asked again right before the first signal. Only the jobs that are PROVED to be the ferret's background work are stopped, each with
+  everything it started, below its own pane: SIGTERM, then SIGKILL two seconds later, each process by its number and start time, read again before each
+  signal, so a reused number is never hit. Never stopped: a job Ferretry keeps, the agent's own helpers ([jobs.md](jobs.md)), a command that may be part of an
+  open call, another ferret's process, a browser window of yours, init, the daemon and its parents. A job
+  that survives keeps the ferret where it is. **The move is never forced**: after the jobs are stopped the
+  move's own safety check reads the pane afresh, and anything else in the way still keeps the ferret where it is. The stopped jobs are written down until
+  the ferret was told: if the move is refused after all, it hears of them with the next move or when it goes on at the reset. Its lead hears one line that names them.
+  Recent actions and the lead read only their pids and programs, since a command line can carry a
   credential. **A command you run yourself in the ferret's pane with the harness's `!` shell escape looks exactly
-  like one of the ferret's jobs, and is stopped too.**
+  like one of the ferret's jobs, and is stopped too.** **Declared gaps:** macOS shows neither where a command writes nor a start the check can use, so there no
+  job is stopped, the ferret stays where it is and no notice speaks of its jobs; and a ferret that you resume yourself after a refused move is not told by the Warden which jobs it stopped.
 - **Held for the owner:** switching it on, switching `forceStopBackground` on, adding a trigger or a target
   (including a named target where any login was allowed, or going back from a list to any login), raising
   `maxMovesPerHour`, lowering `minHeadroomPercent`, lowering `nearLimitPercent` (more moves, earlier), and raising
@@ -1291,8 +1295,6 @@ The one place the keys are listed, one key a row, so that work which makes a set
 | `loop-projects/<project>.yaml` | `runsPerDay`                                                                  | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `packs.yaml`                   | `decision`                                                                    | `packages/plugins/packs/contract/config.ts:29-42`                      |
 | `packs.yaml`                   | `jev.usdPerDay`                                                               | `packages/plugins/packs/contract/config.ts:29-42`                      |
-| `warden.yaml`                  | `autoMove.waitMinutes`                                                        | `packages/plugins/warden/contract/wire.ts:291-302`                     |
-| `warden.yaml`                  | `autoMove.forceStopBackground: true` (the Warden stops no background job)     | `packages/plugins/warden/contract/wire.ts:291-302`                     |
 | `gate.yaml`                    | `security.memberUnlockDays` (the registry reads its own in `registries.yaml`) | `packages/core/gate/contract/gate-config.ts:257-266`                   |
 | `loops/<name>.yaml`            | a loop that is `on` (nothing starts a run from a loop file)                   | the loops plugin notes (PR 4805)                                       |
 

@@ -87,6 +87,7 @@ import {
   requireVersionForRight,
   WARDEN_RAISER,
   doneStepsOf,
+  aboutItemText,
   agendaAnswerId,
   answerSendId,
   requestAnswerId,
@@ -601,7 +602,14 @@ export class AsksService {
    * One more line of the owner on a ferret's own item ({@link AgendaMoreSchema}): kept with the item and told to the ferret by the answer's own
    * outbox, never by a message of the chat, which would arrive before an answer that still waits there. It moves nothing on the item.
    */
-  async addWords(caller: string, ref: AskRef, words: string, meta: RequestMeta): Promise<Told> {
+  async addWords(
+    caller: string,
+    ref: AskRef,
+    words: string,
+    meta: RequestMeta,
+    /** Asked in the item's own queue, on the row as it stands: an item that was joined refuses here, and the caller takes the words to where it went. */
+    check?: (row: AskDb) => Promise<void>,
+  ): Promise<Told> {
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'answer');
     return (await this.#act(
@@ -611,8 +619,9 @@ export class AsksService {
       ref,
       { words },
       {
-        authorize: row => {
+        authorize: async row => {
           requireOwner(by, 'A line on an answered item');
+          await check?.(row);
           // A topic answers nothing, and a secret is never typed as words.
           if (row.raised_by !== 'agent' || row.from_ferret === null || row.kind === 'topic' || row.kind === 'input')
             throw new AskRefusedError('no ferret reads words on this item: they stay yours', 'invalid');
@@ -640,6 +649,32 @@ export class AsksService {
         },
       },
     )) as Told;
+  }
+
+  /**
+   * What a ferret is told of a reply to an item that is over by now (it was joined into another): the ordinary text of a reply about THAT item, so
+   * every reader finds what the owner typed. `title`: the item's own and where it went.
+   */
+  async replyText(
+    row: AskDb,
+    said: { readonly words: string } | { readonly answer: AnswerInput },
+    by: string,
+    title: string,
+  ): Promise<string> {
+    const item = { ...((await this.#itemOf(row)) ?? { id: idText(row.id), questions: [] }), title };
+    const words = 'words' in said ? said.words : said.answer.effect === 'clarify' ? said.answer.text : undefined;
+    if (words !== undefined) return aboutItemText(item, words);
+    const { answer } = said as { readonly answer: AnswerInput };
+    return deliveryText(
+      `^${idText(row.id)}`,
+      title,
+      answer,
+      by,
+      await this.#formFields(row, answer),
+      await this.#stepsNote(row, answer),
+      await this.#choiceLabel(row, answer),
+      item,
+    );
   }
 
   /** An agenda's `later` reply: {@link AsksService.snooze} with the same `check` inside the ask's queue as {@link AsksService.answerAgenda}. */

@@ -1,3 +1,4 @@
+import { commandLabel } from '@ferretry/std';
 import { isCommandShell, isHarnessCommand, type KnownProcess } from './harness-provenance.ts';
 import type { InflightReport, ProcessInfo } from './inflight-report.ts';
 import type { ProcRow } from './process-table.ts';
@@ -19,12 +20,16 @@ const COMMAND_WIDTH = 160;
  * A shell that leads to a harness CLI is not one of these: there it is the wrapper the pane launched
  * the agent THROUGH, and asking the agent to stop it would be asking it to stop itself.
  *
+ * A shell often gives its place to the last command it runs, and then the call IS that command: `calls` are the harness's children that
+ * are no shell and whose output is a call's own file, so they count as their own shell.
+ *
  * `rows` must list parents before children, which {@link descendantsOf} guarantees.
  */
 export function identifyAgentJobs(
   rows: readonly ProcRow[],
   rootPid: number,
   known: ReadonlyMap<number, KnownProcess>,
+  calls: ReadonlySet<number> = new Set(),
 ): ReadonlyMap<number, number> {
   const shellOf = new Map<number, number>();
   const leadsToHarness = new Set<number>();
@@ -36,7 +41,8 @@ export function identifyAgentJobs(
       continue;
     }
     const harnessChild = row.ppid === rootPid || known.get(row.ppid)?.kind === 'harness';
-    if (harnessChild && !known.has(row.pid) && isCommandShell(row.argv)) shellOf.set(row.pid, row.pid);
+    if (harnessChild && !known.has(row.pid) && (isCommandShell(row.argv) || calls.has(row.pid)))
+      shellOf.set(row.pid, row.pid);
   }
   for (const [pid, shell] of shellOf) if (leadsToHarness.has(shell)) shellOf.delete(pid);
   return shellOf;
@@ -64,12 +70,37 @@ export function blockingAgentJobs(report: InflightReport): readonly AgentJob[] {
  * `withUnkeptJobs` proved outlived its call (every open call identified and none its own, or no turn running).
  * `toolShell` alone is NOT evidence: it proves which tool launched a process, not that it outlived the call, so a
  * foreground or uncertain tool shell (`agentCommand`, or no mark) is left out and reaches the move's own unforced gate,
- * the final authority. ADVISORY and for NAMING only — nothing selects this list to stop anything.
+ * the final authority. A job blocks when it or anything it started does: `cd app && bun run dev` is a shell that keeps nothing with a
+ * server below it that does.
+ *
+ * The SAME list is what the Warden may stop ({@link jobsToStop}), so it names nothing it is not sure of.
  */
 export function visibleAgentJobs(report: InflightReport): readonly AgentJob[] {
-  return report.processes
-    .filter(entry => verdictBlocksMove(entry.verdict) && entry.unkeptJob === true && entry.known === undefined)
-    .map(toJob);
+  return blockingUnkeptJobs(report).map(toJob);
+}
+
+/** The jobs the Warden may stop: the ones {@link visibleAgentJobs} names, each with its start and its whole command. */
+export function jobsToStop(
+  report: InflightReport,
+): readonly { readonly job: AgentJob; readonly start: string | undefined }[] {
+  return blockingUnkeptJobs(report).map(entry => {
+    const line = entry.command ?? entry.argv;
+    return { job: { ...toJob(entry), command: commandLabel(line) ?? line }, start: entry.start };
+  });
+}
+
+function blockingUnkeptJobs(report: InflightReport): readonly ProcessInfo[] {
+  const rootOf = new Map<number, number>();
+  const blocking = new Set<number>();
+  // Parents stand before their children.
+  for (const entry of report.processes) {
+    const above = entry.ppid === undefined ? undefined : rootOf.get(entry.ppid);
+    const root = above ?? (entry.unkeptJob === true && entry.known === undefined ? entry.pid : undefined);
+    if (root === undefined) continue;
+    rootOf.set(entry.pid, root);
+    if (verdictBlocksMove(entry.verdict)) blocking.add(root);
+  }
+  return report.processes.filter(entry => blocking.has(entry.pid));
 }
 
 const toJob = (entry: ProcessInfo): AgentJob => ({

@@ -2,18 +2,22 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
-import { agentIn, jsonBody, routeDispatcher } from '../routes/support.ts';
+import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
 
 /**
  * WHAT A FERRET IS TOLD OF OTHER FERRETS: the open topics and items of the ferrets of ITS project, and of nobody else. Made-up ferrets: amber and
- * birch work in one project, cedar in another, dune and elm in none, the Warden started fern, and nobody can read who gale is.
+ * birch work in one project, cedar in another, dune, elm and ivy in a third (the last two have ended), moss and nell in none, the Warden started fern, and nobody can read who gale is.
  */
-const FACTS: Record<string, { ended: boolean; project?: string; warden?: true }> = {
+const FACTS: Record<string, { ended: boolean; project?: string; parent?: string; warden?: true }> = {
   'f-amber': { ended: false, project: 'orchard' },
   'f-birch': { ended: false, project: 'orchard' },
   'f-cedar': { ended: false, project: 'bakery' },
-  'f-dune': { ended: false, project: 'unfiled' },
-  'f-elm': { ended: true },
+  'f-dune': { ended: false, project: 'cellar' },
+  'f-elm': { ended: true, project: 'cellar' },
+  'f-ivy': { ended: true, project: 'cellar', parent: 'f-dune' },
+  'f-moss': { ended: false, project: 'unfiled' },
+  'f-nell': { ended: false },
+  'f-hazel': { ended: false, project: 'orchard' },
   'f-fern': { ended: false, project: 'orchard', warden: true },
 };
 const SAVED = 'plum pudding';
@@ -37,6 +41,7 @@ beforeAll(async () => {
       asked.push(ferret);
       return FACTS[ferret];
     },
+    isHelper: async ferret => ferret === 'f-hazel',
   });
   call = routeDispatcher(topicRoutes(topics));
 });
@@ -99,6 +104,31 @@ describe('the other ferrets of one project', () => {
     expect(both.indexOf(`2. ^${first} `)).toBeGreaterThan(both.indexOf(`1. ^${own} `));
   });
 
+  test('the title of an item is masked wherever a topic lists it: the topic, its items, the page of its lead', async () => {
+    const shelf = idOf(await topic('f-amber', 'Shelf in the cellar room'));
+    const theirs = idOf(await item('f-birch', shelf, `Recipe for ${SAVED} on the shelf`));
+    const own = idOf(await item('f-amber', shelf, `Jar labels, ${SAVED} first`, 'fixture'));
+    const wanted = [
+      { id: own, title: 'Jar labels, [secret] first' },
+      { id: theirs, title: 'Recipe for [secret] on the shelf' },
+    ];
+    const titles = (rows: readonly { readonly id: string; readonly title: string }[] | undefined) =>
+      rows?.map(({ id, title }) => ({ id, title }));
+    for (const who of ['f-amber', 'f-birch', 'f-cedar']) {
+      const shown = await call({ method: 'GET', path: `/v1/topics/${shelf}`, headers: agentIn(who) as never });
+      expect(titles((jsonBody(shown) as { agendas: never }).agendas)).toEqual(wanted);
+      const items = await call({
+        method: 'GET',
+        path: '/v1/agendas',
+        query: [['topic', shelf]],
+        headers: agentIn(who) as never,
+      });
+      expect(titles((jsonBody(items) as { agendas: never }).agendas)).toEqual(wanted);
+    }
+    const page = (await topics.ownTopics('f-amber'))?.topics.find(each => each.id === shelf);
+    expect(titles(page?.agendas)).toEqual(wanted);
+  });
+
   test('an item of another ferret that stands on no topic is not taken as one on mine', async () => {
     let made = 0;
     const loose = async (who: string, title: string): Promise<string> => {
@@ -124,10 +154,49 @@ describe('the other ferrets of one project', () => {
     expect(said(await item('f-amber', shop, 'Merge the price page'))).toContain(`^${price} `);
   });
 
-  test('ferrets with no project are neighbours of each other, and of no ferret that has one', async () => {
-    idOf(await topic('f-dune', 'Rain barrel lid'));
-    expect(said(await topic('f-elm', 'Lid of the rain barrel'))).toContain('f-dune');
+  test('of a ferret that has ended the words say so, and never to write to it', async () => {
+    const bench = idOf(await topic('f-elm', 'Bench under the walnut tree'));
+    const first = idOf(await item('f-elm', bench, 'Oil for the walnut bench'));
+    const second = idOf(await item('f-elm', bench, 'Screws of the porch lamp'));
+    const onTopic = said(await topic('f-dune', 'The bench under the walnut tree'));
+    expect(onTopic).toContain(
+      `and it is f-elm's, who has ended: your items may stand on it: \`topic: T${bench.slice(1)}\`.`,
+    );
+    const own = idOf(await topic('f-dune', 'Evening jobs'));
+    const one = said(await item('f-dune', own, 'Oil for the walnut bench'));
+    expect(one).toContain(`^${first} «Oil for the walnut bench»`);
+    expect(one).toContain('who has ended: you cannot rewrite it. If yours is needed all the same');
+    idOf(await item('f-dune', own, 'Screws of the porch lamp', 'fixture'));
+    const both = said(await item('f-dune', own, 'Screws of the porch lamp'));
+    expect(both).toContain(`^${second} «Screws of the porch lamp» (f-elm's, open)`);
+    expect(both).toContain('you cannot rewrite it, and its ferret has ended');
+    for (const words of [onTopic, one, both]) expect(words).not.toContain('fy send');
+  });
+
+  test('of one that has ended below a living ferret the words name that one', async () => {
+    const pond = idOf(await topic('f-ivy', 'Lilies of the pond'));
+    const first = idOf(await item('f-ivy', pond, 'Pump of the pond is loud'));
+    expect(said(await topic('f-elm', 'Lilies of the pond'))).toContain(
+      'to change it, tell f-dune, who is above it (fy send f-dune',
+    );
+    const own = idOf(await topic('f-elm', 'Night noises'));
+    const one = said(await item('f-elm', own, 'Pump of the pond is loud'));
+    expect(one).toContain(`^${first} `);
+    expect(one).toContain(
+      "it is f-ivy's, who has ended: you cannot rewrite it. Tell f-dune, who is above it (fy send f-dune",
+    );
+    idOf(await item('f-elm', own, 'Pump of the pond is loud', 'fixture'));
+    const both = said(await item('f-elm', own, 'Pump of the pond is loud'));
+    expect(both).toContain('and its ferret has ended, tell f-dune, who is above it: fy send f-dune');
+    for (const words of [one, both]) expect(words).not.toContain('fy send f-ivy');
+  });
+
+  test('a ferret with no project has no neighbours: no title, no comparison, and no item on another’s topic', async () => {
+    const lid = idOf(await topic('f-moss', 'Rain barrel lid'));
+    idOf(await topic('f-nell', 'Lid of the rain barrel'));
     idOf(await topic('f-birch', 'Lid of the rain barrel'));
+    for (const who of ['f-moss', 'f-nell']) expect((await othersOf(who))?.count).toBe(0);
+    expect((await item('f-nell', lid, 'Hinge of the barrel lid')).status).toBe(403);
   });
 
   test('a ferret the Warden started, and one nobody can read, are never told of', async () => {
@@ -158,6 +227,101 @@ describe('the other ferrets of one project', () => {
     expect((await othersOf('f-cedar'))?.count).toBe(0);
   });
 
+  test('an item of a neighbour stands on the topic, is its own, and is no turn of the topic’s lead', async () => {
+    const shop = idOf(await topic('f-amber', 'Second shop'));
+    const question = {
+      topic: shop,
+      title: 'Which till do we take?',
+      type: 'choice',
+      overview: [{ label: 'Context', text: 'The second shop opens in May and has no till.' }],
+      now: 'The second shop opens in May, and it has no till yet. We looked at three of them last week, and one was too dear. Two are left, and the shop keeps both for us until Friday.\n\nPick one of the two, then I order it.',
+      tabs: 'not-needed',
+      options: [{ label: 'Small' }, { label: 'Large' }],
+      recommended: 'Small',
+      why: 'It is enough.',
+      after: 'I order it.',
+    };
+    const made = await send('f-birch', '/v1/agendas', { item: question });
+    const till = idOf(made);
+    expect((jsonBody(made) as { topic: string }).topic).toBe(shop);
+    const onIt = async () => (await topics.readTopic(shop as never, { existing: false }))?.agendas;
+    expect(await onIt()).toEqual([expect.objectContaining({ id: till, state: 'open', from: 'f-birch' })]);
+    // Its maker finds it, though no topic of its own holds it; the lead's own list has nothing of it.
+    expect(await topics.ownAgendas('f-birch')).toContainEqual(
+      expect.objectContaining({ id: till, topic: shop, onTheirs: true, state: 'open' }),
+    );
+    expect((await topics.ownAgendas('f-amber')).map(each => each.id)).not.toContain(till);
+
+    // The owner's answer wakes the ferret that asked, and nobody else.
+    const { etag } = (await topics.readAgenda(till as never, { existing: false })) as { etag: string };
+    const answered = await call({
+      method: 'POST',
+      path: `/v1/agendas/${till}/answer`,
+      headers: human as never,
+      body: JSON.stringify({ etag, reply: { type: 'choice', choice: 'small' } }),
+    });
+    expect([answered.status, answered.status === 200 ? '' : answered.body]).toEqual([200, '']);
+    const queued = await rig
+      .db()
+      .read<{ payload: string }>("SELECT payload FROM outbox WHERE kind = 'deliver' LIMIT 50");
+    const told = (queued.ok ? queued.value : []).map(row => row.payload).filter(payload => payload.includes(till));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain('f-birch');
+    expect(told[0]).not.toContain('f-amber');
+    expect(await topics.ownAgendas('f-birch')).toContainEqual(expect.objectContaining({ id: till, state: 'answered' }));
+    expect((await onIt())?.[0]).toMatchObject({ id: till, state: 'answered', from: 'f-birch' });
+  });
+
+  test('the text of the topic stays its lead’s, and so does every item that stands on it', async () => {
+    const shop = idOf(await topic('f-amber', 'Paint for the barn'));
+    const own = idOf(await item('f-amber', shop, 'Colour of the barn'));
+    idOf(await item('f-birch', shop, 'Ladders and scaffold', 'fixture'));
+    const put = async (path: string, body: object) =>
+      (await call({ method: 'PUT', path, headers: agentIn('f-birch') as never, body: JSON.stringify(body) })).status;
+    const topicEtag = (await topics.readTopic(shop as never, { existing: false }))?.etag;
+    expect(
+      await put(`/v1/topics/${shop}`, { etag: topicEtag, topic: { title: 'Mine now', premise: 'P', tabs: [] } }),
+    ).toBe(403);
+    const before = await topics.readAgenda(own as never, { existing: false });
+    expect(before).toMatchObject({ state: 'open', waiting: 'owner' });
+    expect(before?.etag).toBe(`${own}.v1`);
+  });
+
+  test('no item goes on a topic of another project, of the Warden’s ferret, of a plugin, on one put away, or from a sub-ferret', async () => {
+    const shop = idOf(await topic('f-amber', 'Autumn market'));
+    const otherProject =
+      'is no topic of a ferret of your project, so your item cannot stand on it: name one of your project';
+    const noProject = "is another ferret's topic, and you work in no project this machine knows of";
+    const refusedOn = async (who: string, on: string, why = 'is neither the owner nor the lead of'): Promise<void> => {
+      const made = await item(who, on, `A thing of ${who} on ${on}`, 'fixture');
+      expect([who, made.status, JSON.stringify(made.body)]).toEqual([who, 403, expect.stringContaining(why)]);
+    };
+    // Of another project; of none, the Warden's, and one nobody can read: the sentence says so and names the way.
+    for (const [who, why] of [
+      ['f-cedar', otherProject],
+      ['f-nell', noProject],
+      ['f-fern', noProject],
+      ['f-gale', noProject],
+    ] as const) {
+      await refusedOn(who, shop, `#T${shop.slice(1)} ${why}`);
+      await refusedOn(who, shop, 'newTopic: ');
+    }
+    await refusedOn('f-hazel', shop);
+    const wardens = idOf(await topic('f-fern', 'Night watch'));
+    await refusedOn('f-birch', wardens, otherProject);
+    const plugins = await topics.createTopic(
+      'asks',
+      { topic: { title: 'Approvals', premise: 'P', context: '', tabs: [] }, urgency: 1 } as never,
+      { requestId: 'plugin-topic', by: 'f-amber' } as never,
+      'board.standing:orchard',
+    );
+    await refusedOn('f-birch', plugins.id);
+    const away = idOf(await topic('f-amber', 'Old greenhouse'));
+    expect(await topics.closeTopic('f-amber', away as never, 'it is gone')).toEqual({ closed: true });
+    expect((await topics.readTopic(away as never, { existing: false }))?.state).toBe('archived');
+    await refusedOn('f-birch', away);
+  });
+
   test('a look that fails takes nothing of the ferret’s own page with it', async () => {
     const store = new Proxy(rig.store(), {
       get: (target, key) => {
@@ -179,7 +343,7 @@ describe('the other ferrets of one project', () => {
       activity: () => 'unavailable',
       ferretFacts: async ferret => FACTS[ferret],
     }).ownTopics('f-amber');
-    expect(own?.topics.length).toBe(3);
+    expect(own?.topics.map(each => each.topic.title)).toContain('Kitchen');
     expect(own).not.toHaveProperty('others');
   });
 });

@@ -95,7 +95,7 @@ import type {
   StopOnly,
 } from '../port.ts';
 import { STOP_DECLINED, STOP_LAUNCH_MOVED } from '../port.ts';
-import type { AgentJob } from '../move.ts';
+import type { AgentJob, StoppedAgentJobs } from '../move.ts';
 import { type AgentControl, DEFAULT_AGENT_CONTROL, NO_AGENT_CONTROL } from '../state.ts';
 
 /** An archive as GitHub's release job packs one for a Mac: what a pinned program's own rows unpack. */
@@ -1097,6 +1097,9 @@ export class FakeFerrets implements FerretsApi {
       ? undefined
       : { model: found.model, ...(found.effort === undefined ? {} : { effort: found.effort }) };
   }
+  async moveKeep(ferret: FerretId) {
+    return await this.launchFacts(ferret);
+  }
   /** An exact id, else the one ferret holding the name (case-insensitive, a leading `:` dropped); two holders are ambiguous. */
   async resolve(reference: string): Promise<FerretAddress> {
     const exact = reference.trim();
@@ -1240,6 +1243,15 @@ export class FakeFerrets implements FerretsApi {
   async backgroundJobs(ferret: FerretId): Promise<readonly AgentJob[]> {
     if (this.unreadableJobs !== undefined) throw this.unreadableJobs;
     return this.#jobs.get(ferret) ?? [];
+  }
+  /** TEST ONLY: jobs that a stop does not end, by pid. */
+  readonly unstoppable = new Set<number>();
+  async stopBackgroundJobs(ferret: FerretId, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs> {
+    const jobs = await this.backgroundJobs(ferret);
+    if (jobs.length === 0 || !(await stillMay())) return { stopped: [], survivors: [] };
+    const survivors = jobs.filter(job => this.unstoppable.has(job.pid));
+    this.#jobs.set(ferret, survivors);
+    return { stopped: jobs.filter(job => !this.unstoppable.has(job.pid)), survivors };
   }
   async resume(
     ferret: FerretId,

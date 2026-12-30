@@ -10,8 +10,8 @@ import { placeLedgerRows } from '../../../../app/chat/ledger-placement.ts';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 import { sendReceipt } from '../../../../app/chat/send-receipt-model.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
-import { hideWaiting, machineShownIds } from '../../../../app/chat/waiting-fold.ts';
-import { joinOutbox } from '../../../../app/queue/send-queue.ts';
+import { hideWaiting, machineLandedIds, machineShownIds } from '../../../../app/chat/waiting-fold.ts';
+import { joinOutbox, joinQueue } from '../../../../app/queue/send-queue.ts';
 import {
   CONVERSATION_APP_HOOKS,
   CONVERSATION_DEVICE_REPLIES_HOOK,
@@ -58,7 +58,12 @@ const chat = (
   transcript: readonly TranscriptEntry[] = [],
   now = T0 + 5_000,
 ) => {
-  const joined = joinDeviceReplies(machines, replies, machineShownIds(transcript, machines, now));
+  const joined = joinDeviceReplies(
+    machines,
+    replies,
+    machineShownIds(transcript, machines, now),
+    machineLandedIds(transcript, machines, now),
+  );
   const drawn = hideWaiting(placeLedgerRows(transcript, joined.rows, now)).filter(
     entry => entry.kind === 'user' || entry.kind === 'ledger',
   );
@@ -91,6 +96,44 @@ describe('from the press to the transcript', () => {
     expect(chat([sent], [DELIVERED], LANDED)).toMatchObject({ shown: ['req-1'], held: [] });
   });
 
+  test('typing was refused by a ferret at work: the ledger says "nothing was typed", the queue still has it, and the row stays at every try', () => {
+    const queue = (state: 'queued' | 'typing' | 'cancelled' | 'failed') =>
+      [
+        {
+          id: ID,
+          text: SAID,
+          state,
+          stateAt: at(200),
+          enqueuedAt: at(100),
+          revision: 1,
+          sender: 'human',
+          attachmentIds: [],
+        },
+      ] as never;
+    // The ledger's row by the hand of the machine: made at the try, taken back when the screen refuses, made anew a minute later.
+    const tries: readonly (readonly [LedgerSendRecord[], 'queued' | 'typing'])[] = [
+      [[], 'queued'],
+      [[machine()], 'typing'],
+      [[machine({ withdrawn: true })], 'queued'],
+      [[machine({ acceptedAt: at(62_000) })], 'typing'],
+      [[machine({ acceptedAt: at(62_000), withdrawn: true })], 'queued'],
+    ];
+    for (const [ledger, state] of tries) {
+      const now = chat([sent], joinQueue(ledger, queue(state)), [], T0 + 70_000);
+      expect(now).toMatchObject({ drawn: [[ID, SAID]], shown: [], held: ['req-1'] });
+      // The same place, and the same word: it is not sent anew at every try.
+      expect(now.records[0]?.acceptedAt).toBe(at(100));
+      expect(sendReceipt(must(now.records[0], 'the row')).name).toBe('Queued');
+    }
+    // The person took it back, here or anywhere: the queue says so, and the row goes. The queue gave it up: it stands as not sent.
+    const ledger = [machine({ withdrawn: true })];
+    expect(chat([sent], joinQueue(ledger, queue('cancelled'))).drawn).toEqual([]);
+    expect(chat([sent], joinQueue(ledger, queue('queued'), new Set([ID]))).drawn).toEqual([]);
+    const failed = chat([sent], joinQueue(ledger, queue('failed')));
+    expect(failed).toMatchObject({ drawn: [[ID, SAID]], shown: ['req-1'] });
+    expect(sendReceipt(must(failed.records[0], 'the row')).name).not.toBe('Queued');
+  });
+
   test('it says what a typed message of this device says at the same step, and never by itself that the ferret has it', () => {
     /** The same step of a message typed in the chat's own box, by the join the chat uses for those. */
     const typed = (phase: 'sending' | 'waiting' | 'sent', machines: readonly LedgerSendRecord[] = []) => {
@@ -113,7 +156,7 @@ describe('from the press to the transcript', () => {
       'Queued on this phone',
       'Sent',
       'Queued',
-      'Sending',
+      'Queued',
       'Delivered',
     ]);
     for (const [ours, theirs] of names) expect(ours).toBe(theirs);

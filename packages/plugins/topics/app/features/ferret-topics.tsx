@@ -80,6 +80,7 @@ export function FerretTopics({ runtime, ferret, asked, now }: FerretTopicsProps)
           key={topic}
           now={now}
           onList={() => setPicked({})}
+          onOpenTopic={to => setPicked({ topic: to })}
           onTab={tab => setPicked({ topic, tab })}
           runtime={runtime}
           tab={picked?.tab ?? null}
@@ -127,7 +128,7 @@ function EarlierTopics({
   return (
     <section className="fy-topic__section" data-earlier-topics="">
       <h3 className="fy-topic__label">Earlier</h3>
-      <TopicRows now={now} onOpen={onOpen} rows={rows} />
+      <TopicRows now={now} onOpen={onOpen} rows={rows} stands="Archived" />
     </section>
   );
 }

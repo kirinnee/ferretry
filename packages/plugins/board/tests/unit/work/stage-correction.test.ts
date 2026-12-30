@@ -15,6 +15,7 @@ import { correctedWork, roadTo } from '../../../daemon/lib/work/stage-correction
 import { isDeed, yesThatCounts } from '../../../daemon/lib/work/his-yes.ts';
 import { lastStepBack, standsAt, wentBackOf } from '../../../daemon/lib/work/step-back.ts';
 import { AGENT_ASK, DIRECTORY, NOW } from '../../support/board.ts';
+import { linkTo, pullUrl } from '../../support/pull-flow.ts';
 import { APPROVED_SPEC, workTask, workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -295,6 +296,21 @@ describe('a lead is refused nothing', () => {
     expect(w.task().work.spec?.approved).toBeUndefined();
   });
 
+  test('done by hand with an open pull request: it goes, and says that the task tells nothing of that one any more', async () => {
+    const links = (over: Partial<PrLink> = {}) => ({ prs: [linkTo(7, over)], branch: null, commits: [], docs: [] });
+    const w = world({ stage: 'work' }, { links: links() });
+    const { next } = await w.say('done');
+    expect(w.stage()).toBe('done');
+    expect(next).toContain(`PR #7, and this task tells you nothing of it any more (fy notice follow ${pullUrl(7)})`);
+    const fresh = world({ stage: 'work' }, { links: links({ state: 'unknown' }) });
+    expect((await fresh.say('done')).next).toContain('PR #7 (GitHub was not asked about it yet), and this task');
+    const merged = { state: 'merged', mergedAt: NOW, mergeSha: 'a'.repeat(40) } as const;
+    for (const over of [merged, { state: 'closed' } as const]) {
+      const shut = world({ stage: 'work' }, { links: links(over) });
+      expect((await shut.say('done')).next ?? '').not.toContain('PR #7');
+    }
+  });
+
   test('nobody triaged it: it goes and says so', async () => {
     const w = world({ stage: 'triage', triage: undefined });
     expect((await w.say('work')).next).toMatch(/without a triage, and without a plan the owner said yes to/u);
@@ -327,7 +343,7 @@ describe('a lead is refused nothing', () => {
     expect(await refused(world({ ...act, stage: 'work' }), 'built')).toContain('milestones of a make task');
     const history = [{ seq: 1, at: NOW, actor: { kind: 'owner' }, type: 'dropped', reason: 'no' }] as never;
     const his = world({ stage: 'dropped' }, { dropped: { reason: 'no', at: NOW }, history });
-    expect(await refused(his, 'work')).toContain('the owner dropped');
+    expect(await refused(his, 'work')).toContain('was dropped by the owner');
   });
 });
 
@@ -777,7 +793,8 @@ describe('dropped', () => {
 
   test('what the owner dropped stays dropped', async () => {
     const w = world({ stage: 'dropped' }, drop('owner'));
-    for (const to of ['triage', 'spec', 'work'] as const) expect(await w.wall(to)).toContain('the owner dropped');
+    for (const to of ['triage', 'spec', 'work'] as const)
+      expect(await w.wall(to)).toContain('was dropped by the owner');
   });
 
   test('parked is no way round the yes: a lead goes on from there, and it is said that no yes counts any more', async () => {
@@ -800,7 +817,7 @@ describe('dropped', () => {
   test('a drop nobody can read any more stays too', async () => {
     const w = world({ stage: 'dropped' }, { ...drop('ferret'), history: drop('ferret').history.slice(0, 1) });
     expect(await w.wall('spec')).toContain(
-      'no ferret is known to have dropped &F1. Only the owner brings it back, on its page or with fy task bring-back F1',
+      '&F1 was dropped and nothing says by whom any more: only the owner brings it back (on its page, or fy task bring-back F1)',
     );
   });
 

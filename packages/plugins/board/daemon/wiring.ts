@@ -27,10 +27,13 @@ import {
   type FocusTask,
   type OrphanedTasks,
   BoardQuerySchema,
+  DEFAULT_PULL_TIMES,
   type SweepFile,
   type AnswersFile,
   type HeldLinesFile,
   type LeadNewsFile,
+  type PullsFile,
+  type PullNoticesFile,
 } from '../contract/index.ts';
 import { deadlineIn, milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
@@ -53,6 +56,7 @@ import {
   FerretProjectStamps,
   FerretsProjectFacts,
   GitRepositoryProbe,
+  SureRepositoryProbe,
   UsedProjects,
 } from './adapters/projects/index.ts';
 import { ConversationMessages } from './adapters/messages.ts';
@@ -87,7 +91,6 @@ import {
   BoardSweep,
   requireValidTask,
   TaskAskLinks,
-  type FerretRoster,
   LivenessActivityDeriver,
   type startOnTask,
   BoardError,
@@ -112,9 +115,13 @@ import { isNotShownEntry } from './adapters/not-shown-asks.ts';
 import { notShownWiring } from './not-shown-wiring.ts';
 import { backSentence } from './lib/work/bring-back.ts';
 import { isLineEntry } from './adapters/line-asks.ts';
+import { isPullNoticeEntry } from './adapters/pull-notices-asks.ts';
 import { type DayLimitWiring, dayLimitWiring } from './day-limit-wiring.ts';
 import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
 import { type LeadNewsWiring, leadNewsWiring } from './lead-news-wiring.ts';
+import { type PullsWiring, pullsWiring } from './pulls-wiring.ts';
+import type { Notices } from './lib/notices/service.ts';
+import { noticesWiring } from './notices-wiring.ts';
 import { specWiring } from './spec-wiring.ts';
 import { designStoreOf, designWiring } from './design-wiring.ts';
 import { startWiring } from './start-wiring.ts';
@@ -136,6 +143,7 @@ import {
   BoardSwitchService,
   FerretBoardResolver,
   FerretProjects,
+  KeptRepositories,
   KeyedSerial,
   ProjectBoardService,
   SCRATCH_ROOTS,
@@ -154,6 +162,8 @@ export interface BoardDefs {
   readonly answers: StateFileDef<string, AnswersFile>;
   readonly heldLines: StateFileDef<string, HeldLinesFile>;
   readonly leadNews: StateFileDef<string, LeadNewsFile>;
+  readonly pulls: StateFileDef<string, PullsFile>;
+  readonly pullNotices: StateFileDef<string, PullNoticesFile>;
   readonly reviews: StateFileDef<string, ReviewsFile>;
   readonly loops: StateFileDef<string, LoopsFile>;
   readonly config: ConfigFileDef<BoardConfig>;
@@ -213,6 +223,8 @@ export interface BoardWorld {
   /** What the owner decided while a task's ferret was stopped. */
   readonly leadLines: Pick<LeadLinesWiring, 'look'>;
   readonly leadNews: LeadNewsWiring;
+  readonly pulls: PullsWiring;
+  readonly notices: Notices;
   readonly dayLimit: DayLimitWiring;
   /** What the end of a watch window (E14) and of a round run does to a task. */
   readonly outcomes: WorkOutcomes;
@@ -229,6 +241,8 @@ export interface BoardWorld {
   readonly closeSearchIndex: () => Promise<void>;
   /** The boards there are: which one a ferret works on, each project's repo order and name. */
   readonly projectBoards: ProjectBoardService;
+  /** The project a ferret works in, for a reader that asks often. */
+  readonly ferretProject: (ferret: string) => Promise<BoardProjectId>;
   /** Asks' link from an ask to its task, and what a ferret's project is resolved from: what the project-needs read shares. */
   readonly askLinks: TaskAskLinks;
   readonly waiting: WaitingTasks;
@@ -334,6 +348,17 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const probe = new GitRepositoryProbe(kernel.spawn);
   const registry = new UsedProjects(needs.projects);
   const ferretProjects = new FerretProjects(facts, registry, probe, SCRATCH_ROOTS, () => resolvedHome(kernel.paths));
+  // The same rule for a reader that asks for many ferrets at a time (Asks, whose ferrets share a project): Git is asked about a folder once a minute.
+  // Rights hang on this answer, so a Git that cannot say gives none and it rejects; it is never the folder's path instead.
+  const oftenAsked = new FerretProjects(
+    facts,
+    registry,
+    new KeptRepositories(new SureRepositoryProbe(kernel.spawn, kernel.paths), () =>
+      Math.floor(kernel.clock.nowMs() / 60_000),
+    ),
+    SCRATCH_ROOTS,
+    () => resolvedHome(kernel.paths),
+  );
   // An archived project's board is read-only (Projects, "Archived"): the project record says so. The board, Work, the switch and the refiler all ask it.
   const archived: ArchivedBoards = async projectId => {
     const found = await needs.projects()?.find(projectId as unknown as ProjectId);
@@ -473,6 +498,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     adopted: async () => await notShown.look(),
     broughtBack: async task => await backAgain(task),
     cameAlong: async (id, ferret) => await merges.cameAlong(id, ferret),
+    joined: async id => await merges.standsJoined(id),
     rounds,
     changes: {
       changed: async (_ferret: string, event: BoardChangedEvent) => {
@@ -564,6 +590,13 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     ...{ kernel, ferrets, parents, store, serial, diagnostics },
     file: defs.leadNews,
     noteOnce: async (id, text, requestId) => await noteOnce(id, text, requestId),
+  });
+  const notices = noticesWiring({
+    ...{ kernel, ferrets, parents, store, serial, diagnostics, helpers, messages },
+    file: defs.pullNotices,
+    asks,
+    takeWithin: () => kernel.config.file(defs.config)?.notices.takeWithin ?? DEFAULT_PULL_TIMES.takeWithin,
+    conversation: needs.conversation,
   });
   const leadNow = async (ferret: string) => await stoppedLead(ferrets, ferret);
   const boardStarts = (): boolean => kernel.config.file(defs.config)?.work.dispatch === 'on';
@@ -742,11 +775,16 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     seed = (seed * 48271) % 2147483647;
     return (seed - 1) / 2147483646;
   };
-  const roster = async (): Promise<FerretRoster> => await liveness.roster();
   // ONE working-copies instance for the refile and the watcher, so a refile inside a tick reuses that tick's answers.
   const workingCopies = new GitSpawnCopies(kernel.spawn, kernel.clock);
+  const pulls = pullsWiring({
+    ...{ kernel, ferrets, helpers, store, clock, work, workPorts, host: service, diagnostics },
+    file: defs.pulls,
+    config: () => kernel.config.file(defs.config),
+    notices,
+  });
   const watch = githubWatchJob({
-    news: leadNews.tell,
+    pulls: pulls.looks,
     alerts: {
       mode: async ferret => await messages.mode(ferret),
       send: async (ferret, message, about) => {
@@ -765,8 +803,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       },
       machineId,
     },
-    roster,
-    helpers,
     refiler: {
       archived,
       board: {
@@ -1010,7 +1046,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       const applied = await part.apply(entry, answer, committed);
       if (applied !== undefined) return applied;
     }
-    if (isLineEntry(entry) || isNotShownEntry(entry)) return 'applied';
+    if (isLineEntry(entry) || isNotShownEntry(entry) || isPullNoticeEntry(entry)) return 'applied';
     // Any other question under the board's key is not one it answers: nothing to apply.
     return refusal('that question is not one the board answers, so nothing was moved', 'final');
   };
@@ -1078,6 +1114,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const relane = async (task: string): Promise<void> => await service.relane(task as TaskId);
   return {
     leadNews,
+    pulls,
+    notices,
     loopNow,
     relane,
     topics: assembleTopics({
@@ -1115,6 +1153,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       excerpts: async (ids, q, deadline) => await taskSearch.excerpts(ids, q, deadline),
     }),
     projectBoards,
+    ferretProject: async ferret => await oftenAsked.projectOf(ferret),
     askLinks,
     waiting: new WaitingTasks(cardsDb),
     projectFacts: { ferrets: facts, registry, probe },

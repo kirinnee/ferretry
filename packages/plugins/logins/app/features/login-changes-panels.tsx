@@ -282,8 +282,8 @@ function Switch({
 }
 
 /**
- * "Allow automatic moves" (the Warden's owner mark): when BOTH the login a ferret is on and the login it would go to carry
- * it, the Warden moves the ferret by itself; any other pair is asked of the owner first. Turning it on loosens what the
+ * "Allow automatic moves", on until the owner turns it off: when BOTH the login a ferret is on and the login it would go to allow
+ * it, the Warden moves the ferret by itself; any other pair is asked of the owner first. Turning it on again loosens what the
  * Warden may do, so the daemon applies it only for the owner (a passkey step-up off the machine) and holds anyone else's
  * edit; the sentence that says so is the change's own. Turning it off applies at once.
  */
@@ -311,8 +311,8 @@ export function AutoMoveControl({ login, changes, reload }: Omit<PanelProps, 'ma
         />
       </div>
       <span className="text-meta leading-base text-muted">
-        When this login and the one a ferret would move to both allow it, the Warden moves the ferret by itself.
-        Otherwise it asks you first.
+        When this login reaches its limit or its sign-in ends, the Warden moves its ferrets by itself to another login
+        that allows it too. Turn it off to keep a login out: then it asks you first.
       </span>
       {changes.refusal === null ? null : (
         <p role="status" className="m-0 text-cell leading-base text-warn" data-login-auto-move-note="">

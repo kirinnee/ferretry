@@ -158,18 +158,22 @@ export function ClosingStatus({ line, placed }: { readonly line: ClosingLine | n
   );
 }
 
+/** The day the Undo of a line ends, in Pacific time ("Jan 28"). */
+export const untilOf = (line: TidyLineView): string =>
+  new Date(line.until).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Los_Angeles' });
+
 /** One quiet line of what a ferret did by itself: "Zeus closed it: all done. Undo until Jan 28." */
-function TidyWords({ line }: { readonly line: TidyLineView | undefined }) {
+export function TidyWords({ line }: { readonly line: TidyLineView | undefined }) {
   if (line === undefined) return null;
-  const until = new Date(line.until).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'America/Los_Angeles',
-  });
   return (
     <span className="fy-topic__muted fy-topic-closed__why" data-topic-tidy="">
-      {line.byName} {line.kind === 'deleted' ? 'deleted it' : 'closed it'}
-      {line.why === undefined ? '' : `: ${line.why}`}. Undo until {until}.
+      {line.byName}{' '}
+      {line.kind === 'deleted'
+        ? 'deleted it'
+        : line.kind === 'joined'
+          ? `joined it into ${line.into === undefined ? 'another topic' : topicReference(line.into)}`
+          : 'closed it'}
+      {line.why === undefined ? '' : `: ${line.why.replace(/[.\s]+$/u, '')}`}. Undo until {untilOf(line)}.
     </span>
   );
 }
@@ -208,7 +212,7 @@ export function ClosedFoot({
   const tidy = useLiveRead(runtime.client, `${String(version)}:tidy`, readTidyLines, AsksChangedV2).state;
   const lines = tidy.kind === 'ready' ? tidy.value : [];
   const deleted = lines.filter(line => line.kind === 'deleted');
-  const closedBy = new Map(lines.filter(line => line.kind === 'closed').map(line => [line.ask, line]));
+  const closedBy = new Map(lines.filter(line => line.kind !== 'deleted').map(line => [line.ask, line]));
   if ((read === null || read.rows.length === 0) && deleted.length === 0) return null;
   const rows = read?.rows ?? [];
   const cut = read?.cut ?? false;
@@ -226,10 +230,10 @@ export function ClosedFoot({
         <ul className="fy-topic-closed">
           {rows.map(row => (
             <li className="fy-topic-closed__item" key={row.id}>
-              <TopicRows now={now} onOpen={onOpen} rows={[row]} />
+              <TopicRows now={now} onOpen={onOpen} rows={[row]} stands="Archived" />
               <TidyWords line={closedBy.get(row.id)} />
               <Button onClick={() => onReopen(row.id)} size="sm" type="button" variant="quiet">
-                Open again
+                {closedBy.get(row.id)?.kind === 'joined' ? 'Undo' : 'Open again'}
               </Button>
             </li>
           ))}

@@ -1039,17 +1039,20 @@ describe('the logins the spending bars add up (one owner: the page’s own block
       sampleLogin(id, { store: 'host', label: id, usage: usage({ used: 50, reset: NOW + DAY }) });
     expect(burnRowsOf([host('main'), host('copy')], NOW)).toHaveLength(1);
   });
-  it('a ChatGPT login is worth by its plan: Plus is one credit (a tenth of an Ultra week), another plan or none is not known', () => {
+  it('a ChatGPT login is worth by its plan, by price: Plus 1, Pro 100 5, Pro 200 10, Pro 500 25 credits; any other word or none is not known', () => {
     const plan = (word: string | undefined) => {
       const base = codex('cx', 'cx', { used: 30, reset: NOW + DAY });
       return { ...base, status: { ...base.status, planType: word } };
     };
     const size = (word: string | undefined) => burnRowsOf([plan(word)], NOW).map(row => [row.kindId, row.size]);
     expect(size('plus')).toEqual([['chatgpt', 1]]);
-    expect(size('pro')).toEqual([['chatgpt', undefined]]);
-    expect(size(undefined)).toEqual([['chatgpt', undefined]]);
+    expect(size('prolite')).toEqual([['chatgpt', 5]]);
+    expect(size('pro')).toEqual([['chatgpt', 10]]);
+    expect(size('promax')).toEqual([['chatgpt', 25]]);
+    for (const word of ['team', 'business', 'free', 'zeta', 'toString', undefined])
+      expect(size(word)).toEqual([['chatgpt', undefined]]);
   });
-  it('a Codex Pro plan is shown by Codex’s own name (Pro 100, Pro 200, Pro 500), a Claude Pro is just Pro, and no Codex plan is a size', () => {
+  it('a Codex Pro plan is shown by Codex’s own name (Pro 100, Pro 200, Pro 500), a Claude Pro is just Pro', () => {
     const named = (word: string) => {
       const base = codex('cx', 'cx', { used: 30, reset: NOW + DAY });
       return quotaTogether([{ ...base, status: { ...base.status, planType: word } }], NOW).rows[0]?.size;
@@ -1061,15 +1064,6 @@ describe('the logins the spending bars add up (one owner: the page’s own block
       'Plus',
       'Zeta',
     ]);
-    const size = (word: string) =>
-      burnRowsOf(
-        [codex('cx', 'cx', { used: 30, reset: NOW + DAY })].map(base => ({
-          ...base,
-          status: { ...base.status, planType: word },
-        })),
-        NOW,
-      )[0]?.size;
-    for (const word of ['prolite', 'pro', 'promax']) expect(size(word)).toBeUndefined();
   });
   it('the name is the page’s own', () => {
     const logins = [ultra('ada', 'Ada Studio')];

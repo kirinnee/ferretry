@@ -29,6 +29,8 @@ export const TopicReadSchema = z.object({
   etag: z.string(),
   state: z.enum(['open', 'archived']),
   lead: z.string().optional(),
+  /** Set on a topic that was joined into another and still counts: the topic its number now leads to (the END of the chain). Its own words stay whole here. */
+  joinedInto: AskIdSchema.optional(),
   /** What the topic is for; absent when it has none, and from a daemon of before. */
   goal: z.string().optional(),
   topic: TopicBodySchema,

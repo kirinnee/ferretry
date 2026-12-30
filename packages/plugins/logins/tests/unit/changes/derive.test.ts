@@ -312,13 +312,13 @@ describe('deriveLoginChange', () => {
     ]);
   });
 
-  it('should write the mark “allowed for automatic moves” as a key, and take it away by removing the key', () => {
+  it('should write the mark “allowed for automatic moves” as a key, and write a login that is taken out as a plain no', () => {
     const allow = deriveLoginChange(FILES, { kind: 'login.auto-move', id: 'work', allowed: true }, facts());
     should(allow.writes).deepEqual([{ id: 'work', patch: { allowAutoMove: true } }]);
     should(allow.summary).equal('Allow automatic moves for login work');
-    should(allow.consequences.join(' ')).containEql('only when you marked both');
+    should(allow.consequences.join(' ')).containEql('only when both are allowed');
     const stop = deriveLoginChange(FILES, { kind: 'login.auto-move', id: 'work', allowed: false }, facts());
-    should(stop.writes).deepEqual([{ id: 'work', patch: { allowAutoMove: undefined } }]);
+    should(stop.writes).deepEqual([{ id: 'work', patch: { allowAutoMove: false } }]);
     should(stop.summary).equal('Stop allowing automatic moves for login work');
     should(
       refusal(() => deriveLoginChange(FILES, { kind: 'login.auto-move', id: 'ghost', allowed: true }, facts())),

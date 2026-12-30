@@ -43,6 +43,8 @@ export interface HisPress {
   readonly option: string;
   /** Whether the item still stands as he answered it. A ferret may rewrite it afterwards, the tasks it names included. */
   readonly unchanged: boolean;
+  /** The item names no task and something is joined into its topic (or that cannot be read): what he pressed may have been about the other topic's work. */
+  readonly joinedInto?: boolean;
 }
 
 /** What he wrote beside a "build it", with where and when: all the brake needs ({@link besideWarning}). */
@@ -194,6 +196,8 @@ const usedBy = (other: Task, item: string): boolean =>
 
 const isAbout = (press: HisPress, task: Task, others: readonly Task[], ferret: string): boolean => {
   if (press.names.some(name => name !== task.id) || others.some(other => usedBy(other, press.item))) return false;
+  // A join moved the item onto this topic: with no task named, his press is about the work of either topic, so he is asked.
+  if (press.names.length === 0 && press.joinedInto === true) return false;
   // The item named this task when he answered it.
   if (press.names.length > 0 && press.unchanged) return true;
   if (others.some(other => couldBeMeant(other, press, ferret))) return false;

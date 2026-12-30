@@ -1710,6 +1710,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/board/follows",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/board/history",
       "minimum": "operator",
       "caller": "any",
@@ -1744,6 +1752,22 @@
     {
       "table": "route",
       "key": "GET /v1/board/merge-gate",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/board/notices",
       "minimum": "operator",
       "caller": "any",
       "capability": {
@@ -7676,6 +7700,23 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/agendas/:id/merge",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/agendas/:id/promote",
       "minimum": "operator",
       "caller": "any",
@@ -7685,6 +7726,23 @@
     {
       "table": "route",
       "key": "POST /v1/agendas/:id/show-button",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/agendas/:id/unmerge",
       "minimum": "operator",
       "caller": "any",
       "capability": {
@@ -7844,6 +7902,52 @@
         "capability": "fleet",
         "axis": "configure",
         "promptsAsUse": true
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/board/follows",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/board/follows/end",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/board/notices/take",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
       }
     },
     {
@@ -8105,6 +8209,22 @@
     {
       "table": "route",
       "key": "POST /v1/board/tasks/:taskId/merge/undo",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/board/tasks/:taskId/on-merge",
       "minimum": "operator",
       "caller": "any",
       "capability": {
@@ -13021,7 +13141,41 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/topics/:id/merge",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/topics/:id/open",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/topics/:id/unmerge",
       "minimum": "operator",
       "caller": "any",
       "capability": {

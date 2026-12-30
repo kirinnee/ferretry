@@ -30,6 +30,8 @@ export interface AgendaContextSession {
    * restarting, moving or cannot be read is living. Absent reads as living.
    */
   readonly ended?: true;
+  /** Since when it is stopped, from its record (a start takes it away, the next stop writes a new one). Absent while it runs, sleeps or restarts. */
+  readonly stoppedAt?: string;
 }
 
 /** Ferrets' half (key `ferrets`): which sessions exist and who started whom. */
@@ -54,6 +56,11 @@ export interface AgendaBoardContext {
   ferretsOf?(task: string): Promise<readonly string[]>;
   /** The tasks a ferret holds or works on (none that is archived). What the owner is asked about them is what the ferret is told. */
   tasksOf?(ferret: string): Promise<readonly string[]>;
+  /**
+   * The project a ferret works in, worked out from the folder its record names and from the ferret that started it. The Board's id for work
+   * outside every project is no project: whoever reads this turns it into none.
+   */
+  projectOf?(ferret: string): Promise<string>;
 }
 
 export interface AgendaContextSources {

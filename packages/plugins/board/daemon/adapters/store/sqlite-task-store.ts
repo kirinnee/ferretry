@@ -37,6 +37,7 @@ import {
 import type { DbFailure, DbResult } from '@ferretry/kernel/worker-db';
 import { BOARD_UNSURE_MESSAGE } from '../../../contract/unsure.ts';
 import { readClosedCount } from './closed-count.ts';
+import { DROPPED_BY_SQL, droppedByKey, droppedByOf } from './dropped-by.ts';
 import type { BoardDb } from './lazy-db.ts';
 import {
   type BoardChanges,
@@ -47,6 +48,7 @@ import {
   type BoardSnapshot,
   type WorkAtOptions,
   type BoardStore,
+  type DroppedBy,
   BoardUnavailableError,
   type BoardWrite,
   BoardError,
@@ -303,6 +305,11 @@ export class SqliteTaskStore implements BoardStore, TogetherStore {
   async get(id: TaskId, options: { readonly tail?: number } = {}): Promise<Task | undefined> {
     const loaded = await this.load(id, options.tail ?? DEFAULT_TAIL);
     return loaded?.task;
+  }
+
+  async droppedBy(id: TaskId): Promise<DroppedBy | undefined> {
+    const [row] = this.unwrap(await this.db.read<{ ref: string }>(DROPPED_BY_SQL, [id, droppedByKey(id)]));
+    return row === undefined ? undefined : droppedByOf(row.ref);
   }
 
   async many(ids: readonly TaskId[]): Promise<readonly Task[]> {
@@ -859,13 +866,13 @@ export class SqliteTaskStore implements BoardStore, TogetherStore {
   }
 
   /**
-   * The link rows that hold card facts (file claims with their time, released waits, claim-time dependencies, the two moments) of these
+   * The link rows that hold card facts (file claims with their time, released waits, claim-time dependencies, the moments) of these
    * cards: one indexed read on the primary key, split when a page is too large.
    */
   private async factLinksOf(ids: readonly string[]): Promise<readonly (FactLink & { readonly card_id: string })[]> {
     if (ids.length === 0) return [];
     const rows = await this.db.read<FactLink & { card_id: string }>(
-      `SELECT card_id, kind, ref, state, state_at FROM card_links WHERE card_id IN (${marks(ids.length)}) AND (kind IN ('file', 'undepended', 'asked-at', 'topic-at', 'leave-at') OR (kind = 'depends' AND state IS NOT NULL))`,
+      `SELECT card_id, kind, ref, state, state_at FROM card_links WHERE card_id IN (${marks(ids.length)}) AND (kind IN ('file', 'undepended', 'asked-at', 'topic-at', 'leave-at', 'merge-at', 'closed-at') OR (kind = 'depends' AND state IS NOT NULL))`,
       ids,
     );
     if (!rows.ok && rows.error.kind === 'too-large' && ids.length > 1) {

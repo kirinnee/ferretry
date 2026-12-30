@@ -15,6 +15,7 @@ import { SqliteTaskStore } from '../../daemon/adapters/store/sqlite-task-store.t
 import { KeyedSerial } from '../../daemon/lib/projects/index.ts';
 import type { BoardDiagnostics } from '../../daemon/lib/board/index.ts';
 import { MACHINE } from './board.ts';
+import { threadTime } from './thread-time.ts';
 
 export interface BoardDbRig {
   readonly home: string;
@@ -34,7 +35,11 @@ export interface BoardDbRig {
 
 export async function boardDbRig(
   existingHome?: string,
-  options: { readonly attached?: (topicAskId: string) => Promise<void> } = {},
+  options: {
+    readonly attached?: (topicAskId: string) => Promise<void>;
+    /** Only for rows that measure how fast the database is: the store's own limits run by the computer's clock, as in the daemon. */
+    readonly realTime?: boolean;
+  } = {},
 ): Promise<BoardDbRig> {
   const home = existingHome ?? (await mkdtemp(`${tmpdir()}/fy-board-db-`));
   const port = state.createStatePort({
@@ -43,14 +48,17 @@ export async function boardDbRig(
     fs: state.createMemoryHostFs(),
     files: [BoardDbFile, DesignsDbFile, DesignPartsState] as unknown as StateFileDef[],
   });
-  const workers = workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name));
+  const threads = workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name));
+  // The store's own limits (2 s for a call, 15 s in all) stand still while the thread works: a computer that is full refuses nothing.
+  const time = threadTime(new Date().toISOString());
+  const [workers, clock] = options.realTime === true ? [threads, systemClock()] : [time.over(threads), time.clock];
   const calls: string[] = [];
   const warnings: string[] = [];
   let nowMs: number | undefined;
   const hooks: BoardDbRig['hooks'] = {};
   const opened: LazyBoardDb[] = [];
   const build = () => {
-    const lazy = lazyBoardDb({ workers, clock: systemClock() });
+    const lazy = lazyBoardDb({ workers, clock });
     opened.push(lazy);
     const db: BoardDb = {
       read: async <Row>(sql: string, params?: readonly unknown[], options?: CallOptions) => {
@@ -100,6 +108,7 @@ export async function boardDbRig(
     },
     dispose: async () => {
       for (const lazy of opened) await lazy.close();
+      time.end();
       if (existingHome === undefined) await rm(home, { recursive: true, force: true });
     },
   };
@@ -126,7 +135,9 @@ export function boardTestDb(): {
     files: [BoardDbFile, DesignsDbFile, DesignPartsState] as unknown as StateFileDef[],
   });
   const workers = workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name));
-  const lazy = lazyBoardDb({ workers, clock: systemClock() });
+  // Only the test's own store waits by this clock. The daemon half gets the threads as they are and brings its own.
+  const time = threadTime(new Date().toISOString());
+  const lazy = lazyBoardDb({ workers: time.over(workers), clock: time.clock });
   const db: BoardDb = {
     ...lazy,
     mutate: async (mutation, options) => {

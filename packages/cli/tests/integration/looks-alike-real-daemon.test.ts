@@ -12,6 +12,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 setDefaultTimeout(180_000);
 
 const ORCHARD = '11111111-1111-4111-8111-111111111111';
+const CELLAR = '33333333-3333-4333-8333-333333333333';
 const BAKERY = '22222222-2222-4222-8222-222222222222';
 
 let daemon: RealDaemon;
@@ -22,6 +23,8 @@ beforeAll(async () => {
     [
       { id: 'fx-lead', mode: 'auto' },
       { id: 'fx-other', mode: 'auto' },
+      { id: 'fx-dune', mode: 'auto', project: CELLAR },
+      { id: 'fx-elm', mode: 'auto', project: CELLAR },
       { id: 'fx-amber', mode: 'auto', project: ORCHARD },
       { id: 'fx-birch', mode: 'auto', project: ORCHARD },
       { id: 'fx-cedar', mode: 'auto', project: BAKERY },
@@ -67,23 +70,24 @@ describe('a second one for the same thing is told once, and made with its reason
   it('a topic: the own like one with the command that writes into it, and another ferret’s with who to tell', async () => {
     const posts = await file('posts.yaml', topicFile('Garden fence posts', 'Which wood do we buy for the posts?'));
     const wood = await file('wood.yaml', topicFile('New wood for the garden fence', 'The boards are rotten.'));
-    const first = idIn(await ran('fx-lead', 'topic', 'new', '--file', posts), 'T');
+    const first = idIn(await ran('fx-dune', 'topic', 'new', '--file', posts), 'T');
 
-    const own = await refused('fx-lead', 'topic', 'new', '--file', wood);
+    const own = await refused('fx-dune', 'topic', 'new', '--file', wood);
     expect(own).toContain(`#${first} «Garden fence posts»`);
     expect(own).toContain('Which wood do we buy for the posts?');
     expect(own).toContain(`fy topic put ${first} --file f`);
 
-    const theirs = await refused('fx-other', 'topic', 'new', '--file', wood);
+    const theirs = await refused('fx-elm', 'topic', 'new', '--file', wood);
     expect(theirs).toContain(`#${first} «Garden fence posts»`);
-    expect(theirs).toContain('fy send fx-lead');
+    expect(theirs).toContain('fy send fx-dune');
+    expect(theirs).toContain(`your items may stand on it: \`topic: ${first}\``);
     expect(theirs).not.toContain('topic put');
 
-    const made = idIn(await ran('fx-other', 'topic', 'new', '--file', wood, ...REASON), 'T');
+    const made = idIn(await ran('fx-elm', 'topic', 'new', '--file', wood, ...REASON), 'T');
     expect(made).not.toBe(first);
 
     // Two are alike now: both are named, the own one first.
-    const both = await refused('fx-other', 'topic', 'new', '--file', posts);
+    const both = await refused('fx-elm', 'topic', 'new', '--file', posts);
     expect(both.indexOf(`1. #${made} `)).toBeGreaterThan(-1);
     expect(both.indexOf(`2. #${first} `)).toBeGreaterThan(both.indexOf(`1. #${made} `));
   });
@@ -138,7 +142,7 @@ describe('what other ferrets of the project have open', () => {
     const id = idIn(await ran('fx-amber', 'topic', 'new', '--file', shop), 'T');
     const page = (await ran('fx-birch', 'agenda', 'all')).split('\n');
     const at = page.indexOf(
-      `Other ferrets have 1 open topic here (titles only): ${id} «Second shop» (all: fy topic ls)`,
+      `Other ferrets have 1 open topic here (titles only; your item may go on one that fits): ${id} «Second shop» (all: fy topic ls)`,
     );
     expect(at).toBeGreaterThan(0);
     // The page is often read by its first lines alone.
@@ -157,5 +161,46 @@ describe('what other ferrets of the project have open', () => {
     expect(said).toContain(`^${first} «Till for the second shop»`);
     expect(said).toContain('fy send fx-amber');
     await ran('fx-birch', 'agenda', 'add', '--file', like, '--new', '--reason', 'this is about its price');
+  });
+});
+
+describe('an item on the topic of another ferret of the project', () => {
+  it('goes there by the words of the refusal, its answer goes to its ferret alone, and the lead reads whose it is', async () => {
+    const shop = (await ran('fx-birch', 'topic', 'ls')).match(/#(T\d+) {2}Second shop/u)?.[1] as string;
+    const asks = (topic: string): string =>
+      `type: choice\n${topic}\ntitle: Which awning for the shop front\noverview:\n  - { label: Context, text: "The second shop opens in May and has no awning." }\nnow: "The second shop opens in May, and its front has no awning yet. We looked at three of them last week, and one was too dear. Two are left, and the shop keeps both for us until Friday.\\n\\nPick one of the two, then I order it."\ntabs: not-needed\noptions:\n  - { label: Striped }\n  - { label: Plain }\nrecommended: Striped\nwhy: It is seen from afar.\nafter: I order it.\n`;
+    const own = await file('own.yaml', asks('newTopic: The second shop'));
+    const said = await refused('fx-birch', 'agenda', 'add', '--file', own);
+    expect(said).toContain(`put the item on it: \`topic: ${shop}\` instead of \`newTopic:\``);
+
+    const there = await file('there.yaml', asks(`topic: ${shop}`));
+    const id = idIn(await ran('fx-birch', 'agenda', 'add', '--file', there), 'A');
+    const others = await file('others.yaml', asks(`topic: ${shop}`).replace('Which awning', 'What lamp'));
+    const elsewhere = await refused('fx-cedar', 'agenda', 'add', '--file', others);
+    expect(elsewhere).toContain(`#${shop} is no topic of a ferret of your project`);
+    expect(elsewhere).toContain('`newTopic: "<its title>"` instead of `topic:`');
+
+    // The lead's lists say whose it is, and its page that it has nothing to do.
+    expect(await ran('fx-amber', 'topic', 'items', shop)).toMatch(
+      new RegExp(`${id} .*· fx-birch's, not the lead's`, 'u'),
+    );
+    expect(await ran('fx-amber', 'agenda', 'all')).toContain(`${id}  fx-birch's, nothing for you to do`);
+    expect(await ran('fx-birch', 'agenda', 'all')).toMatch(new RegExp(`${id} .*· on ${shop}`, 'u'));
+
+    // The lead cannot put its topic away over that question; the refusal names it.
+    const kept = await refused('fx-amber', 'topic', 'close', shop, '--why', 'the shop is ready');
+    expect(kept).toContain(id);
+
+    const answered = await daemon.call(
+      'POST',
+      `/v1/agendas/${id}/answer`,
+      { etag: `${id}.v1`, reply: { type: 'choice', choice: 'striped' } },
+      { 'x-fy-request-id': 'awning-1' },
+    );
+    expect([answered.status, answered.status === 200 ? '' : answered.text]).toEqual([200, '']);
+    expect(await ran('fx-birch', 'agenda', 'all')).toMatch(new RegExp(`${id} .*his answer: .*striped`, 'iu'));
+    const page = await ran('fx-amber', 'agenda', 'all');
+    expect(page).not.toContain(id);
+    expect(page).not.toContain('your turn');
   });
 });

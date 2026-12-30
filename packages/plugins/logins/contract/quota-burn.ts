@@ -7,7 +7,7 @@
  *     fall is no use (a refresh), and a single odd low reading (99, 74, 99) is no use either, so the climb back is not counted twice.
  *   - A refresh is a moved reset time, or a fall that two readings in a row agree on (a reading with no reset time).
  *   - The points are weighed to ONE Ultra week: points x the plan's size / 10 (Ultra 10, Max 5, Pro 1: sizes are Logins' own table,
- *     \`CLAUDE_PLAN_SIZES\`). A login whose size is not known adds nothing and is NAMED, never guessed.
+ *     \`CLAUDE_PLAN_SIZES\`, and the one table of both makers in `quota-together.ts`). A login whose size is not known adds nothing and is NAMED, never guessed.
  *   - Quarter hours, hours and days are the viewer's own (zone is a parameter): the last 24 hours in 96 quarters, 24 hours and the
  *     last 14 days, oldest first, the current quarter / hour / day last.
  */

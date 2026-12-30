@@ -40,7 +40,7 @@ import {
 } from './lib/work/spec-service.ts';
 import { asksMergedGreen } from './lib/work/github-moves.ts';
 import type { LeadLines } from './lib/work/lead-lines.ts';
-import { finishCommand, finishedByHand } from './lib/work/finish-line.ts';
+import { finishCommand, finishedByHand, finishWords } from './lib/work/finish-line.ts';
 import { roundsByHand, startsItsRounds } from './lib/work/rounds-by-hand.ts';
 import { noteOf, withParkNote, withYesNote } from './lib/work/owner-note.ts';
 import type { WorkHost, WorkPorts } from './lib/work/stage-service.ts';
@@ -62,6 +62,7 @@ export interface SpecWiringPorts {
     | 'closeIfRevision'
     | 'readAgenda'
     | 'topicFields'
+    | 'topicEnd'
     | 'setTopicAutonomy'
     | 'standingTopic'
   >;
@@ -142,9 +143,9 @@ const decisionLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noL
     if (rounds && startsItsRounds(told.task)) {
       // The owner said yes to a plan that says "no loop": an order to start rounds would undo that word, and rounds cost money.
       const approved = `The owner approved ${plan}${noLoop ? ', with no loop' : ''}`;
-      // A plan that says "merged green" is built by the merge of its pull request: no round reads such a plan.
+      // A plan that says "merged green" is checked by the merge of its pull request: no round reads such a plan.
       const step = asksMergedGreen(told.task.work.spec?.markdown)
-        ? 'build it yourself, open its pull request and see it merged green: the merge moves it to built, and it needs no rounds.'
+        ? `build it yourself, for it needs no rounds. ${finishWords(told.task)}`
         : noLoop
           ? `build it yourself, run its checks, then finish it with ${finishCommand(told.task)} and report.`
           : roundsByHand(told.task);
@@ -152,9 +153,7 @@ const decisionLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noL
         blocked ? `${approved}: it still waits for ${waiting}. When it is free, ${step}` : `${approved}: now ${step}`
       }${also}`;
     }
-    const finish = finishedByHand(told.task, !rounds || noLoop)
-      ? ` When it is built and checked, finish it with ${finishCommand(told.task)}.`
-      : '';
+    const finish = finishedByHand(told.task, !rounds || noLoop) ? ` ${finishWords(told.task)}` : '';
     return `${
       blocked
         ? `The owner approved ${plan}: it still waits for ${waiting}; go on when it is free.`

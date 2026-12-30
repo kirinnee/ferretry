@@ -9,7 +9,9 @@ import { wardenSignalTrigger } from './lib/triggers.ts';
 import { toWireBlessing, toWireFlag, toWireLeave, toWireRun } from './lib/wire-map.ts';
 import { wardenRoutes } from './routes.ts';
 import { mergeWardenRoutes } from './lib/feature-routes.ts';
+import { ConfigWardenConfigStore } from './adapters/config-store.ts';
 import { kernelSecretSender } from './adapters/index.ts';
+import { jobsCanBeStopped } from './lib/auto-move-ports.ts';
 import { toEach, wardenListeners } from './lib/event-listeners.ts';
 import { CallBudget, WardenDecisions } from './lib/decisions.ts';
 import { maskedRedactor } from './lib/masked-redactor.ts';
@@ -112,6 +114,15 @@ export default implementDaemon(manifest, {
       lane: 'main',
       run: async () => {
         disarm = subsystem.arm();
+        // Logins says once that ferrets move by themselves now, and what becomes of their background jobs; what the file says of those is asked of here.
+        // Where no job can be stopped there is nothing to say of them: they hold a move whatever the file says.
+        ctx.uses.logins
+          .current()
+          ?.jobsUnderMoves?.(async () =>
+            jobsCanBeStopped(kernel.selfCounters.platform)
+              ? new ConfigWardenConfigStore(kernel.config).jobsUnderMoves()
+              : undefined,
+          );
       },
     });
 

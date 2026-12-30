@@ -1145,7 +1145,7 @@ and the entry in the app is the only sign.
 
 ## Verbs
 
-`fy agenda add | show | put | ls | history | snooze | unsnooze | done | dismiss`, and `fy agenda` (`open`), `fy agenda mode`, `fy agenda clear`
+`fy agenda add | show | put | ls | history | snooze | unsnooze | done | dismiss | merge`, and `fy agenda` (`open`), `fy agenda mode`, `fy agenda clear`
 
 | Verb                                     | Does                                                                                                                                                                |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1155,6 +1155,7 @@ and the entry in the app is the only sign.
 | `unsnooze <id>`                          | The owner's: bring a snoozed or resting item back to the list now.                                                                                                  |
 | `done <id>`                              | `--result "<text>"`: finish it (a Got it). Otherwise close it, optionally answering its ask (`--choice`, `--yes`, `--other`, `--reason`…). Quiet on a resting item. |
 | `dismiss <id>`                           | Close without answering; agents only their own. Quiet on a resting item.                                                                                            |
+| `merge <id…> --into <id> --why "…"`      | Join items into one; `--same` when they ask the same thing; `--undo <id>` takes it back ([Joining items](#joining-items)).                                          |
 | `ls` / `show <id>` / `history`           | Open items with their stage, turn, how long each has rested, and blocking fields / one item in full (`show --tab <name>` prints one tab) / the closed ones.         |
 | `open`, `mode`, `clear`                  | What waits on the owner; the agenda-mode switch of a ferret; the agent ferrets' backlog ([Clearing](#clearing-the-agent-ferrets-backlog)).                          |
 
@@ -1304,11 +1305,16 @@ A ferret's `add` (a question or an update: a choice, a yes/no, a form, a reply) 
 with the command that rewrites it: `fy agenda put A12 --file f`. When the near item belongs to another ferret the sentence names whose it is and says to tell that ferret
 (`fy send`), never a command that would be refused. A different question passes with `--new --reason "<why>"`; the reason is the item's first message, written
 with it, and part of the request. `topic new` is checked the same way against the ferret's open topics and the 50 newest open ones of the other ferrets of its project; an item file
-and `topic agenda new` against the open ones on that topic, the ferret's own, and the 50 newest open ones of those ferrets, whatever topic they stand on. A ferret of another project, one the Warden started and one whose record cannot be read are
-left out, and a saved secret in another ferret's words is masked. The page of `fy agenda all` names the open topics of those same ferrets on ONE line under its counts: how many, and the newest five titles. Notices, approvals, inputs, tasks,
+and `topic agenda new` against the open ones on that topic, the ferret's own, and the 50 newest open ones of those ferrets, whatever topic they stand on. A ferret of another project, one with no project, one the Warden started and one whose record cannot be read are
+left out, and a saved secret in another ferret's words is masked; so is one in the title of any item a topic lists (`fy topic show`, `fy topic items`, `fy agenda all`), whoever reads. The page of `fy agenda all` names the open topics of those same ferrets on ONE line under its counts: how many, the newest five titles, and that an item may go on one that fits. Notices, approvals, inputs, tasks,
 reviews, a plugin's or the machine's raise and the owner are never compared. A near-looking pair is two titles that share most of their meaningful words (0.6; 0.3 on one task, or one title's words inside the other's);
 two titles that differ in exactly one meaningful word on each side are allowed unless on the same task. **Known miss:** "Allow network access" and "Allow disk access" on one task are refused; pass `--new --reason`. The check runs after a replay of the same request id and one
 ferret's raises (and one task's, and one topic's) go one at a time, so a lost response is replayed and two at once cannot both pass.
+
+**An item on another ferret's topic.** A like topic of one of those ferrets is not a dead end: a lead ferret puts its OWN item on it (`topic: T5`), as long as the topic is open and a
+ferret of the same project made it. **Which project a ferret works in has one answer**, for this, for what a ferret is told of others, and for whose topics and items a lead joins or tidies: the project its record names, else the one the Board finds for the folder in its record. A helper answers its root lead's project, and only when its own is the same, because the lead chooses its folder. Outside every project, with the Board off, or when it cannot be read, a ferret is in no project and shares none. The topic's text stays its lead's, a plugin's topic takes nobody's item, and neither a sub-ferret nor a ferret with no project puts one. `fy topic ls` lists the topics of every project, so the refusal for one of another project says so and names `newTopic:`. A task made from such an item (`fy task new --thread`) stands on no topic: what the owner said about how a topic runs was said to its lead. The item stays its maker's: the owner's answer goes
+to that ferret alone, `fy topic show` and `fy topic items` say whose it is, and the lead's own page names it as nothing for the lead to do. When the ferret of a like item or topic has
+ended, the refusal names the living ferret above it, or, with none, only `--new --reason`.
 
 **The same thing in other words** is told too (`alikeTo`, `packages/std/src/looks-alike.ts`): "New wood for the garden fence" finds "Garden fence posts". The words are
 compared by their stems ("fences", "fencing"), light words ("new", "approve") left out; two look alike when on average 0.6 of the words of each title stand in the other one, in
@@ -1427,6 +1433,38 @@ raise agenda items or notify the owner. You may read the agenda and report to yo
 `fy send` (labelled `--kind blocker|action|fyi`, [message-delivery.md](message-delivery.md#labels-and-combined-delivery)); the lead decides what the owner must see. `AgendaService.apply` is the one choke point; reads stay open.
 Their prompt carries no Agenda mode section even when the switch is on
 ([pack-mode.md](pack-mode.md#sub-ferret-limits)).
+
+### Joining items
+
+`fy agenda merge A7 [A9 …] --into A3 --why "…" [--same]` joins items into one (`POST /v1/agendas/:id/merge`, `:id` is the item they go into);
+`fy agenda merge --undo A7` takes a join back (`POST /v1/agendas/:id/unmerge`). The code is Asks' (`daemon/lib/topics/joining-items.ts`); the Agenda plugin declares the two
+addresses and the command and mounts Asks' handlers (`AsksApiV2.itemJoinRoutes`), as Topics does for topics, so with the Agenda off neither is there, and an item joined before still
+leads to the other. The shape is the one of
+[joining topics](topics.md#joining-topics).
+
+- **Who.** The owner any items. A lead its own and those of the ferrets below it, a helper only its own; a ferret always says why, and leaves a line with Undo
+  (`GET /v1/tidy`, `what: item`). What a lead left that is gone (ended for good, or stopped for 72 hours) follows the rule for topics. Two ferrets' items are joined only inside one project that is
+  known; Unfiled is no project. What the owner dismissed, or joined, only the owner touches: a join into it is theirs to take back too. A question of the program, and a Request, take no other item (its words are what the yes is given to).
+- **The old item is not written again.** It closes with one fact, `joined`, in its newest words row (the key `tidy`); its document, versions, answers and lines stay whole under its
+  number. The number leads to the END of the chain (`joinedInto` on its read), and its page says so with a press to go there and an Undo.
+  The Inbox says it under **Done** too, in one row that opens: which item went where, who joined it, why, and the Undo.
+- **The other gains one tab**: the old title, its words, what the owner answered and wrote in the order of time, its links, and where it all came from. A reply stands there as the reply to
+  the old item, never as an answer to this one. When it does not fit (20,000 characters a tab, 8 tabs, 64,000 in the plain text) the tab says where the words are, or the page names the old
+  item; no word is cut. An item without pages gets the same words as a section of its context.
+- **What waits for the owner stays open.** A Request, a question of the program, an item such a question stands on, and an item that is open and not answered (whoever has the turn) are only TIED: they move to
+  the other's topic when that is another open one (a ferret's own item only when it names its task and the owner has said nothing on it yet, so no word of theirs counts for other work), the two name each other (`beside` on both reads), and the answer of the command says so. Their version does not move, so a press on its way still
+  counts. `--same` says that both ask the same: then an open question of the ferret's own closes as withdrawn, never as answered, and stands whole in the tab (one of another ferret only when that one is below it or ended for good: a stopped one still wants its answer); only while the other still waits for
+  the owner, else it stays open.
+- **Writing on the old number.** A ferret is told where to write now. A reply or a line of the owner goes to the end of the chain and to its ferret, once: the ferret gets the ordinary
+  reply about the OLD item, whose title says where it went (`… (joined into ^A3)`), and on the other item only what the owner typed stands as the owner’s, and the Board does not count it for that item's task. The ferret that asked there hears of it too. What the owner
+  types beside "Not needed" on a page from before the join goes the same way.
+- **Undo, for 30 days**: open, answered or closed as it was, on its own topic again; the tab comes off unless it was written on since (then it stays, and the answer says so). What came in after
+  the join stays with the other. Chains go backwards: `undo ^A3 into ^A2 first`.
+- **One commit** for each old item, made against both versions; an answer, a line or a tick of the owner that lands meanwhile makes it look again. The tab moves the version of the item it goes onto,
+  so a reply to THAT item sent in the same moment is refused as changed, as at any rewrite, and its page reads again with the words still in the box.
+- **No table, no column.** Joined items are found through `ask_objects.verify_pending` (`joined:<instant>`), which every build reads for topics only; the time an answered item ended is the time of
+  its reply and is left alone. An older build shows an ordinary archived item and the tab. If it writes the item with the tab again, only the list of joined numbers is lost.
+- Gap: items of the older kind (a notice, a flat question) are not joined.
 
 ### The agenda home
 

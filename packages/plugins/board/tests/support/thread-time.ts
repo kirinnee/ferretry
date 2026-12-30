@@ -25,8 +25,9 @@ export interface ThreadTime {
   end(): void;
 }
 
-export const threadTime = (): ThreadTime => {
-  const clock = fixedClock();
+/** `start`: what the clock says first, for rows that read the database's own stamps beside the date of the computer. */
+export const threadTime = (start?: string): ThreadTime => {
+  const clock = fixedClock(start);
   const owed = new Set<object>();
   let ended = false;
   let wake: () => void = () => undefined;

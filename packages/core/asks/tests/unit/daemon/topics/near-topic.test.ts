@@ -10,6 +10,9 @@ let rig: AsksRig;
 let call: ReturnType<typeof routeDispatcher>;
 const idle = ((key: string) => (key === 'board' ? { runningOn: async () => 0 } : { active: async () => [] })) as never;
 
+/** Every ferret here works in one project. */
+const oneProject = async () => ({ ended: false, project: 'orchard' });
+
 beforeAll(async () => {
   rig = await asksRig({ now: NOW });
   call = routeDispatcher(
@@ -20,6 +23,7 @@ beforeAll(async () => {
         clock: { now: NOW },
         publish: { changed: () => undefined },
         activity: idle,
+        ferretFacts: oneProject,
       }),
     ),
   );
@@ -58,7 +62,7 @@ describe('a ferret’s new topic that repeats one of its own open topics', () =>
     expect((await create(human, 'Pricing page copy')).status).toBe(200);
   });
 
-  test('another ferret’s open topic is named with its ferret, never a command the daemon would refuse', async () => {
+  test('another ferret’s open topic is named with its ferret, and the own items may stand on it: never a command the daemon would refuse', async () => {
     const made = await create(agentIn('f-near-4'), 'Garden fence posts');
     const word = `T${(jsonBody(made) as { id: string }).id.slice(1)}`;
     const again = await create(agentIn('f-near-5'), 'Posts for the garden fences');
@@ -66,6 +70,7 @@ describe('a ferret’s new topic that repeats one of its own open topics', () =>
     const said = JSON.stringify(again.body);
     expect(said).toContain(`#${word} `);
     expect(said).toContain('fy send f-near-4');
+    expect(said).toContain(`your items may stand on it: \`topic: ${word}\``);
     expect(said).not.toContain('topic put');
     const other = { newItem: { reason: 'this is the fence of the field' } };
     expect((await create(agentIn('f-near-5'), 'Posts for the garden fences', other)).status).toBe(200);
@@ -117,6 +122,7 @@ describe('while a ferret’s topics or its agenda are off, nothing is compared',
       clock: { now: NOW },
       publish: { changed: () => undefined },
       activity: idle,
+      ferretFacts: oneProject,
     });
     const on = (place: 'topics' | 'agenda') => async () => PLACES[place];
     return await routeDispatcher(topicRoutes(service, undefined, true, undefined, on('agenda'), on('topics')))({

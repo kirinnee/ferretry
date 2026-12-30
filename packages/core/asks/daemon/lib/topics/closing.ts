@@ -21,6 +21,7 @@ import type { Plan } from '../store/queries.ts';
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { mark, numberOf } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
+import { howItStands, noOthersQuestionGuard, refuseIfOthersQuestion, standing } from './other-questions.ts';
 import { tidyFact, writeTidy } from './tidy.ts';
 
 /** The fact. `by` is who closed it (the owner, or a lead ferret, named by `ferret`); `name` is how the sentences say so. */
@@ -87,7 +88,7 @@ const closedSentence = (id: number | AskId, fact: ClosedFact): string => {
   const who = fact.name === 'the owner' ? 'The owner' : fact.name;
   const why = fact.why === undefined ? '' : `: ${fact.why}`;
   if (fact.deleted === true)
-    return `${who} deleted #T${String(number)} on ${date}${why}. It takes nothing more: its lead or the owner brings it back.`;
+    return `${who} deleted #T${String(number)} on ${date}${why}. It takes nothing more: its lead or the owner brings it back. Something really new: a new topic.`;
   return `${who} closed #T${String(number)} on ${date}${why}. Nothing more on this. Something really new: a new topic.`;
 };
 
@@ -160,6 +161,24 @@ async function tellLead(
   }
 }
 
+/** The topic a write is about to open again, when a FERRET had closed it: its lead does not know why it is back (`undefined`: any other). */
+export async function closedByFerret(ctx: TopicsContext, topic: number): Promise<AskDb | undefined> {
+  const row = await ctx.deps.store.ask(topic);
+  return row !== undefined && (await closedOf(ctx, row))?.by === 'ferret' ? row : undefined;
+}
+
+/** The lead of a topic it had closed learns that another ferret's new question opened it, and that nothing is asked of it. */
+export async function tellReopened(ctx: TopicsContext, by: string, topic: AskDb, item: AskId): Promise<void> {
+  if (isOwner(by) || topic.from_ferret === by) return;
+  const who = (await ctx.deps.nameOf?.(by)) ?? 'another ferret';
+  await tellLead(
+    ctx,
+    topic,
+    `#T${String(topic.id)}, which was closed, is open again: ${who} has a new question on it (^${item}). There is nothing for you to do; close it again when that is answered.`,
+    `topic-reopened:${idText(topic.id)}:v${String(topic.version)}`,
+  );
+}
+
 /** What the lead reads when the owner opens a topic they closed: the earlier line (the close) is taken back, in order. */
 const openedSentence = (id: number, at: string): string =>
   `The owner opened #T${String(id)} again on ${new Date(at).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })}: go on with it.`;
@@ -168,28 +187,46 @@ const openedSentence = (id: number, at: string): string =>
 const UNFILED = 'unfiled';
 
 /**
- * A thing of a lead that has ENDED FOR GOOD (read from its record: asleep, restarting, moving or unreadable is living): any lead of the SAME
- * project may tidy it, else nobody but the owner ever could. A living ferret above it is asked first; a living lead is written to. Throws the
- * sentence that says whom to write to, returns when `by` may.
+ * A thing of a lead that is GONE (`standing`: ended for good, or stopped for 72 hours): any lead of the SAME project may close and join it, else
+ * nobody but the owner ever could, for an open topic keeps its ferret out of the archive. DELETING it asks more: a lead that ended for good, for
+ * a stopped one can be started again. A living ferret above it is asked first; a living lead is written to, a stopped one never (a letter does
+ * not start it). Throws the sentence that says whom to ask, returns when `by` may.
  */
-async function mayTidyEnded(ctx: TopicsContext, by: string, lead: string, ref: string): Promise<void> {
+export async function mayTidyGone(
+  ctx: TopicsContext,
+  by: string,
+  lead: string,
+  ref: string,
+  deleting = false,
+): Promise<void> {
   const whom = (await ctx.deps.nameOf?.(lead)) ?? 'the ferret that leads it';
-  const owner = await ctx.deps.ferretFacts?.(lead);
-  if (owner?.ended !== true) throw new AskForbiddenError(`${ref} belongs to another lead: write to ${whom}`);
-  const above = owner.parent === undefined ? undefined : await ctx.deps.ferretFacts?.(owner.parent);
-  if (owner.parent !== undefined && above?.ended !== true) {
-    const who = (await ctx.deps.nameOf?.(owner.parent)) ?? 'the lead above it';
-    throw new AskForbiddenError(`${ref} was led by ${whom}, who has ended: ask ${who}, who is above it`);
+  const stands = await standing(ctx, lead);
+  if (stands.state === 'living') throw new AskForbiddenError(`${ref} belongs to another lead: write to ${whom}`);
+  const how = howItStands(stands);
+  if (stands.above !== undefined) {
+    const who = (await ctx.deps.nameOf?.(stands.above)) ?? 'the lead above it';
+    throw new AskForbiddenError(`${ref} was led by ${whom}, who ${how}: ask ${who}, who is above it`);
   }
-  const mine = await ctx.deps.ferretFacts?.(by);
-  // Work outside any repository all sits on ONE shared board (Unfiled): that is no project two leads have in common.
-  if (owner.project === UNFILED)
+  if (deleting && stands.state !== 'ended')
     throw new AskForbiddenError(
-      `${ref} belongs to ${whom}, who has ended, outside any project: ask the owner or the lead above it`,
+      `${ref} was led by ${whom}, who is stopped and can be started again: only the owner deletes it`,
     );
-  if (owner.project === undefined || mine?.project !== owner.project)
-    throw new AskForbiddenError(`${ref} belongs to ${whom}, who has ended, in another project: ask the owner`);
+  if (!stands.free)
+    throw new AskForbiddenError(
+      `${ref} was led by ${whom}, who ${how}: ask the owner. Once it and the ferrets above it are stopped for 72 hours, a lead of its project may close or join it`,
+    );
+  const [theirs, mine] = [await ctx.deps.ferretFacts?.(lead), await ctx.deps.ferretFacts?.(by)];
+  // Work outside any repository all sits on ONE shared board (Unfiled): that is no project two leads have in common.
+  if (theirs?.project === undefined || theirs.project === UNFILED)
+    throw new AskForbiddenError(
+      `${ref} belongs to ${whom}, who ${how}, outside any project this machine knows of: ask the owner or the lead above it`,
+    );
+  if (mine?.project !== theirs.project)
+    throw new AskForbiddenError(`${ref} belongs to ${whom}, who ${how}, in another project: ask the owner`);
 }
+
+/** What `mayTidy` is told when a topic is to be deleted. */
+export const DELETING = 'Deleting a topic';
 
 /**
  * WHO MAY CLOSE OR OPEN A TOPIC BY ITSELF (the owner, 2026-12-29: "allow them to close topics"): the owner always; a LEAD ferret for its own
@@ -212,7 +249,8 @@ export async function mayTidy(
   const lead = row.from_ferret;
   if (lead === null || lead === '' || isOwner(lead))
     throw new AskForbiddenError(`${ref} is the owner's, not a ferret's: ask the owner`);
-  if (lead !== by && (await ctx.deps.isLeadOf?.(by, lead)) !== true) await mayTidyEnded(ctx, by, lead, ref);
+  if (lead !== by && (await ctx.deps.isLeadOf?.(by, lead)) !== true)
+    await mayTidyGone(ctx, by, lead, ref, what === DELETING);
   if (row.raise_key?.startsWith('standing:') === true)
     throw new AskForbiddenError(
       `${ref} is the project's standing topic, which plans are asked on: only the owner may do this`,
@@ -233,6 +271,9 @@ export async function closeTopic(
   if (row?.kind !== 'topic') throw new AskRefusedError(`${ref} is no topic`, 'not-found');
   const ferret = await mayTidy(ctx, by, row, 'Closing a topic', why);
   if (row.state !== 'open') return { closed: false };
+  // Another ferret's open question is not ours to put away: read now for the sentence, and again INSIDE the commit (the guard below).
+  const mine =
+    ferret === undefined ? undefined : await refuseIfOthersQuestion(ctx, row.id, ferret, row.from_ferret ?? undefined);
   const at = ctx.deps.clock.now();
   const fact: ClosedFact = {
     v: row.version + 1,
@@ -251,6 +292,7 @@ export async function closeTopic(
     },
     // A ferret's close leaves its line for the owner (who, why, Undo) in the SAME commit; the owner's own close leaves none.
     statements: [
+      ...(mine === undefined ? [] : [noOthersQuestionGuard(row.id, mine)]),
       ...closeTopicStatements(row, fact),
       ...(ferret === undefined
         ? []
@@ -271,8 +313,11 @@ export async function closeTopic(
     ],
     changes: [mark(row.id)],
   });
-  if (!done.ok && done.error.kind === 'stale')
+  if (!done.ok && done.error.kind === 'stale') {
+    // A question of another ferret that came in the same moment: say so by name rather than "read it again".
+    if (ferret !== undefined) await refuseIfOthersQuestion(ctx, row.id, ferret, row.from_ferret ?? undefined);
     throw new AskRefusedError(`${ref} changed while it was closed: read it again`, 'stale');
+  }
   if (!unwrap(done).replayed) {
     ctx.deps.publish.changed({ ask: idText(row.id) });
     // The lead is told, unless it is the one that closed it.

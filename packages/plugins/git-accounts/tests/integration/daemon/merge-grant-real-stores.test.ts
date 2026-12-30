@@ -11,6 +11,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ApplyingAnswer, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { state, systemClock } from '@ferretry/kernel/host';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
 import { TopicFieldsService } from '../../../../../core/asks/daemon/lib/topics/fields.ts';
@@ -18,7 +19,7 @@ import { TopicsService } from '../../../../../core/asks/daemon/lib/topics/servic
 import { type AsksRig, asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
 import { requiredSections, type TaskId, triageDepth, workSpecOf } from '../../../../board/contract/index.ts';
 import { AnswerFeed } from '../../../../board/daemon/adapters/answer-feed.ts';
-import { entryOfKey } from '../../../../board/daemon/adapters/asks.ts';
+import { AsksThreads, entryOfKey } from '../../../../board/daemon/adapters/asks.ts';
 import { actorOf, BoardService, requireValidTask } from '../../../../board/daemon/lib/board/index.ts';
 import { KeyedSerial } from '../../../../board/daemon/lib/projects/index.ts';
 import { RoundOutcomeService } from '../../../../board/daemon/lib/work/round-outcome-service.ts';
@@ -35,6 +36,8 @@ import { MergeClaimsState, MergeGrantsState, MergeRequestsState, START_RULES } f
 import { AskPasses } from '../../../daemon/features/gh-ask/passes.ts';
 import type { MergeTarget } from '../../../daemon/features/merge-consent/resolver.ts';
 import { mergeWiring } from '../../../daemon/features/merge-consent/wiring.ts';
+import { mergeGrantFacts } from '../../../daemon/lib/merge-grant/facts.ts';
+import { topicGrant } from '../../../daemon/lib/merge-grant/topic-grant.ts';
 
 const LEAD = 'fy-lead';
 const HELPER = 'fy-helper';
@@ -427,5 +430,87 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
     ]);
     expect(said[0]?.payload).toContain('The person merged o/r#12 themselves.');
     expect(await consent.decide(target())).toMatchObject({ allowed: true });
+  });
+});
+
+describe('a task made from an item on the topic of another ferret', () => {
+  test('the word of that topic lets its lead merge, and not the ferret whose item stands there', async () => {
+    const deps = {
+      store: asksDb.store(),
+      asks: asksDb.service(),
+      clock: { now: () => new Date().toISOString() },
+      publish: { changed: () => {} },
+    };
+    const topics = new TopicsService({
+      ...deps,
+      activity: () => 'unavailable',
+      // The two leads work in one project, so an item of one may stand on the topic of the other.
+      ferretFacts: async () => ({ ended: false, project: 'garden' }),
+    });
+    const fields = new TopicFieldsService({ ...deps, topics });
+    const by = (ferret: string) => ({ requestId: crypto.randomUUID(), by: ferret });
+    const shed = await topics.createTopic(
+      'asks',
+      { topic: { title: 'Shed of zeus', premise: 'Where the shed stands.', context: '', tabs: [] } } as never,
+      by('zeus'),
+    );
+    // The owner lets that topic run on its own.
+    const owns = await asksDb.store().commit({
+      request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
+      statements: [
+        {
+          sql: "UPDATE ask_objects SET body_json = json_set(body_json, '$.autonomy', 'own') WHERE ask_id = ?",
+          params: [Number(shed.id.slice(1))],
+        },
+      ],
+      changes: [],
+    });
+    expect(owns.ok).toBe(true);
+    expect((await fields.topicFields(shed.id as never))?.autonomy).toBe('own');
+
+    const board = new BoardService(boardWorld({ store: boardDb.store as never, serial: new KeyedSerial() }));
+    const view = asksDb.service().view('board');
+    const threads = new AsksThreads({
+      show: async id => await view.show(id),
+      readAgenda: async id => await topics.readAgenda(id, { existing: false }),
+    });
+    const facts = mergeGrantFacts({
+      board: () =>
+        ({
+          card: async (id: TaskId) => (await board.card(id)).card,
+          mergeGate: async (url: string) => await board.mergeGate(url),
+        }) as never,
+      asks: () => ({ topicFields: async (id: never) => await fields.topicFields(id) }) as never,
+      loops: () => undefined,
+    });
+    /** The ferret puts an item on the topic and makes a task from it, which holds a pull request; then it wants to merge that. */
+    const merges = async (ferret: string, number: number, title: string) => {
+      const item = itemFile({
+        topic: shed.id,
+        title,
+        type: 'got-it',
+        about: 'You asked for a small thing.',
+        now: 'It is measured. Nothing is built yet.',
+        tabs: 'not-needed',
+        after: 'Nothing more.',
+      });
+      const made = await topics.createItem('asks', { item } as never, by(ferret), { near: false });
+      const topic = (await threads.open(ferret, made.id))?.topicId;
+      const id = `F${String(number)}` as TaskId;
+      const url = `https://github.com/o/r/pull/${String(number)}`;
+      const task = boardTask({
+        id,
+        owner: ferret,
+        links: { prs: [{ ...pr(), url, number }], branch: null, commits: [], docs: [] },
+        work: { kind: 'make', stage: 'work', ...(topic === undefined ? {} : { topic: { ferret, id: topic } }) },
+      });
+      await boardDb.store.write(id, async () => ({ task, result: null }));
+      return await topicGrant(facts, { ferret, repo: 'o/r', number, headSha: HEAD_A });
+    };
+    expect(await merges('zeus', 71, 'Roof of the shed')).toEqual({ granted: true, tasks: ['F71'], topics: [shed.id] });
+    expect(await merges('hera', 72, 'Bench beside the shed')).toEqual({
+      granted: false,
+      why: 'F72 is on no topic',
+    });
   });
 });

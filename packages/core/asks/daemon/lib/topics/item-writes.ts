@@ -69,6 +69,8 @@ import {
   type StoredAgenda,
 } from './service-parts.ts';
 import { topicRowOf, fitsOrRefuse, objectOf, createdOf, replacedOf } from './write-parts.ts';
+import { followedTopic } from './joining.ts';
+import { noNeighbourSentence, takesItemsOf } from './neighbours.ts';
 import { createTopic, itemRefusal, nearTopics, nearOpen, topicRefusal } from './topic-writes.ts';
 import { madeItsTopic, hasAgendas, projectedOf } from './agenda-writes.ts';
 import { readAgenda } from './reads.ts';
@@ -104,7 +106,8 @@ const refusePointer = (item: Pick<ItemDocument, 'type' | 'steps' | 'now'>): void
 /**
  * Creates an item: a topic when it names `newTopic` (one request makes both: the topic under an id derived from the request id, so a repeat
  * after a stop between the two finds the topic and makes only the item), then an agenda on it whose plain version is the projection and
- * whose `page` carries the rest. The writer is the owner, the topic's lead or its own raiser, as for any agenda.
+ * whose `page` carries the rest. The writer is the owner, the topic's lead or its own raiser, as for any agenda, or another ferret of the same
+ * project ({@link takesItemsOf}): its item stands there and stays its own, and nothing else on the topic moves.
  *
  * While topics are off no topic is made: `newTopic` (a file in the old words) is taken and left out, an item that names none is on none
  * (`no-topic.ts`), and one that names a topic that exists keeps that link. `topic` of the answer is then the item's own id.
@@ -214,7 +217,7 @@ async function itemCreatedOf(
   }
   const topic: AskId | undefined =
     newTopic === undefined
-      ? item.topic
+      ? await followedTopic(ctx, item.topic)
       : (
           await createTopic(
             ctx,
@@ -236,8 +239,11 @@ async function itemCreatedOf(
           )
         ).id;
   const topicRow = topic === undefined ? undefined : await topicRowOf(ctx, topic);
-  if (topicRow !== undefined && !(isOwner(by) || topicRow.raiser === by || topicRow.from_ferret === by))
-    throw new AskForbiddenError(`"${by}" is neither the owner nor the lead of ${topic}`);
+  const leads = topicRow === undefined || isOwner(by) || topicRow.raiser === by || topicRow.from_ferret === by;
+  if (!leads && !(who.raisedBy === 'agent' && (await takesItemsOf(ctx, by, topicRow))))
+    throw new AskForbiddenError(
+      (await noNeighbourSentence(ctx, by, topicRow)) ?? `"${by}" is neither the owner nor the lead of ${topic}`,
+    );
   const projection = await projectedOf(ctx, item, topic, by);
   const write: NewObjectWrite = {
     kind: 'agenda',
@@ -468,7 +474,10 @@ export async function replaceItem(
           `${ref} carries request fields (expiry, yes, match): it is written with today's body, not as an item`,
           'invalid',
         );
-      requireSameTopic(object, item.topic, off, { moved: 'the topic of an item cannot change', unnamed });
+      requireSameTopic(object, await followedTopic(ctx, item.topic), off, {
+        moved: 'the topic of an item cannot change',
+        unnamed,
+      });
       const topic = idText(object.topic_id as number);
       const stored = JSON.parse(object.body_json) as StoredAgenda;
       const answered = row.state === 'answered';

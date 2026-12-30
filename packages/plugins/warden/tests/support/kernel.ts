@@ -168,6 +168,7 @@ export function fakeKernel(
     },
     redaction: { read: async (fn: (scope: { text(s: string): string }) => unknown) => await fn({ text: s => s }) },
     jobs: { add: () => undefined, kick: () => undefined },
+    selfCounters: { platform: 'linux' },
     plugins: { inventory: () => [{ id: 'agenda', on: options.agendaOff !== true }] },
     lifecycle: { onStop: () => undefined, stopping: () => false, signal: new AbortController().signal },
     // No warden.yaml names a key here: the kernel answers not_configured, the guard not_set, and nothing is sent.

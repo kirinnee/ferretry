@@ -37,7 +37,7 @@ let rig: BoardDbRig;
 
 beforeAll(async () => {
   home = await mkdtemp(join(tmpdir(), 'fy-board-search-'));
-  rig = await boardDbRig(home);
+  rig = await boardDbRig(home, { realTime: true });
   const opened = await rig.db.read('SELECT count(*) AS n FROM tasks');
   if (!opened.ok) throw new Error('the board file did not open');
   let path = '';
@@ -58,7 +58,7 @@ beforeAll(async () => {
     }
   })();
   db.close();
-  rig = await boardDbRig(home);
+  rig = await boardDbRig(home, { realTime: true });
 }, 600_000);
 afterAll(async () => await rig.dispose());
 

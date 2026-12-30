@@ -67,6 +67,23 @@ export interface LoginFactsApi {
    * Absent: a Logins without it, and the numbers stay as they were.
    */
   observeForMove?(loginIds: readonly string[]): Promise<void>;
+  /**
+   * What the owner has said about the automatic moves of each allowed login (`yes` in words, `unset` where nobody said anything), and `from` when
+   * (epoch milliseconds) an unset one may be moved to and from: an hour after the notice about it. No `from`: not yet. A read that fails allows nothing.
+   */
+  autoMoveAnswers?(): Promise<{
+    readonly logins: Readonly<Record<string, string>>;
+    /** Where each of them goes, as its file says it; `''` is its maker. One that is missing goes nobody knows where. */
+    readonly addresses: Readonly<Record<string, string>>;
+    readonly from?: number;
+    /** From when the Warden may stop background jobs where `warden.yaml` says nothing of them. None: not yet. */
+    readonly jobsFrom?: number;
+  }>;
+  /**
+   * Hand over how to ask what the settings say of background jobs in the way of an automatic move: Logins says it in its one quiet line
+   * about those moves. Absent: a Logins without it, and nothing is said.
+   */
+  jobsUnderMoves?(ask: () => Promise<{ readonly says: 'no' | 'unset'; readonly minutes: number } | undefined>): void;
 }
 export const LoginsPort = definePort<LoginFactsApi>('logins');
 

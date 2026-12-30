@@ -9,15 +9,16 @@
 // the queue message id and answers a repeat from its first record. So an outbox that is unsure whether a
 // request arrived (a lost answer, a reload mid-send) just sends again: a retry never types a message twice.
 //
-// IN ORDER, PER FERRET. A ferret's entries leave one at a time, oldest first, and an entry that cannot
-// leave holds the ones behind it: the reader typed them in that order, and the ferret should read them so.
-// Ferrets are independent of each other.
+// IN ORDER, PER FERRET. A ferret's entries leave one at a time, oldest first, and one that waits for a connection
+// holds the ones behind it: the reader typed them in that order, and the ferret should read them so. One that was
+// REFUSED holds nothing: it stays as "Not sent" for the person, and the next one goes. Ferrets are independent of each other.
 
-import { RECORD_FORMAT } from '@ferretry/app';
+import { clockOfInstant, RECORD_FORMAT } from '@ferretry/app';
 import { ownWordsOf } from '@ferretry/core-asks/contract/v2';
 import type { DraftSent, DraftSnapshot } from '../../contract/index.ts';
 import { attachmentErrorMessage } from './attachments.ts';
 import { fullJitterDelay } from '../features/outbox-backoff/full-jitter.ts';
+import { NO_ANSWER_REASON, isNoAnswer } from './send-no-answer.ts';
 import { type AboutItem, carrierDelivery, messageText } from './seam.ts';
 import { plainName } from '../../contract/stored-file-names.ts';
 
@@ -61,6 +62,10 @@ export interface OutboxEntry {
   readonly reason?: string;
   /** A machine answered "no" (not "I can't be reached"): the person must edit or cancel it. */
   readonly refused?: true;
+  /** Written, or let go by the person's own press, in a build where a refusal holds nothing. A row without it may have stood behind one for days. */
+  readonly passes?: true;
+  /** It stood behind a refusal, not only without a connection: once its words are old it goes by the person's press alone ({@link HELD_WORDS_MS}). */
+  readonly held?: true;
   /**
    * What this message takes out of the owner's shared draft, sent WITH it so the daemon clears exactly
    * that once the message lands — however much later, and whether or not a composer is still open.
@@ -175,6 +180,7 @@ const statusOf = (error: unknown): number | undefined => {
  * What a request that never got an answer throws: the session client's "never left" and session failures, a deadline.
  */
 const NETWORK_ERROR_NAMES: ReadonlySet<string> = new Set([
+  'SendNoAnswerError',
   'RelayRequestNotSentError',
   'RelaySessionError',
   'AbortError',
@@ -202,6 +208,18 @@ const isWaitingFailure = (error: unknown): boolean => {
   if (!(error instanceof Error)) return false;
   if (NETWORK_ERROR_NAMES.has(error.name)) return true;
   return error.name === 'TypeError' && FETCH_NETWORK_FAILURE.test(error.message.trim());
+};
+
+/** A refusal about this DEVICE, not the message: the machine wants its passkey first, and the person did not give it. */
+const isLockRefusal = (error: unknown): boolean => {
+  let current = error;
+  // An upload's failure may stand around the machine's own answer.
+  for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
+    const { code } = current as { readonly code?: unknown };
+    if (code === 'unlock_required' || code === 'grant_step_up_required') return true;
+    current = current.cause;
+  }
+  return false;
 };
 
 const reasonOf = (error: unknown): string =>
@@ -260,12 +278,25 @@ export interface OutboxEnqueue {
  * again waits this out before it sends what the closed one left, so it is short.
  */
 const PREPARING_HOLD_MS = 3_000;
+/**
+ * How long words that stood behind a refusal may still go by themselves, counted from the press. Older ones say when they were written and wait
+ * for the person: a "yes, do it" of yesterday can mean something else by now, and a person's message starts a stopped ferret.
+ */
+const HELD_WORDS_MS = 10 * 60_000;
+/** A time further ahead than this is a device's clock moved back, and says nothing about the age: such words count as old. */
+const CLOCK_SLACK_MS = 60_000;
 
 /** A landed entry is dropped after this long, or beyond this many, even if the machine's record never showed it. */
 const LANDED_KEEP_MS = 10 * 60_000;
 const LANDED_KEEP_MAX = 50;
 
 const browserOffline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false;
+
+/** The entry once the person has touched it: no refusal, no hold, and it goes whatever its age. */
+const released = (entry: OutboxEntry): OutboxEntry => {
+  const { reason: _reason, refused: _refused, held: _held, ...rest } = entry;
+  return { ...rest, passes: true };
+};
 
 /** The entry as it is written to this device: the in-memory phase is not part of the stored shape. */
 const toStored = (entry: OutboxEntry): OutboxEntry => {
@@ -289,6 +320,10 @@ export class SendOutbox {
   readonly #listeners = new Set<() => void>();
   /** The drain running for a ferret, so a second ask joins it instead of racing it. */
   readonly #flights = new Map<string, Promise<void>>();
+  /** The ferrets whose drain just ended with a refusal. */
+  readonly #refusals = new Set<string>();
+  /** Machines that wanted their passkey and did not get it: nothing asks for it again by itself, until the machine recovers or the person sends. */
+  readonly #locked = new Set<string>();
   /** The id each ferret's drain is sending right now. */
   readonly #sending = new Map<string, string>();
   readonly #outcomes = new Map<string, OutboxOutcome>();
@@ -321,8 +356,15 @@ export class SendOutbox {
   load(): Promise<void> {
     this.#loaded ??= this.#backend.all().then(
       stored => {
-        for (const entry of stored) {
+        const refusedBefore = new Set<string>();
+        for (const found of [...stored].sort(order)) {
+          const key = ferretKey(found.daemonId, found.ferretId);
+          if (found.refused === true) refusedBefore.add(key);
+          const stuck = found.refused !== true && found.passes !== true && refusedBefore.has(key);
+          const entry: OutboxEntry = stuck ? { ...found, held: true } : found;
           if (this.#entries.has(entry.id)) continue;
+          // Stored, so it stays known when the person takes the refused one away before the next page.
+          if (stuck && found.held !== true) void this.#persist(entry);
           this.#entries.set(entry.id, entry);
           this.#found.add(entry.id);
           this.#seq = Math.max(this.#seq, entry.seq);
@@ -381,6 +423,7 @@ export class SendOutbox {
     /** Settles once the entry has left the outbox: sent, refused and taken back, or cancelled. */
     readonly gone: Promise<void>;
   } {
+    this.#locked.delete(input.daemonId);
     const entry = this.#insert(input, browserOffline() ? 'waiting' : 'sending');
     const kept = this.#persist(entry);
     const clear = input.sharedDraft instanceof Promise ? input.sharedDraft : undefined;
@@ -456,6 +499,7 @@ export class SendOutbox {
       createdAt: new Date(this.#clock()).toISOString(),
       seq: this.#seq,
       phase,
+      passes: true,
       ...(input.passed === undefined ? {} : { passed: input.passed }),
       ...(input.sharedDraft instanceof Promise ? { holdUntil: this.#clock() + PREPARING_HOLD_MS } : {}),
     };
@@ -478,14 +522,21 @@ export class SendOutbox {
     await this.#persist(next);
   }
 
-  /** Sends one ferret's entries in order, stopping at the first that cannot leave. */
+  /**
+   * Sends one ferret's entries in order, stopping at the first that waits for a connection. One that was REFUSED never holds the ones
+   * behind it: it stays for the person, and a page loaded anew may keep one nobody can see here (the machine has it on record, and that
+   * row is the one the chat draws), so whatever stood behind it would never leave.
+   */
   drain(daemonId: string, ferretId: string, via?: OutboxVia): Promise<void> {
     const key = ferretKey(daemonId, ferretId);
     const running = this.#flights.get(key);
     if (running !== undefined) return running;
     const flight = this.#drainFerret(daemonId, ferretId, via).finally(() => {
       this.#flights.delete(key);
-      this.#scheduleRetry();
+      // This flight ended with a refusal, so its sender hears it now; what stands behind goes at once, in a flight of its own.
+      const refused = this.#refusals.delete(key) && !this.#locked.has(daemonId);
+      if (refused && this.#next(daemonId, ferretId) !== undefined) void this.drain(daemonId, ferretId);
+      else this.#scheduleRetry();
     });
     this.#flights.set(key, flight);
     return flight;
@@ -495,12 +546,14 @@ export class SendOutbox {
   async drainAll(): Promise<void> {
     await this.load();
     const ferrets = new Map<string, OutboxEntry>();
-    for (const entry of this.#snapshot) ferrets.set(ferretKey(entry.daemonId, entry.ferretId), entry);
+    for (const entry of this.#snapshot)
+      if (!this.#locked.has(entry.daemonId)) ferrets.set(ferretKey(entry.daemonId, entry.ferretId), entry);
     await Promise.all([...ferrets.values()].map(entry => this.drain(entry.daemonId, entry.ferretId)));
   }
 
   /** Tries only one machine's ferrets — what a reconnect of that machine asks for. */
   async drainDaemon(daemonId: string): Promise<void> {
+    this.#locked.delete(daemonId);
     await this.load();
     const ferrets = new Set(this.entriesFor(daemonId).map(entry => entry.ferretId));
     await Promise.all([...ferrets].map(ferretId => this.drain(daemonId, ferretId)));
@@ -510,7 +563,7 @@ export class SendOutbox {
   async edit(id: string, text: string): Promise<OutboxChange> {
     const entry = await this.#settled(id);
     if (entry === undefined) return 'elsewhere';
-    const { reason: _reason, refused: _refused, ...rest } = entry;
+    const rest = released(entry);
     // What it is about is kept beside the words, so an editor that gives back the whole text gives the words of it.
     const about = rest.about !== undefined || rest.references !== undefined;
     const next: OutboxEntry = { ...rest, message: about ? ownWordsOf(text) : text };
@@ -519,6 +572,29 @@ export class SendOutbox {
     await this.#persist(next);
     this.#scheduleRetry();
     return 'edited';
+  }
+
+  /**
+   * The person's own "Send again" on a refused entry: it goes now, under the same id, however old its words are. `false`: it was refused
+   * once more, or it is no longer on this device.
+   */
+  async sendAgain(id: string): Promise<boolean> {
+    const entry = await this.#settled(id);
+    if (entry === undefined) return false;
+    this.#locked.delete(entry.daemonId);
+    const next: OutboxEntry = { ...released(entry), phase: 'waiting' };
+    this.#entries.set(id, next);
+    this.#publish();
+    await this.#persist(next);
+    // A flight under way may already be past it: then it goes in the next one.
+    await this.drain(entry.daemonId, entry.ferretId);
+    if (this.#waits(id)) await this.drain(entry.daemonId, entry.ferretId);
+    return this.#entries.get(id)?.refused !== true;
+  }
+
+  #waits(id: string): boolean {
+    const entry = this.#entries.get(id);
+    return entry !== undefined && entry.refused !== true;
   }
 
   /** Takes an entry back before it has left. `elsewhere`: it has left; ask the daemon's queue. */
@@ -566,13 +642,37 @@ export class SendOutbox {
     return this.#entries.get(id);
   }
 
+  /** Words that stood behind a refusal and are no longer of the moment. */
+  #tooOld(entry: OutboxEntry): boolean {
+    if (entry.held !== true) return false;
+    const age = this.#clock() - Date.parse(entry.createdAt);
+    return !(age >= -CLOCK_SLACK_MS && age <= HELD_WORDS_MS);
+  }
+
+  /** The machine wants its passkey: what waits for it here now stands behind a refusal, and its words can grow old there. */
+  async #lock(daemonId: string, refused: string): Promise<void> {
+    this.#locked.add(daemonId);
+    const behind = this.#snapshot.filter(
+      entry => entry.daemonId === daemonId && entry.id !== refused && entry.refused !== true && entry.held !== true,
+    );
+    for (const entry of behind) this.#entries.set(entry.id, { ...entry, held: true });
+    this.#publish();
+    await Promise.all(behind.map(entry => this.#persist({ ...entry, held: true })));
+  }
+
+  /** The oldest entry of a ferret that may leave. */
+  #next(daemonId: string, ferretId: string): OutboxEntry | undefined {
+    return this.#snapshot.find(
+      entry => entry.daemonId === daemonId && entry.ferretId === ferretId && entry.refused !== true,
+    );
+  }
+
   async #drainFerret(daemonId: string, ferretId: string, via?: OutboxVia): Promise<void> {
     const key = ferretKey(daemonId, ferretId);
     await this.load();
     for (;;) {
-      const head = this.#snapshot.find(entry => entry.daemonId === daemonId && entry.ferretId === ferretId);
+      const head = this.#next(daemonId, ferretId);
       if (head === undefined) return;
-      if (head.refused === true) return;
       // Another tab's entry, or one a reload found, still has its clear being worked out by the one that made it.
       if (head.holdUntil !== undefined && !this.#preparing.has(head.id)) {
         if (head.holdUntil > this.#clock()) return;
@@ -595,8 +695,12 @@ export class SendOutbox {
       const preparing = this.#preparing.get(head.id);
       if (preparing !== undefined) await preparing;
       const next = this.#entries.get(head.id);
-      if (next === undefined) continue;
-      if (next.refused === true) return;
+      if (next === undefined || next.refused === true) continue;
+      if (this.#tooOld(next)) {
+        const reason = `written ${clockOfInstant(next.createdAt, { now: this.#clock() })?.short ?? 'earlier'}. It stood behind a message that was not sent, so it did not go by itself`;
+        await this.#hold(next, { kind: 'refused', reason, error: new Error(reason) });
+        continue;
+      }
       this.#sending.set(key, next.id);
       let proceed: boolean;
       try {
@@ -604,7 +708,10 @@ export class SendOutbox {
       } finally {
         this.#sending.delete(key);
       }
-      if (!proceed) return;
+      if (!proceed) {
+        if (this.#entries.get(next.id)?.refused === true) this.#refusals.add(key);
+        return;
+      }
     }
   }
 
@@ -679,7 +786,7 @@ export class SendOutbox {
       return await this.#hold(
         current,
         isWaitingFailure(error)
-          ? { kind: 'waiting', reason: WAITING_REASON }
+          ? { kind: 'waiting', reason: isNoAnswer(error) ? NO_ANSWER_REASON : WAITING_REASON }
           : { kind: 'refused', reason: reasonOf(error), error },
       );
     }
@@ -711,6 +818,8 @@ export class SendOutbox {
   /** Keeps an entry that could not leave, with the reason it says. Always `false`: the drain stops here. */
   async #hold(entry: OutboxEntry, outcome: Exclude<OutboxOutcome, { kind: 'sent' }>): Promise<false> {
     this.#outcomes.set(entry.id, outcome);
+    // Here, so that a file refused for want of the passkey counts as much as the message itself.
+    if (outcome.kind === 'refused' && isLockRefusal(outcome.error)) await this.#lock(entry.daemonId, entry.id);
     const live = this.#entries.get(entry.id);
     if (live === undefined) return false;
     const next: OutboxEntry = {
@@ -797,7 +906,7 @@ export class SendOutbox {
   #scheduleRetry(): void {
     // A drain in flight looks again itself when it ends: what it is sending is not "waiting" yet.
     if (this.#timer !== null || this.#flights.size > 0) return;
-    const waiting = this.#snapshot.filter(entry => entry.refused !== true);
+    const waiting = this.#snapshot.filter(entry => entry.refused !== true && !this.#locked.has(entry.daemonId));
     if (waiting.length === 0) return;
     // An entry only held for the page that made it goes when its hold ends, not at the back-off's random moment after it.
     const now = this.#clock();

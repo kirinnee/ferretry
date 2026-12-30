@@ -17,6 +17,7 @@ import {
   type CardPhase,
   type CardStage,
   formatTaskRef,
+  livePrs,
   MAX_TASK_NOTE_LENGTH,
   moveTo,
   phaseContextOf,
@@ -29,6 +30,7 @@ import {
 import type { Waiting } from './dependencies.ts';
 import { isDeed, yesThatCounts } from './his-yes.ts';
 import { type Holds, NO_HOLDS } from './holds.ts';
+import { prStillOpen } from './quick-path.ts';
 import { isUnreviewed, type ReviewStanding } from './review-gate.ts';
 import {
   NOT_BY_STAGE,
@@ -55,6 +57,8 @@ export interface CorrectionFacts {
   readonly review?: ReviewStanding | undefined;
   /** The owner's own words let it begin without a plan, and they were found in what he wrote. */
   readonly leave?: boolean;
+  /** Whether the caller may take the task out of its drop: the sentence that refuses it, `null` when it may. Absent: the board's own caller, which reads the story (older rule). */
+  readonly drop?: string | null | undefined;
 }
 
 export interface Correction extends StageChange {
@@ -120,14 +124,14 @@ const noYesNoun = ({ spec, kind }: WorkBlock): string => {
   return spec === undefined ? 'a plan the owner said yes to' : 'the owner’s yes to its plan';
 };
 
-/** What a drop allows: only one that is KNOWN to be a ferret's may be taken back. The owner's stands, and so does one nobody can read any more. */
-const droppedRefusal = (task: Task): string | undefined => {
-  if (task.dropped === null) return undefined;
-  const by = task.history.findLast(event => event.type === 'dropped')?.actor.kind;
-  if (by !== 'ferret')
-    return `${by === 'owner' ? `the owner dropped &${task.id}` : `no ferret is known to have dropped &${task.id}`}. Only the owner brings it back, on its page or with fy task bring-back ${task.id} in their own terminal`;
-  return undefined;
-};
+/**
+ * What a drop allows: the sentence that refuses the caller (`drop`, asked of the one rule the bring back asks too), none when the caller may. A move that
+ * asks no caller (the board's own re-judging of a task) takes nothing out of a drop: only a bring back does.
+ */
+const droppedRefusal = (task: Task, drop?: string | null): string | undefined =>
+  task.dropped === null || drop === null
+    ? undefined
+    : (drop ?? `&${task.id} was dropped: only its bring back takes it out of the drop`);
 
 /** A stage that would say something false of this task. */
 const falseStage = (task: Task, to: CardPhase): string | undefined =>
@@ -160,7 +164,7 @@ export const correctedWork = (
   if (forbidden !== undefined) return refuse(forbidden);
   if (from === 'superseded')
     return refuse(`&${task.id} was replaced by a newer task, and that one has the work now: this one does not move`);
-  const over = droppedRefusal(task);
+  const over = droppedRefusal(task, facts.drop);
   if (over !== undefined) return refuse(over);
 
   const known = specFactsOf(work);
@@ -217,6 +221,12 @@ export const correctedWork = (
       without.push(facts.review.kind === 'merge-built' ? 'its merge' : 'a look by anybody else');
     const parts = facts.parts ?? [];
     if (to === 'done' && parts.length > 0) without.push(endOfParts(parts));
+    // The watch leaves a task that is over: from here it tells nothing of what is still open on it.
+    if (to === 'done')
+      for (const pr of livePrs(task).filter(prStillOpen))
+        notes.push(
+          `PR #${String(pr.number)}${pr.state === 'unknown' ? ' (GitHub was not asked about it yet)' : ''}, and this task tells you nothing of it any more (fy notice follow ${pr.url})`,
+        );
     if (rank(to) >= rank('spec') && !back) {
       if (context === undefined) {
         if (!without.includes('a triage')) notes.push('nobody triaged it yet: fy task triage says its size and risk');

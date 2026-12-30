@@ -51,12 +51,31 @@ export function isHarnessCommand(argv: string): boolean {
  * still the proof; this only keeps an unrelated program from being registered as one.
  */
 export function isJobAttachWords(values: readonly string[], binaryName: string): boolean {
+  const verb = jobVerb(values, binaryName);
+  return verb === 'attach' || verb === 'run';
+}
+
+/** The verb of a `<binary> job <verb>` call; `undefined` for any other program. */
+function jobVerb(values: readonly string[], binaryName: string): string | undefined {
   // The binary is the PROGRAM: the first word, or the script a JavaScript runtime was handed (`bun …/fy.ts`).
   // `echo fy job attach` is not.
   const at = values.findIndex(value => stem(value) === binaryName);
   const asProgram = at === 0 || (at === 1 && RUNTIMES.has(basename(values[0] ?? '')));
-  if (!asProgram) return false;
-  return values[at + 1] === 'job' && (values[at + 2] === 'attach' || values[at + 2] === 'run');
+  return asProgram && values[at + 1] === 'job' ? values[at + 2] : undefined;
+}
+
+/**
+ * Which kept job a command line STARTS: its `--name`, or the job's own command where it gives none; `undefined` when it starts none (one that
+ * only attaches). A call as it was typed and the process it became answer the same: blanks and quotes, which the process has lost, do not count.
+ */
+export function startedJob(argv: string, binaryName: string): string | undefined {
+  const values = argv.split(/\s+/u).filter(Boolean);
+  if (jobVerb(values, binaryName) !== 'run') return undefined;
+  const end = values.indexOf('--');
+  const own = values.slice(0, end === -1 ? undefined : end).join(' ');
+  const name = /\s--name[\s=](\S+)/u.exec(own)?.[1];
+  const plain = (words: string): string => words.replaceAll(/[\s'"\\]/gu, '');
+  return name === undefined ? `-- ${plain(values.slice(end + 1).join(''))}` : plain(name);
 }
 
 /** {@link isJobAttachWords} for a command line as one string. */

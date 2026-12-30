@@ -374,6 +374,7 @@ export default implementDaemon(manifest, {
         machine,
         asks,
         ferrets,
+        joins: asks.itemJoinRoutes,
         ledger,
         seen,
         access: () => uses.access.current(),

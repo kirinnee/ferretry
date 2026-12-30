@@ -43,6 +43,8 @@ import {
   storedTopic,
   topicAndGoal,
 } from './existing.ts';
+import { endOf, joinFactOf } from './joining.ts';
+import { joinsOfRead } from './joining-items.ts';
 import { planPreviousBody, planPreviousStamp, previousAgenda, previousOf, previousTopic } from './previous.ts';
 import { type ObjectDb, type AgendasBefore, planAgendasOf, planObject, projectionOf } from './statements.ts';
 import {
@@ -57,6 +59,7 @@ import {
   type StoredAgenda,
 } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
+import { maskedTexts } from './neighbours.ts';
 import { roundsWithReply } from './rounds-with-reply.ts';
 import { planSaidCounts, type SaidCount, talkCount } from './talk.ts';
 
@@ -82,7 +85,7 @@ export async function readTopic(
       ...listPlans(snapshot.row.id),
       planObject(snapshot.row.id),
     ])) as NonNullable<Awaited<ReturnType<typeof readDocument>>>;
-    const listed = listedAgendas(ctx, found.row, found.extra, found.row.closed_at ?? found.row.raised_at);
+    const listed = await listedAgendas(ctx, found.row, found.extra, found.row.closed_at ?? found.row.raised_at);
     return {
       ...existingTopicRead(
         found.row,
@@ -94,17 +97,20 @@ export async function readTopic(
     };
   }
   const { row } = snapshot;
-  const listed = listedAgendas(
+  const listed = await listedAgendas(
     ctx,
     row,
     snapshot.listing as readonly (readonly unknown[])[],
     (object as ObjectDb).updated_at,
   );
+  // A topic joined into another leads to the END of the chain; its own words stay as they were.
+  const end = (await joinFactOf(ctx, row)) === undefined ? undefined : await endOf(ctx, row.id);
   return {
     id: idText(row.id),
     etag: etagOf(idText(row.id), row.version),
     ...snapshot.previous,
     state: row.state === 'archived' ? 'archived' : 'open',
+    ...(end === undefined || end === row.id ? {} : { joinedInto: idText(end) }),
     ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
     ...topicAndGoal(storedTopic(row, (object as ObjectDb).body_json)),
     agendas: listed.agendas,
@@ -184,6 +190,7 @@ export async function readAgenda(
     // A reply to the current round is being applied by its raiser: the agenda takes no whole write until it is recorded.
     ...(object.answering === null ? {} : { answering: true as const }),
     ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
+    ...(await joinsOfRead(ctx, row)),
     topic,
     agenda: {
       title: row.title,
@@ -244,20 +251,22 @@ export async function agendasOf(
   // An old item's own ask is a row of this list only when its state is the one asked for (`closed` is every state but open).
   const asked =
     own !== undefined && (state === undefined || (state === 'closed' ? own.state !== 'open' : own.state === state));
-  return agendaPage(ctx, rows as readonly SummaryRow[], limit, asked ? own : undefined, state === 'closed');
+  return await agendaPage(ctx, rows as readonly SummaryRow[], limit, asked ? own : undefined, state === 'closed');
 }
 
 /**
  * One page of summaries from its rows (one more than `limit` says there is a next); an old item's own pending ask leads the open ones.
+ * This is the ONE place a topic's items get their titles from (the topic, its item list, the ferret's own page), so every saved secret is masked
+ * here, in the title as it was written: a topic holds items of several ferrets, and any ferret may read it.
  * The next of a `closed` page is the PLACE of its last row in the closed order (when it ended, then its id), any other page's its id.
  */
-function agendaPage(
+async function agendaPage(
   ctx: TopicsContext,
   rows: readonly SummaryRow[],
   limit: number,
   old: AskDb | undefined,
   closed: boolean,
-): { readonly agendas: readonly AgendaSummary[]; readonly next?: AskId | ClosedCursor } {
+): Promise<{ readonly agendas: readonly AgendaSummary[]; readonly next?: AskId | ClosedCursor }> {
   const now = ctx.deps.clock.now();
   const agendas = rows.slice(0, limit).map(
     (row): AgendaSummary => ({
@@ -273,12 +282,18 @@ function agendaPage(
       at: row.raised_at,
       ...(row.closed_at === null ? {} : { closedAt: row.closed_at }),
       ...(row.close_reason === null ? {} : { closeReason: row.close_reason }),
+      ...(row.theirs === null ? {} : { from: row.theirs }),
     }),
   );
   const own = old !== undefined && isExisting(old) ? [existingSummary(old, now)] : [];
   const last = agendas.at(-1);
+  const listed = [...own, ...agendas];
+  const titles = await maskedTexts(
+    ctx,
+    listed.map(each => each.title),
+  );
   return {
-    agendas: [...own, ...agendas],
+    agendas: listed.map((each, at) => ({ ...each, title: titles[at] ?? '' })),
     ...(rows.length > limit && last !== undefined
       ? { next: closed ? closedCursorOf(last.closedAt ?? last.at, last.id) : last.id }
       : {}),
@@ -304,20 +319,24 @@ export async function agendas(
  * What a topic read lists, from the rows of its own read transaction (`listPlans`): the open agendas first (an old item's own
  * pending ask among them), then the latest closed ones. Each agenda is in one of the two pages, never both.
  */
-function listedAgendas(
+async function listedAgendas(
   ctx: TopicsContext,
   row: AskDb,
   read: readonly (readonly unknown[])[],
   touched: string,
-): { readonly agendas: readonly AgendaSummary[]; readonly moreClosed?: ClosedCursor; readonly updatedAt: string } {
-  const open = agendaPage(
+): Promise<{
+  readonly agendas: readonly AgendaSummary[];
+  readonly moreClosed?: ClosedCursor;
+  readonly updatedAt: string;
+}> {
+  const open = await agendaPage(
     ctx,
     read[0] as readonly SummaryRow[],
     AGENDAS_LISTED,
     row.state === 'open' ? row : undefined,
     false,
   );
-  const closed = agendaPage(ctx, read[1] as readonly SummaryRow[], CLOSED_LISTED, undefined, true);
+  const closed = await agendaPage(ctx, read[1] as readonly SummaryRow[], CLOSED_LISTED, undefined, true);
   const rows = [...(read[0] as readonly SummaryRow[]), ...(read[1] as readonly SummaryRow[])];
   return {
     agendas: [...open.agendas, ...closed.agendas],

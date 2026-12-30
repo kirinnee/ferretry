@@ -7,6 +7,7 @@ import {
   BoardService,
   claimableFrom,
   claimRefusalMessage,
+  nudgeTarget,
 } from '../../../daemon/lib/board/index.ts';
 import { helperRefusal as subFerretRefusal } from '../../../daemon/lib/board/index.ts';
 import { AGENT_ASK, boardTask, FakeParents, MemoryBoardStore, world } from './support.ts';
@@ -396,5 +397,22 @@ describe('the refusal text of a claim', () => {
     should(text).equal(
       'only a ferret below the ferret holding &F3 may claim it (held by sibling); a task held by a ferret outside your lineage is theirs: ask your lead',
     );
+  });
+});
+
+describe('who a message about a task is typed to', () => {
+  it('should be the lead of a helper, a lead itself, and the ferret itself when its lead cannot be read', async () => {
+    // Arrange
+    const unread = { ...DIRECTORY, leadOf: async () => await Promise.reject(new Error('unread')) };
+
+    // Act
+    const results = {
+      helper: await nudgeTarget(DIRECTORY, 'grandchild'),
+      lead: await nudgeTarget(DIRECTORY, 'lead'),
+      unread: await nudgeTarget(unread, 'child'),
+    };
+
+    // Assert
+    should(results).eql({ helper: 'child', lead: 'lead', unread: 'child' });
   });
 });

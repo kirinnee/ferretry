@@ -282,6 +282,20 @@ describe('what goes along', () => {
     expect(w.get('F2').links).toEqual(links({ prs: [pr(1)], commits: ['abc'] }).links);
   });
 
+  test('a word for the merge stays with the old task and is named; the one of the other task counts for what came', async () => {
+    const said = (to: 'built' | 'done') => ({ from: 'work', to, at: '2026-11-01T09:00:00.000Z', by: 'lead' }) as const;
+    const w = joinWorld([
+      task('F8', links({ prs: [pr(1)], onMerge: said('built') })),
+      task('F2', links({ prs: [pr(2)], onMerge: said('done') })),
+    ]);
+    const { left } = await w.join('F8', 'F2');
+    expect(left).toEqual([
+      'What its lead said for the merge of &F8 stays there: say it for &F2 (fy task on-merge F2 built).',
+    ]);
+    expect(w.get('F2').links).toMatchObject({ onMerge: said('done') });
+    expect(w.get('F2').links.prs).toHaveLength(2);
+  });
+
   test('what has no room stays behind and is named, and so does a branch beside the one that is there', async () => {
     const many = Array.from({ length: 64 }, (_, at) => String(at));
     const w = joinWorld([
@@ -530,7 +544,9 @@ describe('nobody is stopped', () => {
     expect(await stand()).toEqual([{ id: 'F2' }, { id: 'F2' }]);
     expect([await w.merges.cameAlong('F2', 'child'), await w.merges.cameAlong('F2', 'worker')]).toEqual([true, false]);
 
+    expect([await w.merges.standsJoined('F8'), await w.merges.standsJoined('F2')]).toEqual([true, false]);
     await w.undo('F8');
+    expect(await w.merges.standsJoined('F8')).toBe(false);
     expect(w.told.slice(2).map(each => each.text)).toEqual(
       Array(2).fill(
         '&F8 stands by itself again, the join into &F2 was taken back. Go on with it where it was: fy task show F8',

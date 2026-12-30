@@ -10,7 +10,7 @@
  *
  * A message that is no reply is returned with only our own parts taken out wherever they stand (a turn of several messages joined).
  */
-import { readOwnerReply, splitBurst, withoutOurParts } from '@ferretry/core-asks/contract/v2';
+import { type OwnerReplyPart, readOwnerReply, splitBurst, withoutOurParts } from '@ferretry/core-asks/contract/v2';
 import { parseMessageAttachments } from '@ferretry/core-mailbox/contract';
 
 /**
@@ -40,12 +40,14 @@ const typedInPiece = (piece: string): string => {
   const reply = readOwnerReply(piece);
   if (reply === undefined || reply.parts.length === 0) return withoutOurParts(piece);
   return reply.parts
-    .map(part =>
-      part.kind === 'done' || part.act?.startsWith('sent,') === true ? wordsOf(part.words) : withoutTicks(part.words),
-    )
+    .map(typedWordsOfPart)
     .filter(words => words !== '')
     .join('\n');
 };
+
+/** The words of ONE reply (one part of a message) that the person typed: the same rule `typedWordsOf` applies to each part, for a caller that needs them part by part. */
+export const typedWordsOfPart = (part: OwnerReplyPart): string =>
+  part.kind === 'done' || part.act?.startsWith('sent,') === true ? wordsOf(part.words) : withoutTicks(part.words);
 
 /**
  * The words of a message that the person typed: the files list off first, then the item's lines, a form's fields and a list's steps. `''` for a
