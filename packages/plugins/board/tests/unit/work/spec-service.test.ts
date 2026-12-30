@@ -1624,6 +1624,19 @@ describe('SpecService: who says yes is the lead’s choice (docs/board.md "Who s
     await world.spec.approve(F1, { version: 1 }, OWNER);
     should(stored(world, F1).work.spec?.approved?.via).equal('owner');
     should(world.raised.closed).deepEqual([{ entry: 'spec:F1:v1', reason: 'approved' }]);
+    const two = await written({ seen: { item: 'A12', alsoAsks: 'Build it?' } });
+    should(two.answer.next).containEql('that item asks "Build it?" of its own beside it');
+    should(two.answer.next).containEql('If the choice is not really theirs, say yes yourself (fy task approve F1)');
+  });
+
+  it('should leave the question where it is when the lead’s yes is about another version, or comes a second time', async () => {
+    const { world } = await written();
+    should((await refusal(world.spec.approve(F1, { version: 9 }, LEAD))).code).equal('version-conflict');
+    should(await world.asked('spec:F1:v1')).equal('A1');
+    should(world.raised.closed).be.empty();
+    await world.spec.approve(F1, {}, LEAD);
+    should((await refusal(world.spec.approve(F1, {}, LEAD))).message).containEql('has no spec waiting for a yes');
+    should(world.raised.closed.filter(each => each.reason === 'withdrawn')).have.length(1);
   });
 
   it('should refuse the lead’s yes to each of the four, wherever it is said', async () => {
@@ -1779,6 +1792,50 @@ describe('SpecService: who says yes is the lead’s choice (docs/board.md "Who s
       await world.spec.write(F1, { markdown: spec(record, { Goal: 'smaller' }) }, LEAD);
       await refusedAsHis(world);
     }
+  });
+
+  it('should put a yes the task did not move with back the same way, and say on the task why it counts no more', async () => {
+    const { world } = await written();
+    await world.spec.approve(F1, {}, LEAD);
+    const at = stored(world, F1);
+    world.store.cards.set(F1, { ...at, work: { ...at.work, stage: 'spec' } });
+    const press = { version: 1, yes: false, words: 'smaller', after: 'A1' } as const;
+    should(await world.spec.pressedLate(F1, press, OWNER, 'late-1')).deepEqual({ ask: 'A2' });
+    should(stored(world, F1).work.spec?.approved).equal(undefined);
+    should(last(world)).containEql('in the moment its lead said yes: that yes counts no more');
+  });
+
+  it('should ask the owner to press again when the task went on meanwhile, or the question could not be put up', async () => {
+    const press = { version: 1, yes: false, words: 'smaller', after: 'A1' } as const;
+    const moved = (await written()).world;
+    await moved.spec.approve(F1, {}, LEAD);
+    const get = moved.store.get.bind(moved.store);
+    moved.store.get = async id => {
+      const task = await get(id);
+      moved.store.cards.set(F1, atSpec(record, {}, { spec: stored1(spec(record), 2) }));
+      return task;
+    };
+    should((await refusal(moved.spec.pressedLate(F1, press, OWNER, 'late-1'))).code).equal('version-conflict');
+    should(stored(moved, F1).work.spec?.version).equal(2);
+
+    const { world } = await written({ askedAnewFails: 'asks is away' });
+    await world.spec.approve(F1, {}, LEAD);
+    const failed = await world.spec.pressedLate(F1, press, OWNER, 'late-1').catch((error: unknown) => error);
+    should(failed).be.instanceOf(BoardUnavailableError);
+    should((failed as Error).message).containEql('press again in a moment');
+  });
+
+  it('should note no wait for the owner on a task that left its plan while they were being asked', async () => {
+    const world = workWorld([atSpec(record, {}, { spec: stored1(spec(record)) })], {
+      whileAsking: () => {
+        const at = stored(world, F1);
+        world.store.cards.set(F1, { ...at, work: { ...at.work, stage: 'parked' } });
+      },
+    });
+    await world.spec.arrived(F1, LEAD);
+    should(world.raised.approvals).have.length(1);
+    should(stored(world, F1).work.stage).equal('parked');
+    should(stored(world, F1).worldBlocks ?? []).be.empty();
   });
 
   it('should only keep and tell the words of a late yes, or of a late answer about work that has ended', async () => {
