@@ -53,6 +53,19 @@ describe('a task that was joined into another one and has left the store since',
 
     expect(told.joinedFrom ?? []).toEqual([]);
   });
+
+  test('one that is there but cannot be read is left out too, and the others of that task are told', async () => {
+    const w = joinWorld([task('F8'), task('F9'), task('F2')]);
+    await w.join(['F8', 'F9'], 'F2');
+    const many = w.store.many.bind(w.store);
+    // The store leaves out a row it cannot read; the record of its join stands.
+    w.store.many = async ids => (await many(ids)).filter(each => each.id !== 'F8');
+
+    const told = (await w.merges.told({ card: w.get('F2') as never })).card;
+
+    expect(told.joinedFrom?.map(each => each.id as string)).toEqual(['F9']);
+    expect(w.warnings).toEqual([]);
+  });
 });
 
 describe('more than one ferret stands on the task that is joined', () => {
