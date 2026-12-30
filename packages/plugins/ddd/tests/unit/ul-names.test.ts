@@ -32,7 +32,7 @@ const names = () => {
   const kept = new Map<string, Mark>([
     ['F1', { contexts: [orders], crossings: [{ context: 'Stock', why: 'needs the free amount' }], topic: 'A7' }],
     ['F2', { contexts: [stock], crossings: [], topic: 'A7' }],
-    ['A5', { contexts: [orders, stock, payments], crossings: [] }],
+    ['A5', { contexts: [orders, stock], crossings: [] }],
     ['A8', { contexts: [payments], crossings: [] }],
   ]);
   const book = new MarkBook({ all: async () => kept, write: async () => undefined, remove: async () => undefined });
