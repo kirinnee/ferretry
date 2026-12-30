@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { parseRuleFlag } from '../../cli/lib/watch-commands.ts';
 import { restartLine } from '../../daemon/lib/watch/wake.ts';
 import { spec } from '../support/watch-rig.ts';
+// A real shell is a real process: this file is of the integration tier. The same line is run through the real `fy` in shown-commands-run.test.ts.
 
 const NOW = Date.parse('2026-12-30T12:00:00Z');
 
@@ -18,7 +19,7 @@ const wordsOf = (line: string): string[] => {
 const flagValues = (words: readonly string[], flag: string): string[] =>
   words.flatMap((word, at) => (word === flag ? [words[at + 1] ?? ''] : []));
 
-describe('the line of a watch to start anew', () => {
+describe('the line of a watch to start anew, through a real shell', () => {
   const TARGET = 'grep "a b" x | wc -l $HOME `echo hi` $(id) ${secret:MADE_UP} it\'s';
   const full = spec({
     probe: { kind: 'command', target: TARGET, timeoutSec: 20 },
