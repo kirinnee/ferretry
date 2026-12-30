@@ -76,3 +76,10 @@
   border-inline-start: 2px solid color-mix(in srgb, var(--card) 62%, transparent);
   white-space: pre-line;
 }
+/* Less air over the first box and between the cards and the row of tabs (the words under them come into the first screen of a phone): 8 px over the box, 4 px over the tabs. */
+.fy-ask-sheet > .fy-ask-parts:has(> .fy-item-cards:first-child) {
+  padding-top: 10px;
+}
+.fy-item-cards ~ .fy-item {
+  margin-top: -4px;
+}
