@@ -76,9 +76,10 @@ describe('with the Board on', () => {
   });
   afterAll(async () => await at?.daemon.dispose());
 
-  it('the line of others names the topic, the item goes on it, its answer goes to the one that asked; the same words from the other are an item of its own', async () => {
+  it('a ferret reads the topic of the other in the list of topics, its item goes on it, its answer goes to the one that asked; the same words from the other are an item of its own', async () => {
     const shop = await at.topic('pf-amber', 'Second shop');
-    expect(await at.ran('pf-birch', 'agenda', 'all')).toContain('Second shop');
+    expect(await at.ran('pf-birch', 'topic', 'ls')).toContain('Second shop');
+    expect(await at.ran('pf-birch', 'agenda', 'all')).not.toContain('Second shop');
     const made = await at.ran(
       'pf-birch',
       'agenda',

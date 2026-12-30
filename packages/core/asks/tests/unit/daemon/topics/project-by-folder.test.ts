@@ -187,13 +187,12 @@ const NOT_ITS_TOPIC =
   /neither the owner nor the lead of|is no topic of a ferret of your project|you work in no project this machine knows of/u;
 
 describe('what needs one project, for ferrets whose record names only a folder', () => {
-  test('an item goes on the topic of a ferret of the same folder, and the line of others names that topic', async () => {
+  test('an item goes on the topic of a ferret of the same folder', async () => {
     const shop = await topicOf('amber', 'Second shop');
     expect(await said(itemOn('birch', shop, 'Awning for the front'))).toBe('done');
-    expect((await topics.ownTopics('birch'))?.others?.topics.map(each => each.title)).toContain('Second shop');
   });
 
-  test('refused, and not told of: another folder, two loose folders, a helper put into the other project’s checkout, a silent Board', async () => {
+  test('refused: another folder, two loose folders, a helper put into the other project’s checkout, a silent Board', async () => {
     const flour = await topicOf('cedar', 'Flour');
     const loose = await topicOf('dune', 'Loose ends');
     for (const [ferret, topic] of [
@@ -207,15 +206,11 @@ describe('what needs one project, for ferrets whose record names only a folder',
         ferret,
         expect.stringMatching(NOT_ITS_TOPIC),
       ]);
-      expect(JSON.stringify((await topics.ownTopics(ferret))?.others ?? {})).not.toContain(
-        topic === flour ? 'Flour' : topic === loose ? 'Loose ends' : 'Shelves',
-      );
     }
     board = 'unavailable';
     topics = daemonTopics();
     const lamps = await topicOf('amber', 'Lamps');
     expect(await said(itemOn('birch', lamps, 'Which lamp'))).toMatch(NOT_ITS_TOPIC);
-    expect((await topics.ownTopics('birch'))?.others).toEqual({ count: 0, topics: [] });
   });
 
   test('a folder that is made a project counts at once, with no restart, and one that is no project any more within a minute', async () => {
