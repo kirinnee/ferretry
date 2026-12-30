@@ -538,26 +538,27 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * `awaiting_user` for an interactive pane handed back to its person). A closed gate answers before anything is read.
    * `cause` is the caller's word for why (only voice mode's `speech-wins`), recorded at the instant before the key. While
    * the stop is under way it counts as a person's, the side that presses nothing; a stop that was refused rewound
-   * nothing, so the stop recorded before it stands again.
+   * nothing, so the stop recorded before it stands again. `byOwner`: their next words then go before a ferret's waiting letter.
    */
   const interruptOutcome = async (
     ferret: string,
     cause?: InterruptCause,
     options?: InterruptOptions,
+    byOwner = false,
   ): Promise<{ readonly view: SessionView; readonly pressed: boolean }> => {
     if (!gate.interrupt) return pending(INTERRUPT_UNAVAILABLE);
     const id = parseSessionId(ferret);
     const at = Date.parse(clock.now());
-    const before = stops.stopped(id, at, undefined);
+    const before = stops.stopped(id, at, undefined, byOwner);
     const after = await interrupts.interrupt(id, options).catch((error: unknown) => {
       stops.restore(id, before);
       return sendRefusal(error);
     });
-    stops.stopped(id, at, cause);
+    stops.stopped(id, at, cause, byOwner && after.pressed);
     return { view: { id: after.id, status: after.status, turn: after.turn, health: 'idle' }, pressed: after.pressed };
   };
-  const interruptFerret = async (ferret: string, cause?: InterruptCause): Promise<SessionView> =>
-    (await interruptOutcome(ferret, cause)).view;
+  const interruptFerret = async (ferret: string, cause?: InterruptCause, byOwner = false): Promise<SessionView> =>
+    (await interruptOutcome(ferret, cause, undefined, byOwner)).view;
   /**
    * Whether a send may be typed at all, before its text is prepared, opened or kept (a repeat of a kept id is answered
    * without it). A closed gate refuses it. A send-now is refused while the interrupt gate is closed, as it presses a stop
@@ -1479,7 +1480,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
       clock,
       // One pending look per ferret, on its own scheduler: the tracker's keeps its own one pending look per ferret.
       scheduler: new ClockSendScheduler(kernel.clock),
-      view: async id => await new SendPathDeliveryView(sendRepository, lookAtPane, { launching: () => false }).view(id),
+      view: async id =>
+        await new SendPathDeliveryView(sendRepository, lookAtPane, { launching: () => false }, stops).view(id),
       transport: new SendPathQueueTransport(
         {
           type: async (id, request) => {
