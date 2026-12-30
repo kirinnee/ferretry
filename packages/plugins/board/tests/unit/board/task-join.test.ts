@@ -650,7 +650,7 @@ describe('taking a join back', () => {
     // It holds the old task now, and the old one waits on it: neither goes back.
     put('F8', { ...parents('F5'), ...waits('F15') });
     put('F2', {
-      ...links({ prs: [pr(1, { state: 'merged' }), pr(2), pr(2), pr(9)], commits: ['new'] }),
+      ...links({ prs: [pr(1, { state: 'merged' }), pr(2), pr(2, { specVersion: 2 }), pr(9)], commits: ['new'] }),
     });
     const { left } = await w.undo('F8');
 

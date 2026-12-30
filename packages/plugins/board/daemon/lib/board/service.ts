@@ -744,7 +744,10 @@ export class BoardService {
         await refuseArchived(this.ports.archived, current.projectId);
         // Its own ferret says done while the planner lets it wait for a slot: every rule below judges it as the task at work that it is.
         const task = effectiveAssignee(current) === ferret ? backAtWork(current) : current;
-        const context = await this.context(task, caller);
+        const own = await this.context(task, caller);
+        // One that came with a task that was joined into this one says here what it did, and ends nothing by it.
+        const along = own.standing === 'reader' && (await this.ports.cameAlong?.(current.id, ferret)) === true;
+        const context = along ? { ...own, standing: 'assignee' as const } : own;
         // The done of an older Board stands there already, as a note that moved nothing: it is not written twice.
         const noted =
           still !== undefined && isOnlyNoted(current, ferret)
@@ -753,9 +756,8 @@ export class BoardService {
         // A quick task (a ferret started it without triage) has no spec to finish by: its helper's done builds and finishes it when
         // nothing holds it, and is recorded while a PR or a dependency does (`recorded-done.ts`).
         // Nothing holds a lead's own done: only a helper's is a report, where somebody still has to look.
-        const reports = context.helper && context.standing === 'assignee';
+        const reports = own.helper && own.standing === 'assignee';
         const unseen = reports && (await this.ports.unseen?.(noted)) === true;
-        const along = context.standing === 'reader' && (await this.ports.cameAlong?.(current.id, ferret)) === true;
         const answered = doneWithWords(noted, message, context.now, ferret);
         // A Discovery ends by the word of the ferret that holds it, with what it found.
         const silent =
