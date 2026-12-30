@@ -13,7 +13,6 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import { deliveryText, type ReplyItem } from '@ferretry/core-asks/contract/v2';
-import { queuedMessageInstruction, turnFileInstruction } from '../../../core/mailbox/contract/turn-handoff.ts';
 import { chatUrl } from './bad-network/chat.ts';
 import { TALK_FERRET } from './bad-network/talk.ts';
 import { startWorld, type World } from './bad-network/world.ts';
@@ -65,6 +64,12 @@ const REPLY = deliveryText(
   undefined,
   item,
 );
+
+/** The two pointer lines the daemon types (core/mailbox/contract/turn-handoff.ts owns them; the chat reads them whole): said here again as text. */
+const turnFileInstruction = (file: string): string =>
+  `Read the file ${file} now, then carefully follow every instruction inside it. This is your complete task for this turn.`;
+const queuedMessageInstruction = (file: string): string =>
+  `Read the queued message file at ${file} completely now, then follow every instruction inside it.`;
 
 const sessionDir = (): string => join(world.daemon.home, 'state', 'sessions', TALK_FERRET);
 let freeFile = '';
