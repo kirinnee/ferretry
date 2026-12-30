@@ -173,6 +173,7 @@ async function insertObjectOf(
       ...who,
       ...(options.about === undefined ? {} : { about: options.about }),
       at,
+      closesAtOnce: stood !== undefined,
       ...(options.raiseKey === undefined ? {} : { raiseKey: options.raiseKey }),
     }),
     ...(options.offer === undefined ? [] : insertOffers(options.offer, id)),
