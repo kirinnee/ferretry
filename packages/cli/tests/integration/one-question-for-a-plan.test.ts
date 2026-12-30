@@ -129,7 +129,7 @@ it('the owner answers the item, its ferret closes it: the plan is let go and sta
   expect((await daemon.fy('f1', ['agenda', 'done', host])).code).toBe(0);
   // It is seen on an item only, so it is no row by itself.
   expect([await fresh(), await actsOf(host)]).toEqual([[], []]);
-  expect((await add('Elm door, the plan', [...gotIt(), links(id)])).code).toBe(0);
+  expect((await add('Which paint it gets', [...gotIt(), links(id)])).code).toBe(0);
   const [next] = await fresh();
   expect((await actsOf(next?.id ?? '')).map(act => act.thing)).toEqual([id]);
 });
