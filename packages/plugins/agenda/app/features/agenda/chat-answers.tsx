@@ -177,7 +177,7 @@ function Answers({
   const press = (send: (said: string) => Promise<void>): void => {
     if (giving.current) return;
     const said = boxWords(chatBox(), true);
-    const held = anew.holds() ?? boxHolds(chatBox(), true) ?? tooLong(said);
+    const held = anew.holds() ?? boxHolds(chatBox(), true) ?? tooLong(said, true);
     if (held !== undefined) {
       onRefused({ title, message: held });
       return;

@@ -45,10 +45,10 @@ export const emptyBoxOf = (box: Box, files: boolean, said: string): void => {
 };
 
 /** Why these words cannot be an answer: by how much they are too long. Nothing is ever cut. */
-export const tooLong = (said: string): string | undefined =>
+export const tooLong = (said: string, inChat = false): string | undefined =>
   said.length <= FORM_ANSWER_LIMIT
     ? undefined
-    : `That is ${String(said.length - FORM_ANSWER_LIMIT)} characters too long for an answer. Make it shorter, or take “Reply to” off to send it as a message.`;
+    : `That is ${String(said.length - FORM_ANSWER_LIMIT)} characters too long for an answer. Make it shorter, or ${inChat ? 'send it as a message first' : 'take “Reply to” off to send it as a message'}.`;
 
 /** A reply with the words of the message box in it. Words alone stay words: never a pick, never an answered form. */
 export const withWords = (reply: AgendaRoundReply, text: string): AgendaRoundReply =>

@@ -639,6 +639,15 @@ describe('what stands in the box', () => {
     expect(touched).toEqual(['replaceDraft']);
   });
 
+  it('too long for an answer: nothing is sent, and it says what this box can do', async () => {
+    boxOf({ draft: 'x'.repeat(2_050) });
+    const world = worldOf([question()]);
+    const root = await draw(world);
+    await click(root, answer('choice-0'));
+    expect(world.sent).toEqual([]);
+    expect(refusedWords(root)).toContain('Make it shorter, or send it as a message first.');
+  });
+
   it('what was typed after the press stays: only the words that went leave the box', async () => {
     const state = { draft: 'and buy bread' };
     boxOf(state);

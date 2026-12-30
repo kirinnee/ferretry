@@ -29,6 +29,7 @@ afterEach(async () => {
   await page?.mounted.unmount();
   page?.release();
   page = undefined;
+  answeredNotice.leftIt();
   answeredNotice.clear();
   globalThis.localStorage.clear();
   window.history.replaceState(null, '', '/');

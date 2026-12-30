@@ -1404,6 +1404,18 @@ export function AskPage({
    * the first tab, whole and not to be read past. The same rule (`saysHeavy`) that keeps such a question out of the chat decides.
    */
   const heavy = after !== undefined && saysHeavy([after]);
+  /** Said by the answers before the press, as over the chat's box: a press on one takes the words that stand in the box along. */
+  const wordsGoAlong =
+    wordsAnswer &&
+    mayAnswer &&
+    canType &&
+    sendable &&
+    !asking &&
+    choices.length > 0 &&
+    heldPick === null &&
+    wantedNow === undefined &&
+    readyRound?.wordsWith === undefined &&
+    heard.trim() !== '';
   const note = (
     <>
       {open && !mayAnswer && !heldChange ? (
@@ -1472,6 +1484,11 @@ export function AskPage({
           >
             {leftHere === readyRound.etag ? 'Take them along' : 'Leave them here'}
           </Button>
+        </p>
+      ) : null}
+      {wordsGoAlong ? (
+        <p className="fy-ask-page__line" data-ask-words-go="go" role="status">
+          Your words go with your answer.
         </p>
       ) : null}
       {heldPick === null || !open || readyRound?.etag !== heldPick.etag ? null : (
