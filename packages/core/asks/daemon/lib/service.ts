@@ -85,6 +85,9 @@ import {
   WARDEN_RAISER,
   doneStepsOf,
   deliveryText,
+  itemOfAsk,
+  itemOfRound,
+  type ReplyItem,
   type StepsNote,
 } from '../../contract/v2/index.ts';
 import { AskSearch, FindReader } from '../find/index.ts';
@@ -777,7 +780,7 @@ export class AsksService {
             const answer: AnswerInput = { effect: 'dismiss' };
             const act = this.#act0(by, requestId, row, answer, at);
             statements.push(...insertAct(act));
-            outbox.push(...this.#deliver(row, by, act.answerId, answer));
+            outbox.push(...this.#deliver(row, by, act.answerId, answer, undefined, undefined, undefined, await this.#itemOf(row)));
           }
           // The receipt keeps whether this request took effect, so an identical retry answers the same and a different request never borrows it.
           return { statements, changes: [mark(row.id)], outbox, result: { consumed: true } };
@@ -1418,6 +1421,8 @@ export class AsksService {
     fields?: readonly AgendaFormField[],
     steps?: StepsNote,
     choiceLabel?: string,
+    /** What the item asked, as it stands in the text the ferret is told (`reply-part.ts`). */
+    item?: ReplyItem,
   ): NonNullable<Decision['outbox']>[number][] {
     if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
     if (row.kind === 'notice' && answer.effect === 'done' && (answer.text ?? answer.choice) === undefined) return [];
@@ -1429,7 +1434,7 @@ export class AsksService {
           ferret: row.from_ferret,
           // "No answer is needed" is nothing to do: it waits for a ferret that is stopped and never starts it.
           ...(answer.effect === 'dismiss' ? { hold: true } : {}),
-          text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields, steps, choiceLabel),
+          text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields, steps, choiceLabel, item),
         }),
       },
     ];
@@ -1485,7 +1490,7 @@ export class AsksService {
           ...talk,
         ],
         changes: [mark(row.id)],
-        outbox: this.#deliver(row, by, act.answerId, answer),
+        outbox: this.#deliver(row, by, act.answerId, answer, undefined, undefined, undefined, await this.#itemOf(row)),
       };
     // A late allow to an expired Request (the topics service decides that): recorded for its raiser, who raises it again. The raiser's `apply` never runs.
     if (answer.effect === 'ask-again') {
@@ -1500,6 +1505,7 @@ export class AsksService {
         await this.#formFields(row, answer),
         await this.#stepsNote(row, answer),
         await this.#choiceLabel(row, answer),
+        await this.#itemOf(row),
       );
     }
     if (answer.effect === 'needs-info')
@@ -1511,7 +1517,7 @@ export class AsksService {
           ...(row.kind === 'agenda' ? [restHung(row.id)] : []),
         ],
         changes: [mark(row.id)],
-        outbox: this.#deliver(row, by, act.answerId, answer),
+        outbox: this.#deliver(row, by, act.answerId, answer, undefined, undefined, undefined, await this.#itemOf(row)),
       };
     // A reply to a ONE-OFF agenda (raise key `oneoff:…`) is the owner's own acknowledgement of a notice about something that lives with its
     // producer: it is recorded here and the raiser's `apply` never runs (a source that refuses every answer, as Vault does for its inputs,
@@ -1527,6 +1533,7 @@ export class AsksService {
         await this.#formFields(row, answer),
         await this.#stepsNote(row, answer),
         await this.#choiceLabel(row, answer),
+        await this.#itemOf(row),
       );
     const applying: ApplyingAnswer = {
       answerId: act.answerId,
@@ -1577,6 +1584,7 @@ export class AsksService {
       await this.#formFields(row, answer),
       await this.#stepsNote(row, answer),
       await this.#choiceLabel(row, answer),
+      await this.#itemOf(row),
     );
   }
 
@@ -1613,6 +1621,7 @@ export class AsksService {
     fields?: readonly AgendaFormField[],
     steps?: StepsNote,
     choiceLabel?: string,
+    item?: ReplyItem,
   ): Decision {
     return {
       statements: [
@@ -1630,7 +1639,7 @@ export class AsksService {
         ...(row.kind === 'agenda' ? [restHung(row.id)] : []),
       ],
       changes: [mark(row.id)],
-      outbox: this.#deliver(row, by, act.answerId, answer, fields, steps, choiceLabel),
+      outbox: this.#deliver(row, by, act.answerId, answer, fields, steps, choiceLabel, item),
       answered: { answerId: act.answerId, raiser: row.raiser },
     };
   }
@@ -1670,6 +1679,34 @@ export class AsksService {
    * The LABEL of the option an agenda's current round offered and the owner picked, for the words a ferret is told (`500 dollars (option-1)`): the
    * stored answer keeps the id, which is what every yes is compared with. None for any other reply, or an id the round does not offer.
    */
+  /**
+   * The item as the device made its text of the press: ONE function in the contract (`itemOfRound` over an agenda and its page, `itemOfAsk` over any
+   * other ask), from what the daemon holds, so the machine's text and the device's are the same words.
+   */
+  async #itemOf(row: AskDb): Promise<ReplyItem | undefined> {
+    if (row.kind === 'agenda') {
+      const object = await this.#deps.store.one<ObjectDb>(planObject(row.id));
+      if (object === undefined || object === null) return undefined;
+      const document = JSON.parse(object.body_json) as { whereWeAre?: string; rounds?: never; page?: never };
+      if (document.rounds === undefined) return undefined;
+      return itemOfRound(
+        idText(row.id),
+        row.title,
+        { premise: row.why, whereWeAre: document.whereWeAre ?? '', context: row.context ?? undefined, rounds: document.rounds },
+        document.page,
+      );
+    }
+    const readList = <T>(json: string | null): readonly T[] | undefined => (json === null ? undefined : (JSON.parse(json) as readonly T[]));
+    return itemOfAsk({
+      id: idText(row.id),
+      title: row.title,
+      kind: row.kind,
+      why: row.why,
+      options: readList<{ label: string }>(row.options_json),
+      fields: readList<{ label: string; options?: readonly { label: string }[] }>(row.fields_json),
+    });
+  }
+
   async #choiceLabel(row: AskDb, answer: AnswerInput): Promise<string | undefined> {
     if (row.kind !== 'agenda' || answer.effect !== 'choose' || answer.choice === undefined) return undefined;
     const object = await this.#deps.store.one<ObjectDb>(planObject(row.id));
@@ -1880,6 +1917,7 @@ export class AsksService {
       await this.#formFields(row, pending.answer),
       await this.#stepsNote(row, pending.answer),
       await this.#choiceLabel(row, pending.answer),
+      await this.#itemOf(row),
     );
     const done = unwrap(
       await this.#deps.store.commit({

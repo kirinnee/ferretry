@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { ANSWER_ON_ITEM, ASK_REFERENCE_SIGIL, ownerAsks, parseAgendaMessage } from '@ferretry/core-asks/contract/v2';
+import {
+  ANSWER_ON_ITEM,
+  ASK_REFERENCE_SIGIL,
+  ownerAsks,
+  parseAgendaMessage,
+  withoutOurParts,
+} from '@ferretry/core-asks/contract/v2';
 import { parseHandoffPointer, type TranscriptEvent } from '@ferretry/plugin-conversation/contract';
 
 /**
@@ -413,7 +419,8 @@ async function answeredWithTypedWords(
   opener: string,
   typedOn: (item: string) => Promise<string | undefined>,
 ): Promise<boolean> {
-  const delivered = DELIVERED_ANSWER.exec(opener);
+  // What the item asked is ours, wherever it stands in the text: the words are what is left.
+  const delivered = DELIVERED_ANSWER.exec(withoutOurParts(opener));
   if (delivered?.[1] !== undefined) {
     const typed = squeezed((await typedOn(delivered[1]).catch(() => undefined)) ?? '');
     if (typed.split(' ').length >= HELD_WORDS_MIN && borderHeld(squeezed(delivered[2] ?? ''), typed)) return true;

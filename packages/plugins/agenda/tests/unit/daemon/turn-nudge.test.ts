@@ -1296,6 +1296,22 @@ describe('the turn-end check stays for a turn of several messages and for words 
         expect(await run(inline(choice))).toEqual([]);
       });
 
+      test('what the item asked is ours: the words the check reads are the ones above it, and a question that repeats the typed words is no proof', async () => {
+        const item = {
+          id: 'A2',
+          title: 'Which region?',
+          questions: [{ question: `Did you say: ${TYPED}`, choices: [{ id: 'yes', label: 'Yes' }] }],
+        };
+        const pressOnly = deliveryText('^A2', 'Which region?', { effect: 'choose', choice: 'yes' }, 'host', undefined, undefined, undefined, item);
+        // The owner typed nothing here; only the ferret's own question holds the words: the check must not take them for the owner's.
+        expect(await run({ ...inline(pressOnly), typedOn: typed })).toEqual([]);
+        const withWords = deliveryText('^A2', 'Which region?', { effect: 'choose', choice: 'yes', text: TYPED }, 'host', undefined, undefined, undefined, item);
+        expect(await run({ ...inline(withWords), typedOn: typed })).toHaveLength(1);
+        // Words alone (the item's text-only answer), with the item below them: the same.
+        const alone = deliveryText('^A2', 'Which region?', { effect: 'done', text: TYPED }, 'host', undefined, undefined, undefined, item);
+        expect(await run({ ...inline(alone), typedOn: typed })).toHaveLength(1);
+      });
+
       test('only the owner: a lead’s answer and a dismissal say nothing', async () => {
         const lead = deliveryText('^A2', 'Which region?', { effect: 'choose', choice: 'yes', text: TYPED }, 'lilian');
         const dismissed = deliveryText('^A2', 'Which region?', { effect: 'dismiss', text: TYPED }, 'host');
