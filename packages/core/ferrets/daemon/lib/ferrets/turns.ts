@@ -1,5 +1,4 @@
 import type { FerretId, FerretPrompt, FerretState, FerretTurnAuthor, FerretTurns } from '../../../contract/index.ts';
-import { queuedPayloadFile } from '../protocol/turn-handoff.ts';
 import type { FerretsCore } from './core.ts';
 
 /**
@@ -34,11 +33,7 @@ export async function turns(
     ...(queued === undefined
       ? {}
       : {
-          writeQueued: async (sendId: string, payload: string) => {
-            if (queuedPayloadFile(sendId) === undefined)
-              throw new Error('a send id outside the queued-message grammar names no file');
-            return await queued(ferret, payload, sendId);
-          },
+          writeQueued: async (sendId: string, payload: string) => await queued(ferret, payload, sendId),
         }),
     ...(readQueued === undefined ? {} : { readQueued: async (sendId: string) => await readQueued(ferret, sendId) }),
     ...(attachmentsFolder === undefined ? {} : { attachmentsFolder: async () => await attachmentsFolder(ferret) }),

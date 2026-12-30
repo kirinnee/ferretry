@@ -1,4 +1,5 @@
-import { milliseconds } from '@ferretry/std';
+import { milliseconds, seconds } from '@ferretry/std';
+import type { JobsUnderMoves } from '../../../contract/index.ts';
 import type { LoginsDaemonContext } from '../health/index.ts';
 import { StateNoticeMemory } from './memory.ts';
 import { LoginNotices, type LoginNoticesDeps } from './service.ts';
@@ -20,6 +21,25 @@ const NOTICE_PASS_INTERVAL_MS = 5 * 60_000;
  */
 const SUBSCRIPTION_REMINDERS_ENABLED = false;
 
+type AskOfJobs = () => Promise<JobsUnderMoves | undefined>;
+
+/** How long the plugin that moves ferrets may take to say what the settings say of background jobs: it reads one file. */
+const JOBS_ANSWER = seconds(5);
+
+/** Its answer, or none when it takes too long: a question nobody ever answers holds no notice. */
+async function answerInTime(
+  clock: LoginsDaemonContext['kernel']['clock'],
+  ask: AskOfJobs,
+): Promise<JobsUnderMoves | undefined> {
+  const late = Promise.withResolvers<JobsUnderMoves | undefined>();
+  const cancel = clock.after(JOBS_ANSWER, () => late.resolve(undefined));
+  try {
+    return await Promise.race([ask(), late.promise]);
+  } finally {
+    cancel();
+  }
+}
+
 /**
  * The "a login ended" notice's registration seam: ONE machine agenda item per login and sign-in, edited and never
  * duplicated, closed when the login is signed in again, plus the once-only token reminder.
@@ -28,8 +48,9 @@ export function registerNotices(
   context: LoginsDaemonContext,
   reader: LoginNoticeReader,
   computer: Required<Pick<LoginNoticesDeps, 'noLoginEver' | 'noticesShown'>>,
-): LoginNotices {
+): { readonly notices: LoginNotices; readonly jobsUnderMoves: (ask: AskOfJobs) => void } {
   const { clock, jobs, log, state } = context.kernel;
+  let aboutJobs: AskOfJobs | undefined;
   const notices = new LoginNotices({
     asks: () => context.uses.asks.current(),
     reader,
@@ -38,6 +59,7 @@ export function registerNotices(
     ...computer,
     warn: (message, fields) => log.warn(message, fields),
     subscriptionReminders: SUBSCRIPTION_REMINDERS_ENABLED,
+    aboutJobs: () => aboutJobs,
   });
   jobs.add({
     id: LOGIN_NOTICES_JOB,
@@ -46,5 +68,12 @@ export function registerNotices(
       await notices.reconcile(signal);
     },
   });
-  return notices;
+  return {
+    notices,
+    // The answer comes after the first pass of a start: look again now, not in five minutes.
+    jobsUnderMoves: ask => {
+      aboutJobs = async () => await answerInTime(clock, ask);
+      jobs.kick(LOGIN_NOTICES_JOB);
+    },
+  };
 }

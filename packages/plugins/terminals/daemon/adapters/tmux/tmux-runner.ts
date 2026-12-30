@@ -12,6 +12,7 @@ import {
   type RunnerComposerCleared,
   type RunnerComposerSubmitted,
   type RunnerHeldAt,
+  type RunnerDescendant,
   type RunnerPaneIdentity,
   type RunnerPaneObservation,
   type RunnerReplyPane,
@@ -63,7 +64,14 @@ import { paneBlockingPermission } from '../../lib/tmux/permission-prompt.ts';
 import { LaunchGuardRefusal, RealHarnessRefusedError, type TmuxLaunchGuard } from '../../lib/tmux/harness-guard.ts';
 import { TMUX_PROGRAM } from './kernel-tmux-process.ts';
 import { ENVIRONMENT_NAME, type ServerLauncher, TmuxServerLauncher } from './server-launch.ts';
-import type { DoomedProcess, ProcessSnapshot } from './session-tree-end.ts';
+import {
+  DEFAULT_TREE_END_TIMES,
+  type DoomedProcess,
+  endFromTheTop,
+  nameDoomed,
+  type ProcessSnapshot,
+  StillRunningError,
+} from './session-tree-end.ts';
 import { SessionStop } from './session-stop.ts';
 import { captureFrame, ComposerUnconfirmedError, type DeliverySleep } from './composer-fill.ts';
 import { observePane } from './pane-observation.ts';
@@ -721,6 +729,80 @@ export class TmuxRunner implements Runner {
       if (code === 'ESRCH' || code === 'EPERM') return false;
       throw error;
     }
+  }
+
+  /**
+   * Ends the named descendants of this pane, each with all it started and from the top down, so that no shell goes on with the next command
+   * of its line, over the very steps a stop of the pane takes (`session-tree-end.ts`): SIGTERM, then SIGKILL, every one by number and start with a fresh read right before each signal, never a
+   * protected process, another ferret's, or a program of the person's own. The proof that a target stands below THIS pane is
+   * {@link signalDescendant}'s. No scope is swept: what is not below a proved target is not this call's.
+   */
+  async endDescendants(
+    handle: RunnerHandle,
+    targets: readonly RunnerDescendant[],
+    ferret: FerretId,
+  ): Promise<readonly number[]> {
+    const every = targets.map(target => target.pid);
+    const host = this.options.processes;
+    // The type says the ferret is there; a caller that is not typed must not turn "no ferret" into "any ferret".
+    if (host === undefined || (ferret as FerretId | undefined) === undefined) return every;
+    const pane = await this.identify(handle, ferret);
+    if (pane === undefined || pane === 'gone' || pane.pid === undefined || pane.processStart === undefined)
+      return every;
+    const root = pane.pid;
+    const chain = await host.protectedPids();
+    const tree = await host.tree(root);
+    if (tree.kind !== 'read' || String(await host.startOf(root)) !== pane.processStart) return every;
+    const proved = targets.flatMap(({ pid, start }): DoomedProcess[] => {
+      const row = tree.rows.find(candidate => candidate.pid === pid && String(candidate.start) === start);
+      return row === undefined || pid <= 1 || pid === root || chain.includes(pid) ? [] : [{ pid, start: row.start }];
+    });
+    const name = async (roots: readonly DoomedProcess[]) => await nameDoomed(host, roots, undefined, ferret);
+    // A naming that fails here fails the call: no signal went out yet.
+    const doomed = await name(proved);
+    // FROM HERE ON IT NEVER THROWS: a signal may have gone out, and "it failed" would be read as "nothing was stopped".
+    const unended = new Set<number>();
+    const leaves = (left: readonly DoomedProcess[]): void => {
+      // What is left belongs to the target it was named below; one found later, below no target any more, counts for all of them.
+      for (const { root: above } of left)
+        for (const { pid } of proved) if (above === pid || !every.includes(above ?? 0)) unended.add(pid);
+    };
+    /** Only a sure answer says that a process is gone: one that cannot be read still runs. */
+    const runs = async (pid: number, start: string | number): Promise<boolean> => {
+      try {
+        // One that has ended and that its parent has not read yet still has a start: it runs no more, and only the second look can tell.
+        const now = host.processOf === undefined ? await host.startOf(pid) : (await host.processOf(pid))?.start;
+        return now !== undefined && String(now) === String(start);
+      } catch {
+        return true;
+      }
+    };
+    const sleep = this.options.sleep ?? (async () => {});
+    const times = this.options.treeEnd ?? DEFAULT_TREE_END_TIMES;
+    try {
+      await endFromTheTop(host, doomed, `the jobs of ${ferret}`, sleep, times, name);
+    } catch (error) {
+      if (error instanceof StillRunningError) leaves(error.left);
+      else {
+        // It broke off half way (a tree that could not be read again): each process that was named is looked at anew. One that got its
+        // signal needs a moment to go, so it is given the time a step has: "still runs" is said of what then still does.
+        const { stepMs, pollMs } = times;
+        const running = async (): Promise<readonly DoomedProcess[]> => {
+          const found = await Promise.all(doomed.map(async each => ((await runs(each.pid, each.start)) ? [each] : [])));
+          return found.flat();
+        };
+        let left = await running();
+        for (let waited = 0; left.length > 0 && waited < stepMs; waited += pollMs) {
+          await sleep(pollMs);
+          left = await running();
+        }
+        leaves(left);
+      }
+    }
+    const still: number[] = [];
+    for (const { pid, start } of targets)
+      if (unended.has(pid) || start === undefined || (await runs(pid, start))) still.push(pid);
+    return still;
   }
 
   async deliver(handle: RunnerHandle, delivery: RunnerDelivery, ferret?: FerretId): Promise<DeliveryOutcome> {

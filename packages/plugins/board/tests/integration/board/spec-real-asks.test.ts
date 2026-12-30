@@ -52,7 +52,12 @@ beforeAll(async () => {
     clock: { now: () => NOW },
     publish: { changed: () => {} },
   };
-  topics = new TopicsService({ ...deps, activity: () => 'unavailable' });
+  topics = new TopicsService({
+    ...deps,
+    activity: () => 'unavailable',
+    // The ferrets here work in one project.
+    ferretFacts: async () => ({ ended: false, project: 'garden' }),
+  });
   fields = new TopicFieldsService({ ...deps, topics });
 });
 afterAll(async () => await rig.dispose());

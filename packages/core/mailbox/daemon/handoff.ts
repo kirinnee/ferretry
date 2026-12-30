@@ -1,4 +1,4 @@
-import type { FerretsApi } from '@ferretry/core-ferrets/contract';
+import { type FerretsApi, sendIdOfQueuedName } from '@ferretry/core-ferrets/contract';
 import { handoffView, type TrustedHandoffAttachment } from '../contract/lib/send/handoff.ts';
 import { readHandoffDocument } from '../contract/turn-handoff.ts';
 import { tryParseSessionId, type AttachmentSource, type SendLedger, type SessionHandoff } from '../contract/index.ts';
@@ -12,7 +12,8 @@ export function handoffReader(ferrets: FerretsApi, ledger: SendLedger, source: A
   return async (id: string, name: string): Promise<SessionHandoff> => {
     const ferret = tryParseSessionId(id);
     const turn = /^turn-(\d{1,9})$/u.exec(name)?.[1];
-    const queued = /^queued-([\w-]{1,128})$/u.exec(name)?.[1];
+    const file = /^queued-([\w-]{1,128})$/u.exec(name)?.[1];
+    const queued = file === undefined ? undefined : sendIdOfQueuedName(file);
     const turns = ferret === undefined ? undefined : await ferrets.turns?.(ferret).catch(() => undefined);
     const found =
       turn !== undefined
