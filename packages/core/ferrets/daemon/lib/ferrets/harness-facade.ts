@@ -320,6 +320,7 @@ export async function openHarness(
     sendProtocol: async text => {
       if (nativeCommand(text))
         return { outcome: 'unavailable', reason: 'native slash commands belong to the terminal' };
+      if (isGuestMessage(text)) return { outcome: 'unavailable', reason: 'a guest’s message goes by file' };
       const record = registry.get(ferret);
       const harness = record === undefined ? undefined : ports.harness(record.harness);
       if (harness?.sendProtocol === undefined)
