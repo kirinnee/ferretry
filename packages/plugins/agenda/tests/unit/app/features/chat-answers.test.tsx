@@ -1072,6 +1072,21 @@ describe('what is typed in the chat’s box', () => {
     ]);
   });
 
+  it('keeps the question and the choices it has when reading them anew fails, also when he empties the box and begins again', async () => {
+    const { world, told, type, settle, reads } = await over({ draft: '' }, [agenda(1), agenda(2)]);
+    await type('both');
+    const asks = () => told.at(-1)?.about.map(({ item }) => item.questions.length);
+    expect(asks()).toEqual([1, 1]);
+    world.table.world.daemon.agendas.A1 = undefined;
+    reads();
+    world.changed('A1');
+    await settle();
+    expect([reads(), asks()]).toEqual([1, [1, 1]]);
+    await type('');
+    await type('both, please');
+    expect([reads(), asks()]).toEqual([1, [1, 1]]);
+  });
+
   it('is no reply to an item that ended between the typing and the press', async () => {
     const { world, told, type, settle } = await over({ draft: '' }, [agenda(1), agenda(2)]);
     await type('both');

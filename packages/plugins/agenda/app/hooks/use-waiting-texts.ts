@@ -27,7 +27,8 @@ const rowKey = (row: AskRow): string => [row.at, row.state, row.waiting, row.tit
 
 /** Many answers that come one after another are one drawing of the chat. */
 const TOGETHER_MS = 60;
-const AGAIN_MS = 30_000;
+/** What could not be read is asked for again after this long. */
+export const AGAIN_MS = 30_000;
 
 export function useWaitingTexts(
   { client, onBack }: Pick<AgendaRuntime, 'client' | 'onBack'>,
@@ -43,7 +44,9 @@ export function useWaitingTexts(
   const keyOf = (row: AskRow): string => `${rowKey(row)}|${changes.current.get(row.id) ?? 0}`;
   useEffect(() => {
     if (!writing) {
-      for (const [id, { failedAt }] of asked.current) if (failedAt !== undefined) asked.current.delete(id);
+      // Asked for again when he begins anew; what was read before stands until then.
+      for (const [id, { failedAt, ...held }] of asked.current)
+        if (failedAt !== undefined) asked.current.set(id, { ...held, key: '' });
       return;
     }
     for (const row of rows) {

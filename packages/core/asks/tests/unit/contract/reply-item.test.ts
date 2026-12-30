@@ -149,33 +149,39 @@ describe('words written while items wait', () => {
   });
 
   test('of many: questions and choices until the room is full, then sign and title alone, and every item is still named', () => {
-    const long = (n: number, letters: number, needsPress = false) => ({
-      item: { id: `A${n}`, title: `Bed ${n}`, questions: [{ question: 'q'.repeat(letters), choices: [] }] },
+    /** An item that asked so many questions, each of them as long as one is ever shown: 317 letters with the end of its line. */
+    const long = (n: number, questions: number, needsPress = false) => ({
+      item: {
+        id: `A${n}`,
+        title: `Bed ${n}`,
+        questions: Array.from({ length: questions }, () => ({ question: 'q'.repeat(400), choices: [] })),
+      },
       ...(needsPress ? { needsPress: true } : {}),
     });
-    /** The letters of a line beside its question: "What you asked: ^A1: " and the end of the line. */
-    const line = (letters: number, n: number) => letters - `What you asked: ^A${n}: `.length - 1;
-    const half = WAITING_TEXT_ROOM / 2;
-    const texts = (second: number) =>
-      aboutWaitingText([long(1, line(half, 1)), long(2, line(second, 2)), long(3, 1, true)], 'hello').split('\n');
-    const whole = texts(half);
-    expect(whole[4]).toHaveLength(half - 1);
-    expect(whole.slice(5)).toEqual(['What you asked: ^A3 (only a press on it counts): Bed 3', 'Nothing was answered.']);
-    expect(
-      texts(half + 1).slice(4),
-      'one letter too many: the second goes by its title, and so does what follows',
-    ).toEqual([
+    const texts = (first: number) =>
+      aboutWaitingText([long(1, first), long(2, 9), long(3, 1, true)], 'hello').split('\n');
+    const of = (lines: readonly string[], sign: string) =>
+      lines.filter(line => line.startsWith(`What you asked: ^${sign}: qqq`)).length;
+    const whole = texts(9);
+    expect([of(whole, 'A1'), of(whole, 'A2')]).toEqual([9, 9]);
+    expect(whole.slice(-2)).toEqual([
+      'What you asked: ^A3 (only a press on it counts): Bed 3',
+      'Nothing was answered.',
+    ]);
+    const full = texts(10);
+    expect([of(full, 'A1'), of(full, 'A2')]).toEqual([10, 0]);
+    expect(full.slice(-3), 'too much: the second goes by its title, and so does what follows').toEqual([
       'What you asked: ^A2: Bed 2',
       'What you asked: ^A3 (only a press on it counts): Bed 3',
       'Nothing was answered.',
     ]);
-    const many = Array.from({ length: 25 }, (_, at) => long(at + 1, 1_200)) as unknown as Parameters<
+    const many = Array.from({ length: 25 }, (_, at) => long(at + 1, 4)) as unknown as Parameters<
       typeof aboutWaitingText
     >[0];
     const text = aboutWaitingText(many, 'hello');
     expect(text.length).toBeLessThan(WAITING_TEXT_ROOM + 25 * 60 + 300);
     expect(readOwnerReply(text)?.parts[0]?.items.map(({ id }) => id)).toEqual(many.map(({ item }) => item.id));
-    expect(aboutWaitingText([long(1, 9_000), long(2, 1)], 'hello').length, 'the first stands whole').toBeGreaterThan(
+    expect(aboutWaitingText([long(1, 30), long(2, 1)], 'hello').length, 'the first stands whole').toBeGreaterThan(
       9_000,
     );
   });
