@@ -211,7 +211,7 @@ const moveWaits = (step: Step, old: Task, waits: readonly Waits[]): MergeRecord[
 type Links = Pick<MergeRecord, 'prs' | 'ended' | 'commits' | 'docs' | 'branch'>;
 
 /** A pull request as the other task holds it: linked under the plan that stands there. Its state is GitHub's and stays. */
-export const linkedThere = (pr: PrLink, target: Task): PrLink => {
+const linkedThere = (pr: PrLink, target: Task): PrLink => {
   const { specVersion: _version, reassociatedAt: _again, ...rest } = pr;
   return { ...rest, ...linkedUnder(target.work) };
 };

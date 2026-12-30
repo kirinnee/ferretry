@@ -98,7 +98,7 @@ export function compareDumps(before: Dump, after: Dump, options: CompareOptions 
 }
 
 /** One line for a difference. `dumps` lets a gone or new row say what it held. */
-export function describe(difference: Difference, dumps: { readonly before: Dump; readonly after: Dump }): string {
+function describe(difference: Difference, dumps: { readonly before: Dump; readonly after: Dump }): string {
   const { kind, store, table, row, column } = difference;
   const where = `${store}.${table}${row === undefined ? '' : ` row ${row}`}`;
   const held = (dump: Dump): string => {
@@ -129,7 +129,7 @@ export function say(before: Dump, after: Dump, options: CompareOptions = {}): st
 
 // ─── the owner's words ───────────────────────────────────────────────────────────────────────────────────────────
 
-export type WordKind = 'answer' | 'words' | 'link' | 'tab' | 'pinned';
+type WordKind = 'answer' | 'words' | 'link' | 'tab' | 'pinned';
 
 export interface Missing {
   readonly kind: WordKind;
