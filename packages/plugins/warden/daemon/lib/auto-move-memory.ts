@@ -78,18 +78,21 @@ export function settle(
       continue;
     // A sweep with nothing to move is not the end of a refused try's pause: only its time is.
     const retryStill = session.retry !== undefined && nowMs < session.retry.after;
-    next = withSession(next, id, entry => ({
-      moves: entry.moves,
-      ...(entry.stay === undefined ? {} : { stay: entry.stay }),
-      ...(entry.vetoTold === undefined ? {} : { vetoTold: entry.vetoTold }),
-      ...(askedStill && entry.asked !== undefined ? { asked: entry.asked } : {}),
-      ...(heldStill && entry.held !== undefined ? { held: entry.held } : {}),
-      ...(failedStill && entry.failedMoves !== undefined ? { failedMoves: entry.failedMoves } : {}),
-      ...(proposedStill && entry.proposed !== undefined ? { proposed: entry.proposed } : {}),
-      ...(resumedStill && entry.resumed !== undefined ? { resumed: entry.resumed } : {}),
-      ...(waitingStill && entry.waiting !== undefined ? { waiting: entry.waiting } : {}),
-      ...(retryStill && entry.retry !== undefined ? { retry: entry.retry } : {}),
-    }));
+    next = withSession(next, id, entry => {
+      // Named here is what can be OVER; whatever else is remembered of the ferret stays (its moves, its stay, the jobs it must still hear of).
+      // The count of launches that could not be read begins anew with every mark that ends.
+      const { asked, held, failedMoves, proposed, resumed, waiting, retry, launchReadHold: _count, ...stays } = entry;
+      return {
+        ...stays,
+        ...(askedStill && asked !== undefined ? { asked } : {}),
+        ...(heldStill && held !== undefined ? { held } : {}),
+        ...(failedStill && failedMoves !== undefined ? { failedMoves } : {}),
+        ...(proposedStill && proposed !== undefined ? { proposed } : {}),
+        ...(resumedStill && resumed !== undefined ? { resumed } : {}),
+        ...(waitingStill && waiting !== undefined ? { waiting } : {}),
+        ...(retryStill && retry !== undefined ? { retry } : {}),
+      };
+    });
   }
   for (const [id, from] of loginOf) {
     if (from !== undefined) next = observeStay(next, id, from, nowMs);
