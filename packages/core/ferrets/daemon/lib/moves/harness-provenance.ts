@@ -53,7 +53,7 @@ export interface Provenance {
   readonly rootPid: number;
   /** What the pane's own process runs; absent where it could not be read. */
   readonly rootArgv?: string | undefined;
-  /** The lines of the processes {@link unexplainedChildren} asked about, and of the pane's own process. */
+  /** The lines of the processes {@link unexplainedChildren} asked about, and of what the pane itself runs. */
   readonly lines?: ReadonlyMap<number, ProcessLines>;
   /** The CLI's binary name (`fy`), single-sourced by the composition root. */
   readonly binaryName: string;
@@ -140,21 +140,27 @@ function identify(values: readonly string[], provenance: Provenance): KnownProce
 const verdictOf = (row: ProcRow): InflightVerdict =>
   row.command === undefined ? classifyProcessArgv(row.argv, 'lossy') : classifyProcessArgv(row.command, 'exact');
 
+/** Whether a program that has both lines to the harness is none of the agent's commands. */
+type NoCommand = (own: ProcessLines) => boolean;
+
 /**
- * The harness above a row, when it is one whose way with a command was LOOKED AT: Claude, which marks each command it runs, and Codex,
- * which never gives one both lines. Another harness may start its commands with a pipe on either side and no mark, so there two lines
- * prove nothing. A program between the row and the harness that has another name (a package's wrapped binary) is passed over.
+ * The harnesses whose way with a command was LOOKED AT, by their program's name: Claude, which marks each command it runs, and Codex,
+ * which never gives one both lines. Another harness may start its commands with a pipe on either side and no mark, so one that is not
+ * here is not known, and what it runs is a job. A name in a path is enough, and the stricter one stands first.
  */
+const LOOKED_AT: ReadonlyMap<string, NoCommand> = new Map<string, NoCommand>([
+  ['claude', own => own.claudeCall === false],
+  ['codex', () => true],
+]);
+
+/** What the harness above a row asks of it. A program between the two that has another name (a package's wrapped binary) is passed over. */
 function harnessLookedAt(
   row: ProcRow,
   provenance: Provenance,
   byPid: ReadonlyMap<number, ProcRow>,
-): 'claude' | 'codex' | undefined {
-  const named = (words: readonly string[]): 'claude' | 'codex' | undefined => {
-    if (!isHarnessCli(words)) return undefined;
-    const name = /claude|codex/u.exec(program(words))?.[0];
-    return name === 'claude' || name === 'codex' ? name : undefined;
-  };
+): NoCommand | undefined {
+  const named = (words: readonly string[]): NoCommand | undefined =>
+    isHarnessCli(words) ? [...LOOKED_AT].find(([name]) => program(words).includes(name))?.[1] : undefined;
   for (let above = byPid.get(row.ppid); above !== undefined; above = byPid.get(above.ppid)) {
     const found = named(wordsOf(above));
     if (found !== undefined) return found;
@@ -252,8 +258,7 @@ function byItsLines(
 ): KnownProcess | undefined {
   const own = provenance.lines?.get(row.pid);
   if (own === undefined || !isLine(own.stdin) || !isLine(own.stdout)) return undefined;
-  const harness = harnessLookedAt(row, provenance, byPid);
-  if (harness === undefined || (harness === 'claude' && own.claudeCall !== false)) return undefined;
+  if (harnessLookedAt(row, provenance, byPid)?.(own) !== true) return undefined;
   const pane = provenance.lines?.get(provenance.rootPid);
   if (own.stdin === pane?.stdin) return own.stdout === pane?.stdout ? HARNESS : undefined;
   // The pane's own shell is no harness: what it is joined to is a pipeline.
