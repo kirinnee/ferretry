@@ -177,6 +177,26 @@ describe('a plan no item shows', () => {
     await w.later(0.5);
     expect([await w.words(), w.notices().length, (await w.waits()).length]).toEqual([[], 0, 0]);
     await w.later(1);
+    console.log(
+      'PROBE sends f0',
+      JSON.stringify((await w.talk.sends(ferretId('f0'))).sends.map(each => each.message.slice(0, 80))),
+    );
+    console.log(
+      'PROBE sends f1',
+      JSON.stringify((await w.talk.sends(ferretId('f1'))).sends.map(each => each.message.slice(0, 80))),
+    );
+    console.log(
+      'PROBE story',
+      JSON.stringify(
+        ((await w.store.get(w.id as never))?.history ?? [])
+          .slice(-6)
+          .map(each => (each as { text?: string }).text?.slice(0, 100)),
+      ),
+    );
+    console.log(
+      'PROBE ferrets',
+      JSON.stringify((await w.ferrets.list({ live: true })).map(each => [each.id, each.state])),
+    );
     expect(await w.words()).toEqual([expect.stringContaining(`The spec of &${w.id} (version 1) waits`)]);
     await w.later(9);
     expect(await w.waits()).toHaveLength(0);
