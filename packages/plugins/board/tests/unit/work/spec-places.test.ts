@@ -9,6 +9,8 @@ import {
   requiredSections,
   triageDepth,
 } from '../../../contract/index.ts';
+import { decidedLine } from '../../../../conversation/app/chat/decided-line.ts';
+import { designLine } from '../../../daemon/design-wiring.ts';
 import { specWiring } from '../../../daemon/spec-wiring.ts';
 import { boardTask } from '../../support/board.ts';
 import { workWorld } from '../../support/work.ts';
@@ -172,4 +174,54 @@ describe('what other plugins say after the owner’s yes', () => {
     should(told[0]).containEql('smaller');
     should(told[0]).not.containEql('never');
   });
+});
+
+/** The chat reads the sentences the Board really writes: another wording there turns these rows red, and not his side of the chat wrong. */
+describe('what the owner decided, as their side of the chat says it', () => {
+  const inChat = (message: string | undefined): string | undefined =>
+    decidedLine({
+      sendId: 'tell:board:spec-answer-1',
+      acceptedAt: '2026-12-30T12:00:00.000Z',
+      message: message ?? '',
+      attachmentIds: [],
+      fate: 'delivered',
+    });
+  const plan = async () => {
+    const made = rig([], ['Do not leave the shelf Tea.']);
+    await made.wiring.service.write(F1, { markdown: spec(made.record) }, OWNER);
+    return made;
+  };
+
+  it('should say a yes, and no word of the machine', async () => {
+    const { told, wiring } = await plan();
+    await wiring.service.approve(F1, {}, OWNER);
+    should(inChat(told[0])).equal('You approved the plan of &F1');
+  });
+
+  it('should show what they wrote with the yes, whole, and nothing another plugin said', async () => {
+    const { told, wiring } = await plan();
+    await wiring.service.approve(F1, { note: 'With a list.\n\nAnd in red.' }, OWNER);
+    should(told[0]).containEql(' Do not leave the shelf Tea. They wrote something with the yes');
+    should(told[0]).endWith('> With a list.\n> \n> And in red.');
+    should(inChat(told[0])).equal('You approved the plan of &F1:\n\nWith a list.\n\nAnd in red.');
+  });
+
+  it('should show the change they asked for', async () => {
+    const { told, wiring } = await plan();
+    await wiring.service.change(F1, { version: 1, text: 'Smaller. Write a new version. Please!' }, OWNER, 'r1');
+    should(inChat(told[0])).equal('You asked for changes to the plan of &F1:\n\nSmaller. Write a new version. Please!');
+  });
+
+  const task = { id: F1, work: { kind: 'make' } } as never;
+  for (const [name, told, line] of [
+    ['a yes', { verb: 'approve' }, 'You approved the design of &F1'],
+    ['a yes with words', { verb: 'approve', note: 'In red' }, 'You approved the design of &F1:\n\nIn red'],
+    ['a change', { verb: 'change', words: 'Bigger' }, 'You asked for changes to the design of &F1:\n\nBigger.'],
+    ['a change with no words', { verb: 'change' }, 'You asked for changes to the design of &F1'],
+    ['put aside', { verb: 'park' }, 'You put &F1 aside for now'],
+    ['left open', { verb: 'park', later: true }, 'You did not decide on the design of &F1'],
+  ] as const)
+    it(`should say it of a design: ${name}`, () => {
+      should(inChat(designLine({ task, version: 2, ...told } as never))).equal(line);
+    });
 });

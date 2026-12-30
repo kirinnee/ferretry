@@ -363,3 +363,44 @@ describe('a Ferretry notice is never the owner’s bubble', () => {
     await view.unmount();
   });
 });
+
+describe('what the owner decided on a plan', () => {
+  const YES = `The owner approved the spec of &F1 (version 1): go on with it. When it is built and checked, finish it with \`fy task stage F1 built\`.`;
+  const told = (overrides: Partial<LedgerSendRecord> = {}) =>
+    record({ sendId: 'tell:board:spec-answer-7', message: YES, senderKind: 'human', ...overrides });
+  const own = (view: Mounted): HTMLElement | null =>
+    view.container.querySelector('[data-send-id="tell:board:spec-answer-7"]');
+
+  it('stands on their side in their words, on its way, landed and handed over through a file: no command, no version', async () => {
+    const pointer = { text: POINTER, handoff } as const;
+    for (const entry of [
+      travelling(told()),
+      landed(told({ fate: 'delivered' }), { text: YES }),
+      landed(told({ fate: 'delivered', path: 'turn-file' }), pointer),
+    ]) {
+      const view = await mount(<TranscriptRow entry={entry} />);
+      const bubble = must(own(view), 'the owner’s bubble');
+      expect(bubble.dataset.transcriptKind).toBe('user');
+      expect(bubble.textContent).toContain('You approved the plan of &F1');
+      for (const never of ['The owner', 'fy task', 'version', 'turn-009'])
+        expect(bubble.textContent).not.toContain(never);
+      await view.unmount();
+    }
+  });
+
+  it('any other line Ferretry worded for them is Ferretry’s: a quiet line, no bubble', async () => {
+    const send = told({ message: 'The task &F1 waits for its merge.' });
+    for (const entry of [travelling(send), landed(send, { text: send.message })]) {
+      const view = await mount(<TranscriptRow entry={entry} />);
+      expect(own(view)).toBeNull();
+      expect(view.container.querySelector('[data-ferretry-message="Agenda"]')?.textContent).toContain(send.message);
+      await view.unmount();
+    }
+  });
+
+  it('the same sentence typed by the person stays as they typed it', async () => {
+    const view = await mount(<TranscriptRow entry={landed(record({ message: YES }), { text: YES })} />);
+    expect(bubbleOf(view).textContent).toContain('The owner approved the spec of');
+    await view.unmount();
+  });
+});
