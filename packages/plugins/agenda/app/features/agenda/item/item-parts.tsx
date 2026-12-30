@@ -106,7 +106,6 @@ export interface ItemAskProps {
 export interface PlanTabAt {
   readonly tab: string;
   readonly open: boolean;
-  readonly first: boolean;
 }
 
 export interface ItemPartsProps {
@@ -640,21 +639,12 @@ export function ItemParts({
       setListed(how === 'press' ? group.name.toLowerCase() : undefined);
     } else setListed(undefined);
   };
-  // The yes is held for a text on another tab than the one that is open.
   const planTab = byPanel ?? copies[0];
-  const planFirst =
-    plan !== undefined &&
-    !plan.canApprove &&
-    plan.newer === undefined &&
-    read.state === 'open' &&
-    planTab !== undefined &&
-    selected !== '' &&
-    (tab === undefined || (tab !== byPanel && !copies.includes(tab)));
   const planAt = planTab?.id;
   const planOpen = tab !== undefined && (tab === byPanel || copies.includes(tab));
   useEffect(
-    () => onPlanTab?.(planAt === undefined ? undefined : { tab: planAt, open: planOpen, first: planFirst }),
-    [planAt, planOpen, planFirst, onPlanTab],
+    () => onPlanTab?.(planAt === undefined ? undefined : { tab: planAt, open: planOpen }),
+    [planAt, planOpen, onPlanTab],
   );
   const count = tabs.length + parts.length;
   const asksBoard =
@@ -712,12 +702,11 @@ export function ItemParts({
             <PlanTab daemon={daemon} plan={plan} read={read} />
           </>
         ) : plan !== undefined && isPlanCopy(tab) && tab.kind === 'own' ? (
-          // Written for the page by the machine: what is asked about stands there by its letters, and the yes waits until all of it does.
+          // Written for the page by the machine: what is asked about stands there by its letters.
           <>
             <ShownWhole
               key={pageKey(tab.id)}
               onShown={whole => {
-                plan.onCopy(whole);
                 if (whole)
                   setReadPages(held => (held.has(pageKey(tab.id)) ? held : new Set([...held, pageKey(tab.id)])));
               }}

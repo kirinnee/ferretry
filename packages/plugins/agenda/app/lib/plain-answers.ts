@@ -5,7 +5,7 @@
 
 import { answeredInChat } from '@ferretry/core-asks/contract/v2';
 import type { AskFull, AskRow } from '../../contract/index.ts';
-import { type AgendaRound, roundMatch } from './agenda-round.ts';
+import type { AgendaRound } from './agenda-round.ts';
 import { asksForWords } from './change-words.ts';
 import { groupAsks } from './group-asks.ts';
 import { itemPageOf } from './item-page.ts';
@@ -13,7 +13,7 @@ import { itemPageOf } from './item-page.ts';
 /** How many answers still stand side by side over the box. */
 const MOST_IN_DOCK = 3;
 
-/** What the owner ALLOWS with a press: a permission, a Request's yes, a yes with a word to type. */
+/** What the owner ALLOWS with a press: a permission, a Request's yes. */
 export const allowsSomething = (type: AskFull['type'] | undefined, round: AgendaRound | undefined): boolean =>
   type === 'permission' ||
   (round?.request !== undefined && (round.request.match !== undefined || round.request.yes.length > 0));
@@ -45,7 +45,6 @@ export const plainAnswers = ({
 }): boolean =>
   !allowsSomething(type, round) &&
   !answeredInParts(round) &&
-  (round === undefined || roundMatch(round) === undefined) &&
   round?.action.type !== 'later' &&
   round?.action.type !== 'form' &&
   choices.length > 0 &&
@@ -54,8 +53,8 @@ export const plainAnswers = ({
   (opensWords || !choices.some(choice => asksForWords(subject, choice.key)));
 
 /**
- * The PAGE's own rule for its bottom, beside the one above: what ALLOWS something stands there too, where the page holds it (`waits`) until its whole text stood on
- * the screen to its end. Up to four: a yes that can last has four. The chat never asks this: nothing there is read to its end.
+ * The PAGE's own rule for its bottom, beside the one above: what ALLOWS something stands there too, (`waits`: only once its text is loaded).
+ * Up to four: a yes that can last has four. The chat never asks this.
  */
 export const bottomAnswers = ({
   waits,

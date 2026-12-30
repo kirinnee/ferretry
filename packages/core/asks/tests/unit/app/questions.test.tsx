@@ -5,6 +5,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { forgetStoodPress, LinkPlaceProvider, type OwnPages, STOOD_STILL } from '@ferretry/app';
 import {
+  ensureDom,
   interact,
   type Mounted,
   mount,
@@ -69,6 +70,8 @@ class TestResizeObserver {
 // Put in for this file only and given back after it: every unit file runs in one process.
 let realResizeObserver: typeof ResizeObserver | undefined;
 beforeAll(() => {
+  // The page comes with an observer of its own: made here first, or it would take the place of this one when the file runs alone.
+  ensureDom();
   realResizeObserver = globalThis.ResizeObserver;
   globalThis.ResizeObserver = TestResizeObserver as never;
 });
@@ -615,7 +618,7 @@ describe('what a task asks, with Agenda off', () => {
     expect(failed.textContent).not.toContain('Nothing is waiting on you.');
   });
 
-  it('a yes that counts only with its word typed is not pressable before, and sends the word', async () => {
+  it('a yes that carries a word needs only a press, and sends the word itself', async () => {
     const w = await board();
     await w.ask('Delete the old backups', 'F12', PLAN);
     const { call } = w.client;
@@ -634,12 +637,12 @@ describe('what a task asks, with Agenda off', () => {
       return { ...body, questions } as never;
     };
     const root = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
+    expect(root.querySelector('input')).toBeNull();
     const yes = must(
       [...root.querySelectorAll('button')].find(each => each.textContent?.trim() === 'Approve'),
       'the yes',
     );
-    expect(yes.disabled).toBe(true);
-    await type(must(root.querySelector('input'), 'the word'), 'backups');
+    expect(yes.disabled).toBe(false);
     await press(root, 'Approve');
     expect(sent).toMatchObject({ reply: { type: 'choice', choice: 'approve', match: 'backups' } });
   });

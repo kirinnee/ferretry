@@ -395,7 +395,6 @@ async function settleJoined(ctx: TopicsContext, id: number, force: boolean, late
               reopen: false,
               at: ctx.deps.clock.now(),
               by: 'asks',
-              rests: true,
             })),
         ...(into === undefined
           ? []

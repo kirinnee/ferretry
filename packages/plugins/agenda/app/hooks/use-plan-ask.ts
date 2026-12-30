@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { SpecSeen } from '../../contract/slots.ts';
 import { type NextPlan, findNextPlan } from '../lib/next-plan.ts';
-import { newerThan, type PlanAsk, planAskOf, planCanBeApproved, type PlanShown, planShown } from '../lib/plan-ask.ts';
+import { newerThan, type PlanAsk, planAskOf, type PlanShown, planShown } from '../lib/plan-ask.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 
 /** How long the Board's view may take to name its text before a plan's item shows its own copy: a yes never waits for a page that does not come. */
@@ -15,8 +15,7 @@ export interface PlanOnPage {
   readonly plan: PlanAsk;
   readonly shown: PlanShown;
   readonly onSeen: (seen: SpecSeen | null) => void;
-  /** Told whether the item's own copy stands on the page whole. */
-  readonly onCopy: (whole: boolean) => void;
+  /** No newer version is known. The machine asks the same again, for the version in the item's key, so a yes that comes too late is refused there. */
   readonly canApprove: boolean;
   /** The text the yes is for can be read nowhere on this page. */
   readonly unseen: boolean;
@@ -59,8 +58,6 @@ export function usePlanAsk(
     },
     [key],
   );
-  const [copied, setCopied] = useState<string | undefined>();
-  const onCopy = useCallback((whole: boolean) => setCopied(whole ? key : undefined), [key]);
   const silent =
     panel && plan !== undefined && plan.kind !== 'design' && shown.by === 'panel' && shown.seen === undefined;
   useEffect(() => {
@@ -116,9 +113,8 @@ export function usePlanAsk(
     plan,
     shown,
     onSeen,
-    onCopy,
-    canApprove: planCanBeApproved(plan, shown, hasCopy && copied === key),
-    // Nothing was drawn and nothing will be: the page says so, or a button would be off with no reason beside it.
+    canApprove: version === undefined,
+    // Nothing was drawn and nothing will be: the page says so beside the yes.
     unseen: shown.by === 'copy' && !hasCopy,
     newer: over
       ? {

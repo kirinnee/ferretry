@@ -32,7 +32,7 @@ const world = async (owner = LEAD, agenda = true) => {
   /** The item every question stands on, and what that item asks itself. */
   const shown: { item?: string; answers: readonly string[] } = { answers: [] };
   /** The questions that rest; who leads the thing of each now, as Asks was told. */
-  const rests = new Set<string>();
+  const asleep = new Set<string>();
   const led = new Map<string, { readonly ferret: string; readonly alsoOn?: readonly string[] }>();
   const metas = new Map<string, RaiseMeta>();
   /** What a question was closed with: the stand-in Asks does not keep it, Asks does. */
@@ -67,7 +67,7 @@ const world = async (owner = LEAD, agenda = true) => {
               ...(id === shown.item
                 ? { action: { type: 'choice', options: shown.answers.map(label => ({ id: label, label })) } }
                 : {}),
-              ...(rests.has(id) ? { rests: true } : {}),
+              waiting: asleep.has(id) ? 'ferret' : 'owner',
             });
           if (name === 'leadsNow')
             return async (key: string, leads: { readonly ferret: string; readonly alsoOn?: readonly string[] }) => {
@@ -139,7 +139,7 @@ const world = async (owner = LEAD, agenda = true) => {
   const [question] = of('spec');
   if (question === undefined) throw new Error('nothing was asked');
   return {
-    ...{ ...base, id, on, shown, rests, led, metas, notes, talk, question, later, words, stage, note },
+    ...{ ...base, id, on, shown, asleep, led, metas, notes, talk, question, later, words, stage, note },
     /** The stand-in Asks counts its own time: what is asked from here on was asked `minutes` after the start. */
     askedAfter: (minutes: number) => {
       store.clock = minutes * 60;
@@ -259,11 +259,11 @@ describe('a plan no item shows', () => {
     const w = await world();
     w.on.set(w.question.id, 'A90');
     await w.later(30);
-    w.rests.add(w.question.id);
+    w.asleep.add('A90');
     await w.later(0.5);
     expect([await w.words(), w.notices().length]).toEqual([[], 0]);
     await w.later(1);
-    expect(await w.words()).toEqual([expect.stringContaining('Approve is away until that item is written again')]);
+    expect(await w.words()).toEqual([expect.stringContaining('it sleeps until it is written again')]);
     await w.later(13);
     expect(await w.waits()).toHaveLength(1);
     expect(w.notices()).toEqual([]);
@@ -275,7 +275,7 @@ describe('a plan no item shows', () => {
     w.on.set(w.question.id, 'A90');
     await w.later(1);
     w.ferrets.add({ id: ferretId(LEAD), parent: ferretId('f0'), state: 'working' });
-    w.rests.add(w.question.id);
+    w.asleep.add('A90');
     await w.later(9);
     expect(await w.words()).toEqual([]);
     await w.later(1);
@@ -293,7 +293,7 @@ describe('a plan no item shows', () => {
     w.on.set(w.question.id, 'A90');
     await w.later(1);
     stands('working', '2026-12-08T12:01:00.000Z');
-    w.rests.add(w.question.id);
+    w.asleep.add('A90');
     await w.later(5);
     expect([await w.words(), w.notices().length]).toEqual([[], 0]);
     stands('stopped', '2026-12-08T12:06:00.000Z');

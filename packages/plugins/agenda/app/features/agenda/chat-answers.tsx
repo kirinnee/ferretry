@@ -39,7 +39,8 @@ import { askAnswers, choicePressed, FORM_ANSWER_LIMIT } from '../../lib/ask-answ
 import { answerWordsKey } from '../../lib/ask-answers.ts';
 import { plainTitle, recommendedOf } from '../../lib/ask-view.ts';
 import { boxHolds, boxWords, emptyBoxOf, tooLong, withWords } from '../../lib/box-words.ts';
-import { actsWait, itemActsOf } from '../../lib/item-acts.ts';
+import { itemActsOf } from '../../lib/item-acts.ts';
+import { itemRequestsOf, yesWaits } from '../../lib/item-requests.ts';
 import { toneOf } from '../../lib/item-cards.ts';
 import { ferretPass } from '../../lib/ferret-pass.ts';
 import { askedOf, itemPageOf } from '../../lib/item-page.ts';
@@ -114,8 +115,14 @@ const aboutOf = (row: AskRow, shown: AskFull | undefined, ready: AgendaRound | u
     ? { needsPress: true }
     : {}),
 });
-const needsPress = (row: AskRow, shown: AskFull | undefined, ready: AgendaRound | undefined): boolean =>
-  !answeredInChat(row) || (shown !== undefined && !answeredInChat(shown)) || actsWait(itemActsOf(ready));
+const needsPress = (row: AskRow, shown: AskFull | undefined, ready: AgendaRound | undefined): boolean => {
+  const acts = itemActsOf(ready);
+  return (
+    !answeredInChat(row) ||
+    (shown !== undefined && !answeredInChat(shown)) ||
+    yesWaits(acts, itemRequestsOf(ready, acts))
+  );
+};
 
 function Answers({
   runtime,

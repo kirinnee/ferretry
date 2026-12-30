@@ -131,7 +131,7 @@ describe('an item with a page of a topic, answered on its row', () => {
   });
 });
 
-describe('a default that needs a typed word', () => {
+describe('a risky default', () => {
   const guarded = (yes: string) =>
     clientOf(() => ({
       etag: 'A1.v3',
@@ -139,7 +139,7 @@ describe('a default that needs a typed word', () => {
       request: { match: { yes, text: 'garden-plan' } },
     }));
 
-  it('gives the row no button: the word is typed on the page; a default that needs none keeps its button', async () => {
+  it('gives the row no button: one press on its page is the yes, where its text stands; any other default keeps its button', async () => {
     expect(await readShown(guarded('approve'), 'A1')).toBeUndefined();
     expect(await readShown(guarded('delete'), 'A1')).toEqual(CHOICE);
   });

@@ -56,13 +56,7 @@ import type { Onward } from '../../hooks/use-next-item.ts';
 import { forgetKept, peekKept, useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
 import { afterLine } from '../../lib/after-line.ts';
-import {
-  type AgendaRound,
-  type AgendaRoundReply,
-  goesWithWords,
-  roundMatch,
-  takesWords,
-} from '../../lib/agenda-round.ts';
+import { type AgendaRound, type AgendaRoundReply, goesWithWords, takesWords } from '../../lib/agenda-round.ts';
 import { boxHolds, boxWords, emptyBoxOf, tooLong, withWords } from '../../lib/box-words.ts';
 import { asksForWords, CHANGE_LABEL, changeOpenKey, changeWordsKey, WITHOUT_WORDS } from '../../lib/change-words.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
@@ -71,7 +65,7 @@ import { answerWordsKey, inLines, type PostedAnswer } from '../../lib/ask-answer
 import { ledHere, PressedBefore } from '../../components/answered-line.tsx';
 import { laterAct } from '../../lib/later-act.ts';
 import { lastTime, putWait } from '../../lib/item-waits.ts';
-import { noteApproved, noteLater } from '../../lib/answered-notice.ts';
+import { noteAnswered, noteApproved, noteLater } from '../../lib/answered-notice.ts';
 import { closedLine, closedWord } from '../../lib/closed-words.ts';
 import { choiceSent, NOT_SURE, type Sent } from '../../lib/answer-words.ts';
 import {
@@ -153,7 +147,6 @@ import {
 import { usePlanAsk } from '../../hooks/use-plan-ask.ts';
 import { useItemActs } from '../../hooks/use-item-acts.ts';
 import { useWordsStood } from '../../hooks/use-words-stood.ts';
-import { actsWait, itemActTab } from '../../lib/item-acts.ts';
 import { bottomAct } from './item/item-acts.tsx';
 import {
   type AnsweredHere,
@@ -162,6 +155,7 @@ import {
   NOTHING_HERE,
   pressedHere,
   readWithRequest,
+  yesWaits,
 } from '../../lib/item-requests.ts';
 import { ReadWithIt, RequestOnItem, useReadWhenOver } from './item/item-requests.tsx';
 import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
@@ -181,7 +175,6 @@ import {
 } from './ask-renderers.tsx';
 import { itemTop, needPlace } from '../../lib/item-cards.ts';
 import { NowPart } from './item/now-part.tsx';
-import { PlanFirst } from './plan-pages.tsx';
 import { askedOf, currentRound, doneCount, itemDraftKey, itemPageOf, tasksOfItem } from '../../lib/item-page.ts';
 import { ItemBelow } from './item/item-below.tsx';
 import { NoticeWays } from './item/notice-ways.tsx';
@@ -191,7 +184,7 @@ import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { MergeCardsHere } from './merge-cards-here.tsx';
 import { yesSays } from '../../lib/yes-says.ts';
-import { isMoreTab, NO_LABELS, OfferedNames, ReadFirstLine, useAllowedText } from '../requests/allowed-text.tsx';
+import { isMoreTab, NO_LABELS, OfferedNames, TEXT_UNREAD_WORDS, useAllowedText } from '../requests/allowed-text.tsx';
 import { mergeWordsBeside, useMergeQuestion } from './merge-question.tsx';
 import { answeredByLead, answeredLead } from './answered-by.ts';
 import { YourAnswer } from './your-answer.tsx';
@@ -423,8 +416,6 @@ export function AskPage({
   const onAnswering = useMemo(() => (request === undefined ? goOn : () => request.leave), [request, goOn]);
   const closeLabel = request?.label ?? listLabel;
   const tabs = useAskTabs(runtime, id, shown === undefined || shown.type === 'input' ? undefined : shown.version);
-  /** Presses on a yes that had just come, or moved: none of them was sent, and the line over the answers says so. */
-  const [tooSoon, setTooSoon] = useState(0);
   /** What more there is to know stands folded in its own part of the page. */
   const allowedTabs = useMemo(() => (isRight ? tabs.tabs.filter(tab => !isMoreTab(tab)) : []), [isRight, tabs.tabs]);
   const allowed = useAllowedText(
@@ -494,7 +485,7 @@ export function AskPage({
   });
 
   const roundRead = round.kind === 'ready' ? round.round : undefined;
-  /** Whether it asks something else since he opened it. What lets something through has its own way: its text is read to the end in every version. */
+  /** Whether it asks something else since he opened it. What lets something through has its own way: rewritten words bring new buttons. */
   const anew = useAskedAnew({
     id,
     asked:
@@ -588,11 +579,6 @@ export function AskPage({
   useEffect(() => {
     setTypedWords((composer()?.draft().trim() ?? '') !== '');
   }, [composer]);
-  /** The word typed to confirm a risky yes: for the round it was typed on, and never kept past the page. */
-  const [confirming, setConfirming] = useState<{ readonly etag: string; readonly typed: string }>({
-    etag: '',
-    typed: '',
-  });
   const onDraft = useCallback((typed: string): void => {
     setTypedWords(typed.trim() !== '');
     setHeard(typed);
@@ -698,23 +684,11 @@ export function AskPage({
   }, [opened, id, standsOn, deck, onItem, subject]);
   /** What is approved on this item: one thing at the bottom, several each in its own tab (`item/item-acts.tsx`). */
   const acts = useItemActs(runtime, round.kind === 'ready' ? round.round : undefined, readAgain);
-  const act =
-    round.kind !== 'ready'
-      ? undefined
-      : bottomAct(
-          acts,
-          each => {
-            const tab = itemActTab(round.round, each);
-            if (tab !== undefined) goTo(tab);
-          },
-          each => itemTab !== '' && itemActTab(round.round, each) === itemTab,
-        );
-  /** The Requests it shows. One alone: its card stands under "Now" and its own buttons at the bottom, only while that tab is open: what is pressed was in front of him. */
+  const act = round.kind !== 'ready' ? undefined : bottomAct(acts);
+  /** The Requests it shows. One alone: its card stands under "Now" and its own buttons at the bottom, whatever tab is open. */
   const requests = itemRequestsOf(round.kind === 'ready' ? round.round : undefined, acts);
   useReadWhenOver(daemon, requests.each, readAgain);
   const [requestPlace, setRequestPlace] = useState<HTMLElement | null>(null);
-  const [requestStands, setRequestStands] = useState(false);
-  const onNow = itemTab === '' || itemTab === NOW_TAB;
   /** A Request was answered on this very item, so its words were in front of him: when nothing waits here any more, the item is read as well (one press, not two). */
   const [pressedOn, setPressedOn] = useState<AnsweredHere>(NOTHING_HERE);
   const wordsStood = useWordsStood(id, round.kind === 'ready' ? round.round.etag : undefined);
@@ -1045,18 +1019,22 @@ export function AskPage({
     answers.map(answer => answer.label),
   );
   const right = { raiser: subject.raiser, raiseKey: shown?.raiseKey };
-  /** A yes to a push, a command, a tool, a permission, or a merge past its box waits until the end of the text stood on the screen; a no never waits. What another plugin draws says itself what it allows. */
-  const waitsForEnd = isRight && !agenda && !owned && !mergeQuestion.holdsYes && answers.length > 0;
+  /** A yes to a push, a command, a tool, a permission, or a merge past its box: it is off only while its text is not loaded; a no never is. What another plugin draws says itself what it allows. */
+  const allowsHere = isRight && !agenda && !owned && !mergeQuestion.holdsYes && answers.length > 0;
   /** Rewritten words bring NEW buttons: a finger that was down on the old one, however long, lifts on nothing. */
   const answersKey = isRight ? `answers-${shown?.version}` : 'answers';
   const isHeldBack = (label: string): boolean =>
-    (mergeQuestion.yesWaits && label === 'Yes') || (waitsForEnd && !allowed.allowed && !NO_LABELS.includes(label));
+    (mergeQuestion.yesWaits && label === 'Yes') || (allowsHere && !allowed.allowed && !NO_LABELS.includes(label));
   const details = new Map((shown?.options ?? []).map(option => [option.label, yesWords(right, option, now)]));
   /** A question whose yes can last: its two short answers, the plain yes and the no, share one line, so that all are seen at once on a phone. */
   const lasting = answers.some(answer => answerEnd(right, answer.label, now) !== undefined);
   const readyRound = agenda && round.kind === 'ready' ? round.round : undefined;
-  /** Typed words answer this item (the owner, 2026-12-25: a reply lets it sleep); they are its answer, not a message about it. */
-  const wordsAnswer = open && readyRound !== undefined && takesWords(subject.raisedBy, readyRound);
+  /**
+   * Typed words answer this item (the owner, 2026-12-25: a reply lets it sleep); they are its answer, not a message about it. While a yes waits on it they
+   * are a message: the item stays awake, and its Approve with it.
+   */
+  const wordsAnswer =
+    open && readyRound !== undefined && !yesWaits(acts, requests) && takesWords(subject.raisedBy, readyRound);
   /** The arrow of the message box sends the item's fields and ticks too; where no box stands (or none can take words) they need a button. */
   const byArrow = canType && open && text === '';
   /** A ferret's item whose round is not read yet: nobody knows whether Send answers it, so Send waits. */
@@ -1069,8 +1047,7 @@ export function AskPage({
   const one = open && !itemAnswers ? oneQuestion(readyRound) : undefined;
   /** The answer the message box gives now, for the words that answer needs. */
   const wantedNow = open && mayAnswer && wanted !== null && wanted.at === askedAt ? wanted : undefined;
-  const match = readyRound === undefined ? undefined : roundMatch(readyRound);
-  /** What the owner ALLOWS with a press (a permission, a Request's yes, a yes with a word to type) is never behind "More" while the press is in sight. */
+  /** What the owner ALLOWS with a press (a permission, a Request's yes) is never behind "More" while the press is in sight. */
   const allows = allowsSomething(shown?.type, readyRound);
   /** A PROGRAM asks (not a ferret's own item): a permission, a merge or push question, a sign-in, a Request, a program's item. */
   const program = shown !== undefined && (subject.raisedBy !== 'agent' || allows || readyRound?.request !== undefined);
@@ -1080,22 +1057,15 @@ export function AskPage({
     !(itemPage !== undefined && subject.raisedBy === 'agent' && readyRound?.request === undefined);
   /** Only an item a FERRET raised for itself draws illustrations in its own tabs; the program's ("Approve the spec") shows a code block as code. */
   const ferretsOwn = shown !== undefined && ownTabsDraw(shown, readyRound?.request);
-  const confirmTyped = confirming.etag === readyRound?.etag ? confirming.typed : '';
   /** A held configuration change is opened, never answered here: one button, which opens its Request over the page. */
   const heldChange =
     open && subject !== undefined && isHeldChange({ raiser: subject.raiser, raiseKey: shown?.raiseKey });
-  // A "Got it" is no answer to something that waits for a yes: while one does, the item has no button of its own. Nor has a question that rests.
-  const actFirst =
-    readyRound?.rests === true || (readyRound?.action.type === 'got-it' && (actsWait(acts) || requests.waits));
+  // A "Got it" is no answer to something that waits for a yes: while one does, the item has no button of its own.
+  const actFirst = readyRound?.action.type === 'got-it' && yesWaits(acts, requests);
   const requestFoot =
     requests.bottom === undefined ? null : (
       <div className="fy-dock-request" data-dock-request="">
         <div ref={setRequestPlace} />
-        {requestStands && !onNow ? (
-          <Button data-request-back="" onClick={() => goTo(NOW_TAB)} type="button" variant="primary">
-            See the request
-          </Button>
-        ) : null}
       </div>
     );
   const readHere =
@@ -1124,10 +1094,7 @@ export function AskPage({
               // In a deck a round's own Later carries a time too (the deck's default), never the daemon's 14 days.
               if (reply.type === 'choice' && asksForWords(subject, reply.choice))
                 pressChange(readyRound, reply.choice, labelOf(readyRound, reply.choice));
-              else if (reply.type === 'choice' && reply.choice === match?.yes) {
-                // The button is off until the word is right; the word goes with this one pick and nowhere else.
-                if (confirmTyped.trim() === match.text) void choose(readyRound, { ...reply, match: match.text });
-              } else if (reply.type !== 'later') void choose(readyRound, reply);
+              else if (reply.type !== 'later') void choose(readyRound, reply);
               else void choose(readyRound, { type: 'later', until: usualLater(new Date()).toISOString() });
             })
           ).map(choice =>
@@ -1147,7 +1114,7 @@ export function AskPage({
               // Merge on the card is the main button; No beside it is never the bright one.
               tone: mergeQuestion.holdsYes ? 'calm' : answerTone(right, answer.label),
               held: isHeldBack(answer.label),
-              allows: waitsForEnd && !NO_LABELS.includes(answer.label),
+              allows: allowsHere && !NO_LABELS.includes(answer.label),
               half: lasting && details.get(answer.label) === undefined,
               onPress: () => press(answer),
             }));
@@ -1198,7 +1165,7 @@ export function AskPage({
   );
   /** A NOTICE (a program's item whose only answer is Got it, no round and no tabs): its boxes are never folded, and its Got it stays at the foot of the window. */
   const wholeNotice = shown?.type === 'notice' && readyRound === undefined;
-  const more = tabs.tabs.filter(tab => !isWhereTab(tab) && !isLinksTab(tab) && !(waitsForEnd && !isMoreTab(tab)));
+  const more = tabs.tabs.filter(tab => !isWhereTab(tab) && !isLinksTab(tab) && !(allowsHere && !isMoreTab(tab)));
   const given = tabs.tabs.filter(isLinksTab);
   /** A notice is read and a topic only stands there, so neither is put off; a plugin that takes the answer itself offers its own No (MCP's cards have none). */
   const putOff =
@@ -1356,7 +1323,7 @@ export function AskPage({
       owned ||
       choices.length > 0 ||
       // What it would let through is read on every device, also on one that may not answer.
-      waitsForEnd ||
+      allowsHere ||
       need !== undefined ||
       // The title is the need of an older item answered in words (`once.need` knows only once the item is read whole).
       once.need !== undefined ||
@@ -1393,7 +1360,7 @@ export function AskPage({
     shown !== undefined && ((shown.type === 'notice' && once.need === undefined) || itemPage?.type === 'got-it');
   // A program's words about what it asks stand inside the need's box, so ONLY when that box is drawn: never for a notice or a Got it.
   const factsInside =
-    waitsForEnd ||
+    allowsHere ||
     (program &&
       open &&
       shown !== undefined &&
@@ -1418,8 +1385,8 @@ export function AskPage({
         : top.cards;
   /**
    * ONE TO THREE ANSWERS STAND AT THE VERY BOTTOM, right on the message box, with their names alone; "Now" says what each one does. Only answers that one press
-   * gives, or that open a field right over them (a change of a spec): never a form's or a secret's. One that ALLOWS something stands there too, and is off until
-   * the whole text it is about stood on the screen to its end (`waitsForEnd`), with the line that says so and leads there.
+   * gives, or that open a field right over them (a change of a spec): never a form's or a secret's. One that ALLOWS something stands there too, and is off only
+   * while the text it is about is not loaded (`allowsHere`), with the line that says so.
    */
   const inDock =
     // A plain question of the program with no message box keeps its buttons beside its words.
@@ -1435,7 +1402,7 @@ export function AskPage({
       round: readyRound,
       choices,
       wordy: answers.some(answer => answer.needsText),
-      waits: waitsForEnd,
+      waits: allowsHere,
     });
   const asWords = inDock;
   /**
@@ -1544,7 +1511,7 @@ export function AskPage({
               : 'Sent'}
         </p>
       ) : null}
-      {phase.kind === 'refused' && readyRound?.rests !== true ? (
+      {phase.kind === 'refused' ? (
         <p className="fy-ask-page__error" data-ask-refused="" role="alert">
           {phase.message}
         </p>
@@ -1622,6 +1589,12 @@ export function AskPage({
           tasks: tasksOfItem(readyRound ?? shown, planOn?.plan.task),
           ...(open && planOn !== undefined ? { yes: true as const } : {}),
           onReplied: () => {
+            // A yes waits here: the item stays in the list with its button, and he goes on as after an answer.
+            if (open && (yesWaits(acts, requests) || planOn !== undefined)) {
+              if (deck === undefined) noteAnswered(plainTitle(subject.title), { sent: 'words', to: who });
+              (deck === undefined ? (onAnswering?.() ?? onBack) : deck.onward?.())?.();
+              return;
+            }
             setHint(`Your words are in the chat.${open ? ' This stays open until you answer it.' : ''}`);
           },
           // Send is the answer until the ask is closed: while one is on its way, or sent, another press is never a second message.
@@ -1736,16 +1709,6 @@ export function AskPage({
         asWords={asWords}
         disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
         titled={needTitled}
-        confirm={
-          match === undefined || heldChange || readyRound === undefined
-            ? undefined
-            : {
-                key: match.yes,
-                text: match.text,
-                typed: confirmTyped,
-                onTyped: typed => setConfirming({ etag: readyRound.etag, typed }),
-              }
-        }
         note={asWords ? undefined : note}
         owned={card ?? mergeQuestion.card}
         pressed={phase.kind === 'sending' ? pressed : null}
@@ -1766,7 +1729,7 @@ export function AskPage({
             {/* What the program wrote about what it asks stands right after the need's words, before any form and before every button. */}
             {factsInside ? (
               <div className="fy-ask-need__facts" data-ask-part="about">
-                {waitsForEnd ? (
+                {allowsHere ? (
                   <>
                     {besideCard === undefined ? null : <p className="m-0 mb-2">{besideCard.line}</p>}
                     {allowed.words}
@@ -1979,29 +1942,23 @@ export function AskPage({
   const bottom = !inDock ? null : (
     <>
       <div className="fy-dock-note">{note}</div>
-      {planOn === undefined || planTab?.first !== true ? null : (
-        <PlanFirst kind={planOn.plan.kind} onOpen={() => goTo(planTab.tab)} />
-      )}
       {planTab?.open === true && yesNote !== undefined ? <NoteLine card={noteCard} inSight={noteSeen} /> : null}
       <DockAnswers
         key={answersKey}
         choices={choices}
         disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
-        onSoon={() => setTooSoon(times => times + 1)}
+        onSoon={() => setHint('Too soon, not sent. Press again.')}
         pressed={phase.kind === 'sending' ? pressed : null}
-        still={waitsForEnd ? `${id}:${shown?.version}` : undefined}
+        still={allowsHere ? `${id}:${shown?.version}` : undefined}
       />
     </>
   );
-  /** Why the yes is off, wherever it stands; a device that may not answer has none to wait for. It keeps its room once the end was seen, so no answer moves under a finger. */
-  const readFirst =
-    waitsForEnd && mayAnswer ? (
-      <ReadFirstLine
-        again={tabs.state === 'failed' ? tabs.again : undefined}
-        done={allowed.allowed}
-        lead={allowed.lead}
-        soon={tooSoon}
-      />
+  /** Why the yes is off, wherever it stands: the text it is about could not be read. A device that may not answer has none to wait for. */
+  const textUnread =
+    allowsHere && mayAnswer && tabs.state === 'failed' ? (
+      <button className="fy-ask-need__below fy-ask-note-line" data-text-unread="" onClick={tabs.again} type="button">
+        {TEXT_UNREAD_WORDS}
+      </button>
     ) : null;
 
   const number =
@@ -2239,19 +2196,18 @@ export function AskPage({
                     runtime={runtime}
                   >
                     <AgendaRoundRest
-                      whereWhole={(planOn !== undefined && open) || actsWait(acts) || requests.waits}
+                      whereWhole={(planOn !== undefined && open) || yesWaits(acts, requests)}
                       answers={
                         <>
                           {itemAskOf('need')}
                           {needNow}
                           {requests.bottom === undefined ? null : (
                             <RequestOnItem
-                              buttonsAt={onNow ? requestPlace : null}
+                              buttonsAt={requestPlace}
                               daemon={daemon}
                               onOpen={onItem === undefined ? undefined : asked => onItem({ ...subject, id: asked })}
                               onAnswered={requestAnswered}
                               onPressed={requestPressed}
-                              onStands={setRequestStands}
                               request={requests.bottom}
                             />
                           )}
@@ -2360,7 +2316,7 @@ export function AskPage({
           {alsoAtFoot ? alsoHere : null}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
           {requestFoot}
-          {readFirst}
+          {textUnread}
           {bottom}
           <PanelSlot daemon={daemon} props={{ ...slot }} slot={AGENDA_CONVERSATION_SLOT} subject={ferret} />
         </div>
@@ -2374,7 +2330,7 @@ export function AskPage({
           {alsoAtFoot ? alsoHere : null}
           {act === undefined ? null : <DockAct act={act} busy={acts.busy} />}
           {requestFoot}
-          {readFirst}
+          {textUnread}
           {bottom}
         </div>
       )}

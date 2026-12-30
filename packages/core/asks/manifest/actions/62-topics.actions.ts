@@ -62,7 +62,10 @@ const agendaVerbs = (prefix: 'topic agenda' | 'agenda doc') => {
         { flag: '--reply <word>', help: 'got-it: reply to a got-it round (- reads it from standard input)' },
         { flag: '--choice <option>', help: 'the id of the option you choose' },
         { flag: '--text <words>', help: 'a note with a choice (- reads it from standard input)' },
-        { flag: '--match <text>', help: 'what a risky yes needs typed in full, like the branch name of a force-push' },
+        {
+          flag: '--match <text>',
+          help: 'the word a risky yes carries, like the branch name of a force-push (the page sends it itself; the computer no longer refuses a yes without it)',
+        },
         { flag: '--values <path>', help: 'a form’s values, a file of field: value, or - for stdin' },
         { flag: '--later [instant]', help: 'put it away until then; with no time, 14 days (a later round)' },
       ],

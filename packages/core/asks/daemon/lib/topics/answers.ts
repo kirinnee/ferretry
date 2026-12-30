@@ -16,7 +16,6 @@ import {
   isOwner,
   isYes,
   LEAD_CANNOT_ANSWER,
-  matchProblem,
   ownerOnly,
   replyProblem,
   type StoredRequest,
@@ -91,13 +90,6 @@ export async function answerAgenda(
       throw new AskRefusedError(WORDS_BESIDE_REFUSED, 'invalid');
     const problem = replyProblem(asked, parsed.reply);
     if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
-    // A risky yes carries its match, checked on the round the answer applies to, before the raiser's `apply`.
-    const unmatched = matchProblem(
-      request,
-      parsed.reply.type === 'choice' ? parsed.reply.choice : undefined,
-      parsed.reply.type === 'choice' ? parsed.reply.match : undefined,
-    );
-    if (unmatched !== undefined) throw new AskRefusedError(unmatched, 'invalid');
   };
   if (parsed.reply.type !== 'later') {
     const answer = late ? { effect: 'ask-again' as const, text: late, version } : answerOfReply(parsed.reply, version);
