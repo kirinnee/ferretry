@@ -5,6 +5,7 @@ export * from './find.ts';
 export * from './former-path.ts';
 export * from './history.ts';
 export * from './hooks.ts';
+export * from './lane-replay.ts';
 export * from './loop-now.ts';
 export * from './merge-waits.ts';
 export * from './patch.ts';
