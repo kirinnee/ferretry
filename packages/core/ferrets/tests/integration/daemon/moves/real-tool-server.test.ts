@@ -10,6 +10,7 @@ import {
   type ProcessHostFacts,
 } from '../../../../daemon/adapters/moves/process-inventory.ts';
 import type { RunnerPaneIdentity } from '../../../../contract/index.ts';
+import { nodeHostFacts } from '../../../../../kernel/host/adapters/host-facts.ts';
 
 /**
  * A tool server and a command under REAL parents, read through the kernel's own procfs: a JavaScript runtime gives its child a pair
@@ -30,6 +31,7 @@ const host = {
   procTaskChildren: async (pid: number, task: number) => await readFile(`/proc/${pid}/task/${task}/children`, 'utf8'),
   procFds: async (pid: number) => await readdir(`/proc/${pid}/fd`),
   procFdLink: async (pid: number, fd: string) => await readlink(`/proc/${pid}/fd/${fd}`),
+  procHasVariable: async (pid: number, name: string) => await nodeHostFacts().procHasVariable(pid, name),
   procWorkingDirectory: async () => {
     throw new Error('not read here');
   },
@@ -53,10 +55,17 @@ const isOurs = (pid: number): boolean => {
 };
 
 /** Starts a harness and waits until its child has written its own number to the file it is handed. */
-async function under(start: (folder: string, childFile: string) => readonly string[]) {
+async function under(
+  start: (folder: string, childFile: string) => readonly string[],
+  environment: Readonly<Record<string, string>> = {},
+) {
   const folder = mkdtempSync(join(tmpdir(), 'fy-lines-'));
   const childFile = join(folder, 'child');
-  const harness = Bun.spawn([...start(folder, childFile)], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
+  const harness = Bun.spawn([...start(folder, childFile)], {
+    ...{ stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' },
+    // A test that a Claude runs would hand its own mark on.
+    env: { ...process.env, CLAUDE_CODE_CHILD_SESSION: undefined, ...environment },
+  });
   cleanups.push(async () => {
     // The harness by its handle; the two below it by the numbers they wrote down themselves, if they did not end with it.
     await harness.stdin.end();
@@ -113,6 +122,20 @@ describe.skipIf(!linux)('what a harness talks to, under real processes', () => {
     });
     should(row.known?.kind).equal('tool-server');
     should(row.verdict).equal('safe_to_kill');
+  }, 30_000);
+
+  it('should leave a command its own that has both lines and Claude’s mark of a command', async () => {
+    const row = await under((folder, childFile) => {
+      const harness = join(folder, 'claude.js');
+      writeFileSync(
+        harness,
+        `const c = require('child_process').spawn(process.execPath, ${JSON.stringify([childScript(folder), childFile])}, { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, CLAUDE_CODE_CHILD_SESSION: '1' } });
+         c.stdout.resume(); process.stdin.on('end', () => c.stdin.end()); process.stdin.resume();`,
+      );
+      return [process.execPath, harness];
+    });
+    should(row.known).be.undefined();
+    should(row.verdict).equal('unknown');
   }, 30_000);
 
   it('should know the tool server of a native harness by its two pipes', async () => {

@@ -6,6 +6,7 @@ import { markJobAttachments } from '../../lib/moves/job-attachments.ts';
 import { identifyAgentJobs } from '../../lib/moves/agent-jobs.ts';
 import { type ConfiguredServersPort, configuredServersOf } from '../../lib/moves/configured-servers.ts';
 import {
+  CLAUDE_CALL_VARIABLE,
   identifyKnownProcesses,
   isHarnessCommand,
   type KnownProcess,
@@ -35,7 +36,14 @@ const CLOCK_TICKS_PER_SECOND = 100;
 export interface ProcessHostFacts
   extends Pick<
     HostFactsPort,
-    'platform' | 'procFile' | 'procSystemFile' | 'procTasks' | 'procTaskChildren' | 'procFds' | 'procFdLink'
+    | 'platform'
+    | 'procFile'
+    | 'procSystemFile'
+    | 'procTasks'
+    | 'procTaskChildren'
+    | 'procFds'
+    | 'procFdLink'
+    | 'procHasVariable'
   > {
   procWorkingDirectory(pid: number): Promise<string>;
 }
@@ -276,6 +284,10 @@ export class KernelProcessProbe implements ProcessProbePort {
     return found;
   }
 
+  async hasVariable(pid: number, name: string): Promise<boolean | undefined> {
+    return this.procfs ? await this.host.procHasVariable(pid, name).catch(() => undefined) : undefined;
+  }
+
   /** What the process runs, or nothing where it cannot be read: the launcher rule then recognises nothing. */
   async commandOf(pid: number): Promise<string | undefined> {
     try {
@@ -352,7 +364,8 @@ export class PaneProcessInventory implements ProcessInventoryPort {
       const parent = parents.get(pid);
       if (parent === undefined || stdin === undefined || stdout === undefined) return { stdin, stdout };
       if (!held.has(parent)) held.set(parent, await this.probe.linesOf?.(parent));
-      return { stdin, stdout, parentHolds: held.get(parent) };
+      const claudeCall = await this.probe.hasVariable?.(pid, CLAUDE_CALL_VARIABLE);
+      return { stdin, stdout, parentHolds: held.get(parent), claudeCall };
     };
     let known = identifyKnownProcesses(rows, provenance);
     const lines = new Map<number, ProcessLines>();

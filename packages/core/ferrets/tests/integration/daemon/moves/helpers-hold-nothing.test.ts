@@ -24,7 +24,16 @@ const HARNESS_HOLDS = ['pipe:[1]', 'pipe:[2]', 'pipe:[7]', 'socket:[41]', 'socke
 const PAIRED = ['socket:[40]', 'socket:[42]'] as const;
 const PIPED = ['pipe:[1]', 'pipe:[2]'] as const;
 
-function probeOf(rows: readonly Row[], root: string, startedSecondsAgo: number): ProcessProbePort {
+/** Whether a process carries the mark Claude gives to each command it runs; `undefined`: that cannot be read. */
+type Marked = (pid: number) => boolean | undefined;
+const UNMARKED: Marked = () => false;
+
+function probeOf(
+  rows: readonly Row[],
+  root: string,
+  startedSecondsAgo: number,
+  marked: Marked = UNMARKED,
+): ProcessProbePort {
   return {
     processTable: async () => ({ kind: 'failed', reason: 'must not be asked' }),
     descendants: async () =>
@@ -40,6 +49,7 @@ function probeOf(rows: readonly Row[], root: string, startedSecondsAgo: number):
     stdoutPath: async pid => (pid === PANE ? PANE_LINES : rows.find(row => row[0] === pid)?.[3])?.[1],
     commandOf: async () => root,
     linesOf: async () => new Set(HARNESS_HOLDS),
+    hasVariable: async (pid, name) => (name === 'CLAUDE_CODE_CHILD_SESSION' ? marked(pid) : undefined),
   };
 }
 
@@ -49,13 +59,14 @@ async function look(
   harness: 'claude' | 'codex' = 'claude',
   root = harness === 'codex' ? 'sh /home/user/fy-pane.sh' : CLAUDE,
   seconds = 60,
+  marked: Marked = UNMARKED,
 ) {
   const pane: MovePane = {
     identify: async () => ({ handle: '%3' as RunnerPaneIdentity['handle'], pid: PANE, processStart: '9' }),
     screen: async () => '',
   };
   const preflight = new MovePreflight(
-    new PaneProcessInventory(probeOf(rows, root, seconds), {
+    new PaneProcessInventory(probeOf(rows, root, seconds, marked), {
       binaryName: 'fy',
       toolsServerArguments: ['mcp', 'serve'],
       statuslineSubcommand: 'statusline',
@@ -337,6 +348,69 @@ describe('every other helper of the harness never holds a move', () => {
       should(seen.reasons.join('\n')).containEql(command.split("'")[1] ?? command);
       should(seen.reasons.join('\n')).not.containEql('run-commands-mcp');
     });
+
+  // Nobody knows these commands, and a call that has come back can leave its work going on behind the server.
+  for (const [name, server] of [
+    ['a tool server', 'node /opt/run-commands-mcp/index.js'],
+    ['the tools server', 'fy mcp serve'],
+  ] as const)
+    for (const command of ['./release.sh', 'python import-all.py'])
+      it(`should hold for ${command}, which ${name} runs through a shell`, async () => {
+        const seen = await look([
+          [200, PANE, server, PIPED],
+          [201, 200, `bash -c '${command}'`],
+          [202, 201, command],
+        ]);
+        should(seen.goes).be.false();
+        should(seen.reasons.join('\n')).containEql(command);
+        should(seen.reasons.join('\n')).not.containEql(server);
+      });
+
+  for (const [name, starter] of [
+    ['npm', 'npm exec @acme/search-mcp@latest'],
+    ['npm by its script', 'node /usr/lib/node_modules/npm/bin/npx-cli.js -y @acme/search-mcp'],
+    ['pnpm', 'node /usr/bin/pnpm --silent dlx @acme/search-mcp'],
+    ['yarn', 'node /usr/bin/yarn.js dlx @acme/search-mcp'],
+    ['bun', 'bun x @acme/search-mcp'],
+  ] as const)
+    it(`should not hold for the shell a package starter opens for the server itself: ${name}`, async () => {
+      const tree: readonly Row[] = [
+        [200, PANE, starter, PIPED],
+        [201, 200, 'sh -c search-mcp'],
+        [202, 201, 'node /home/user/.npm/_npx/1/node_modules/.bin/search-mcp'],
+      ];
+      should(await look(tree)).match(FREE);
+    });
+
+  it('should hold for the shell of a package manager that was given a script to run, not a package', async () => {
+    for (const manager of ['node /usr/bin/pnpm run release', 'npm run release', 'npm'])
+      should(
+        (
+          await look([
+            [200, PANE, 'node /opt/run-commands-mcp/index.js', PIPED],
+            [201, 200, manager],
+            [202, 201, 'sh -c ./release.sh'],
+          ])
+        ).goes,
+      ).be.false(manager);
+  });
+
+  it('should hold for a command of Claude’s that has both lines, however long it runs: it carries the mark of a command', async () => {
+    const monitor: readonly Row[] = [[200, PANE, 'node /home/user/import-all.js', PAIRED]];
+    for (const seconds of [60, 601]) {
+      should((await look(monitor, 'claude', CLAUDE, seconds, () => true)).goes).be.false('marked');
+      should((await look(monitor, 'claude', CLAUDE, seconds, () => undefined)).goes).be.false('not readable');
+      should(await look(monitor, 'claude', CLAUDE, seconds)).match(FREE);
+    }
+  });
+
+  it('should not ask for Claude’s mark below Codex, which gives none', async () => {
+    const tree: readonly Row[] = [
+      [200, PANE, APP_SERVER],
+      [201, 200, 'node /opt/search/index.js', PIPED],
+    ];
+    should(await look(tree, 'codex', undefined, 60, () => undefined)).match(FREE);
+  });
 
   it('should hold for a shell that was handed a command, whatever its lines are', async () => {
     const seen = await look([[200, PANE, "sh -c './release.sh'", PIPED]], 'claude', CLAUDE, 900);
