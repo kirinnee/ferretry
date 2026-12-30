@@ -31,7 +31,7 @@ import type { SerialRun } from '../projects/serial.ts';
 import type { HeldPull, PullLook, PullNotices } from '../pulls/types.ts';
 import { heldOf, isOwners, isWaiting, reconciled, reopened, taken } from './model.ts';
 import { type FerretNow, type NoticeFate, outOfTime, RESEND_MS, stepAfter, WAKES_AN_HOUR, wakesNow } from './way-up.ts';
-import { noticeMessage, type ToldLine, withAddress } from './words.ts';
+import { noticeMessage, ownerLine, type ToldLine } from './words.ts';
 
 const QUEUE = 'pull-notices';
 /** How often it is looked who still waits. */
@@ -55,12 +55,19 @@ export interface OwnerItem {
   readonly lines: readonly PullNoticeLeft[];
 }
 
+/** What a notice needs of its task. */
+export interface NoticeTask {
+  readonly title: string;
+  /** Who has to do with it: the ferret that owns it, then the one that holds it, for a task a person owns. */
+  readonly ferrets: readonly string[];
+}
+
 export interface NoticesPorts {
   readonly serial: SerialRun;
   readonly read: () => Promise<PullNoticesFile>;
   readonly keep: (file: PullNoticesFile) => Promise<void>;
-  /** Who has to do with each task: the ferret that owns it, then the one that holds it, for a task a person owns. One that is gone is not in it. */
-  readonly ferretsOf: (tasks: readonly TaskId[]) => Promise<ReadonlyMap<TaskId, readonly string[]>>;
+  /** The tasks by their id; one that is gone is not in it. */
+  readonly tasksOf: (tasks: readonly TaskId[]) => Promise<ReadonlyMap<TaskId, NoticeTask>>;
   /** The ferret and those above it, nearest first. */
   readonly lineage: (ferret: string) => Promise<readonly string[]>;
   /** Whether it has ended for good. Throws while nobody can tell. */
@@ -103,11 +110,6 @@ interface Step {
 }
 
 const lastOf = (notice: PullNotice): NoticeTold | undefined => notice.told.at(-1);
-const leftOf = (notice: PullNotice): PullNoticeLeft => ({
-  n: notice.n,
-  line: withAddress(notice),
-  since: notice.since ?? notice.openedAt,
-});
 const RANK: Readonly<Record<NoticeStep, number>> = { first: 0, again: 1, lead: 2, owner: 3 };
 
 export class Notices implements PullNotices {
@@ -216,8 +218,23 @@ export class Notices implements PullNotices {
 
   /** Whose each notice is: of a task its owner and its holder, else the one that follows. */
   private async whose(notices: readonly PullNotice[]): Promise<(notice: PullNotice) => readonly string[]> {
-    const tasks = await this.ports.ferretsOf([...new Set(notices.flatMap(each => each.task ?? []))]);
-    return ({ task, follower }) => (task === undefined ? [follower ?? []].flat() : (tasks.get(task) ?? []));
+    const tasks = await this.tasksOf(notices);
+    return ({ task, follower }) =>
+      task === undefined ? [follower ?? []].flat() : (tasks.get(task)?.ferrets ?? []);
+  }
+
+  private async tasksOf(notices: readonly PullNotice[]): Promise<ReadonlyMap<TaskId, NoticeTask>> {
+    return await this.ports.tasksOf([...new Set(notices.flatMap(each => each.task ?? []))]);
+  }
+
+  /** How the owner reads them, in the same order. */
+  private async forOwner(notices: readonly PullNotice[]): Promise<readonly PullNoticeLeft[]> {
+    const tasks = await this.tasksOf(notices);
+    return notices.map(each => ({
+      n: each.n,
+      line: ownerLine(each, each.task === undefined ? undefined : tasks.get(each.task)?.title),
+      since: each.since ?? each.openedAt,
+    }));
   }
 
   /** Whom each notice waits for now, `undefined`: everybody it could be is over for good. While nobody can tell, it is not in it, and the next beat asks again. */
@@ -355,7 +372,7 @@ export class Notices implements PullNotices {
   /** What only the owner is left for. */
   private async left(): Promise<readonly PullNoticeLeft[]> {
     const { open } = await this.ports.read();
-    return open.filter(each => isWaiting(each) && lastOf(each)?.step === 'owner').map(leftOf);
+    return await this.forOwner(open.filter(each => isWaiting(each) && lastOf(each)?.step === 'owner'));
   }
 
   /** One item for each lead whose pull requests wait for the owner's merge, and one for what nobody took. */
@@ -365,9 +382,9 @@ export class Notices implements PullNotices {
     // While nobody can tell whose they are, the items stay as they stand.
     if (merges.some(each => !hearers.has(each.n))) return;
     const byLead = new Map<string | undefined, PullNoticeLeft[]>();
-    for (const notice of merges) {
-      const lead = hearers.get(notice.n);
-      byLead.set(lead, [...(byLead.get(lead) ?? []), leftOf(notice)]);
+    for (const line of await this.forOwner(merges)) {
+      const lead = hearers.get(line.n);
+      byLead.set(lead, [...(byLead.get(lead) ?? []), line]);
     }
     const items: readonly OwnerItem[] = [
       ...[...byLead].map(([lead, lines]) => ({

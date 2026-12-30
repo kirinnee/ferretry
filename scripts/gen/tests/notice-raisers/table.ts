@@ -50,6 +50,10 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   [`${P}plugins/board/daemon/adapters/line-asks.ts`]: {
     tests: [`${P}plugins/board/tests/unit/work/line-asks.test.ts`],
   },
+  [`${P}plugins/board/daemon/adapters/pull-notices-asks.ts`]: {
+    tests: [`${P}plugins/board/tests/integration/notices/pull-notices.test.ts`],
+    via: 'noticesWiring',
+  },
   [`${P}plugins/board/daemon/adapters/spec-asks.ts`]: {
     tests: [`${P}plugins/board/tests/integration/board/spec-adapters.test.ts`],
   },

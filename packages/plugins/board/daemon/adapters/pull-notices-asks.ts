@@ -72,8 +72,11 @@ export class PullNoticesAsks {
   }
 }
 
+/** A task that got another title is no new line. */
+const withoutTitle = (line: string): string => line.replace(/ for “.*”/u, '');
+
 /** Whether a closed item had every line already. */
 const wasRead = ({ context }: AskFull, lines: readonly string[]): boolean => {
-  const read = new Set((context ?? '').split('\n'));
-  return lines.slice(0, LISTED).every(line => read.has(line));
+  const read = new Set((context ?? '').split('\n').map(withoutTitle));
+  return lines.slice(0, LISTED).every(line => read.has(withoutTitle(line)));
 };

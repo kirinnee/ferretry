@@ -5,6 +5,7 @@ import { outOfTime, stepAfter, type TellingNow } from '../../../daemon/lib/notic
 import { look, MINUTE, noticesWorld, seen, START } from '../../support/notices-world.ts';
 
 const at = (minutes: number): string => new Date(START + minutes * MINUTE).toISOString();
+const ADDRESS = 'https://github.com/acme/app/pull/12';
 const ferret = (id: string) => ({ kind: 'ferret', ferret: id }) as const;
 const told = (over: Partial<NoticeTold> = {}): NoticeTold => ({
   step: 'first',
@@ -77,7 +78,7 @@ describe('a notice nobody takes, with no Warden there', () => {
     expect(world.items).toEqual([]);
     await pass(11);
     expect(world.items).toMatchObject([
-      { about: 'nobody', lines: [{ n: 1, line: 'it is red. https://github.com/acme/app/pull/12' }] },
+      { about: 'nobody', lines: [{ n: 1, line: `[Pull request 12 of acme/app](${ADDRESS}) for “Water the garden” has red checks.` }] },
     ]);
     const writes = world.itemWrites;
     await pass(300);
@@ -260,6 +261,10 @@ describe('a merge only the owner may do', () => {
       ['merge', 'other', [3]],
       ['merge', undefined, [4]],
     ]);
+    const [first, , gone] = world.items;
+    expect(first?.lines[0]?.line).toBe(`[Pull request 12 of acme/app](${ADDRESS}) for “Water the garden” is green.`);
+    // The task is gone: its line has no title.
+    expect(gone?.lines[0]?.line).toBe('[Pull request 15 of acme/app](https://github.com/acme/app/pull/15) is green.');
     const writes = world.itemWrites;
     world.isUnread = true;
     await pass(3);

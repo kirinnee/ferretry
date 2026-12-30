@@ -1,5 +1,6 @@
-/** What a ferret reads about the pull requests that wait for it: one message for all of them, and the two ways to answer. */
-import type { NoticeStep, PullNotice } from '../../../contract/index.ts';
+/** What a ferret reads about the pull requests that wait for it (one message for all of them, and the two ways to answer), and what the owner reads. */
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
+import { type NoticeStep, type PullNotice, prUrlParts } from '../../../contract/index.ts';
 
 /** How many notices one message names. */
 const NAMED_AT_ONCE = 10;
@@ -18,7 +19,7 @@ const REASONS: Readonly<Record<ToldLine['step'], (of: string) => string>> = {
 };
 
 /** What is true, with the address of the pull request, once. */
-export const withAddress = ({ line, url }: Pick<PullNotice, 'line' | 'url'>): string =>
+const withAddress = ({ line, url }: Pick<PullNotice, 'line' | 'url'>): string =>
   line.includes(url) ? line : `${line} ${url}`;
 
 const lineOf = ({ notice, step, of }: ToldLine): string =>
@@ -37,4 +38,28 @@ export const noticeMessage = (lines: readonly ToldLine[], bin: string): string =
       ? `Say that you have read it: \`${bin} notice take ${numbers.join(' ')}\`.`
       : `Say that you have it: \`${bin} notice take ${numbers.join(' ')}\`, and do it: once it is done, the notice ends by itself. To wait on purpose: \`${bin} notice wait ${numbers[0] ?? ''} --until 2h --why "..."\`.`,
   ].join('\n');
+};
+
+/** What is so, for the owner. */
+const FOR_OWNER: Readonly<Record<PullNotice['state'], string>> = {
+  red: 'has red checks',
+  changes: 'has a review that asks for changes',
+  conflict: 'can not be merged until its branch is brought up to date',
+  green: 'is green, and nobody has merged it',
+  hangs: 'has checks that do not end',
+  'no-checks': 'has no checks, though others of its repository have some',
+  merged: 'is merged, and its task was not moved on',
+  closed: 'was closed without a merge, and its task is still open',
+  'owner-merge': 'is green',
+  review: 'has a new review',
+  comment: 'has a new comment',
+};
+const TITLE_LENGTH = 100;
+
+/** One line for the owner: the pull request as a link and its task by the title. No id and no command: those are the ferret's words. */
+export const ownerLine = ({ url, state }: Pick<PullNotice, 'url' | 'state'>, title: string | undefined): string => {
+  const parts = prUrlParts(url);
+  const name = parts === null ? 'A pull request' : `Pull request ${String(parts.number)} of ${parts.repo}`;
+  const task = title === undefined ? '' : ` for “${clipAtWord(title, TITLE_LENGTH)}”`;
+  return `[${name}](${url})${task} ${FOR_OWNER[state]}.`;
 };

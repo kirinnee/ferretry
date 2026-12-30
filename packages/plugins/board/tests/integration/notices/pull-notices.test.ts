@@ -1,7 +1,7 @@
 /** The notices about pull requests over the real send path of the Board, the ferrets' own records and the state folder. */
 import { describe, expect, it } from 'bun:test';
 import type { AskId } from '@ferretry/core-asks/contract/v2';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { checkItemWords, StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StateFileDef } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
@@ -38,7 +38,12 @@ const world = (folder = new MemoryStateFolder()) => {
       return await plain.find(...asked);
     },
     show: async (...asked: Parameters<typeof plain.show>) => await plain.show(...asked),
-    raise: async (...asked: Parameters<typeof plain.raise>) => await plain.raise(...asked),
+    // Every item of these tests is held to the owner's words: no id, no command, no path.
+    raise: async (...asked: Parameters<typeof plain.raise>) => {
+      const { title, why, context, howToResolve } = asked[0] as unknown as Record<string, string | undefined>;
+      checkItemWords({ title, why, context, howToResolve });
+      return await plain.raise(...asked);
+    },
     close: async (...asked: Parameters<typeof plain.close>) => await plain.close(...asked),
   };
   const ferrets = new FakeFerrets();
@@ -128,13 +133,9 @@ describe('a pull request nobody takes, with no Warden there', () => {
     refuses.asks = false;
     await pass(1);
     expect(items().map(each => each.title)).toEqual(['A pull request waits and no ferret took it']);
-    await notices.reconcile([
-      look({ task: 'F1' }, [
-        seen('red', 'head-1', { line: 'three checks fail: https://github.com/acme/app/pull/12.' }),
-      ]),
+    expect(items().map(each => each.context)).toEqual([
+      '- [Pull request 12 of acme/app](https://github.com/acme/app/pull/12) for “Board store” has red checks.',
     ]);
-    await pass(1);
-    expect(items().map(each => each.context)).toEqual(['- three checks fail: https://github.com/acme/app/pull/12.']);
     await notices.reconcile([look({ task: 'F1' }, [])]);
     await pass(1);
     expect(items()).toEqual([]);
@@ -155,6 +156,21 @@ describe('a pull request nobody takes, with no Warden there', () => {
     await notices.reconcile([waits(3)]);
     await pass(1);
     expect(items().map(each => each.title)).toEqual(['2 pull requests wait for your merge']);
+  });
+
+  it.each([
+    ...(['red', 'changes', 'conflict', 'green', 'hangs', 'no-checks', 'merged', 'closed'] as const),
+    ...(['review', 'comment'] as const),
+  ])('should say in the owner’s words what is so: %s', async state => {
+    const { notices, ferrets, pass, items } = world();
+    for (const id of [LEAD, BOSS])
+      ferrets.add({ id, state: 'stopped', cause: { kind: 'completed', at: new Date(START).toISOString() } as never });
+    await notices.reconcile([
+      look({ task: 'F1' }, [seen(state, 'c', { line: 'PR #12 of &F1 (next: `fy task stage F1 built`).' })]),
+    ]);
+    await pass(4);
+    expect(items()).toHaveLength(1);
+    expect(items()[0]?.context).toMatch(/^- \[Pull request 12 of acme\/app\]\(https:\S+\) for “Board store” \w.*\.$/u);
   });
 
   it('should name twelve of many on the item', async () => {

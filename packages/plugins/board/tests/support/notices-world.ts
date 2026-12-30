@@ -7,7 +7,7 @@ import type { PullLook, TrueNow } from '../../daemon/lib/pulls/types.ts';
 export const START = Date.parse('2026-12-30T06:00:00.000Z');
 export const MINUTE = 60_000;
 
-export interface NoticeSaid {
+interface NoticeSaid {
   readonly to: string;
   readonly text: string;
   readonly sendId: string;
@@ -51,8 +51,15 @@ export const noticesWorld = (
         world.writes += 1;
         world.file = file;
       },
-      ferretsOf: async tasks =>
-        new Map(tasks.map(id => [id, [world.owners[id] ?? [], world.holders[id] ?? []].flat()] as const)),
+      tasksOf: async tasks =>
+        new Map(
+          tasks
+            .filter(id => id !== 'F9')
+            .map(id => {
+              const ferrets = [world.owners[id] ?? [], world.holders[id] ?? []].flat();
+              return [id, { title: 'Water the garden', ferrets }] as const;
+            }),
+        ),
       lineage: async ferret => {
         const line = [ferret];
         for (let next = above[ferret]; next !== undefined; next = above[next]) line.push(next);

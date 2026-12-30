@@ -59,11 +59,14 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
     serial: needs.serial,
     read: async () => await kept.read(),
     keep: async file => await kept.keep(file),
-    ferretsOf: async tasks =>
+    tasksOf: async ids =>
       new Map(
-        tasks.length === 0
+        ids.length === 0
           ? []
-          : (await needs.store.many(tasks)).map(({ id, owner, assignee }) => [id, [owner, assignee ?? []].flat()]),
+          : (await needs.store.many(ids)).map(({ id, title, owner, assignee }) => [
+              id,
+              { title, ferrets: [owner, assignee ?? []].flat() },
+            ]),
       ),
     lineage: async ferret => [ferret, ...(await ancestorsOf(ferret, needs.parents))],
     isOver: async ferret => {
