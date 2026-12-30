@@ -7,7 +7,13 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { agendaAnswerMessage } from '@ferretry/core-asks/contract';
-import { COMMIT_ORDER, deliveryText, readOwnerReply } from '@ferretry/core-asks/contract/v2';
+import {
+  aboutItemText,
+  COMMIT_ORDER,
+  deliveryText,
+  readOwnerReply,
+  type ReplyItem,
+} from '@ferretry/core-asks/contract/v2';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { ferretQuery } from '../../../app/lib/ask-find.ts';
@@ -259,5 +265,281 @@ describe('what stays the chat’s own words', () => {
     const props = { subject: 'ferret-1', entry: { id: 'row-1', kind: 'user', text: '^A6 hi' } };
     mounted = await mountShell(<Panel {...(props as unknown as PanelProps)} />, AGENDA_SCREENS as never);
     expect(mounted.container.innerHTML).toBe('');
+  });
+});
+
+/** An item as the person read it: one question with these labels (their ids are option-1, option-2, ...: as the daemon makes them). */
+const itemOf = (labels: readonly string[], question = 'Which bed shall I water first?'): ReplyItem => ({
+  id: 'A5',
+  title: 'Which bed first',
+  questions: [{ question, choices: labels.map((label, at) => ({ id: `option-${at + 1}`, label })) }],
+});
+/** The id an item gave one of its choices. */
+const idOf = (item: ReplyItem, label: string): string =>
+  item.questions[0]?.choices.find(choice => choice.label === label)?.id ?? label;
+const BEDS = ['Roses', 'Ferns', 'Both, half a can each', 'Neither'] as const;
+const NINE = ['Roses', 'Ferns', 'Tulips', 'Herbs', 'Front row', 'Back row', 'Both beds', 'Neither', 'Later'] as const;
+const picked = (item: ReplyItem, choice: string, words?: string): string =>
+  deliveryText(
+    '^A5',
+    'Which bed first',
+    { effect: 'choose', choice: idOf(item, choice), ...(words === undefined ? {} : { text: words }) },
+    'host',
+    undefined,
+    undefined,
+    choice,
+    item,
+  );
+const lines = (root: ParentNode): string[] =>
+  [...root.querySelectorAll('.fy-agenda-msg-choices > li')].map(
+    each => each.textContent?.replace(/\s+/gu, ' ').trim() ?? '',
+  );
+
+describe('the reply card holds the item: the question, the choices and what was pressed', () => {
+  it('a pick with words: the words are the loudest, the question small, every choice a plain line, the pressed one named in words', async () => {
+    const { root } = await draw(picked(itemOf(BEDS), 'Ferns', 'but only the front row'));
+    expect(textOf(root, '.fy-agenda-msg-option')).toBe('Ferns');
+    expect(textOf(root, '.fy-agenda-msg-text')).toBe('but only the front row');
+    expect(textOf(root, '.fy-agenda-msg-question')).toBe('Which bed shall I water first?');
+    expect(lines(root)).toEqual(['Roses', 'Ferns Picked', 'Both, half a can each', 'Neither']);
+    expect(root.querySelector('li[data-picked] .fy-agenda-msg-picked')?.textContent).toContain('Picked');
+    // no choice is a control: nothing to press among them, and no fold on four short ones
+    expect(root.querySelector('.fy-agenda-msg-choices button, .fy-agenda-msg-choices [role]')).toBeNull();
+    expect(root.querySelector('.fy-agenda-msg-more')).toBeNull();
+    expect(root.querySelector('.fy-agenda-msg-nothing')).toBeNull();
+  });
+
+  it('words alone: the question and the choices are shown, none is marked picked, and nothing is said as answered', async () => {
+    const { root } = await draw(
+      deliveryText(
+        '^A5',
+        'Which bed first',
+        { effect: 'clarify', text: 'Only the front row.' },
+        'host',
+        undefined,
+        undefined,
+        undefined,
+        itemOf(BEDS),
+      ),
+    );
+    expect(textOf(root, '.fy-agenda-msg-text')).toBe('Only the front row.');
+    expect(lines(root)).toEqual([...BEDS]);
+    expect(root.querySelector('[data-picked]')).toBeNull();
+    expect(root.textContent).not.toContain('Picked');
+  });
+
+  it('words that answer nothing say "Wrote about" on top, never "Answered"; words that answered keep their own label', async () => {
+    const wrote = await draw(aboutItemText(itemOf(BEDS), 'Only the front row.'));
+    expect(textOf(wrote.root, '.fy-agenda-msg-kind')).toBe('Wrote about');
+    await mounted?.unmount();
+    const answered = await draw(picked(itemOf(BEDS), 'Ferns'));
+    expect(textOf(answered.root, '.fy-agenda-msg-kind')).toBe('Answered');
+    expect(answered.root.textContent).not.toContain('Wrote about');
+  });
+
+  it('words about something only a press can allow: one small line says that nothing was answered', async () => {
+    const text = aboutItemText(itemOf(['Allow', 'Not now'], 'May I run the script?'), 'Yes, the front row.', {
+      needsPress: true,
+    });
+    const { root } = await draw(text);
+    expect(textOf(root, '.fy-agenda-msg-text')).toBe('Yes, the front row.');
+    expect(textOf(root, '.fy-agenda-msg-nothing')).toBe('Nothing was answered: only a press on the item counts.');
+    expect(lines(root)).toEqual(['Allow', 'Not now']);
+  });
+
+  it('over six choices the card holds the pressed one and says "and 8 more"; one press shows all, a second folds them again', async () => {
+    const { root } = await draw(picked(itemOf(NINE), 'Herbs'));
+    expect(lines(root)).toEqual(['Herbs Picked']);
+    const more = root.querySelector<HTMLButtonElement>('.fy-agenda-msg-more') as HTMLButtonElement;
+    expect(more.textContent).toBe('and 8 more');
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    await click(root, { text: 'and 8 more' });
+    expect(lines(root)).toEqual(NINE.map(label => (label === 'Herbs' ? 'Herbs Picked' : label)));
+    expect(root.querySelector('.fy-agenda-msg-more')?.textContent).toBe('Show fewer');
+    expect(root.querySelector('.fy-agenda-msg-more')?.getAttribute('aria-expanded')).toBe('true');
+    await click(root, { text: 'Show fewer' });
+    expect(lines(root)).toEqual(['Herbs Picked']);
+  });
+
+  it('over six choices with nothing pressed: the first ones and "and 6 more"', async () => {
+    const { root } = await draw(
+      deliveryText(
+        '^A5',
+        'Which bed first',
+        { effect: 'clarify', text: 'Whichever is driest.' },
+        'host',
+        undefined,
+        undefined,
+        undefined,
+        itemOf(NINE),
+      ),
+    );
+    expect(lines(root)).toEqual(['Roses', 'Ferns', 'Tulips']);
+    expect(textOf(root, '.fy-agenda-msg-more')).toBe('and 6 more');
+  });
+
+  it('six short choices are not folded; one long choice among few is', async () => {
+    const six = await draw(picked(itemOf(NINE.slice(0, 6)), 'Ferns'));
+    expect(lines(six.root)).toHaveLength(6);
+    expect(six.root.querySelector('.fy-agenda-msg-more')).toBeNull();
+    await mounted?.unmount();
+    const long = 'Water the ferns first, then the roses, and leave the tulips for the evening round';
+    const folded = await draw(picked(itemOf([long, 'Leave it', 'Not today']), 'Leave it'));
+    expect(lines(folded.root)).toEqual(['Leave it Picked']);
+    expect(textOf(folded.root, '.fy-agenda-msg-more')).toBe('and 2 more');
+  });
+
+  it('the fold is a real button, so the keyboard reaches it, and pressing it does not open the sent text', async () => {
+    const { root } = await draw(picked(itemOf(NINE), 'Ferns'));
+    const more = root.querySelector('.fy-agenda-msg-more') as HTMLElement;
+    expect(more.tagName).toBe('BUTTON');
+    expect(more.getAttribute('type')).toBe('button');
+    await click(root, '.fy-agenda-msg-more');
+    expect(root.querySelector('.fy-agenda-msg-raw')).toBeNull();
+  });
+
+  it('the press keeps the focus on the SAME button, and a second press folds the list again', async () => {
+    const { root } = await draw(picked(itemOf(NINE), 'Ferns'));
+    const before = root.querySelector('.fy-agenda-msg-more') as HTMLButtonElement;
+    before.focus();
+    expect(document.activeElement).toBe(before);
+    await click(root, '.fy-agenda-msg-more');
+    const after = root.querySelector('.fy-agenda-msg-more') as HTMLButtonElement;
+    expect(after).toBe(before);
+    expect(document.activeElement).toBe(before);
+    expect(after.textContent).toBe('Show fewer');
+    await click(root, '.fy-agenda-msg-more');
+    expect(root.querySelector('.fy-agenda-msg-more')).toBe(before);
+    expect(before.textContent).toBe('and 8 more');
+    expect(before.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('one long choice that is the only one has nothing to fold: no "and 0 more"', async () => {
+    const long = 'Water the ferns first, then the roses, and leave the tulips for the evening round';
+    const { root } = await draw(picked(itemOf([long]), long));
+    expect(lines(root)).toEqual([`${long} Picked`]);
+    expect(root.querySelector('.fy-agenda-msg-more')).toBeNull();
+  });
+
+  it('a list the text itself cut off ("and 3 more") says so, folded or shown', async () => {
+    const many = Array.from({ length: 15 }, (_, at) => `Bed number ${at + 1}`);
+    const { root } = await draw(picked(itemOf(many), 'Bed number 2'));
+    const folded = textOf(root, '.fy-agenda-msg-more') ?? '';
+    expect(folded).toMatch(/^and \d+ more$/u);
+    await click(root, '.fy-agenda-msg-more');
+    expect(lines(root).length).toBeLessThan(15);
+    expect(textOf(root, '.fy-agenda-msg-more-note')).toMatch(/^and \d+ more$/u);
+  });
+
+  it('a form with several questions draws each question with its own choices', async () => {
+    const item: ReplyItem = {
+      id: 'A7',
+      title: 'Plan the planting',
+      questions: [
+        {
+          question: 'Which bed?',
+          choices: [
+            { id: 'roses', label: 'Roses' },
+            { id: 'ferns', label: 'Ferns' },
+          ],
+        },
+        {
+          question: 'When shall I start?',
+          choices: [
+            { id: 'today', label: 'Today' },
+            { id: 'frost', label: 'After the frost' },
+          ],
+        },
+      ],
+    };
+    const text = deliveryText(
+      '^A7',
+      'Plan the planting',
+      { effect: 'done', values: { bed: 'Ferns', when: 'After the frost' } },
+      'host',
+      [
+        { id: 'bed', type: 'one', label: 'Which bed?', name: 'Bed', options: [{ label: 'Roses' }, { label: 'Ferns' }] },
+        {
+          id: 'when',
+          type: 'one',
+          label: 'When shall I start?',
+          name: 'When',
+          options: [{ label: 'Today' }, { label: 'After the frost' }],
+        },
+      ] as never,
+      undefined,
+      undefined,
+      item,
+    );
+    const { root } = await draw(text);
+    expect([...root.querySelectorAll('.fy-agenda-msg-question')].map(each => each.textContent)).toEqual([
+      'Which bed?',
+      'When shall I start?',
+    ]);
+    expect(root.querySelectorAll('[data-asked]')).toHaveLength(2);
+  });
+
+  it('a burst of replies draws the question and choices of each one under its own reply', async () => {
+    const second: ReplyItem = {
+      id: 'A8',
+      title: 'Path colour',
+      questions: [
+        {
+          question: 'Which colour?',
+          choices: [
+            { id: 'grey', label: 'Grey' },
+            { id: 'sand', label: 'Sand' },
+          ],
+        },
+      ],
+    };
+    const text = [
+      picked(itemOf(BEDS), 'Ferns'),
+      deliveryText(
+        '^A8',
+        'Path colour',
+        { effect: 'choose', choice: 'option-1' },
+        'host',
+        undefined,
+        undefined,
+        'Grey',
+        second,
+      ),
+    ].join('\n\n');
+    const { root } = await draw(text);
+    const parts = [...root.querySelectorAll('.fy-agenda-msg-part')];
+    expect(parts).toHaveLength(2);
+    expect(parts.map(part => part.querySelector('.fy-agenda-msg-question')?.textContent)).toEqual([
+      'Which bed shall I water first?',
+      'Which colour?',
+    ]);
+    expect(parts[1]?.querySelector('li[data-picked]')?.textContent).toContain('Grey');
+  });
+
+  it('a message with no question and no choices is drawn exactly as before', async () => {
+    const { root } = await draw(
+      deliveryText(
+        '^A5',
+        'Which bed first',
+        { effect: 'choose', choice: 'option-2', text: 'but only the front row' },
+        'host',
+        undefined,
+        undefined,
+        'Ferns',
+      ),
+    );
+    expect(textOf(root, '.fy-agenda-msg-option')).toBe('Ferns');
+    expect(root.querySelector('[data-asked], .fy-agenda-msg-nothing, .fy-agenda-msg-more')).toBeNull();
+  });
+
+  it('a long pressed label is held to two lines in the header only when the list below names it whole', async () => {
+    const long = 'Water the ferns first, then the roses, and leave the tulips for the evening round';
+    const named = await draw(picked(itemOf([long, 'Leave it']), long));
+    expect(named.root.querySelector('.fy-agenda-msg-option')?.getAttribute('data-clamp')).toBe('');
+    await mounted?.unmount();
+    const alone = await draw(
+      deliveryText('^A5', 'Which bed first', { effect: 'choose', choice: 'x' }, 'host', undefined, undefined, long),
+    );
+    expect(alone.root.querySelector('.fy-agenda-msg-option')?.hasAttribute('data-clamp')).toBe(false);
   });
 });
