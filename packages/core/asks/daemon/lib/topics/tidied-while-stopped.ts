@@ -10,7 +10,7 @@ import type { TopicsContext } from './context.ts';
 import { standing } from './other-questions.ts';
 
 /** The one line. */
-export const TIDIED_WHILE_STOPPED =
+const TIDIED_WHILE_STOPPED =
   'While you were stopped, another lead of your project closed or joined topics or items of yours. See which: fy topic ls';
 
 /**
