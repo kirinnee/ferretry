@@ -7,6 +7,14 @@ import type { PluginClient, TerminalIo } from '@ferretry/kernel/manifest';
 import type { SetupScan } from '@ferretry/plugin-runtimes/contract';
 import cli from '../../../cli/index.ts';
 import { renderHarnessScan, runDaemonSetup, type SetupDeps } from '../../../cli/lib/setup.ts';
+import {
+  availableAccounts,
+  buildPatch,
+  dollars,
+  parseChoice,
+  parseLimit,
+  suggestModel,
+} from '../../../cli/lib/warden-setup.ts';
 
 const ROUTE = {
   machine: 'GET /v1/runtimes/machine',
@@ -731,5 +739,699 @@ describe('the cli half', () => {
     });
     expect(await verbs(io, fake.client)['daemon setup']?.({ options: {} } as never)).toBe(0);
     expect(asked[0]).toBe('We found Claude Code on studio. Use your login and setup? [Y/n]');
+  });
+});
+
+/**
+ * The Warden's block of `daemon setup`: asked after the runtimes are applied, the free answer the default, the Jev key typed
+ * hidden and sent ONLY to the secret store, one PATCH of the changed keys, a held edit said as a result.
+ */
+describe('daemon setup › how the Warden helps', () => {
+  const W = {
+    file: 'GET /v1/config/file',
+    config: 'GET /v1/warden/config',
+    patch: 'PATCH /v1/warden/config',
+    secrets: 'GET /v1/secrets',
+    put: 'POST /v1/secrets',
+    runtimes: 'GET /v1/runtimes',
+    answer: 'PUT /v1/warden/setup-answer',
+  } as const;
+  const KEY_SENTINEL = 'KEY_SENTINEL_9f3';
+  const KEY_QUESTION = 'Paste your Jev key (hidden), or press Enter to skip:';
+  const KEPT_QUESTION = 'Paste a new Jev key (hidden), or press Enter to keep the one that is stored:';
+
+  const wardenConfig = (
+    over: {
+      enabled?: boolean;
+      layers?: { jev: boolean; llm: boolean };
+      accounts?: { agent: string; model?: string }[];
+      jevKey?: 'named' | 'not_named';
+      held?: string[];
+    } = {},
+  ) => ({
+    config: {
+      enabled: over.enabled ?? true,
+      layers: over.layers ?? { jev: false, llm: false },
+      caps: { jevUsdPerDay: 0.5, investigationUsdPerDay: 2 },
+      accounts: over.accounts ?? [],
+    },
+    accounts: [],
+    warnings: [],
+    jevKey: over.jevKey ?? 'not_named',
+    ...(over.held === undefined ? {} : { held: over.held }),
+  });
+
+  const runtime = (wrapper: string, over: Record<string, unknown> = {}) => ({
+    id: wrapper,
+    name: wrapper,
+    wrapper,
+    harness: 'claude-code',
+    credential: { id: 'main', store: 'ferretry' },
+    profile: 'default',
+    stack: {
+      harness: 'claude-code',
+      available: { available: true },
+      applied: [],
+      skipped: [],
+      conflicts: [],
+      partial: [],
+    },
+    modelSet: { source: 'harness-default' },
+    sameAs: [],
+    launch: { available: true },
+    ...over,
+  });
+  const catalogOf = (...runtimes: unknown[]) => ({ format: 'present', runtimes });
+  const models = (
+    customIds: boolean,
+    ...choices: { id: string; label: string; tier?: string; available?: boolean }[]
+  ) => ({
+    catalog: { id: 'c', label: 'Catalog', origin: 'built-in', customIds, docs: 'https://example.com/models' },
+    choices: choices.map(choice => ({ efforts: [], available: true, ...choice })),
+  });
+  const FAST = { id: 'fast-id', label: 'Fast', tier: 'fast' };
+  const MID = { id: 'mid-id', label: 'Mid', tier: 'balanced' };
+  const BIG = { id: 'big-id', label: 'Big', tier: 'best' };
+
+  interface RunOptions {
+    /** What the person types after the three import answers: the Warden questions. */
+    readonly answers: readonly string[];
+    readonly secrets?: readonly string[];
+    readonly hidden?: boolean;
+    readonly routes?: Record<string, unknown>;
+    readonly flags?: { dryRun: boolean; json: boolean };
+  }
+
+  /** A whole `daemon setup`: import Claude Code under its suggested name, then the Warden's questions. */
+  async function run(options: RunOptions) {
+    const fake = daemon({
+      [ROUTE.machine]: machine(),
+      [ROUTE.scan]: scan(),
+      [ROUTE.apply]: committed,
+      [W.file]: { exists: false },
+      [W.config]: wardenConfig(),
+      [W.runtimes]: catalogOf(runtime('claude-work', { name: 'work' })),
+      [W.secrets]: { secrets: [] },
+      [W.put]: { name: 'JEV_API_KEY' },
+      [W.patch]: wardenConfig(),
+      [W.answer]: { answer: 'saved' },
+      ...options.routes,
+    });
+    const you = person('y', 'n', '', ...options.answers);
+    const typed = [...(options.secrets ?? [])];
+    const secretQuestions: string[] = [];
+    const prompt: SetupDeps['prompt'] = {
+      ask: you.prompt.ask,
+      ...(options.hidden === false
+        ? {}
+        : {
+            askSecret: async (question: string) => {
+              secretQuestions.push(question);
+              return typed.shift() ?? '';
+            },
+          }),
+    };
+    const { deps, report, warn } = setup(fake.client, prompt);
+    const code = await runDaemonSetup(deps, options.flags ?? flags);
+    const bodies = (route: string) => fake.calls.filter(call => call.route === route).map(call => call.body);
+    return { fake, code, report, warn, asked: you.asked, secretQuestions, bodies };
+  }
+
+  test('rules only is the free default: Enter keeps it, no key is asked, and ONE patch writes the Warden on with both layers off', async () => {
+    const result = await run({ answers: [''] });
+    expect(result.code).toBe(0);
+    expect(result.asked.at(-1)).toBe('Pick 1, 2 or 3 [1]:');
+    expect(result.secretQuestions).toEqual([]);
+    expect(result.bodies(W.put)).toEqual([]);
+    expect(result.bodies(W.patch)).toEqual([{ enabled: true, layers: { jev: false, llm: false } }]);
+    const said = result.report.join('\n');
+    expect(said).toContain('1) Rules only (free): sees that a ferret stands still.');
+    expect(said).toContain('2) + Jev ($0.50 a day): tells a stuck ferret from a slow one.');
+    expect(said).toContain(
+      "the end of the ferret's screen and a short note from the Warden, every stored secret masked, sent to TypeSafe AI",
+    );
+    expect(said).toContain(
+      '3) + LLM investigation ($2 a day, recommended): finds out why a ferret is stuck and gets it going',
+    );
+    expect(said).toContain('The Warden is set to rules only.');
+  });
+
+  test('Jev with a key: the key is asked hidden, goes only to the secret store, and the same patch names it', async () => {
+    const result = await run({ answers: ['2'], secrets: [KEY_SENTINEL] });
+    expect(result.code).toBe(0);
+    expect(result.secretQuestions).toEqual([KEY_QUESTION]);
+    expect(result.bodies(W.put)).toEqual([{ name: 'JEV_API_KEY', value: KEY_SENTINEL }]);
+    expect(result.bodies(W.patch)).toEqual([{ enabled: true, layers: { jev: true, llm: false }, nameJevKey: true }]);
+    expect(result.report.join('\n')).toContain('The Warden is set to rules and Jev.');
+    // The key is stored before the patch names it.
+    const order = result.fake.routes().filter(route => route === W.put || route === W.patch);
+    expect(order).toEqual([W.put, W.patch]);
+  });
+
+  test('Jev with the key skipped: stays on rules, says so in one plain line, and stores nothing', async () => {
+    const result = await run({ answers: ['2'], secrets: [''] });
+    expect(result.code).toBe(0);
+    expect(result.bodies(W.put)).toEqual([]);
+    expect(result.bodies(W.patch)).toEqual([{ enabled: true, layers: { jev: false, llm: false } }]);
+    expect(result.report).toContain(
+      'No Jev key, so the Warden stays on rules. Run `fy daemon setup` again to add one, or add it in the app.',
+    );
+    expect(result.report.join('\n')).toContain('The Warden is set to rules only.');
+  });
+
+  test('a terminal that cannot hide typing never asks for the key, says so, and stays on rules', async () => {
+    const result = await run({ answers: ['2'], hidden: false });
+    expect(result.code).toBe(0);
+    expect(result.asked).not.toContain(KEY_QUESTION);
+    expect(result.report).toContain(
+      'This terminal cannot hide what you type, so the Jev key was not asked for. Add it in the app; until then the Warden stays on rules.',
+    );
+    expect(result.bodies(W.patch)).toEqual([{ enabled: true, layers: { jev: false, llm: false } }]);
+  });
+
+  test('a key already in the store is used without asking again when the terminal cannot hide typing', async () => {
+    const result = await run({
+      answers: ['2'],
+      hidden: false,
+      routes: { [W.secrets]: { secrets: [{ name: 'JEV_API_KEY' }] } },
+    });
+    expect(result.report.join('\n')).not.toContain('cannot hide');
+    expect(result.bodies(W.put)).toEqual([]);
+    expect(result.bodies(W.patch)).toEqual([{ enabled: true, layers: { jev: true, llm: false }, nameJevKey: true }]);
+  });
+
+  test('the LLM Warden: pick an account, take the suggested small model, set the daily limit, one patch', async () => {
+    const result = await run({
+      answers: ['3', '2', '', '5'],
+      secrets: [KEY_SENTINEL],
+      routes: {
+        [W.runtimes]: catalogOf(
+          runtime('claude-work', { name: 'work' }),
+          runtime('codex-main', { name: 'main', harness: 'codex', models: models(false, BIG, FAST, MID) }),
+        ),
+      },
+    });
+    expect(result.code).toBe(0);
+    const said = result.report.join('\n');
+    expect(said).toContain('1) work (Claude Code)');
+    expect(said).toContain('2) main (Codex)');
+    expect(result.asked.slice(-4)).toEqual([
+      'Pick 1, 2 or 3 [1]:',
+      'Number [1]:',
+      'Model [Fast] (Enter takes it, or type another id, or "none" for the account\'s own default):',
+      'Daily limit for the LLM Warden, in dollars [$2]:',
+    ]);
+    expect(result.bodies(W.patch)).toEqual([
+      {
+        enabled: true,
+        layers: { jev: true, llm: true },
+        caps: { investigationUsdPerDay: 5 },
+        accounts: [{ agent: 'codex-main', model: 'fast-id' }],
+        nameJevKey: true,
+      },
+    ]);
+  });
+
+  test('an account with no model catalog gets no model, and the model is not asked', async () => {
+    const result = await run({ answers: ['3', '', ''], secrets: [KEY_SENTINEL] });
+    expect(result.asked.at(-1)).toBe('Daily limit for the LLM Warden, in dollars [$2]:');
+    expect(result.asked.some(question => question.startsWith('Model'))).toBe(false);
+    expect(result.report).toContain(
+      "No small model is listed for work, so the Warden uses that account's own default.",
+    );
+    expect(result.bodies(W.patch)).toEqual([
+      {
+        enabled: true,
+        layers: { jev: true, llm: true },
+        accounts: [{ agent: 'claude-work' }],
+        nameJevKey: true,
+      },
+    ]);
+  });
+
+  test('a typed model: "none" leaves it to the account, an unlisted one is refused unless the catalog takes any id', async () => {
+    const closed = await run({
+      answers: ['3', '', 'weird', 'none', ''],
+      secrets: [KEY_SENTINEL],
+      routes: { [W.runtimes]: catalogOf(runtime('claude-work', { name: 'work', models: models(false, FAST, MID) })) },
+    });
+    expect(closed.report).toContain('work does not offer that model.');
+    expect((closed.bodies(W.patch)[0] as { accounts: unknown }).accounts).toEqual([{ agent: 'claude-work' }]);
+    const open = await run({
+      answers: ['3', '', 'MID', ''],
+      secrets: [KEY_SENTINEL],
+      routes: { [W.runtimes]: catalogOf(runtime('claude-work', { name: 'work', models: models(true, FAST, MID) })) },
+    });
+    expect((open.bodies(W.patch)[0] as { accounts: unknown }).accounts).toEqual([
+      { agent: 'claude-work', model: 'mid-id' },
+    ]);
+    const custom = await run({
+      answers: ['3', '', 'my-own', ''],
+      secrets: [KEY_SENTINEL],
+      routes: { [W.runtimes]: catalogOf(runtime('claude-work', { name: 'work', models: models(true, FAST) })) },
+    });
+    expect((custom.bodies(W.patch)[0] as { accounts: unknown }).accounts).toEqual([
+      { agent: 'claude-work', model: 'my-own' },
+    ]);
+  });
+
+  describe('the small model for an account', () => {
+    const offered = (...choices: { id: string; label: string; tier?: string; available?: boolean }[]) =>
+      ({ models: models(false, ...choices) }) as never;
+    test.each([
+      ['fast wins over balanced', offered(BIG, MID, FAST), 'fast-id'],
+      ['balanced when there is no fast', offered(BIG, MID), 'mid-id'],
+      ['an unavailable fast model is passed over', offered({ ...FAST, available: false }, MID), 'mid-id'],
+      ['best alone is never suggested', offered(BIG), undefined],
+      ['a model with no tier is never suggested', offered({ id: 'x', label: 'X' }), undefined],
+      ['no catalog, no suggestion', {} as never, undefined],
+    ])('%s', (_name, runtimeView, expected) => {
+      expect(suggestModel(runtimeView)?.id).toBe(expected);
+    });
+  });
+
+  test('a daily limit that is not a number is asked again (the dollar sign is allowed), and three misses keep the current limit', async () => {
+    const result = await run({ answers: ['3', '', 'lots', '-1', '$4.5'], secrets: [KEY_SENTINEL] });
+    expect(result.report.filter(line => line === 'Please answer a number above 0 and up to 100.')).toHaveLength(2);
+    expect((result.bodies(W.patch)[0] as { caps: unknown }).caps).toEqual({ investigationUsdPerDay: 4.5 });
+  });
+
+  test('three misses on the daily limit keep the limit it has', async () => {
+    const result = await run({ answers: ['3', '', 'a', 'b', 'c'], secrets: [KEY_SENTINEL] });
+    expect(result.report).toContain('That was not understood, so the answer in the brackets is taken.');
+    expect((result.bodies(W.patch)[0] as { caps?: unknown }).caps).toBeUndefined();
+  });
+
+  test('a question that is not understood three times takes the answer in its brackets', async () => {
+    const result = await run({ answers: ['x', 'y', 'z'] });
+    expect(result.report.filter(line => line === 'Please answer 1, 2 or 3.')).toHaveLength(3);
+    expect(result.report).toContain('That was not understood, so the answer in the brackets is taken.');
+    expect(result.bodies(W.patch)).toEqual([{ enabled: true, layers: { jev: false, llm: false } }]);
+  });
+
+  test('with no account that can launch the LLM Warden is not offered, and 3 is refused', async () => {
+    const result = await run({
+      answers: ['3', ''],
+      routes: {
+        [W.runtimes]: catalogOf(runtime('claude-work', { launch: { available: false, reason: 'Sign in to launch' } })),
+      },
+    });
+    expect(result.report.join('\n')).toContain('needs an account that is ready to launch, and none is');
+    expect(result.report).toContain('Please answer 1 or 2.');
+    expect(result.bodies(W.patch)).toEqual([{ enabled: true, layers: { jev: false, llm: false } }]);
+  });
+
+  test('a held edit is said plainly as waiting for the owner, and the exit is 0', async () => {
+    const result = await run({
+      answers: ['3', '', '8'],
+      secrets: [KEY_SENTINEL],
+      routes: { [W.patch]: wardenConfig({ held: ['No new investigation starts after $8 in a day (was $2)'] }) },
+    });
+    expect(result.code).toBe(0);
+    expect(result.warn).toEqual([]);
+    const said = result.report.join('\n');
+    expect(said).toContain(
+      'Waiting for your OK on the machine:\n  • No new investigation starts after $8 in a day (was $2)\nUntil you confirm there, the Warden stays as it was.',
+    );
+    expect(said).not.toContain('The Warden is set to');
+  });
+
+  test('a refused patch is said in words with exit 1, and says when the key was already stored', async () => {
+    const refusal = new Error('This device has not been given permission to change the Warden.');
+    const plain = await run({ answers: [''], routes: { [W.patch]: refusal } });
+    expect(plain.code).toBe(1);
+    expect(plain.warn).toEqual([
+      'The Warden settings were not changed: This device has not been given permission to change the Warden.',
+    ]);
+    const keyed = await run({ answers: ['2'], secrets: [KEY_SENTINEL], routes: { [W.patch]: refusal } });
+    expect(keyed.code).toBe(1);
+    expect(keyed.warn).toEqual([
+      'Your Jev key is stored, but the Warden settings were not changed: This device has not been given permission to change the Warden.',
+    ]);
+  });
+
+  test('a machine that already has warden.yaml is asked only "Change how the Warden helps?", and No (the default) leaves it alone', async () => {
+    const result = await run({ answers: [''], routes: { [W.file]: { exists: true } } });
+    expect(result.code).toBe(0);
+    expect(result.asked.at(-1)).toBe('Change how the Warden helps? [y/N]');
+    expect(result.fake.routes()).not.toContain(W.config);
+    expect(result.fake.routes()).not.toContain(W.patch);
+  });
+
+  test("a person's answer is recorded by the machine: saved for a choice, skipped when the key was skipped, declined for a No on an existing file", async () => {
+    expect((await run({ answers: [''] })).bodies(W.answer)).toEqual([{ answer: 'saved' }]);
+    expect((await run({ answers: ['2', ''], secrets: [''] })).bodies(W.answer)).toEqual([{ answer: 'skipped' }]);
+    const declined = await run({ answers: [''], routes: { [W.file]: { exists: true } } });
+    expect(declined.bodies(W.answer)).toEqual([{ answer: 'declined' }]);
+  });
+
+  test('--dry-run records no answer, and a record that cannot be written never fails the setup', async () => {
+    const dry = await run({ answers: [''], flags: { dryRun: true, json: false } });
+    expect(dry.bodies(W.answer)).toEqual([]);
+    const refused = await run({ answers: [''], routes: { [W.answer]: new Error('The record could not be written.') } });
+    expect(refused.code).toBe(0);
+    expect(refused.report.join('\n')).toContain('The Warden is set to rules only.');
+  });
+
+  test('a Yes on an existing file edits only the keys that differ, and names the key only while it is not named', async () => {
+    const present = { [W.file]: { exists: true }, [W.secrets]: { secrets: [{ name: 'JEV_API_KEY' }] } };
+    const change = await run({
+      answers: ['y', '2'],
+      secrets: [''],
+      routes: { ...present, [W.config]: wardenConfig({ jevKey: 'not_named' }) },
+    });
+    expect(change.secretQuestions).toEqual([KEPT_QUESTION]);
+    expect(change.bodies(W.put)).toEqual([]);
+    expect(change.bodies(W.patch)).toEqual([{ layers: { jev: true }, nameJevKey: true }]);
+    const same = await run({
+      answers: ['y', '2'],
+      secrets: [''],
+      routes: { ...present, [W.config]: wardenConfig({ layers: { jev: true, llm: false }, jevKey: 'named' }) },
+    });
+    expect(same.bodies(W.patch)).toEqual([]);
+    expect(same.report).toContain('The Warden already works this way (rules and Jev). Nothing to change.');
+    const off = await run({
+      answers: ['y', '1'],
+      routes: { ...present, [W.config]: wardenConfig({ enabled: false, layers: { jev: true, llm: true } }) },
+    });
+    expect(off.bodies(W.patch)).toEqual([{ enabled: true, layers: { jev: false, llm: false } }]);
+  });
+
+  test('a warden.yaml that cannot be read is never written over: nothing is asked, nothing is sent, and the word says so', async () => {
+    const result = await run({
+      answers: ['y'],
+      secrets: [''],
+      routes: {
+        [W.file]: { exists: true },
+        [W.secrets]: { secrets: [{ name: 'JEV_API_KEY' }] },
+        [W.config]: { ...wardenConfig({ jevKey: 'named' }), unreadable: true },
+      },
+    });
+    expect(result.code).toBe(0);
+    expect(result.bodies(W.patch)).toEqual([]);
+    expect(result.asked).not.toContain('Pick 1, 2 or 3 [1]:');
+    expect(result.report.join('\n')).toContain('warden.yaml cannot be read right now');
+  });
+
+  test('Enter all the way on a machine that already runs the LLM Warden changes nothing: the brackets are what stands', async () => {
+    const result = await run({
+      answers: ['y', '', '', '', ''],
+      secrets: [''],
+      routes: {
+        [W.file]: { exists: true },
+        [W.secrets]: { secrets: [{ name: 'JEV_API_KEY' }] },
+        [W.runtimes]: catalogOf(
+          runtime('claude-work', { name: 'work' }),
+          runtime('codex-main', {
+            name: 'main',
+            harness: 'codex',
+            models: models(false, { id: 'm', label: 'M' }, FAST),
+          }),
+        ),
+        [W.config]: wardenConfig({
+          jevKey: 'named',
+          layers: { jev: true, llm: true },
+          accounts: [{ agent: 'codex-main', model: 'm' }],
+        }),
+      },
+    });
+    expect(result.asked).toContain('Pick 1, 2 or 3 [3]:');
+    expect(result.asked).toContain('Number [2]:');
+    expect(result.asked.some(question => question.startsWith('Model [M]'))).toBe(true);
+    expect(result.bodies(W.patch)).toEqual([]);
+    expect(result.report.join('\n')).toContain('Nothing to change.');
+  });
+
+  test('LLM on with an EMPTY list is the machine’s default login: Enter all the way changes nothing, and with no runtime that can launch there is no raw error', async () => {
+    const on = wardenConfig({ jevKey: 'named', layers: { jev: true, llm: true }, accounts: [] });
+    const base = {
+      [W.file]: { exists: true },
+      [W.secrets]: { secrets: [{ name: 'JEV_API_KEY' }] },
+      [W.config]: on,
+    };
+    const withRuntime = await run({ answers: ['y', '', '', '', ''], secrets: [''], routes: base });
+    expect(withRuntime.asked).toContain("The LLM Warden uses this machine's default login. Keep that? [Y/n]");
+    expect(withRuntime.bodies(W.patch)).toEqual([]);
+    const none = await run({
+      answers: ['y', '', ''],
+      secrets: [''],
+      routes: { ...base, [W.runtimes]: catalogOf() },
+    });
+    expect(none.code).toBe(0);
+    expect(none.warn.join('\n')).not.toContain('undefined');
+    expect(none.report.join('\n')).toContain("uses this machine's default login");
+    expect(none.bodies(W.patch)).toEqual([]);
+  });
+
+  test('an account the machine names that cannot launch now is kept as it is, never swapped for another', async () => {
+    const result = await run({
+      answers: ['y', '', ''],
+      secrets: [''],
+      routes: {
+        [W.file]: { exists: true },
+        [W.secrets]: { secrets: [{ name: 'JEV_API_KEY' }] },
+        [W.config]: wardenConfig({
+          jevKey: 'named',
+          layers: { jev: true, llm: true },
+          accounts: [{ agent: 'codex-main', model: 'm' }],
+        }),
+      },
+    });
+    expect(result.report.join('\n')).toContain('The account codex-main cannot run now. It stays as it is');
+    expect(result.bodies(W.patch)).toEqual([]);
+  });
+
+  test('switching the LLM Warden on keeps the accounts already named, behind the new one', async () => {
+    const result = await run({
+      answers: ['y', '3', '1', '2'],
+      secrets: [''],
+      routes: {
+        [W.file]: { exists: true },
+        [W.runtimes]: catalogOf(
+          runtime('claude-work', { name: 'work' }),
+          runtime('codex-main', { name: 'main', harness: 'codex' }),
+        ),
+        [W.secrets]: { secrets: [{ name: 'JEV_API_KEY' }] },
+        [W.config]: wardenConfig({ jevKey: 'named', accounts: [{ agent: 'codex-main', model: 'm' }] }),
+      },
+    });
+    expect(result.bodies(W.patch)).toEqual([
+      {
+        layers: { jev: true, llm: true },
+        accounts: [{ agent: 'claude-work' }, { agent: 'codex-main', model: 'm' }],
+      },
+    ]);
+  });
+
+  test('a machine whose Warden settings cannot be read is not asked, says so, and the setup still succeeds', async () => {
+    const result = await run({ answers: [], routes: { [W.file]: new Error('no such route') } });
+    expect(result.code).toBe(0);
+    expect(result.report).toContain(
+      "The Warden's settings could not be read, so it was not asked about. Run `fy daemon setup` again later.",
+    );
+    expect(result.fake.routes()).not.toContain(W.patch);
+  });
+
+  test('--dry-run asks the plain questions, asks no secret, stores nothing and writes nothing', async () => {
+    const result = await run({ answers: ['2'], secrets: [KEY_SENTINEL], flags: { dryRun: true, json: false } });
+    expect(result.code).toBe(0);
+    expect(result.secretQuestions).toEqual([]);
+    expect(result.fake.routes()).not.toContain(W.put);
+    expect(result.fake.routes()).not.toContain(W.patch);
+    expect(result.fake.routes()).not.toContain(ROUTE.apply);
+    expect(result.report).toContain('A dry run does not ask for the Jev key.');
+    expect(result.report).toContain('Dry run: the Warden would be set to rules and Jev. Nothing was changed.');
+    expect(result.report.at(-1)).toBe('Dry run: nothing was changed.');
+  });
+
+  test('--json prints the Warden as one more JSON document, says the rest on the other stream, and never the key', async () => {
+    const result = await run({
+      answers: ['2'],
+      secrets: [KEY_SENTINEL],
+      flags: { dryRun: false, json: true },
+    });
+    const documents = result.report.filter(line => line.startsWith('{'));
+    expect(documents).toHaveLength(2);
+    expect(JSON.parse(documents[1] as string)).toEqual({
+      warden: { choice: 'jev', dryRun: false, changed: true, jevKey: 'in the secret store', held: [] },
+    });
+    expect(result.warn.join('\n')).toContain('How should the Warden help?');
+    expect(result.report.join('\n')).not.toContain('How should the Warden help?');
+  });
+
+  test('--json --dry-run prints what the Warden would be, writes nothing', async () => {
+    const result = await run({ answers: ['2'], flags: { dryRun: true, json: true } });
+    const documents = result.report.filter(line => line.startsWith('{'));
+    expect(documents).toHaveLength(2);
+    expect(JSON.parse(documents[1] as string)).toMatchObject({
+      warden: { choice: 'jev', dryRun: true, changed: false },
+    });
+    expect(result.fake.routes()).not.toContain(W.patch);
+  });
+
+  test('--json says an unchanged Warden as a document too', async () => {
+    const result = await run({
+      answers: ['y', '2'],
+      secrets: [''],
+      flags: { dryRun: false, json: true },
+      routes: {
+        [W.file]: { exists: true },
+        [W.secrets]: { secrets: [{ name: 'JEV_API_KEY' }] },
+        [W.config]: wardenConfig({ layers: { jev: true, llm: false }, jevKey: 'named' }),
+      },
+    });
+    const documents = result.report.filter(line => line.startsWith('{'));
+    expect(JSON.parse(documents.at(-1) as string)).toMatchObject({ warden: { choice: 'jev', changed: false } });
+  });
+
+  test('THE KEY NEVER SHOWS: the typed value is in no output line, no question, no JSON, no thrown message and no call but the one secret write', async () => {
+    for (const json of [false, true]) {
+      const result = await run({ answers: ['2'], secrets: [KEY_SENTINEL], flags: { dryRun: false, json } });
+      const everything = [...result.report, ...result.warn, ...result.asked, ...result.secretQuestions].join('\n');
+      expect(everything).not.toContain(KEY_SENTINEL);
+      const writes = result.fake.calls.filter(call => JSON.stringify(call).includes(KEY_SENTINEL));
+      expect(writes.map(call => call.route)).toEqual([W.put]);
+      expect(result.bodies(W.put)).toEqual([{ name: 'JEV_API_KEY', value: KEY_SENTINEL }]);
+    }
+    // A daemon sentence that repeats the value is scrubbed before it is said.
+    const echoed = await run({
+      answers: ['2'],
+      secrets: [KEY_SENTINEL],
+      routes: { [W.put]: new Error(`the store refused ${KEY_SENTINEL} as a name`) },
+    });
+    expect(echoed.code).toBe(1);
+    expect(echoed.warn).toEqual(['The Warden settings were not changed: the store refused (hidden) as a name']);
+    expect([...echoed.report, ...echoed.warn, ...echoed.asked].join('\n')).not.toContain(KEY_SENTINEL);
+    expect(echoed.fake.routes()).not.toContain(W.patch);
+  });
+
+  test('an invalid answer on the key route (the store refuses) stops before the patch, with exit 1', async () => {
+    const result = await run({ answers: ['2'], secrets: ['x'], routes: { [W.put]: new Error('That is not a key.') } });
+    expect(result.code).toBe(1);
+    expect(result.warn).toEqual(['The Warden settings were not changed: That is not a key.']);
+  });
+
+  describe('the helpers', () => {
+    test('dollars says amounts the way the page does', () => {
+      expect([dollars(0.5), dollars(2), dollars(4.5)]).toEqual(['$0.50', '$2', '$4.50']);
+    });
+    test('parseChoice: Enter is the free answer, 3 only when offered', () => {
+      expect([parseChoice('', true), parseChoice(' 1 ', true), parseChoice('Rules', false)]).toEqual([
+        'rules',
+        'rules',
+        'rules',
+      ]);
+      expect([parseChoice('2', false), parseChoice('jev', true)]).toEqual(['jev', 'jev']);
+      expect([parseChoice('3', true), parseChoice('LLM', true)]).toEqual(['llm', 'llm']);
+      expect([parseChoice('3', false), parseChoice('llm', false), parseChoice('4', true)]).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    });
+    test('parseLimit: Enter keeps, a number above 0 and up to 100 is taken', () => {
+      expect([parseLimit('', 2), parseLimit('$3', 2), parseLimit('100', 2), parseLimit('0.25', 2)]).toEqual([
+        2, 3, 100, 0.25,
+      ]);
+      expect([parseLimit('0', 2), parseLimit('100.5', 2), parseLimit('1e3', 2), parseLimit('two', 2)]).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    });
+    test('availableAccounts leaves out an account that cannot launch or is switched off', () => {
+      const views = [
+        { name: 'a', launch: { available: true } },
+        { name: 'b', launch: { available: false, reason: 'x' } },
+        { name: 'c', launch: { available: true }, disabled: { by: 'runtime' } },
+      ] as never[];
+      expect(availableAccounts(views).map(view => (view as { name: string }).name)).toEqual(['a']);
+    });
+    test('buildPatch asks for nothing when the file already says it', () => {
+      const current = {
+        enabled: true,
+        layers: { jev: true, llm: true },
+        caps: { investigationUsdPerDay: 2 },
+        accounts: [{ agent: 'claude-work' }],
+      };
+      expect(
+        buildPatch({
+          current,
+          fileExists: true,
+          choice: 'llm',
+          account: { agent: 'claude-work' },
+          limit: 2,
+          nameKey: false,
+        }),
+      ).toEqual({});
+    });
+  });
+
+  describe('the cli half', () => {
+    test('hands the shell’s hidden prompt to the setup, and the key goes only to the secret store', async () => {
+      const fake = daemon({
+        [ROUTE.machine]: machine(),
+        [ROUTE.scan]: scan(),
+        [ROUTE.apply]: committed,
+        [W.file]: { exists: false },
+        [W.config]: wardenConfig(),
+        [W.runtimes]: catalogOf(runtime('claude-work', { name: 'work' })),
+        [W.secrets]: { secrets: [] },
+        [W.put]: { name: 'JEV_API_KEY' },
+        [W.patch]: wardenConfig(),
+      });
+      const queue = ['y', 'n', '', '2'];
+      const out: string[] = [];
+      const err: string[] = [];
+      const io: TerminalIo = {
+        out: text => out.push(text),
+        err: text => err.push(text),
+        isTty: true,
+        ask: async () => queue.shift() ?? '',
+      };
+      const hidden: string[] = [];
+      const built = cli.build?.({
+        manifest: cli.manifest,
+        client: fake.client,
+        io,
+        promptHidden: async question => {
+          hidden.push(question);
+          return KEY_SENTINEL;
+        },
+      });
+      expect(await built?.verbs['daemon setup']?.({ options: {} } as never)).toBe(0);
+      expect(hidden).toEqual([KEY_QUESTION]);
+      expect(fake.calls.find(call => call.route === W.put)?.body).toEqual({
+        name: 'JEV_API_KEY',
+        value: KEY_SENTINEL,
+      });
+      expect([...out, ...err].join('')).not.toContain(KEY_SENTINEL);
+    });
+
+    test('a shell with no hidden prompt leaves the key unasked', async () => {
+      const fake = daemon({
+        [ROUTE.machine]: machine(),
+        [ROUTE.scan]: scan(),
+        [ROUTE.apply]: committed,
+        [W.file]: { exists: false },
+        [W.config]: wardenConfig(),
+        [W.runtimes]: catalogOf(runtime('claude-work', { name: 'work' })),
+        [W.secrets]: { secrets: [] },
+        [W.patch]: wardenConfig(),
+      });
+      const queue = ['y', 'n', '', '2'];
+      const out: string[] = [];
+      const io: TerminalIo = {
+        out: text => out.push(text),
+        err: text => out.push(text),
+        isTty: true,
+        ask: async () => queue.shift() ?? '',
+      };
+      const built = cli.build?.({ manifest: cli.manifest, client: fake.client, io });
+      expect(await built?.verbs['daemon setup']?.({ options: {} } as never)).toBe(0);
+      expect(out.join('')).toContain('This terminal cannot hide what you type');
+      expect(fake.routes()).not.toContain(W.put);
+    });
   });
 });

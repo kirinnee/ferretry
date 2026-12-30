@@ -284,6 +284,8 @@ export function harness(
     readonly verdicts?: () => Promise<readonly WardenEscalationVerdict[] | undefined>;
     /** Nodes whose agenda board cannot be read this sweep. */
     readonly unreadableBoards?: readonly string[];
+    /** The sentence the config store gives while warden.yaml cannot be read and no good copy is in effect. */
+    readonly unread?: string;
     /** Awaited by every board read, so a test can hold reads open and count how many are in flight. */
     readonly boardRead?: (sessionId: string) => Promise<void>;
     /** Where a ferret's notification sits (its agenda home); absent, the port has no `homeOf`. */
@@ -529,6 +531,7 @@ export function harness(
       },
     },
     config: {
+      ...(options.unread === undefined ? {} : { unread: () => options.unread }),
       read: async () => configDocument,
       write: async (value, patch) => {
         configDocument = JSON.parse(JSON.stringify(value));
