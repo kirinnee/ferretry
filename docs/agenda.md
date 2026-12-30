@@ -1972,7 +1972,7 @@ Plan to approve, Tracker, Test; a resolved row shows the last stage it had) and 
 **Overview** keeps one line — "2 need you · 1 resting · 0 snoozed · 5 resolved" — with an **Open Agenda** button into the
 tab, so the two cannot disagree. The tab is hidden while the agenda has nothing on it and agenda mode is off.
 
-The task panel has no Items view: the Tasks tab is **Kanban** or **List** (List by default). A task's ask is an item on an
+The task panel has no Items view: the Tasks tab is **Board**, **List** or **Table** (List by default). A task's ask is an item on an
 agenda, so it appears here and in the Inbox, and a task ask swipes as an item's answer does (**→ Done**, **← Not good**,
 **↓ Skip**) wherever its ask is drawn.
 
