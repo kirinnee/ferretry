@@ -43,6 +43,8 @@ const REQUEST_KEYS: Readonly<Record<string, readonly string[]>> = {
   // A command to allow, a dialog of the harness, or helpers that wait for either. A ferret's own question is an item.
   conversation: ['conversation.prompt:p:permission:*', 'conversation.prompt:p:dialog:*', 'conversation.prompt:g:*'],
   warden: ['f.*.warden-dialog:*'],
+  // A watch that waits for a yes. A stopped loop is a question, and the line of a watch that began by itself only tells.
+  loops: ['loops.watch:*'],
   // A paid call that waits for the owner's word.
   create: ['create-spend:*'],
 };

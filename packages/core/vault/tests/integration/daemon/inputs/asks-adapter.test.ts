@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { type AsksApiV2, oneOffHash, oneOffTopicKey, requestSaid } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, oneOffHash, oneOffTopicKey, PLAIN_INPUT_SUBJECT, requestSaid } from '@ferretry/core-asks/contract/v2';
 import { oneOffAsksRig } from '../../../../../../../scripts/test-support/one-off-asks.ts';
 import { InputRequestFiles, InputSetFiles, InputSignInFiles } from '../../../../contract/index.ts';
 import { InputAsksAdapter, inputRaiseKey, openInputCard } from '../../../../daemon/adapters/inputs/asks.ts';
@@ -82,6 +82,17 @@ const successful = (result: Awaited<ReturnType<InputAsksAdapter['raise']>>): Age
 };
 
 describe('producer-driven one-off reconciliation with real Vault and Asks SQLite', () => {
+  test('a value that is not secret stands in Asks under the very title a list may say', async () => {
+    const f = await fixture();
+    try {
+      const { adapter, asks } = f.connect();
+      const id = successful(await adapter.raise('f1', card({ title: 'Needs an answer', ask: 'Which port?' })));
+      expect((await asks.show(id as never))?.title).toBe(PLAIN_INPUT_SUBJECT);
+    } finally {
+      await f.rig.dispose();
+    }
+  });
+
   test('a sign-in stands in Asks by its fixed title and one word, with no sentence that sends the owner elsewhere', async () => {
     const f = await fixture();
     try {

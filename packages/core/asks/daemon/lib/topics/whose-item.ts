@@ -5,7 +5,7 @@ import { REQUEST_ROW_SQL } from '../../../contract/v2/request-rows.ts';
 import { planTaskAsks, putInChat } from '../chats/statements.ts';
 import type { AsksStorePort } from '../store/ports.ts';
 import type { Plan } from '../store/queries.ts';
-import { idText } from '../store/rows.ts';
+import { idNumber, idText } from '../store/rows.ts';
 
 export interface WhoseItemDeps {
   readonly store: Pick<AsksStorePort, 'rows' | 'commit'>;
@@ -44,35 +44,44 @@ export async function itemsToTheirFerrets(deps: WhoseItemDeps): Promise<number> 
   return items + (await goAlong(deps, planTaskAsks, ({ id }, lead) => putInChat(id, lead)));
 }
 
+/** The program just asked something about a task: its ferret's chat has it at once, and that ferret may show it on an item. The tick would come up to a minute later. */
+export async function toItsChat(deps: WhoseItemDeps, ask: AskId, task: string): Promise<void> {
+  await moveAlong(deps, { id: idNumber(ask), ferret: null, task }, ({ id }, lead) => putInChat(id, lead));
+}
+
 interface OfTask {
   readonly id: number;
   readonly ferret: string | null;
   readonly task: string;
 }
 
-async function goAlong(
-  { store, publish, ferretsOf, sessions }: WhoseItemDeps,
-  plan: Plan,
-  write: (row: OfTask, lead: string) => readonly Statement[],
-): Promise<number> {
+async function goAlong(deps: WhoseItemDeps, plan: Plan, write: Move): Promise<number> {
   let moved = 0;
-  for (const row of await store.rows<OfTask>(plan)) {
-    const [lead] = await ferretsOf(row.task).catch(() => []);
-    if (lead === undefined || lead === row.ferret || !(await sessions.has(lead).catch(() => false))) continue;
-    const done = await store.commit({
-      request: {
-        caller: 'asks',
-        requestId: `whose:${randomUUID()}`,
-        digest: `${String(row.id)} ${lead}`,
-        result: '{}',
-      },
-      statements: [...write(row, lead)],
-      changes: [{ entity: 'ask', id: idText(row.id), tombstone: false }],
-    });
-    // Answered or moved in this very moment: the next look sees what it is now.
-    if (!done.ok) continue;
-    publish.changed({ ask: idText(row.id) });
-    moved += 1;
-  }
+  for (const row of await deps.store.rows<OfTask>(plan)) if (await moveAlong(deps, row, write)) moved += 1;
   return moved;
+}
+
+type Move = (row: OfTask, lead: string) => readonly Statement[];
+
+async function moveAlong(
+  { store, publish, ferretsOf, sessions }: WhoseItemDeps,
+  row: OfTask,
+  write: Move,
+): Promise<boolean> {
+  const [lead] = await ferretsOf(row.task).catch(() => []);
+  if (lead === undefined || lead === row.ferret || !(await sessions.has(lead).catch(() => false))) return false;
+  const done = await store.commit({
+    request: {
+      caller: 'asks',
+      requestId: `whose:${randomUUID()}`,
+      digest: `${String(row.id)} ${lead}`,
+      result: '{}',
+    },
+    statements: [...write(row, lead)],
+    changes: [{ entity: 'ask', id: idText(row.id), tombstone: false }],
+  });
+  // Answered or moved in this very moment: the next look sees what it is now.
+  if (!done.ok) return false;
+  publish.changed({ ask: idText(row.id) });
+  return true;
 }

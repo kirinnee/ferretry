@@ -5,6 +5,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
 import { type AskId, nameTheFerret, requestSaid } from '../../../../contract/v2/index.ts';
+import { putInChat } from '../../../../daemon/lib/chats/statements.ts';
+import { RequestsService } from '../../../../daemon/lib/requests/service.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
@@ -12,6 +14,7 @@ const WREN = 'f-wren';
 const now = (): Instant => '2026-12-28T20:00:00.000Z' as Instant;
 let rig: AsksRig;
 let topics: TopicsService;
+let requests: RequestsService;
 beforeEach(async () => {
   rig = await asksRig({ now });
   topics = new TopicsService({
@@ -21,6 +24,14 @@ beforeEach(async () => {
     publish: { changed: payload => rig.service().changed(payload) },
     activity: () => 'unavailable',
     isLeadOf: async (lead, ferret) => rig.leads.get(ferret) === lead,
+  });
+  requests = new RequestsService({
+    store: rig.store(),
+    topics,
+    asks: rig.service(),
+    lineage: { isLeadOf: async (lead, ferret) => rig.leads.get(ferret) === lead },
+    clock: { now },
+    publish: { changed: () => undefined, answered: () => undefined },
   });
 });
 afterEach(async () => await rig.dispose());
@@ -100,6 +111,82 @@ describe('which Request an item may show', () => {
     expect(await said(plain)).toContain('no Request of yours');
     expect((await refusal(write([await request('f-lone'), 'waiting'], {}, 'f-lone')))?.message).toContain('one tab');
   });
+});
+
+/** The ways the program names the ferret of a Request: each stands in that ferret's chat, so each may stand on its item. */
+const WAYS: Readonly<Record<string, (ferret: string) => Promise<string>>> = {
+  'about the ferret (a command, a merge)': async ferret => await request(ferret),
+  'only in the list of who waits (a setting it asked for, a change of its own that is held)': async ferret => {
+    nth += 1;
+    const key = `ferret-ask:${String(nth)}`;
+    const raised = await requests.raise(
+      'kernel',
+      {
+        title: `Allow a setting, number ${String(nth)}?`,
+        premise: 'A ferret asks for it.',
+        round: {
+          action: {
+            type: 'choice',
+            options: [
+              { id: 'allow', label: 'Allow' },
+              { id: 'refuse', label: 'Refuse' },
+            ],
+            recommended: 'refuse',
+            why: 'Allow it only if you want it.',
+          },
+          after: 'Nothing else changes.',
+        },
+        request: { default: 'wait-for-reset', problemKey: key, yes: ['allow'] },
+        raiseKey: key,
+        waiting: ferret,
+      } as never,
+      { requestId: crypto.randomUUID() },
+    );
+    return raised.id;
+  },
+  'about a task that this ferret leads, in its chat': async ferret => {
+    nth += 1;
+    const asked = await rig.service().raise(
+      'git-accounts',
+      {
+        kind: 'reply',
+        title: `Something of a task, number ${String(nth)}`,
+        why: 'It is about the task.',
+        about: { kind: 'task', ref: `F${String(nth)}` },
+        raisedBy: 'daemon',
+      } as never,
+      { requestId: crypto.randomUUID(), raiseKey: `gh-ask:ab${String(nth)}:1` } as never,
+    );
+    await rig.store().commit({
+      request: { caller: 'asks', requestId: crypto.randomUUID(), digest: 'chat', result: '{}' },
+      statements: [...putInChat(Number(asked.slice(1)), ferret)],
+      changes: [],
+    });
+    return asked;
+  },
+};
+
+describe('whose a Request is: one rule for the chat, for the item and for "waiting"', () => {
+  for (const [way, raise] of Object.entries(WAYS))
+    test(`named ${way}`, async () => {
+      rig.leads.set('f-helper', WREN);
+      const asked = await raise(WREN);
+      const host = await write(['waiting']);
+      expect((await read(host))?.requests).toEqual([{ id: asked as AskId, state: 'open' }]);
+      const helpers = await raise('f-helper');
+      const inChat = async (ferret: string) => (await requests.ferretRequests(ferret)).requests.map(each => each.id);
+      expect([await inChat(WREN), await inChat('f-helper'), await inChat('f-finch')]).toEqual([[asked], [helpers], []]);
+      expect(await refusal(write([asked], { title: 'By its number' }))).toBeUndefined();
+      expect(await refusal(write([helpers], { title: 'The one of my helper' }))).toBeUndefined();
+      for (const [ferret, ref] of [
+        ['f-finch', asked],
+        ['f-finch', 'waiting'],
+        ['f-helper', asked],
+      ] as const)
+        expect((await refusal(write([ref], { title: `${ferret} tries ${ref}` }, ferret)))?.message).toContain(
+          'no Request of yours',
+        );
+    });
 });
 
 describe('while it waits', () => {
