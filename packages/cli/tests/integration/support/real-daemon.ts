@@ -35,9 +35,8 @@ export interface SeededFerret {
   readonly project?: string;
   /** The Claude Code runtime it runs as (its file is in the seed). Absent: a Codex ferret with none. */
   readonly runtime?: string;
-  /** The lead that started this ferret. With a parent it is a helper, unless `role` says it leads on its own (a ferret with a board of its own). */
+  /** The lead this ferret is a helper of. */
   readonly parent?: string;
-  readonly role?: 'lead' | 'helper';
   /** The folder it works in, below the one that holds the daemon's home and the person's (`user-home/…`). Absent: that one itself. */
   readonly folder?: string;
 }
@@ -137,7 +136,7 @@ export async function bootRealDaemon(
       format: 1,
       id: ferret.id,
       name: ferret.id,
-      role: ferret.role ?? (ferret.parent === undefined ? 'lead' : 'helper'),
+      role: ferret.parent === undefined ? 'lead' : 'helper',
       ...(ferret.parent === undefined ? {} : { parent: ferret.parent }),
       ...(ferret.project === undefined ? {} : { projectId: ferret.project }),
       mode: ferret.mode,

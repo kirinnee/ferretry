@@ -20,7 +20,7 @@ beforeAll(async () => {
   daemon = await bootRealDaemon(
     [
       { id: 'fx-reed', mode: 'auto', project: HARBOUR },
-      { id: 'fx-moss', mode: 'auto', project: HARBOUR, parent: 'fx-reed', role: 'lead' },
+      { id: 'fx-moss', mode: 'auto', project: HARBOUR, parent: 'fx-reed' },
       { id: 'fx-fern', mode: 'auto', project: HARBOUR, parent: 'fx-reed' },
       { id: 'fx-sage', mode: 'auto', project: HARBOUR },
     ],
@@ -53,6 +53,18 @@ const stored = <Row>(sql: string): Row[] => {
   const db = new Database(join(daemon.home, 'state/asks/asks.sqlite'), { readonly: true });
   try {
     return db.query<Row, []>(sql).all();
+  } finally {
+    db.close();
+  }
+};
+/**
+ * An item the ferret raised before it was started below a lead: a ferret that is a helper now can raise none, so the row is moved onto it where the
+ * daemon keeps it, as an item of before stands.
+ */
+const ofHelper = (id: string, ferret: string): void => {
+  const db = new Database(join(daemon.home, 'state/asks/asks.sqlite'));
+  try {
+    db.run('UPDATE asks SET from_ferret = ? WHERE id = ?', [ferret, Number(id.slice(1))]);
   } finally {
     db.close();
   }
@@ -111,8 +123,9 @@ const note = (title: string): string =>
 describe('a lead above closes the item of its helper', () => {
   it('types the plain command: the item goes from the helper’s list, the Undo line comes back, and everyone else reads that nothing is there', async () => {
     const mine = itemIn(
-      await ran('fx-moss', 'agenda', 'add', '--file', await file('paint.yaml', note('Paint of the door'))),
+      await ran('fx-sage', 'agenda', 'add', '--file', await file('paint.yaml', note('Paint of the door'))),
     );
+    ofHelper(mine, 'fx-moss');
     expect(stateOf(mine)).toBe('open');
 
     // The helper beside it, another lead, and its own lead with no note: nothing changes; the first two read that nothing is there.
@@ -131,8 +144,9 @@ describe('a lead above closes the item of its helper', () => {
 
   it('what the owner said on the item is held for its ferret: its lead reads that sentence, not that nothing is there, and the item stands', async () => {
     const asked = itemIn(
-      await ran('fx-moss', 'agenda', 'add', '--file', await file('rent.yaml', asks('Rent of the cold room'))),
+      await ran('fx-sage', 'agenda', 'add', '--file', await file('rent.yaml', asks('Rent of the cold room'))),
     );
+    ofHelper(asked, 'fx-moss');
     await answered(asked, 'ask for the winter price');
     const sentence = await refused('fx-reed', 'agenda', 'dismiss', asked, '--note', 'not needed any more');
     expect(sentence).toContain('words of the owner');
