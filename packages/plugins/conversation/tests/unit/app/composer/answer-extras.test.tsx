@@ -189,7 +189,7 @@ describe('when the words in the box were begun', () => {
   test('is the first letter typed here, and stays that while he goes on or mends it', async () => {
     const s = await scene(undefined);
     expect(s.target().begunAt?.()).toBeUndefined();
-    const before = performance.now();
+    const before = performance.now(); // not-a-budget: the moment before the first letter, to compare with
     await write(s, 'y');
     const begun = must(s.target().begunAt?.(), 'a time');
     expect(begun).toBeGreaterThanOrEqual(before);
