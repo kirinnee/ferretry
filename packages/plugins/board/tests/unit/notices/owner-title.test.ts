@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { ownerTitle, pullInTitle } from '../../../daemon/lib/notices/words.ts';
+import { lineAsRead, ownerLine, ownerTitle, pullInTitle } from '../../../daemon/lib/notices/words.ts';
 
 const PULL = 'https://github.com/acme/app/pull/5402';
 const LONG = 'https://github.com/acme/a-repository-with-a-very-long-name/pull/5402';
@@ -20,5 +20,21 @@ describe('the title of a pull request nobody takes', () => {
     expect(longest).toStartWith('PR 5402 waits: :a-name');
     expect(longest).toEndWith(' does not answer');
     expect(longest.length).toBeLessThanOrEqual(50);
+  });
+
+  it('reads the same with another ferret or another title, and the longest line there can be is never cut at 700', () => {
+    const at = '2026-12-30T14:05:00.000Z';
+    // The longest owner and repository GitHub takes, and the longest name of a ferret.
+    const url = `https://github.com/${'o'.repeat(39)}/${'r'.repeat(100)}/pull/1234567`;
+    const line = (title: string, name: string | undefined): string =>
+      ownerLine(
+        { url, state: 'conflict', since: at, openedAt: at },
+        { title, story: 'nobody', told: name === undefined ? undefined : told(name) },
+      );
+    const longest = line('A title that goes on and on '.repeat(9), `:${'n'.repeat(64)}`);
+    expect(longest.length).toBeLessThan(700);
+    for (const other of [line('Water the garden', ':gate'), line('Water', 'its ferret'), line('Water', undefined)])
+      expect(lineAsRead(other)).toBe(lineAsRead(longest));
+    expect(lineAsRead(longest)).toEndWith('can not be merged until its branch is brought up to date.');
   });
 });
