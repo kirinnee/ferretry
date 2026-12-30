@@ -7,7 +7,8 @@
  * say that something is there, never how long it was. Nothing of the value reaches this part.
  */
 import { Check, LockKeyhole } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { cn } from './lib/class-names.ts';
 import { Spinner } from './spinner.tsx';
 
 /** How long an answer may take before the row says what it still waits for and what can be done. */
@@ -27,12 +28,15 @@ export interface SentValueProps {
 
 export function SentValue({ label, words, late, className }: SentValueProps) {
   const [isLate, setLate] = useState(false);
+  const row = useRef<HTMLDivElement>(null);
+  // The steps above it go as the value is sent, so on a phone the page would stand below this row: it is brought into sight, once.
+  useLayoutEffect(() => row.current?.scrollIntoView?.({ block: 'nearest' }), []);
   useEffect(() => {
     const timer = setTimeout(() => setLate(true), SENT_VALUE_LATE_MS);
     return () => clearTimeout(timer);
   }, []);
   return (
-    <div className={className} data-sent-value={isLate ? 'late' : 'sent'}>
+    <div ref={row} className={cn('scroll-my-6', className)} data-sent-value={isLate ? 'late' : 'sent'}>
       {label === undefined ? null : <p className="m-0 mb-2 text-ui font-semibold text-fg">{label}</p>}
       <div className="kt-input flex min-w-0 items-center gap-2" aria-hidden="true" data-sent-value-row="">
         <LockKeyhole size={16} className="shrink-0 text-muted" />
@@ -44,7 +48,7 @@ export function SentValue({ label, words, late, className }: SentValueProps) {
         role="status"
         data-sent-value-words=""
       >
-        <span className="mt-0.5 shrink-0">
+        <span className="flex h-[1lh] shrink-0 items-center">
           <Spinner size={16} />
         </span>
         <span className="min-w-0">{isLate ? late : words}</span>

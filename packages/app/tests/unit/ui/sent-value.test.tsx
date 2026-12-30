@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { SENT_VALUE_LATE_MS, SentValue } from '../../../src/ui/sent-value.tsx';
 import { interact, mount } from '../../support/dom.ts';
 
@@ -17,6 +18,19 @@ describe('SentValue', () => {
     expect(row?.getAttribute('aria-hidden')).toBe('true');
     expect(row?.querySelectorAll('svg')).toHaveLength(2);
     expect(view.container.querySelector('input')).toBeNull();
+    await view.unmount();
+  });
+
+  it('brings itself into sight once, as it takes the place of the field', async () => {
+    const moved: string[] = [];
+    const putBack = rememberOwn(Element.prototype, 'scrollIntoView');
+    Element.prototype.scrollIntoView = function (this: Element, how?: boolean | ScrollIntoViewOptions) {
+      moved.push(`${this.getAttribute('data-sent-value')} ${typeof how === 'object' ? String(how.block) : ''}`);
+    };
+    const view = await mount(<SentValue words="Got it." late="Still waiting." />);
+    await view.render(<SentValue words="Got it, still." late="Still waiting." />);
+    putBack();
+    expect(moved).toEqual(['sent nearest']);
     await view.unmount();
   });
 
