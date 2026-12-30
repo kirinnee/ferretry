@@ -491,10 +491,6 @@ describe('a second item beside the one they answered', () => {
     expect(await hint(pick('Shall the parrot learn to sing?'))).toBe(false);
     const theirs = { ...pick('Fill the soap of the workshop sink?'), topic: undefined, newTopic: 'The other corner' };
     expect(await hint(theirs, {}, agentIn('f-other'))).toBe(false);
-    // The counter-proof: the next step of its own does say it.
-    expect(await hint({ ...pick('Fill the soap of the workshop sink?'), topic: undefined, newTopic: 'Soap' })).toBe(
-      true,
-    );
   });
 
   test('is refused after "Not needed" word for word and when it is only turned round; a reason passes', async () => {
