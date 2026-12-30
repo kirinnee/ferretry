@@ -82,9 +82,11 @@ export const AT_THE_EDGE =
   'Your ferrets are at the edge of the memory they may use, so voice was not started. Stop a ferret you do not need and try again.';
 /** It would fit once the download that keeps a used program is through: neither a number nor a ferret to stop would be the reason. */
 export const STILL_DOWNLOADING = 'Voice is still downloading. Try again when the download is done.';
-/** It would fit without what voice itself still holds from before (a call's engines leave a minute after it, a voice that was tried in Settings ten): no ferret has to stop. */
-export const STILL_LEAVING =
-  'Voice is still giving back memory from before, so nothing was started. Try again in a few minutes.';
+/**
+ * It would fit without what voice itself holds: from before (a call's engines leave a minute after it, a voice that was tried in Settings ten), for
+ * another call or dictation that is open, or for an Install's test. No ferret has to stop.
+ */
+export const OWN_MEMORY = "Voice's own memory is still in use, so nothing was started. Try again in a few minutes.";
 export const STAYS_OFF =
   'Voice stopped twice within ten minutes because memory was short. Stop a ferret you do not need, then start voice again.';
 
@@ -246,7 +248,7 @@ export class RoomKeeper {
       if (room.over === 'ferrets') throw new VoiceEngineError('no_memory', AT_THE_EDGE);
       throw new VoiceEngineError(
         'no_memory',
-        downloading ? STILL_DOWNLOADING : own ? STILL_LEAVING : doesNotFit(model, needs, free, fastByInstall),
+        downloading ? STILL_DOWNLOADING : own ? OWN_MEMORY : doesNotFit(model, needs, free, fastByInstall),
       );
     }
     const promise = { model, bytes: needs };

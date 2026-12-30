@@ -11,7 +11,7 @@ import {
   MODEL_NEEDS,
   RoomKeeper,
   STAYS_OFF,
-  STILL_LEAVING,
+  OWN_MEMORY,
   STILL_DOWNLOADING,
   type VoiceModel,
 } from '../../../daemon/lib/room/room-keeper.ts';
@@ -141,7 +141,7 @@ describe('before a model is loaded', () => {
     expect(await grown.refusal('reply-native')).toStartWith('no_memory: ');
   });
 
-  test('what voice itself still holds from before is said as that, and never as a ferret to stop', async () => {
+  test('what voice itself holds is said as that, and never as a ferret to stop', async () => {
     const left = async (room: Partial<VoiceRoom>, model: VoiceModel): Promise<string> => {
       const w = world({ bytes: 4 * GB });
       (await w.keeper.take('google-small'))();
@@ -150,8 +150,8 @@ describe('before a model is loaded', () => {
       return await w.refusal(model);
     };
     // 1.1 GB are asked for. The host's own 0.1 is no leftover, so 0.4 of what it holds is, to the byte.
-    expect(await left({ bytes: 0.7 * GB, held: 0.5 * GB }, 'google-small')).toBe(`no_memory: ${STILL_LEAVING}`);
-    expect(STILL_LEAVING).not.toContain('ferret');
+    expect(await left({ bytes: 0.7 * GB, held: 0.5 * GB }, 'google-small')).toBe(`no_memory: ${OWN_MEMORY}`);
+    expect(OWN_MEMORY).not.toContain('ferret');
     expect(await left({ bytes: 0.7 * GB - 1, held: 0.5 * GB }, 'google-small')).toContain('Stop a ferret');
     // Too little even then, or nobody can say what voice holds, or the ferrets stand at their edge: as before.
     expect(await left({ bytes: 0.7 * GB, held: 0.5 * GB }, 'google')).toContain('Stop a ferret');
@@ -244,7 +244,7 @@ describe('before a model is loaded', () => {
       ]) {
         const w = await resting();
         await open(w);
-        expect(await w.refusal('google')).toBe(`no_memory: ${STILL_LEAVING}`);
+        expect(await w.refusal('google')).toBe(`no_memory: ${OWN_MEMORY}`);
         expect(w.state.askedToGo).toBe(0);
       }
       // The other one ended before hearing was asked for: nobody is left to take it from.
@@ -258,10 +258,10 @@ describe('before a model is loaded', () => {
     test('asks once: where the voice does not leave, or leaves too much behind, the call is refused and no ferret is blamed', async () => {
       const stays = await resting();
       stays.state.giveWay = undefined;
-      expect(await stays.refusal('google')).toBe(`no_memory: ${STILL_LEAVING}`);
+      expect(await stays.refusal('google')).toBe(`no_memory: ${OWN_MEMORY}`);
       expect(stays.state.askedToGo).toBe(1);
       const behind = await resting(0.5 * GB);
-      expect(await behind.refusal('google')).toBe(`no_memory: ${STILL_LEAVING}`);
+      expect(await behind.refusal('google')).toBe(`no_memory: ${OWN_MEMORY}`);
       expect(behind.state.askedToGo).toBe(1);
     });
 
@@ -325,12 +325,12 @@ describe('before a model is loaded', () => {
       await long.w.look(2);
       await long.asked;
       // Only voice's own memory was in the way: no ferret is blamed.
-      expect(long.answer()).toBe(STILL_LEAVING);
+      expect(long.answer()).toBe(OWN_MEMORY);
       const stopped = await waiting(FULL);
       stopped.abort.abort();
       await stopped.w.look(1);
       await stopped.asked;
-      expect(stopped.answer()).toBe(STILL_LEAVING);
+      expect(stopped.answer()).toBe(OWN_MEMORY);
       expect([long.told, stopped.told]).toEqual([
         [true, false],
         [true, false],
