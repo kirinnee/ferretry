@@ -47,7 +47,12 @@ export default implementDaemon(manifest, {
     const b = rules;
     // The owner's answer to one of Accounts' asks reaches this plugin BEFORE Asks marks it answered: owner only, and it
     // approves nothing (a suggestion, a recipe and a 2FA seed are decided on their own routes). One source.
-    ctx.needs.asks.registerSource({ apply: a.core.relink.apply });
+    ctx.needs.asks.registerSource({
+      apply: async answer => {
+        const result = await b.applyProjectFill(answer);
+        return result === 'applied' ? await a.core.relink.apply(answer) : result;
+      },
+    });
     const answered: Record<string, unknown> = { ...b.routes, ...a.routes };
     const tools: Record<string, ToolHandler> = { ...a.tools, ...b.tools };
     return {

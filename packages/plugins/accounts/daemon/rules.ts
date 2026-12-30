@@ -27,7 +27,7 @@ import { PhoneApprovalAuditAdapter } from './adapters/phone-approval/audit.ts';
 import { AsksPhoneApprovalNotifier } from './adapters/phone-approval/notifier.ts';
 import { AccessPhoneApprovalPush } from './adapters/phone-approval/push.ts';
 import { VaultPhoneLooks } from './adapters/phone-approval/vault-reach.ts';
-import { accountSecurity } from './adapters/access-security.ts';
+import { accountSecurity, projectRuleDeclineAllowed } from './adapters/access-security.ts';
 import { randomUUID } from 'node:crypto';
 import type { FerretId, StateFileDef } from '@ferretry/kernel/contract';
 import { milliseconds, seconds } from '@ferretry/std';
@@ -106,6 +106,7 @@ type AccountsContext = DaemonContext<typeof manifest>;
 const SWEEP_EVERY = seconds(15);
 
 export interface RulesHalf extends HalfB {
+  readonly applyProjectFill: SignInRuleService['applyProjectFill'];
   /** Whether anything of the owner's is open on a ferret (`AccountsApi.ownerHold`): the Warden's one yes or no. */
   readonly ownerHold: (ferret: string) => boolean;
   /** The recipe masking half a's routes and `account_hint` serve through (I133). */
@@ -200,7 +201,27 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     return key.success ? key.data : undefined;
   };
   const rules = new SignInRuleService({
-    store: new FileSignInRuleStore(kernelStateDocument(kernel.state, stateFile(ctx, 'sign-in-rules'))),
+    mayDeclineProjectFill: async by =>
+      await projectRuleDeclineAllowed(ctx.uses.access, ctx.needs.gate.policy(), clock.now(), by),
+    asks: ctx.needs.asks,
+    projectName: async id =>
+      await ctx.uses.projects
+        .current()
+        ?.find(id as ProjectId)
+        .then(project => project?.name),
+    store: new FileSignInRuleStore(
+      kernelStateDocument(kernel.state, stateFile(ctx, 'sign-in-rules')),
+      kernelStateDocument(kernel.state, stateFile(ctx, 'project-sign-in-rules')),
+      message => kernel.log.warn(`sign-in rules: ${message}`),
+      () =>
+        audit.record({
+          event: 'security.changed',
+          actor: { kind: 'host' },
+          subject: 'sign-in-rules',
+          outcome: 'failed',
+          detail: { action: 'sign-in-rules-damaged' },
+        }),
+    ),
     accounts: { listing: async () => await accounts.keyedList() },
     proofs: security.proofs,
     passkeys: security.passkeys,
@@ -476,6 +497,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   });
   return {
     ...half,
+    applyProjectFill: async answer => await rules.applyProjectFill(answer),
     routes: {
       ...half.routes,
       ...routeHandlers([

@@ -62,6 +62,13 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // The project-rule cooldown needs the real Request expiry/default store, rather than a reimplementation in Accounts' fake.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-accounts' &&
+    edge.from.endsWith('/tests/integration/daemon/project-rule-requests-real.test.ts') &&
+    toPkg.name === '@ferretry/core-asks' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tests/unit/daemon/requests/support.ts'),
   // Piece 20: only the named Warden proof and its child launcher may compose MCP's real wrapper.
   // A contract fake cannot prove that a real wrapper keeps serving after the provider expires its token.
   ({ edge, from, to, toPkg }) =>

@@ -736,6 +736,11 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     ready,
     // Every start asks it (secure-browser.ts), so no caller of `FerretsApi.start` can skip a project's secure default.
     projectSecureBrowser: async folder => await projectSecureBrowser(folder),
+    // The owner's own start is stamped with the project that owns its folder (`projectStamp`); with Projects off, none.
+    projectOfFolder: async folder => {
+      const found = hooks.provider(LaunchRoots, LAUNCH_ROOTS_KEY);
+      return found === 'unavailable' ? undefined : await found.projectOfFolder?.(folder);
+    },
     wholeRoster: () => hydrated && !missingRecord,
     archived: archivedSummaryReader(kernel.state, registry),
     archivedRecord: archivedRecordReader(kernel.state, registry),

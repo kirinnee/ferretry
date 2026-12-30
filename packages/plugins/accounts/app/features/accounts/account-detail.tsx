@@ -54,6 +54,7 @@ import { AccountKeepPanel } from './account-keep-panel.tsx';
 import { AccountKindPanel } from './account-kind-panel.tsx';
 import { AccountSshPanel } from './account-ssh-panel.tsx';
 import { AccountRulesRevoke } from './account-rules.tsx';
+import { AccountProjectRules } from './project-rule-fill.tsx';
 import { MethodFields } from './method-fields.tsx';
 import type { RulesBinding } from './use-sign-in-rules.ts';
 
@@ -303,6 +304,9 @@ function DetailsTab({
       )}
       <AccountLivesIn account={account} client={client} signIns={signIns} />
       {rules === undefined ? null : <AccountRulesRevoke account={account} rules={rules} />}
+      {rules === undefined ? null : (
+        <AccountProjectRules account={account.id} client={client} askPasskey={rules.askPasskey} />
+      )}
     </div>
   );
 }
