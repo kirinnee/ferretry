@@ -36,7 +36,7 @@ import { numberOf } from './service-parts.ts';
 import { tidyFact, tidyFactOf, writeTidy } from './tidy.ts';
 
 /** What a close answers: whether this call closed it, what to tell the one who did, and until when Undo is there. */
-export interface ItemClosed {
+interface ItemClosed {
   readonly closed: boolean;
   readonly item: string;
   readonly notes: readonly string[];
