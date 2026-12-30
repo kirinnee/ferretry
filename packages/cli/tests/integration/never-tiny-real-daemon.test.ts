@@ -33,7 +33,7 @@ const SAID: Readonly<Record<string, string>> = {
 
 describe('what is never tiny', () => {
   it('should hold the sign-in to a plan, and tell the owner why on one item', async () => {
-    const { ran, workOf, stageOf, wish } = steps(daemon);
+    const { ran, stageOf, wish } = steps(daemon);
     const id = await wish('Garden guests', 'Keep my guests signed in for a month.');
     const refused = await daemon.fy('f1', ['task', 'triage', id, ...TINY]);
     expect(refused.code).not.toBe(0);

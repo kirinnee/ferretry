@@ -41,7 +41,7 @@ const world = async (text: string | undefined = SHOP, reads: Reads = {}) => {
     uses: {
       board: {
         ...board,
-        card: async id => {
+        card: async (id: Parameters<typeof board.card>[0]) => {
           const card = await board.card(id);
           return card === undefined ? card : ({ ...card, ...reads } as typeof card);
         },
