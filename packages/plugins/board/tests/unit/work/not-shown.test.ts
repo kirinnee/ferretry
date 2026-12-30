@@ -44,7 +44,7 @@ const QUESTION: YesQuestion = {
   stands: 'alone',
 };
 
-const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = resting(0), task?: Partial<Task>) => {
+const world = (asked: readonly YesQuestion[], lead: LeadStands | null = resting(0), task?: Partial<Task>) => {
   const held = {
     questions: asked,
     moved: false,
@@ -52,8 +52,6 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
     now: at(11),
     end: 'waiting' as RoadEnd,
     itemsOn: true,
-    /** `undefined`: nobody can read it now. */
-    lead: lead as LeadStands | undefined,
   };
   const looks: RoadWord[][] = [];
   const left: string[] = [];
@@ -65,7 +63,7 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
       ledBy: async () => held.moved,
     },
     get: async () => held.task,
-    lead: async () => held.lead,
+    lead: async () => lead ?? undefined,
     road: async words => {
       looks.push([...words]);
       return new Map(words.map(word => [word.key, held.end]));
@@ -180,8 +178,7 @@ describe('the road for a plan nobody shows', () => {
   });
 
   test('a ferret nobody can read: the road begins after ten minutes and says nothing of a stop', async () => {
-    const w = world([QUESTION]);
-    w.held.lead = undefined;
+    const w = world([QUESTION], null);
     w.held.now = at(9);
     await w.rule.look();
     expect(w.looks).toEqual([]);
