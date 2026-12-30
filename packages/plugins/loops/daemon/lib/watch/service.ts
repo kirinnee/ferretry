@@ -338,18 +338,8 @@ export class WatchService {
       creator: row.creator,
       alone: row.approvedBy === 'self',
       generation: row.generation,
-      command: row.spec.probe.target,
       github: row.spec.probe.kind === 'github',
-      everySec: row.spec.everySec,
-      until: row.spec.window === 'forever' ? undefined : row.spec.window.until,
     };
-  }
-
-  /** Every ACTIVE watch whose lead started it for itself and that stands approved now: the quiet line is raised for each. */
-  async startedAlone() {
-    return (await this.deps.store.active(RECENT_WATCHES))
-      .map(row => this.factsOf(row))
-      .filter(facts => facts.alone && facts.approval === 'approved');
   }
 
   /**

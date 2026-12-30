@@ -68,32 +68,6 @@ export const watchItemContext = ({ taskTitle, purpose }: WatchItemFacts): string
 };
 
 /** What a lead is told when its watch's item closes, by how it ended. */
-/** The quiet line of a watch its ferret started for itself (point 176): what it looks at, how often, until when. Stop is the card's button. */
-export const aloneItemTitle = (taskTitle: string | undefined): string => {
-  const title = plainWords(taskTitle ?? '');
-  return title === ''
-    ? 'A ferret started a watch on its own'
-    : `A watch started: ${clipAtWord(title, NOTICE_TITLE_LENGTH - 17)}`;
-};
-export const aloneItemWhy = (): string =>
-  'Its ferret may run this on its own, so nobody was asked. Stop ends it with one press.';
-export const aloneItemContext = (facts: {
-  readonly everySec: number;
-  readonly until: string | undefined;
-  readonly github?: boolean;
-}): string =>
-  [
-    facts.github === true
-      ? 'Its check reads a pull request on GitHub through your account. What it reads is shown below.'
-      : 'Its check runs on this machine. What it runs is shown below.',
-    `How often: every ${String(facts.everySec)} seconds.`,
-    facts.until === undefined
-      ? 'Until: stopped.'
-      : `Until: ${new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', dateStyle: 'medium', timeStyle: 'short' }).format(Date.parse(facts.until))} Pacific.`,
-  ].join('\n');
-/** Why the quiet line closes: the watch is over (stopped, ended, or no longer on its own). */
-export const aloneOverWords = (): string => 'The watch is over.';
-
 export const watchClosedWords = (task: string, how: 'approved' | 'withdrawn' | 'superseded', alone = false): string =>
   how === 'approved' && alone
     ? `${task}: your watch runs on its own (your own mode runs it unasked); nobody was asked, and the owner can stop it with one press.`
