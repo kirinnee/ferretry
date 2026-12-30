@@ -34,6 +34,7 @@ import {
   type TaskPage,
   BoardError,
   type BoardStore,
+  type DroppedBy,
   type WriteGuard,
   type WriteOptions,
   type WriteStamp,
@@ -236,6 +237,13 @@ export class MemoryBoardStore implements BoardStore {
 
   async get(id: TaskId): Promise<Task | undefined> {
     return this.find(id);
+  }
+
+  /** Who dropped each task, as the row beside the drop would say (the real store writes it with the drop); none unless a test says. */
+  readonly droppers = new Map<TaskId, DroppedBy>();
+
+  async droppedBy(id: TaskId): Promise<DroppedBy | undefined> {
+    return this.find(id)?.dropped === null ? undefined : this.droppers.get(id);
   }
 
   async many(ids: readonly TaskId[]): Promise<readonly Task[]> {
