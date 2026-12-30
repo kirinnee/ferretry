@@ -30,7 +30,7 @@ import {
   tellLeads,
   unjoinItem,
 } from './joining-items.ts';
-import { itemKeysOf, planItemKeys } from './item-keys.ts';
+import { standingOn } from './standing-items.ts';
 import { OPEN_QUESTION_SQL, standing } from './other-questions.ts';
 import { numberOf } from './service-parts.ts';
 import { tidyFact, tidyFactOf, writeTidy } from './tidy.ts';
@@ -49,7 +49,7 @@ interface Told {
 }
 
 /** What the close keeps for its Undo: the join's own record of how it stood, and how many lines it held once the close's own was written. */
-type Kept = Moved & { readonly lines: number };
+type Kept = Moved & { readonly lines: number; readonly stood?: readonly number[] };
 
 const refused = (text: string): AskRefusedError => new AskRefusedError(text, 'invalid');
 
@@ -103,7 +103,10 @@ export async function closeItem(
       );
     const at = ctx.deps.clock.now();
     const byName = ferret === undefined ? 'the owner' : ((await ctx.deps.nameOf?.(ferret)) ?? 'a ferret');
+    // The questions of other ferrets that stand with it: the pass opens them again, and the Undo says so.
+    const stood = (await standingOn(ctx.deps.store, id)).map(each => each.id);
     const kept: Kept = {
+      ...(stood.length === 0 ? {} : { stood }),
       was: row.state as Moved['was'],
       closedAt: row.closed_at,
       reason: row.close_reason,
@@ -193,9 +196,8 @@ export async function takeBack(ctx: TopicsContext, by: string, ref: AskRef): Pro
       })) !== undefined
     )
       throw refused(`its ferret asked the same again: ${item} stays closed`);
-    const keys = itemKeysOf(await ctx.deps.store.one(planItemKeys(id)));
     const open: string[] = [];
-    for (const other of keys.joinedFrom) {
+    for (const other of kept.stood ?? []) {
       const found = await ctx.deps.store.ask(other);
       if (found?.state === 'open')
         open.push(

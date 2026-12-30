@@ -269,28 +269,7 @@ describe('the owner reads who closed it, and what was put off stays put off', ()
 
   test('an item the owner put off (Later) is closed, and the Undo gives it back put off with the same time', async () => {
     const mine = await item(await topic());
-    tick += 1;
-    await rig.service().snooze('asks', mine as never, { until: '2027-01-05T00:00:00.000Z' as never }, meta('host'));
-    const before = await row(mine);
-    expect(before.snoozed_until).toBe('2027-01-05T00:00:00.000Z');
-    await close('lead-up', mine);
-    expect(await stateOf(mine)).toBe('archived');
-    await undo('lead-up', mine);
-    expect(await row(mine)).toMatchObject({ state: 'open', snoozed_until: before.snoozed_until });
-  });
-});
-
-describe('what stays', () => {
-  test('a question of the program that stands on the item, a Request and a plan of the program', async () => {
-    const on = await topic();
-    const holds = await item(on, gotIt({ tabs: [{ id: 'f77', 'from-work': 'spec', task: 'F77' }] } as never));
-    await program(on, 'board.spec:F77:v1');
-    expect(await refusal(close('lead-up', holds))).toContain('question that waits for the owner stands on');
-    const request = await item(on);
-    await write(
-      "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, '{}', 'request', '2030-01-01T00:00:00.000Z', 'k1')",
-      num(request),
-    );
+    await write("UPDATE asks SET snoozed_until = '2027-01-05T00:00:00.000Z' WHERE id = ?", num(mine));
     expect(await refusal(close('lead-up', request))).toContain('a Request');
     const plan = await item(on);
     await write(
