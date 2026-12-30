@@ -210,7 +210,7 @@ export class TwoLoginsWorld {
 
   /** A ferret started by a person on that login, with these words. */
   async ferret(login: LoginName, prompt: string, more: Readonly<Record<string, unknown>> = {}): Promise<string> {
-    const started = await this.ok('POST', '/v1/ferrets', {
+    const request = {
       folder: this.daemon.project,
       harness: this.tool,
       mode: 'auto',
@@ -218,8 +218,15 @@ export class TwoLoginsWorld {
       ...(await this.#listedModel(login)),
       prompt,
       ...more,
-    });
-    return started.id as string;
+    };
+    // On a loaded machine the tool can be so slow to draw that its first words are not typed. Nothing was started then, and the answer says
+    // to start it again: a person would, once.
+    const first = await this.daemon.call('POST', '/v1/ferrets', request);
+    if (first.status < 300) return first.json.id as string;
+    if (first.status !== 503 || !first.text.includes('Start it again'))
+      throw new Error(`POST /v1/ferrets: ${String(first.status)} ${first.text}\n${this.why()}`);
+    console.log(`started again: ${first.text}`);
+    return (await this.ok('POST', '/v1/ferrets', request)).id as string;
   }
 
   async read(id: string): Promise<any> {
