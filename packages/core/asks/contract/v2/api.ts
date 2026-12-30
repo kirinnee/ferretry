@@ -237,6 +237,11 @@ export interface AsksApiV2 {
     after: { readonly id: number; readonly task: string } | undefined,
     limit: number,
   ): Promise<OpenTaskLinks>;
+  /**
+   * The items of a ferret that are asked with another ferret's open one (`fy agenda add --same-as`): none is open itself, and each waits for the owner until
+   * they answer there. Whoever asks whether a ferret has something open asks this too. Absent on a build that knows no such join.
+   */
+  standingItems?(ferret: string): Promise<readonly AskId[]>;
   /** Whether work waits on this ask: an open item of a plugin's in which the owner decides about a task. `undefined` for every other ask, one that is seen on a ferret's item only too. */
   decisionOf?(ref: AskRef): Promise<OwnerDecision | undefined>;
   /**

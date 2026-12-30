@@ -95,8 +95,8 @@ describe('the other ferrets of one project', () => {
     const first = idOf(await item('f-amber', amber, 'The kitchen tap is leaking'));
     const refused = said(await item('f-birch', birch, 'Fix the leaking tap in the kitchen'));
     expect(refused).toContain(`^${first} «The kitchen tap is leaking»`);
-    expect(refused).toContain('you cannot rewrite it. The same question? Add the item file again with --new --reason ');
-    expect(refused).toContain(`the same as ${first}`);
+    expect(refused).toContain('you cannot rewrite it. The same thing? fy agenda add --file <the same file> ');
+    expect(refused).toContain(`--same-as ${first} --reason`);
     idOf(await item('f-cedar', cedar, 'Fix the leaking tap in the kitchen'));
     // With the reason the same words go through, and the own one is then named before the other ferret's.
     const own = idOf(await item('f-birch', birch, 'Fix the leaking tap in the kitchen', 'this is the tap outside'));

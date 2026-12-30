@@ -2310,6 +2310,11 @@ export class AsksService {
     return this.#reader.openTaskLinks(after, limit);
   }
 
+  /** The items of a ferret that are asked with another ferret's open one (`FindReader.standingItems`). */
+  standingItems(ferret: string) {
+    return this.#reader.standingItems(ferret);
+  }
+
   /** What waits on the owner about these tasks (`FindReader.waitingAbout`). */
   waitingAbout(caller: string, tasks: readonly string[], limit: number): Promise<Page<AskRow>> {
     return this.#reader.waitingAbout(caller, tasks, limit);

@@ -123,15 +123,18 @@ const withJoins = async (
   type: string,
 ): Promise<readonly NearVerdict[]> =>
   await Promise.all(
-    verdicts.map(async verdict => {
+    verdicts.map(async (verdict): Promise<NearVerdict> => {
       const { item, own } = verdict;
       if (own || item.page !== true || item.answered === true || item.gone !== undefined) return verdict;
       const id = numberOf(item.id);
+      const tells = type === 'got-it';
       const takes = async (): Promise<boolean> => {
         const [kind] = await ctx.deps.store.rows<{ tells: number }>({ sql: TELLS_SQL, params: [id] });
-        return (kind?.tells === 1) === (type === 'got-it') && (await mayStand(ctx, id));
+        return (kind?.tells === 1) === tells && (await mayStand(ctx, id));
       };
-      return { ...verdict, item: { ...item, joins: await takes().catch(() => false) } };
+      return (await takes().catch(() => false))
+        ? { ...verdict, item: { ...item, joins: tells ? 'tells' : 'asks' } }
+        : verdict;
     }),
   );
 

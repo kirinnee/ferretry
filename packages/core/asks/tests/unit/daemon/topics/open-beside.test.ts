@@ -193,7 +193,7 @@ describe('the answer to a new item', () => {
       expect(said).toContain(`^${made.id} «Paint for the back fence»`);
       return said.replaceAll(made.id, 'A0');
     };
-    const way = 'the same as A0';
+    const way = '--same-as A0 --reason';
     expect(await stopped('shed', {}, {})).toContain(way);
     expect(await stopped('barn', { tells: true }, { tells: true })).toContain(way);
     for (const [yard, theirs, mine] of [
@@ -270,7 +270,7 @@ describe('the answer to a new item', () => {
       `Would ONE answer of the owner settle yours and one of these? Then: fy agenda merge ${mine.id} --into <its number> --same --why "<reason>"`,
     );
     expect(openBesideText(mine.id, mine.beside as OpenBeside, true)).toContain(
-      `Does one of these already tell the owner this? Then: fy agenda merge ${mine.id} --into <its number> --same --why`,
+      `Is one of these about the very same thing, so that the owner reads it in one place and presses once? Then: fy agenda merge ${mine.id} --into <its number> --same --why`,
     );
     expect(openBesideText('A9', { ...(mine.beside as OpenBeside), more: true })).toContain('(18 or more)');
     console.log('LETTERS', printed.length);

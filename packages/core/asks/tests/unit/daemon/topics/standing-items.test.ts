@@ -348,6 +348,61 @@ describe('the owner is asked once, and both hear the answer', () => {
     expect(await tabOf(other)).toContain('Why this is a new item: the same');
   });
 
+  test('it still counts as a question of its ferret and of its task, until it is answered there', async () => {
+    const task = 'F90001';
+    const { mine, theirs } = await pair({ links: { tasks: [task], artifacts: [] } });
+    const asked = async () =>
+      (await rig.service().openTaskLinks(undefined, 200)).rows
+        .filter(row => row.task === task)
+        .map(row => [row.id, row.waiting, row.told]);
+    const [{ from_ferret: ferret } = {}] = await rows('SELECT from_ferret FROM asks WHERE id = ?', [num(mine)]);
+    const stands = async () => (await rig.service().standingItems(String(ferret))).includes(mine as AskId);
+    expect(await stateOf(mine)).toBe('archived');
+    expect(await asked()).toEqual([[num(mine), 'owner', false]]);
+    expect(await stands()).toBe(true);
+    const page = async () => (await topics.ownStanding(String(ferret))).filter(each => each.id === mine);
+    expect(await page()).toMatchObject([{ with: theirs, of: expect.any(String) }]);
+    // What the Board judges a ferret's own items by: the list still gives it as its ferret's, and a read gives its own words, question and tasks.
+    const listed = await rig
+      .service()
+      .find('board', { in: `ferret:${String(ferret)}`, state: ['open', 'archived'], limit: 100 });
+    expect(listed.rows.find(row => row.id === mine)).toMatchObject({ state: 'archived', raiser: ferret });
+    const own = await topics.readAgenda(mine as AskId, { existing: false });
+    expect(own?.agenda.links.tasks).toEqual([task]);
+    expect(own?.agenda.rounds.at(-1)?.action.type).toBe('choice');
+    // Where it waits is where the other one waits.
+    await write("UPDATE asks SET waiting = 'ferret' WHERE id = ?", num(theirs));
+    expect(await asked()).toEqual([[num(mine), 'ferret', false]]);
+    await write(
+      "UPDATE asks SET waiting = 'owner', snoozed_until = '2999-01-01T00:00:00.000Z' WHERE id = ?",
+      num(theirs),
+    );
+    expect(await asked()).toEqual([[num(mine), 'snoozed', false]]);
+    expect(await stands()).toBe(true);
+    await write('UPDATE asks SET snoozed_until = NULL WHERE id = ?', num(theirs));
+    // A fact of the Board is for the item its ferret is read on, never for another ferret's.
+    const fact = { line: 'Not committed.', choice: [] } as never;
+    expect(await topics.addFact(mine as AskId, fact, meta(String(ferret)))).toBe(false);
+    // Theirs goes further into a third: mine waits for the answer there.
+    const third = await item('ivo');
+    await join('theo', theirs, third);
+    expect(await asked()).toEqual([[num(mine), 'owner', false]]);
+    expect(await stands()).toBe(true);
+    expect(await page()).toMatchObject([{ with: third }]);
+    await answer(third);
+    expect(await page()).toEqual([]);
+    expect(await asked()).toEqual([]);
+    expect(await stands()).toBe(false);
+  });
+
+  test('taken back, it counts by itself again and no longer as one that stands', async () => {
+    const { mine } = await pair();
+    const [{ from_ferret: ferret } = {}] = await rows('SELECT from_ferret FROM asks WHERE id = ?', [num(mine)]);
+    await undo('mara', mine);
+    expect(await stateOf(mine)).toBe('open');
+    expect(await rig.service().standingItems(String(ferret))).not.toContain(mine as AskId);
+  });
+
   test('mine opens again while theirs is still open: its tab goes off theirs, and the words of theirs stay', async () => {
     const { mine, theirs } = await pair(TELLS, TELLS);
     const { etag, page } = await read(theirs);

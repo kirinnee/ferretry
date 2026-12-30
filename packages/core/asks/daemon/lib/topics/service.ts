@@ -64,6 +64,9 @@ export class TopicsService {
     return topicWrites.nearOpen(this.#ctx, ...args);
   }
 
+  ownStanding(...args: Rest<typeof ownAgendaParts.ownStanding>) {
+    return ownAgendaParts.ownStanding(this.#ctx, ...args);
+  }
   ownAgendas(...args: Rest<typeof ownAgendaParts.ownAgendas>) {
     return ownAgendaParts.ownAgendas(this.#ctx, ...args);
   }

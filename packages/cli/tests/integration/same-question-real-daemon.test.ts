@@ -49,34 +49,41 @@ const itemIn = (out: string): string => {
   if (id === undefined) throw new Error(`no id in: ${out}`);
   return id;
 };
-/** Who is sent a message that holds these words. */
-const sentTo = (words: string): string[] => {
+const stored = <Row>(sql: string): Row[] => {
   const db = new Database(join(daemon.home, 'state/asks/asks.sqlite'), { readonly: true });
   try {
-    return db
-      .query<{ payload: string }, []>("SELECT payload FROM outbox WHERE kind = 'deliver'")
-      .all()
-      .map(each => JSON.parse(each.payload) as { ferret: string; text: string })
-      .filter(each => each.text.includes(words))
-      .map(each => each.ferret)
-      .sort();
+    return db.query<Row, []>(sql).all();
   } finally {
     db.close();
   }
 };
+/** Who is sent a message that holds these words. */
+const sentTo = (words: string): string[] =>
+  stored<{ payload: string }>("SELECT payload FROM outbox WHERE kind = 'deliver'")
+    .map(each => JSON.parse(each.payload) as { ferret: string; text: string })
+    .filter(each => each.text.includes(words))
+    .map(each => each.ferret)
+    .sort();
+/** All that stands open: the items and the topics, so that neither a double nor an empty topic slips in. */
+const allOpen = (): number[] =>
+  stored<{ id: number }>("SELECT id FROM asks WHERE state = 'open' ORDER BY id").map(each => each.id);
 
 /** The printed line is all it takes to join (the number put in, and a reason); one answer of the owner then goes to both. */
 const joinedAndAnswered = async (line: string | undefined, theirs: string, words: string): Promise<void> => {
   const join = /Then: fy (agenda merge .+? --why) "<reason>"/u.exec(line ?? '')?.[1] ?? '';
   await ran('fx-heron', ...join.replace('<its number>', theirs).split(' '), 'one answer settles both');
+  await answered(theirs, words);
+};
+/** The owner answers `theirs`: the ferret that raised it hears that, and so does the one whose question stands with it. */
+const answered = async (theirs: string, words: string): Promise<void> => {
   const { etag } = JSON.parse((await daemon.call('GET', `/v1/agendas/${theirs}`)).text) as { etag: string };
-  const answered = await daemon.call(
+  const given = await daemon.call(
     'POST',
     `/v1/agendas/${theirs}/answer`,
     { etag, reply: { type: 'choice', choice: 'first', text: words } },
     { 'x-fy-request-id': crypto.randomUUID() },
   );
-  expect([answered.status, answered.status === 200 ? '' : answered.text]).toEqual([200, '']);
+  expect([given.status, given.status === 200 ? '' : given.text]).toEqual([200, '']);
   expect(sentTo(words)).toEqual(['fx-gale', 'fx-heron']);
 };
 const asks = (title: string, words: string, topic = title): string =>
@@ -112,26 +119,72 @@ describe('an item that was made', () => {
     await joinedAndAnswered(said.at(-1), theirs, 'the one with the green van');
   });
 
-  it('stopped for one like it of another ferret, it goes on as the refusal says, reads that very one first and joins it', async () => {
+  it('stopped for one like it of another ferret, it runs the one command of the refusal: the owner has one question, and both hear the answer', async () => {
     const room = await file('room.yaml', asks('Rent of the cold room', 'What is the rent of the cold room?'));
     const theirs = itemIn(await ran('fx-gale', 'agenda', 'add', '--file', room));
+    const made = await ran(
+      'owner',
+      'task',
+      'new',
+      'Cold room',
+      '--ask',
+      'Find a cold room.',
+      '--ask-source',
+      'chat',
+      '--assignee',
+      'fx-heron',
+      '--json',
+    );
+    const task = (JSON.parse(made) as { task: { id: string } }).task.id;
     const like = await file(
       'like.yaml',
-      asks('Cold room rent', 'Find out what the cold room takes a month.', 'Storage'),
+      `${asks('Cold room rent', 'Find out what the cold room takes a month.', 'Storage')}links: { tasks: [${task}] }\n`,
     );
+    /** What the owner still has to answer about the task, and what its ferret says it asked. */
+    const waits = async () =>
+      (
+        JSON.parse(await ran('owner', 'task', 'show', task, '--json')) as { task: { openAsks: { ferret: string }[] } }
+      ).task.openAsks.map(ask => ask.ferret);
+    const page = async () => await ran('fx-heron', 'agenda', 'all');
+    const before = allOpen();
     const stopped = await daemon.fy('fx-heron', ['agenda', 'add', '--file', like]);
-    expect([stopped.code === 0, stopped.err + stopped.out]).toEqual([
-      false,
-      expect.stringContaining(`with --new --reason "the same as ${theirs}"`),
-    ]);
-    const said = (await ran('fx-heron', 'agenda', 'add', '--file', like, '--new', '--reason', `the same as ${theirs}`))
-      .trimEnd()
-      .split('\n');
-    expect(said[2]).toStartWith(`${theirs} «Rent of the cold room» (fx-gale)`);
-    await joinedAndAnswered(said.at(-1), theirs, 'ask for the winter price');
-    // The owner reads the other question there, never the words with which it got past the refusal.
-    const page = (await daemon.call('GET', `/v1/agendas/${theirs}`)).text;
-    expect(page).toContain('Find out what the cold room takes a month.');
-    expect(page).not.toContain('Why this is a new item');
+    expect(stopped.code).not.toBe(0);
+    // Just as it is printed, with the file and a reason put in.
+    const command = /The same question\? fy (.+? --reason) "<why>"/u.exec(stopped.err + stopped.out)?.[1] ?? '';
+    expect(command).toBe(`agenda add --file <the same file> --same-as ${theirs} --reason`);
+    const [head = '', tail = ''] = command.split('<the same file>');
+    const words = (text: string): string[] => text.split(' ').filter(word => word !== '');
+    await ran('fx-heron', ...words(head), like, ...words(tail), 'both ask what it costs');
+    expect(allOpen()).toEqual(before);
+    const read = (await daemon.call('GET', `/v1/agendas/${theirs}`)).text;
+    expect(read).toContain('Find out what the cold room takes a month.');
+    expect(read).not.toContain('Why this is a new item');
+    // Closed on its own, yet asked: the task has a question open, and the ferret's own page names it.
+    expect(await waits()).toEqual(['fx-heron']);
+    expect(await page()).toContain(`«Cold room rent» stands with ${theirs} of `);
+    await answered(theirs, 'ask for the winter price');
+    expect(await waits()).toEqual([]);
+    expect(await page()).not.toContain('stands with');
+  });
+
+  it('stopped for one like it that is another question, it goes on with --new and is told of that very one first', async () => {
+    const crates = await file('crates.yaml', asks('Colour of the crates', 'Which colour do the crates get?'));
+    const theirs = itemIn(await ran('fx-gale', 'agenda', 'add', '--file', crates));
+    const like = await file('lids.yaml', asks('Colour of the crates lids', 'Which colour do the lids get?', 'Lids'));
+    const stopped = await daemon.fy('fx-heron', ['agenda', 'add', '--file', like]);
+    expect(stopped.err + stopped.out).toContain(
+      'Another question? Add the item file again with --new --reason "<why>".',
+    );
+    const said = await ran(
+      'fx-heron',
+      'agenda',
+      'add',
+      '--file',
+      like,
+      '--new',
+      '--reason',
+      'the lids are bought apart',
+    );
+    expect(said.split('\n')[2]).toStartWith(`${theirs} «Colour of the crates» (fx-gale)`);
   });
 });

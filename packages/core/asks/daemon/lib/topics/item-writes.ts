@@ -795,7 +795,8 @@ export async function addFact(
   meta: RequestMeta & { readonly by: string },
 ): Promise<boolean> {
   const read = await readAgenda(ctx, ref, { existing: false });
-  if (read === undefined || read.lead !== meta.by) return false;
+  // One that was joined is read on the other item, which is another ferret's: no fact is put on that one.
+  if (read === undefined || read.lead !== meta.by || read.joinedInto !== undefined) return false;
   const item = itemWithFact(read, fact);
   if (item === undefined) return false;
   return (await replaceItem(ctx, 'asks', ref, { etag: read.etag, item } as never, meta, { ferret: false })).changed;

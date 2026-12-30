@@ -274,7 +274,7 @@ describe('near items: the refusal', () => {
       said([
         verdict('A12', 'Fence posts', { ask: 'Which wood do we buy?' }),
         verdict('A9', 'Fence height', { answered: true }),
-        verdict('A20', 'Fence wood', { from: 'bob', ask: 'Fence wood', joins: true }),
+        verdict('A20', 'Fence wood', { from: 'bob', ask: 'Fence wood', joins: 'asks' }),
       ]),
     ).equal(
       [
@@ -284,24 +284,32 @@ describe('near items: the refusal', () => {
         '2. ^A9 «Fence height» (yours, answered by the owner)',
         '   what came of it goes on it: fy agenda done A9 --result "<what came out>"',
         "3. ^A20 «Fence wood» (bob's, open)",
-        '   you cannot rewrite it, tell them: fy send bob "…"',
-        'If yours is the same question as one of another ferret\'s: add the item file again with --new --reason "the same as A20". When the two can be joined, the line that joins them is printed with it, and one answer reaches both.',
+        '   the same question? fy agenda add --file <the same file> --same-as A20 --reason "<why>": your words stand on ^A20 whole, and the answer reaches you too',
         'If yours is another thing: add the item file again with --new --reason "<why it is another>".',
       ].join('\n'),
     );
   });
 
   it('one the new one could stand with: the way to one answer for both; none where the join would refuse', () => {
-    const theirs = verdict('A20', 'Fence wood', { from: 'bob', ask: 'Which wood?', joins: true });
+    const theirs = verdict('A20', 'Fence wood', { from: 'bob', ask: 'Which wood?', joins: 'asks' });
     should(said([theirs])).equal(
-      'This looks like ^A20 «Fence wood», which is open ("Which wood?"), and it is bob\'s: you cannot rewrite it. The same question? Add the item file again with --new --reason "the same as A20". When the two can be joined, the line that joins them is printed with it, and one answer reaches both. Only a word for them: fy send bob "…". If yours is different: add the item file again with --new --reason "<why>".',
+      'This looks like ^A20 «Fence wood», which is open ("Which wood?"), and it is bob\'s: you cannot rewrite it. The same question? fy agenda add --file <the same file> --same-as A20 --reason "<why>": your words stand on ^A20 whole, and the answer reaches you too. Another question? Add the item file again with --new --reason "<why>".',
+    );
+    // Two that only tell have no answer to share: they stand together so that the owner reads one place.
+    const told = verdict('A20', 'Fence wood', { from: 'bob', ask: 'It is oak.', joins: 'tells' });
+    should(said([told])).containEql(
+      'The same thing? fy agenda add --file <the same file> --same-as A20 --reason "<why>": your words stand on ^A20 whole, and what the owner says reaches you too. Another thing? Add',
+    );
+    should(said([told, verdict('A21', 'Fence nails')])).containEql(
+      '\n   the same thing? fy agenda add --file <the same file> --same-as A20 --reason "<why>"',
     );
     const never = [
-      verdict('A21', 'Fence nails', { from: 'bob', joins: false }),
+      verdict('A21', 'Fence nails', { from: 'bob' }),
       verdict('A22', 'Fence paint', { from: 'bob', gone: { how: 'has ended' } }),
     ];
-    for (const each of never) should(said([each])).not.containEql('the same as');
-    should(said(never)).not.containEql('the same as');
+    for (const each of never) should(said([each])).not.containEql('--same-as');
+    should(said(never.slice(0, 1))).containEql('Tell them (fy send bob "…")');
+    should(said(never)).not.containEql('--same-as');
   });
 
   it('topics: an item file is put on the own one, a topic file is written into it', () => {
