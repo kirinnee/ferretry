@@ -75,6 +75,7 @@ import { noNeighbourSentence, takesItemsOf } from './neighbours.ts';
 import { openBeside } from './open-beside.ts';
 import { createTopic, itemRefusal, nearTopics, nearOpen, topicRefusal } from './topic-writes.ts';
 import { madeItsTopic, hasAgendas, projectedOf } from './agenda-writes.ts';
+import { standingOn } from './standing-items.ts';
 import { readAgenda } from './reads.ts';
 import {
   asksTheOwner,
@@ -140,7 +141,9 @@ export async function createItem(
       : await make(false);
   // Written with --new, its ferret has looked and said why. The item stands: a list that cannot be read is left out and refuses nothing.
   const beside =
-    near && parsed.newItem === undefined ? await openBeside(ctx, by, parsed.item).catch(() => undefined) : undefined;
+    near && parsed.newItem === undefined
+      ? await openBeside(ctx, by, { ...parsed.item, id: made.id }).catch(() => undefined)
+      : undefined;
   return beside === undefined ? made : { ...made, beside };
 }
 
@@ -431,6 +434,27 @@ const sameAfterAnswer = (ref: AskRef, unchanged: readonly string[]): string =>
   `Not written: the owner answered this, and whereWeAre says word for word what they read before. Rewrite the whole item for their answer. If it still holds as it stands, say so: \`fy agenda put ${ref} --file f --still-true ${unchanged.join(',')}\`.`;
 
 /**
+ * The file with the tabs of the questions that stand with this item (`standing-items.ts`), as the join wrote them: its ferret's file may not hold one, and
+ * the owner would answer a question whose words are gone. Its ferret cannot take them away; an Undo of the join does.
+ */
+async function withStandingTabs(
+  ctx: TopicsContext,
+  id: number,
+  stored: StoredAgenda,
+  item: ItemReplace['item'],
+): Promise<ItemReplace['item']> {
+  const tabs = stored.page?.tabs ?? [];
+  if (tabs.length === 0) return item;
+  const standing = new Set((await standingOn(ctx.deps.store, id)).map(each => each.tab));
+  const kept = tabs.flatMap(tab =>
+    standing.has(tab.id) && 'body' in tab ? [{ id: tab.id, title: tab.title, body: tab.body }] : [],
+  );
+  if (kept.length === 0) return item;
+  const written = Array.isArray(item.tabs) ? item.tabs.filter(tab => !standing.has(tab.id)) : [];
+  return { ...item, tabs: [...written, ...kept] } as ItemReplace['item'];
+}
+
+/**
  * Rewrites an item whole, under the etag a read printed, in the agenda's own queue. The words go to the plain version again and the page is
  * built again; his ticks are NOT in the file: they are merged here from the stored page (kept for the same round and a step that still exists)
  * so a rewrite never drops them, and a rewrite after a reply adds the next round with none. The type may change; ticks go with the steps.
@@ -490,7 +514,7 @@ export async function replaceItem(
       const answered = row.state === 'answered';
       const projection = await projectedOf(
         ctx,
-        item,
+        await withStandingTabs(ctx, row.id, stored, item),
         topic,
         by,
         (stored.page?.tabs ?? []).flatMap(tab => ('fromRequest' in tab ? [tab.fromRequest] : [])),

@@ -4,20 +4,25 @@
  * only puts the likely ones first. The item stands, nothing waits for a reply, and with nothing open beside it nothing is said.
  */
 import { type OpenBeside, quotedIn } from '../../../contract/v2/index.ts';
+import { TOLD_SQL } from '../../find/plans.ts';
 import { likenessTo, oneLine, type Quoting } from '../near.ts';
 import { idText } from '../store/rows.ts';
 import type { TopicsContext } from './context.ts';
+import { hasRoomForOneMore, mayStand } from './joining-items.ts';
 import { maskedTexts, ofNeighbours, OTHERS_READ } from './neighbours.ts';
+import { numberOf } from './service-parts.ts';
 import { otherItemsSql } from './topic-writes.ts';
 
 /** The most it names. */
 export const BESIDE_NAMED = 15;
+/** How often it looks at so many for one the join takes: each look reads the item whole, and nearly always the first one is enough. */
+const LOOKS = 2;
 /** How much of a title and of the words under it stands on its line. */
 const LINE_PART = 60;
 
 /** The open ones that wait for the owner, each with his words: the quoted lines of its "now", and what stands under "More" of its boxes. */
 export const OPEN_BESIDE_SQL = otherItemsSql(
-  "json_extract(o.body_json, '$.whereWeAre') AS now, (SELECT group_concat(json_extract(box.value, '$.more'), char(10)) FROM json_each(o.body_json, '$.page.overview') box) AS more, o.action IS 'got-it' AS tells",
+  `json_extract(o.body_json, '$.whereWeAre') AS now, (SELECT group_concat(json_extract(box.value, '$.more'), char(10)) FROM json_each(o.body_json, '$.page.overview') box) AS more, ${TOLD_SQL} AS tells`,
   " AND a.waiting IS NOT 'ferret'",
 );
 
@@ -39,11 +44,12 @@ const cut = (words: string): string => {
   return line.length <= LINE_PART ? line : `${line.slice(0, LINE_PART - 1).trimEnd()}…`;
 };
 
-/** `undefined`: no other ferret of its project has one of its kind open. */
+/** `undefined`: no other ferret of its project has one of its kind open, or none the join would take. */
 export async function openBeside(
   ctx: TopicsContext,
   by: string,
   made: {
+    readonly id: string;
     readonly title: string;
     readonly type: string;
     readonly now: string;
@@ -57,7 +63,9 @@ export async function openBeside(
     row,
     text: { title: row.title, ask: row.why, said: saidIn(row.now ?? '', row.more ?? '') } satisfies Quoting,
   }));
-  if (rows.length === 0) return undefined;
+  // What the line offers is a join, so the join's own checks say what stands here: none for an item it would refuse, and none it would refuse.
+  const mine = numberOf(made.id);
+  if (rows.length === 0 || !(await mayStand(ctx, mine))) return undefined;
   const boxes = made.overview ?? [];
   const score = likenessTo({
     title: made.title,
@@ -65,17 +73,23 @@ export async function openBeside(
     said: saidIn(made.now, boxes.map(box => box.more ?? '').join('\n')),
   });
   // The rows come newest first, and a sort keeps the order of equals: the likely ones, then the newest.
-  const named = rows
-    .map(each => ({ ...each, near: score(each.text) }))
-    .sort((one, other) => other.near - one.near)
-    .slice(0, BESIDE_NAMED);
+  const likely = rows.map(each => ({ ...each, near: score(each.text) })).sort((one, other) => other.near - one.near);
+  const named: typeof likely = [];
+  let shut = 0;
+  for (let look = 0; look < LOOKS && named.length < BESIDE_NAMED; look += 1) {
+    const some = likely.slice(look * BESIDE_NAMED, (look + 1) * BESIDE_NAMED);
+    const room = await Promise.all(some.map(async ({ row }) => await hasRoomForOneMore(ctx, row.id, mine)));
+    shut += room.filter(each => !each).length;
+    named.push(...some.filter((_, at) => room[at]).slice(0, BESIDE_NAMED - named.length));
+  }
+  if (named.length === 0) return undefined;
   // Masked whole, cut after it: a secret cut in half is no longer known as one.
   const words = await maskedTexts(
     ctx,
     named.flatMap(({ text }) => [text.title, text.said === '' ? text.ask : text.said]),
   );
   return {
-    count: rows.length,
+    count: rows.length - shut,
     ...(read.length === OTHERS_READ ? { more: true as const } : {}),
     items: named.map(({ row }, at) => ({
       id: idText(row.id),

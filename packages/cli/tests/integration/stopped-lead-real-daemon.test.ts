@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
- * WHAT A LEAD THAT ENDED LEFT, through the real `fy` on a real daemon whose clock goes 73 hours ahead: its own pass puts the ended ferrets away,
- * those with an open topic and those a person started stay out of the archive, and what each of them left is for another lead of the same
- * project to close and join. The ferrets are as every start writes them: a folder, no project.
+ * WHAT A LEAD THAT STOPPED LEFT, through the real `fy` on a real daemon whose clock goes 73 hours ahead, with a restart in between: what each of them
+ * left is for another lead of the same project to close and join, whatever keeps it out of the archive (an open topic, a person's start). The
+ * ferrets are as every start writes them: a folder, no project. The daemon's own archive pass runs once a minute and is not waited for here: one that
+ * ended for good has its rows in Asks.
  */
 setDefaultTimeout(400_000);
 
@@ -28,10 +29,6 @@ const topicOf = async (who: string): Promise<string> => {
   );
   expect([who, ran.code, ran.code === 0 ? '' : ran.err]).toEqual([who, 0, '']);
   return (/\b(T[1-9][0-9]*)\b/u.exec(ran.out) as RegExpExecArray)[1] as string;
-};
-const liveOnes = async (): Promise<readonly string[]> => {
-  const { text } = await daemon.call('GET', '/v1/ferrets?limit=100');
-  return ['zeus', 'eos', 'nyx', 'ares', 'mars', 'iris', 'fern'].filter(id => text.includes(`"${id}"`));
 };
 const tidy = async (...args: string[]): Promise<{ readonly went: boolean; readonly said: string }> => {
   const ran = await daemon.fy('zeus', args);
@@ -67,7 +64,7 @@ beforeAll(async () => {
       topics[who] = await topicOf(who);
     }),
   );
-  // A ferret with an open topic is not put away: `eos`, `mars`, `iris` and `fern` closed theirs, `nyx` and `ares` left their own open.
+  // `eos`, `mars`, `iris` and `fern` closed theirs, `nyx` and `ares` left their own open.
   const closed = await Promise.all(
     ['eos', 'mars', 'iris', 'fern'].map(
       async who => (await daemon.fy(who, ['topic', 'close', topics[who] as string, '--why', 'done'])).code,
@@ -83,7 +80,7 @@ beforeAll(async () => {
 });
 afterAll(async () => await daemon?.dispose());
 
-describe('the topics of a lead that ended', () => {
+describe('the topics of a lead that stopped, over a restart and without the archive', () => {
   it('are another lead’s to close and join after 72 hours, in one project only, and never to delete while it can be started again', async () => {
     await Promise.all(
       ['eos', 'nyx', 'ares'].map(async who => {
@@ -108,16 +105,14 @@ describe('the topics of a lead that ended', () => {
     await Bun.write(join(daemon.home, '..', 'ahead'), '40');
     const restarted = await daemon.fy('owner', ['daemon', 'restart']);
     expect([restarted.code, restarted.code === 0 ? '' : restarted.err]).toEqual([0, '']);
-    // Every pass of the start has run, and those of a minute twice: the background jobs begin at once, and this daemon started with the mark there.
+    // Every pass of the start has run: the background jobs begin at once here.
     await Bun.sleep(3_000);
     expect(await stoppedAt()).toEqual(before);
     const later = await tidy('topic', 'close', topics.nyx as string, ...WHY);
     expect([later.went, later.said]).toEqual([false, expect.stringContaining('is stopped: ask the owner')]);
 
     await Bun.write(join(daemon.home, '..', 'ahead'), '73');
-    for (let n = 0; n < 360 && (await liveOnes()).some(id => !['zeus', 'nyx', 'ares'].includes(id)); n += 1)
-      await Bun.sleep(500);
-    expect(await liveOnes()).toEqual(['zeus', 'nyx', 'ares']);
+    await Bun.sleep(1_000);
 
     const joined = await tidy('topic', 'merge', topics.eos as string, '--into', topics.zeus as string, ...WHY);
     expect([joined.went, joined.said]).toEqual([true, expect.stringContaining('joined into')]);
@@ -128,7 +123,7 @@ describe('the topics of a lead that ended', () => {
     expect([cleaned.went, cleaned.said]).toEqual([true, expect.stringContaining('joined into')]);
     const broken = await tidy('topic', 'merge', topics.fern as string, '--into', topics.zeus as string, ...WHY);
     expect([broken.went, broken.said]).toEqual([false, expect.stringContaining('outside any project')]);
-    // Their open topics keep `nyx` and `ares` out of the archive: what they left is tidied all the same, but not deleted.
+    // Open topics keep `nyx` and `ares` out of the archive for ever: what they left is tidied all the same, but not deleted.
     const gone = await tidy('topic', 'delete', topics.nyx as string, ...WHY);
     expect([gone.went, gone.said]).toEqual([false, expect.stringContaining('only the owner deletes it')]);
     const closed = await tidy('topic', 'close', topics.nyx as string, ...WHY);

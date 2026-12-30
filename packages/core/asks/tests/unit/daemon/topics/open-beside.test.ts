@@ -43,6 +43,9 @@ interface Item {
   readonly on?: string;
   /** It asks nothing: a Got it. */
   readonly tells?: true;
+  /** A to-do with these steps. */
+  readonly steps?: readonly string[];
+  readonly after?: string;
 }
 /** A made-up word per topic, so that no topic looks like another. */
 let words = 0;
@@ -59,7 +62,7 @@ const add = async (who: object, item: Item, extra: object = {}, requestId = cryp
       item: {
         ...(item.on === undefined ? { newTopic: `Corner ${nextWord()}` } : { topic: item.on }),
         title: item.title,
-        type: item.tells === true ? 'got-it' : 'choice',
+        type: item.steps === undefined ? (item.tells === true ? 'got-it' : 'choice') : 'todo',
         overview: [
           {
             label: 'Context',
@@ -69,7 +72,8 @@ const add = async (who: object, item: Item, extra: object = {}, requestId = cryp
         ],
         now: `${item.said === undefined ? '' : `> ${item.said}\n\n`}The shop was cleaned this week, and this came up. Nothing is bought yet, and two ways are open.\n\nPick the one that suits you.`,
         tabs: 'not-needed',
-        ...(item.tells === true
+        ...(item.steps === undefined ? {} : { steps: item.steps.map((text, at) => ({ id: `s${String(at)}`, text })) }),
+        ...(item.tells === true || item.steps !== undefined
           ? {}
           : {
               options: [
@@ -79,7 +83,7 @@ const add = async (who: object, item: Item, extra: object = {}, requestId = cryp
               recommended: 'One',
               why: 'It is cheap.',
             }),
-        after: 'I do it.',
+        after: item.after ?? 'I do it.',
       },
       ...extra,
     }),
@@ -140,6 +144,25 @@ describe('the answer to a new item', () => {
     const ids = (made: { beside?: OpenBeside }) => made.beside?.items.map(each => each.id);
     expect(ids(await add(agentIn('cedar-forge'), { title: 'Flour sacks' }))).toEqual([asked.id]);
     expect(ids(await add(agentIn('cedar-forge'), { title: 'Sieve was mended', tells: true }))).toEqual([told.id]);
+  });
+
+  test('a to-do of one step asks for something, though it is stored with a Got it', async () => {
+    const key = await add(agentIn('amber-lock'), { title: 'Key into the box', steps: ['Put the key into the box'] });
+    const next = await add(agentIn('birch-lock'), { title: 'Lid of the drum', steps: ['Close the lid'] });
+    expect(next.beside?.items.map(each => each.id)).toEqual([key.id]);
+    expect((await add(agentIn('cedar-lock'), { title: 'Hinges were oiled', tells: true })).beside).toBeUndefined();
+  });
+
+  test('names only what the join takes: none about money, and an item about money gets no list', async () => {
+    await add(agentIn('amber-till'), { title: 'Awning in stripes', after: 'I pay 90 dollars for it.' });
+    const lamp = await add(agentIn('amber-till'), { title: 'Lamp over the counter' });
+    expect((await add(agentIn('birch-till'), { title: 'Bell at the door' })).beside).toMatchObject({
+      count: 1,
+      items: [{ id: lamp.id }],
+    });
+    expect(
+      (await add(agentIn('cedar-till'), { title: 'Till with a drawer', after: 'I buy it for 300 dollars.' })).beside,
+    ).toBeUndefined();
   });
 
   test('leaves out what the owner answered', async () => {

@@ -49,6 +49,8 @@ const copies = async (table: string, key: string, id: number, from: number, over
   if (!done.ok) throw new Error(JSON.stringify(done.error));
 };
 
+let own = '';
+
 beforeAll(async () => {
   rig = await asksRig({ now: () => NOW });
   const deps: TopicsContext['deps'] = {
@@ -75,6 +77,7 @@ beforeAll(async () => {
   });
   const first = jsonBody(made) as { id: string; topic: string };
   topic = first.topic;
+  own = first.id;
   const words = `'Fence ' || (n.i % 97) || 'a garden ' || (n.i % 13) || 'b word' || n.i`;
   const over = {
     title: words,
@@ -106,6 +109,7 @@ const looks: readonly (readonly [string, () => Promise<number>])[] = [
     async () =>
       (
         await openBeside(ctx, LEAD, {
+          id: own,
           title: 'New wood for the garden fence',
           type: 'got-it',
           overview: [{ text: 'The boards are rotten.' }],

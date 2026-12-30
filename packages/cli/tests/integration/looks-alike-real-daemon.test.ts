@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,6 +15,7 @@ setDefaultTimeout(180_000);
 const ORCHARD = '11111111-1111-4111-8111-111111111111';
 const CELLAR = '33333333-3333-4333-8333-333333333333';
 const BAKERY = '22222222-2222-4222-8222-222222222222';
+const HARBOUR = '44444444-4444-4444-8444-444444444444';
 
 let daemon: RealDaemon;
 let scratch: string;
@@ -28,6 +30,8 @@ beforeAll(async () => {
       { id: 'fx-amber', mode: 'auto', project: ORCHARD },
       { id: 'fx-birch', mode: 'auto', project: ORCHARD },
       { id: 'fx-cedar', mode: 'auto', project: BAKERY },
+      { id: 'fx-gale', mode: 'auto', project: HARBOUR },
+      { id: 'fx-heron', mode: 'auto', project: HARBOUR },
     ],
     {},
     { workOn: true },
@@ -64,6 +68,21 @@ const topicFile = (title: string, premise: string): string =>
   `title: ${title}\npremise: ${premise}\ncontext: The old one fell in a storm.\ntabs:\n  - { id: status, title: Status, type: status, body: "Not begun." }\n`;
 const itemFile = (topic: string, title: string, context: string): string =>
   `type: got-it\ntopic: ${topic}\ntitle: ${title}\noverview:\n  - { label: Context, text: "${context}" }\nnow: "It is measured."\ntabs: not-needed\nafter: Nothing more.\n`;
+/** Who is sent a message that holds these words. */
+const sentTo = (words: string): string[] => {
+  const db = new Database(join(daemon.home, 'state/asks/asks.sqlite'), { readonly: true });
+  try {
+    return db
+      .query<{ payload: string }, []>("SELECT payload FROM outbox WHERE kind = 'deliver'")
+      .all()
+      .map(each => JSON.parse(each.payload) as { ferret: string; text: string })
+      .filter(each => each.text.includes(words))
+      .map(each => each.ferret)
+      .sort();
+  } finally {
+    db.close();
+  }
+};
 const REASON = ['--new', '--reason', 'this is the fence of the field'];
 
 describe('a second one for the same thing is told once, and made with its reason', () => {
@@ -165,25 +184,25 @@ describe('what other ferrets of the project have open', () => {
 });
 
 describe('an item that was made', () => {
-  it('is told of what the other ferrets of the project have open, under its own line; one of another project and --new are not', async () => {
+  it('is told of what the other ferrets of the project have open, under its own line, joins one with the line it was given, and hears the answer to it; one of another project and --new are told of nothing', async () => {
     const asks = (title: string, words: string): string =>
       `type: choice\nnewTopic: ${title}\ntitle: ${title}\noverview:\n  - { label: Context, text: "The shop has none now." }\nnow: "> ${words}\\n\\nThe shop has none now. We looked at two of them last week, and both are kept for us until Friday.\\n\\nPick one of the two, then I order it."\ntabs: not-needed\noptions:\n  - { label: First }\n  - { label: Second }\nrecommended: First\nwhy: It is cheap.\nafter: I order it.\n`;
     const van = await file(
       'van.yaml',
       asks('Pay of the driver', 'What does a driver earn who brings fruit to customers?'),
     );
-    const theirs = idIn(await ran('fx-amber', 'agenda', 'add', '--file', van), 'A');
+    const theirs = idIn(await ran('fx-gale', 'agenda', 'add', '--file', van), 'A');
 
     const wheels = await file(
       'wheels.yaml',
       asks('Van and wheels', 'Bring fruit to customers with a van, what does it cost?'),
     );
-    const said = (await ran('fx-birch', 'agenda', 'add', '--file', wheels)).trimEnd().split('\n');
+    const said = (await ran('fx-heron', 'agenda', 'add', '--file', wheels)).trimEnd().split('\n');
     const mine = idIn(said[0] ?? '', 'A');
     expect(said[0]).toContain(`item ${mine} created`);
     expect(said[1]).toMatch(/^Open with the owner from other ferrets of your project \(\d+\), the likeliest first:$/u);
     expect(said[2]).toBe(
-      `${theirs} «Pay of the driver» (fx-amber): "What does a driver earn who brings fruit to customers?"`,
+      `${theirs} «Pay of the driver» (fx-gale): "What does a driver earn who brings fruit to customers?"`,
     );
     expect(said.at(-1)).toContain(`fy agenda merge ${mine} --into <its number> --same`);
 
@@ -193,8 +212,21 @@ describe('an item that was made', () => {
     );
     expect(await ran('fx-cedar', 'agenda', 'add', '--file', told)).not.toContain('Open with the owner');
     expect(
-      await ran('fx-birch', 'agenda', 'add', '--file', told, '--new', '--reason', 'it is the back door'),
+      await ran('fx-heron', 'agenda', 'add', '--file', told, '--new', '--reason', 'it is the back door'),
     ).not.toContain('Open with the owner');
+
+    // The printed line is all it takes: the number put in, and a reason.
+    const line = /Then: fy (agenda merge .+? --why) "<reason>"/u.exec(said.at(-1) ?? '')?.[1] ?? '';
+    await ran('fx-heron', ...line.replace('<its number>', theirs).split(' '), 'one answer settles both');
+    const { etag } = JSON.parse((await daemon.call('GET', `/v1/agendas/${theirs}`)).text) as { etag: string };
+    const answered = await daemon.call(
+      'POST',
+      `/v1/agendas/${theirs}/answer`,
+      { etag, reply: { type: 'choice', choice: 'first', text: 'the one with the green van' } },
+      { 'x-fy-request-id': 'driver-1' },
+    );
+    expect([answered.status, answered.status === 200 ? '' : answered.text]).toEqual([200, '']);
+    expect(sentTo('the one with the green van')).toEqual(['fx-gale', 'fx-heron']);
   });
 });
 
