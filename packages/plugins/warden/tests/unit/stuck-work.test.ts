@@ -82,12 +82,35 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(early.list).be.empty();
   });
 
-  it('should tell the ferret that has the task first, once, after two periods past its first look, whoever leads it', () => {
+  it('should tell the lead of the ferret that has the task, and not that ferret, once, after two periods past its first look', () => {
+    // Arrange
+    const memory = memoryOf({ 'task:F1': { since: at(0) }, 'task:F2': { since: at(0) } });
+    const chat = session({ id: 'lead', status: 'running', mode: 'interactive' });
+
+    for (const above of [lead, chat]) {
+      const look = (minutes: number) =>
+        plan({ minutes, tasks: [stale(), stale('F2')], memory, fleet: [withParent('lead'), above] });
+
+      // Act
+      const soon = look(2 * PERIOD - 1);
+      const due = look(2 * PERIOD);
+
+      // Assert
+      should([soon.tell, soon.list, due.list]).eql([[], [], []]);
+      should(due.tell.map(each => [each.sessionId, each.keys])).eql([['lead', ['task:F1', 'task:F2']]]);
+      should(due.tell[0]?.message).startWith('Things under you are stuck:\n- &F1 “');
+    }
+  });
+
+  it('should tell a ferret nobody leads of its own tasks itself, once, after the same time, also one whose lead has ended', () => {
     // Arrange
     const memory = memoryOf({ 'task:F1': { since: at(0) }, 'task:F2': { since: at(0) } });
     const tasks = [stale(), stale('F2')];
 
-    for (const fleet of [[withParent('lead'), lead], [session({ id: 'worker', mode: 'interactive' })]]) {
+    for (const fleet of [
+      [withParent('lead'), session({ id: 'lead', status: 'stopped' })],
+      [session({ id: 'worker', mode: 'interactive' })],
+    ]) {
       // Act
       const soon = plan({ minutes: 2 * PERIOD - 1, tasks, memory, fleet });
       const due = plan({ minutes: 2 * PERIOD, tasks, memory, fleet });
@@ -139,7 +162,7 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(due.list[0]?.line).endWith(' It was told at Jul 30, 9:00 PM PDT.');
   });
 
-  it('should tell the ferret’s lead once, one period after the ferret itself', () => {
+  it('should tell the lead of a ferret that was told itself by an earlier build one period after that', () => {
     // Arrange
     const memory = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), told: 'worker' } });
 
@@ -342,7 +365,8 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     const due = plan({ minutes: 2 * PERIOD, tasks: [unassigned], memory });
 
     // Assert
-    should(due.tell.map(message => message.sessionId)).eql(['worker']);
+    should(due.tell.map(message => message.sessionId)).eql(['lead']);
+    should(due.tell[0]?.message).containEql('(id worker)');
   });
 
   it('should give a triaged task nobody has begun the time of one in Triage, not the two hours of Spec', () => {
@@ -358,9 +382,9 @@ describe('stuck work: the way up for work its ferret did not move', () => {
       plan({ minutes, tasks: [owed(assignee)], memory }).tell.map(message => message.sessionId);
 
     // Assert
-    should(told(2 * PERIOD, 'worker')).eql(['worker']);
+    should(told(2 * PERIOD, 'worker')).eql(['lead']);
     should(told(2 * PERIOD, null)).eql([]);
-    should(told(2 * 3 * 24 * 60, null)).eql(['worker']);
+    should(told(2 * 3 * 24 * 60, null)).eql(['lead']);
   });
 
   it('should send a resting agenda item up on the same steps, one item period apart', () => {

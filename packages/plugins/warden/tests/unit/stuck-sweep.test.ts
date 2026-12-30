@@ -135,7 +135,7 @@ describe('one look at stuck work', () => {
     should(subject.logs).be.empty();
   });
 
-  it('should tell the lead in the place of a ferret that cannot be typed to, and list the task only with no lead there', async () => {
+  it('should type to the lead alone, never to its ferret, and list the task of a ferret nobody leads that cannot be typed to', async () => {
     // Arrange
     const typed: string[] = [];
     const nudge = async (ferret: string) => {
@@ -153,7 +153,7 @@ describe('one look at stuck work', () => {
     }
 
     // Assert
-    should(typed).eql(['worker', 'lead', 'worker']);
+    should(typed).eql(['lead', 'worker']);
     should(led.items.at(-1)).eql({ item: undefined, announce: false });
     should(led.stored?.things['task:F1']).containEql({ lead: at(DUE), told: 'lead' });
     should(alone.items.at(-1)?.item?.howToResolve).containEql('&F1');
@@ -340,7 +340,7 @@ describe('one look at stuck work', () => {
 });
 
 describe('what a look says to leads and to the item', () => {
-  it('should type ONE message to a ferret for two things of its own, and count both as told', async () => {
+  it('should type ONE message to a lead for two things under it, and count both as told', async () => {
     // Arrange
     const typed: string[] = [];
     const subject = rig({
@@ -361,7 +361,7 @@ describe('what a look says to leads and to the item', () => {
     should(typed[0]).containEql('&F2');
     should(subject.stored?.things['task:F1']?.lead).equal(at(DUE));
     should(subject.stored?.things['task:F2']?.lead).equal(at(DUE));
-    should(subject.stored?.things['task:F1']?.told).equal('worker');
+    should(subject.stored?.things['task:F1']?.told).equal('lead');
     should(subject.logs.find(log => log.type === 'warden.stuck_work_told')?.data.things).equal(2);
   });
 
