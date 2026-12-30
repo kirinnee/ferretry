@@ -38,7 +38,7 @@ import { asksArchivable } from './lib/retention/index.ts';
 import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
 import { decisionOf } from './lib/topics/decision.ts';
-import { itemsToTheirFerrets } from './lib/topics/whose-item.ts';
+import { itemsToTheirFerrets, toItsChat } from './lib/topics/whose-item.ts';
 import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
 import { ownerAnswerReadsOf, ownerTypedAnswers } from './lib/rules/owner-answers.ts';
@@ -419,6 +419,12 @@ export default implementDaemon(manifest, {
         // What an older build made beside a request (a small topic and agenda). No producer calls it any more.
         asksV2: perNeeder(needer => ({
           ...v2.view(needer.id),
+          raise: async (input, meta) => {
+            const ask = await v2.raise(needer.id, input, meta);
+            // That it stands in no chat yet is no reason to fail the raise: the tick puts it there.
+            if (input.about?.kind === 'task') await toItsChat(whose, ask).catch(() => undefined);
+            return ask;
+          },
           oneOff: input => topics.oneOff(needer.id, input),
           rulesOf: ferret => rules.read(ferret, false),
           // ABSENT while the Topics plugin is not live (asked at each call): Board then asks its question with no topic, never on one nobody can open.
