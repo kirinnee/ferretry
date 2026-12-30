@@ -69,6 +69,9 @@ interface Moved {
   readonly closedAt?: string | null;
   /** The joined topic stood closed or deleted: its Undo stamps that again at the new version. */
   readonly closedKept?: boolean;
+  /** An open question went along into a topic that only slept: the join woke it, the Undo lets it sleep again (at its own time). */
+  readonly woke?: boolean;
+  readonly wokeClosedAt?: string | null;
   /** The line with Undo the joined topic had (a ferret closed or deleted it): the join wrote over it, the Undo of the join writes it back with its own dates. */
   readonly line?: TidyFact;
   /** The ask numbers of the items that stood on it (the SQL of the same commit wrote them). */
@@ -299,6 +302,12 @@ const standing = (id: number, keys: readonly ('closed' | 'tidy')[]): Statement[]
     ];
   });
 
+/** What a topic that stands closed or deleted carries to its next version: its `closed` fact, and the line with Undo only when that counts now. */
+async function standingKeys(ctx: TopicsContext, row: AskDb): Promise<readonly ('closed' | 'tidy')[]> {
+  if ((await closedOf(ctx, row)) === undefined) return [];
+  return (await lineOf(ctx, row.id)).line === undefined ? ['closed'] : ['closed', 'tidy'];
+}
+
 /** The line with Undo a topic has now (closed or deleted by a ferret), to keep inside the fact of the join. */
 async function lineOf(ctx: TopicsContext, id: number): Promise<{ readonly line?: TidyFact }> {
   const fact = await tidyFactOf(ctx, id);
@@ -311,6 +320,7 @@ function rewriteTarget(
   document: unknown,
   by: string,
   at: string,
+  reopen = false,
 ): { statements: Statement[]; write: ObjectWrite } {
   const write: ObjectWrite = {
     kind: 'topic',
@@ -321,7 +331,7 @@ function rewriteTarget(
     topicId: null,
     urgency: row.urgency,
   };
-  return { write, statements: rewriteObject({ id: row.id, version: row.version, write, reopen: false, at, by }) };
+  return { write, statements: rewriteObject({ id: row.id, version: row.version, write, reopen, at, by }) };
 }
 
 /** Whether tabs fit the limits of one topic: how many, how many characters together, and what the store can read back. */
@@ -531,6 +541,20 @@ export async function joinTopics(
     const set = narrowed(current, [wordOf(fromBody)]);
     if (set !== current)
       notes.push(`${text(endId)} asks before it goes on by itself: ${text(id)} had no word to go on by itself`);
+    // An open question goes along into a topic that only SLEPT (nobody closed it): it would be in no list there, so the topic wakes.
+    const openOnFrom = await store.one<{ n: number }>({
+      sql: `SELECT count(*) AS n FROM ask_objects o JOIN asks a ON a.id = o.ask_id WHERE o.topic_id = ? AND a.kind = 'agenda' AND a.state = 'open'`,
+      params: [from.id],
+    });
+    const wake =
+      into.state === 'archived' &&
+      (openOnFrom?.n ?? 0) > 0 &&
+      (await closedOf(ctx, into)) === undefined &&
+      (await tidyFactOf(ctx, into.id)) === undefined;
+    if (wake)
+      notes.push(
+        `${text(endId)} was asleep: it is awake again, because ${String(openOnFrom?.n)} open ${openOnFrom?.n === 1 ? 'question' : 'questions'} came into it`,
+      );
     const name = ferret === undefined ? 'the owner' : ((await ctx.deps.nameOf?.(ferret)) ?? 'a ferret');
     const fact = tidyFact({
       kind: 'joined',
@@ -545,13 +569,14 @@ export async function joinTopics(
         was: from.state === 'open' ? 'open' : 'archived',
         closedAt: from.closed_at,
         closedKept: (await closedOf(ctx, from)) !== undefined,
+        ...(wake ? { woke: true, wokeClosedAt: into.closed_at } : {}),
         ...(await lineOf(ctx, from.id)),
         tabs: gained.tabs.map(tab => ({ id: tab.id, sha: shaOf(tab) })),
         word: { before, set },
       } satisfies Moved,
     });
     const rewrite =
-      gained.tabs.length === 0 && set === current
+      gained.tabs.length === 0 && set === current && !wake
         ? undefined
         : rewriteTarget(
             into,
@@ -562,6 +587,7 @@ export async function joinTopics(
             },
             ferret ?? 'owner',
             at,
+            wake,
           );
     const joinedFrom = [...(await joinedFromOf(ctx, into.id)), from.id];
     const done = await store.commit({
@@ -585,9 +611,8 @@ export async function joinTopics(
         // The items change the topic they stand on; nothing else of them is touched.
         { sql: 'UPDATE ask_objects SET topic_id = ? WHERE topic_id = ?', params: [into.id, from.id] },
         ...(rewrite?.statements ?? []),
-        ...(rewrite !== undefined && (await closedOf(ctx, into)) !== undefined
-          ? standing(into.id, ['closed', 'tidy'])
-          : []),
+        ...(rewrite !== undefined ? standing(into.id, await standingKeys(ctx, into)) : []),
+        ...(wake ? [{ sql: 'UPDATE ask_objects SET verify_pending = NULL WHERE ask_id = ?', params: [into.id] }] : []),
         writeJoinedFrom(into.id, joinedFrom),
       ],
       changes: [mark(from.id), mark(into.id)],
@@ -778,7 +803,18 @@ export async function unjoinTopic(ctx: TopicsContext, by: string, ref: AskRef): 
         params: [from.id, target.id, JSON.stringify(moved.items ?? [])],
       },
       ...(rewrite?.statements ?? []),
-      ...(rewrite !== undefined && shutTarget !== undefined ? standing(target.id, ['closed', 'tidy']) : []),
+      ...(rewrite !== undefined ? standing(target.id, await standingKeys(ctx, target)) : []),
+      // The topic only slept before the join woke it: when nothing else is left on it, it sleeps again at the time it had.
+      ...(moved.woke === true && remaining.length === 0
+        ? [
+            {
+              sql: `UPDATE asks SET state = 'archived', closed_at = ?, version = version + 1
+                    WHERE id = ? AND kind = 'topic' AND state = 'open'
+                      AND NOT EXISTS (SELECT 1 FROM ask_objects o JOIN asks a ON a.id = o.ask_id WHERE o.topic_id = ? AND a.kind = 'agenda' AND a.state = 'open')`,
+              params: [moved.wokeClosedAt ?? now, target.id, target.id],
+            },
+          ]
+        : []),
       writeJoinedFrom(target.id, remaining),
       // The topic is as it was; its version moves, so the fact ends by itself and a second Undo finds nothing.
       {

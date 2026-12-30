@@ -1060,3 +1060,43 @@ describe('a topic a ferret closed gets its line with Undo back, with its own dat
     expect(await refusal(topics.unjoinTopic('host', from))).toContain('no join');
   });
 });
+
+describe('what stands on a topic when its version moves is what counts now, and a topic that only slept wakes when a question comes into it', () => {
+  test('a join that was taken back is dead: the owner closes the topic, joins another into it, and the old join does not stand again', async () => {
+    const t2 = await made('ferret-a');
+    const t4 = await made('ferret-a');
+    const t9 = await made('ferret-a');
+    tick += 1;
+    await topics.joinTopics('ferret-a', t2, { from: [t4], why: 'same subject' });
+    tick += 1;
+    await topics.unjoinTopic('ferret-a', t4);
+    tick += 1;
+    await topics.closeTopic('host', t4, 'enough');
+    tick += 1;
+    await topics.joinTopics('host', t4, { from: [t9] });
+    expect(await topics.topicEnd(number(t4))).toBe(number(t4));
+    expect(await topics.topicEnd(number(t9))).toBe(number(t4));
+    expect(await refusal(topics.unjoinTopic('ferret-a', t4))).toContain('no join');
+    expect(await stateOf(t4)).toBe('archived');
+    expect(await refusal(topics.createAgenda('asks', agenda(t4), meta('ferret-a')))).toContain('closed');
+  });
+
+  test('an open question comes into a topic that only slept: it is awake, and the Undo lets it sleep again as it was', async () => {
+    const into = await made('ferret-a');
+    const from = await made('ferret-a');
+    await itemOn(from, 'choice');
+    await raw("UPDATE asks SET state = 'archived', closed_at = '2026-12-01T00:00:00.000Z' WHERE id = ?", [
+      number(into),
+    ]);
+    tick += 1;
+    const done = await topics.joinTopics('ferret-a', into, { from: [from], why: 'same subject' });
+    expect(done.notes.join(' ')).toContain('was asleep');
+    expect(await stateOf(into)).toBe('open');
+    tick += 1;
+    await topics.unjoinTopic('ferret-a', from);
+    expect(await stateOf(into)).toBe('archived');
+    expect((await rows('SELECT closed_at FROM asks WHERE id = ?', [number(into)]))[0]?.closed_at).toBe(
+      '2026-12-01T00:00:00.000Z',
+    );
+  });
+});
