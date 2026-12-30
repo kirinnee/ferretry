@@ -75,7 +75,7 @@ describe('every end takes the family with it', () => {
       expect(r.fakes.notes.filter(each => each.includes('oak (/work/oak), elm (/work/elm)'))).toHaveLength(1);
     });
 
-  test('a lead that has ended itself: the helpers line waits for it, and is no reason for an item to the owner', async () => {
+  test('a lead that has ended itself: the helpers line waits for it, and is no reason to say anything', async () => {
     const { r } = await atWork();
     r.fakes.standings.set('fy-lead', 'ended');
     r.fakes.wakeRefusals = 100;
@@ -86,10 +86,10 @@ describe('every end takes the family with it', () => {
     expect(owed[0]!.tries).toBeGreaterThan(0);
     const record = { name: 'Nova', state: 'stopped', stateAt: '1970-01-01T00:00:01.000Z' };
     const ferrets = { get: async () => record as never, rosterComplete: async () => true };
-    expect((await endedLeads({ ledger: r.ledger, ferrets })).leads).toEqual([]);
-    // Control: anything else that waits for the same lead does bring the item.
+    expect((await endedLeads({ ledger: r.ledger, ferrets })).owed).toEqual([]);
+    // Control: anything else that waits for the same lead is to be said.
     const other = { pending: async () => owed.map(each => ({ ...each, kind: 'pass' })) };
-    expect((await endedLeads({ ledger: other, ferrets })).leads).toHaveLength(1);
+    expect((await endedLeads({ ledger: other, ferrets })).owed).toHaveLength(1);
     // The task has its one note, and the lead reads the line once it runs again.
     expect(r.fakes.notes.filter(each => each.includes('oak (/work/oak)'))).toHaveLength(1);
     r.fakes.wakeRefusals = 0;
