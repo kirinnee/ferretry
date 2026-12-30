@@ -542,7 +542,7 @@ describe('what is written on the target after the join is kept', () => {
     expect(result.notes.join(' ')).toContain('did not fit as tabs');
     const tabs = (await bodyOf(into)).tabs ?? [];
     expect(tabs.map(tab => tab.id)).toEqual(['big', 'more', `from-t${String(number(from))}`]);
-    expect(tabs[1]?.body).toContain(`#T${String(number(from))}`);
+    expect(tabs[2]?.body).toContain(`#T${String(number(from))}`);
     expect(await bodyOf(from)).toEqual(before);
     await topics.unjoinTopic('host', from);
     expect((await bodyOf(into)).tabs?.map(tab => tab.id)).toEqual(['big', 'more']);
@@ -940,4 +940,163 @@ describe('what the owner said about the word stands over every join before it', 
         expect((await bodyOf(t4)).autonomy).toBe('ask');
       }
     });
+});
+
+describe('what the owner closed stays closed through a join and its Undo', () => {
+  const own = async (id: AskId) =>
+    await raw("UPDATE ask_objects SET body_json = json_set(body_json, '$.autonomy', 'own') WHERE ask_id = ?", [
+      number(id),
+    ]);
+  const writes = async (on: AskId) =>
+    await topics.createAgenda('asks', agenda(on), meta('ferret-a')).then(
+      () => 'taken',
+      e => `refused: ${String(e.message).slice(0, 80)}`,
+    );
+  const put = async (id: AskId, more: object, by = 'device:phone') => {
+    const read = await topics.readTopic(id, { existing: false });
+    await topics.replaceTopic('asks', id, { etag: read!.etag, topic: { ...read!.topic, ...more } } as never, meta(by));
+  };
+  test('Q1 the owner closes the target after the join, a ferret takes the join back: his close stands', async () => {
+    const [t4, t9] = [
+      await made(),
+      await made('ferret-a', [{ id: 'n', title: 'Notes', type: 'notes', body: 'Some words.' }]),
+    ];
+    tick += 1;
+    await topics.joinTopics('ferret-a', t4, { from: [t9], why: 'same' });
+    tick += 1;
+    await topics.closeTopic('host', t4, 'enough');
+    tick += 1;
+    expect(await writes(t4)).toContain('refused');
+    const undo = await topics.unjoinTopic('ferret-a', t9).then(
+      () => 'undone',
+      e => `refused: ${String(e.message).slice(0, 80)}`,
+    );
+    tick += 1;
+    expect([undo.slice(0, 7), (await writes(t4)).slice(0, 7), await stateOf(t4)]).toEqual([
+      undo.slice(0, 7),
+      'refused',
+      'archived',
+    ]);
+  });
+  test('Q2 the owner joins a topic he had closed and takes it back: it is closed as it was', async () => {
+    const [t4, t9] = [await made(), await made()];
+    tick += 1;
+    await topics.closeTopic('host', t9, 'enough');
+    tick += 1;
+    await topics.joinTopics('host', t4, { from: [t9] });
+    tick += 1;
+    await topics.unjoinTopic('host', t9);
+    tick += 1;
+    expect([(await writes(t9)).slice(0, 7), await stateOf(t9)]).toEqual(['refused', 'archived']);
+  });
+  test('Q3 open items joined into a topic that slept: it is awake', async () => {
+    const [t4, t9] = [await made(), await made()];
+    await itemOn(t9, 'choice');
+    await raw("UPDATE asks SET state = 'archived', closed_at = ? WHERE id = ?", [clock.now(), number(t4)]);
+    tick += 1;
+    await topics.joinTopics('ferret-a', t4, { from: [t9], why: 'same' });
+    expect(await stateOf(t4)).toBe('open');
+  });
+  test('Q4 dominik: own, join asks, the owner says ask, join own, undo both', async () => {
+    for (const first of [0, 1]) {
+      const [t4, t9, t11] = [await made(), await made(), await made()];
+      await own(t4);
+      await own(t11);
+      tick += 1;
+      await topics.joinTopics('host', t4, { from: [t9] });
+      tick += 1;
+      await put(t4, { autonomy: 'ask' });
+      tick += 1;
+      await topics.joinTopics('host', t4, { from: [t11] });
+      tick += 1;
+      const order = first === 0 ? [t9, t11] : [t11, t9];
+      for (const id of order) {
+        await topics.unjoinTopic('host', id);
+        tick += 1;
+      }
+      expect([first, (await fields.topicFields(t4))?.autonomy]).toEqual([first, 'ask']);
+    }
+  });
+});
+
+describe('a topic that a ferret closed keeps its line with Undo through a join', () => {
+  test('the owner joins into a topic a ferret closed: the close and its line stand, and again after the Undo', async () => {
+    const t4 = await made('ferret-a');
+    const t9 = await made('ferret-a', [{ id: 'n', title: 'Notes', type: 'notes', body: 'Some words.' }]);
+    tick += 1;
+    await topics.closeTopic('ferret-a', t4, 'done with it');
+    const lineOf = async (id: AskId) => (await topics.tidyLines({})).lines.some(line => line.ask === id);
+    expect(await lineOf(t4)).toBe(true);
+    tick += 1;
+    await topics.joinTopics('host', t4, { from: [t9] });
+    expect(await lineOf(t4)).toBe(true);
+    expect(await stateOf(t4)).toBe('archived');
+    tick += 1;
+    await topics.unjoinTopic('host', t9);
+    expect(await lineOf(t4)).toBe(true);
+    expect(await stateOf(t4)).toBe('archived');
+    expect(await refusal(topics.createAgenda('asks', agenda(t4), meta('ferret-a')))).toContain('closed');
+  });
+});
+
+describe('a topic a ferret closed gets its line with Undo back, with its own dates, after the join is taken back', () => {
+  test('the line of the close, joined and taken back: the same until date, and the join does not stand', async () => {
+    const into = await made('ferret-a');
+    const from = await made('ferret-a');
+    tick += 1;
+    await topics.closeTopic('ferret-a', from, 'done with it');
+    const lineOf = async (id: AskId) => (await topics.tidyLines({})).lines.find(line => line.ask === id);
+    const before = await lineOf(from);
+    expect(before).toBeDefined();
+    tick += 60;
+    await topics.joinTopics('host', into, { from: [from] });
+    expect((await lineOf(from))?.kind).toBe('joined');
+    tick += 60;
+    await topics.unjoinTopic('host', from);
+    const after = await lineOf(from);
+    expect(after?.kind).toBe('closed');
+    expect(after?.until).toBe(before?.until);
+    expect((await topics.readTopic(from, { existing: false }))?.joinedInto).toBeUndefined();
+    expect(await refusal(topics.unjoinTopic('host', from))).toContain('no join');
+  });
+});
+
+describe('what stands on a topic when its version moves is what counts now, and a topic that only slept wakes when a question comes into it', () => {
+  test('a join that was taken back is dead: the owner closes the topic, joins another into it, and the old join does not stand again', async () => {
+    const t2 = await made('ferret-a');
+    const t4 = await made('ferret-a');
+    const t9 = await made('ferret-a');
+    tick += 1;
+    await topics.joinTopics('ferret-a', t2, { from: [t4], why: 'same subject' });
+    tick += 1;
+    await topics.unjoinTopic('ferret-a', t4);
+    tick += 1;
+    await topics.closeTopic('host', t4, 'enough');
+    tick += 1;
+    await topics.joinTopics('host', t4, { from: [t9] });
+    expect(await topics.topicEnd(number(t4))).toBe(number(t4));
+    expect(await topics.topicEnd(number(t9))).toBe(number(t4));
+    expect(await refusal(topics.unjoinTopic('ferret-a', t4))).toContain('no join');
+    expect(await stateOf(t4)).toBe('archived');
+    expect(await refusal(topics.createAgenda('asks', agenda(t4), meta('ferret-a')))).toContain('closed');
+  });
+
+  test('an open question comes into a topic that only slept: it is awake, and the Undo lets it sleep again as it was', async () => {
+    const into = await made('ferret-a');
+    const from = await made('ferret-a');
+    await itemOn(from, 'choice');
+    await raw("UPDATE asks SET state = 'archived', closed_at = '2026-12-01T00:00:00.000Z' WHERE id = ?", [
+      number(into),
+    ]);
+    tick += 1;
+    const done = await topics.joinTopics('ferret-a', into, { from: [from], why: 'same subject' });
+    expect(done.notes.join(' ')).toContain('was asleep');
+    expect(await stateOf(into)).toBe('open');
+    tick += 1;
+    await topics.unjoinTopic('ferret-a', from);
+    expect(await stateOf(into)).toBe('archived');
+    expect((await rows('SELECT closed_at FROM asks WHERE id = ?', [number(into)]))[0]?.closed_at).toBe(
+      '2026-12-01T00:00:00.000Z',
+    );
+  });
 });
