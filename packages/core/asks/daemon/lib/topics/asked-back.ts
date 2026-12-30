@@ -74,13 +74,13 @@ const planLines = (id: number, since: string): Plan => ({
 });
 
 /** One question of the stand. */
-export interface AskedWords {
+interface AskedWords {
   readonly words: string;
   readonly at: string;
 }
 
 /** What the ferret answered on the item. */
-export interface AnswerRead {
+interface AnswerRead {
   readonly by: string;
   readonly name?: string;
   readonly words: string;
