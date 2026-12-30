@@ -351,10 +351,11 @@ export function RequestBody({
     },
     [stood, surface, slipped, look],
   );
-  /** Enter in a field of its own form. */
+  /** A form that is sent by no button the guard heard: Enter in a field of its own, or a password manager, while the answers still wait. */
   const submitted = useCallback(
     (event: FormEvent): void => {
-      if (!waits.current || !ownForm.current) return;
+      const hasButton = (event.nativeEvent as SubmitEvent).submitter != null;
+      if (!waits.current || (hasButton && !ownForm.current)) return;
       event.preventDefault();
       event.stopPropagation();
       noteEarlyPress();
@@ -388,7 +389,8 @@ export function RequestBody({
         </Reading.Provider>
         <span
           aria-hidden="true"
-          className={isAway ? 'block h-px scroll-mb-4' : '-mt-px block h-px scroll-mb-4'}
+          // In a chat its way to the latest message floats over the lower edge: the end is brought up above it.
+          className={isAway ? 'block h-px scroll-mb-4' : '-mt-px block h-px scroll-mb-20'}
           data-request-end=""
           ref={end}
         />

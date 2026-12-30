@@ -96,7 +96,10 @@ export function SurePresses({ children, className = '', ...rest }: ComponentProp
       refuse(CHANGED);
       return;
     }
-    const counts = press.button.closest('[data-press-at-once]') === null ? stood.may(press.button) : stood.quiet();
+    // A pick or a Got it lets nothing through: it waits only for its own half second, never for a press that came too soon elsewhere.
+    const isCalm = press.button.closest('[data-press-calm]') !== null;
+    const counts =
+      press.button.closest('[data-press-at-once]') === null ? stood.may(press.button, isCalm) : stood.quiet();
     if (from !== press.name || !counts) {
       refuse(TOO_SOON);
       return;

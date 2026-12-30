@@ -98,6 +98,7 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
         <ul
           aria-label="Your options"
           className="m-0 flex min-w-0 list-none flex-col gap-2 p-0"
+          data-press-calm=""
           data-press-of={pressOf}
           data-press-version={version}
         >

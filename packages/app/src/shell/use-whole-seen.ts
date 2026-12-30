@@ -1,13 +1,14 @@
 /**
  * ANSWERS WAIT UNTIL THE REQUEST WAS IN SIGHT: one rule for every place that draws an answer which allows something (the foot of a page, the window, a
- * chat, a list). The FIRST LINE and the END of this very text must each have stood in front of the person for a moment, there. Both, for a chat rolls to its
+ * chat, a list). One is left out: in the window a kind whose buttons stand in a form of its own keeps them there, under what they send. The FIRST LINE and the END of this very text must each have stood in front of the person for a moment, there. Both, for a chat rolls to its
  * newest card by itself: the end alone is in sight then, and nobody saw where it began. One after the other counts, so a text taller than the screen can be
  * answered; a short one has both in sight at once and asks for nothing more.
  *
  * STOOD: a mark that only passes by, however slowly, while the page rolls or still builds, was not in front of anybody. In a text on a page nothing may lie
  * over it either. Never how MUCH of the card: a long one on a low screen would never be enough.
  *
- * ANOTHER VERSION begins anew; the same one read in again does not. A text that GROWS (a picture, an opened part, bigger letters) has another end.
+ * ANOTHER VERSION begins anew; the same one read in again does not. A text that GROWS (a picture, an opened part, bigger letters) has another end; one that
+ * grows with what the person types or pastes into it has not.
  */
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePageCovered } from './overlay-layers.tsx';
@@ -67,11 +68,20 @@ export interface WholeSeenOptions {
   readonly place: SeenPlace;
 }
 
-/** Whether nothing lies over the text at this mark. No size: nothing is laid out (a test), so nothing can lie over it. */
+/**
+ * Whether nothing lies over the text at this mark: free in two places of three, for a small thing that floats in the middle (the chat's way to its latest
+ * message) hides no line. No size: nothing is laid out (a test), so nothing can lie over it.
+ */
 const isClear = (box: HTMLElement | null, mark: HTMLElement | null): boolean => {
   if (box === null || mark === null) return false;
   const { left, width, top } = mark.getBoundingClientRect();
-  return width === 0 || onTop(box, left + width / 2, top);
+  return width === 0 || [0.1, 0.5, 0.9].filter(share => onTop(box, left + width * share, top)).length >= 2;
+};
+
+/** Whether the person is writing in a field of the text: it grows with their own words. */
+const isWrittenIn = (box: HTMLElement): boolean => {
+  const field = document.activeElement;
+  return field !== null && box.contains(field) && field.matches('input, textarea, [contenteditable]');
 };
 
 /** How tall the text is: down to its answers where they stand in it. */
@@ -91,8 +101,10 @@ function useStood(
   inFront: boolean,
   version: string,
   isReady: () => boolean,
-): { readonly stood: boolean; readonly forget: () => void } {
+): { readonly stood: boolean; readonly held: boolean; readonly forget: () => void } {
   const [stoodFor, setStoodFor] = useState<string | undefined>();
+  /** Its time was over and it did not count (covered, a picture still loads): it may take long, so nothing is drawn early for it any more. */
+  const [heldFor, setHeldFor] = useState<string | undefined>();
   const [round, setRound] = useState(0);
   const ready = useRef(isReady);
   ready.current = isReady;
@@ -105,17 +117,25 @@ function useStood(
       const now = top();
       const isStill = Math.abs(now - at) <= MOVED_PX;
       at = now;
-      if (isStill && ready.current()) setStoodFor(version);
-      else timer = setTimeout(count, STOOD_STILL.ms);
+      const isReadyNow = ready.current();
+      if (isStill && isReadyNow) {
+        setStoodFor(version);
+        return;
+      }
+      setHeldFor(isReadyNow ? undefined : version);
+      timer = setTimeout(count, STOOD_STILL.ms);
     };
     let timer = setTimeout(count, STOOD_STILL.ms);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      setHeldFor(undefined);
+    };
   }, [mark, inFront, version, round]);
   const forget = useCallback((): void => {
     setStoodFor(undefined);
     setRound(now => now + 1);
   }, []);
-  return { stood: stoodFor === version, forget };
+  return { stood: stoodFor === version, held: heldFor === version, forget };
 }
 
 /**
@@ -144,10 +164,10 @@ export function useWholeSeen({ box, answers, version, wanted, place }: WholeSeen
     (): boolean => [...(box.current?.querySelectorAll('img') ?? [])].some(each => !each.complete),
     [box],
   );
-  const isReady = (mark: RefObject<HTMLElement | null>) => (): boolean =>
-    !isLoading() && (place !== 'text' || isClear(box.current, mark.current));
-  const first = useStood(start, startInFront && !reads, version, isReady(start));
-  const whole = useStood(last, endInFront && !reads, version, isReady(last));
+  const isFree = (mark: RefObject<HTMLElement | null>): boolean =>
+    place !== 'text' || isClear(box.current, mark.current);
+  const first = useStood(start, startInFront && !reads, version, () => isFree(start));
+  const whole = useStood(last, endInFront && !reads, version, () => !isLoading() && isFree(last));
   const seen = first.stood && whole.stood;
 
   /** How tall the text was when its end was seen. */
@@ -159,7 +179,12 @@ export function useWholeSeen({ box, answers, version, wanted, place }: WholeSeen
     if (!whole.stood || element === null || typeof ResizeObserver === 'undefined') return undefined;
     tall.current = textHeight(element, answers.current);
     const watch = new ResizeObserver(() => {
-      if (textHeight(element, answers.current) <= (tall.current ?? 0) + MOVED_PX) return;
+      const now = textHeight(element, answers.current);
+      if (now <= (tall.current ?? 0) + MOVED_PX) return;
+      if (isWrittenIn(element)) {
+        tall.current = now;
+        return;
+      }
       setGrewFor(version);
       forget();
     });
@@ -196,5 +221,6 @@ export function useWholeSeen({ box, answers, version, wanted, place }: WholeSeen
       to.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }));
     to.scrollIntoView?.({ block: toStart ? 'start' : 'end', behavior: 'smooth' });
   }, [toStart, last]);
-  return { start, end, setKindEnd, seen, counting: !seen && countingFor === version, tell, look };
+  const counting = !seen && countingFor === version && !(first.held && !first.stood) && !(whole.held && !whole.stood);
+  return { start, end, setKindEnd, seen, counting, tell, look };
 }
