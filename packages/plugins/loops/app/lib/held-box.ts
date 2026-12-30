@@ -14,7 +14,7 @@ export interface HeldWhere {
 }
 
 /** The part of a mounted message box the card reads and empties. */
-export type HeldBox = Pick<NonNullable<ReturnType<typeof composerQuoteTarget>>, 'draft' | 'replaceDraft' | 'holdsMore'>;
+type HeldBox = Pick<NonNullable<ReturnType<typeof composerQuoteTarget>>, 'draft' | 'replaceDraft' | 'holdsMore'>;
 
 /** The message box of the item's page, or `null` where none is mounted. */
 export const heldBoxOf = (where: HeldWhere | undefined): HeldBox | null =>
@@ -26,7 +26,7 @@ const NO_FILES =
   'This choice takes no file and no place. Take it out of the message box, or send it as a message first.';
 
 /** What stands in the box as words, and why they cannot go with a choice now (one sentence), or nothing when they can. */
-export interface HeldWords {
+interface HeldWords {
   readonly words: string;
   readonly holds: string | undefined;
 }
