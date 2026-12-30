@@ -57,7 +57,41 @@ export interface WardenStepDeps {
   readonly readAccounts: () => Promise<readonly PickerAccount[] | 'off'>;
   readonly readAnswer: () => Promise<SetupAnswerRead | 'unreadable'>;
   readonly writeAnswer: (answer: WardenSetupAnswer) => Promise<void>;
+  /** How long a save may wait for the machine before the page says so and gives Next back (a passkey tap takes a while). Tests shorten it. */
+  readonly saveWaitMs?: number | undefined;
+  /** How soon a save that has not answered says what it may be waiting for. Tests shorten it. */
+  readonly noticeMs?: number | undefined;
 }
+
+/** How soon, with no answer yet, the page says what the save may be waiting for. */
+export const WAIT_NOTICE_MS = 1_500;
+
+/** Said at once when a save does not answer quickly: the likeliest reason, and the way out. Never a silent dark button. */
+export const SAVE_WAITING =
+  'Waiting for the machine. If it asks for your passkey, confirm it there. A device with no passkey cannot confirm: press Skip for now, or add a passkey in Settings.';
+
+/** How long Next waits for the machine's answer to a save before the page says it did not answer. */
+export const SAVE_WAIT_MS = 30_000;
+
+/** What the page says when the save got no answer: never a silent dark button. Nothing is claimed saved. */
+export const SAVE_NO_ANSWER =
+  'The machine did not answer in time, so nothing is confirmed saved. If it was waiting for your passkey, this device has none or it was not confirmed. Press Next to try again, or Skip for now.';
+
+/** The save's answer, or a refusal with `SAVE_NO_ANSWER` when none comes in time (the write itself is not cancelled). */
+const answeredWithin = <T,>(work: Promise<T>, ms: number): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(SAVE_NO_ANSWER)), ms);
+    work.then(
+      value => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      cause => {
+        clearTimeout(timer);
+        reject(cause);
+      },
+    );
+  });
 
 export interface WardenStepPageProps {
   readonly deps: WardenStepDeps;
@@ -75,7 +109,8 @@ const NO_KEY_QUESTION_OFFER =
   'No Jev key yet. Press Save again to save what you chose: Jev stays off until a key is there. Or paste a key above, or choose Rules only.';
 
 /** What the page says when the machine wants a passkey for the save (the shell's own words for a step-up). */
-const STEP_UP_LINE = 'Part of this page needs you to confirm it’s you.';
+const STEP_UP_LINE =
+  'Part of this page needs you to confirm it’s you. If this device has no passkey, add one in Settings, or press Skip for now.';
 const STEP_UP_PRESS = 'Confirm it’s you';
 
 /** What Next says, once, when the kernel held the save for the owner: the next Next goes on (the write is not repeated). */
@@ -100,6 +135,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
   const inflight = useRef<Promise<void> | null>(null);
   const [saving, setSaving] = useState(false);
   const [skipAsked, setSkipAsked] = useState(false);
+  const [waiting, setWaiting] = useState<string | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const asked = useRef(false);
   const heldSaid = useRef(false);
@@ -206,9 +242,21 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
     const registered = (): Promise<void> => {
       if (inflight.current !== null) return inflight.current;
       setSaving(true);
-      const run = attempt();
+      const run = answeredWithin(attempt(), deps.saveWaitMs ?? SAVE_WAIT_MS);
       inflight.current = run;
+      // No answer yet: say what it may be waiting for, and show the wait on Next.
+      let noticed = false;
+      const notice = setTimeout(() => {
+        noticed = true;
+        setWaiting(SAVE_WAITING);
+        step?.busy('Waiting…');
+      }, deps.noticeMs ?? WAIT_NOTICE_MS);
       const clear = (): void => {
+        clearTimeout(notice);
+        if (noticed) {
+          setWaiting(null);
+          step?.busy(null);
+        }
         if (inflight.current === run) inflight.current = null;
         setSaving(false);
       };
@@ -323,6 +371,11 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       {held === undefined ? null : (
         <p className="wd-step__line" data-warden-held="">
           {held}
+        </p>
+      )}
+      {waiting === null ? null : (
+        <p role="status" className="wd-step__line" data-warden-waiting="">
+          {waiting}
         </p>
       )}
       {line === null ? null : (

@@ -71,6 +71,12 @@ interface Scene {
   readonly stepUpOnce?: boolean;
   readonly offer?: boolean;
   readonly keyUrl?: string;
+  /** The machine never answers the save: the page's own wait is shortened to `saveWaitMs`. */
+  readonly hang?: boolean;
+  /** The save answers only when this settles. */
+  readonly slow?: Promise<void>;
+  readonly saveWaitMs?: number;
+  readonly noticeMs?: number;
 }
 
 const open = async (scene: Scene = {}) => {
@@ -93,6 +99,8 @@ const open = async (scene: Scene = {}) => {
     client: fakeWardenClient({
       config: async () => view(),
       updateConfig: async (patch, opts) => {
+        if (scene.hang === true) return new Promise<never>(() => undefined);
+        if (scene.slow !== undefined) await scene.slow;
         if (scene.refuse !== undefined && !(scene.stepUpOnce === true && refusals > 0)) {
           refusals += 1;
           throw typeof scene.refuse === 'string' ? new Error(scene.refuse) : scene.refuse;
@@ -114,6 +122,8 @@ const open = async (scene: Scene = {}) => {
       stored = 'not_named';
     },
     ...(scene.keyUrl === undefined ? {} : { keyUrl: scene.keyUrl }),
+    ...(scene.saveWaitMs === undefined ? {} : { saveWaitMs: scene.saveWaitMs }),
+    ...(scene.noticeMs === undefined ? {} : { noticeMs: scene.noticeMs }),
     readAccounts: async () => scene.accounts ?? [account('larch-work'), account('larch-home')],
     readAnswer: async () => scene.answer ?? 'none',
     writeAnswer: async answer => void answers.push(answer),
@@ -522,6 +532,58 @@ describe('a change the machine may hold for the owner', () => {
     await settle();
     expect(patches).toEqual([{ enabled: true, layers: { jev: true, llm: false } }]);
     expect(run.events.slice(-4)).toEqual(['busy:Saving…', 'busy:null', 'done', 'next']);
+  });
+});
+
+describe('a save that waits for the machine (a passkey sheet, or no passkey at all)', () => {
+  it('says at once what it may be waiting for and shows it on Next, then takes both away when the answer comes', async () => {
+    let release: () => void = () => undefined;
+    const { page, run, patches } = await open({ noticeMs: 5, slow: new Promise<void>(resolve => (release = resolve)) });
+    await pick(page, 'jev');
+    await typeKey(page, FAKE_KEY);
+    await press(page, 'Save the key');
+    const pending = interact(() => run.runCommit());
+    await new Promise(resolve => setTimeout(resolve, 40));
+    await settle();
+    const said = page.container.querySelector('[data-warden-waiting]')?.textContent ?? '';
+    expect(said).toContain('Waiting for the machine');
+    expect(said).toContain('passkey');
+    expect(said).toContain('Skip for now');
+    expect(run.events).toContain('busy:Waiting…');
+    release();
+    await pending;
+    await settle();
+    expect(page.container.querySelector('[data-warden-waiting]')).toBeNull();
+    expect(run.events.at(-1)).not.toBe('busy:Waiting…');
+    expect(patches).toHaveLength(1);
+  });
+
+  it('a refusal for want of a passkey says the way out and offers Confirm it’s you', async () => {
+    const { page, run } = await open({
+      refuse: Object.assign(new Error('grant_step_up_required: this act needs a recent passkey'), {
+        status: 403,
+        code: 'grant_step_up_required',
+      }),
+    });
+    await pick(page, 'jev');
+    await typeKey(page, FAKE_KEY);
+    await press(page, 'Save the key');
+    await expect(interact(() => run.runCommit())).rejects.toThrow('add one in Settings, or press Skip for now');
+    await settle();
+    expect(page.container.querySelector('[data-warden-unlock] button')?.textContent).toBe('Confirm it’s you');
+  });
+});
+
+describe('a save the machine never answers', () => {
+  it('says so on the page and gives Next back, instead of a button that stays dark', async () => {
+    const { page, run } = await open({ saveWaitMs: 30, hang: true });
+    await pick(page, 'jev');
+    await typeKey(page, FAKE_KEY);
+    await press(page, 'Save the key');
+    await expect(interact(() => run.runCommit())).rejects.toThrow('did not answer in time');
+    expect(page.container.textContent).not.toContain(FAKE_KEY);
+    // The next press is a fresh try, not the same stuck one.
+    await expect(interact(() => run.runCommit())).rejects.toThrow('did not answer in time');
   });
 });
 
