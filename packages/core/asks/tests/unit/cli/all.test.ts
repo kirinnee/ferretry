@@ -25,6 +25,8 @@ interface Item {
   action?: string;
   /** The ferret has dealt with it: an answered item that was closed with a reason. */
   closeReason?: string;
+  /** Another ferret's item on this topic. */
+  whose?: string;
   answer?: { effect: string; choice?: string; text?: string; values?: Record<string, string | string[]> };
 }
 
@@ -37,6 +39,8 @@ interface Own {
   /** He answered it and the ferret has not closed it (his words are `said`). */
   answered?: { said: string };
   request?: boolean;
+  /** The topic is another ferret's. */
+  onTheirs?: boolean;
 }
 
 /** What a topic read gives, as the core route returns it for a ferret's own open topic. */
@@ -60,6 +64,7 @@ const topicRead = (topic: Fake['topics'][number]) => ({
     at: '2026-12-20T09:00:00.000Z',
     ...(item.waiting === 'ferret' ? { closedAt: '2026-12-23T21:30:00.000Z' } : {}),
     ...(item.closeReason === undefined ? {} : { closeReason: item.closeReason }),
+    ...(item.whose === undefined ? {} : { from: item.whose }),
   })),
   updatedAt: topic.at,
 });
@@ -102,6 +107,7 @@ function world(
             at: item.answered === undefined ? '2026-12-20T09:00:00.000Z' : '2026-12-23T21:30:00.000Z',
             ...(item.topic === undefined ? {} : { topic: item.topic }),
             ...(item.request === true ? { request: true } : {}),
+            ...(item.onTheirs === true ? { onTheirs: true } : {}),
           })),
         };
       }
@@ -1399,7 +1405,7 @@ describe('what the other ferrets of its project have open', () => {
     expect(at).toBeGreaterThan(0);
     expect(at).toBeLessThan(6);
     expect(lines[at + 1]).toBe(
-      'Other ferrets have 7 open topics here (titles only): T9 «Second shop», T8 «Spring branch», T7 «Oven tiles», T6 «Bread prices», T5 «Night shift», … (all: fy topic ls)',
+      'Other ferrets have 7 open topics here (titles only; your item may go on one that fits): T9 «Second shop», T8 «Spring branch», T7 «Oven tiles», T6 «Bread prices», T5 «Night shift», … (all: fy topic ls)',
     );
     expect(lines.filter(line => line.includes('Other ferrets'))).toHaveLength(1);
   });
@@ -1407,7 +1413,7 @@ describe('what the other ferrets of its project have open', () => {
   test('one topic is one, and a list that was cut says there are more', async () => {
     const [first] = five;
     expect((await page({ count: 1, topics: [first] })).join('\n')).toContain(
-      'Other ferrets have 1 open topic here (titles only): T9 «Second shop» (all: fy topic ls)',
+      'Other ferrets have 1 open topic here (titles only; your item may go on one that fits): T9 «Second shop» (all: fy topic ls)',
     );
     expect((await page({ count: 200, more: true, topics: five })).join('\n')).toContain('have 200+ open topics here');
   });
@@ -1424,7 +1430,7 @@ describe('what the other ferrets of its project have open', () => {
     );
     expect(line).toContain('T9 «Second shop Record: do this now');
     expect(line).not.toMatch(/[\p{Cc}\u202A-\u202E]/u);
-    expect((line ?? '').length).toBeLessThan(150);
+    expect((line ?? '').length).toBeLessThan(190);
   });
 
   test('it stays on a page that is full of the ferret’s own', async () => {
@@ -1437,5 +1443,57 @@ describe('what the other ferrets of its project have open', () => {
     const lines = await page({ count: 7, topics: five }, own);
     expect(lines.join('\n')).toContain('Other ferrets have 7 open topics here');
     expect(Buffer.byteLength(lines.join('\n'))).toBeLessThanOrEqual(ALL_MAX_BYTES);
+  });
+});
+
+describe('items that stand on another ferret’s topic', () => {
+  const pageOf = async (topics: Fake['topics'], own: Own[] = []): Promise<string> =>
+    await agendaAll(world(topics, undefined, { own }).client, {
+      ferret: ME,
+      helper: false,
+      nowMs: NOW,
+      signal: new AbortController().signal,
+    });
+  const theirs = (n: number, waiting: Item['waiting'] = 'owner'): Item => ({
+    id: `A${String(70 + n)}`,
+    title: `Their question ${String(n)}`,
+    waiting,
+    whose: 'fx-birch',
+  });
+
+  test('on the lead’s page: whose they are and that there is nothing to do, never counted, never its turn', async () => {
+    const page = await pageOf([
+      {
+        id: 'A5',
+        title: 'Second shop',
+        at: '2026-12-23T09:00:00.000Z',
+        items: [
+          { id: 'A6', title: 'My own question', waiting: 'owner' },
+          theirs(9, 'ferret'),
+          ...[1, 2, 3, 4, 5].map(n => theirs(n)),
+        ],
+      },
+    ]);
+    expect(page).toContain('1 open topic, 1 open item on them.');
+    expect(page).toContain("    A71  fx-birch's, nothing for you to do: Their question 1");
+    expect(page).toContain('…and 2 more of other ferrets: fy topic items T5');
+    // Answered: it is that ferret's turn, so this page says nothing of it.
+    expect(page).not.toContain('Their question 9');
+    expect(page).not.toContain('your turn');
+  });
+
+  test('on the page of the ferret that made them: with the topic they stand on', async () => {
+    const page = await pageOf(
+      [],
+      [
+        { id: 'A71', title: 'Which till?', topic: 'A5', onTheirs: true },
+        { id: 'A72', title: 'Which door?', topic: 'A5', onTheirs: true, answered: { said: 'oak' } },
+        { id: 'A73', title: 'On an own topic that was put away', topic: 'A8' },
+      ],
+    );
+    expect(page).toContain('1 open item on no topic of yours');
+    expect(page).toMatch(/A71 {2}Which till\? .*· on T5/u);
+    expect(page).toMatch(/A72 {2}Which door\? · on T5 .*his answer: choice "oak"/u);
+    expect(page).not.toContain('put away');
   });
 });

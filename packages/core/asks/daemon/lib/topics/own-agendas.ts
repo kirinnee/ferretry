@@ -27,6 +27,8 @@ export interface OwnAgenda {
   readonly at: string;
   /** The topic it stands on; left out when it stands on none (or is its own topic). */
   readonly topic?: AskId;
+  /** The topic is another ferret's, so no topic of this ferret's own holds the item. */
+  readonly onTheirs?: true;
   /** A Request: the question that blocks the ferret. */
   readonly request?: true;
 }
@@ -38,10 +40,11 @@ interface Row {
   readonly at: string;
   readonly topic_id: number | null;
   readonly is_request: number;
+  readonly on_theirs: number;
 }
 
 const SELECT =
-  "SELECT a.id, a.title, a.waiting, COALESCE(a.closed_at, a.raised_at) AS at, o.topic_id, r.ask_id IS NOT NULL AS is_request FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raiser = ?";
+  "SELECT a.id, a.title, a.waiting, COALESCE(a.closed_at, a.raised_at) AS at, o.topic_id, r.ask_id IS NOT NULL AS is_request, (t.kind IS 'topic' AND t.raised_by IS 'agent' AND t.raiser IS NOT a.raiser AND t.from_ferret IS NOT a.raiser) AS on_theirs FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id LEFT JOIN asks t ON t.id = o.topic_id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raiser = ?";
 const OPEN = `${SELECT} AND a.state = 'open' ORDER BY a.id DESC LIMIT ?`;
 const ANSWERED = `${SELECT} AND a.state = 'answered' AND a.close_reason IS NULL AND o.action IS NOT 'got-it' ORDER BY a.closed_at DESC, a.id DESC LIMIT ?`;
 
@@ -52,6 +55,7 @@ const itemOf = (row: Row, state: OwnAgenda['state']): OwnAgenda => ({
   waiting: row.waiting,
   at: row.at,
   ...(row.topic_id === null || row.topic_id === row.id ? {} : { topic: idText(row.topic_id) }),
+  ...(row.on_theirs === 1 ? { onTheirs: true as const } : {}),
   ...(row.is_request === 1 ? { request: true as const } : {}),
 });
 

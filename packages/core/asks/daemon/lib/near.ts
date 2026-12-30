@@ -29,6 +29,8 @@ export interface NearCandidate extends NearText {
   readonly page?: boolean;
   /** The owner answered it (it sleeps, with or without a result on it): near only when the new one is the very same question ({@link sameQuestion}). */
   readonly answered?: boolean;
+  /** The ferret that raised it has ended for good: a message to it reaches nobody, so the sentences name the living ferret `above` it, or nobody. */
+  readonly gone?: { readonly above?: string };
 }
 
 /** The new item. */
@@ -197,9 +199,15 @@ const verbsOf = (noun: NearNoun): { readonly read: string; readonly write: strin
 /** `^A12` as a command takes it is `A12`, a topic's `#T12` is `T12`. */
 const bare = (ref: string): string => ref.replace(/^[\^#]/u, '');
 
+/** The way to another ferret's topic: the writer's own item stands on it. */
+const onTheirs = (id: string, door: 'item' | 'old'): string =>
+  door === 'item'
+    ? `put the item on it: \`topic: ${id}\` instead of \`newTopic:\``
+    : `your items may stand on it: \`topic: ${id}\``;
+
 /**
  * The refusal sentence for one. Own item: the command that rewrites it. Another ferret's: whose it is and to tell that ferret, never a
- * command the daemon would refuse.
+ * command the daemon would refuse; on its topic the writer's own item may stand.
  */
 export function nearSentence(verdict: NearVerdict, ref: string, words: NearWords): string {
   const { noun, door = 'old', binary = 'fy' } = words;
@@ -219,8 +227,17 @@ export function nearSentence(verdict: NearVerdict, ref: string, words: NearWords
   if (verdict.own)
     return `This looks like ${what}: rewrite it instead (${rewrite}). If it is a different ${noun === 'topic' ? 'topic' : 'question'}: ${again} with --new --reason "<why>"${ontoIt}.`;
   const whose = `${verdict.item.from ?? 'another ferret'}'s`;
-  const tell = `${binary} send ${verdict.item.from ?? '<ferret>'} "…"`;
-  return `This looks like ${what}, and it is ${whose}: you cannot rewrite it. Tell them (${tell}). If yours is different: ${again} with --new --reason "<why>".`;
+  const { gone } = verdict.item;
+  // Whom a word about it reaches: its ferret, or the living one above a ferret that has ended. Nobody, when none lives.
+  const reach = gone === undefined ? (verdict.item.from ?? '<ferret>') : gone.above;
+  const who = gone === undefined ? 'them' : `${String(reach)}, who is above it`;
+  const tell = reach === undefined ? '' : `ell ${who} (${binary} send ${reach} "…")`;
+  const theirs = gone === undefined ? whose : `${whose}, who has ended`;
+  if (noun === 'topic')
+    return `This looks like ${what}, and it is ${theirs}: ${onTheirs(id, door)}.${tell === '' ? '' : ` Its own text is theirs: to change it, t${tell}.`} If yours is different: ${again} with --new --reason "<why>".`;
+  if (tell === '')
+    return `This looks like ${what}, and it is ${theirs}: you cannot rewrite it. If yours is needed all the same: ${again} with --new --reason "<why>".`;
+  return `This looks like ${what}, and it is ${theirs}: you cannot rewrite it. T${tell}. If yours is different: ${again} with --new --reason "<why>".`;
 }
 
 /**
@@ -245,7 +262,11 @@ export function nearRefusal(
     const line = lineOf(item);
     const whose = `${own ? 'yours' : `${item.from ?? 'another ferret'}'s`}, ${item.answered === true ? 'answered by the owner' : 'open'}`;
     const way = !own
-      ? `you cannot rewrite it, tell them: ${binary} send ${item.from ?? '<ferret>'} "…"`
+      ? noun === 'topic'
+        ? onTheirs(id, door)
+        : item.gone !== undefined
+          ? `you cannot rewrite it, and its ferret has ended${item.gone.above === undefined ? '' : `, tell ${item.gone.above}, who is above it: ${binary} send ${item.gone.above} "…"`}`
+          : `you cannot rewrite it, tell them: ${binary} send ${item.from ?? '<ferret>'} "…"`
       : item.answered === true
         ? `what came of it goes on it: ${binary} agenda done ${id} --result "<what came out>"`
         : door === 'item' && noun === 'topic'

@@ -44,8 +44,12 @@ interface TopicRow {
   readonly raiser?: string;
 }
 
-/** How many topics that are not the ferret's own `topic ls` names (an item goes only on a topic it made, but "look first" needs the titles). */
+/** How many topics that are not the ferret's own `topic ls` names ("look first" needs the titles, and an item may go on one that fits). */
 const SHOWN_OTHERS = 20;
+
+/** Said beside an item that another ferret put on the topic. */
+const whose = (item: { readonly from?: string }): string =>
+  item.from === undefined ? '' : `  · ${item.from}'s, not the lead's`;
 
 /** The page `topic ls` asks for (the route's most), and the most pages it reads before it says the list goes on. */
 const LIST_PAGE = 200;
@@ -262,11 +266,11 @@ export class TopicsController {
       for (const topic of mine) {
         lines.push(`${topicReference(topic.id)}  ${topic.title}`);
         const read = (await this.client.call('GET /v1/agendas', { query: { topic: topic.id, state: 'open' } })) as {
-          agendas: readonly { id: string; title: string; action: string }[];
+          agendas: readonly { id: string; title: string; action: string; from?: string }[];
           next?: string;
         };
         if (read.agendas.length === 0) lines.push('  no open items');
-        for (const item of read.agendas) lines.push(`  ${item.id}  [${item.action}]  ${item.title}`);
+        for (const item of read.agendas) lines.push(`  ${item.id}  [${item.action}]  ${item.title}${whose(item)}`);
         if (read.next !== undefined)
           lines.push(`  more: fy topic items ${typed(topic.id)} --state open --before ${read.next}`);
       }
@@ -285,10 +289,10 @@ export class TopicsController {
     const read = (await this.client.call('GET /v1/agendas', {
       query: { topic, ...(state === undefined ? {} : { state }), ...(before === undefined ? {} : { before }) },
     })) as {
-      agendas: readonly { id: string; title: string; state: string; action: string }[];
+      agendas: readonly { id: string; title: string; state: string; action: string; from?: string }[];
       next?: string;
     };
-    const rows = read.agendas.map(row => `${row.id}  [${row.state}, ${row.action}]  ${row.title}`);
+    const rows = read.agendas.map(row => `${row.id}  [${row.state}, ${row.action}]  ${row.title}${whose(row)}`);
     this.io.success(
       read.agendas.length === 0
         ? 'no items'

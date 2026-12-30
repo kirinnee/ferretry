@@ -58,7 +58,7 @@ describe('a ferret’s new topic that repeats one of its own open topics', () =>
     expect((await create(human, 'Pricing page copy')).status).toBe(200);
   });
 
-  test('another ferret’s open topic is named with its ferret, never a command the daemon would refuse', async () => {
+  test('another ferret’s open topic is named with its ferret, and the own items may stand on it: never a command the daemon would refuse', async () => {
     const made = await create(agentIn('f-near-4'), 'Garden fence posts');
     const word = `T${(jsonBody(made) as { id: string }).id.slice(1)}`;
     const again = await create(agentIn('f-near-5'), 'Posts for the garden fences');
@@ -66,6 +66,7 @@ describe('a ferret’s new topic that repeats one of its own open topics', () =>
     const said = JSON.stringify(again.body);
     expect(said).toContain(`#${word} `);
     expect(said).toContain('fy send f-near-4');
+    expect(said).toContain(`your items may stand on it: \`topic: ${word}\``);
     expect(said).not.toContain('topic put');
     const other = { newItem: { reason: 'this is the fence of the field' } };
     expect((await create(agentIn('f-near-5'), 'Posts for the garden fences', other)).status).toBe(200);

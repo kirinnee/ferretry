@@ -404,8 +404,9 @@ export const planAgendasOf = (
   const closed = state === 'closed';
   const place = typeof before === 'object' ? before : undefined;
   return {
-    sql: `SELECT a.id, a.title, a.state, a.waiting, a.urgency, a.raised_at, a.snoozed_until, a.closed_at, a.close_reason, o.updated_at AS changed_at, o.action
-        FROM ask_objects o INDEXED BY ask_objects_topic JOIN asks a ON a.id = o.ask_id
+    sql: `SELECT a.id, a.title, a.state, a.waiting, a.urgency, a.raised_at, a.snoozed_until, a.closed_at, a.close_reason, o.updated_at AS changed_at, o.action,
+          CASE WHEN a.raised_by = 'agent' AND a.from_ferret IS NOT t.from_ferret THEN a.from_ferret END AS theirs
+        FROM ask_objects o INDEXED BY ask_objects_topic JOIN asks a ON a.id = o.ask_id LEFT JOIN asks t ON t.id = o.topic_id
         WHERE o.topic_id = ?${state === undefined ? '' : closed ? " AND a.state <> 'open'" : ` AND a.state = ?${state === 'open' ? ` AND NOT ${onItemSql('a.id')}` : ''}`}${
           before === undefined
             ? ''

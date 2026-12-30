@@ -277,6 +277,7 @@ function agendaPage(
       at: row.raised_at,
       ...(row.closed_at === null ? {} : { closedAt: row.closed_at }),
       ...(row.close_reason === null ? {} : { closeReason: row.close_reason }),
+      ...(row.theirs === null ? {} : { from: row.theirs }),
     }),
   );
   const own = old !== undefined && isExisting(old) ? [existingSummary(old, now)] : [];

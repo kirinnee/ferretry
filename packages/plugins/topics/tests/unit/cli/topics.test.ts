@@ -335,6 +335,13 @@ describe('fy topic items', () => {
     expect(empty.calls[0]?.init?.query).toEqual({ topic: 'A1' });
   });
 
+  test('says whose an item is that another ferret put there', async () => {
+    const theirs = { id: 'A9', title: 'Which till?', state: 'open', action: 'choice', from: 'fx-birch' };
+    const r = run({}, { 'GET /v1/agendas': { agendas: [theirs] } });
+    expect(await r.verb('topic items <id>', ['T1'], {})).toBe(0);
+    expect(r.out[0]).toBe("A9  [open, choice]  Which till?  · fx-birch's, not the lead's");
+  });
+
   test('says where the closed ones go on, and takes the id to go on from', async () => {
     const paged = run(
       {},
