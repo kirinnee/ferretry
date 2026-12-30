@@ -18,11 +18,11 @@ import type { AskRow } from '../../contract/index.ts';
 import type { AgendaRound, AgendaRoundReply } from './agenda-round.ts';
 import { itemPageOf } from './item-page.ts';
 
-/** The round a reply names, with as much of it as the screen that sends it has read. */
-export type RoundAsRead = Pick<AgendaRound, 'etag'> &
-  Partial<Pick<AgendaRound, 'agenda'>> & {
-    readonly request?: { readonly expired?: unknown } | undefined;
-  };
+/** The round a reply names, with as much of it as the screen that sends it has read (a topic's decisions read no rounds). */
+export type RoundAsRead = Pick<AgendaRound, 'etag'> & {
+  readonly agenda?: { readonly rounds?: AgendaRound['agenda']['rounds'] };
+  readonly request?: { readonly expired?: unknown } | undefined;
+};
 
 /** The item as the screen holds it. */
 type Item = Pick<AskRow, 'id'> & Partial<Pick<AskRow, 'title' | 'type' | 'raisedBy' | 'from'>>;
@@ -30,8 +30,8 @@ type Item = Pick<AskRow, 'id'> & Partial<Pick<AskRow, 'title' | 'type' | 'raised
 /** What a reply to a round tells a ferret; `undefined`: nobody hears of it, or this screen has not read enough to say it. */
 export const toldOfAnswer = (item: Item, round: RoundAsRead, reply: AgendaRoundReply): ToldReply | undefined => {
   const { id, title, type, raisedBy, from } = item;
-  if (title === undefined || type === undefined || raisedBy === undefined || round.agenda === undefined)
-    return undefined;
+  const rounds = round.agenda?.rounds;
+  if (title === undefined || type === undefined || raisedBy === undefined || rounds === undefined) return undefined;
   const page = itemPageOf(round);
   return toldOfReply(
     {
@@ -40,7 +40,7 @@ export const toldOfAnswer = (item: Item, round: RoundAsRead, reply: AgendaRoundR
       kind: type,
       raisedBy,
       from,
-      rounds: round.agenda.rounds,
+      rounds,
       expired: round.request?.expired !== undefined,
       steps: page?.steps,
       ticked: [...(page?.done ?? [])],

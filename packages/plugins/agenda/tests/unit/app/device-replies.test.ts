@@ -357,9 +357,10 @@ describe('what is no message to a ferret has no row', () => {
     await reply(p, round(), { type: 'later' });
     await p.answers.reply(D, { ...ITEM, raisedBy: 'daemon' }, round(), FERNS);
     await p.answers.reply(D, ITEM, { etag: 'A5.v1' }, FERNS);
+    await p.answers.reply(D, ITEM, { etag: 'A5.v1', agenda: {} }, FERNS);
     await p.answers.post(D, ITEM, { route: 'act', body: { action: 'resolve', id: 'A5' } });
     await flush();
-    expect(p.answers.outbox.snapshot()).toHaveLength(4);
+    expect(p.answers.outbox.snapshot()).toHaveLength(5);
     expect(p.now()).toEqual([]);
   });
 

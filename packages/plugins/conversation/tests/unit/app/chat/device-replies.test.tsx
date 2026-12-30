@@ -192,7 +192,8 @@ test('the machine held it and lets it go without a trace: the row is over at onc
 
 test('the round answered again after a refusal: one row, with the words given last', () => {
   const again = reply({ key: 'req-2', message: OTHER, createdAt: at(50) });
-  expect(chat([reply({ refused: 'Not now.' }), again], []).drawn).toEqual([[ID, OTHER]]);
+  const { rows } = joinDeviceReplies([], [reply({ refused: 'Not now.' }), again], new Set());
+  expect(rows.map(row => row.message)).toEqual([OTHER]);
 });
 
 test('twenty answers at once: twenty rows, whichever the machine has already', () => {
