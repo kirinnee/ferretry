@@ -203,6 +203,8 @@ export const USUAL_CAPS: DailyCaps = DEFAULT_WARDEN_CONFIG.caps;
 /** What Next says when the file cannot be read and the pick would change it: a write edits a file it cannot read, so it is not made. */
 export const UNREADABLE_SAVE_LINE =
   'Nothing is saved: warden.yaml cannot be read, and saving would write over it. Fix the file first, then try again, or press Skip for now. The file is left as it is.';
+export const FILE_READABLE_AGAIN_LINE =
+  'warden.yaml can be read again, so this page is read again. Look at your limits, then press Next.';
 export const UNREADABLE_FILE_LINE =
   'Ferretry cannot read warden.yaml right now, so your own limits are not shown. The usual daily limits are shown instead. Fix the file in Settings, or press Skip for now.';
 

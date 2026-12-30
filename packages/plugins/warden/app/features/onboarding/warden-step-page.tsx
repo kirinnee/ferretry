@@ -32,6 +32,7 @@ import {
   choiceLine,
   UNREADABLE_FILE_LINE,
   UNREADABLE_SAVE_LINE,
+  FILE_READABLE_AGAIN_LINE,
   USUAL_CAPS,
   choiceOf,
   choiceSpends,
@@ -262,6 +263,17 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       // Asked fresh at the press for the free card as well: the file may have broken while the page was open.
       const fresh = await deps.client.config();
       const unreadable = loaded.unreadable || fresh.unreadable === true;
+      // Skip is never a dead end: a file that broke meanwhile gets the record alone, never a write.
+      if (skipping.current && unreadable) {
+        await deps.writeAnswer('skipped').catch(() => undefined);
+        return;
+      }
+      // The file was fixed since the page loaded: the numbers on this page are the machine's shut ones, so nothing is sent with them.
+      // The page is read anew and the person looks at their own limits, then presses Next again.
+      if (loaded.unreadable && fresh.unreadable !== true) {
+        void load();
+        throw new Error(FILE_READABLE_AGAIN_LINE);
+      }
       let pick: WardenLlmPick | undefined;
       if (choice === 'llm') {
         const account = usableAccounts(loaded.accounts === 'off' ? [] : loaded.accounts).find(
@@ -359,7 +371,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
     };
     commit.current = registered;
     step?.commit(registered);
-  }, [choice, loaded, llm, deps, step, offer]);
+  }, [choice, loaded, llm, deps, step, offer, load]);
 
   /** The person's own press of Next (the offer's Save): the same registered save, then on. */
   const confirm = useCallback(async (): Promise<void> => {

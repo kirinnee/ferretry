@@ -96,6 +96,7 @@ const open = async (scene: Scene = {}) => {
   let refusals = 0;
   /** The file broke after the page had loaded. */
   let broke = false;
+  let bad = scene.badFile === true;
   const closes: number[] = [];
   let config = wardenConfig({ accounts: [], ...(scene.config ?? {}) });
   const view = (extra: Partial<WardenConfigView> = {}): WardenConfigView => ({
@@ -103,7 +104,7 @@ const open = async (scene: Scene = {}) => {
     accounts: [],
     warnings: [],
     jevKey: stored === 'not_named' ? 'not_named' : 'named',
-    ...(scene.badFile === true || broke ? { unreadable: true as const } : {}),
+    ...(bad || broke ? { unreadable: true as const } : {}),
     ...extra,
   });
   const deps: WardenStepDeps = {
@@ -174,6 +175,10 @@ const open = async (scene: Scene = {}) => {
     closed: () => closes.length,
     breakFile: () => {
       broke = true;
+    },
+    fixFile: () => {
+      broke = false;
+      bad = false;
     },
     holdKey: (hold: Promise<void>) => {
       keyHold = hold;
@@ -870,6 +875,34 @@ describe('a machine that already has settings', () => {
     await pick(page, 'rules');
     await interact(() => run.runCommit()).catch(() => undefined);
     expect(patches).toEqual([]);
+  });
+
+  it('a file that was fixed after the page loaded: the first press reads the page anew and sends nothing, the second press saves', async () => {
+    const failClosed = { jevUsdPerDay: 0.01, investigationUsdPerDay: 0.01, maxInvestigationsPerHour: 1 };
+    const { page, run, patches, fixFile } = await open({
+      exists: true,
+      badFile: true,
+      stored: 'set',
+      config: { caps: failClosed },
+    });
+    await pick(page, 'jev');
+    fixFile();
+    await expect(interact(() => run.runCommit())).rejects.toThrow('can be read again');
+    await settle();
+    expect(patches).toEqual([]);
+    expect(page.container.querySelector('[data-warden-unreadable]')).toBeNull();
+    await pick(page, 'jev');
+    await interact(() => run.runCommit());
+    expect(patches.length).toBe(1);
+  });
+
+  it('Skip on a machine that had no file, when a broken one came meanwhile, records the answer alone', async () => {
+    const { page, patches, answers, breakFile } = await open({ exists: false });
+    breakFile();
+    await press(page, 'Skip');
+    await settle();
+    expect(patches).toEqual([]);
+    expect(answers).toEqual(['skipped']);
   });
 
   it('an unreadable file with nothing picked is left alone, and Next goes on writing nothing', async () => {
