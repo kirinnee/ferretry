@@ -384,7 +384,7 @@ describe('what is told and checked about a watch that began on its own', () => {
       generation: row.generation,
       alone: true,
     } as never;
-    expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe(true);
+    expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe('free');
     r.setAlive('waiting');
     expect(await r.timer.stillApproved(approved, r.folderOf()!)).toBe(false);
     r.setAlive('alive');

@@ -1,5 +1,10 @@
 import { milliseconds } from '@ferretry/std';
-import type { PublicWebPort, PublicWebResponse, PublicWebLimits } from '../../../contract/ports/public-web.ts';
+import {
+  PublicWebBusyError,
+  type PublicWebLimits,
+  type PublicWebPort,
+  type PublicWebResponse,
+} from '../../../contract/ports/public-web.ts';
 import type { PublicWebIO, WebReply } from './ports.ts';
 import { publicAddress } from './address.ts';
 import { webLimits, webUrl } from './policy.ts';
@@ -85,7 +90,8 @@ export function publicWeb(io: PublicWebIO): PublicWebPort {
       try {
         return await Promise.race([run(), timeout]);
       } catch (error) {
-        if (error instanceof PublicWebBusy) throw new Error(`Public web ${url.hostname}: too many reads; try again.`);
+        if (error instanceof PublicWebBusy)
+          throw new PublicWebBusyError(`Public web ${url.hostname}: too many reads; try again.`);
         throw new Error(`Public web ${url.hostname}: read refused or failed.`);
       } finally {
         cancel();
