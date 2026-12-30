@@ -109,6 +109,40 @@ function limitHeaders(limits: Limits | undefined): Record<string, string> {
   );
 }
 
+/** An answer that is written while the reader looks on: `before`, then the words line by line, then `after`. */
+function written(
+  words: string,
+  id: unknown,
+  { everyMs, over }: NonNullable<Extract<Reply, { say: string }>['writes']>,
+  [before, after]: readonly [readonly object[], readonly object[]],
+): ReadableStream<string> {
+  let gone = false;
+  return new ReadableStream<string>({
+    async start(to) {
+      const tell = (events: readonly object[]): void => {
+        for (const event of events) to.enqueue(sse(event));
+      };
+      tell(before);
+      const item = { type: 'message', id, role: 'assistant', status: 'in_progress', content: [] };
+      tell([{ type: 'response.output_item.added', output_index: 0, item }]);
+      for (const line of words.split('\n')) {
+        await Bun.sleep(everyMs);
+        if (gone) return;
+        const delta = `${line}\n`;
+        tell([{ type: 'response.output_text.delta', item_id: id, output_index: 0, content_index: 0, delta }]);
+      }
+      tell(after);
+      to.close();
+      over(true);
+    },
+    cancel() {
+      gone = true;
+      over(false);
+    },
+  });
+}
+const sse = (event: object): string => `event: ${(event as { type: string }).type}\ndata: ${JSON.stringify(event)}\n\n`;
+
 /** A Responses endpoint in front of the scripted model. */
 const serveCodex = (model: ScriptedModel) => {
   let calls = 0;
@@ -141,7 +175,13 @@ const serveCodex = (model: ScriptedModel) => {
         { type: 'response.output_item.done', output_index: 0, item },
         { type: 'response.completed', response: { ...response, status: 'completed', output: [item], usage } },
       ];
-      return new Response(events.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''), {
+      const body =
+        reply !== undefined && 'say' in reply && reply.writes !== undefined
+          ? written(reply.say, item.id, reply.writes, [events.slice(0, 1), events.slice(1)]).pipeThrough(
+              new TextEncoderStream(),
+            )
+          : events.map(sse).join('');
+      return new Response(body, {
         headers: { 'content-type': 'text/event-stream', ...limitHeaders(reply?.limits) },
       });
     },

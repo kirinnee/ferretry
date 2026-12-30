@@ -26,13 +26,16 @@ export interface ScreenReads {
   /** One fresh read of the pane; `undefined` when it could not be made. */
   pane(): Promise<PaneSeen | undefined>;
   prompt(): Promise<PromptSeen | undefined>;
+  /** Whether the harness's OWN LOG says that a turn runs; `false` for one that keeps none it can be asked of. */
+  turnRuns(): Promise<boolean>;
   /** Whether the ferret's owner of questions says one is open (Conversation's `question.json`); `false` with no provider. */
   questionOpen(): Promise<boolean>;
 }
 
 /**
  * WHAT THE PANE SHOWS, FOR ONE QUESTION: `clear` only when a fresh read found it alive at a ready prompt, not working, with
- * nothing typed or being typed, no dialog, permission prompt, usage limit or open question. Anything in the way is `busy`; a read that
+ * nothing typed or being typed, no dialog, permission prompt, usage limit or open question, and no turn that the harness's log says
+ * still runs: Codex takes its working line away while it writes its answer, and its pane then looks at rest. Anything in the way is `busy`; a read that
  * cannot be made, or throws, is `unknown`. Somebody merely watching the screen is no reason not to ask (Mailbox has its own
  * gates before it types).
  */
@@ -51,6 +54,7 @@ export async function readScreen(reads: ScreenReads): Promise<ScreenFact> {
       pane.typing === true
     )
       return 'busy';
+    if (await reads.turnRuns()) return 'busy';
     const prompt = await reads.prompt();
     if (prompt === undefined || prompt.unreadable === true) return 'unknown';
     if (
