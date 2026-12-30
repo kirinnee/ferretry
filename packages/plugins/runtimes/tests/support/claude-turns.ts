@@ -43,6 +43,8 @@ const after = (flag: string): string | undefined => {
   return at === -1 ? undefined : args[at + 1];
 };
 const session = after('--session-id') ?? after('--resume') ?? '';
+/** Every answer names its model beside what it spent, as Claude's do: what a ferret started without one runs on is read there. */
+const model = after('--model') ?? 'claude-opus-5-5';
 const settingsFile = after('--settings');
 const settings = (settingsFile === undefined ? {} : JSON.parse(await readFile(settingsFile, 'utf8'))) as {
   hooks?: Record<string, readonly Hook[]>;
@@ -60,7 +62,11 @@ let last: string | null = null;
 async function record(role: 'user' | 'assistant', content: readonly unknown[], stop = 'end_turn'): Promise<void> {
   // New at every start too, as Claude's are: a record whose uuid came before proves nothing about a later message.
   const uuid = crypto.randomUUID();
-  const message = { role, content, ...(role === 'assistant' ? { stop_reason: stop } : {}) };
+  const message = {
+    role,
+    content,
+    ...(role === 'assistant' ? { model, stop_reason: stop, usage: { input_tokens: 10, output_tokens: 1 } } : {}),
+  };
   const row = { type: role, uuid, parentUuid: last, sessionId: session, timestamp: new Date().toISOString(), message };
   last = uuid;
   await appendFile(transcript, `${JSON.stringify(row)}\n`);
