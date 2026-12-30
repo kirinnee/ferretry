@@ -978,7 +978,8 @@ facts are `packages/daemon/src/lib/input-requests/login-observer.ts`.
   and exact origin; a consent screen's lines; never a value) is told to Accounts once per stretch of a run
   (`BrowserIdentityGuide.seen`) and filed as a PROPOSAL for the owner on the sign-in whose recipe is bound to that origin
   (`recipeSteps` on the sign-in once approved; `steps` on the proposal): it changes nothing until the owner approves it,
-  auto-apply never applies one, and the pin covers it. The recorded asks of a consent screen are written only by that approval.
+  auto-apply never applies one, and the pin covers it. An order that brings only boxes to type in, with or
+  without a length, is not filed: it needs nobody's yes, so only what a consent screen asks makes a proposal. The recorded asks of a consent screen are written only by that approval.
   The proposal (in the app and on the recipe tab) says so in one line, "Approving records these steps: …", with every consent line a
   screen may ask for, so a widened scope is never approved unseen.
 - **Page text never writes a recipe.** The daemon never reads a recipe off a page, and nothing a page says becomes a
