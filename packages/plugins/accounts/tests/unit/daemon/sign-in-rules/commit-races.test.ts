@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { StoredStepUpProof } from '../../../../contract/routes/index.ts';
 import should from 'should';
 import { SignInRuleError, type SignInRulePorts } from '../../../../daemon/lib/sign-in-rules/index.ts';
@@ -198,7 +199,7 @@ describe('a suspension whose write failed is written later (secrev-1274b L3)', (
 });
 
 describe('a suspension raises nothing in a ferret’s session (R3c §18, secrev-1271 L6)', () => {
-  it('S122 I227 should have no agenda, notice or message port at all, so it cannot', () => {
+  it('S122 I227 should expose only machine Requests, never a direct session message port', () => {
     // A port the service could raise a card or tell a session through would have to be one of these.
     const ports: readonly (keyof SignInRulePorts)[] = [
       'store',
@@ -214,6 +215,9 @@ describe('a suspension raises nothing in a ferret’s session (R3c §18, secrev-
       'terminalRules',
       // The daemon's own settle step inside the switch rule's commit (W1-12): drops a config entry, reaches no session.
       'switchProven',
+      'asks',
+      'mayDeclineProjectFill',
+      'projectName',
     ];
     const every: Record<keyof SignInRulePorts, true> = {
       store: true,
@@ -227,6 +231,9 @@ describe('a suspension raises nothing in a ferret’s session (R3c §18, secrev-
       warn: true,
       terminalRules: true,
       switchProven: true,
+      asks: true,
+      mayDeclineProjectFill: true,
+      projectName: true,
     };
     should(Object.keys(every)).eql([...ports]);
   });
@@ -245,14 +252,19 @@ describe('a suspension raises nothing in a ferret’s session (R3c §18, secrev-
       warn: true,
       terminalRules: true,
       switchProven: true,
+      asks: true,
+      mayDeclineProjectFill: true,
+      projectName: true,
     };
-    for (const port of Object.keys(every))
+    for (const port of Object.keys(every).filter(name => name !== 'asks'))
       should(port).not.match(/agenda|ask|card|notice|message|session|raise|push/iu);
     // And a suspension that really happens writes the store and the audit alone.
-    const w = await world();
+    const asks = new StubAsksV2Store();
+    const w = await world({ asks: asks.view('accounts') });
     const { view } = await approved(w);
     await w.service.suspend(view.id, 'did-not-move-on');
     should(w.store.document?.rules[0]?.suspended?.because).equal('did-not-move-on');
+    should(asks.asks.size).equal(0);
   });
 
   it('I231 S122 should record a fill-caused suspension only in the owner’s audit, with the session as a detail', async () => {

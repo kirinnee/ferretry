@@ -212,3 +212,38 @@ export function kernelFolders(
     },
   };
 }
+
+/**
+ * The git common directory of `folder` with THREE answers, for the one question whose wrong answer hands out secrets (the project a
+ * ferret is stamped with): a repository (its common directory), TRULY none (git's own "not a git repository", exit 128), or NOT KNOWN
+ * (no git, a spawn that failed or ran out of time, any other exit, any other sentence), which THROWS. `gitCommonDirectory` above folds
+ * the last two into "no repository", which is right for a display and wrong here: a work tree of one project under the folder of another
+ * would then be judged by its path. English words are asked for (LC_ALL=C), so the sentence is the one git prints.
+ */
+export function kernelExactCommonDirectory(
+  kernel: Pick<KernelPorts, 'spawn'>,
+): (folder: string) => Promise<string | undefined> {
+  const ask = async (args: readonly string[]) => {
+    try {
+      return await kernel.spawn.run('git', args, { env: { LC_ALL: 'C', LANG: 'C' } });
+    } catch {
+      throw new Error('git could not be asked');
+    }
+  };
+  // ONLY the sentence of a folder with no repository above it ("... (or any of the parent directories): .git", or "... (or any parent
+  // up to mount point ...)") is "truly none". A work tree whose repository was moved, removed or is not mounted answers exit 128 too, with
+  // "fatal: not a git repository: (null)" or a path: that is NOT KNOWN.
+  const notARepository = (done: { readonly exitCode: number | null; readonly stderr: string }): boolean =>
+    done.exitCode === 128 &&
+    /not a git repository \(or any (of the parent directories|parent up to mount point)/iu.test(done.stderr);
+  return async folder => {
+    const absolute = await ask(['-C', folder, 'rev-parse', '--path-format=absolute', '--git-common-dir']);
+    if (absolute.exitCode === 0 && absolute.stdout.trim().startsWith('/')) return absolute.stdout.trim();
+    if (notARepository(absolute)) return undefined;
+    // An older git has no `--path-format`: the plain form, resolved against the folder.
+    const relative = await ask(['-C', folder, 'rev-parse', '--git-common-dir']);
+    if (relative.exitCode === 0 && relative.stdout.trim() !== '') return resolve(folder, relative.stdout.trim());
+    if (notARepository(relative)) return undefined;
+    throw new Error('git did not say whether this folder is in a repository');
+  };
+}
