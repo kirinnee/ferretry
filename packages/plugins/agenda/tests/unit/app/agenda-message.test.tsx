@@ -268,11 +268,11 @@ describe('what stays the chat’s own words', () => {
   });
 });
 
-/** An item as the person read it: one question with these labels (their ids are c1, c2, ...: short, as the daemon makes them). */
+/** An item as the person read it: one question with these labels (their ids are option-1, option-2, ...: as the daemon makes them). */
 const itemOf = (labels: readonly string[], question = 'Which bed shall I water first?'): ReplyItem => ({
   id: 'A5',
   title: 'Which bed first',
-  questions: [{ question, choices: labels.map((label, at) => ({ id: `c${at + 1}`, label })) }],
+  questions: [{ question, choices: labels.map((label, at) => ({ id: `option-${at + 1}`, label })) }],
 });
 /** The id an item gave one of its choices. */
 const idOf = (item: ReplyItem, label: string): string =>
@@ -498,7 +498,7 @@ describe('the reply card holds the item: the question, the choices and what was 
       deliveryText(
         '^A8',
         'Path colour',
-        { effect: 'choose', choice: 'c1' },
+        { effect: 'choose', choice: 'option-1' },
         'host',
         undefined,
         undefined,
@@ -521,7 +521,7 @@ describe('the reply card holds the item: the question, the choices and what was 
       deliveryText(
         '^A5',
         'Which bed first',
-        { effect: 'choose', choice: 'c2', text: 'but only the front row' },
+        { effect: 'choose', choice: 'option-2', text: 'but only the front row' },
         'host',
         undefined,
         undefined,

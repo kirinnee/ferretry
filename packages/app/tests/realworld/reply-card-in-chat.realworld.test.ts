@@ -24,7 +24,7 @@ let context: Awaited<ReturnType<World['phone']>>['context'];
 const itemOf = (id: string, title: string, question: string, labels: readonly string[]): ReplyItem => ({
   id,
   title,
-  questions: [{ question, choices: labels.map((label, at) => ({ id: `c${at + 1}`, label })) }],
+  questions: [{ question, choices: labels.map((label, at) => ({ id: `option-${at + 1}`, label })) }],
 });
 const idOf = (item: ReplyItem, label: string): string =>
   item.questions[0]?.choices.find(choice => choice.label === label)?.id ?? label;
