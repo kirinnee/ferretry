@@ -1,0 +1,7 @@
+Written on the test server by the code at public base 985e069246a66b20c93341549a871b573f969f66.
+The base SignInRuleService staged and committed three rules with its fixture passkey:
+any-page, project-terminal, and a page with codes and a narrowed use cap. The test claim
+uses low-entropy synthetic authenticator bytes; the fixture verifier checks the derived
+challenge/signature. Every account, username, host and project is synthetic. The base
+FileSignInRuleStore and kernel StatePort then wrote this physical format-1 file. No file
+bytes, signed bodies or proofs were edited after the base writer produced them.

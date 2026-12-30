@@ -22,6 +22,10 @@ export interface Delegates {
 const P = 'packages/';
 
 export const COVERED: Readonly<Record<string, Covered>> = {
+  [`${P}plugins/accounts/daemon/lib/sign-in-rules/project-fill.ts`]: {
+    tests: [`${P}plugins/accounts/tests/unit/daemon/sign-in-rules/project-fill.test.ts`],
+    via: 'applyProjectFill',
+  },
   [`${P}core/kernel/host/config/held-requests.ts`]: {
     tests: [`${P}core/asks/tests/integration/daemon/held-config-requests.test.ts`],
     via: 'heldRequestOf',
