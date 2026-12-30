@@ -254,6 +254,14 @@ describe('the item is made standing with the other', () => {
     expect(made.joined?.notes[0]).toBe(`^${first} was joined into ^${last}: everything went there`);
   });
 
+  test('a ferret with as many open ones as it may have is not held up: this one takes no place among them', async () => {
+    const theirs = await item('theo');
+    for (let n = 0; n < 20; n += 1) await item('nell');
+    expect(await refusal(item('nell'))).toContain('already has the most open asks');
+    expect(await same('nell', theirs)).toMatchObject({ joined: { into: theirs } });
+    expect(await refusal(item('nell'))).toContain('already has the most open asks');
+  });
+
   test('its topic is not woken by an item that is closed when it is made', async () => {
     const quiet = await newTopic('mara');
     await write("UPDATE asks SET state = 'archived', closed_at = ? WHERE id = ?", clock.now(), num(quiet));
@@ -294,8 +302,10 @@ describe('where the join refuses, nothing is made', () => {
     for (const project of ['shed', undefined]) {
       facts.theo = project === undefined ? {} : { project };
       await refused(async () => await same('mara', theirs), 'in one project');
+      // A project that was found is known for a minute: this looks for the first time.
+      const anew = service();
       const said = await refused(
-        async () => await same('mara', theirs, file({ newTopic: 'Another one' })),
+        async () => await same('mara', theirs, file({ newTopic: 'Another one' }), undefined, anew),
         'one project',
       );
       expect(said).not.toContain('Name-theo');
