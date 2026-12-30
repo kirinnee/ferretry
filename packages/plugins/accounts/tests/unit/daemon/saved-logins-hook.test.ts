@@ -73,6 +73,40 @@ describe('the saved logins Accounts offers the Vault’s input card', () => {
     should(JSON.stringify(told)).not.containEql('recipeNeedsApproval');
   });
 
+  it('should answer a listing without the suggestions that wait and the order of a recipe’s steps, so one waiting suggestion never empties a card', async () => {
+    const w = world();
+    await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    const owner = await w.logins.accounts.list();
+    // What the machine files under a sign-in when it proposes a recipe: steps, hosts and a pin the Vault's copy has no place for.
+    const waiting = {
+      ...owner,
+      signIns: owner.signIns.map(each => ({
+        ...each,
+        recipeSteps: ['username', 'password'],
+        proposals: [
+          {
+            id: 'prop_1',
+            recipe: { steps: [{ kind: 'username', origin: 'https://github.com' }] },
+            hosts: ['https://github.com'],
+            pin: 'a'.repeat(64),
+            agendaSession: 'session-1',
+            why: 'The login of this site',
+            sessionId: 'session-1',
+            proposedAt: '2026-12-29T23:00:00.000Z',
+          },
+        ],
+      })),
+    };
+    const hook = new AccountsSavedLogins({
+      logins: { accounts: { list: async () => waiting } } as unknown as LoginDirectory,
+      choice: {} as never,
+    });
+    const told = await hook.listing();
+    should(told.signIns.length).equal(owner.signIns.length);
+    for (const key of ['proposals', 'recipeSteps', 'prop_1', 'agendaSession', 'recipeHosts'])
+      should(JSON.stringify(told)).not.containEql(key);
+  });
+
   it('should not learn a browser identity from opening a value before delivery', async () => {
     const w = world();
     await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');

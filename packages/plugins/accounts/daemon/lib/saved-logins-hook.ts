@@ -62,10 +62,17 @@ export interface SavedLoginsDeps {
 
 /**
  * What a sign-in's summary says that the Vault's own strict copy of the listing does not read: the hosts its recipe is bound to
- * (W1-15). The Vault refuses a listing with a key it does not know ("Accounts answered a listing Ferretry cannot read"), and
- * a card needs none of these, so they are left behind here and the Vault's schema stays as strict as it was.
+ * (W1-15), the order its steps were seen in, and the suggestions that wait for the owner's answer. The Vault refuses a listing with a key
+ * it does not know ("Accounts answered a listing Ferretry cannot read"), and a card needs none of these, so they are left behind here and
+ * the Vault's schema stays as strict as it was. A suggestion the machine made carries steps, hosts and a pin the Vault's copy has no
+ * place for: left in, ONE waiting suggestion made every saved account vanish from every card of the computer.
  */
-const SIGN_IN_KEYS_THE_VAULT_DOES_NOT_READ: ReadonlySet<string> = new Set(['recipeHosts', 'recipeNeedsApproval']);
+const SIGN_IN_KEYS_THE_VAULT_DOES_NOT_READ: ReadonlySet<string> = new Set([
+  'recipeHosts',
+  'recipeNeedsApproval',
+  'recipeSteps',
+  'proposals',
+]);
 
 export class AccountsSavedLogins implements SavedLoginsProvider {
   constructor(private readonly deps: SavedLoginsDeps) {}
