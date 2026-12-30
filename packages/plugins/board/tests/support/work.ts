@@ -1,4 +1,3 @@
-import type { AutonomyDraft } from '../../daemon/lib/work/autonomy-word.ts';
 import { type Task, type TaskId, type WorkBlock, workSpecOf } from '../../contract/index.ts';
 import type { CourseRead } from '../../daemon/lib/work/course.ts';
 import {
@@ -41,6 +40,9 @@ export const workTask = (work: Partial<WorkBlock> = {}, overrides: Partial<Task>
 
 export const TOPIC = { ferret: 'lead', id: 'A7' } as const;
 
+/** A topic on which the owner said "Ask me first": every plan there is theirs to say yes to. */
+export const HE_ASKS: TopicFields = { autonomy: 'ask', saidAsk: true, pinned: [] };
+
 /** The Work service over the board's in-memory world: the tasks it holds, who is a helper, and the service it writes through. */
 export const workWorld = (
   tasks: readonly Task[] = [],
@@ -55,24 +57,22 @@ export const workWorld = (
     readonly moving?: BoardServiceDependencies['moving'];
     /** The archived boards (name of an archived project's board, else `undefined`): the board and Work both ask it. */
     readonly archived?: BoardServiceDependencies['archived'];
-    /** The topics' fields (by topic id), as Asks would answer them. */
+    /** The topics' fields (by topic id), as Asks would answer them. Absent: on every topic the owner said "Ask me first" ({@link HE_ASKS}). */
     readonly topics?: Readonly<Record<string, TopicFields>>;
-    /** The topic question cannot be raised (Asks is down): the message its failure carries. */
-    readonly autonomyFails?: string;
     /** Reading which agenda is the open yes fails (Asks is down). */
     readonly openFails?: string;
     /** Where the owner sees the open question about a plan; absent: it stands alone. */
     readonly seen?: SeenNow;
     /** The first withdrawal of an ask is lost (the process ended after the write, before its follow-up). */
     readonly firstWithdrawalLost?: boolean;
-    /** The build has topics: a task with none is put on its project's ONE standing approvals topic. */
-    readonly standingTopics?: boolean | 'throws' | 'raced';
     /** Topics are switched off on this machine. */
     readonly topicsOff?: true;
-    /** Ending the question about a topic's word fails (Asks is down at that moment). */
-    readonly autonomyWithdrawFails?: true;
-    /** Topics that were joined into another (by topic id): the id the number leads to. */
-    readonly endsAt?: Readonly<Record<string, string>>;
+    /** The entry of a question of before about a topic's word that is still open. */
+    readonly wordAsked?: string;
+    /** What the lead of a task is told about the owner's answer to its plan; absent: nobody tells. */
+    readonly told?: SpecEffects['told'];
+    /** What the owner answered to the plans of a task before cannot be read. */
+    readonly saidFails?: true;
     /** What a pause does (E6's hook); absent: none. */
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
     /** Told when a task a helper holds under his ask could not start after the triage (the holder and why). */
@@ -154,19 +154,15 @@ export const workWorld = (
   // The asks a spec raises are only recorded: what the owner answers is the wiring's, tested there.
   const raised: {
     approvals: SpecApprovalDraft[];
-    autonomy: AutonomyDraft[];
     withdrawn: string[];
     /** Every close with the words it was closed with (`approved`, `changes-asked`, `superseded`…), in order. */
     closed: { entry: string; reason: string; note?: string }[];
   } = {
     approvals: [],
-    autonomy: [],
     withdrawn: [],
     closed: [],
   };
   let lost = false;
-  /** Every topic whose word was ever raised, in any state: closing or answering the agenda never takes it out. */
-  const everRaised = new Set<string>();
   /** The plan items that were taken back, for a new one of the same version to take their place. */
   const takenBack = new Set<SpecApprovalDraft>();
   const asks: SpecAsks = {
@@ -181,23 +177,16 @@ export const workWorld = (
         raised.approvals.push(draft);
       options.whileAsking?.();
     },
-    autonomySaid: async draft => raised.autonomy.some(each => each.topic.id === draft.topic.id),
-    autonomy: async draft => {
-      if (options.autonomyFails !== undefined) throw new Error(options.autonomyFails);
-      everRaised.add(`autonomy:${draft.topic.id}`);
-      if (!raised.autonomy.some(each => each.topic.id === draft.topic.id)) raised.autonomy.push(draft);
-    },
-    raised: async entry => everRaised.has(entry),
     open: async entry => {
       if (options.openFails !== undefined) throw new Error(options.openFails);
-      if (raised.autonomy.some(each => `autonomy:${each.topic.id}` === entry))
-        return raised.withdrawn.includes(entry) ? undefined : 'A77';
+      if (entry === options.wordAsked) return raised.withdrawn.includes(entry) ? undefined : 'A77';
       const found = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u.exec(entry);
       const draft = raised.approvals.findLast(
         each => each.task.id === found?.[1] && String(each.version) === found?.[2],
       );
       if (draft !== undefined && takenBack.has(draft)) return undefined;
-      return draft === undefined || raised.withdrawn.includes(entry)
+      // One that was taken back with its reason is gone; asked again after it, it is another question.
+      return draft === undefined || (draft.after === undefined && raised.withdrawn.includes(entry))
         ? undefined
         : `A${String(raised.approvals.indexOf(draft) + 1)}`;
     },
@@ -213,6 +202,13 @@ export const workWorld = (
       const reason = raised.closed.findLast(each => each.entry === entry)?.reason;
       return { id: `A${String(at + 1)}`, state: reason === 'changes-asked' || reason === 'not-now' ? 'no' : 'over' };
     },
+    said: async task => {
+      if (options.saidFails === true) throw new Error('asks is away');
+      const ended = raised.closed.findLast(
+        each => each.entry.startsWith(`spec:${task}:v`) && ['approved', 'changes-asked', 'not-now'].includes(each.reason),
+      );
+      return ended === undefined ? undefined : ended.reason === 'approved' ? 'yes' : 'no';
+    },
     takeBack: async (entry, note, reason) => {
       if (options.answeringNow === true) return 'busy';
       const id = await asks.open(entry);
@@ -227,7 +223,6 @@ export const workWorld = (
       return { id };
     },
     withdraw: async (entry, reason, note) => {
-      if (options.autonomyWithdrawFails === true && entry.startsWith('autonomy:')) throw new Error('asks is down');
       if (options.firstWithdrawalLost === true && !lost) {
         lost = true;
         throw new Error('the process ended before the follow-up');
@@ -236,32 +231,14 @@ export const workWorld = (
       raised.closed.push({ entry, reason, ...(note === undefined ? {} : { note }) });
     },
   };
-  const standingMade: string[] = [];
   const topics: SpecTopics = {
-    off: () => options.topicsOff === true,
     saidOn: async topic => options.topics?.[topic.id]?.autonomy,
-    fieldsOf: async topic => (options.topicsOff === true ? undefined : options.topics?.[topic.id]),
-    endOf: async topic => {
-      const end = options.endsAt?.[topic.id];
-      return end === undefined ? topic : { ...topic, id: end };
-    },
-    // A build with standing topics makes ONE per project and hands the same one back.
-    standing: async project => {
-      if (options.standingTopics === 'throws') throw new Error('asks is down');
-      if (options.standingTopics === 'raced') {
-        // Another writer put the task on a topic of its own between the read and this write.
-        for (const [id, task] of store.cards)
-          if (task.work !== undefined && task.work.topic === undefined)
-            store.cards.set(id, { ...task, work: { ...task.work, topic: { ferret: 'lead', id: 'A9' } } });
-        return { ferret: 'board', id: 'A900' };
-      }
-      if (options.standingTopics !== true) return undefined;
-      if (!standingMade.includes(project)) standingMade.push(project);
-      return { ferret: 'board', id: `A${String(900 + standingMade.indexOf(project))}` };
-    },
+    fieldsOf: async topic =>
+      options.topicsOff === true ? undefined : options.topics === undefined ? HE_ASKS : options.topics[topic.id],
   };
   const spec = new SpecService(workPorts, board, topics, asks, {
     ...(options.pause === undefined ? {} : { pause: options.pause }),
+    ...(options.told === undefined ? {} : { told: options.told }),
     ...(options.roundsInUse !== undefined || options.loopsOn !== undefined
       ? {
           rounds: {
@@ -275,7 +252,6 @@ export const workWorld = (
     ...(options.joinedAsks === undefined ? {} : { joinedAsks: options.joinedAsks }),
     ...(options.designUnsettled === undefined ? {} : { designUnsettled: options.designUnsettled }),
   });
-  // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
   const work = new WorkService(workPorts, board, options.startRefused, options.beforeMove, {
     leaving: (task, caller) => spec.leaving(task, caller),
     arrived: (id, caller) => spec.arrived(id, caller),
@@ -294,6 +270,8 @@ export const workWorld = (
     prove,
     rounds,
     spec,
+    /** The open question of an entry. */
+    asked: async (entry: string) => await asks.open(entry),
     raised,
     reviews,
     roundRuns,

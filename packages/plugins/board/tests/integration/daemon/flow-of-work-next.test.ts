@@ -351,7 +351,7 @@ describe('what an unknown brings to the task above it', () => {
       expect({ kind, atWork: (await w.flow(id)).stage === 'work' }).toEqual({ kind, atWork: false });
       const moved = await w.stage(id, 'work');
       expect({ kind, status: moved.status }).toEqual({ kind, status: 200 });
-      expect(moved.body).toContain('Moved without a plan the owner said yes to');
+      expect(moved.body).toContain('Moved without a plan with a yes');
       expect(flowOf(await w.get(id)).spec?.approved).toBeUndefined();
       expect(await w.heard('f1')).toContain(`&${id}`);
     }
@@ -482,7 +482,7 @@ describe('6. a next task keeps what the wish said', () => {
     okay(await w.send('ferret:f1', `/${next}/spec`, { markdown: plan(record) }, 'PUT'));
     const moved = await w.stage(next, 'work');
     expect(moved.status).toBe(200);
-    expect(moved.body).toContain('Moved without the owner’s yes to its plan');
+    expect(moved.body).toContain('Moved without a yes to its plan');
     expect((await w.flow(next)).spec?.approved ?? null).toBeNull();
     await w.host.stop();
   });

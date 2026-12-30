@@ -1,6 +1,6 @@
 /**
- * WHAT THE OWNER'S YES ALSO DOES (`## Fits with the open work`): `joins &F12` makes the new task a part of &F12 (its child) and
- * `replaces &F9` closes &F9, each ONLY with the owner's yes to the plan, and each after a look at the task as it is NOW.
+ * WHAT A YES ALSO DOES (`## Fits with the open work`): `joins &F12` makes the new task a part of &F12 (its child) and
+ * `replaces &F9` closes &F9, each ONLY with a yes to the plan, the owner's or its lead's, and each after a look at the task as it is NOW.
  *
  * - `joins`: the task is reparented under &F12 and &F12 gets a note; &F12's plan and rounds are not touched. If &F12 is being built, the
  *   new part waits for it, so two ferrets never work in one place because of a join.
@@ -38,6 +38,9 @@ export interface FitsApplied {
   readonly left: readonly string[];
 }
 
+/** Whose yes it is, for the stories of the tasks it changes. */
+const whose = (caller: BoardCaller): string => (caller.kind === 'ferret' ? 'its lead' : 'the owner');
+
 const NOTHING: FitsApplied = { done: [], left: [] };
 
 const sayRefusal = (what: string, error: unknown): string =>
@@ -49,7 +52,7 @@ export class FitsApply {
     private readonly host: FitsHost,
   ) {}
 
-  /** Applies the `joins` and `replaces` lines of a plan the owner said yes to. `key` makes every write replay-safe (the answer's id). */
+  /** Applies the `joins` and `replaces` lines of a plan that got its yes. `key` makes every write replay-safe (the answer's id). */
   async apply(subject: Task, lines: readonly FitsLine[], caller: BoardCaller, key: string): Promise<FitsApplied> {
     const acted = lines.filter(line => line.kind === 'joins' || line.kind === 'replaces');
     if (acted.length === 0) return NOTHING;
@@ -81,7 +84,7 @@ export class FitsApply {
     }
     if (done.length + left.length > 0) {
       const said = [
-        done.length === 0 ? '' : `the owner's yes also: ${done.join('; ')}`,
+        done.length === 0 ? '' : `${caller.kind === 'ferret' ? "the lead's" : "the owner's"} yes also: ${done.join('; ')}`,
         left.length === 0 ? '' : `not done: ${left.join('; ')}`,
       ]
         .filter(part => part !== '')
@@ -105,7 +108,7 @@ export class FitsApply {
     try {
       await this.act(
         subject.id,
-        { action: 'reparent', parent: { id: parent.id }, reason: `joins ${them}: the owner said yes to its plan` },
+        { action: 'reparent', parent: { id: parent.id }, reason: `joins ${them}: ${whose(caller)} said yes to its plan` },
         caller,
         `${key}:join:${parent.id}`,
       );
@@ -135,7 +138,7 @@ export class FitsApply {
       parent.id,
       {
         action: 'note',
-        text: `${me} joined this task as a part (the owner said yes to its plan); this task's plan and rounds are as they were`,
+        text: `${me} joined this task as a part (${whose(caller)} said yes to its plan); this task's plan and rounds are as they were`,
       },
       caller,
       `${key}:join-note:${parent.id}`,
@@ -165,7 +168,7 @@ export class FitsApply {
     try {
       await this.act(
         old.id,
-        { action: 'drop', reason: `replaced by ${me}: the owner said yes to its plan` },
+        { action: 'drop', reason: `replaced by ${me}: ${whose(caller)} said yes to its plan` },
         caller,
         `${key}:replace:${old.id}`,
       );

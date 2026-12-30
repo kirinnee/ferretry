@@ -118,6 +118,7 @@ describe('the answer to a plan that was taken at once', () => {
     const waiting = (await written({ loop: 'yes', autonomy: 'ask' })).answer;
     expect(waiting.approval.state).not.toBe('approved');
     // Of no rounds: only that the question is up, once.
-    expect(waiting.next).toBe('Raise no second question about it.');
+    expect(waiting.next).toStartWith('You decide who says yes: say yes yourself (fy task approve F1)');
+    expect(waiting.next).not.toContain('round');
   });
 });

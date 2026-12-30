@@ -210,7 +210,8 @@ describe('when it is sent back', () => {
     unread.now.press = PRESS;
     unread.now.pressFails = true;
     await unread.service.turnEnded('f1');
-    expect(unread.heard.told[0]).toContain("Wait for the owner's yes.");
+    expect(unread.heard.told[0]).not.toContain('He said "Build it"');
+    expect(unread.heard.told[0]).toContain('else first get the yes it names.');
   });
 
   test('a shell command counts when git says the file it names was changed; a turn that only reads does not', async () => {
