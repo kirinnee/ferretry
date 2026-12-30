@@ -187,6 +187,16 @@ const drawChecks = async (client: unknown): Promise<HTMLElement> => {
 };
 
 describe('the Watches panel', () => {
+  it('never says that a watch looks while it waits for the yes', async () => {
+    const root = await draw(
+      daemon([task('F1', 'watch')], {
+        F1: row('F1', { approval: 'pending', stats: { ...row('F1').stats, checks: 0, wakes: 0, quietRun: 0 }, recent: [] }),
+      }).client,
+    );
+    const line = root.querySelector('[data-watch="F1"] .fy-watch__line')?.textContent;
+    expect(line).toBe('Not watching yet: it waits for your yes.');
+  });
+
   it('draws each watch: its state, the window, the quiet line and the last check, the task linked to its page', async () => {
     const root = await draw(
       daemon([task('F1', 'watch'), task('F2', 'watch')], {
@@ -210,7 +220,7 @@ describe('the Watches panel', () => {
     expect(first.querySelector('[data-last]')?.textContent).toContain('quiet.');
     expect(first.querySelector('a')?.getAttribute('href')).toBe(`/d/${DAEMON}/task/F1`);
     const second = root.querySelector('[data-watch="F2"]') as HTMLElement;
-    expect(second.textContent).toContain('Ended, waiting for approval. The window passed, with wakes.');
+    expect(second.textContent).toContain('Ended. The window passed, with wakes.');
     expect(second.querySelector('[data-last]')?.textContent).toContain('found something');
   });
 

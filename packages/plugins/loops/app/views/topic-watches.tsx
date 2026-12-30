@@ -13,6 +13,7 @@ import { quietLine, type TopicWatch } from '../lib/topic-watches.ts';
 import { TaskLink } from './task-link.tsx';
 import './topic-watches.css';
 
+const STATE_WORDS = { active: 'Active', stopped: 'Stopped', ended: 'Ended' } as const;
 const WINDOW_WORDS = {
   running: 'The window is open.',
   'passed-quiet': 'The window passed quietly.',
@@ -41,8 +42,9 @@ function WatchRowView({ client, item }: { readonly client: Pick<PluginClient, 'c
     <li className="fy-watch kt-panel" data-watch={item.task.id} data-kind="running" data-state={watch.state}>
       {head}
       <p className="fy-watch__line">
-        {watch.state === 'active' ? 'Active' : watch.state === 'stopped' ? 'Stopped' : 'Ended'}
-        {watch.approval === 'pending' ? ', waiting for approval' : ''}. {WINDOW_WORDS[watch.window.state]}
+        {watch.state === 'active' && watch.approval === 'pending'
+          ? 'Not watching yet: it waits for your yes.'
+          : `${STATE_WORDS[watch.state]}. ${WINDOW_WORDS[watch.window.state]}`}
       </p>
       <p className="fy-watch__line" data-quiet="">
         {quietLine(watch, viewerMoment)}
