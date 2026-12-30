@@ -20,6 +20,7 @@ export interface OutgrownNeeds {
   readonly ferrets: Pick<FerretsApi, 'get' | 'workFolder'>;
   readonly store: { get(id: TaskId, options?: { readonly tail?: number }): Promise<Task | undefined> };
   readonly focusOf: (ferret: string) => Promise<TaskRef | null>;
+  readonly isHelper: (ferret: string) => Promise<boolean>;
   readonly find: Pick<AsksApiV2, 'find' | 'readAgenda'>;
   /** The open tasks a ferret holds. */
   readonly heldBy: (ferret: string) => Promise<readonly Pick<Task, 'id' | 'owner' | 'assignee'>[]>;
@@ -64,6 +65,8 @@ export const outgrownWiring = (needs: OutgrownNeeds) => {
   return {
     /** A ferret is about to say done: the question for the task it works on, or why that done is only its answer. {@link say} it once the done is noted. */
     atDone: async (ferret: string): Promise<StillTiny | undefined> => {
+      // A lead's done is its own word: no question holds it.
+      if (!(await needs.isHelper(ferret))) return undefined;
       const focus = await needs.focusOf(ferret).catch(() => null);
       return focus === null ? undefined : await atDone(focus.id);
     },
@@ -74,7 +77,7 @@ export const outgrownWiring = (needs: OutgrownNeeds) => {
       if (question !== undefined) await say(question);
       return question !== undefined;
     },
-    /** Before a ferret's own move to built or done: the question is the answer to the command, and the same command goes through the next time, unless the owner is still asked about it. */
+    /** Before a HELPER's own move to built or done (a lead's is held by nothing): the question is the answer to the command, and the same command goes through the next time, unless the owner is still asked about it. */
     beforeMove: async (id: TaskId, request: Pick<WorkStageRequest, 'stage'>, caller: BoardCaller): Promise<void> => {
       if (caller.kind !== 'ferret' || (request.stage !== 'built' && request.stage !== 'done')) return;
       const question = await atDone(id);
