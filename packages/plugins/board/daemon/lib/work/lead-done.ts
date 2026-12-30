@@ -50,7 +50,7 @@ export const isDoneKept = (task: Task): boolean => task.work.doneSignalledAt !==
 export const isDoneDue = (task: Task): boolean => isDoneKept(task) && !livePrs(task).some(prStillOpen);
 
 /** `task` at done, every stage on the way with it; as it was where the rules of the stages have a no even for a lead. */
-export const endedByLead = (
+const endedByLead = (
   task: Task,
   context: DoneContext,
   review?: ReviewStanding,

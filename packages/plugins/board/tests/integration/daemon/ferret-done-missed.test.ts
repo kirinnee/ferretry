@@ -246,13 +246,35 @@ describe('a missed done leaves the task alone', () => {
     await w.stop();
   };
 
-  test('the owner put it back to work since', async () => {
+  test('its lead went on and put it back to work since, because the owner wants it so', async () => {
     await untouched(async w => {
-      await w.post(`/v1/board/tasks/${w.id}/stage`, { stage: 'built', reason: 'it looks right' });
+      await w.post(`/v1/board/tasks/${w.id}/stage`, { stage: 'built', reason: 'it looks right' }, 'ferret:lead');
       await w.clock.advance(SECOND);
       const back = { stage: 'work', reason: 'the colour is still wrong' };
-      await w.post(`/v1/board/tasks/${w.id}/stage`, back);
+      await w.post(`/v1/board/tasks/${w.id}/stage`, back, 'ferret:lead');
     });
+  });
+
+  test('its lead went on and moved it to built since', async () => {
+    const w = await missedWorld();
+    await w.lost('built and tested');
+    await w.post(`/v1/board/tasks/${w.id}/stage`, { stage: 'built', reason: 'one look more' }, 'ferret:lead');
+    const before = await w.task();
+    await w.start();
+    expect((await w.task()).history).toEqual(before.history);
+    expect((await w.task()).work.stage).toBe('built');
+    await w.stop();
+  });
+
+  test('but a move of its lead BEFORE the done is no reason: the done ends it', async () => {
+    const w = await missedWorld();
+    for (const stage of ['built', 'work'])
+      await w.post(`/v1/board/tasks/${w.id}/stage`, { stage, reason: 'the colour is wrong' }, 'ferret:lead');
+    await w.clock.advance(SECOND);
+    await w.lost('built and tested');
+    await w.start();
+    expect((await w.task()).work.stage).toBe('done');
+    await w.stop();
   });
 
   test('it was given to another ferret since', async () => {

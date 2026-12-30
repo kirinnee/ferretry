@@ -22,7 +22,7 @@ export interface LeadNewsNeeds {
 }
 
 /** `unheld`: it is news only while nobody is on the task. */
-export interface NewsOnce {
+interface NewsOnce {
   readonly note: string;
   readonly line: string;
   readonly unheld?: true;

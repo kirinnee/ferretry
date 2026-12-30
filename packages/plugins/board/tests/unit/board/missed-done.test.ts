@@ -141,6 +141,13 @@ describe('whether the Board missed a done', () => {
       expect(missed(story(CREATED, CLAIMED, ['10:05', owner, { type }]))).toBe(true);
   });
 
+  test('moved by its own ferret since, which went on after its done: no; moved by it before: it did', () => {
+    expect(missed(story(CREATED, CLAIMED, staged('10:05', nova)))).toBe(false);
+    expect(missed(story(CREATED, CLAIMED, staged('10:05', nova), note('10:06', nova)))).toBe(false);
+    expect(missed(story(CREATED, CLAIMED, staged('09:30', nova)))).toBe(true);
+    expect(missed(story(CREATED, CLAIMED, staged('09:30', nova)), {}, { clockHolds: false })).toBe(true);
+  });
+
   test('a move BEFORE the finish is no reason, but only where the clock can be trusted', () => {
     const before = story(CREATED, CLAIMED, staged('09:30', owner));
     expect(missed(before)).toBe(true);

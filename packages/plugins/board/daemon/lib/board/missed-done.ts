@@ -119,6 +119,8 @@ export const isMissed = (task: Task, asked: MissedQuestion): boolean => {
     if (isOwn(event, asked.ferret) && isDoneNote(event) && !onlyNoted) return false;
     // Also when it was given back to the same ferret: that is a new round, and the old done does not end it.
     if (GIVES.has(event.type)) return false;
+    // A lead that goes on after its done moves its own task: that later word stands, not the done.
+    if (MOVES.has(event.type) && isOwn(event, asked.ferret) && Date.parse(event.at) > finished) return false;
     next = event.seq - 1;
   }
   if (next > judged) return false;
