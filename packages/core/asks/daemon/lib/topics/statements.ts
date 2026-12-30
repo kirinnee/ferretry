@@ -141,7 +141,7 @@ export function insertObject(input: {
  */
 const carryJoinKeys = (id: number, version: number): Statement[] =>
   ['joinedFrom', 'wordSpokenAt'].map(key => {
-    const before = `(SELECT json_extract(p.content_json, '$.${key}') FROM ask_versions p
+    const before = `(SELECT p.content_json -> '$.${key}' FROM ask_versions p
                   WHERE p.ask_id = ? AND p.v < ? AND json_valid(p.content_json) ORDER BY p.v DESC LIMIT 1)`;
     return {
       sql: `UPDATE ask_versions SET content_json = json_set(content_json, '$.${key}', json(${before}))

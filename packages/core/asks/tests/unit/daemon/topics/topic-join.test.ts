@@ -825,3 +825,30 @@ describe('PROBES', () => {
     expect((await topics.tidyLines({})).lines.some(line => line.ask === t9)).toBe(true);
   });
 });
+
+describe('what the target carries from one version to the next', () => {
+  test('the time of the owner’s word and the list of joined topics survive a later write of the target', async () => {
+    const into = await made();
+    const from = await made();
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [from] });
+    tick += 1;
+    await topics.noteOwnerWord(into);
+    tick += 1;
+    const read = await topics.readTopic(into, { existing: false });
+    if (read === undefined) throw new Error('no topic');
+    await topics.replaceTopic(
+      'asks',
+      into,
+      { etag: read.etag, topic: { ...read.topic, premise: 'Written once more.' } } as never,
+      meta('ferret-a'),
+    );
+    const newest = await rows(
+      'SELECT json_extract(content_json, ? ) AS spoken, json_extract(content_json, ?) AS joined FROM ask_versions WHERE ask_id = ? ORDER BY v DESC',
+      ['$.wordSpokenAt', '$.joinedFrom', number(into)],
+    );
+    expect(typeof newest[0]?.spoken).toBe('string');
+    expect(String(newest[0]?.joined)).toContain(String(number(from)));
+    await topics.unjoinTopic('host', from);
+  });
+});
