@@ -20,11 +20,13 @@ import { DEFAULT_ON_DEVICE_ENGINE, type DeviceClass, effectiveEngine } from '../
 import { ON_DEVICE_MODELS, type OnDeviceModel } from '../../lib/stt/model-catalog.ts';
 import {
   dictationLanguage,
+  languageName,
   MEASURED_LANGUAGES,
   pageLanguageTag,
   TINY_LANGUAGES,
   visibleModels,
 } from '../../lib/stt/tiny-packs.ts';
+import { languageProblem } from '../../lib/stt/tiny-worker-core.ts';
 import { formatMegabytes } from '../../lib/stt/model-store.ts';
 import type { OnDeviceVoice } from '../../lib/stt/on-device-voice.ts';
 import type { OnDeviceVoices } from '../../lib/stt/on-device-voices.ts';
@@ -46,15 +48,6 @@ const INSTALL_FOOTNOTE =
 export const defaultEngineNote = (device: DeviceClass): string => {
   const model = ON_DEVICE_MODELS.find(entry => entry.id === DEFAULT_ON_DEVICE_ENGINE[device]);
   return `Nothing chosen yet, so this ${device} dictates with ${model?.shortName ?? 'its default'}, after you install it. Choose another any time.`;
-};
-
-/** The two-letter codes TinyASR speaks, written out in English ("German"). */
-const languageName = (code: string): string => {
-  try {
-    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
-  } catch {
-    return code;
-  }
 };
 
 export const LANGUAGE_HINT = 'TinyASR hears one language at a time';
@@ -168,7 +161,11 @@ export function EngineSection({
   // card is pressed.
   const trialEngine = effectiveEngine(value, machineDefault, deviceClass);
   // One TinyASR card, the pack of the language in use (and the pack that was chosen, if the language moved since).
-  const shown = visibleModels(models, dictationLanguage(language, pageLanguageTag()), value);
+  const heardIn = dictationLanguage(language, pageLanguageTag());
+  const shown = visibleModels(models, heardIn, value);
+  // A chosen TinyASR pack that does not speak the language in use: said here at once, never after a person has spoken.
+  const chosenTiny = models.find(model => model.id === value);
+  const languageSentence = chosenTiny?.runtime === 'tinyasr-wasm' ? languageProblem(chosenTiny, heardIn) : null;
   const inheritsBrowser = value === null && trialEngine === 'browser';
   const onDevice = computer === null && isOnDeviceEngine(value);
   const trialModel = models.find(model => model.id === trialEngine);
@@ -208,11 +205,11 @@ export function EngineSection({
           </p>
         </div>
       </SettingRow>
-      <SettingRow name="Language" hint={LANGUAGE_HINT} explanation={LANGUAGE_EXPLANATION}>
+      <SettingRow name="Language for TinyASR" hint={LANGUAGE_HINT} explanation={LANGUAGE_EXPLANATION}>
         <SelectBox
           className="fy-vs-wide min-h-[44px]"
           id="stt-language"
-          label="Language"
+          label="Language for TinyASR"
           onChange={choice => onLanguage(choice === DEVICE_LANGUAGE ? null : choice)}
           options={[
             { value: DEVICE_LANGUAGE, label: 'This device’s language' },
@@ -223,6 +220,11 @@ export function EngineSection({
           ]}
           value={language ?? DEVICE_LANGUAGE}
         />
+        {languageSentence === null ? null : (
+          <p className="fy-vs-note" data-tone="warn" data-language-problem="" role="status">
+            {languageSentence}
+          </p>
+        )}
       </SettingRow>
       <SettingRow
         name="Try it"

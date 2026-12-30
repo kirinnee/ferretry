@@ -1,8 +1,8 @@
 /**
  * TINYASR'S LANGUAGE PACKS — which of its three model files speaks which language, and which pack a device
  * language picks. Pure data and two small functions, with no pins and no sizes (those live in
- * `tiny-models.ts`, beside the files they pin), so the default rule (`engine-defaults.ts`) and the settings
- * parser can name a pack without importing the catalog.
+ * `tiny-models.ts`, beside the files they pin), so the settings parser and the screens can name a pack
+ * without importing the catalog.
  *
  * Each pack is its own catalog entry and its own dictation engine id, because each is its own download: one
  * model file plus the small voice-activity file. Settings lists ONE TinyASR card, the pack of the language in
@@ -63,4 +63,19 @@ export const visibleModels = <T extends { readonly id: string }>(
 ): readonly T[] => {
   const pack = tinyPackFor(language)?.id ?? null;
   return models.filter(model => !isTinyPackId(model.id) || model.id === pack || model.id === chosen);
+};
+
+/** A two-letter language code written out in English ("German"); the code itself where the browser has no name for it. */
+export const languageName = (code: string): string => {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+};
+
+/** Language codes written out and joined in a sentence: "English", "English and Russian", "English, Russian and Ukrainian". */
+export const languageNames = (codes: readonly string[]): string => {
+  const names = codes.map(languageName);
+  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 };

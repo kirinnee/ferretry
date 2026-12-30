@@ -24,6 +24,13 @@ const assets = JSON.parse(document.getElementById('assets')?.textContent ?? 'nul
   readonly workerUrl: string;
   readonly runtimeUrl: string;
 };
+// How many times the page asked for the microphone: a refused take must not have asked at all.
+let microphoneAsks = 0;
+const realGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+navigator.mediaDevices.getUserMedia = (constraints?: MediaStreamConstraints) => {
+  microphoneAsks += 1;
+  return realGetUserMedia(constraints);
+};
 const settings = new SttSettingsStore(localStorage);
 const language = (): string | null => dictationLanguage(settings.get().language, navigator.language);
 const voices = browserOnDeviceVoices(page as unknown as SpeechGlobalLike, { tiny: assets }, language);
@@ -60,6 +67,8 @@ interface Api {
   setLanguage(code: string | null): void;
   install(id: string): Promise<Snapshot>;
   dictate(id: string, speakMs: number): Promise<{ text: string; failure: string; afterStopMs: number }>;
+  /** Press the microphone: the sentence the page refuses with before recording, or `''` when a take opened. */
+  pressMicrophone(id: string): Promise<{ refused: string; microphoneAsks: number }>;
 }
 
 const api: Api = {
@@ -111,6 +120,29 @@ const api: Api = {
     // The first take loads the model; the second is the warm dictation a person has from then on.
     await take(300);
     return await take(speakMs);
+  },
+  pressMicrophone: async id => {
+    const voice = voices.get(id);
+    if (voice === undefined) throw new Error(`no voice ${id}`);
+    await voice.refresh();
+    const before = microphoneAsks;
+    try {
+      const session = voice.createSession({
+        onStart: () => undefined,
+        onTranscript: () => undefined,
+        onFailure: () => undefined,
+        onAbort: () => undefined,
+        onLimit: () => undefined,
+        onLive: () => undefined,
+      });
+      session.start();
+      await sleep(300);
+      session.cancel();
+      return { refused: '', microphoneAsks: microphoneAsks - before };
+    } catch (error) {
+      const refused = error instanceof Error ? error.message : String(error);
+      return { refused, microphoneAsks: microphoneAsks - before };
+    }
   },
 };
 page.__api = api;

@@ -14,8 +14,8 @@
 import { modelBundle, runtimeBundle } from '../lib/stt/model-catalog.ts';
 import { type ModelCacheStorage, PinnedModelStore } from '../lib/stt/model-store.ts';
 import { TinyAsr } from '../lib/stt/tiny-asr.ts';
-import { tinyRuntimeFor } from '../lib/stt/tiny-models.ts';
-import { supportsRelaxedSimd, TinyWorkerCore, type TinyWorkerReply } from '../lib/stt/tiny-worker-core.ts';
+import { TINYASR_RUNTIME } from '../lib/stt/tiny-models.ts';
+import { TinyWorkerCore, type TinyWorkerReply } from '../lib/stt/tiny-worker-core.ts';
 
 interface WorkerScope {
   readonly caches: ModelCacheStorage;
@@ -43,9 +43,9 @@ const unpacked = async (bytes: Uint8Array): Promise<Uint8Array> =>
   );
 
 const core = new TinyWorkerCore({
-  read: async (model, relaxedSimd) => {
+  read: async model => {
     // The program's URL is irrelevant here: reading names files by role, never fetches.
-    const program = runtimeBundle(tinyRuntimeFor(relaxedSimd), '');
+    const program = runtimeBundle(TINYASR_RUNTIME, '');
     if (program === null) throw new Error('the TinyASR program has no bundle of its own');
     const runtime = (await storeOf(program).read()).get('runtime') ?? new Uint8Array();
     return { runtime, files: await storeOf(modelBundle(model)).read() };
@@ -60,7 +60,6 @@ const core = new TinyWorkerCore({
       return { transcribe: (samples, language) => tiny.heard(samples, language) };
     },
   },
-  relaxedSimd: () => supportsRelaxedSimd(bytes => WebAssembly.validate(bytes as BufferSource)),
   post: reply => scope.postMessage(reply),
   now: () => scope.performance.now(),
 });

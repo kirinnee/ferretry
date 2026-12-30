@@ -57,8 +57,8 @@ const at = <T>(items: readonly T[], index: number): T => {
 const only = <T>(item: T | undefined): T => at(item === undefined ? [] : [item], 0);
 
 describe('the shipped catalog', () => {
-  it('keeps every pinning rule (the open pins of TinyASR allowed here, and listed by tiny-models.test.ts)', () => {
-    should(validateModelCatalog(ON_DEVICE_MODELS, SPEECH_RUNTIMES, { allowPending: true })).eql([]);
+  it('keeps every pinning rule', () => {
+    should(validateModelCatalog(ON_DEVICE_MODELS, SPEECH_RUNTIMES)).eql([]);
   });
 
   it('lists the models in the id order Settings shows', () => {

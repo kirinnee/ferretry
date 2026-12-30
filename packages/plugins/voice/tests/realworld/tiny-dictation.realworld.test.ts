@@ -14,7 +14,9 @@ import { chromium } from 'playwright-core';
  *   2. choose TinyASR, press Install: the real files come from Hugging Face, the test at the install's end passes, the card reads
  *      installed (the size it asked for is printed);
  *   3. a recorded sentence is the microphone: the words come out (the words are printed, with how many of the sentence's came);
- *   4. the language moved to German: the pack of it is listed, not installed, with its size; one press back to Parakeet 110M;
+ *   4. the language moved to German: the pack of it is listed, not installed, with its size; the microphone pressed while English
+ *      is chosen is refused AT ONCE with the sentence, before any recording (the page never asked for the microphone); one press
+ *      back to Parakeet 110M;
  *   5. TinyASR chosen again, the page opened again: the choice and the install are still there;
  *   6. the same with every network request but the page's own refused: an installed model works without it, and nothing asked for
  *      Hugging Face.
@@ -178,6 +180,13 @@ describe.skipIf(DIST === undefined)('TinyASR as a choice for dictation, in a rea
       expect(german.snapshots['tinyasr-fr-de']?.phase).toBe('absent');
       console.log('German pack asked for, size →', german.snapshots['tinyasr-fr-de']?.totalBytes);
       expect(german.snapshots['tinyasr-fr-de']?.totalBytes ?? 0).toBeGreaterThan(30_000_000);
+      // English is chosen and installed, the language is German, the microphone is pressed: nobody speaks first and is refused.
+      await call('choose', PACK);
+      const refusedAtOnce = await call<{ refused: string; microphoneAsks: number }>('pressMicrophone', PACK);
+      console.log('microphone pressed with German →', JSON.stringify(refusedAtOnce));
+      expect(refusedAtOnce.microphoneAsks).toBe(0);
+      expect(refusedAtOnce.refused).toContain('not German');
+      expect(refusedAtOnce.refused).toContain('Install the one for German');
       await call('choose', 'parakeet-tdt-110m');
       expect((await call<State>('state')).engine).toBe('parakeet-tdt-110m');
       await call('setLanguage', null);

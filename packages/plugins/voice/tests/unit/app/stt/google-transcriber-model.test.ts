@@ -29,8 +29,7 @@ const VOICE_DIR = join(import.meta.dir, '..', '..', '..', '..');
 describe('the Google AudioTranscriber model', () => {
   it('keeps every pinning rule and is the second entry of the catalog, after Parakeet 110M', () => {
     should(validateModelCatalog([GOOGLE_TRANSCRIBER_MODEL])).eql([]);
-    // TinyASR's pins are still open (tiny-models.test.ts lists them), so the whole catalog is read with them allowed.
-    should(validateModelCatalog(ON_DEVICE_MODELS, SPEECH_RUNTIMES, { allowPending: true })).eql([]);
+    should(validateModelCatalog(ON_DEVICE_MODELS, SPEECH_RUNTIMES)).eql([]);
     should(ON_DEVICE_MODELS[1]).equal(GOOGLE_TRANSCRIBER_MODEL);
     should(onDeviceModel('google-audio-transcriber')).equal(GOOGLE_TRANSCRIBER_MODEL);
     should(SPEECH_RUNTIMES['mediapipe-audio']).equal(MEDIAPIPE_AUDIO_RUNTIME);

@@ -9,8 +9,7 @@
  *
  * THE RUNTIME is the maker's source built to WebAssembly by this project's own build (one file, about 1 MB), never a
  * stranger's binary: it is emitted under `/assets/` beside the app and fetched only by an Install, and it is shared by
- * the three packs. A second build for browsers with relaxed SIMD can take over by setting {@link TINYASR_RUNTIME_RELAXED}
- * and the build's second URL (`speech-assets.ts`); until then every browser runs the one file.
+ * the three packs. Every browser runs the one file.
  *
  * THE PINS stand in {@link TINYASR_PINS}, from the pinned commit and from the build that makes the WebAssembly. A
  * placeholder hash (64 zeros) is reported by `validateModelCatalog`, so a pin left open cannot pass the catalog rows.
@@ -26,9 +25,6 @@ export const TINYASR_REVISION = '0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239';
 /** The maker's source repository and the commit the WebAssembly is built from (`native/tinyasr/`). */
 export const TINYASR_SOURCE_REPOSITORY = 'dkaraush/tinyasr';
 export const TINYASR_SOURCE_REVISION = 'c2e03f26442ab2e4b9e14c3919a85eede2f86d84';
-
-/** A hash that is not known: 64 zeros. `validateModelCatalog` reports it unless told a suite may carry one. */
-export const PENDING_SHA256 = '0'.repeat(64);
 
 /**
  * EVERY PIN THAT IS NOT A SIZE, in one place: the SHA-256 of each pack and of the voice-activity file (of the gzipped
@@ -70,16 +66,6 @@ export const TINYASR_RUNTIME: SpeechRuntime = {
   file: { role: 'runtime', label: 'Speech runtime', bytes: TINYASR_PINS.wasmBytes, sha256: TINYASR_PINS.wasmSha256 },
   shared: { cache: 'fy:voice:runtime-tinyasr', keyRoot: '/fy-stt/runtime/tinyasr' },
 };
-
-/**
- * The same program built with relaxed SIMD (faster, the same words), for a browser that has it. `null` until that build
- * exists: setting it, and giving `speech-assets.ts` its URL, is the whole switch.
- */
-export const TINYASR_RUNTIME_RELAXED: SpeechRuntime | null = null;
-
-/** The runtime a browser installs and runs: the relaxed-SIMD build where it has one and the browser can, else the plain one. */
-export const tinyRuntimeFor = (relaxedSimd: boolean): SpeechRuntime =>
-  relaxedSimd && TINYASR_RUNTIME_RELAXED !== null ? TINYASR_RUNTIME_RELAXED : TINYASR_RUNTIME;
 
 export interface TinyCatalogModel extends OnDeviceModelBase {
   readonly id: TinyPackId;

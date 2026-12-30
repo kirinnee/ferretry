@@ -8,37 +8,21 @@
  *     no network path and never downloads — and a failed load is not remembered;
  *   - one message at a time, in arrival order: the program has no concurrency contract;
  *   - a take is told its LANGUAGE. A language the loaded pack does not speak, or none at all, is refused with a sentence;
- *     it is never decoded as some other language and never answered with a silent empty text;
+ *     it is never decoded as some other language and never answered with a silent empty text. The same sentence is
+ *     said BEFORE the microphone opens (`tiny-voice.ts`) and under the language box in Settings; the check here is the last guard;
  *   - the SELF-TEST an install ends with: load the model and listen to one second of quiet. An engine that passes is
- *     installed; one that does not is removed, so a device that never chose never switches to it;
- *   - whether this browser can run the relaxed-SIMD build is decided here, by a pure probe.
+ *     installed; one that does not is removed, so a pack that cannot run on this device never counts as installed.
  */
 
 import { onDeviceModel } from './model-catalog.ts';
+import { formatMegabytes } from './model-store.ts';
+import { languageName, languageNames, tinyPackFor } from './tiny-packs.ts';
 import type { TinyCatalogModel } from './tiny-models.ts';
 
 /** 16 kHz mono, the only rate the program is fed. */
 export const TINY_SAMPLE_RATE = 16_000;
 /** One second of quiet: what the self-test listens to. */
 export const SELF_TEST_SAMPLES = TINY_SAMPLE_RATE;
-
-/**
- * A tiny module that only validates where the browser has relaxed SIMD (`i8x16.relaxed_swizzle` after two splats): the
- * probe the maker of the feature detection library publishes.
- */
-export const RELAXED_SIMD_PROBE = new Uint8Array([
-  0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 15, 1, 13, 0, 65, 1, 253, 15, 65, 2, 253, 15,
-  253, 128, 2, 11,
-]);
-
-/** Whether this browser can run the relaxed-SIMD build. `validate` is `WebAssembly.validate`; any failure reads as "no". */
-export const supportsRelaxedSimd = (validate: (bytes: Uint8Array) => boolean): boolean => {
-  try {
-    return validate(RELAXED_SIMD_PROBE);
-  } catch {
-    return false;
-  }
-};
 
 /** Messages the page sends the worker. */
 export type TinyWorkerRequest =
@@ -83,14 +67,12 @@ export interface TinyInstalledBytes {
 }
 
 export interface TinyWorkerCoreOptions {
-  /** Reads and re-verifies the installed program and model; `relaxedSimd` says which program build to read. */
-  read(model: TinyCatalogModel, relaxedSimd: boolean): Promise<TinyInstalledBytes>;
+  /** Reads and re-verifies the installed program and model. */
+  read(model: TinyCatalogModel): Promise<TinyInstalledBytes>;
   readonly runtime: TinyRuntime;
   post(reply: TinyWorkerReply): void;
   /** Milliseconds on a monotonic clock, for the load time. */
   now(): number;
-  /** Whether this browser can run the relaxed-SIMD build; plain by default. */
-  readonly relaxedSimd?: () => boolean;
   /** The catalog entry for a model id; the shipped catalog by default, a suite's own otherwise. */
   readonly lookup?: (id: string) => TinyCatalogModel | null;
 }
@@ -118,13 +100,22 @@ export const parseTinyRequest = (data: unknown): TinyWorkerRequest | null => {
   return null;
 };
 
-/** Why a take cannot be heard in `language` by this pack, as a sentence; `null` when it can. */
+/**
+ * Why a take cannot be heard in `language` by this pack, as a sentence; `null` when it can. Languages are named, never coded,
+ * and where another pack has the language the sentence says which one to install and its size.
+ */
 export const languageProblem = (model: TinyCatalogModel, language: string | null): string | null => {
   if (language === null)
-    return 'TinyASR needs to be told the language you speak. Choose it in Settings › Voice, beside the engine.';
-  if (!(model.pack.languages as readonly string[]).includes(language))
-    return `This TinyASR pack hears ${model.pack.languages.join(', ')}, not ${language}. Choose a language it has in Settings › Voice, or install the pack for ${language}.`;
-  return null;
+    return 'TinyASR needs to be told the language you speak. Choose it under “Language for TinyASR” in Settings › Voice.';
+  if ((model.pack.languages as readonly string[]).includes(language)) return null;
+  const name = languageName(language);
+  const hears = `The chosen TinyASR hears ${languageNames(model.pack.languages)}, not ${name}.`;
+  const other = tinyPackFor(language);
+  const entry = other === null ? null : onDeviceModel(other.id);
+  if (entry === null)
+    return `${hears} TinyASR has no model for ${name}: choose Parakeet or the browser voice in Settings › Voice.`;
+  const bytes = entry.files.reduce((total, file) => total + file.bytes, 0);
+  return `${hears} Install the one for ${name}, ${formatMegabytes(bytes)}.`;
 };
 
 const messageOf = (error: unknown, fallback: string): string =>
@@ -205,7 +196,7 @@ export class TinyWorkerCore {
     const model = this.#model;
     if (model === null) throw new Error('No TinyASR model was named before the first request.');
     const startedAt = this.#options.now();
-    const { runtime, files } = await this.#options.read(model, this.#options.relaxedSimd?.() ?? false);
+    const { runtime, files } = await this.#options.read(model);
     const loaded = await this.#options.runtime.load(model, runtime, files);
     this.#loaded = loaded;
     this.#options.post({ type: 'ready', loadMs: Math.max(0, this.#options.now() - startedAt) });

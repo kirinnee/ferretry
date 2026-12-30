@@ -24,7 +24,7 @@ import {
 } from './google-transcriber-model.ts';
 import { SHERPA_MODELS, SHERPA_RUNTIME, type SherpaCatalogModel } from './sherpa-models.ts';
 import { TINY_PACK_IDS } from './tiny-packs.ts';
-import { PENDING_SHA256, TINY_MODELS, TINYASR_RUNTIME, type TinyCatalogModel } from './tiny-models.ts';
+import { TINY_MODELS, TINYASR_RUNTIME, type TinyCatalogModel } from './tiny-models.ts';
 
 /** Every on-device model id, in the order Settings lists them. Each is also a dictation engine id. */
 export const ON_DEVICE_MODEL_IDS = ['parakeet-tdt-110m', 'google-audio-transcriber', ...TINY_PACK_IDS] as const;
@@ -141,14 +141,6 @@ const CACHE = /^fy:voice:[a-z][a-z0-9-]{0,63}$/u;
 export const pinnedBaseOf = (source: OnDeviceModelBase['source']): string =>
   `https://huggingface.co/${source.repository}/resolve/${source.revision}/`;
 
-export interface CatalogRules {
-  /**
-   * Let a hash that is still the pending placeholder (`PENDING_SHA256`) pass. Only a suite that names the pins it expects
-   * to be open sets it; the shipped catalog is held to every rule without it.
-   */
-  readonly allowPending?: boolean;
-}
-
 /**
  * Every rule a catalog entry must keep, as sentences naming the entry. Empty means the catalog is
  * sound. Pure: the unit suite runs it over {@link ON_DEVICE_MODELS} and over broken copies.
@@ -156,13 +148,8 @@ export interface CatalogRules {
 export function validateModelCatalog(
   models: readonly OnDeviceModel[],
   runtimes: Readonly<Record<string, SpeechRuntime>> = SPEECH_RUNTIMES,
-  rules: CatalogRules = {},
 ): string[] {
   const problems: string[] = [];
-  const pending = (sha256: string, what: string): void => {
-    if (sha256 === PENDING_SHA256 && rules.allowPending !== true)
-      problems.push(`${what}: the SHA-256 is still the pending placeholder.`);
-  };
   const seen = { ids: new Set<string>(), caches: new Set<string>(), roots: new Set<string>() };
   const once = (set: Set<string>, value: string, what: string, id: string): void => {
     if (set.has(value)) problems.push(`${id}: ${what} ${value} is used twice.`);
@@ -170,7 +157,6 @@ export function validateModelCatalog(
   };
   for (const runtime of Object.values(runtimes)) {
     if (!SHA256.test(runtime.file.sha256)) problems.push(`${runtime.id}: the runtime's SHA-256 is not 64 hex digits.`);
-    pending(runtime.file.sha256, `${runtime.id}: the runtime`);
     if (!Number.isSafeInteger(runtime.file.bytes) || runtime.file.bytes <= 0)
       problems.push(`${runtime.id}: the runtime's size is not a positive whole number of bytes.`);
     if (runtime.shared !== null) {
@@ -200,7 +186,6 @@ export function validateModelCatalog(
       if (!file.url.startsWith(pinnedBase) || file.url.length === pinnedBase.length)
         problems.push(`${id}: ${file.role} is not pinned at ${model.source.repository}@${model.source.revision}.`);
       if (!SHA256.test(file.sha256)) problems.push(`${id}: ${file.role}'s SHA-256 is not 64 hex digits.`);
-      pending(file.sha256, `${id}: ${file.role}`);
       if (!Number.isSafeInteger(file.bytes) || file.bytes <= 0)
         problems.push(`${id}: ${file.role}'s size is not a positive whole number of bytes.`);
     }

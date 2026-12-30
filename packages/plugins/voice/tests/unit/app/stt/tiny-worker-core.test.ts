@@ -2,8 +2,8 @@
  * Proves what the TinyASR worker does with each message, with the worker and the WebAssembly program taken out: it loads the
  * model lazily and once, answers one message at a time, refuses a take whose language the pack lacks (or that has none) with a
  * sentence instead of decoding it as another language, answers an empty text as an empty text, ends an install with a
- * self-test, forgets a failed load, reads the relaxed-SIMD build only where the browser can run it, and ignores anything that is
- * not its own message.
+ * self-test, forgets a failed load, and ignores anything that is not its own message. The sentence it refuses with names the
+ * languages (never codes) and says which pack to install, with its size.
  */
 
 import { describe, it } from 'bun:test';
@@ -12,9 +12,7 @@ import { TINY_MODELS, type TinyCatalogModel } from '../../../../app/lib/stt/tiny
 import {
   languageProblem,
   parseTinyRequest,
-  RELAXED_SIMD_PROBE,
   SELF_TEST_SAMPLES,
-  supportsRelaxedSimd,
   type TinyLoaded,
   type TinyWorkerReply,
   TinyWorkerCore,
@@ -28,16 +26,14 @@ interface Heard {
   language: string;
 }
 
-const setup = (options: { text?: string; failLoads?: number; failTranscribe?: boolean; relaxed?: boolean } = {}) => {
+const setup = (options: { text?: string; failLoads?: number; failTranscribe?: boolean } = {}) => {
   const replies: TinyWorkerReply[] = [];
   const heard: Heard[] = [];
-  const reads: { model: string; relaxed: boolean }[] = [];
   let loads = 0;
   let failLoads = options.failLoads ?? 0;
   let clock = 100;
   const core = new TinyWorkerCore({
-    read: (model, relaxed) => {
-      reads.push({ model: model.id, relaxed });
+    read: () => {
       return Promise.resolve({ runtime: new Uint8Array([1]), files: new Map([['asr', new Uint8Array([2])]]) });
     },
     runtime: {
@@ -61,10 +57,9 @@ const setup = (options: { text?: string; failLoads?: number; failTranscribe?: bo
       clock += 25;
       return clock;
     },
-    relaxedSimd: () => options.relaxed === true,
     lookup: id => [MODEL, GERMAN].find(model => model.id === id) ?? null,
   });
-  return { core, replies, heard, reads, loads: () => loads };
+  return { core, replies, heard, loads: () => loads };
 };
 
 const take = (id: number, language: string | null, length = 4) => ({
@@ -111,7 +106,7 @@ describe('TinyWorkerCore', () => {
       [4, 'language'],
       [5, 'language'],
     ]);
-    should(failures[0]?.message).containEql('en, ru, uk');
+    should(failures[0]?.message).containEql('English, Russian and Ukrainian, not German');
     should(failures[1]?.message).containEql('Settings › Voice');
     should(heard).eql([]);
   });
@@ -178,17 +173,6 @@ describe('TinyWorkerCore', () => {
     should(unloadable.replies.at(-1)).eql({ type: 'failed', id: 2, code: 'load-failed', message: 'no memory' });
   });
 
-  it('reads the relaxed-SIMD build only where the browser says it can run it', async () => {
-    const plain = setup();
-    await plain.core.handle({ type: 'load', model: MODEL.id });
-    await plain.core.handle(take(1, 'en'));
-    const fast = setup({ relaxed: true });
-    await fast.core.handle({ type: 'load', model: MODEL.id });
-    await fast.core.handle(take(1, 'en'));
-    should(plain.reads).eql([{ model: MODEL.id, relaxed: false }]);
-    should(fast.reads).eql([{ model: MODEL.id, relaxed: true }]);
-  });
-
   it('answers messages one at a time, in the order they came', async () => {
     const { core, replies } = setup();
     void core.handle({ type: 'load', model: MODEL.id });
@@ -245,30 +229,18 @@ describe('parseTinyRequest', () => {
 describe('languageProblem', () => {
   it('says nothing for a language of the pack and a sentence for anything else', () => {
     should(languageProblem(MODEL, 'uk')).be.null();
-    should(languageProblem(MODEL, 'de')).containEql('hears en, ru, uk, not de');
+    should(languageProblem(MODEL, 'de')).equal(
+      'The chosen TinyASR hears English, Russian and Ukrainian, not German. Install the one for German, 34 MB.',
+    );
     should(languageProblem(MODEL, null)).containEql('needs to be told the language');
-  });
-});
-
-describe('supportsRelaxedSimd', () => {
-  it('asks the browser to validate the probe, and reads a refusal or a throw as "no"', () => {
-    const seen: Uint8Array[] = [];
-    should(
-      supportsRelaxedSimd(bytes => {
-        seen.push(bytes);
-        return true;
-      }),
-    ).be.true();
-    should(supportsRelaxedSimd(() => false)).be.false();
-    should(
-      supportsRelaxedSimd(() => {
-        throw new Error('no WebAssembly');
-      }),
-    ).be.false();
-    should(seen[0]).equal(RELAXED_SIMD_PROBE);
+    should(languageProblem(MODEL, null)).containEql('Language for TinyASR');
   });
 
-  it('probes with a real WebAssembly module header', () => {
-    should([...RELAXED_SIMD_PROBE.slice(0, 8)]).eql([0, 97, 115, 109, 1, 0, 0, 0]);
+  it('names no pack to install where TinyASR has no model for the language, and never shows a code', () => {
+    const sentence = languageProblem(MODEL, 'ja') ?? '';
+    should(sentence).containEql('not Japanese');
+    should(sentence).containEql('TinyASR has no model for Japanese');
+    should(sentence).not.containEql('Install the one');
+    for (const code of ['ru', 'uk', 'en', ' ja']) should(sentence.includes(`, ${code}`)).be.false();
   });
 });

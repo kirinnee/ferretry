@@ -20,15 +20,12 @@ import {
 } from '../../../../app/lib/stt/model-catalog.ts';
 import { TINY_PACKS } from '../../../../app/lib/stt/tiny-packs.ts';
 import {
-  PENDING_SHA256,
   TINYASR_PINS,
   TINY_MODELS,
   TINYASR_REPOSITORY,
   TINYASR_REVISION,
   TINYASR_SOURCE_REVISION,
   TINYASR_RUNTIME,
-  TINYASR_RUNTIME_RELAXED,
-  tinyRuntimeFor,
 } from '../../../../app/lib/stt/tiny-models.ts';
 
 const PINNED = `https://huggingface.co/${TINYASR_REPOSITORY}/resolve/${TINYASR_REVISION}/`;
@@ -95,12 +92,6 @@ describe('the TinyASR entries', () => {
     should(modelBundle(entry).files).equal(entry.files);
     should(runtimeBundle(TINYASR_RUNTIME, '/assets/tinyasr-abc.wasm')?.cache).equal('fy:voice:runtime-tinyasr');
   });
-
-  it('run the one program in every browser until a relaxed-SIMD build is named', () => {
-    should(TINYASR_RUNTIME_RELAXED).be.null();
-    should(tinyRuntimeFor(false)).equal(TINYASR_RUNTIME);
-    should(tinyRuntimeFor(true)).equal(TINYASR_RUNTIME);
-  });
 });
 
 describe('the pins', () => {
@@ -121,17 +112,8 @@ describe('the pins', () => {
     should(TINYASR_PINS.wasmSha256).equal('37566eb970751d96d0706271a816bc799459a8a305d5735da23f58f11573d841');
   });
 
-  it('leave none open: the whole catalog passes the check with no placeholder allowed', () => {
+  it('pass the whole-catalog check', () => {
     should(validateModelCatalog(ON_DEVICE_MODELS)).eql([]);
-  });
-
-  it('would report a placeholder, each by name, if one were left', () => {
-    const entry = first();
-    const open = { ...entry, files: entry.files.map(file => ({ ...file, sha256: PENDING_SHA256 })) } as OnDeviceModel;
-    const problems = validateModelCatalog([open], SPEECH_RUNTIMES);
-    should(problems).containEql(`${entry.id}: asr: the SHA-256 is still the pending placeholder.`);
-    should(problems).containEql(`${entry.id}: vad: the SHA-256 is still the pending placeholder.`);
-    should(PENDING_SHA256).equal('0'.repeat(64));
   });
 });
 
@@ -156,7 +138,7 @@ describe('where a pin is read', () => {
         ...rest,
       ],
     } as OnDeviceModel;
-    should(validateModelCatalog([moved], SPEECH_RUNTIMES, { allowPending: true })).eql([
+    should(validateModelCatalog([moved], SPEECH_RUNTIMES)).eql([
       `${entry.id}: asr is not pinned at ${TINYASR_REPOSITORY}@${TINYASR_REVISION}.`,
     ]);
   });

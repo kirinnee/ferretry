@@ -85,6 +85,18 @@ describe('TestedInstaller', () => {
     should(inner.removes).equal(1);
   });
 
+  it('says "stopped", not "did not pass", when the test was broken off because the page unloaded the model', async () => {
+    const inner = new Inner();
+    const store = new TestedInstaller(inner, 'TinyASR', () =>
+      Promise.reject(Object.assign(new Error('The speech model was unloaded.'), { code: 'cancelled' })),
+    );
+    const error = await rejection(store.install());
+    should(error).be.instanceOf(ModelInstallError);
+    should(error.code).equal('cancelled');
+    should(error.message).equal('TinyASR’s test was stopped before it ended, so it was removed. Install it again.');
+    should(inner.removes).equal(1);
+  });
+
   it('does not test a download that failed or was cancelled, and keeps its error', async () => {
     const inner = new Inner();
     inner.failWith = new ModelInstallError('network', 'The download stopped.');

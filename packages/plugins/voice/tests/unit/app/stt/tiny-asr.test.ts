@@ -8,12 +8,14 @@
 
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import { TINY_SEARCHES, TinyAsr } from '../../../../app/lib/stt/tiny-asr.ts';
+import { finiteSamples, TINY_SEARCHES, TinyAsr } from '../../../../app/lib/stt/tiny-asr.ts';
 
 interface Recorded {
   loaded: { asr: number[]; vad: number[] } | null;
   files: { language: string; beam: number }[];
   pushes: number[];
+  /** The values of every sample the program was fed, in order. */
+  fed: number[];
   finished: number;
   freed: number;
   allocated: Map<number, number>;
@@ -44,6 +46,7 @@ const standIn = (script: Script = {}): Recorded => {
     loaded: null,
     files: [],
     pushes: [],
+    fed: [],
     finished: 0,
     freed: 0,
     allocated: new Map(),
@@ -91,9 +94,10 @@ const standIn = (script: Script = {}): Recorded => {
       }
       return 11;
     },
-    tinyasr_file_push: (_file: number, _pcm: number, n: number): void => {
+    tinyasr_file_push: (_file: number, pcm: number, n: number): void => {
       if (script.pushThrows === true) throw new Error('the program trapped');
       recorded.pushes.push(n);
+      recorded.fed.push(...new Float32Array(memory.buffer, pcm, n));
       const words = script.afterPush?.[recorded.pushes.length - 1];
       if (words !== undefined) queue.push(words);
     },
@@ -153,6 +157,16 @@ describe('TinyAsr', () => {
     should(recorded.finished).equal(1);
     should(recorded.freed).equal(1);
     should(recorded.allocated.size).equal(0);
+  });
+
+  it('never feeds the program sound that is no number: NaN and endless values reach it as 0, the rest unchanged', async () => {
+    const { tiny, recorded } = await loaded();
+    const sound = new Float32Array([0.25, Number.NaN, -0.5, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 1]);
+    tiny.whole(sound, 'en', 0);
+    should(recorded.fed).eql([0.25, 0, -0.5, 0, 0, 1]);
+    should(recorded.freed).equal(1);
+    // the caller's own samples are not changed
+    should(Number.isNaN(sound[1])).be.true();
   });
 
   it('takes the search from the caller when it is given one', async () => {
@@ -216,5 +230,20 @@ describe('TinyAsr', () => {
     should(() => tiny.whole(new Float32Array(10), 'xx')).throw('no such language: xx');
     should(recorded.freed).equal(0);
     should(recorded.allocated.size).equal(0);
+  });
+});
+
+describe('finiteSamples', () => {
+  it('gives back the very same array when every value is a number', () => {
+    const sound = new Float32Array([0, 0.5, -1]);
+    should(finiteSamples(sound)).equal(sound);
+  });
+
+  it('copies and zeroes only the values that are no number or endless', () => {
+    const sound = new Float32Array([1, Number.NaN, Number.POSITIVE_INFINITY, 2]);
+    const clean = finiteSamples(sound);
+    should(clean).not.equal(sound);
+    should([...clean]).eql([1, 0, 0, 2]);
+    should(Number.isNaN(sound[1])).be.true();
   });
 });

@@ -154,7 +154,8 @@ export function runtimeAndModelInstaller(
  * AN INSTALL THAT ENDS WITH A TEST — what "installed" means for a model that has to prove it runs here (TinyASR). The inner
  * install downloads and verifies; then `test` loads the model and listens to a second of quiet. If the test throws, the
  * install is taken back (the inner Remove, which keeps a runtime another model still needs) and the error is an
- * `integrity` failure that says so, so a device that never chose never switches to an engine that does not work on it.
+ * `integrity` failure that says so, so an engine that does not work on this device never counts as installed. A test broken off because the
+ * page unloaded the model is "stopped", not a failure of the engine.
  * Status, size and Remove are the inner install's own.
  */
 export class TestedInstaller implements ModelInstaller {
@@ -182,6 +183,12 @@ export class TestedInstaller implements ModelInstaller {
       await this.#test();
     } catch (error) {
       await this.#inner.remove().catch(() => undefined);
+      if ((error as { code?: unknown } | null)?.code === 'cancelled')
+        throw new ModelInstallError(
+          'cancelled',
+          `${this.#name}’s test was stopped before it ended, so it was removed. Install it again.`,
+          { cause: error },
+        );
       const why = error instanceof Error && error.message.trim() !== '' ? ` (${error.message})` : '';
       throw new ModelInstallError(
         'integrity',

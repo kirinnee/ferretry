@@ -49,6 +49,20 @@ const said = (words: readonly Word[]): string =>
 const isWords = (value: unknown): value is Word[] =>
   Array.isArray(value) && value.every(word => typeof (word as { text?: unknown } | null)?.text === 'string');
 
+/**
+ * The samples with every value that is no number (NaN) or endless (Infinity) made 0: the program is never fed one, whatever
+ * a device's microphone or a buggy driver hands over. The same array comes back when nothing needs changing.
+ */
+export const finiteSamples = (samples: Float32Array): Float32Array => {
+  let clean: Float32Array | null = null;
+  for (let at = 0; at < samples.length; at += 1) {
+    if (Number.isFinite(samples[at])) continue;
+    clean ??= samples.slice();
+    clean[at] = 0;
+  }
+  return clean ?? samples;
+};
+
 export class TinyAsr {
   #model = 0;
 
@@ -87,7 +101,8 @@ export class TinyAsr {
   }
 
   /** The whole recording at once, as after Stop, with one search. `language` is a two-letter code the loaded pack speaks. */
-  whole(samples: Float32Array, language: string, beam: number): string {
+  whole(heardSamples: Float32Array, language: string, beam: number): string {
+    const samples = finiteSamples(heardSamples);
     const word = this.#word(language);
     let file: number;
     try {

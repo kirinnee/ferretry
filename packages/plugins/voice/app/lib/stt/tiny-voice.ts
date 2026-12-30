@@ -16,15 +16,13 @@ import { browserSessionHost, type OnDeviceHostGlobalLike, readOnDeviceSupport } 
 import { OnDeviceVoice } from './on-device-voice.ts';
 import { ParakeetRecognitionSession } from './parakeet-session.ts';
 import { TinyEngine, TinyEngineError, type TinyWorkerLike } from './tiny-engine.ts';
-import { TINYASR_RUNTIME, type TinyCatalogModel, tinyRuntimeFor } from './tiny-models.ts';
-import { supportsRelaxedSimd } from './tiny-worker-core.ts';
+import { TINYASR_RUNTIME, type TinyCatalogModel } from './tiny-models.ts';
+import { languageProblem } from './tiny-worker-core.ts';
 
 /** Where the build put the TinyASR worker and its WebAssembly program(s) (bound in `speech-assets.ts`). */
 export interface TinyAssets {
   readonly workerUrl: string;
   readonly runtimeUrl: string;
-  /** The relaxed-SIMD build, where the build makes one (`TINYASR_RUNTIME_RELAXED`). */
-  readonly relaxedRuntimeUrl?: string;
 }
 
 /** The slice of the page a TinyASR voice binds. */
@@ -44,13 +42,6 @@ export const tinyFailure = (error: unknown): BrowserRecognitionError => {
   return browserRecognitionErrorFrom(error);
 };
 
-/** Whether this page can run the relaxed-SIMD build: it asks the page's own `WebAssembly.validate`. */
-const pageHasRelaxedSimd = (global: TinyGlobalLike): boolean => {
-  const webAssembly = global.WebAssembly as { validate?: (bytes: Uint8Array) => boolean } | undefined;
-  const validate = webAssembly?.validate;
-  return validate !== undefined && supportsRelaxedSimd(bytes => validate.call(webAssembly, bytes));
-};
-
 /**
  * The production voice for one TinyASR pack, bound to this page. `language` answers, at each take, the two-letter language
  * it is heard in; `sharedStillNeeded` answers, at Remove, whether another installed pack still needs the shared program.
@@ -63,14 +54,7 @@ export function browserTinyVoice(
   sharedStillNeeded: () => boolean,
 ): OnDeviceVoice {
   const support = readOnDeviceSupport(global, assets !== null, model.shortName);
-  const spec = tinyRuntimeFor(pageHasRelaxedSimd(global));
-  const url =
-    assets === null
-      ? null
-      : spec === TINYASR_RUNTIME
-        ? assets.runtimeUrl
-        : (assets.relaxedRuntimeUrl ?? assets.runtimeUrl);
-  const runtime = url === null ? null : runtimeBundle(spec, url);
+  const runtime = assets === null ? null : runtimeBundle(TINYASR_RUNTIME, assets.runtimeUrl);
   const Worker = global.Worker;
   if (!support.available || assets === null || runtime === null || Worker === undefined)
     return new OnDeviceVoice({ model, support, store: null, openSession: null });
@@ -102,8 +86,16 @@ export function browserTinyVoice(
     model,
     support,
     store,
-    openSession: options =>
-      new ParakeetRecognitionSession({ ...host, engine, model: model.versionLabel, failure: tinyFailure }, options),
+    openSession: options => {
+      // A take in a language this pack does not speak is refused BEFORE the microphone opens, so nobody speaks first and is then
+      // refused. The worker keeps the same check as the last guard.
+      const problem = languageProblem(model, language());
+      if (problem !== null) throw new BrowserRecognitionError('recognition-unavailable', problem);
+      return new ParakeetRecognitionSession(
+        { ...host, engine, model: model.versionLabel, failure: tinyFailure },
+        options,
+      );
+    },
     unload: () => engine.unload(),
   });
 }

@@ -379,7 +379,7 @@ describe('<EngineSection> the language box', () => {
     await interact(() => option.click());
   };
 
-  it('says TinyASR hears one language at a time, lists the languages a pack has with the unmeasured ones said so', async () => {
+  it('names its row "Language for TinyASR", says TinyASR hears one language at a time, and lists the languages a pack has with the unmeasured ones said so', async () => {
     const view = await mount(<EngineSection {...props()} />);
     expect(view.container.textContent).toContain('TinyASR hears one language at a time');
     const box = must(view.container.querySelector<HTMLElement>('#stt-language'), 'the language box');
@@ -422,6 +422,25 @@ describe('<EngineSection> the language box', () => {
     await english.render(<EngineSection {...props({ language: 'ja' })} />);
     expect(tiny(english.container)).toEqual([]);
     await english.unmount();
+  });
+
+  it('says under the box, at once, when the chosen TinyASR does not hear the language, naming it and the pack to install', async () => {
+    const sentence = (container: HTMLElement): string | null =>
+      container.querySelector<HTMLElement>('[data-language-problem]')?.textContent ?? null;
+    const view = await mount(<EngineSection {...props({ value: 'tinyasr-en-ru-uk', language: 'en' })} />);
+    expect(sentence(view.container)).toBeNull();
+    await view.render(<EngineSection {...props({ value: 'tinyasr-en-ru-uk', language: 'de' })} />);
+    expect(sentence(view.container)).toBe(
+      'The chosen TinyASR hears English, Russian and Ukrainian, not German. Install the one for German, 34 MB.',
+    );
+    await view.render(<EngineSection {...props({ value: 'tinyasr-en-ru-uk', language: 'ja' })} />);
+    expect(sentence(view.container)).toContain('TinyASR has no model for Japanese');
+    // Nothing is said while TinyASR is not the chosen engine, whatever the language.
+    await view.render(<EngineSection {...props({ value: 'parakeet-tdt-110m', language: 'de' })} />);
+    expect(sentence(view.container)).toBeNull();
+    await view.render(<EngineSection {...props({ value: null, language: 'de' })} />);
+    expect(sentence(view.container)).toBeNull();
+    await view.unmount();
   });
 
   it('presses TinyASR to choose it, and one press on Parakeet goes back', async () => {

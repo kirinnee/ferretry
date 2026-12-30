@@ -153,6 +153,69 @@ describe('browserTinyVoice', () => {
   });
 });
 
+describe('a take in a language the chosen pack lacks', () => {
+  it('is refused BEFORE the microphone opens, with the sentence, so nobody speaks first and is then refused', () => {
+    FakeWorker.made.length = 0;
+    let microphoneAsked = 0;
+    const global = page({
+      navigator: {
+        mediaDevices: {
+          getUserMedia: () => {
+            microphoneAsked += 1;
+            return Promise.resolve({ getTracks: () => [] });
+          },
+        },
+        storage: { estimate: () => Promise.resolve({}) },
+      },
+    });
+    for (const [language, sentence] of [
+      ['de', 'The chosen TinyASR hears English, Russian and Ukrainian, not German. Install the one for German, 34 MB.'],
+      [
+        'ja',
+        'The chosen TinyASR hears English, Russian and Ukrainian, not Japanese. TinyASR has no model for Japanese',
+      ],
+    ] as const) {
+      const voice = browserTinyVoice(
+        MODEL,
+        global,
+        ASSETS,
+        () => language,
+        () => false,
+      );
+      let thrown: unknown;
+      try {
+        voice.createSession(sessionOptions());
+      } catch (error) {
+        thrown = error;
+      }
+      should(thrown).be.instanceOf(BrowserRecognitionError);
+      should((thrown as BrowserRecognitionError).code).equal('recognition-unavailable');
+      should((thrown as BrowserRecognitionError).message).containEql(sentence);
+    }
+    const unknown = browserTinyVoice(
+      MODEL,
+      global,
+      ASSETS,
+      () => null,
+      () => false,
+    );
+    should(() => unknown.createSession(sessionOptions())).throw(/needs to be told the language/u);
+    should(microphoneAsked).equal(0);
+    should(FakeWorker.made).have.length(0);
+  });
+
+  it('is let through for a language the pack speaks', () => {
+    const voice = browserTinyVoice(
+      MODEL,
+      page(),
+      ASSETS,
+      () => 'uk',
+      () => false,
+    );
+    should(voice.createSession(sessionOptions())).be.instanceOf(ParakeetRecognitionSession);
+  });
+});
+
 describe('tinyFailure', () => {
   it('maps a cancel to an abort and a missing install to "not installed"', () => {
     const cancelled = tinyFailure(new TinyEngineError('cancelled', 'Transcription was cancelled.'));
