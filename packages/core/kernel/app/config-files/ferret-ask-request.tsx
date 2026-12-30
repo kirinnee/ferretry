@@ -91,17 +91,26 @@ function SettingSays({
   readonly holds: string | undefined;
   readonly none: string;
 }) {
-  if (written === undefined) return `${when}: ${holds === undefined ? none : `${none}, Ferretry uses ${holds}`}`;
-  const framed = written.length > SHORT_VALUE || /[\n\r\u0085\u2028\u2029]/u.test(written);
+  const value = written ?? holds;
+  const framed = value !== undefined && (value.length > SHORT_VALUE || /[\n\r\u0085\u2028\u2029]/u.test(value));
+  const inItsLetters = (
+    <span
+      className={`font-mono ${framed ? 'my-1 block border-l-2 border-border-strong pl-2' : ''}`}
+      data-ferret-ask-value={framed ? 'framed' : ''}
+    >
+      {value}
+    </span>
+  );
+  if (written === undefined)
+    return (
+      <>
+        {`${when}: ${holds === undefined ? none : `${none}, Ferretry uses ${framed ? '' : holds}`}`}
+        {framed ? inItsLetters : null}
+      </>
+    );
   return (
     <>
-      {when}:{' '}
-      <span
-        className={`font-mono ${framed ? 'my-1 block border-l-2 border-border-strong pl-2' : ''}`}
-        data-ferret-ask-value={framed ? 'framed' : ''}
-      >
-        {written}
-      </span>
+      {when}: {inItsLetters}
       {holds === undefined ? '' : framed ? `That is ${holds}` : `, that is ${holds}`}
     </>
   );
@@ -118,6 +127,11 @@ function SettingChanges({ files }: { readonly files: readonly AskedFile[] }) {
             {file.path}
             {file.isNew ? ' (new)' : ''}
           </span>
+          {file.note === undefined ? null : (
+            <span className="break-words text-cell leading-base text-fg" data-ferret-ask-note="">
+              {file.note}
+            </span>
+          )}
           {file.loosens.map(sentence => (
             <span key={sentence} className="break-words text-cell leading-base text-fg" data-ferret-ask-loosens="">
               This allows more: {sentence}
