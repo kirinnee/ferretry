@@ -18,8 +18,9 @@
  * under them. But over the first choice stands its question or a blank row, never a rule; and `❯ 5. Chat about this`, which does
  * stand straight under a rule, has none below it.
  *
- * Declared GAP: of a draft too tall for the pane Claude folds the first rows away, the sign among them. Nothing proves that box, so a
- * list under "do you want to" in it is still read as a question.
+ * Declared GAPS, each on the safe side: of a draft too tall for the pane Claude folds the first rows away, the sign among them. Nothing
+ * proves that box, so a list under "do you want to" in it is still read as a question. And a message that begins with a number and has
+ * a menu of Claude pasted into it, sign and all, is still read as that menu.
  */
 
 import { cellWidth } from './reply-draft-text.ts';

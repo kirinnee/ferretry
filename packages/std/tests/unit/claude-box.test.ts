@@ -50,6 +50,7 @@ describe('a numbered row after a prompt sign', () => {
       'a question above it': but(2, RULE, 'Which wood?'),
       'the upper rule out of the picture': whole.slice(FIRST),
       'no rule below, as under "Chat about this"': but(5, 'Enter to select · Esc to cancel'),
+      'the lower rule out of the picture': whole.slice(0, FIRST + 2),
       'words in the first column between the rules': but(4, 'Keep it as it is'),
       'the sign further in': but(FIRST, '  ❯ 1. Yes'),
       'the sign of Codex': but(FIRST, '› 1. Yes'),
