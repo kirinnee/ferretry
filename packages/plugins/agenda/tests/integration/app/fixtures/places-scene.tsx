@@ -187,6 +187,22 @@ const ITEM = {
   },
 };
 
+/** `?item=6`: a NOTICE a program raised, with a few lines of "What this is about" and of "Context" (`&wall=1`: a wall of text, over ten lines). */
+const NOTICE_ABOUT =
+  'The garden login stopped working at ten past two in the morning. The shed key it uses was changed on Tuesday, and the old one no longer opens the gate. Nothing was lost, but the watering plan waits until a new key is saved.';
+const NOTICE_CONTEXT =
+  'The key was changed by the neighbour who keeps the shed. The login was set up in May, and it has run every morning since then without a stop.';
+const NOTICE_WALL = ' The plan has twelve steps, and each of them needs the gate, the tap and the old hose in turn, so none of them can start before the key works.'.repeat(5);
+const noticeScene = new URLSearchParams(location.search).get('item') === '6';
+const wall = new URLSearchParams(location.search).get('wall') === '1';
+const NOTICE = {
+  ...row(60, { type: 'notice', raisedBy: 'daemon', title: 'The garden login has to sign in again', from: undefined }),
+  why: wall ? NOTICE_ABOUT + NOTICE_WALL : NOTICE_ABOUT,
+  context: wall ? NOTICE_CONTEXT + NOTICE_WALL : NOTICE_CONTEXT,
+  howToResolve: 'Sign in again on Settings, then press Got it.',
+  version: 1,
+};
+
 /** `?item=2`: the same item, but its yes needs a typed word (the typed-yes look: one warning edge, locked and awake). */
 const RISKY_ACTION = {
   type: 'choice',
@@ -402,6 +418,9 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
     asleep = false;
     return { ok: true };
   }
+  if (route === 'GET /v1/agenda/asks/:ask' && noticeScene) return NOTICE;
+  if (route === 'GET /v1/agendas/:id' && noticeScene && id === ITEM.id)
+    throw Object.assign(new Error('not an agenda'), { status: 404, code: 'not_found' });
   if (route === 'GET /v1/agenda/asks/:ask')
     return {
       ...row(60, { type: 'agenda', title: ITEM_TITLE, from: undefined }),
@@ -561,7 +580,8 @@ if (root !== null)
     ) : params.get('item') === '1' ||
       params.get('item') === '2' ||
       params.get('item') === '3' ||
-      params.get('item') === '4' ? (
+      params.get('item') === '4' ||
+      params.get('item') === '6' ? (
       <RouterProvider>
         <div className="fy-main" style={{ height: '100vh' }}>
           <AskPage ask={ITEM.id} onBack={() => undefined} onItem={() => undefined} runtime={runtime} />
