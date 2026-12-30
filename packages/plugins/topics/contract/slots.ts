@@ -22,6 +22,12 @@ export const TOPIC_DECISIONS_SLOT = 'topics.decisions' as const;
 /** The Log tab: how the topic's items ended and what its tasks did (Agenda), with {@link TOPIC_CHECKS_SLOT} under it. */
 export const TOPIC_LOG_SLOT = 'topics.log' as const;
 
+/**
+ * A small section of notes under the facts at the head of the page (the goal, when it was last changed, the health line): any plugin may say
+ * a short thing about the whole topic there. The `subject` is the topic's ask id and the props are `{ stamp }`, which changes whenever the topic read moved.
+ */
+export const TOPIC_NOTES_SLOT = 'topics.notes' as const;
+
 /** Every slot the topic page offers, in one list a test can pair against the panels other plugins contribute. */
 export const TOPIC_PAGE_SLOTS = [
   TOPIC_TASKS_SLOT,
@@ -30,6 +36,7 @@ export const TOPIC_PAGE_SLOTS = [
   TOPIC_CHECKS_SLOT,
   TOPIC_DECISIONS_SLOT,
   TOPIC_LOG_SLOT,
+  TOPIC_NOTES_SLOT,
 ] as const;
 
 /** What is on a topic that only its board knows; the page has a tab for a thing only where there is some of it. */

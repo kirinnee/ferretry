@@ -34,7 +34,7 @@ export interface BorderPorts {
   readonly focusOf: (ferret: string) => Promise<TaskRef | null>;
   /** The task it is being started on, while it has none yet. */
   readonly startingOn: (ferret: string) => TaskId | undefined;
-  readonly get: (id: TaskId) => Promise<Pick<Task, 'id' | 'projectId'> | undefined>;
+  readonly get: (id: TaskId) => Promise<Pick<Task, 'id' | 'projectId' | 'assignee'> | undefined>;
   readonly places: Pick<PlacesApi, 'border'>;
 }
 
@@ -45,9 +45,11 @@ export interface BorderPorts {
  */
 export const borderLaunchSource = (ports: BorderPorts): LaunchPartSource => ({
   parts: async (spec): Promise<readonly LaunchPart[]> => {
-    const id = (await ports.focusOf(spec.ferret))?.id ?? ports.startingOn(spec.ferret);
+    const own = (await ports.focusOf(spec.ferret))?.id;
+    const id = own ?? ports.startingOn(spec.ferret);
     const task = id === undefined ? undefined : await ports.get(id);
-    if (task === undefined) return [];
+    // The task it was started on is its own by now and it works on none: that work is over, and its border with it.
+    if (task === undefined || (own === undefined && task.assignee === spec.ferret)) return [];
     const text = await ports.places.border({ kind: 'task', id: task.id, project: task.projectId }, 'work');
     return text === undefined ? [] : [{ kind: 'instruction', id: BORDER_PART, text }];
   },
