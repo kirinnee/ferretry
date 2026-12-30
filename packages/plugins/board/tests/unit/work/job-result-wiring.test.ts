@@ -185,8 +185,13 @@ describe('the items of others that name a task', () => {
       { id: 'A7', raiser: 'lumen', at: T(9), state: 'open' },
     ];
     const asked: string[] = [];
+    const scopes: string[] = [];
     const find = {
-      find: async () => ({ rows, nextCursor: null }),
+      // As Asks answers: under a ferret what it raised and what stands in its chat, and under a task nothing at all.
+      find: async (query: { in: string }) => {
+        scopes.push(query.in);
+        return { rows: query.in === 'ferret:sky' || query.in.startsWith('task:') ? [] : rows, nextCursor: null };
+      },
       readAgenda: async (id: string) => {
         asked.push(id);
         return id === 'A7'
@@ -203,6 +208,7 @@ describe('the items of others that name a task', () => {
     const items = await itemsNaming(find)(ID, ['nova', 'lumen'], T(5));
     should(items.map(item => [item.id, item.by, item.gotIt])).eql([['A3', 'lumen', true]]);
     should(asked).eql(['A3', 'A6', 'A7']);
+    should(scopes).eql(['ferret:nova', 'ferret:lumen']);
   });
 });
 

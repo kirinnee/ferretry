@@ -311,7 +311,13 @@ export class ResultService {
 
   /** The items he reads the result in: raised in this work, else before it began when it was built by then. In doubt none, so his ferret is asked for it. */
   private async toldIn(task: Task, finish: Finish, own: readonly OwnItem[]): Promise<readonly OwnItem[]> {
-    const told = own.filter(item => tellsResult(task.id, finish, item));
+    // One of a ferret above it that is older than this work tells no result of it: it named the task among others, or asked for the yes to its plan.
+    const holder = effectiveAssignee(task);
+    const told = own.filter(
+      item =>
+        tellsResult(task.id, finish, item) &&
+        ((item.by ?? holder) === holder || Date.parse(item.at) >= Date.parse(finish.begunAt)),
+    );
     if (told.length > 0) return told;
     const room = roomForResult(task, finish);
     const earlier = own.filter(item => toldEarlier(task.id, room, item));

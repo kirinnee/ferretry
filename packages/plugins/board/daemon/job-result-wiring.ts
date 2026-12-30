@@ -98,14 +98,39 @@ export const ownItems =
     );
   };
 
-/** The items that NAME a task, raised by one of these ferrets since then: one look over the task's own items, and only those that count are read. */
+/**
+ * The items that NAME a task in their links, raised by one of these ferrets since then. Asks files an item under the ferret that raised it and never under a
+ * task it names, so each ferret's own are looked through.
+ */
 export const itemsNaming =
   (find: ItemReads) =>
   async (task: TaskId, ferrets: readonly string[], since: string): Promise<readonly OwnItem[]> => {
-    const page = await find.find({ in: `task:${task}`, state: [...ASK_STATES], sort: '-at', limit: MAX_ITEMS });
-    const rows = page.rows.filter(({ raiser, at }) => raiser !== undefined && ferrets.includes(raiser) && at >= since);
+    const pages = await Promise.all(
+      ferrets.map(
+        async ferret =>
+          await find.find({
+            ...{ in: `ferret:${ferret}` as const, type: ['agenda' as const], state: [...ASK_STATES] },
+            ...{ sort: '-at' as const, limit: MAX_ITEMS },
+          }),
+      ),
+    );
+    const rows = pages.flatMap(({ rows }, at) => rows.filter(row => row.raiser === ferrets[at] && row.at >= since));
     return (await asItems(find, rows, ferrets)).filter(item => item.tasks.includes(task));
   };
+
+/** The same reads, with each item read once: many tasks wait at one look, and their ferrets have the same items. */
+const readOnce = (find: ItemReads): ItemReads => {
+  const read = new Map<string, ReturnType<NonNullable<ItemReads['readAgenda']>>>();
+  return {
+    find: async query => await find.find(query),
+    standingItems: async ferret => (await find.standingItems?.(ferret)) ?? [],
+    readAgenda: async id => {
+      const known = read.get(id) ?? find.readAgenda?.(id) ?? Promise.resolve(undefined);
+      read.set(id, known);
+      return await known;
+    },
+  };
+};
 
 type ItemReads = Pick<AsksApiV2, 'find' | 'readAgenda' | 'standingItems'>;
 type ItemRow = Awaited<ReturnType<ItemReads['find']>>['rows'][number];
@@ -161,6 +186,8 @@ export const askedAbout =
 export function resultWiring(needs: ResultNeeds) {
   const holderOf = (task: Task): string => task.assignee ?? task.owner;
   const own = ownItems(needs.find);
+  /** The items of the ferrets above, as this look has read them. */
+  let naming = itemsNaming(readOnce(needs.find));
 
   const known = async (ferret: string) => {
     const id = FerretIdSchema.safeParse(ferret);
@@ -239,7 +266,7 @@ export function resultWiring(needs: ResultNeeds) {
     },
     items: {
       own,
-      naming: itemsNaming(needs.find),
+      naming: async (...asked) => await naming(...asked),
       known: async entry => (await needs.asks.state(entry)) !== 'none',
       addFact: async (by, item, fact, key) =>
         (await needs.find.addFact?.(item as never, fact, { by, requestId: `board.fact.${key}` })) ?? false,
@@ -269,6 +296,7 @@ export function resultWiring(needs: ResultNeeds) {
     },
     /** What just ended is told in the same tick: the tasks first, then their results. */
     tidy: async (): Promise<void> => {
+      naming = itemsNaming(readOnce(needs.find));
       await tiny?.tidy();
       await service.tidy();
     },

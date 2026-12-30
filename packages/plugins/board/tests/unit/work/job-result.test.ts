@@ -534,6 +534,19 @@ describe('a result nobody told: the ferret, then one above it, then the task, an
       should(world.left).have.length(left);
     }
   });
+  it('should not take a Got it of its lead from before this work began for the result, also when that names the task', async () => {
+    const begun = Date.parse(finishOf(job())?.begunAt ?? '');
+    for (const [at, told] of [
+      [begun - 1, 1],
+      [begun, 0],
+    ] as const) {
+      const { world, service, sent } = reachable();
+      world.task = { ...job(), createdAt: new Date(begun - 1_000).toISOString() };
+      world.ownOf = { nova: [], lumen: [itsItem({ by: 'lumen', at: new Date(at).toISOString() })] };
+      await ended(world, service);
+      should(sent).have.length(told);
+    }
+  });
   it('should ask the lead at once when the ferret cannot hear, and nobody but the task when there is none', async () => {
     const { world, service, sent } = reachable();
     world.hears.delete('nova');
