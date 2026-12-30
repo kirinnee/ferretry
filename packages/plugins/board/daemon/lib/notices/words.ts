@@ -1,0 +1,40 @@
+/** What a ferret reads about the pull requests that wait for it: one message for all of them, and the two ways to answer. */
+import type { NoticeStep, PullNotice } from '../../../contract/index.ts';
+
+/** How many notices one message names. */
+const NAMED_AT_ONCE = 10;
+
+/** One notice in a message, and why this ferret reads it. `of`: the ferret that did not take it, for its lead. */
+export interface ToldLine {
+  readonly notice: PullNotice;
+  readonly step: Exclude<NoticeStep, 'owner'>;
+  readonly of?: string;
+}
+
+const REASONS: Readonly<Record<ToldLine['step'], (of: string) => string>> = {
+  first: () => '',
+  again: () => ' (told before, not taken yet)',
+  lead: of => ` (your ferret ${of} was told and did not take it: it is yours now, or ask what holds it)`,
+};
+
+/** What is true, with the address of the pull request, once. */
+export const withAddress = ({ line, url }: Pick<PullNotice, 'line' | 'url'>): string =>
+  line.includes(url) ? line : `${line} ${url}`;
+
+const lineOf = ({ notice, step, of }: ToldLine): string =>
+  `- ${String(notice.n)}: ${withAddress(notice)}${REASONS[step](of ?? 'below you')}`;
+
+export const noticeMessage = (lines: readonly ToldLine[], bin: string): string => {
+  const named = lines.slice(0, NAMED_AT_ONCE);
+  const numbers = named.map(each => String(each.notice.n));
+  const hidden = lines.length - named.length;
+  const isNews = lines.every(each => each.notice.once === true);
+  return [
+    isNews ? 'News about pull requests:' : 'Pull requests that wait for you:',
+    ...named.map(lineOf),
+    ...(hidden > 0 ? [`…and ${String(hidden)} more: \`${bin} notice ls\`.`] : []),
+    isNews
+      ? `Say that you have read it: \`${bin} notice take ${numbers.join(' ')}\`.`
+      : `Say that you have it: \`${bin} notice take ${numbers.join(' ')}\`, and do it: once it is done, the notice ends by itself. To wait on purpose: \`${bin} notice wait ${numbers[0] ?? ''} --until 2h --why "..."\`.`,
+  ].join('\n');
+};
