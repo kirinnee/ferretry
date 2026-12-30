@@ -86,15 +86,6 @@ describe.skipIf(process.platform !== 'linux')('a ferret whose login is full whil
     await world?.stop();
   });
 
-  /** The Warden began to wait five minutes earlier than it did; nothing where it does not wait at this moment. */
-  const fiveMinutesOn = async (id: string): Promise<void> => {
-    const file = path.join(world.daemon.home, 'state/warden/state.json');
-    const state = JSON.parse(await readFile(file, 'utf8')) as Record<string, any>;
-    const entry = Object.values(state).find(value => value?.sessions?.[id]?.asked !== undefined)?.sessions[id];
-    if (entry === undefined) return;
-    entry.asked.at = new Date(Date.parse(entry.asked.at) - 5 * 60_000).toISOString();
-    await writeFile(file, JSON.stringify(state));
-  };
   const said = async (id: string): Promise<string> => JSON.stringify(await world.wardenSaid(id));
   /** Looks, round after round, until the Warden wrote these words down of the ferret. */
   const looksUntil = async (id: string, words: string): Promise<void> =>
@@ -163,7 +154,7 @@ describe.skipIf(process.platform !== 'linux')('a ferret whose login is full whil
     await world.send(ferret, LATER);
     // The message is tried on the full login first: a look in just that moment finds the ferret at work, and the wait begins again after it.
     await met('it is on the other login', async () => {
-      await fiveMinutesOn(ferret);
+      await world.waitedFiveMinutes(ferret);
       await world.look();
       return (await world.loginOf(ferret)) === 'second';
     });

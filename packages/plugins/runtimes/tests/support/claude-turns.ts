@@ -24,7 +24,7 @@
  */
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { type Act, ClaudeActs, LIMIT_WORDS, limitRecord } from './claude-acts.ts';
+import { type Act, ClaudeActs, LIMIT_WORDS, limitRecord, QUESTIONS } from './claude-acts.ts';
 import { ASK_FOR_PASTE_MARKS, TypedBox } from './typed-box.ts';
 
 /** What the test's model answers: words that end the turn, a command to run first, or another thing Claude does (`claude-acts.ts`). */
@@ -146,7 +146,7 @@ async function turn(message: string, submitted: boolean): Promise<void> {
       else {
         // The login is full: the turn is cut, no `Stop` is run, and the prompt is back below the words.
         await record('assistant', [], 'stop_sequence', limitRecord(reply.resetsAt));
-        draw(`● ${LIMIT_WORDS}\n\n> `);
+        draw(`● ${LIMIT_WORDS}\n\n${reply.asks === undefined ? '> ' : QUESTIONS[reply.asks].join('\n')}`);
         return;
       }
     } else if (reply.background === true) leave(reply.run);
