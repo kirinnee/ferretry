@@ -649,6 +649,8 @@ export function Composer({
       here.current = false;
     };
   }, []);
+  /** How many messages he sent himself, by session: words that wait for an answer to count are not sent again behind one of these. */
+  const byHand = useRef(new Map<string, number>());
   /** See `ComposerQuoteTarget.messageWith`. */
   const withPress = useRef((_pressed: PressedWith): (() => void) | undefined => undefined);
   const [error, setError] = useState<SendFailure | null>(null);
@@ -869,12 +871,12 @@ export function Composer({
   draftRef.current = draft;
   // Every file the box shows, the ones another of the owner's devices put in it included.
   const extras = useAnswerExtras(sharedItems, location, setLocation);
-  /** When the words in the empty box of this session were begun here, typed or spoken; see `ComposerQuoteTarget.begunAt`. */
+  /** When the words in the empty box of this session were begun here: the first letter, or the start of the recording; see `ComposerQuoteTarget.begunAt`. */
   const begun = useRef<{ readonly key: string; readonly at: number } | undefined>(undefined);
   const beganBy = useCallback(
-    (next: string): void => {
+    (next: string, at = performance.now()): void => {
       if (draftRef.current.trim() === '' && next.trim() !== '' && !extras.target.holdsMore())
-        begun.current = { key: scopeKeyNow.current, at: performance.now() };
+        begun.current = { key: scopeKeyNow.current, at };
     },
     [extras.target],
   );
@@ -1043,11 +1045,18 @@ export function Composer({
    * composer may show ANOTHER session by then: only the sent session's saved draft is let go. Otherwise exactly the sent
    * words leave the draft — on every device — and anything typed since stays.
    */
-  const emptyBox = (mark: SharedDraftSendMark, sentScope: DaemonFerretScope, requestId?: string): void => {
+  const emptyBox = (
+    mark: SharedDraftSendMark,
+    sentScope: DaemonFerretScope,
+    words: string,
+    requestId?: string,
+  ): void => {
     const left = shared.sent(mark, requestId);
     attachments.release(daemonFerretKey(sentScope), attachments.entries);
     if (left === null || daemonFerretKey(sentScope) !== scopeKeyNow.current) {
-      draftStore.clear(sentScope);
+      const rest = draftStore.load(sentScope).replace(words, '').trim();
+      if (rest === '') draftStore.clear(sentScope);
+      else draftStore.save(sentScope, rest);
       return;
     }
     setRecalled(false);
@@ -1088,6 +1097,7 @@ export function Composer({
     }
     submitLock.current = true;
     onSending?.();
+    byHand.current.set(scopeKey, (byHand.current.get(scopeKey) ?? 0) + 1);
     await messageNow(via, interrupt).send();
   };
 
@@ -1133,7 +1143,7 @@ export function Composer({
         // Remembered only while it waits in the agent's queue: ↑ in an empty box brings it back.
         lastQueued.current = isQueuedDisposition(end.disposition) ? { key: scopeKey, text: message } : null;
         if (!instant) {
-          emptyBox(mark, sentScope, end.requestId);
+          emptyBox(mark, sentScope, typed, end.requestId);
           told?.();
         }
         onSent?.({ words: typed, sendId: end.sendId, disposition: end.disposition });
@@ -1174,7 +1184,7 @@ export function Composer({
         sentFrom.current = draft;
         const finished = started.end.then(end => finish(end, true));
         holdWords(draftStore, sentScope, draft, { ...started, finished });
-        emptyBox(mark, sentScope, started.requestId);
+        emptyBox(mark, sentScope, typed, started.requestId);
         submitLock.current = false;
         return;
       }
@@ -1192,14 +1202,15 @@ export function Composer({
   withPress.current = pressed => {
     if (!canSubmit || sentFrom.current === draft) return undefined;
     const message = messageNow(formLeaves?.(draft) ?? api, false, pressed);
+    const sends = byHand.current.get(scopeKey);
     return () => {
-      // He sent or emptied it himself meanwhile: nothing goes a second time.
-      const now =
-        here.current && daemonFerretKey(message.scope) === scopeKeyNow.current
-          ? draftRef.current
-          : draftStore.load(message.scope);
-      if (message.typed !== '' && now.trim() === '' && unkept === null) message.drop();
-      else void message.send();
+      // It goes only while the box still holds it: sent, changed or emptied by himself meanwhile, nothing goes a second time.
+      const onScreen = here.current && daemonFerretKey(message.scope) === scopeKeyNow.current;
+      const holds = onScreen
+        ? draftRef.current.includes(message.typed)
+        : unkept !== null || draftStore.load(message.scope).includes(message.typed);
+      if (holds && byHand.current.get(scopeKey) === sends) void message.send();
+      else message.drop();
     };
   };
 
@@ -1343,7 +1354,7 @@ export function Composer({
       else await api.retrySend?.(ferretId, pending.sendId, true);
       lastQueued.current = null;
       setUnconfirmed(null);
-      emptyBox(mark, sentScope);
+      emptyBox(mark, sentScope, draft.trim());
       onSent?.({ words: draft.trim(), sendId: pending.sendId, disposition: 'delivered' });
     } catch (cause) {
       shared.abandonSend(mark);
@@ -1446,11 +1457,11 @@ export function Composer({
   syncAutocompleteSelection.current = autocomplete.syncSelection;
 
   const applyDictation = useCallback(
-    (result: { readonly text: string; readonly caret: number }): void => {
+    (result: { readonly text: string; readonly caret: number; readonly begunAt?: number }): void => {
       // BEFORE the text lands, not after: spoken words are inserted at the caret,
       // and a normal-mode caret sits ON a character rather than between two.
       setVim(initialVimState);
-      beganBy(result.text);
+      if (result.begunAt !== undefined) beganBy(result.text, result.begunAt);
       setDraft(result.text);
       requestAnimationFrame(() => {
         const input = inputRef.current;
