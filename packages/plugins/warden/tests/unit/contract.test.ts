@@ -34,7 +34,7 @@ describe('warden wire schemas', () => {
   test('moves ON by default is no loosening, but turning an explicit false back on is held', () => {
     expect(wardenLoosens({}, { autoMove: { when: ['rate_limited'] } })).toEqual([]);
     expect(wardenLoosens({ autoMove: { enabled: false } }, {})).toEqual([
-      'The Warden may move a ferret to another login: by itself between logins you marked "Allow automatic moves", otherwise it asks you',
+      'The Warden may move a ferret to another login: by itself between logins that have "Allow automatic moves" on, otherwise it asks you',
     ]);
   });
   test('budget_exceeded is not offered by default, still reads from a file, never holds an edit, and is called "not active yet"', () => {
@@ -208,8 +208,13 @@ describe('warden loosening (§7.2)', () => {
         moving({ enabled: true, forceStopBackground: true }),
       ),
     ).toEqual([
+<<<<<<< b105f736dcd3ca6364d23b8c0aa4c182b09266dd
       'The Warden may move a ferret to another login: by itself between logins you marked "Allow automatic moves", otherwise it asks you',
       "The Warden may stop a ferret's background jobs to move it",
+=======
+      'The Warden may move a ferret to another login: by itself between logins that have "Allow automatic moves" on, otherwise it asks you',
+      "The Warden may stop a ferret's background jobs to move it (not built yet)",
+>>>>>>> origin/feat/move-before-the-limit
     ]);
   });
 

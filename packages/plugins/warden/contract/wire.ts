@@ -462,7 +462,7 @@ function spendPaceLoosens(was: WardenConfig, now: WardenConfig): readonly string
  * for first (auto-move-allowed.ts, owner decision 17 Dec).
  */
 const AUTO_MOVE_WORDS =
-  'The Warden may move a ferret to another login: by itself between logins you marked "Allow automatic moves", otherwise it asks you';
+  'The Warden may move a ferret to another login: by itself between logins that have "Allow automatic moves" on, otherwise it asks you';
 
 /** Moving a ferret acts only while the warden is on AND moving is. */
 const movesOn = (config: WardenConfig): boolean => config.enabled && config.autoMove.enabled;
