@@ -212,9 +212,14 @@ export const workWorld = (
       const reason = raised.closed.findLast(each => each.entry === entry)?.reason;
       return { id: `A${String(at + 1)}`, state: reason === 'changes-asked' || reason === 'not-now' ? 'no' : 'over' };
     },
-    takeBack: async entry => {
+    takeBack: async (entry, note, reason) => {
       if (options.answeringNow === true) return 'busy';
       const id = await asks.open(entry);
+      if (reason !== undefined && id !== undefined) {
+        raised.withdrawn.push(entry);
+        raised.closed.push({ entry, reason, note });
+        return { id };
+      }
       const draft = id === undefined ? undefined : raised.approvals[Number(id.slice(1)) - 1];
       if (id === undefined || draft === undefined) return undefined;
       takenBack.add(draft);

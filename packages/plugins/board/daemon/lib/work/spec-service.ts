@@ -207,7 +207,11 @@ export interface SpecAsks {
    * Takes the entry's open agenda back, so that no yes can be given to it any more, and answers its id; `undefined` when none is open.
    * `'busy'`: the owner is answering it, or it was changed just now, and it was left as it is.
    */
-  takeBack(entry: string, note: string): Promise<{ readonly id: string } | 'busy' | undefined>;
+  takeBack(
+    entry: string,
+    note: string,
+    reason?: 'superseded' | 'withdrawn',
+  ): Promise<{ readonly id: string } | 'busy' | undefined>;
   /** How the newest agenda of an entry stands: `no`: the owner said something other than yes, or cleared it; `over`: it ended without that. `undefined`: never raised. */
   last(entry: string): Promise<{ readonly id: string; readonly state: 'open' | 'no' | 'over' } | undefined>;
 }
@@ -1636,9 +1640,10 @@ export class SpecService {
    */
   async wordSaid(topic: AskRef): Promise<void> {
     const entry = autonomyEntry(topic);
-    if ((await this.asks.open(entry)) === undefined) return;
+    // This runs for each change in Asks, and nearly every one is of an item: that is one look, and no question is searched for.
     if ((await this.topics.saidOn(topic)) === undefined) return;
-    await this.asks.withdraw(entry, 'withdrawn', WORD_SAID_NOTE);
+    // One step in Asks: an answer on the question that comes in at this moment wins.
+    await this.asks.takeBack(entry, WORD_SAID_NOTE, 'withdrawn');
   }
 
   /** A note on the task saying what could not be done; a note that fails is lost, never thrown (the spec write it follows stands). */
