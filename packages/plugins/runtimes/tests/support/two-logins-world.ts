@@ -276,6 +276,16 @@ export class TwoLoginsWorld {
     return await this.ok('POST', '/v1/warden/run', {});
   }
 
+  /** The Warden began to wait for its jobs five minutes earlier than it did (its own note is moved back); nothing where it does not wait now. */
+  async waitedFiveMinutes(id: string): Promise<void> {
+    const file = path.join(this.daemon.home, 'state/warden/state.json');
+    const state = JSON.parse(await readFile(file, 'utf8')) as Record<string, any>;
+    const entry = Object.values(state).find(value => value?.sessions?.[id]?.asked !== undefined)?.sessions[id];
+    if (entry === undefined) return;
+    entry.asked.at = new Date(Date.parse(entry.asked.at) - 5 * 60_000).toISOString();
+    await writeFile(file, JSON.stringify(state));
+  }
+
   /** What the Warden wrote down of this ferret, newest first. */
   async wardenSaid(id: string): Promise<readonly { action: string; outcome: string; detail: string }[]> {
     const status = await this.ok('GET', '/v1/warden/status');
