@@ -8,7 +8,7 @@ import { z } from 'zod';
  * else it holds, one that met an unknown field there would lose the ferret's wait. Gone once the ferret is stopped on it, or
  * once it no longer counts (`daemon/lib/done-said/service.ts`). A damaged file reads as no done: the ferret lives on.
  */
-export const DoneSaidSchema = z.strictObject({
+const DoneSaidSchema = z.strictObject({
   /** `FerretRecord.launchCount` when it was said (0 when the record has none): it counts for that launch alone. */
   launch: z.number().int().nonnegative(),
   /** When it was said last (the daemon's clock): the owner's words after this take it back. */
