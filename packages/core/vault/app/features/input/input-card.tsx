@@ -13,8 +13,7 @@
  * query cache, a URL or a log; every field is cleared on Send, when the card unmounts and when the page is hidden.
  *
  * SEND STANDS IN THE ROW OF ANSWERS (`RequestButtons`): in the Requests window that row is the foot, which never scrolls, so the box and its Send are
- * in sight together. Send is drawn there from the start, greyed until every field is filled. If the end of the card was not in sight by then, the way to
- * it takes Send's place. Cancel gives nothing, so it can be pressed at once.
+ * in sight together. Send is drawn there from the start, greyed until every field is filled. Cancel gives nothing, so it can be pressed at once.
  *
  * ENTER (I51): the tick starts on for an owner default and for a terminal secret, off for a browser page; the
  * agent presses it itself when it said so, and then there is no tick at all.
@@ -196,7 +195,6 @@ interface FieldInputProps {
   readonly revealed: boolean;
   readonly disabled: boolean;
   readonly many: boolean;
-  /** What must be read before an answer ends with this box. */
   /** The code card's one box: large, centred digits (the phone's number pad comes from `inputMode`). */
   readonly pad?: boolean;
   readonly problem: string | undefined;

@@ -275,7 +275,7 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
         )}
       </ul>
       {/* Save takes only what was typed into a box that stands here, so it does not wait for the end of a long card: a person may save the first of
-          twelve and go for the next. Finish ends the card without the rest, so it waits until all of it was in sight. */}
+          twelve and go for the next. */}
       <RequestButtons
         says={
           line === null ? null : (

@@ -145,7 +145,8 @@ export function useAllowedText(
 ): AllowedText {
   /** Whether the page shows every sign of the question's words (a link that hides its address is shown as code instead), for this version. */
   const [shownFor, setShownFor] = useState<string | undefined>();
-  const version = String(ask?.version);
+  // The id beside the version: two questions at version 1 never lend each other the "shown".
+  const version = `${String(ask?.id)}:${String(ask?.version)}`;
   const allowed = ask !== undefined && tabsRead && shownFor === version;
   return {
     allowed,
