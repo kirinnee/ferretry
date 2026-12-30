@@ -58,7 +58,41 @@ export const mark = async (page: Page, text: string, phone: boolean) => {
     await page.mouse.move(last.right, last.top + last.height / 2);
     await page.mouse.up();
   }
-  await page.waitForSelector(BUTTON, { timeout: 10_000 });
+  await page.waitForSelector(BUTTON, { timeout: 10_000 }).catch(async (error: unknown) => {
+    // A button that never comes is either the rig or the page: say where the words lie and what the button was told, at that moment.
+    const facts = await page.evaluate(selector => {
+      const range = (window as unknown as { __words?: Range }).__words;
+      const selection = window.getSelection();
+      const node = document.querySelector<HTMLElement>(selector);
+      const rect = (box: DOMRect | undefined) =>
+        box === undefined ? null : [box.left, box.top, box.right, box.bottom].map(Math.round);
+      const lines = range === undefined ? [] : [...range.getClientRects()];
+      const seen = window.visualViewport;
+      return {
+        selected: selection?.toString().slice(0, 60) ?? null,
+        rangeCount: selection?.rangeCount ?? 0,
+        collapsed: selection?.rangeCount ? selection.getRangeAt(0).collapsed : null,
+        rangeKept:
+          range === undefined ? null : { collapsed: range.collapsed, connected: range.startContainer.isConnected },
+        first: rect(lines[0]),
+        last: rect(lines[lines.length - 1]),
+        view: seen === null ? null : [seen.offsetLeft, seen.offsetTop, seen.width, seen.height].map(Math.round),
+        scrollY: Math.round(window.scrollY),
+        button:
+          node === null
+            ? 'none drawn'
+            : {
+                visibility: node.parentElement?.style.visibility,
+                box: rect(node.getBoundingClientRect()),
+                label: node.textContent,
+              },
+        buttons: document.querySelectorAll(selector).length,
+      };
+    }, BUTTON);
+    throw new Error(
+      `the button never came: ${JSON.stringify(facts)} (${error instanceof Error ? error.message.split('\n')[0] : ''})`,
+    );
+  });
   const button = await page.locator(BUTTON).boundingBox();
   if (button === null) throw new Error('the button has no box');
   const { first, last } = place;
