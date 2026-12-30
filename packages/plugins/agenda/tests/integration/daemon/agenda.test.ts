@@ -170,6 +170,13 @@ describe('POST /v1/push/seen', () => {
     };
     expect((await seen('f1')).json<{ tags: string[] }>().tags).toEqual([]);
     expect(acc?.cleared).toHaveLength(1);
+    // Unless it was raised to ring, as the Board's notice about a plan nobody showed: then its line comes down.
+    overrides.show = async id => {
+      const ask = await board.show(id);
+      return ask && { ...ask, type: 'agenda', gotIt: 'first', urgency: 2 };
+    };
+    expect((await seen('f1')).json<{ tags: string[] }>().tags).toEqual(['agenda-:A1']);
+    expect(acc?.cleared).toHaveLength(2);
   });
 
   test('G167 refuses a body that names more than the ask, before anything is cleared', async () => {

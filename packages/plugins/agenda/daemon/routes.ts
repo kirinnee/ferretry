@@ -11,8 +11,8 @@ import {
   type AskFull,
   ferretsOfAsk,
   listedBoard,
-  NOTICE_BUZZ_URGENCY,
   RequestIdSchema,
+  ringsAsNotice,
 } from '@ferretry/core-asks/contract/v2';
 import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
@@ -64,11 +64,11 @@ const entityTag = (body: string): string => `"${createHash('sha256').update(body
 const OWNER_ONLY = 'only the owner answers the machine agenda';
 
 /**
- * Whether an ask made a buzz of its own: a task's ask (an item that only wants a Got it makes none), or a notice that is urgent (G: v2 has no `blocking`
- * flag; urgency from NOTICE_BUZZ_URGENCY is its stand-in).
+ * Whether an ask made a buzz of its own: a task's ask (an item that only wants a Got it makes none), or one that was raised to ring ({@link ringsAsNotice},
+ * the rule Access rings by).
  */
 const askBuzzes = (ask: Pick<AskFull, 'about' | 'gotIt' | 'raisedBy' | 'type' | 'urgency'>): boolean =>
-  (isCardAsk(ask) && ask.gotIt === undefined) || (ask.type === 'notice' && ask.urgency >= NOTICE_BUZZ_URGENCY);
+  (isCardAsk(ask) && ask.gotIt === undefined) || ringsAsNotice(ask);
 
 /** What the routes are built from. */
 export interface AgendaRouteParts {

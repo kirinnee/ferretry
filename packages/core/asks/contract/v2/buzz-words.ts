@@ -130,6 +130,13 @@ export interface BuzzWords {
 export const NOTICE_BUZZ_URGENCY = 2;
 
 /**
+ * Whether an ask is one that only tells and was raised to ring the phone: a notice, or a line the program itself put up on the Agenda. An item of a ferret
+ * never rings by its weight. Access reads it to ring, Agenda to take the line off the other devices once it was opened: one rule, or a line stays for ever.
+ */
+export const ringsAsNotice = (ask: Pick<AskRow, 'raisedBy' | 'type' | 'urgency'>): boolean =>
+  (ask.type === 'notice' || isProgramsItem(ask)) && ask.urgency >= NOTICE_BUZZ_URGENCY;
+
+/**
  * The tag an ask's buzz goes out under: its own, so opening the ask can take down exactly that line on every device. What the program asks (an item, or
  * a question about a task) names NO ferret in it: it may get its ferret, or another one, after it has buzzed, and its line must still be found when it is
  * read or answered.
