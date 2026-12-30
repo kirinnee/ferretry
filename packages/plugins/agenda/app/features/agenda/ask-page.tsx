@@ -685,7 +685,6 @@ export function AskPage({
   /** What is approved on this item: one thing at the bottom, several each in its own tab (`item/item-acts.tsx`). */
   const acts = useItemActs(runtime, round.kind === 'ready' ? round.round : undefined, readAgain, {
     holds: () => boxHolds(composer()) ?? (composer()?.messageWith === undefined ? tooLong(words()) : undefined),
-    stands: () => words() !== '' || composer()?.holdsMore?.() === true,
     // The program keeps the words of a yes and opens no file: with a file in the box all of it follows as a message.
     take: inAnswer => goingAlong(inAnswer && composer()?.holdsMore?.() !== true),
     went: said => {

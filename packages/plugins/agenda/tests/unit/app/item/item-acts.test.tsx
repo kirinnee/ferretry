@@ -537,6 +537,19 @@ describe('what stands in the message box goes with the press of an act', () => {
       await leave();
     }
   });
+  it('the page is left right after the press: the answer holds the words all the same', async () => {
+    const page = await open(['F1'], [act('F1')], { wordsWith: SPEC });
+    boxOf(page, WORDS);
+    await page.ripen();
+    await interact(async () => {
+      page.find('[data-answer="act:yes"]')?.click();
+      release();
+      await mounted?.unmount();
+      mounted = null;
+    });
+    await settle();
+    expect(replies(page)).toEqual([{ type: 'choice', choice: 'approve', text: WORDS }]);
+  });
   it('a file that is still on its way holds the press and says so', async () => {
     const page = await open(['F1'], [act('F1')], { wordsWith: SPEC });
     const box = boxOf(page, WORDS, { wait: 'The file is still on its way.' });

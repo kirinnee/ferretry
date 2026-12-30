@@ -21,8 +21,6 @@ type ActPress = 'approve' | 'not-now';
 export interface ActAlong {
   /** Why it cannot go now, in one sentence. */
   readonly holds: () => string | undefined;
-  /** Something stands in it. */
-  readonly stands: () => boolean;
   /** `inAnswer`: the question takes words with this very answer. `said` goes in it; `counted` sends the rest as a message once the answer was taken. */
   readonly take: (inAnswer: boolean) => { readonly said: string; readonly counted?: (() => void) | undefined };
   /** These words went in the answer: they leave the box. */
@@ -116,6 +114,27 @@ export function useItemActs(
   const { client } = runtime;
   const box = useRef(along);
   box.current = along;
+  /**
+   * The questions of the acts, by version. Only a question knows which of its answers take words, and it is read before the press: what stands in the box is taken
+   * at the press itself, for a page that is left a moment later has no box any more.
+   */
+  const questions = useRef(new Map<string, AgendaRound>());
+  const asking = acts.each
+    .filter(act => act.state !== 'ended')
+    .map(act => `${act.id} ${keyOf(act)}`)
+    .join('\n');
+  useEffect(() => {
+    if (asking === '') return;
+    for (const each of asking.split('\n')) {
+      const [id = '', key = ''] = each.split(' ');
+      if (questions.current.has(key)) continue;
+      readAgendaRound(client, id).then(
+        question => question !== undefined && questions.current.set(key, question),
+        // Not known: the words follow as a message.
+        () => undefined,
+      );
+    }
+  }, [client, asking]);
   const press = useCallback(
     (act: ItemAct, what: ActPress): void => {
       if (giving.current) return;
@@ -130,22 +149,18 @@ export function useItemActs(
       setRefused(({ [key]: _gone, ...others }) => others);
       const headers = requestIdHeaders();
       const choice = { type: 'choice', choice: what } as const;
-      /** Only the question knows which of its answers take words; where it does not say, or cannot be read, they follow as a message. */
-      const takesWords = async (): Promise<boolean> => {
-        const question = await readAgendaRound(client, act.id).catch(() => undefined);
-        return question !== undefined && goesWithWords(question, choice);
-      };
-      const send = async (): Promise<void> => {
-        const { said, counted } = box.current.stands() ? box.current.take(await takesWords()) : { said: '' };
-        await agendaCall(client, AGENDA_ANSWER, {
-          params: { id: act.id },
-          body: { etag: key, reply: said === '' ? choice : { ...choice, text: said } },
-          headers,
-        });
-        if (said !== '') box.current.went(said);
-        counted?.();
-      };
-      void send()
+      const question = questions.current.get(key);
+      const { said, counted } = box.current.take(question !== undefined && goesWithWords(question, choice));
+      const sent = agendaCall(client, AGENDA_ANSWER, {
+        params: { id: act.id },
+        body: { etag: key, reply: said === '' ? choice : { ...choice, text: said } },
+        headers,
+      });
+      void sent
+        .then(() => {
+          if (said !== '') box.current.went(said);
+          counted?.();
+        })
         .catch((failure: unknown) => {
           if (live.current) setRefused(held => ({ ...held, [key]: actRefusal(failure) }));
         })
