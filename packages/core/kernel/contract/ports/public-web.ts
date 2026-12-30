@@ -1,5 +1,5 @@
-/** Only Registry may opt into credential-free reads from arbitrary public HTTPS origins. */
-export const PUBLIC_WEB_PLUGINS = ['registry'] as const;
+/** Only these may opt into credential-free reads from arbitrary public HTTPS origins: Registry, and Loops for a page a ferret watches with no yes. */
+export const PUBLIC_WEB_PLUGINS = ['registry', 'loops'] as const;
 
 export interface PublicWebLimits {
   /** Payload and decoded limit, shared across hops; all HTTP plaintext is bounded by this + maxHeaderBytes. Maximum 8 MiB. */
@@ -13,6 +13,9 @@ export interface PublicWebLimits {
   /** Optional exact DNS hosts for the first request and every redirect. Empty refuses all; at most 16 names. */
   readonly allowedHosts?: readonly string[];
 }
+
+/** All reads of this machine are taken just now: nothing was asked and nothing is wrong with the address, so try again later. */
+export class PublicWebBusyError extends Error {}
 
 export interface PublicWebResponse {
   readonly url: string;
