@@ -299,6 +299,7 @@ export type BoardVerb =
   | 'create'
   | 'focus'
   | 'block'
+  | 'snooze'
   | 'unblock'
   | 'depend'
   | 'undepend'
@@ -323,6 +324,7 @@ const PAST: Readonly<Record<BoardVerb, string>> = {
   create: 'created',
   focus: 'is now your focus',
   block: 'blocked',
+  snooze: 'snoozed',
   unblock: 'unblocked',
   depend: 'dependency recorded',
   undepend: 'dependency removed',

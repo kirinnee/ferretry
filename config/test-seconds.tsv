@@ -6556,6 +6556,7 @@ int	0.0	packages/cli/tests/integration/plugin-host.test.ts
 int	12.7	packages/cli/tests/integration/plugin-on-real-daemon.test.ts
 int	0.1	packages/cli/tests/integration/release-script.test.ts
 int	0.1	packages/cli/tests/integration/secret-audit-real-daemon.test.ts
+int	7.5	packages/cli/tests/integration/snooze-told-real-daemon.test.ts
 int	0.1	packages/cli/tests/integration/socket-transport.test.ts
 int	0.0	packages/cli/tests/integration/statusline-adapter.test.ts
 int	0.5	packages/cli/tests/integration/stored-device-grants-real-daemon.test.ts

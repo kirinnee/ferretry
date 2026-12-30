@@ -58,6 +58,9 @@ export const BY_HAND_EVENT = 'by-hand';
 export const EXTERNAL_WAIT_KIND = 'someone-else';
 export const EXTERNAL_WAIT_EVENT = 'outside-reply';
 
+/** A task put aside until a time (`fy task snooze`): its lead is told at that time (`nudgeAt`), and goes on. */
+export const SNOOZED_KIND = 'snoozed';
+
 export const MAX_BLOCK_NOTE_LENGTH = 500;
 export const MAX_NON_CARD_BLOCKS = 64;
 
@@ -68,7 +71,7 @@ export const BlockExtrasShape = {
   /** When a person freed it: the one fact the board cannot derive. A freed block is history, never deleted. */
   freedAt: BoardInstantSchema.optional(),
   note: z.string().trim().min(1).max(MAX_BLOCK_NOTE_LENGTH).optional(),
-  /** When to nudge the lead about a block that is still open. */
+  /** When its lead is told, once, that this time has come and the block is still open. */
   nudgeAt: BoardInstantSchema.optional(),
 } as const;
 
@@ -161,6 +164,13 @@ const OWNER_BLOCK_KINDS: ReadonlySet<string> = new Set(['decision', 'owner-actio
 
 /** Whether a block waits for the owner himself. */
 export const isOwnerBlock = (block: Pick<NonCardBlock, 'kind'>): boolean => OWNER_BLOCK_KINDS.has(block.kind);
+
+/** Whether something that is no task holds `task` at `nowMs`: a snooze whose time has come holds nothing, though nobody has taken it away yet. */
+export const heldByWorld = (task: Parameters<typeof waitsOnWorld>[0], nowMs: number): boolean =>
+  (task.blocked !== null && task.blocked !== undefined) ||
+  openNonCardBlocks(task).some(
+    block => block.kind !== SNOOZED_KIND || block.nudgeAt === undefined || Date.parse(block.nudgeAt) > nowMs,
+  );
 
 /** Whether a task waits on the world for something that is NOT the owner (someone else, an event, access, any kind of its own): what "blocked" means. */
 export const waitsOnWorldNotOwner = (task: Parameters<typeof waitsOnWorld>[0]): boolean =>
