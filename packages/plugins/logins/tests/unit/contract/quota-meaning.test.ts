@@ -43,6 +43,10 @@ describe('what one window means now', () => {
     expect(quotaWords(quotaMeaning({ usedPercent: 96, resetsAt: iso(NOW - 30 * HOUR) }, read, NOW), NOW, 'UTC')).toBe(
       'refilled at Tue 11:00 AM, not read since',
     );
+    // Past six days back a weekday would read like last week's: the date is said.
+    expect(
+      quotaWords(quotaMeaning({ usedPercent: 96, resetsAt: iso(NOW - 21 * 24 * HOUR) }, read, NOW), NOW, 'UTC'),
+    ).toBe('refilled at Dec 9, 5:00 PM, not read since');
   });
 
   it('nothing ever read and a read with no number are two things', () => {

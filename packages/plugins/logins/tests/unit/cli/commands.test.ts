@@ -95,7 +95,7 @@ describe('fy login ls / check / test / presets', () => {
     const text = world.out.text('report');
     should(text).containEql('Logins on box:');
     should(text).containEql('claude-you  Claude Code  you@example.com  — Ready');
-    should(text).containEql('Usage: 5-hour 12% used · weekly not measured yet');
+    should(text).containEql('Usage: 5-hour 12% used, read time not known · weekly never read');
     should(text).containEql('Used by: main');
     should(text).containEql('Used by: no runtime yet');
     should(text).containEql('Needs sign-in:\n  fz login signin codex-you');

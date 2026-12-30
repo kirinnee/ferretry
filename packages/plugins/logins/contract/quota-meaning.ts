@@ -55,7 +55,7 @@ export function quotaMeaning(window: LoginUsageWindow, readAt: string | undefine
   };
 }
 
-/** "5:00 AM" for today, "Wed 5:00 AM" for another day, in the zone given (the machine's own where none is). */
+/** "5:00 AM" for today, "Wed 5:00 AM" for another day this week, "Dec 9, 11:00 AM" past six days back, in the zone given (the machine's own where none is). */
 function refillWhen(at: number, nowMs: number, zone: string | undefined): string {
   const options = zone === undefined ? {} : { timeZone: zone };
   const part = (format: Intl.DateTimeFormatOptions, value: number): string =>
@@ -64,7 +64,9 @@ function refillWhen(at: number, nowMs: number, zone: string | undefined): string
   const sameDay =
     part({ year: 'numeric', month: 'numeric', day: 'numeric' }, at) ===
     part({ year: 'numeric', month: 'numeric', day: 'numeric' }, nowMs);
-  return sameDay ? time : `${part({ weekday: 'short' }, at)} ${time}`;
+  if (sameDay) return time;
+  if (nowMs - at > 6 * DAY_MS) return `${part({ month: 'short', day: 'numeric' }, at)}, ${time}`;
+  return `${part({ weekday: 'short' }, at)} ${time}`;
 }
 
 /** The sentence for a meaning: the number and its age, or why there is none. No label and no reset time: the surface adds those. */
