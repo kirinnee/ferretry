@@ -396,6 +396,11 @@ describe('nothing ends a join without a word', () => {
       `was joined into #T${String(number(into))}`,
     );
     expect(await refusal(topics.deleteTopic('host', from, undefined))).toContain('fy topic merge --undo');
+    // A close says where it went too, and ends nothing.
+    expect(await refusal(topics.closeTopic('host', from, undefined))).toContain(
+      `was joined into #T${String(number(into))}`,
+    );
+    expect(await refusal(topics.closeTopic('ferret-a', from, 'tidy'))).toContain('fy topic merge --undo');
     const read = await topics.readTopic(from, { existing: false });
     if (read === undefined) throw new Error('no topic');
     const put = { etag: read.etag, topic: { ...read.topic, premise: 'Written again.' } };
@@ -485,7 +490,10 @@ describe('nothing ends a join without a word', () => {
     const from = await made();
     tick += 1;
     await topics.joinTopics('host', into, { from: [from] });
-    expect(await refusal(topics.deleteTopic('host', into, 'tidy'))).toContain('joined into it');
+    // It names the topic with its number and the command that takes the join back.
+    const said = await refusal(topics.deleteTopic('host', into, 'tidy'));
+    expect(said).toContain(`#T${String(number(into))} has something joined into it`);
+    expect(said).toContain(`fy topic merge --undo T${String(number(from))}`);
     await topics.unjoinTopic('host', from);
   });
 
