@@ -163,6 +163,8 @@ export class AsksSpecAsks implements SpecAsks {
       const choice = (read?.answer as { readonly choice?: unknown } | undefined)?.choice;
       if (choice === SPEC_APPROVE) return 'yes';
       if (choice === SPEC_CHANGE || choice === SPEC_NOT_NOW) return 'no';
+      // Their yes on the task's page answers no question: it ends one with this reason, which a lead's own yes never does (that takes it back).
+      if (read?.closeReason === 'approved') return 'yes';
       // One the program, or its lead, ended says nothing of the owner's.
       if (read?.closeReason === 'changes-asked' || read?.closeReason === 'not-now') return 'no';
     }
