@@ -197,6 +197,10 @@ export function contextTooPoor(item: Reading): string | undefined {
 export class SentBack {
   readonly #seen = new Set<string>();
   constructor(private readonly limit = 500) {}
+  /** Whether this key was sent back before; it notes nothing. */
+  has(key: string): boolean {
+    return this.#seen.has(key);
+  }
   /** `true` the first time this key is asked: send it back; `false` after: let it through. */
   first(key: string): boolean {
     if (this.#seen.has(key)) return false;

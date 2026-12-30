@@ -426,6 +426,16 @@ export const planWaitingRequests = (ferret: string): Plan => ({
   params: [ferret],
 });
 
+/** A Request whose own window is the only place for it: a password, a code, a sign-in. */
+const TYPED = `(asks.kind = 'input' OR asks.raiser IN ('vault', 'accounts', 'logins') OR asks.raise_key GLOB 'git-accounts.signed-out:*')`;
+
+/** The Requests of a ferret that wait for a yes and stand on no item, the newest first. */
+export const planLoneRequests = (ferret: string): Plan => ({
+  sql: `SELECT id, title FROM asks WHERE state = 'open' AND ${REQUEST_ROW_SQL} AND NOT ${TYPED} AND ${BELONGS_TO} = ?1
+          AND NOT EXISTS (SELECT 1 FROM raise_keys s WHERE s.raiser = '${SHOWS}' AND s.ask_id = asks.id) ORDER BY id DESC LIMIT 9`,
+  params: [ferret],
+});
+
 /** The ferrets one Request belongs to by the same rule: whose it is, and each that waits on it. */
 export const planFerretsOfRequest = (request: number): Plan => ({
   sql: `SELECT ${BELONGS_TO} AS ferret FROM asks WHERE id = ?1 UNION SELECT j.value FROM ask_requests w, json_each(CASE WHEN json_valid(w.request_json) THEN w.request_json ELSE '{}' END, '$.waiting') j WHERE w.ask_id = ?1`,

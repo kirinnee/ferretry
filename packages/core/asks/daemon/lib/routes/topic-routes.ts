@@ -43,6 +43,7 @@ import { refuseTopicWhileOff, type TopicsOn } from '../topics-off.ts';
 import { type RefuseRaise, raiseRefusal, wordsOfAgenda, wordsOfItem } from '../background-raise.ts';
 import { NO_SUB_FERRETS, type SubFerretDirectory } from '../sub-ferret/index.ts';
 import { contextTooPoor, neverHeld, SentBack } from '../topics/context-cold.ts';
+import { loneRequestSentence, saysWhichRequest } from '../topics/lone-request.ts';
 import { loneSentence, namesTask } from '../topics/lone-yes.ts';
 import { firstTabProblem } from '../topics/first-tab-words.ts';
 import { APPEND_HINT, onlyAppended } from '../topics/append-only.ts';
@@ -121,19 +122,28 @@ export function topicRoutes(
 
   const sentBack = new SentBack();
   const hinted = new SentBack();
+  /** The Requests a ferret was told of when it raised an item beside them. */
+  const toldOf = new SentBack();
   /** The first tab of every item is short, and one that asks can be read by somebody with no clue: held for a FERRET's own write as the headers are. */
-  const contextHeld = async (by: string, item: ItemCreate['item'], isNew = false): Promise<void> => {
+  const contextHeld = async (by: string, item: ItemCreate['item'], made?: ItemCreate): Promise<void> => {
     if (!checks || isOwner(by)) return;
     const long = firstTabProblem(item);
     if (long !== undefined) throw new NoEffectError(400, long, 'invalid');
     // A poor one goes back ONCE, with the sentence of what is missing; the same item again goes through (never held: urgent, a sign-in, a password).
     // So does a new one that names no task while a plan of this ferret waits on no item: beside it the owner would be asked the same thing twice.
-    const alone = isNew && !neverHeld(item) && !namesTask(item) ? await service.loneYes(by) : undefined;
-    const why = [contextTooPoor(item), alone === undefined ? undefined : loneSentence(alone)].filter(
-      each => each !== undefined,
-    );
-    if (why.length > 0 && sentBack.first(`${by}|${item.title}`))
-      throw new NoEffectError(400, why.join('. '), 'invalid');
+    const isAsked = made !== undefined && !neverHeld(item);
+    const alone = isAsked && !namesTask(item) ? await service.loneYes(by) : undefined;
+    // And one raised while a yes of this ferret waits on no item: told once for each Request, whatever is raised after it.
+    const waits = isAsked && !saysWhichRequest(made) ? await service.loneRequests(by) : [];
+    const untold = waits.filter(({ ref }) => !toldOf.has(ref));
+    const why = [
+      contextTooPoor(item),
+      alone === undefined ? undefined : loneSentence(alone),
+      loneRequestSentence(untold),
+    ].filter(each => each !== undefined);
+    if (why.length === 0 || !sentBack.first(`${by}|${item.title}`)) return;
+    for (const { ref } of untold) toldOf.first(ref);
+    throw new NoEffectError(400, why.join('. '), 'invalid');
   };
 
   /** The item is written: a look at its own question beside a plan that fails takes nothing back, and the clock looks again and logs it. */
@@ -150,7 +160,7 @@ export function topicRoutes(
       await refuseRaise(by, () => wordsOfItem(body.item));
       await refuseWhileOff(agendaOn, by);
     }
-    await contextHeld(by, body.item, true);
+    await contextHeld(by, body.item, body);
     // Topics off for this ferret: no topic is made, `newTopic` is left out and the item stands on none, as when the whole plugin is off.
     const topicsOff = !isOwner(by) && topicsOn !== undefined && !(await topicsOn(by).catch(() => true));
     const made = await service.createItem(

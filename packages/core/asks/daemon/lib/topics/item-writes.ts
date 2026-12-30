@@ -55,7 +55,8 @@ import { pointerProblem } from './pointer-step.ts';
 import { idNumber, idText } from '../store/rows.ts';
 import { storableText, UNSTORABLE_TEXT_MESSAGE } from '../../../contract/v2/text.ts';
 import { COUNTS_AS_OPEN, MAX_OPEN_PER_FERRET } from '../store/statements.ts';
-import { planLone } from '../hung/statements.ts';
+import { planLone, planLoneRequests } from '../hung/statements.ts';
+import type { LoneRequest } from './lone-request.ts';
 import { type ObjectDb, type ObjectWrite, planObject, tickPage, wordingOfObject } from './statements.ts';
 import {
   reused,
@@ -739,4 +740,10 @@ export async function loneYes(
   }[];
   const [kind, thing] = row?.thing.split('/') ?? [];
   return kind === undefined || thing === undefined ? undefined : { kind, thing };
+}
+
+/** The Requests of this ferret that wait for the owner's yes and stand on none of its items, the newest first. */
+export async function loneRequests(ctx: TopicsContext, ferret: string): Promise<readonly LoneRequest[]> {
+  const rows = await ctx.deps.store.rows<{ readonly id: number; readonly title: string }>(planLoneRequests(ferret));
+  return rows.map(({ id, title }) => ({ ref: idText(id), title }));
 }

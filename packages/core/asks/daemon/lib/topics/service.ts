@@ -122,6 +122,11 @@ export class TopicsService {
     return itemWrites.loneYes(this.#ctx, ferret);
   }
 
+  /** Its Requests that wait for a yes and stand on none of its items. */
+  loneRequests(ferret: string) {
+    return itemWrites.loneRequests(this.#ctx, ferret);
+  }
+
   createItem(...args: Rest<typeof itemWrites.createItem>) {
     return itemWrites.createItem(this.#ctx, ...args);
   }
