@@ -6,6 +6,7 @@ import {
   NoticeListSchema,
   type NoticeTakeResponse,
   NoticeTakeResponseSchema,
+  type NoticeTold,
   type PullNotice,
 } from '../../contract/index.ts';
 import { refuse } from './errors.ts';
@@ -29,6 +30,14 @@ const minutesOf = (until: string | undefined): number => {
     : refuse('say for how long with --until, as 30m or 2h (at most 24h)');
 };
 
+/** Who has it now, by the last step of its way up (docs/board.md "Not taken in time goes one step further"). */
+const NOT_TAKEN: Readonly<Record<NoticeTold['step'], (to: string) => string>> = {
+  first: () => 'open, told, not taken yet',
+  again: () => 'open, told twice, not taken yet',
+  lead: to => `open, not taken in time, its lead ${to} was told`,
+  owner: () => 'open, taken by nobody, the owner has it now',
+};
+
 /** How it stands: taken and by whom, told and to whom, or only listed. */
 const standing = ({ taken, told, quiet, waitsFor }: PullNotice): string => {
   if (taken !== undefined) {
@@ -37,7 +46,8 @@ const standing = ({ taken, told, quiet, waitsFor }: PullNotice): string => {
   }
   if (waitsFor === 'owner') return 'on the owner’s agenda';
   if (quiet === true) return 'from before this machine began to look; nobody is told';
-  return told.length === 0 ? 'open' : 'open, told, not taken yet';
+  const last = told.at(-1);
+  return last === undefined ? 'open' : NOT_TAKEN[last.step](last.to);
 };
 
 /** `acme/app#12`: its host is said only where it is not GitHub's own. */

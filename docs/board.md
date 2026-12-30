@@ -504,7 +504,7 @@ it became true: every look at GitHub hands over the whole truth again (`PullNoti
   owner. A ferret that ended by itself is started again for it, one that somebody stopped is not.
 - **One message for everything.** A new notice waits a minute for others of the same ferret.
 - **Told is not taken.** `fy notice take 41` says "I have it"; doing it (moving the task, pushing, merging) ends the notice by itself. A take lasts an hour: what is still true then is open and told again. On the same state and the same head the next ones last 2, 4, 8 and then 24 hours, and from the fourth on the owner has a line that it is still so; a new push begins at an hour. `fy notice wait 41 --until 2h --why "…"` waits on purpose,
-  at most 24 hours. News (`once`) ends with one take. `fy notice ls` shows what waits for the caller and for the ferrets below it; a person sees everything.
+  at most 24 hours. News (`once`) ends with one take. `fy notice ls` shows what waits for the caller and for the ferrets below it, and who has it now (told, told twice, its lead, the owner); a person sees everything.
 - **Who may take**: the ferret it waits for or was told to, those above it, and a person. Any other gets "no notice of yours".
 - **Not taken in time goes one step further** (`daemon/lib/notices/way-up.ts`). The time is `notices.takeWithin` in `config/board.yaml` (10 minutes), counted from the delivery, for a ferret at work from the end of its turn, and never longer than two hours.
   The steps: the same ferret once more; its lead, who reads which ferret did not take it; at the very end one row for the owner. A second message that would wake nobody is left out: a ferret that never got the first one, that is stopped, or whose account is

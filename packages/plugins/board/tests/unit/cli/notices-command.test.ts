@@ -69,6 +69,20 @@ describe('fy notice ls', () => {
     ]);
   });
 
+  test.each([
+    [['first'], 'open, told, not taken yet'],
+    [['first', 'again'], 'open, told twice, not taken yet'],
+    [['first', 'again', 'lead'], 'open, not taken in time, its lead lead-1 was told'],
+    [['first', 'lead'], 'open, not taken in time, its lead lead-1 was told'],
+    [['first', 'again', 'owner'], 'open, taken by nobody, the owner has it now'],
+  ] as const)('says who has it now, after %p', (steps, stands) => {
+    const to = { first: 'ferret-1', again: 'ferret-1', lead: 'lead-1', owner: 'owner' };
+    const told = steps.map(step => ({ step, to: to[step], at: AT, sendId: step }));
+    expect(noticeLines({ at: AT, notices: [notice({ told })] })).toEqual([
+      `41  acme/app#12 (&F1): two checks fail. [${stands}]`,
+    ]);
+  });
+
   test('prints the lines or the JSON', async () => {
     const { client, out, output } = rig({ at: AT, notices: [notice()] });
     await listNotices(client, output, { json: false });
