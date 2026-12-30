@@ -39,6 +39,8 @@ beforeAll(async () => {
     clock: { now: () => new Date().toISOString() },
     publish: { changed: () => undefined },
     activity: () => 'unavailable',
+    // Both ferrets work in one project.
+    ferretFacts: async () => ({ ended: false, project: 'orchard' }),
   });
   handlers = topicRoutes(topics) as unknown as Record<string, RouteHandler>;
   const off = new TopicsService({
