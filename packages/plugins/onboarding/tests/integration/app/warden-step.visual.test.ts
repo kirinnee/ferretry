@@ -17,7 +17,9 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
   { name: '1280', width: 1280, height: 800, phone: false },
 ] as const;
-const CASES = ['rules', 'jev', 'jev-saved', 'llm', 'llm-none', 'offer'] as const;
+const CASES = ['first', 'jev', 'jev-saved', 'llm', 'llm-none', 'offer'] as const;
+/** The paid card a case taps first, as a person does: the page itself opens on the free one. */
+const TAPS: Readonly<Record<string, string>> = { jev: 'jev', 'jev-saved': 'jev', llm: 'llm', 'llm-none': 'llm' };
 const SHOTS = process.env['FY_WARDEN_STEP_SHOTS_DIR'];
 
 let browser: Browser;
@@ -88,7 +90,12 @@ for (const viewport of VIEWPORTS)
     for (const scene of CASES) {
       await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-light&case=${scene}`);
       await tab.waitForSelector('[data-onboarding-step="warden.warden"]');
-      await tab.waitForTimeout(600);
+      // Opens on the free card, whatever the case: nothing that costs is chosen beforehand.
+      const opening = await tab.$eval('[data-choice][data-selected="true"]', card => card.getAttribute('data-choice'));
+      expect(opening, `${scene}: the page opens on Rules only`).toBe('rules');
+      const tap = TAPS[scene];
+      if (tap !== undefined) await tab.click(`input[value="${tap}"]`, { force: true });
+      await tab.waitForTimeout(2000);
       // The picture first: a red check below still leaves it to look at.
       if (SHOTS !== undefined)
         await tab.screenshot({ path: join(SHOTS, `warden-${scene}-${viewport.name}.png`), fullPage: true });
@@ -110,7 +117,20 @@ for (const viewport of VIEWPORTS)
       expect(small, `${scene}: every control is a 44px target`).toBe(0);
       if (scene === 'llm') expect(text, `${scene}: a small model is suggested`).toContain('(suggested: small)');
       if (scene === 'llm-none') expect(text).toContain('no account that can run');
-      if (scene === 'jev' || scene === 'llm') expect(text).toContain('TypeSafe AI');
+      if (tap !== undefined) {
+        expect(text, `${scene}: what is sent is behind one line`).toContain('What is sent?');
+        // The key field stands in sight on the screen the person has, without scrolling.
+        const field = await tab
+          .$eval('[data-warden-key] input', input => ({ bottom: input.getBoundingClientRect().bottom }))
+          .catch(() => undefined);
+        if (scene !== 'jev-saved') {
+          expect(field, `${scene}: the key field is drawn`).not.toBeUndefined();
+          expect(field?.bottom ?? 0, `${scene}: the key field is on the first screen`).toBeLessThanOrEqual(
+            viewport.height,
+          );
+        }
+      }
+      if (scene === 'offer') expect(await tab.$('[data-warden-demo]'), 'the offer has no demo box').toHaveLength(0);
     }
     expect(problems, 'no console error').toEqual([]);
     await made.close();

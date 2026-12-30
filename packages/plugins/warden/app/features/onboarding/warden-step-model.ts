@@ -9,15 +9,15 @@
  * nothing else the person (or a hand edit) put in the file moves, and a key goes to the secret store, never into the file.
  */
 
-import type { WardenAccount, WardenConfig, WardenConfigPatch } from '../../wire.ts';
+import { DEFAULT_WARDEN_CONFIG, type WardenAccount, type WardenConfig, type WardenConfigPatch } from '../../wire.ts';
 
 export type WardenChoice = 'rules' | 'jev' | 'llm';
 
 export interface WardenChoiceCopy {
   readonly id: WardenChoice;
   readonly title: string;
-  /** What it costs, one short line. */
-  readonly line: string;
+  /** What it costs, one short line, from the machine's own limits (the defaults before it says otherwise). */
+  readonly cost: (caps: DailyCaps) => string;
   /** What it is FOR, one line. */
   readonly use: string;
   /** The one card marked "Recommended". Marking it picks nothing. */
@@ -28,26 +28,33 @@ export const WARDEN_CHOICES: readonly WardenChoiceCopy[] = [
   {
     id: 'rules',
     title: 'Rules only',
-    line: 'Free.',
-    use: 'Rules see that a ferret stands still and flag it to you.',
+    cost: () => 'Free.',
+    use: 'Rules see that a ferret stands still.',
   },
   {
     id: 'jev',
     title: '+ Jev',
-    line: 'Cheap AI check. $0.50 a day at most.',
+    cost: caps => `Up to ${dollars(caps.jevUsdPerDay)} a day.`,
     use: 'Jev tells a stuck ferret from a slow one.',
   },
   {
     id: 'llm',
     title: '+ LLM investigation',
-    line: 'AI look at the rest. $2 a day at most.',
-    use: 'The LLM Warden finds out why a ferret is stuck and gets it going.',
+    cost: caps => `Up to ${dollars(caps.investigationUsdPerDay)} a day.`,
+    use: 'The LLM Warden finds out why and gets it going.',
     recommended: true,
   },
 ];
 
-/** What the card's one line says: what it costs, then what it is for. */
-export const choiceLine = (copy: WardenChoiceCopy): string => `${copy.use} ${copy.line}`;
+/** The two daily limits the cards name: the machine's own (`GET /v1/warden/config`), never a number written here. */
+export type DailyCaps = Pick<WardenConfig['caps'], 'jevUsdPerDay' | 'investigationUsdPerDay'>;
+
+/** Whole dollars bare, the rest with cents: 2 is "$2", 0.5 is "$0.50". */
+export const dollars = (usd: number): string => (Number.isInteger(usd) ? `${usd}` : `${usd.toFixed(2)}`);
+
+/** What the card's one sentence says: what it is for, then what it costs. The limits are the machine's (the defaults when no file says). */
+export const choiceLine = (copy: WardenChoiceCopy, caps: DailyCaps = DEFAULT_WARDEN_CONFIG.caps): string =>
+  `${copy.use} ${copy.cost(caps)}`;
 
 /** The layers each answer turns on. */
 const LAYERS: Readonly<Record<WardenChoice, { readonly jev: boolean; readonly llm: boolean }>> = {

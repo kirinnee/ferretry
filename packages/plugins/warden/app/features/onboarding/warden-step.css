@@ -192,3 +192,18 @@
   flex-direction: row;
   flex-wrap: wrap;
 }
+
+/* "What is sent?" folds the long words away behind one line. */
+.wd-key__sends summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: var(--font-size-meta, 0.875em);
+  min-height: 44px;
+  padding: 12px 0;
+}
+/* The demo is a small picture, not a box that pushes the key off a phone. */
+@media (max-width: 600px) {
+  .wd-demo {
+    min-height: 72px;
+  }
+}

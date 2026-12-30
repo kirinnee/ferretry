@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
   choiceLine,
+  dollars,
   choiceOf,
   choiceSpends,
   heldLine,
@@ -17,7 +18,26 @@ describe('the Warden step answers', () => {
     expect(WARDEN_CHOICES.map(choice => choice.title)).toEqual(['Rules only', '+ Jev', '+ LLM investigation']);
     expect(choiceLine(WARDEN_CHOICES[0]!)).toContain('stands still');
     expect(choiceLine(WARDEN_CHOICES[1]!)).toContain('Jev tells a stuck ferret from a slow one');
-    expect(choiceLine(WARDEN_CHOICES[2]!)).toContain('finds out why a ferret is stuck and gets it going');
+    expect(choiceLine(WARDEN_CHOICES[2]!)).toContain('finds out why and gets it going');
+  });
+
+  it('says each card as ONE sentence and its price, the prices being the code’s own daily limits', () => {
+    expect(WARDEN_CHOICES.map(copy => choiceLine(copy))).toEqual([
+      'Rules see that a ferret stands still. Free.',
+      'Jev tells a stuck ferret from a slow one. Up to $0.50 a day.',
+      'The LLM Warden finds out why and gets it going. Up to $2 a day.',
+    ]);
+    // The same numbers as the settings the machine ships with, never a number written beside the card.
+    expect(wardenConfig().caps.jevUsdPerDay).toBe(0.5);
+    expect(wardenConfig().caps.investigationUsdPerDay).toBe(2);
+  });
+
+  it('names the machine’s own limits when they are not the defaults', () => {
+    const caps = { jevUsdPerDay: 1.25, investigationUsdPerDay: 10 };
+    expect(choiceLine(WARDEN_CHOICES[1]!, caps)).toContain('Up to $1.25 a day.');
+    expect(choiceLine(WARDEN_CHOICES[2]!, caps)).toContain('Up to $10 a day.');
+    expect(dollars(0.5)).toBe('$0.50');
+    expect(dollars(2)).toBe('$2');
   });
 
   it('marks exactly the full card as Recommended, and no card costs money until it is picked', () => {

@@ -71,7 +71,7 @@ const reasonOf = (cause: unknown): string => (cause instanceof Error ? cause.mes
 /** What Next says, once, when Jev is picked and no key is saved: the answer to it is Next again (or Skip). */
 const NO_KEY_QUESTION = 'No Jev key yet. Go on without one? Press Next to say yes, paste a key above, or press Skip.';
 const NO_KEY_QUESTION_OFFER =
-  'No Jev key yet. Press Save again to go on without one, paste a key above, or press Skip.';
+  'No Jev key yet. Press Save again to go on without one, paste a key above, or choose Rules only.';
 
 /** What the page says when the machine wants a passkey for the save (the shell's own words for a step-up). */
 const STEP_UP_LINE = 'Part of this page needs you to confirm it’s you.';
@@ -290,7 +290,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
             options: WARDEN_CHOICES.map(copy => ({
               id: copy.id,
               title: copy.title,
-              value: choiceLine(copy),
+              value: choiceLine(copy, loaded.config.caps),
               ...(copy.recommended === true ? { badge: 'Recommended' } : {}),
             })),
           },
@@ -307,9 +307,11 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
           setChoice(next as WardenChoice);
         }}
       />
-      <StepDemo>
-        <WardenDemo key={choice} choice={choice} />
-      </StepDemo>
+      {offer === undefined ? (
+        <StepDemo>
+          <WardenDemo key={choice} choice={choice} />
+        </StepDemo>
+      ) : null}
       {choiceSpends(choice) ? <JevKeyField stored={stored} keyUrl={deps.keyUrl} onSave={saveKey} /> : null}
       {choice === 'llm' ? <LlmSection accounts={loaded.accounts} draft={llm} onChange={setLlm} /> : null}
       {held === undefined ? null : (
@@ -334,21 +336,20 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
           )}
         </div>
       ) : null}
-      {choiceSpends(choice) || offer !== undefined ? (
+      {offer !== undefined ? (
         <div className="wd-step__note" data-warden-actions="">
-          {offer === undefined ? null : (
-            <Button variant="primary" busy={saving} busyLabel="Saving…" onClick={() => void confirm()}>
-              Save
-            </Button>
-          )}
+          <Button variant="primary" busy={saving} busyLabel="Saving…" onClick={() => void confirm()}>
+            Save
+          </Button>
+          <Button variant="quiet" onClick={() => void decline()}>
+            No thanks
+          </Button>
+        </div>
+      ) : choiceSpends(choice) ? (
+        <div className="wd-step__note" data-warden-actions="">
           <Button variant="quiet" onClick={() => void skip()}>
             Skip: rules only
           </Button>
-          {offer === undefined ? null : (
-            <Button variant="quiet" onClick={() => void decline()}>
-              No thanks
-            </Button>
-          )}
         </div>
       ) : null}
     </div>

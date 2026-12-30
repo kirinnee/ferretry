@@ -206,16 +206,38 @@ describe('the Warden step page: what it asks and when', () => {
     const text = page.container.textContent ?? '';
     expect(text).toContain('stands still');
     expect(text).toContain('Jev tells a stuck ferret from a slow one');
-    expect(text).toContain('finds out why a ferret is stuck and gets it going');
+    expect(text).toContain('finds out why and gets it going');
     expect(page.container.querySelectorAll('[data-badge]').length).toBe(1);
     expect(page.container.querySelector('[data-choice="llm"] [data-badge]')?.textContent).toBe('Recommended');
     expect(page.container.querySelector('[data-selected="true"]')?.getAttribute('data-choice')).toBe('rules');
+    // Each card is one sentence and its price (the machine's own limits).
+    expect(text).toContain('Rules see that a ferret stands still. Free.');
+    expect(text).toContain('Jev tells a stuck ferret from a slow one. Up to $0.50 a day.');
+    expect(text).toContain('The LLM Warden finds out why and gets it going. Up to $2 a day.');
+    expect(text).not.toContain('Cheap AI check');
+    expect(text).not.toContain('AI look at the rest');
     // The free answer has no key row, no account and no held line.
     expect(page.container.querySelector('[data-warden-key]')).toBeNull();
     expect(page.container.querySelector('[data-warden-llm]')).toBeNull();
     expect(page.container.querySelector('[data-warden-held]')).toBeNull();
     expect(run.events).toEqual(['ready', 'commit']);
     expect(patches).toEqual([]);
+  });
+
+  it('names the limits the machine has, not the defaults, on the cards', async () => {
+    const { page } = await open({ config: { caps: { ...wardenConfig().caps, jevUsdPerDay: 1.25 } } });
+    expect(page.container.textContent).toContain('Up to $1.25 a day.');
+  });
+
+  it('opens with Rules only ticked and NO paid card picked, on a machine with no file and with one', async () => {
+    for (const exists of [false, true]) {
+      const { page, patches } = await open({ exists });
+      expect(page.container.querySelectorAll('[data-selected="true"]').length).toBe(1);
+      expect(page.container.querySelector('[data-selected="true"]')?.getAttribute('data-choice')).toBe('rules');
+      expect(page.container.querySelector('[data-choice="llm"]')?.getAttribute('data-selected')).not.toBe('true');
+      expect(page.container.querySelector('[data-warden-key]')).toBeNull();
+      expect(patches).toEqual([]);
+    }
   });
 
   it('opens on the card the settings already spell, never a paid one that was not chosen', async () => {
@@ -248,6 +270,8 @@ describe('the Jev key on the page', () => {
     const row = must(page.container.querySelector('[data-warden-key]'), 'the key row');
     expect(row.textContent).toContain('Get a Jev key from TypeSafe AI');
     expect(row.querySelector('a')?.getAttribute('href')).toBe('https://keys.example.test/jev');
+    // The long words about what is sent fold away behind one line.
+    expect(row.querySelector('[data-warden-sends] summary')?.textContent).toBe('What is sent?');
     expect(row.querySelector('[data-warden-sends]')?.textContent).toContain(
       'the end of its screen and a short note from the Warden go to TypeSafe AI (Jev), with every stored secret masked',
     );
@@ -509,13 +533,22 @@ describe('Skip is never a dead end', () => {
 });
 
 describe('the one quiet offer', () => {
-  it('draws its own Save, Skip and No thanks, and no step footer is needed', async () => {
+  it('draws two ways out, Save and No thanks, no demo box, and no step footer is needed', async () => {
     const { page, run } = await open({ offer: true, exists: true });
     const labels = [...page.container.querySelectorAll('[data-warden-actions] button')].map(
       button => button.textContent,
     );
-    expect(labels).toEqual(['Save', 'Skip: rules only', 'No thanks']);
+    expect(labels).toEqual(['Save', 'No thanks']);
+    expect(page.container.querySelector('[data-warden-demo]')).toBeNull();
     expect(run.events).toEqual([]);
+  });
+
+  it('the setup page keeps its demo, and its Skip only where a paid card is picked', async () => {
+    const { page } = await open();
+    expect(page.container.querySelector('[data-warden-demo]')).not.toBeNull();
+    expect(page.container.querySelector('[data-warden-actions]')).toBeNull();
+    await pick(page, 'jev');
+    expect(page.container.querySelector('[data-warden-actions] button')?.textContent).toBe('Skip: rules only');
   });
 
   it('No thanks records declined, writes nothing to warden.yaml and closes', async () => {
@@ -532,13 +565,6 @@ describe('the one quiet offer', () => {
     await press(page, 'Save');
     expect(patches).toEqual([{ layers: { jev: true, llm: false } }]);
     expect(answers).toEqual(['saved']);
-    expect(closed()).toBe(1);
-  });
-
-  it('Skip records skipped and closes', async () => {
-    const { page, answers, closed } = await open({ offer: true, exists: true });
-    await press(page, 'Skip');
-    expect(answers).toEqual(['skipped']);
     expect(closed()).toBe(1);
   });
 
