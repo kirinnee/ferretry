@@ -1949,6 +1949,8 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     deck opens, from the rows of the SAME place and filter; an item answered, put off or closed elsewhere drops out, one raised since
     waits for the end of the deck, which offers it.
   - **The end of the deck** (`features/deck/deck-end.ts`, `deck-end.tsx`, `use-deck-lap.ts`) says what is open and never says "empty" while one waits.
+    It is one block a little above the middle: the heading, what else is true, what the last act did with its way back ("Answered: Monday", **Back to it**), and the
+    presses. No X stands beside it: **Back to Inbox** is the way out, and Escape.
     SKIPPED left: "You skipped 3. Look at them again?" with one filled button, **Review skipped**, which starts the deck anew with those alone in the
     order they were shown (swipes and keys work there too), and a quiet **Later** that closes. A skip in the review asks the same question again;
     a pass never starts by itself. Nothing skipped: "Your inbox is empty." and the way back, unless something is put off (below) or open elsewhere, then "All sorted." and
@@ -1976,7 +1978,7 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
   - **What a swipe does** comes from one small object (`features/deck/deck-actions.ts`: left, right, the default time), so a setting
     can replace it later. The times are one pure function each (`later-times.ts`).
   - **Reduced motion** (the system's or Settings › Appearance › Motion) keeps the item still and shows the pill over the middle of it.
-    Focus lands on the next item. Escape on the end of the deck goes back to the list. X goes back to the list: nothing waits in the deck.
+    Focus lands on the next item. Escape on the end of the deck goes back to the list. The item's X goes back to the list: nothing waits in the deck.
 
 - **A machine whose boards could not be read says so on its own line, and why** — "Couldn't read 3 items on Office
   EC2 — the machine hit an error. Trying again." The reason is the last failed read's: `the machine hit an error` (a
