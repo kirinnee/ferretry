@@ -94,16 +94,13 @@ export class PasskeyCeremonyError extends Error {
 
 /**
  * The plain sentence for a failed ceremony at `origin`, the app's own origin, ending with what the
- * browser said when it threw (`browser`, from {@link PasskeyCeremonyError.browser}). A ceremony that was
- * cancelled (dismissed, timed out, or never offered a passkey) ends with no browser words: the person
- * knows what they pressed, and the browser's name for it goes to the console (see `ceremonyError`). Every
- * other kind keeps them, since a person who could not add a passkey needs to see why (owner, 2026-11-18).
+ * browser said when it threw (`browser`, from {@link PasskeyCeremonyError.browser}). EVERY kind ends with the
+ * browser's own words, a cancelled check too: a phone has no console, and the same error is thrown when no prompt
+ * ever appeared (owner, 2026-11-18). A cancelled check's first sentence is short and names no address.
  */
 export function passkeySentence(kind: PasskeyCeremonyError['kind'], origin: string, browser?: BrowserSaid): string {
   const sentence = kindSentence(kind, origin);
-  return browser === undefined || kind === 'cancelled'
-    ? sentence
-    : `${sentence} The browser said: ${saidText(browser)}`;
+  return browser === undefined ? sentence : `${sentence} The browser said: ${saidText(browser)}`;
 }
 
 /** `Name: message.`, or the name alone when the message is empty; always one closed sentence. */
@@ -220,7 +217,7 @@ function ceremonyError(error: unknown): unknown {
   const said = browserSaid(error);
   if (said === undefined || said.name === 'Error') return error;
   if (said.name === 'NotAllowedError' || said.name === 'AbortError') {
-    // The sentence a person reads leaves the browser's words out; they are kept here, once, for whoever looks.
+    // The sentence a person reads ends with them too; here they are kept once more, for whoever looks at the console.
     console.warn(`ferretry: the passkey check ended: ${saidText(said)}`);
     return new PasskeyCeremonyError('cancelled', said);
   }

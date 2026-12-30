@@ -420,16 +420,19 @@ describe('the ceremony’s failures', () => {
 
 describe('passkeySentence of a cancelled check', () => {
   const REFUSED = { name: 'NotAllowedError', message: 'The operation either timed out or was not allowed.' };
+  const FIRST = 'The passkey check did not finish. Try again, or add a passkey from a device that already has access.';
 
-  it('should say it did not finish, short, with no word of the browser and no address', () => {
+  it('should start with one short sentence that names no address, and end with what the browser said, word for word', () => {
     const said = passkeySentence('cancelled', ORIGIN, REFUSED);
 
     should(said).equal(
-      'The passkey check did not finish. Try again, or add a passkey from a device that already has access.',
+      `${FIRST} The browser said: NotAllowedError: The operation either timed out or was not allowed.`,
     );
-    should(said).equal(passkeySentence('cancelled', ORIGIN));
-    should(said).not.match(/browser said|NotAllowedError|timed out or was not allowed/u);
     should(said).not.containEql(ORIGIN);
+  });
+
+  it('should be the short sentence alone when the browser threw nothing (a null result)', () => {
+    should(passkeySentence('cancelled', ORIGIN)).equal(FIRST);
   });
 
   it('should write what the browser said to the console once, and only for a cancelled check', async () => {
@@ -468,7 +471,7 @@ describe('passkeySentence', () => {
     }
   });
 
-  it('should end the sentence with the browser’s own name and message, word for word, when it threw, for every kind but a cancelled check', () => {
+  it('should end the sentence with the browser’s own name and message, word for word, when it threw', () => {
     should(passkeySentence('failed', ORIGIN, { name: 'InvalidStateError', message: 'already registered' })).equal(
       `The browser stopped the passkey at ${ORIGIN} before it finished. The browser said: InvalidStateError: already registered.`,
     );
