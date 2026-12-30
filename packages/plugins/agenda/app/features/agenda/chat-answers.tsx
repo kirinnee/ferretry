@@ -30,7 +30,7 @@ import { useFresh } from '../../hooks/use-fresh.ts';
 import { useGiveAnswer } from '../../hooks/use-give-answer.ts';
 import { forgetKept, peekKept } from '../../hooks/use-kept.ts';
 import { useMayAnswer } from '../../hooks/use-may-answer.ts';
-import { useWaitingTexts, type WaitingText } from '../../hooks/use-waiting-texts.ts';
+import { AGAIN_MS, useWaitingTexts, type WaitingText } from '../../hooks/use-waiting-texts.ts';
 import { onwardTo } from '../../hooks/use-next-item.ts';
 import { type AgendaRound, takesWords } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
@@ -456,9 +456,15 @@ export function ChatAnswers({
   const shown = busy === undefined || rows.some(row => row.id === busy.id) ? rows : [busy, ...rows];
   const daemon = runtime.connection.daemonId;
   const several = rows.length > 1;
-  /** Words stand in the box: told by it at every change, and asked when a second item comes. */
-  const [writing, setWriting] = useState(false);
-  const onWords = useCallback((words: string): void => setWriting(words.trim() !== ''), []);
+  /**
+   * Words stand in the box (0: none): told by it at every change, and asked when a second item comes. It is the half minute the last letter fell in, so that
+   * letters draw this anew no more often than what could not be read may be asked for again.
+   */
+  const [writing, setWriting] = useState(0);
+  const onWords = useCallback(
+    (words: string): void => setWriting(words.trim() === '' ? 0 : 1 + Math.floor(performance.now() / AGAIN_MS)),
+    [],
+  );
   useEffect(() => {
     if (several) onWords(composerQuoteTarget(daemonFerretScope({ daemonId: daemon }, ferret))?.draft() ?? '');
   }, [several, onWords, daemon, ferret]);
@@ -467,7 +473,7 @@ export function ChatAnswers({
   useEffect(() => {
     for (const id of together.split(' ')) cameAt.delete(`${daemon}/${id}`);
   }, [together, daemon]);
-  const texts = useWaitingTexts(runtime, several ? rows : NONE, writing);
+  const texts = useWaitingTexts(runtime, several ? rows : NONE, writing > 0);
   const waits = rows
     .map(
       row =>
