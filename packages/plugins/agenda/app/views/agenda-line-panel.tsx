@@ -20,6 +20,7 @@ import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef,
 import { createPortal } from 'react-dom';
 import type { AskRow } from '../../contract/index.ts';
 import { AgendaDrawer } from '../features/agenda/agenda-drawer.tsx';
+import { AnsweredInChat } from '../components/answered-line.tsx';
 import { ChatAnswers } from '../features/agenda/chat-answers.tsx';
 import { useAskList } from '../hooks/use-ask-list.ts';
 import { useFirstItem } from '../hooks/use-first-item.ts';
@@ -210,14 +211,17 @@ function AgendaLine({
       {answersPlace === null
         ? null
         : createPortal(
-            <ChatAnswers
-              ferret={ferret}
-              onOpen={row => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true })}
-              // Every row counts here, also one whose own card stands in this chat: two waits never show the answers of one.
-              // A list this device only held, or one cut short, does not know that it is the only one.
-              row={read && !list.held && !cut ? onlyWaiting(list.rows) : undefined}
-              runtime={runtime}
-            />,
+            <>
+              <AnsweredInChat ferret={ferret} onBack={({ ask }) => openAgenda({ daemon, ferret, ask, alone: true })} />
+              <ChatAnswers
+                ferret={ferret}
+                onOpen={row => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true })}
+                // Every row counts here, also one whose own card stands in this chat: two waits never show the answers of one.
+                // A list this device only held, or one cut short, does not know that it is the only one.
+                row={read && !list.held && !cut ? onlyWaiting(list.rows) : undefined}
+                runtime={runtime}
+              />
+            </>,
             answersPlace,
           )}
       {drawn && lead !== undefined
