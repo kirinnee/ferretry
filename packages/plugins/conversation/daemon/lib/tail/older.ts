@@ -28,6 +28,7 @@ import type {
   TailVersion,
 } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
+import { replyHitParts } from '../../../contract/reply-line.ts';
 import { quietVoiceText } from '../../../contract/voice-markers.ts';
 import { searchPattern } from '../../../contract/search-pattern.ts';
 import { maskedValue } from '../../seams/masked-body.ts';
@@ -570,6 +571,24 @@ export function snippetOf(text: string, at: number, length: number): string {
 }
 
 /**
+ * What a hit in the OWNER's message shows. A reply to an agenda item is long (the item's question and all its choices stand in it for the ferret):
+ * a match in the words the person typed is shown from those words, and a match only in the question or a choice is still found, shown as that line
+ * with the item's title before it, so it is never read as the person's own words. Any other message is cut around the match, as it always was.
+ */
+function ownerSnippet(words: string, found: RegExpExecArray, pattern: RegExp): string {
+  const reply = replyHitParts(words);
+  if (reply === undefined) return snippetOf(words, found.index, found[0].length);
+  const typed = pattern.exec(reply.words);
+  if (typed !== null) return snippetOf(reply.words, typed.index, typed[0].length);
+  const start = found.index === 0 ? 0 : words.lastIndexOf('\n', found.index - 1) + 1;
+  const end = words.indexOf('\n', found.index);
+  const line = words.slice(start, end === -1 ? words.length : end);
+  const at = found.index - start;
+  const cut = snippetOf(line, at, Math.min(found[0].length, line.length - at));
+  return reply.title === '' ? cut : `${reply.title}: ${cut}`;
+}
+
+/**
  * Search the chat on the Tail's log. The host narrows rows with a cheap text test on what is STORED; this masks each candidate with the
  * secrets known NOW (the way the chat's own rows are masked) and only then decides: a row is a hit only if the words are in the
  * MASKED text, so searching for a secret's value finds nothing, and no snippet holds one.
@@ -601,7 +620,7 @@ export async function searchOf(
         recordId: masked.recordId,
         version: { epoch: masked.version.epoch, seq: masked.version.seq },
         kind: masked.kind,
-        snippet: snippetOf(words, found.index, found[0].length),
+        snippet: masked.kind === 'user' ? ownerSnippet(words, found, pattern) : snippetOf(words, found.index, found[0].length),
         ...(masked.at === undefined ? {} : { at: masked.at }),
       });
     }

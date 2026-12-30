@@ -5,6 +5,7 @@
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { aboutItemText, deliveryText } from '@ferretry/core-asks/contract/v2';
 import { CONVERSATION_EXCHANGE_TEXT_MAX } from '../../../contract/index.ts';
 import {
   handoffDocumentMessage,
@@ -15,6 +16,7 @@ import {
   isWrapperTitle,
   recentExchanges,
   spokenMessages,
+  spokenSources,
   spokenText,
   titleWords,
   truncateText,
@@ -174,6 +176,50 @@ describe('what the owner said', () => {
       { role: 'user', text: 'one' },
       { role: 'assistant', text: 'reply two' },
     ]);
+  });
+});
+
+/** A reply to an agenda item is told to the ferret whole; a list the owner reads shows the one line of what they did (`replyLineOf`). */
+describe('a reply to an agenda item in the owner’s lists', () => {
+  const item = {
+    id: 'A5',
+    title: 'Which bed first',
+    questions: [
+      {
+        question: 'Which bed gets planted first, and with what?',
+        choices: [
+          { id: 'ferns', label: 'Ferns' },
+          { id: 'roses', label: 'Roses' },
+        ],
+      },
+    ],
+  };
+  const pressed = deliveryText('^A5', item.title, { effect: 'choose', choice: 'ferns' }, 'host', undefined, undefined, 'Ferns', item);
+
+  it('should show the last exchanges as the line of what the owner did, and the ferret\'s own words as they were', () => {
+    // Act
+    const exchanges = recentExchanges([user(pressed), assistant('Planting the ferns now.'), user(aboutItemText(item, 'and the roses'))]);
+
+    // Assert
+    should(exchanges).deepEqual([
+      { role: 'user', text: 'Picked "Ferns": Which bed first' },
+      { role: 'assistant', text: 'Planting the ferns now.' },
+      { role: 'user', text: 'and the roses' },
+    ]);
+  });
+
+  it('should give the list row the line for its preview and latest, and a plain message as it was', () => {
+    // Act & Assert
+    should(spokenSources([user('Hello there'), user(pressed)])).deepEqual(['Hello there', 'Picked "Ferns": Which bed first']);
+    should(spokenSources([user('one\ntwo')])).deepEqual(['one\ntwo']);
+  });
+
+  it('should keep the whole text for the title brief the describer reads', () => {
+    // Act
+    const brief = firstSpokenBrief([user(pressed)], 5_000);
+
+    // Assert
+    should(brief).equal(pressed);
   });
 });
 

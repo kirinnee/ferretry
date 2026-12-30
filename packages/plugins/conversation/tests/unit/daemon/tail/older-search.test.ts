@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { aboutItemText } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { TailOlderResult, TailRecord, TailSearchQuery, TailSearchView } from '@ferretry/core-ferrets/contract';
@@ -46,6 +47,42 @@ const depsOf = (search: OlderDeps['search']): OlderDeps => ({
   after: async () => ({ ok: false, why: 'host-down', sentence: 's' }),
   around: async () => ({ ok: false, why: 'host-down', sentence: 's' }),
   record: async () => ({ ok: false, why: 'host-down', sentence: 's' }),
+});
+
+describe('searchOf: a hit in a reply to an agenda item', () => {
+  const item = {
+    id: 'A5',
+    title: 'Which bed first',
+    questions: [
+      {
+        question: 'Which bed gets planted first, and with what?',
+        choices: [
+          { id: 'ferns', label: 'Ferns' },
+          { id: 'tulips', label: 'Tulips' },
+        ],
+      },
+    ],
+  };
+  const hitsFor = async (text: string, q: string): Promise<readonly string[]> => {
+    const found = await searchOf(depsOf(async () => view([record(3, { kind: 'user', text })])), 'f1', { q, who: 'all', tools: false }, masks);
+    if (!found.ok) throw new Error('refused');
+    return found.value.hits.map(hit => hit.snippet);
+  };
+
+  test('a match in the words the person typed is shown from those words', async () => {
+    const text = aboutItemText(item, 'only the front row please');
+    expect(await hitsFor(text, 'front row')).toEqual(['only the front row please']);
+  });
+
+  test('a match only in the question or a choice is still found, shown as that line with the title before it', async () => {
+    const text = aboutItemText(item, 'only the front row please');
+    expect(await hitsFor(text, 'tulips')).toEqual(['Which bed first: The choices: Ferns | Tulips']);
+    expect(await hitsFor(text, 'planted first')).toEqual(['Which bed first: What you asked: Which bed gets planted first, and with what?']);
+  });
+
+  test('a message that is no reply is cut around the match as it always was', async () => {
+    expect(await hitsFor('we planted tulips', 'tulips')).toEqual(['we planted tulips']);
+  });
 });
 
 describe('searchOf: the daemon masks, then matches', () => {
