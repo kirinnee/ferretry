@@ -487,6 +487,56 @@ for (const [width, wide] of [
       }),
   );
 
+/**
+ * THE BOXES OF A NOTICE STAND WHOLE (owner, 28 Dec: "keep it there, and dont cut off with elipsis, we want to read the full thing"): "What this is about" and
+ * "Context" of an item a program raised show all their words, with no "More", up to ten lines; only a wall of text over ten lines keeps a fold, with its "More".
+ */
+for (const [width, wall] of [
+  [390, false],
+  [1280, false],
+  [390, true],
+] as const)
+  check(`the boxes of a notice stand whole up to ten lines, and a wall keeps its fold, at ${width}${wall ? ' (a wall)' : ''}`, () =>
+    scene.open({ width, scheme: 'light' }, async (page, run) => {
+      await run.goto(`/?theme=studio-light&item=6${wall ? '&wall=1' : ''}`);
+      await page.waitForSelector('[data-ask-part="about"]');
+      await settled(page);
+      const seen = await page.evaluate(() =>
+        ['about', 'background'].map(part => {
+          const box = document.querySelector(`[data-ask-part="${part}"]`);
+          const text = box?.querySelector<HTMLElement>('.fy-ask-part__text');
+          const line = Number.parseFloat(getComputedStyle(text?.querySelector('p') ?? document.body).lineHeight);
+          return {
+            part,
+            there: text !== null && text !== undefined,
+            cut: text === null || text === undefined ? null : text.scrollHeight > text.clientHeight + 1,
+            more: box?.querySelector('[data-ask-more-words]') !== null,
+            lines: text === null || text === undefined ? 0 : Math.round(text.clientHeight / line),
+          };
+        }),
+      );
+      expect(seen.every(each => each.there), 'both boxes are drawn').toBe(true);
+      if (wall) {
+        expect(
+          seen.map(each => [each.part, each.cut, each.more, each.lines <= 11]),
+          'a wall of text over ten lines keeps its fold and its More',
+        ).toEqual([
+          ['about', true, true, true],
+          ['background', true, true, true],
+        ]);
+      } else {
+        expect(
+          seen.map(each => [each.part, each.cut, each.more]),
+          `the words stand whole, no More (${JSON.stringify(seen.map(each => each.lines))} lines)`,
+        ).toEqual([
+          ['about', false, false],
+          ['background', false, false],
+        ]);
+      }
+      expect(run.errors).toEqual([]);
+    }),
+  );
+
 for (const [width, wide, column] of [
   [390, '', 'all'],
   [1280, '', 'all'],
