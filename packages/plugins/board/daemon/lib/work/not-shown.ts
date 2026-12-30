@@ -27,8 +27,6 @@ export interface YesQuestion {
    * item it stands on, and that item was not written since.
    */
   readonly stands: 'seen' | 'alone' | 'rests';
-  /** Only an item shows it: the ferret that leads its task has to be the one that is known for it. */
-  readonly onItemOnly: boolean;
 }
 
 /** How the ferret that leads the task stands. */
@@ -117,10 +115,18 @@ export class NotShown {
   /** When each open question was last seen on an item, or went to another lead: what came before that is over. Kept while the daemon runs; after a start the time it was asked counts. */
   private readonly lastSeen = new Map<string, number>();
 
+  /** One look at a time: the clock's and one after a task changed hands say nothing twice. */
+  private looking: Promise<void> = Promise.resolve();
+
   constructor(private readonly ports: NotShownPorts) {}
 
-  /** On the Board's clock. It never rejects: what fails is tried again the next time. */
+  /** On the Board's clock, and when a task has another lead. It never rejects: what fails is tried again the next time. */
   async look(): Promise<void> {
+    this.looking = this.looking.then(async () => await this.once());
+    await this.looking;
+  }
+
+  private async once(): Promise<void> {
     try {
       const open = await this.ports.questions.open();
       const here = new Set(open.map(question => question.id));
@@ -140,8 +146,9 @@ export class NotShown {
     const task = await this.ports.get(question.task);
     // One whose task is dropped or gone is taken back elsewhere (`dropped-asks.ts`).
     if (task === undefined || task.dropped !== null) return;
-    // The task was handed on: the question goes to an item of the ferret that leads it now. Where it stands then is read at the next look.
-    if (question.onItemOnly && (await this.ports.questions.ledBy(question, task))) {
+    // The task was handed on, or the question is one of before this rule: it goes to an item of the ferret that leads the task now, when one names it. Where it
+    // stands then is read at the next look.
+    if (await this.ports.questions.ledBy(question, task)) {
       this.lastSeen.set(question.id, this.ports.nowMs());
       return;
     }

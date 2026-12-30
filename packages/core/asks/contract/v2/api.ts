@@ -197,8 +197,9 @@ export interface AsksApiV2 {
     ferret?: string,
   ): Promise<AskId>;
   /**
-   * Who leads the thing of an open question NOW (the task was handed on): the question leaves the item of the ferret that led it and stands on one of the new
-   * lead's, or of a lead above it, in the same write. It asks nothing and closes nothing, and the same said again is nothing. `true`: something changed.
+   * Another ferret leads the work an open question is about: from now on the question stands on an item of `leads.ferret`, else on one of `leads.alsoOn`
+   * (nearest first, as when it was raised), and leaves the item of whoever led it before, in one write. It is found by the raiser's own key. Nothing is asked and
+   * nothing is closed, and saying it again changes nothing, so a clock may call it. Answers whether anything changed: not for a question that is over.
    */
   leadsNow?(
     raiseKey: string,

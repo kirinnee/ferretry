@@ -45,7 +45,6 @@ const QUESTION: YesQuestion = {
   version: 2,
   askedAt: ASKED,
   stands: 'alone',
-  onItemOnly: true,
 };
 
 const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = resting(0), task?: Partial<Task>) => {
@@ -156,11 +155,10 @@ describe('the second word and the notice', () => {
     expect(w.did).toEqual(['notice A12 F3 runs=true']);
   });
 
-  test('a question from before this rule is handed to nobody', async () => {
-    const w = world([{ ...QUESTION, stands: 'seen', onItemOnly: false }]);
-    w.held.moved = true;
-    await w.rule.look();
-    expect([w.did, w.kept]).toEqual([[], [[]]]);
+  test('two looks at once say one word', async () => {
+    const w = world([QUESTION]);
+    await Promise.all([w.rule.look(), w.rule.look()]);
+    expect(w.did.map(each => each.split(' ')[0])).toEqual(['note', 'tell']);
   });
 
   test('a task that is dropped, or gone, gets nothing', async () => {

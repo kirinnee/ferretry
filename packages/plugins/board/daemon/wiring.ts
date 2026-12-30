@@ -449,6 +449,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     unseen,
     answered: async task => await answers.judgeAgain(task),
     dropped: async task => await droppedAsks.over(task),
+    adopted: async () => await notShown.look(),
     broughtBack: async task => await backAgain(task),
     rounds,
     changes: {

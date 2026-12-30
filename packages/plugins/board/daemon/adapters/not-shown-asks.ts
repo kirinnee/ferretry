@@ -41,10 +41,16 @@ export class NotShownAsks implements Pick<NotShownPorts, 'questions'> {
       const about = parse(entryOfKey((await this.asks.show(row.id))?.raiseKey ?? ''));
       if (about === undefined) continue;
       const read = await this.asks.readAgenda?.(row.id);
-      const onItemOnly = read?.onItemOnly === true;
-      const stands = !onItemOnly ? 'seen' : read.on === undefined ? 'alone' : read.rests === true ? 'rests' : 'seen';
+      const stands =
+        read?.on !== undefined
+          ? read.rests === true
+            ? 'rests'
+            : 'seen'
+          : read?.onItemOnly === true
+            ? 'alone'
+            : 'seen';
       const askedAt = Date.parse(row.at);
-      open.push({ id: row.id, of, task: about.id, version: about.version, askedAt, stands, onItemOnly });
+      open.push({ id: row.id, of, task: about.id, version: about.version, askedAt, stands });
     }
     return open;
   }

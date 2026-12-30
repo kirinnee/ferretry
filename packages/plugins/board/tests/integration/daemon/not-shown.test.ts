@@ -257,11 +257,13 @@ describe('a plan no item shows', () => {
     await w.host.stop();
   });
 
-  test('a question from before this rule stands alone as it did', async () => {
+  test('a question from before this rule stands alone, in sight, as it did, and Asks hears whose item may hold it', async () => {
     const w = await world();
     w.metas.delete(w.question.id);
+    w.led.clear();
     await w.later(70);
     expect([await w.words(), w.notices().length, w.plans()]).toEqual([[], 0, ['open']]);
+    expect([...w.led]).toEqual([[w.question.raiseKey ?? '', { ferret: LEAD, alsoOn: ['f0'] }]]);
     await w.host.stop();
   });
 
