@@ -206,6 +206,22 @@ describe('an attachment to a kept job, as the gate sees it', () => {
       );
 
       should(known(`${run('a')} & ${run('b')}`, 'fy job run --name a', 'fy job run --name b')).deepEqual(FREE);
+      // Each stage of a pipe is a call of its own, and all of them run at once.
+      const [a, b] = ['fy job run --name a -- make a', 'fy job run --name b -- make b'];
+      should(known(`${run('a')} | ${run('b')} && ${run('c')}`, a, b)).deepEqual(HELD);
+      should(known(`${run('a')} | ${run('b')}`, a, b)).deepEqual(FREE);
+      // One that a hook of the person started stands in no command of the shell.
+      should(known(`${run('a')} && ${run('b')}`, a, 'fy job run --name hook -- watch')).deepEqual(HELD);
+      should(known(`${run('a')} && ${run('a')}`, a)).deepEqual(HELD);
+      should(known("fy job run --name 'a' -- make", 'fy job run --name=a -- make')).deepEqual(FREE);
+      // Without a name it is known by the job's own command; a pipe in that command is no stage of the shell's.
+      const [make, test] = ["fy job run -- 'make | tee log'", 'fy job run -- "bun test"'];
+      should(known(make, 'fy job run -- make | tee log')).deepEqual(FREE);
+      should(known(`${make} && ${test}`, 'fy job run -- make | tee log')).deepEqual(HELD);
+      should(known(`${make} && ${test}`, 'fy job run -- make | tee log', 'fy job run -- watch')).deepEqual(HELD);
+      // A name is enough: the shell has put the value where the variable stood.
+      should(known('fy job run --name a -- "cd $DIR && make"', 'fy job run --name a -- cd /w && make')).deepEqual(FREE);
+      should(known('fy job run -- "cd $DIR && make"', 'fy job run -- cd /w && make')).deepEqual(HELD);
       // One that waits to look at a job again loses a view, not the job.
       should(known(`${run('a')}; fy job attach b`, 'fy job run --name a')).deepEqual(FREE);
     });

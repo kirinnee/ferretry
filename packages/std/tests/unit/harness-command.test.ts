@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { claudeCommandUnderWay, claudeToolShellPayload, commandLabel } from '../../src/harness-command.ts';
-import { isJobAttachCommand } from '../../src/harness-process.ts';
+import { isJobAttachCommand, startedJob } from '../../src/harness-process.ts';
 
 /** The wrapper strings are the REAL ones the two harnesses spawn (Claude Code 2.1.317, Codex `bash -lc`). */
 
@@ -163,6 +163,22 @@ describe('claudeCommandUnderWay', () => {
       "zsh -c eval 'ls' < /dev/null && pwd -P >| /tmp/claude-99ff-cwd",
     ];
     should(cases.map(claudeCommandUnderWay)).deepEqual(cases.map(() => undefined));
+  });
+});
+
+describe('startedJob', () => {
+  it('should answer the same for a call as it was typed and for the process it became', () => {
+    for (const [typed, process, job] of [
+      ["fy job run --name 'a' -- 'cd /w && make'", 'bun /w/fy.ts job run --name a -- cd /w && make', 'a'],
+      ['fy job run --name=a -s me -- make', 'fy job run --name a -s me -- make', 'a'],
+      ["fy job run -- 'make  --name b'", 'fy job run -- make  --name b', '-- make--nameb'],
+    ] as const)
+      should([typed, process].map(words => startedJob(words, 'fy'))).deepEqual([job, job]);
+  });
+
+  it('should answer nothing for a call that starts no job', () => {
+    for (const words of ['fy job attach a', 'fy job ls', 'echo fy job run --name a -- make', 'make'])
+      should(startedJob(words, 'fy')).be.undefined();
   });
 });
 
