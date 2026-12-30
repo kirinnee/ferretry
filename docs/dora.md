@@ -15,7 +15,7 @@ never before (it reads transcripts). Closed again, its line keeps the length and
 | who started whom, the archived ferrets too            | Usage (`UsageApi.helpersUnder`)                                 |
 | what the owner was asked, and when they answered      | Asks                                                            |
 
-Without Usage only the clock is known: the time a ferret held the task is "not known", and there is no money.
+Without Board it rests: there is no task to say anything about, and Board is switched off in one step. Without Usage only the clock is known: the time a ferret held the task is "not known", and there is no money.
 
 ## The rules
 

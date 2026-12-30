@@ -15,14 +15,15 @@ const taskIn = (text: string | undefined): TaskId => {
 /** DORA (daemon half): two reads, worked out when they are asked for. No state, no job, no hook. */
 export default implementDaemon(manifest, {
   build: ({ needs, uses, kernel }) => {
+    const board = () => uses.board.current();
     const wishes = new WishReader({
-      board: needs.board,
+      board,
       ferrets: needs.ferrets,
       asks: needs.asks,
       usage: () => uses.usage.current(),
       nowMs: () => kernel.clock.nowMs(),
     });
-    const weeks = new WeeksReader({ board: needs.board, asks: needs.asks, nowMs: () => kernel.clock.nowMs() });
+    const weeks = new WeeksReader({ board, asks: needs.asks, nowMs: () => kernel.clock.nowMs() });
     return {
       routes: serveEndpoints(DoraEndpoints, {
         wish: async ({ params }) => await wishes.read(taskIn(params.taskId)),

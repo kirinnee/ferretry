@@ -25,10 +25,10 @@ const world = (
   const row = askRow('A1', 6);
   const reader = new WeeksReader({
     nowMs: () => ms(10),
-    board: {
+    board: () => ({
       card: async id => tasks.find(task => task.id === id),
       ...(options.off === true ? {} : { doneSince: async () => ({ tasks, cut: options.cut === true }) }),
-    },
+    }),
     asks: {
       find: async ({ in: scope }: { readonly in: string }) => {
         finds.push(scope);

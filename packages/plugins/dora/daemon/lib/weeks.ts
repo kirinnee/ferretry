@@ -7,7 +7,8 @@ import { readAsked } from './asked.ts';
 import { cameBackOf, endOf, startOf } from './story.ts';
 
 export interface WeeksDeps {
-  readonly board: Pick<BoardApi, 'card' | 'doneSince'>;
+  /** `undefined`: Board is off, so there is no task to ask about. */
+  readonly board: () => Pick<BoardApi, 'card' | 'doneSince'> | undefined;
   readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'readAgenda'>;
   readonly nowMs: () => number;
 }
@@ -68,12 +69,14 @@ export class WeeksReader {
   constructor(private readonly deps: WeeksDeps) {}
 
   async read(id: TaskId): Promise<Weeks> {
-    if (this.deps.board.doneSince === undefined)
+    const board = this.deps.board();
+    if (board === undefined) throw new ApiError(503, 'Board is off, so there are no tasks.', 'plugin_unavailable');
+    if (board.doneSince === undefined)
       throw new ApiError(503, 'This Board cannot list what was finished.', 'plugin_unavailable');
-    const project = (await this.deps.board.card(id))?.projectId;
+    const project = (await board.card(id))?.projectId;
     if (project === undefined) throw new ApiError(404, `There is no task ${id}.`, 'not_found');
     const now = this.deps.nowMs();
-    const done = await this.deps.board.doneSince(project, now - WEEKS_LIMITS.weeks * WEEK_MS);
+    const done = await board.doneSince(project, now - WEEKS_LIMITS.weeks * WEEK_MS);
     const wishes = done.tasks.filter(({ parent }) => parent === null);
     const ended: Ended[] = [];
     let short = false;

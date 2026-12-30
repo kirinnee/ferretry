@@ -16,9 +16,8 @@ const world = (board = {}) => {
   for (const id of [LEAD, BUILDER]) ferrets.add({ id: id as FerretId });
   return {
     plugins: [daemon],
-    fakes: {
-      ferrets,
-      asks: new StubAsksV2(),
+    fakes: { ferrets, asks: new StubAsksV2() },
+    uses: {
       board: {
         ...fakeBoard(),
         family: async (id: string) => (id === 'F1' ? { task: builtTask('F1'), below: [], cut: false } : undefined),
@@ -53,7 +52,8 @@ describe('the two routes', () => {
   });
 
   test('with an older Usage beside it the clock is still said', async () => {
-    const host = await testHost({ ...world(), uses: { usage: fakeUsage() } } as never);
+    const { uses, ...rest } = world();
+    const host = await testHost({ ...rest, uses: { ...uses, usage: fakeUsage() } } as never);
     expect((await host.request('GET', PATH)).json<Wish>().notes.join(' ')).toContain('are not known');
     await host.stop();
   });
@@ -65,11 +65,22 @@ describe('the two routes', () => {
   });
 });
 
-test('it is on by itself, needs no Usage to stand, stores nothing and runs nothing by itself', () => {
+test('with Board off it rests: the route says so and nothing else changes', async () => {
+  const { uses: _, ...rest } = world();
+  const host = await testHost(rest as never);
+  for (const path of [PATH, `${PATH}/weeks`]) {
+    const answer = await host.request('GET', path);
+    expect(answer.status).toBe(503);
+    expect(JSON.stringify(answer.json())).toContain('Board is off');
+  }
+  await host.stop();
+});
+
+test('it is on by itself, needs no Usage and no Board to stand, stores nothing and runs nothing by itself', () => {
   expect(manifest.core).toBe(false);
   expect('startsOff' in manifest && manifest.startsOff === true).toBe(false);
-  expect(Object.keys(manifest.needs)).toEqual(['board', 'ferrets', 'asks']);
-  expect(Object.keys(manifest.uses)).toEqual(['usage']);
+  expect(Object.keys(manifest.needs)).toEqual(['ferrets', 'asks']);
+  expect(Object.keys(manifest.uses)).toEqual(['board', 'usage']);
   expect(manifest.actions.routes.map(({ key }) => key)).toEqual([
     'GET /v1/dora/tasks/:taskId',
     'GET /v1/dora/tasks/:taskId/weeks',
