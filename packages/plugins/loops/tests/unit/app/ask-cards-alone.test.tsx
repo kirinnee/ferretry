@@ -55,6 +55,20 @@ describe('the quiet line of a watch its ferret started for itself', () => {
     }
   });
 
+  test('a watch that only looks says it reads the file or the page, not that it runs', async () => {
+    for (const [kind, target, said] of [
+      ['file', 'logs/shop.txt', 'it reads the file logs/shop.txt'],
+      ['http', 'https://example.com/shop', 'it reads the page https://example.com/shop'],
+    ] as const) {
+      const row = watchRow({ approval: 'approved', startedAlone: true }, target);
+      const spec = { ...row.spec, probe: { ...row.spec.probe, kind }, rules: [{ kind: 'changed' as const }] };
+      const { client } = fakeClient({ [WATCH]: () => ({ ...row, spec }) });
+      expect((await draw(client)).querySelector('[data-alone-line]')?.textContent).toContain(said);
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
   test('Stop stops exactly the start that was shown (its digest), and the card reads again', async () => {
     let state = 'active';
     const { client, sent } = fakeClient({
