@@ -2513,6 +2513,7 @@ route	GET /v1/warden/command-refusals
 route	GET /v1/warden/config
 route	GET /v1/warden/dialog/rules
 route	GET /v1/warden/report
+route	GET /v1/warden/setup-answer
 route	GET /v1/warden/status
 route	GET /v1/warden/stops
 route	GET /v1/warden/verdicts
@@ -2560,6 +2561,7 @@ route	PATCH /v1/security
 route	PATCH /v1/usage/budget
 route	PATCH /v1/usage/pricing
 route	PATCH /v1/warden/config
+route	PUT /v1/warden/setup-answer
 route	plugin_ask
 route	plugin_tool_call
 route	plugin_tools_list
