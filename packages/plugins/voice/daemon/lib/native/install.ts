@@ -3,6 +3,8 @@ import { wasStopped } from './stopped.ts';
 
 /** Which engine an install ended on. */
 export type RuntimeKind = 'native' | 'wasm';
+/** Every engine that decodes on a speech thread: those two, and TinyASR. */
+export type SpeechKind = RuntimeKind | 'tiny';
 
 /**
  * The native engine would not start on this machine: its message is what a person is told (a missing library, a wrong

@@ -1,5 +1,6 @@
 import { jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
 import type { ReplySpeakerApi, VoiceEngineApi } from '../../../contract/index.ts';
+import { languageOf } from '../engine/old-page.ts';
 import type { Stay } from '../engine/stay.ts';
 import type { VoiceStreamDeps } from './accept.ts';
 import { codeOf } from './refusals.ts';
@@ -32,14 +33,15 @@ export function warmRoutes({ engine, reply, log, pressed, stay }: WarmDeps) {
   };
   let running = false;
   return {
-    'POST /v1/voice/warm': async () => {
+    'POST /v1/voice/warm': async call => {
       pressed?.();
-      const loading = (await engine.view()).state === 'ready';
+      const language = languageOf(call);
+      const loading = (await engine.view(language)).state === 'ready';
       if (loading && !running) {
         running = true;
         stay?.opening();
         void Promise.all([
-          load('speech', () => engine.warm()),
+          load('speech', () => engine.warm(language)),
           load('reply', async () => {
             if ((await reply.view()).state === 'ready') await reply.warm({ early: true });
           }),
