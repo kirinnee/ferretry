@@ -1455,6 +1455,19 @@ leads to the other. The shape is the one of
   the other's topic when that is another open one (a ferret's own item only when it names its task and the owner has said nothing on it yet, so no word of theirs counts for other work), the two name each other (`beside` on both reads), and the answer of the command says so. Their version does not move, so a press on its way still
   counts. `--same` says that both ask the same: then an open question of the ferret's own closes as withdrawn, never as answered, and stands whole in the tab (one of another ferret only when that one is below it or ended for good: a stopped one still wants its answer); only while the other still waits for
   the owner, else it stays open.
+- **A lead's own question stands with another lead's** (`fy agenda merge A9 --into A7 --same --why "…"`, A9 its own and A7 another lead's of the same known project; `standing-items.ts`,
+  `standing-pass.ts`). The owner is asked once and both ferrets hear the answer.
+  - **What may.** Two plain items: both ask, or both only tell and wait for a Got it (never one of each: one press would mean two things); open, waiting for the owner, no Request, no question of the program, none a yes hangs on, and nothing about money, deleting or going public (`isHeavy`: what
+    follows and the options by `saysHeavy`; the title of a question only for a sum, something deleted or something public; the title of one that only tells is not read). The owner said nothing on A9 yet. Never the other way round, never by a helper. Without `--same` it is refused with the sentence that adds it; a ferret that stopped
+    less than 72 hours ago, no room for the tab, and a fourth question on one item are refused, and A9 stays as it is.
+  - **What the owner sees.** A9 as a tab of A7, with its words, its options and whose it is, every known secret value masked. The title, the question and the buttons of A7 are unchanged. A rewrite of A7 keeps the tab.
+  - **What the ferret of A9 hears.** The very text the ferret of A7 gets, in the same commit, under a line that says whose item it is and that it is no yes for its own tasks, plans or topics. It is
+    a message of the other ferret, held: it starts nobody and never counts as the owner's word. The first answer (their own words too), or "Not needed", ends the standing; a line added to that answer is told too. What they ask
+    back is told and the question goes on standing; a Later is not told.
+  - **When nobody answers there** (A7 is withdrawn, finished without an answer, closed by a lead or because the owner stopped its ferret, made a Request or given a yes to carry), A9 is open again by itself, once, on its own topic, and its ferret is told. In a chain the item
+    next to the closed end opens, and what stood with it goes on standing with it.
+  - **How it is kept.** The `joined` fact holds `stands: { heard }`, the number of the newest act of the owner that was told. A pass at the start and every 30 seconds tells what an older build took and opens what nobody
+    answered; its one read finds only what is due, by the ending `+stands` of the mark. Gap: a line added to an answer while an older build runs is told only to the ferret of A7.
 - **Writing on the old number.** A ferret is told where to write now. A reply or a line of the owner goes to the end of the chain and to its ferret, once: the ferret gets the ordinary
   reply about the OLD item, whose title says where it went (`… (joined into ^A3)`), and on the other item only what the owner typed stands as the owner’s, and the Board does not count it for that item's task. The ferret that asked there hears of it too. What the owner
   types beside "Not needed" on a page from before the join goes the same way.
