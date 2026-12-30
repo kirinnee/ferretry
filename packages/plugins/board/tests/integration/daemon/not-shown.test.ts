@@ -239,6 +239,25 @@ describe('a plan no item shows', () => {
     await w.host.stop();
   });
 
+  test('while not every ferret is read Asks hears nothing about who leads: the question stays on the item of the lead above', async () => {
+    const w = await world();
+    const before = w.led.get(w.question.raiseKey ?? '');
+    expect(before).toEqual({ ferret: LEAD, alsoOn: ['f0'] });
+    const calls: unknown[] = [];
+    const { set } = w.led;
+    w.led.set = (key, leads) => {
+      calls.push(leads);
+      return set.call(w.led, key, leads);
+    };
+    Object.assign(w.ferrets, { rosterComplete: async () => false });
+    await w.later(1);
+    expect(calls).toEqual([]);
+    Object.assign(w.ferrets, { rosterComplete: async () => true });
+    await w.later(1);
+    expect(calls).toEqual([before]);
+    await w.host.stop();
+  });
+
   test('a person has the task now: nobody shows it, so the notice comes at once', async () => {
     const w = await world();
     await w.store.write(w.id as never, async current => ({

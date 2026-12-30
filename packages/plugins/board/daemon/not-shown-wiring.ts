@@ -26,5 +26,10 @@ export const notShownWiring = ({ asks, above, ferrets, ...ports }: NotShownNeeds
       return undefined;
     }
   };
-  return new NotShown({ ...ports, questions: new NotShownAsks(asks, above).questions, lead });
+  /** Before every record is read a ferret seems to have no lead above it: that is not known, not none. */
+  const known: LeadsAbove = async ferret => {
+    if ((await ferrets.rosterComplete?.()) === false) throw new Error('not every ferret is read yet');
+    return await above(ferret);
+  };
+  return new NotShown({ ...ports, questions: new NotShownAsks(asks, known).questions, lead });
 };
