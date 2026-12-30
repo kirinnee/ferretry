@@ -141,8 +141,10 @@ export {
   hungThingOf,
   nothingPressed,
   PRESS_FIRST,
+  questionBackLine,
   shownNoMore,
   WORDS_FIRST,
+  withoutQuestionBackLine,
 } from './hung.ts';
 export {
   FerretRequestSchema,

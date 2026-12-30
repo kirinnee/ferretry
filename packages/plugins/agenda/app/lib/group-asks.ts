@@ -34,12 +34,15 @@ export interface AskGroup {
   readonly rows: readonly AskRow[];
 }
 
-/** An agenda item the owner answered, open again only because its ferret wrote something on it. */
-export const hasNewAnswer = (row: Pick<AskRow, 'type' | 'waiting'>): boolean =>
-  row.type === 'agenda' && row.waiting === 'ferret';
+/**
+ * An agenda item the owner answered, open again only because its ferret wrote something on it: a RESULT to read, which asks nothing (its round is a Got it).
+ * One that waits on its ferret and still asks something is one he wrote about, or asked something back on: nobody has answered it, and it is not a result.
+ */
+export const hasNewAnswer = (row: Pick<AskRow, 'type' | 'waiting' | 'gotIt'>): boolean =>
+  row.type === 'agenda' && row.waiting === 'ferret' && row.gotIt !== undefined;
 
 /** The group one open row belongs to; none for a topic, which asks for nothing. */
-export const groupOf = (row: Pick<AskRow, 'type' | 'waiting' | 'noticeAs'>): GroupId | undefined => {
+export const groupOf = (row: Pick<AskRow, 'type' | 'waiting' | 'noticeAs' | 'gotIt'>): GroupId | undefined => {
   if (row.type === 'topic' || row.noticeAs === 'seen') return undefined;
   // One that waits on its ferret is the result of an item he had answered: it is there to be read.
   if (row.type === 'notice' && (row.noticeAs !== 'counts' || row.waiting === 'ferret')) return 'info';

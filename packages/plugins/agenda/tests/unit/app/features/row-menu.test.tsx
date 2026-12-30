@@ -149,8 +149,9 @@ describe('what the menu offers', () => {
       row(1, { type: 'notice' }),
       row(2, { waiting: 'snoozed', snoozedUntil: '2099-01-01T17:00:00.000Z' }),
       row(3, { waiting: 'ferret' }),
-      agenda(4, { waiting: 'ferret' }),
+      agenda(4, { waiting: 'ferret', gotIt: 'first' }),
       row(5, { type: 'permission', raisedBy: 'daemon', raiser: 'accounts' }),
+      agenda(6, { waiting: 'ferret' }),
     ]);
     const offered = async (id: string) => {
       await more(root, id);
@@ -174,6 +175,9 @@ describe('what the menu offers', () => {
     ]);
     expect(await offered('A4'), 'answered: it only has new words').toEqual(['open', 'reference', 'link']);
     expect(await offered('A5'), 'its own card has its own No').toEqual(['open', 'reference', 'link']);
+    expect(await offered('A6'), 'he asked back and it is on it: nothing to put off, and he may still close it').toEqual(
+      ['open', 'reference', 'link', 'not-needed'],
+    );
   });
 
   it('is nothing at all for a list this device only held: it is read-only, and a tap still opens an item', async () => {

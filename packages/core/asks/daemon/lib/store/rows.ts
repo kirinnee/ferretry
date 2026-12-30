@@ -68,7 +68,7 @@ export type AskListDb = Pick<
 
 /** How many rounds an agenda item whose round is a Got it has; null for every other ask. One lookup by primary key a row. */
 export const GOT_IT_ROUNDS =
-  "(SELECT json_array_length(o.body_json, '$.rounds') FROM ask_objects o WHERE o.ask_id = asks.id AND o.action = 'got-it') AS got_it_rounds";
+  "(SELECT CASE WHEN asks.waiting = 'ferret' AND EXISTS (SELECT 1 FROM ask_acts c WHERE c.ask_id = asks.id AND c.effect = 'needs-info' AND (c.by = 'host' OR c.by LIKE 'device:%') AND c.seq > COALESCE((SELECT max(x.seq) FROM ask_acts x WHERE x.ask_id = asks.id AND x.effect <> 'needs-info'), 0)) THEN NULL ELSE json_array_length(o.body_json, '$.rounds') END FROM ask_objects o WHERE o.ask_id = asks.id AND o.action = 'got-it') AS got_it_rounds";
 
 /** When a ferret's open notice got its last words (each writing of them is one `ask_versions` row); null for every other ask. One lookup by primary key a row. */
 export const SAID_AT =

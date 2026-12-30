@@ -20,7 +20,7 @@ describe('what the chip says', () => {
   });
 
   it('counts a new answer apart from what needs the owner', () => {
-    const answer = { type: 'agenda', waiting: 'ferret' } as const;
+    const answer = { type: 'agenda', waiting: 'ferret', gotIt: 'first' } as const;
     expect(said([row(1, answer)])).toEqual({ words: ['1 new answer'], tone: 'quiet' });
     expect(said([row(1, answer), row(2, answer), row(3)]).words).toEqual(['1 needs you', '2 new answers']);
   });
@@ -29,7 +29,7 @@ describe('what the chip says', () => {
     const drawn = (...rows: Parameters<typeof groupAsks>[0]) =>
       chipCount(groupAsks(rows), false).shown.map(part => part.text);
     const resting = [row(1, { waiting: 'ferret' }), row(2, { waiting: 'snoozed' }), row(3, { type: 'notice' })];
-    expect(drawn(...resting, row(4), row(5, { type: 'agenda', waiting: 'ferret' }))).toEqual([
+    expect(drawn(...resting, row(4), row(5, { type: 'agenda', waiting: 'ferret', gotIt: 'first' }))).toEqual([
       '1 needs you',
       '1 new answer',
     ]);

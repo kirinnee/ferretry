@@ -38,6 +38,7 @@ import {
   requireOwner,
 } from '../../../contract/v2/index.ts';
 import { ferretOf } from '@ferretry/core-gate/contract';
+import { z } from 'zod';
 import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
 import { refuseTopicWhileOff, type TopicsOn } from '../topics-off.ts';
 import { type RefuseRaise, raiseRefusal, wordsOfAgenda, wordsOfItem } from '../background-raise.ts';
@@ -52,6 +53,9 @@ import { parseBody } from './body.ts';
 import { actorId, refusal, requestIdOf } from './ask-routes.ts';
 
 type Call = CallContext;
+
+/** What the ferret writes on the item (`fy agenda reply`): its words, nothing else. Kept here: it is the door's own and no other part reads it. */
+const ItemReplySchema = z.strictObject({ text: z.string().min(1).max(4_000) });
 
 const notThere = (): never => {
   throw new NoEffectError(404, 'not found', 'not-found');
@@ -386,6 +390,16 @@ export function topicRoutes(
     'POST /v1/agendas/:id/unmerge': guarded(async call =>
       jsonResponse(await service.unjoinItem(actorId(call), pathId(call) as never)),
     ),
+    // A ferret answers the owner's question back on the item itself; the question and its options stay as they are.
+    'POST /v1/agendas/:id/reply': guarded(async call => {
+      const body = await parseBody(call.request, ItemReplySchema);
+      return jsonResponse(
+        await service.replyToAsked('asks', pathId(call) as never, body, {
+          requestId: requestIdOf(call),
+          by: actorId(call),
+        }),
+      );
+    }),
     'POST /v1/agendas/:id/answer': guarded(async call => {
       const body = await parseBody(call.request, AgendaAnswerBodySchema);
       if ('more' in body) {

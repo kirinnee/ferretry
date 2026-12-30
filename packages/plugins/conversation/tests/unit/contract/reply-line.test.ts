@@ -66,6 +66,10 @@ describe('replyLineOf: what a list shows for a reply', () => {
     expect(replyLineOf(press({ effect: 'needs-info' }))).toBe('Needs more info: Which bed first');
   });
 
+  test('words that ask something back: the words, with nothing of what the ferret is told to do about them', () => {
+    expect(replyLineOf(press({ effect: 'needs-info', text: 'Which bed is sunnier?' }))).toBe('Which bed is sunnier?');
+  });
+
   test('several replies in one turn: the first line, then "and 2 more"', () => {
     const one = press({ effect: 'choose', choice: 'ferns' }, ITEM, 'Ferns');
     const two = press({ effect: 'dismiss' }, { ...ITEM, id: 'A6', title: 'Mulch' });

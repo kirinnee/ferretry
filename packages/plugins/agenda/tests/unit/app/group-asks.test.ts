@@ -8,9 +8,14 @@ describe('the groups', () => {
     expect(groupOf(row(1))).toBe('needs-you');
     expect(groupOf(row(2, { waiting: 'ferret' }))).toBe('waiting');
     expect(groupOf(row(3, { waiting: 'snoozed', snoozedUntil: '2026-12-10T00:00:00.000Z' }))).toBe('later');
-    expect(groupOf(row(6, { type: 'agenda', waiting: 'ferret' })), 'answered, and the ferret wrote since').toBe(
-      'answers',
-    );
+    expect(
+      groupOf(row(6, { type: 'agenda', waiting: 'ferret', gotIt: 'first' })),
+      'answered, and the ferret wrote a result since',
+    ).toBe('answers');
+    expect(
+      groupOf(row(7, { type: 'agenda', waiting: 'ferret' })),
+      'one that still asks and waits on its ferret is no result: he wrote to it, nobody answered',
+    ).toBe('waiting');
     expect(groupOf(row(4, { type: 'notice' }))).toBe('info');
     expect(groupOf(row(5, { type: 'notice', waiting: 'ferret' }))).toBe('info');
   });
@@ -43,7 +48,7 @@ describe('the groups', () => {
     expect(groupAsks(rows)[0]?.rows.map(each => String(each.id))).toEqual(['A3', 'A4', 'A1', 'A2']);
     const asleep = [
       row(5, { type: 'agenda', waiting: 'ferret', gotIt: 'again' }),
-      row(6, { type: 'agenda', waiting: 'ferret' }),
+      row(6, { type: 'agenda', waiting: 'ferret', gotIt: 'first' }),
     ];
     expect(needsYouCount(asleep)).toBe(0);
     expect(groupAsks(asleep)[0]?.rows.map(each => String(each.id))).toEqual(['A5', 'A6']);

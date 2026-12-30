@@ -81,8 +81,22 @@ const ENDS = [
 export const nothingPressed = (waiting: number, end: string = ENDS[0]): string =>
   `${NOTHING_PRESSED} ${waiting === 1 ? 'One yes still waits' : `${waiting} yeses still wait`} on this item, and rests until you write the item again: say there whether it still counts ("Please press Approve"), or take that tab off. ${end}`;
 
-/** Whether a WHOLE line is what `nothingPressed` writes for some number of waiting yeses: the same words begun and gone on otherwise are the person's. */
+/**
+ * What the ferret is told, under his words, when they ask something back: the item stays as it is, and the answer goes ON it. The machine's own last line,
+ * like the one above, so every reader that cuts that line off cuts this one too.
+ */
+export const questionBackLine = (ref: string): string =>
+  `Ferretry: this is a question back, so the item stays open. To answer on it: fy agenda reply ${ref} "<your answer>" (its question and options stay as they are). If their words settle it, finish the item as you would: fy agenda done ${ref}.`;
+
+/** Whether a WHOLE line is what `nothingPressed` or `questionBackLine` writes: the same words begun and gone on otherwise are the person's. */
+const isQuestionBackLine = (line: string): boolean => {
+  const back =
+    /^Ferretry: this is a question back, so the item stays open\. To answer on it: fy agenda reply (\S+) /u.exec(line);
+  return back !== null && line === questionBackLine(back[1] as string);
+};
+
 export const isNothingPressedLine = (line: string): boolean => {
+  if (isQuestionBackLine(line)) return true;
   const found =
     /^Ferretry: these words pressed no button\. (?:One yes still waits|([1-9][0-9]*) yeses still wait)/u.exec(line);
   if (found === null) return false;
@@ -95,6 +109,13 @@ const LAST_LINE = /\n([^\n]*)(?=$|\n\nThe owner [a-z ]+ [\^!@]A[1-9])/gu;
 /** A told text without that line (of a burst: without each): what the owner said, and what stands under it of the item. */
 export const withoutNothingPressed = (text: string): string =>
   text.replace(LAST_LINE, (whole, line: string) => (isNothingPressedLine(line) ? '' : whole));
+
+/**
+ * A told text without the question-back line (of a burst: without each) and nothing else: for a ferret that is told what the owner asked another ferret,
+ * and so must not be told to answer it.
+ */
+export const withoutQuestionBackLine = (text: string): string =>
+  text.replace(LAST_LINE, (whole, line: string) => (isQuestionBackLine(line) ? '' : whole));
 
 /** What a ferret hears in the answer of the command that closed its item, when a yes waited there and no other item shows it now. */
 export const shownNoMore = (act: Pick<HungAct, 'kind' | 'thing'>): string =>

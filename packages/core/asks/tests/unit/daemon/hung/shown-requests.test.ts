@@ -118,7 +118,7 @@ describe('while it waits', () => {
     await topics.answerAgenda(
       'asks',
       host,
-      { etag: (await read(host))?.etag, reply: { type: 'words', text: 'Why now?' } } as never,
+      { etag: (await read(host))?.etag, reply: { type: 'words', text: 'Why now.' } } as never,
       meta('device:phone'),
     );
     expect(await inbox()).toContain(asked);
