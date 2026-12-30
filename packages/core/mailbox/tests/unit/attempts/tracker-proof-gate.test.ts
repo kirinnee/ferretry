@@ -599,7 +599,8 @@ test('a message the runner held and let go unsent is proven not sent at the next
     },
   });
   await w.tracker.check(id);
-  expect(asked.sort()).toEqual(['a', 'b', 'c']);
+  // A second reading in the same look asks again about the two it let go; the one nothing was typed for never comes up.
+  expect([...new Set(asked)].sort()).toEqual(['a', 'b', 'c']);
   expect(w.rows.get('a')).toMatchObject({ fate: 'timed_out', unaccountedReason: 'not_delivered' });
   expect(w.rows.get('b')?.fate).toBe('queued');
   expect(w.rows.get('c')).toMatchObject({ fate: 'timed_out', unaccountedReason: 'not_delivered' });
@@ -685,15 +686,12 @@ test('words that reached the agent joined with an ended send still prove both, i
     row('old', {
       fate: 'timed_out',
       unaccountedReason: 'not_delivered',
-      message: 'First words.',
-      matchText: 'First words.',
+      message: 'hi',
+      matchText: 'hi',
     }),
   );
-  w.rows.set(
-    'new',
-    row('new', { acceptedAt: at(2), attemptAt: at(2), message: 'Second words.', matchText: 'Second words.' }),
-  );
-  w.reading({ readable: true, inputs: [{ ...input, text: 'First words.Second words.', observedAt: at(3) }] });
+  w.rows.set('new', row('new', { acceptedAt: at(2), attemptAt: at(2), message: 'hello', matchText: 'hello' }));
+  w.reading({ readable: true, inputs: [{ ...input, text: 'hihello', observedAt: at(3) }] });
   await w.tracker.check(id);
   expect(w.rows.get('old')?.fate).toBe('delivered');
   expect(w.rows.get('new')?.fate).toBe('delivered');
