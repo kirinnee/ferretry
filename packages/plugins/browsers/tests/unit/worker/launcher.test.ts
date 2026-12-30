@@ -117,7 +117,7 @@ function world(
   const released: string[] = [];
   const spawned: { program: string; args: readonly string[]; options?: SpawnOptions }[] = [];
   const workerStarts: { args: readonly string[]; env: Readonly<Record<string, string>> }[] = [];
-  // Chrome exits on SIGTERM unless it ignores it (then only SIGKILL ends it).
+  // Chrome exits on the first signal (SIGINT, its orderly shutdown) unless it ignores it (then only SIGKILL ends it).
   const chrome = fakeChild(4242, (signal, child) => {
     if (signal === 'SIGKILL' || options.chromeIgnoresTerm !== true) child.exit(null);
   });
@@ -209,7 +209,7 @@ describe('the agent browser launcher, with the worker as a process of its own', 
 
     // Assert — the daemon signalled the Chrome it spawned, it is gone, and only then was the lease let go.
     expect(code).toBe(137);
-    expect(w.chrome.signals).toEqual(['SIGTERM']);
+    expect(w.chrome.signals).toEqual(['SIGINT']);
     expect(w.released).toEqual(['released']);
   });
 
@@ -223,7 +223,7 @@ describe('the agent browser launcher, with the worker as a process of its own', 
     await browser.unexpectedExit;
 
     // Assert
-    expect(w.chrome.signals).toEqual(['SIGTERM', 'SIGKILL']);
+    expect(w.chrome.signals).toEqual(['SIGINT', 'SIGKILL']);
     expect(w.released).toEqual(['released']);
   });
 
@@ -237,7 +237,7 @@ describe('the agent browser launcher, with the worker as a process of its own', 
 
     // Assert — the worker was asked to close over its stdin, and Chrome was reaped by the daemon.
     expect(w.workers[0]?.written.join('')).toContain('"method":"close"');
-    expect(w.chrome.signals).toEqual(['SIGTERM']);
+    expect(w.chrome.signals).toEqual(['SIGINT']);
     expect(w.released).toEqual(['released']);
   });
 
