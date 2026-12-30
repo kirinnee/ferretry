@@ -104,12 +104,17 @@ const factsOfIds = (ids: readonly number[]): Plan => ({
   params: [...ids],
 });
 
-/** The archived topics that ended since `since`, newest end first: the window the lines with Undo look at (the index walks only the topics). */
+/**
+ * The archived topics that ended since `since` AND carry the key, newest end first: the window the lines with Undo look at (the index walks only
+ * the topics). The key is asked for BEFORE the limit, so the many small topics that are put away by themselves never push a line out of its 30
+ * days. A join writes the time of the join as the old topic's `closed_at`, so the window is the time of the act.
+ */
 const recentArchived = (since: string, limit: number): Plan => ({
   sql: `SELECT a.id AS id, a.version AS version, a.state AS state, a.title AS title, a.closed_at AS closed_at,
                (SELECT json_extract(v.content_json, '$.tidy') FROM ask_versions v WHERE v.ask_id = a.id ORDER BY v.v DESC LIMIT 1) AS tidy
           FROM asks a INDEXED BY asks_topics
          WHERE a.kind = 'topic' AND a.state = 'archived' AND a.closed_at >= ?
+           AND (SELECT json_extract(v.content_json, '$.tidy') FROM ask_versions v WHERE v.ask_id = a.id ORDER BY v.v DESC LIMIT 1) IS NOT NULL
          ORDER BY a.closed_at DESC LIMIT ?`,
   params: [since, limit],
 });

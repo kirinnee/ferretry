@@ -87,7 +87,7 @@ const closedSentence = (id: number | AskId, fact: ClosedFact): string => {
   const who = fact.name === 'the owner' ? 'The owner' : fact.name;
   const why = fact.why === undefined ? '' : `: ${fact.why}`;
   if (fact.deleted === true)
-    return `${who} deleted #T${String(number)} on ${date}${why}. It takes nothing more: ask the owner or the lead above you to bring it back.`;
+    return `${who} deleted #T${String(number)} on ${date}${why}. It takes nothing more: its lead or the owner brings it back.`;
   return `${who} closed #T${String(number)} on ${date}${why}. Nothing more on this. Something really new: a new topic.`;
 };
 

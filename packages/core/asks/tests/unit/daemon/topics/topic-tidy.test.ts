@@ -170,6 +170,15 @@ describe('what a lead that ENDED FOR GOOD left', () => {
 });
 
 describe('what the owner did himself, only the owner takes back', () => {
+  test('a ferret does not delete a topic the owner closed: the delete would end his close and let it open the topic', async () => {
+    const topic = await made('zeus');
+    tick += 1;
+    await topics.closeTopic('host', topic.id, 'enough');
+    expect(await refusal(topics.deleteTopic('zeus', topic.id, 'tidy'))).toContain('only the owner');
+    expect(await refusal(topics.openTopic('zeus', topic.id))).toContain('only the owner');
+    expect(await stateOf(topic.id)).toBe('archived');
+  });
+
   test('a delete of the owner’s own is not opened by a ferret, a delete of a ferret’s is opened by its lead', async () => {
     const mine = await made('zeus');
     tick += 1;
@@ -182,6 +191,54 @@ describe('what the owner did himself, only the owner takes back', () => {
     // Hera is a helper and may not delete: her lead Zeus does it, and may bring it back.
     expect(await topics.deleteTopic('zeus', heras.id, 'it was below me')).toEqual({ deleted: true });
     expect(await topics.openTopic('zeus', heras.id)).toEqual({ opened: true });
+  });
+});
+
+describe('work that only moves never brings back a topic that was closed or deleted', () => {
+  test('a task that runs on it, touched or looked at again, leaves a closed or deleted topic as it is', async () => {
+    const busyTopics = new TopicsService({
+      store: rig.store(),
+      asks: rig.service(),
+      clock,
+      publish: { changed: () => undefined },
+      // One task runs on every topic: a topic that merely HAS work is brought back, a closed one must not be.
+      activity: ((key: string) =>
+        key === 'board' ? { runningOn: async () => 1 } : { active: async () => [] }) as never,
+      isHelper: async () => false,
+      isLeadOf: async () => false,
+      nameOf: async ferret => NAMES[ferret],
+    });
+    const closed = await made('zeus');
+    const deleted = await made('zeus');
+    tick += 1;
+    await topics.closeTopic('zeus', closed.id, 'all done');
+    await topics.deleteTopic('zeus', deleted.id, 'a wrong start');
+    for (const topic of [closed, deleted]) {
+      await busyTopics.touch(topic.id);
+      expect(await stateOf(topic.id), `${topic.id} stays put`).toBe('archived');
+    }
+  });
+});
+
+describe('what a tidy-up line is looked for among', () => {
+  test('a line is found after 201 other archived topics were put away by themselves', async () => {
+    const topic = await made('zeus');
+    tick += 1;
+    await topics.closeTopic('zeus', topic.id, 'early');
+    for (let each = 0; each < 201; each += 1) {
+      const filler = await made('zeus');
+      await rig.store().commit({
+        request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
+        statements: [
+          {
+            sql: "UPDATE asks SET state = 'archived', closed_at = ? WHERE id = ?",
+            params: [clock.now(), Number(filler.id.slice(1))],
+          },
+        ],
+        changes: [],
+      });
+    }
+    expect((await lines()).some(each => each.ask === topic.id)).toBe(true);
   });
 });
 

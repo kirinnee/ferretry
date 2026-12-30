@@ -10,11 +10,11 @@
  * A ferret may not delete a topic the program still waits on (a plan, a design, a watch: an open question the program raised), and nobody a
  * topic something was joined into while that can still be taken back.
  */
-import { type AskRef, AskRefusedError, digestOf } from '../../../contract/v2/index.ts';
+import { type AskRef, AskForbiddenError, AskRefusedError, digestOf } from '../../../contract/v2/index.ts';
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { unwrap } from '../store/ports.ts';
 import { idText } from '../store/rows.ts';
-import { type ClosedFact, closedFactStatement, mayTidy } from './closing.ts';
+import { type ClosedFact, closedFactStatement, closedOf, mayTidy } from './closing.ts';
 import type { TopicsContext } from './context.ts';
 import { mark, numberOf } from './service-parts.ts';
 import { joinedIntoLive, tidyFact, tidyFactOf, tidyFactsOf, writeTidy } from './tidy.ts';
@@ -40,6 +40,13 @@ export async function deleteTopic(
   if (row?.kind !== 'topic') throw new AskRefusedError(`${ref} is no topic`, 'not-found');
   const ferret = await mayTidy(ctx, by, row, 'Deleting a topic', why);
   if ((await tidyFactOf(ctx, row.id))?.kind === 'deleted') return { deleted: false };
+  // What the owner closed himself, a ferret does not delete: the delete would move the version and end his close, and a ferret could then open it.
+  if (
+    ferret !== undefined &&
+    (await closedOf(ctx, row))?.by === 'owner' &&
+    (await closedOf(ctx, row))?.deleted !== true
+  )
+    throw new AskForbiddenError(`${ref} was closed by the owner: only the owner takes it further`);
   if (await joinedIntoLive(ctx, row.id))
     throw new AskRefusedError(
       `${ref} has something joined into it that can still be taken back: take that back first`,
