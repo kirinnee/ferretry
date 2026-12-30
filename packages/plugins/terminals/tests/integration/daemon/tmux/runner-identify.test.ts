@@ -355,6 +355,29 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
     should(await running(first.pid)).equal(true);
   });
 
+  it.skipIf(!linux)('should say of a job that can no longer be read that it still runs, though its signal reached it', async () => {
+    let signalled = false;
+    const { runner, handle, host, rootPid } = await pane(undefined, undefined, real => ({
+      signal: (pid, signal) => {
+        real.signal(pid, signal);
+        signalled = true;
+      },
+      processOf: async pid => {
+        if (signalled) throw new Error('made up');
+        return await real.processOf?.(pid);
+      },
+    }));
+    const [first] = (await sleepers(host, rootPid)).filter(row => row.argv.startsWith('sleep 30'));
+    if (first === undefined) throw new Error('a sleep was expected');
+
+    // Act
+    const left = await runner.endDescendants(handle, [{ pid: first.pid, start: first.start }], FERRET);
+
+    // Assert — only a sure answer says that a process is gone
+    should(left).deepEqual([first.pid]);
+    should(await running(first.pid)).equal(false);
+  });
+
   it.skipIf(!linux)('should say which job still runs when a signal does not reach it', async () => {
     const { runner, handle, host, rootPid } = await pane(() => {});
     const [first] = (await sleepers(host, rootPid)).filter(row => row.argv.startsWith('sleep 30'));
