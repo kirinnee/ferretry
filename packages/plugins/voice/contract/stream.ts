@@ -341,13 +341,16 @@ export const KeptFragmentSchema = z.strictObject({
 });
 export type KeptFragment = z.infer<typeof KeptFragmentSchema>;
 
+/** A `sent` turn whose message waits: the ferret's own message box holds text that was never sent, and nothing is typed beside it. */
+export const BEHIND_BOX_CODE = 'behind_box';
+
 /** How the last turn ended, kept in every unit until the next turn starts so a lost unit loses nothing. */
 export const TurnOutcomeSchema = z.strictObject({
   turn: z.number().int().nonnegative(),
   outcome: z.enum(['sent', 'heard', 'dropped', 'cancelled', 'failed']),
   /** Only a `sent` turn: the stable send id (`<streamId>-<turn>`). */
   sendId: z.string().min(1).max(160).optional(),
-  /** Only a turn that did not send: why (`no_words`, `phone_silent`, `engine_behind`, `engine_timeout`, `send_refused`, …). */
+  /** Why a turn did not send (`no_words`, `phone_silent`, `engine_behind`, `engine_timeout`, `send_refused`, …), or why a sent one waits ({@link BEHIND_BOX_CODE}). */
   code: z.string().min(1).max(64).optional(),
   /** Only a turn dropped as the reply's own words (`echo`): the machine kept its words, so "That was me" can send them. */
   claimable: z.literal(true).optional(),

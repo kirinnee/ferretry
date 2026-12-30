@@ -2,8 +2,8 @@ import { isStopWordOnly } from '../../../contract/index.ts';
 import { VouchedTurns } from './vouched-turns.ts';
 import { WorkInterrupts } from './work-interrupts.ts';
 
-/** What a send answers: the ferret has it, or a code (never a sentence). */
-type SendResult = { readonly ok: true } | { readonly ok: false; readonly code: string };
+/** What a send answers: the ferret has it, or will (`behindBox`: only once the text in its own message box is out of the way), or a code (never a sentence). */
+type SendResult = { readonly ok: true; readonly behindBox?: true } | { readonly ok: false; readonly code: string };
 
 /** `now`: the message is the person's WORK STOP, so it ends the ferret's active turn at once (a send-now) instead of waiting behind it. */
 export interface SendOptions {

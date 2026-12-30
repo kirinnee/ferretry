@@ -51,6 +51,7 @@ import { effectiveQueueState } from '../queue/send-queue.ts';
 import { ContextMenu, type ContextMenuItem, type MenuAnchor } from '@ferretry/app/ui';
 import { Textarea } from '@ferretry/app/ui';
 import { useQueueActions } from '../queue/queue-actions-context.tsx';
+import { HeldBoxPanel } from './held-box.tsx';
 import { MessageFooter } from './send-receipt.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 
@@ -564,6 +565,7 @@ function useLedgerActions({
 
   const panels = !enabled ? null : (
     <>
+      <HeldBoxPanel sendId={record.sendId} />
       {onRetry !== undefined && isNotSent(record) ? (
         <NotSentPanel onSendAgain={async () => await onRetry(record, false)} record={record} />
       ) : null}

@@ -2631,6 +2631,18 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/box",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "terminal",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/ferrets/:ferretId/causes",
       "minimum": "operator",
       "caller": "any",
