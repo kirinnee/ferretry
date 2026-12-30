@@ -55,7 +55,10 @@ function fixture(
     save: async () => {},
     saveTokens: async () => {},
     harness: () =>
-      Object.assign(new FakeHarness(), { unpackConversation: async () => ok({ conversation: 'moved-1' }) }),
+      Object.assign(new FakeHarness(), {
+        hasConversation: async () => true,
+        unpackConversation: async () => ok({ conversation: 'moved-1' }),
+      }),
     harnessKeys: () => ['claude-code'],
     runner: () => new FakeRunner(),
     decide: async () => ({ allow: true }),
