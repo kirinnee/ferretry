@@ -290,6 +290,10 @@ function shown(text: string, scrub: ScrubText, max: number): string | undefined 
 export const scrubShown = (text: string, scrub: ScrubText): string =>
   shown(text, scrub, CONVERSATION_PREVIEW_MAX) ?? '';
 
+/** The same line as {@link scrubShown} for a place that cuts at another length: masked from the whole, then one line, then cut to `max`. `undefined` when nothing is left. */
+export const scrubbedLine = (text: string, scrub: ScrubText, max: number): string | undefined =>
+  shown(text, scrub, max);
+
 /**
  * A title somebody ELSE wrote (the CLI's, Codex's thread name, a ferret's own): masked from the whole text, put on one line and
  * cut. `undefined` when nothing readable is left, so the next source of a title is used instead of an empty one.

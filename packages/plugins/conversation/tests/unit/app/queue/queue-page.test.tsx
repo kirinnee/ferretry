@@ -243,6 +243,18 @@ describe('QueuePageView', () => {
     expect(log).toEqual([`edit q1 ${aboutItemText(item, 'the ferns')}`]);
   });
 
+  test("a reply waiting in the queue shows as one short line, never the item's question and choices", () => {
+    const item = {
+      id: 'A5',
+      title: 'Which bed first',
+      questions: [{ question: 'Which bed gets planted first?', choices: [{ id: 'ferns', label: 'Ferns' }] }],
+    };
+    mounted = view({ groups: [group([queued('q1', 'queued', { text: aboutItemText(item, 'the roses') })])] });
+    const body = text(mounted.root.findByProps({ 'data-queue-row': 'q1' }).findByProps({ 'data-queue-body': '' }));
+    expect(body).toBe('the roses');
+    expect(body).not.toContain('What you asked');
+  });
+
   test('edit saves the trimmed words, can be dismissed, and cannot save an empty box', async () => {
     const log: string[] = [];
     mounted = view({ handlers: handlers(log) });
