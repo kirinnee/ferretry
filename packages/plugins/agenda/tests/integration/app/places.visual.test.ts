@@ -528,7 +528,10 @@ check(
         const cards = [...document.querySelectorAll<HTMLElement>('[data-item-card]')].map(card => ({
           name: card.getAttribute('data-item-card'),
           lines: Math.round(card.getBoundingClientRect().height),
-          cut: card.scrollHeight > card.clientHeight + 1,
+          // the words end inside the card (the press area of More reaches past it and is no part of the words)
+          cut: [...card.querySelectorAll('p')].some(
+            each => each.getBoundingClientRect().bottom > card.getBoundingClientRect().bottom + 0.5,
+          ),
           size: Math.round(Number.parseFloat(getComputedStyle(card.querySelector('p') as Element).fontSize)),
           nameOnLine: (() => {
             const name = card.querySelector('.fy-item-card__name')?.getBoundingClientRect();
