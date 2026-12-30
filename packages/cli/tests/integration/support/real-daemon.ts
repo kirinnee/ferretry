@@ -31,6 +31,8 @@ export interface SeededFerret {
   readonly mode: 'auto' | 'interactive';
   /** Who started it is not in its record, as in one from before that was kept. Absent: a person did. */
   readonly unknownBirth?: true;
+  /** The project it was started in, as its record says (a project's uuid). Absent: none was written. */
+  readonly project?: string;
   /** The lead this ferret is a helper of. */
   readonly parent?: string;
   /** The folder it works in, below the one that holds the daemon's home and the person's (`user-home/…`). Absent: that one itself. */
@@ -134,6 +136,7 @@ export async function bootRealDaemon(
       name: ferret.id,
       role: ferret.parent === undefined ? 'lead' : 'helper',
       ...(ferret.parent === undefined ? {} : { parent: ferret.parent }),
+      ...(ferret.project === undefined ? {} : { projectId: ferret.project }),
       mode: ferret.mode,
       harness: 'codex',
       runner: 'tmux',

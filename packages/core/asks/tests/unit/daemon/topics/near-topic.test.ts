@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
-import { OTHER_TOPICS_SQL, OWN_TOPICS_SQL } from '../../../../daemon/lib/topics/topic-writes.ts';
+import { OTHER_ITEMS_SQL, OTHER_TOPICS_SQL, OWN_TOPICS_SQL } from '../../../../daemon/lib/topics/topic-writes.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
 
@@ -87,7 +87,9 @@ describe('what a new topic is compared with is read by an index', () => {
     expect(own).toContain('SEARCH asks USING INDEX asks_raiser');
     const others = await plan(OTHER_TOPICS_SQL);
     expect(others).toContain('SEARCH asks USING INDEX asks_topics');
-    expect(own + others).not.toMatch(/SCAN|TEMP B-TREE/u);
+    const items = await plan(OTHER_ITEMS_SQL);
+    expect(items).toContain('SEARCH a USING INDEX asks_sweep (state=? AND closed_at=?)');
+    expect(own + others + items).not.toMatch(/SCAN|TEMP B-TREE/u);
   });
 });
 
