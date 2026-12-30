@@ -55,7 +55,7 @@ const FOR_OWNER: Readonly<Record<PullNotice['state'], string>> = {
   review: 'has a new review',
   comment: 'has a new comment',
 };
-const TITLE_LENGTH = 100;
+const TITLE_LENGTH = 60;
 /** The owner reads every time in this zone. */
 const OWNER_ZONE = 'America/Los_Angeles';
 

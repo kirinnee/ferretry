@@ -80,7 +80,12 @@ describe('a notice nobody takes, with no Warden there', () => {
     expect(world.items).toMatchObject([
       {
         about: 'nobody',
-        lines: [{ n: 1, line: `[Pull request 12 of acme/app](${ADDRESS}) for “Water the garden” has red checks. Whoever leads it was told and did not take it.` }],
+        lines: [
+          {
+            n: 1,
+            line: `[Pull request 12 of acme/app](${ADDRESS}) for “Water the garden” has red checks. Whoever leads it was told and did not take it.`,
+          },
+        ],
       },
     ]);
     const writes = world.itemWrites;
@@ -269,9 +274,13 @@ describe('a merge only the owner may do', () => {
       ['merge', undefined, [4]],
     ]);
     const [first, , gone] = world.items;
-    expect(first?.lines[0]?.line).toBe(`[Pull request 12 of acme/app](${ADDRESS}) for “Water the garden” waits for its merge.`);
+    expect(first?.lines[0]?.line).toBe(
+      `[Pull request 12 of acme/app](${ADDRESS}) for “Water the garden” waits for its merge.`,
+    );
     // The task is gone: its line has no title.
-    expect(gone?.lines[0]?.line).toBe('[Pull request 15 of acme/app](https://github.com/acme/app/pull/15) waits for its merge.');
+    expect(gone?.lines[0]?.line).toBe(
+      '[Pull request 15 of acme/app](https://github.com/acme/app/pull/15) waits for its merge.',
+    );
     const writes = world.itemWrites;
     world.isUnread = true;
     await pass(3);
@@ -281,6 +290,17 @@ describe('a merge only the owner may do', () => {
     await notices.reconcile([look({ task: 'F2' }, [], 14), look({ task: 'F9' }, [], 15)]);
     await pass(1);
     expect(world.items.map(each => each.lead)).toEqual(['boss']);
+  });
+
+  it('should read the items of its lead once a minute, and at once for another pull request', async () => {
+    const { world, notices, pass } = noticesWorld({ F1: 'lead' });
+    const waits = seen('owner-merge', 'head-1', { waitsFor: 'owner' });
+    await notices.reconcile([look({ task: 'F1' }, [waits])]);
+    await pass(10);
+    expect(world.namedAsked).toBe(10);
+    await notices.reconcile([look({ task: 'F1' }, [waits], 13)]);
+    await pass(1 / 3);
+    expect(world.namedAsked).toBe(11);
   });
 
   it('should not stand before the owner twice: its lead has asked for the merge itself', async () => {

@@ -47,6 +47,7 @@ export const noticesWorld = (
     /** The pull requests an open item of their lead names. */
     named: new Set<string>(),
     isAgendaAway: false,
+    namedAsked: 0,
   };
   const make = (): Notices =>
     new Notices({
@@ -97,8 +98,11 @@ export const noticesWorld = (
       },
       nameOf: async ferret => `:${ferret}`,
       limitMs: () => 10 * MINUTE,
-      namedBy: async (_ferret, pulls) =>
-        world.isAgendaAway ? undefined : new Set(pulls.map(each => each.url).filter(url => world.named.has(url))),
+      namedBy: async (_ferret, pulls) => {
+        world.namedAsked += 1;
+        if (world.isAgendaAway) return undefined;
+        return new Set(pulls.map(each => each.url).filter(url => world.named.has(url)));
+      },
       items: async items => {
         world.itemWrites += 1;
         if (!world.isItemRefused) world.items = items;

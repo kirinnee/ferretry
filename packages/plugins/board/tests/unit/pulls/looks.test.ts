@@ -443,6 +443,26 @@ describe('an open one', () => {
     expect(flow.notices.states.filter(each => each === '&F1 green')).toHaveLength(1);
   });
 
+  it('should be told once more when its lead waits on purpose, parks the task, and the wait runs out', async () => {
+    const flow = pullFlow([withPulls([7])]);
+    flow.pull(7).checks = 'SUCCESS';
+    await flow.look();
+    await flow.look(11);
+    flow.notices.take('green', flow.now(), true);
+    const task = flow.task();
+    flow.world.store.cards.set(task.id, { ...task, work: { ...task.work, stage: 'parked', resumeTo: 'work' } } as Task);
+    await flow.look(60);
+    expect(flow.notices.open).toEqual([]);
+    flow.notices.runOut();
+    await flow.look();
+    expect(flow.notices.open).toEqual(['&F1 green']);
+    // The same notice, and with a new push nobody knows of it: the task waits.
+    expect(flow.notices.states).toEqual(['&F1 green']);
+    flow.pull(7).head = sha('d');
+    await flow.look(12);
+    expect(flow.notices.open).toEqual([]);
+  });
+
   it('should keep a conflict while GitHub works it out anew, and end it when it says so', async () => {
     const flow = pullFlow([withPulls([7])]);
     flow.pull(7).mergeable = 'CONFLICTING';

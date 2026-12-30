@@ -245,12 +245,20 @@ export class PullLooks implements PullWatch {
           waitsWords(pr.url, answer.pr, task),
           world,
         );
+<<<<<<< HEAD
         // While the task itself waits (parked, no free place, failed) its lead is not woken for an open one: it hears of what is still so when the task goes on. A green one
         // it has taken already stays, for it is on its way to the owner, and so does what the owner was told.
+=======
+        // While the task itself waits (parked, no free place) its lead is not woken for an open one: it hears of what is still so when the task goes on. A green one
+        // it has taken already stays, for it is on its way to the owner, and one whose wait has run out is told once more. So does what the owner was told.
+>>>>>>> a98e034399d (mine over cb3f)
         const mine = held.find(each => isAbout(each, pull, hearer))?.states ?? [];
         const isOnItsWay = (each: TrueNow): boolean =>
           each.waitsFor === 'owner' ||
-          (each.state === 'green' && mine.some(one => one.state === 'green' && one.of === each.of && one.taken));
+          (each.state === 'green' &&
+            mine.some(
+              one => one.state === 'green' && one.of === each.of && (one.taken || one.wasTaken === true),
+            ));
         looks.push({ of, trueNow: isPhase(task.work.stage) ? found : found.filter(isOnItsWay) });
       }
       // A pull request that hangs on the task no more.

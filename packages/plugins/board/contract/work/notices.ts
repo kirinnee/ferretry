@@ -80,6 +80,8 @@ const PullNoticeSchema = z.strictObject({
   openedAt: BoardInstantSchema,
   told: z.array(NoticeToldSchema).default([]),
   taken: NoticeTakenSchema.optional(),
+  /** It was taken, or waited with on purpose, and that time has run out: its ferret knows of it. */
+  wasTaken: z.literal(true).optional(),
   /** When it was taken, the first times (no wait on purpose): so long it is still so. */
   takes: z.array(BoardInstantSchema).max(NOTICE_TAKE_HOURS.length).optional(),
 });

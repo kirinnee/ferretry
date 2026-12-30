@@ -93,7 +93,7 @@ const world = (folder = new MemoryStateFolder(), store = new StubAsksV2Store(), 
   const asksItself = async (title: string, tasks: readonly string[] = []): Promise<void> => {
     const id = await store.view(LEAD).raise(
       {
-        ...{ kind: 'notice', title, why: 'It is ready.', raisedBy: 'agent', urgency: 2 },
+        ...{ kind: 'notice', title, why: 'It is ready.', raisedBy: 'agent', from: LEAD, urgency: 2 },
         about: { kind: 'ferret', ref: LEAD },
       } as never,
       { requestId: `own-${title}` },
@@ -188,23 +188,26 @@ describe('a pull request nobody takes, with no Warden there', () => {
     expect(items()[0]?.context).toMatch(/^- \[Pull request 12 of acme\/app\]\(https:\S+\) for “Board store” \w.*\.$/u);
   });
 
-  it.each(['the owner read it', 'the Board closed it itself'])('should stand there anew when it is so again: %s', async how => {
-    const { notices, ferrets, pass, items, owner } = world();
-    for (const id of [LEAD, BOSS])
-      ferrets.add({ id, state: 'stopped', cause: { kind: 'completed', at: new Date(START).toISOString() } as never });
-    const isRed = [look({ task: 'F1' }, [seen('red')])];
-    await notices.reconcile(isRed);
-    await pass(4);
-    if (how === 'the owner read it') await owner(items()[0]?.id);
-    await pass(1);
-    expect(items()).toHaveLength(how === 'the owner read it' ? 0 : 1);
-    await notices.reconcile([look({ task: 'F1' }, [])]);
-    await pass(1);
-    expect(items()).toEqual([]);
-    await notices.reconcile(isRed);
-    await pass(4);
-    expect(items().map(each => each.title)).toEqual(['A pull request does not move on']);
-  });
+  it.each(['the owner read it', 'the Board closed it itself'])(
+    'should stand there anew when it is so again: %s',
+    async how => {
+      const { notices, ferrets, pass, items, owner } = world();
+      for (const id of [LEAD, BOSS])
+        ferrets.add({ id, state: 'stopped', cause: { kind: 'completed', at: new Date(START).toISOString() } as never });
+      const isRed = [look({ task: 'F1' }, [seen('red')])];
+      await notices.reconcile(isRed);
+      await pass(4);
+      if (how === 'the owner read it') await owner(items()[0]?.id);
+      await pass(1);
+      expect(items()).toHaveLength(how === 'the owner read it' ? 0 : 1);
+      await notices.reconcile([look({ task: 'F1' }, [])]);
+      await pass(1);
+      expect(items()).toEqual([]);
+      await notices.reconcile(isRed);
+      await pass(4);
+      expect(items().map(each => each.title)).toEqual(['A pull request does not move on']);
+    },
+  );
 
   it('should stand as it is over a restart, with no other item in between', async () => {
     const first = world();
@@ -237,7 +240,8 @@ describe('a pull request nobody takes, with no Warden there', () => {
         trueNow: [seen('owner-merge', 'head-1', { waitsFor: 'owner' })],
       };
     };
-    const lines = () => items().flatMap(each => (each.raisedBy === 'daemon' ? (each.context ?? '').match(/7 of \S+(?=\])/gu) : []));
+    const lines = () =>
+      items().flatMap(each => (each.raisedBy === 'daemon' ? (each.context ?? '').match(/7 of \S+(?=\])/gu) : []));
     await notices.reconcile([at('first'), at('second')]);
     await asksItself('Which colour? As in PR #7, and acme/first-things.');
     await pass(1);
