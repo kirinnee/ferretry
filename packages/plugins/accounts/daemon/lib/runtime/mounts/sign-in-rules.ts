@@ -32,6 +32,7 @@ import { AccountSwitchIsNever } from '../../account-defaults.ts';
 import { SignInRuleError, SignInRuleProofMissing, type SignInRuleService } from '../../sign-in-rules/service.ts';
 import { ownerActorOf } from '../../http/grants.ts';
 import { refusedAccountNames, refusedPageInput } from '../../http/grants.ts';
+import { refusedSecretWrite } from '../../http/grants.ts';
 import {
   type StoredStepUpProof as GateStoredProof,
   STEP_UP_ACTS,
@@ -219,8 +220,28 @@ export function signInRuleRoutes(
       handle: async context => {
         const names = refusedAccountNames(context, 'read the standing sign-in rules');
         if (names !== undefined) return names;
+        const mayApprove = refusedLoosening(context) ?? refusedSecretWrite(context, 'approve project rule fills');
+        if (context.request.query.get('projectFillRequests')?.[0] === 'true' && mayApprove !== undefined)
+          return mayApprove;
         const signIn = signInQuery(context, false);
-        return jsonResponse(SignInRuleListSchema.parse(await rules.list(owner(context), signIn).catch(answered)));
+        const list = await rules.list(owner(context), signIn).catch(answered);
+        return jsonResponse(
+          SignInRuleListSchema.parse(
+            mayApprove === undefined
+              ? list
+              : {
+                  ...list,
+                  rules: list.rules.map(rule =>
+                    rule.projectFill === undefined
+                      ? rule
+                      : {
+                          ...rule,
+                          projectFill: { project: rule.projectFill.project, declined: rule.projectFill.declined },
+                        },
+                  ),
+                },
+          ),
+        );
       },
     },
     {
@@ -247,7 +268,7 @@ export function signInRuleRoutes(
         const refused = refusedLoosening(context);
         if (refused !== undefined) return refused;
         const draft = await parseBody(context.request, SignInRuleDraftSchema);
-        await refusePageSignIn(rules, draft.signIn);
+        if (draft.projectFill !== true) await refusePageSignIn(rules, draft.signIn);
         return jsonResponse(SignInRuleStagedSchema.parse(await rules.stage(caller, draft).catch(answered)), 201);
       },
     },

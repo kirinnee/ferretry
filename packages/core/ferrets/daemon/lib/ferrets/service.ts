@@ -58,6 +58,7 @@ import { paneEnvironment, partEnvironment, pathBehindShell } from './pane-env.ts
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
 import { type BoundRemote, type MachineSeat, resumeOnMachine, startOnMachine, stopOnMachine } from '../remote/index.ts';
 import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../../../contract/agent-address.ts';
+import type { HomeOnlyFolder } from '../../../contract/hooks/launch-roots.hook.ts';
 import { withEffectiveSecureBrowser } from './secure-browser.ts';
 import { relocatedRefusal, unpackRelocated, conversationForLaunch } from './start-conversation.ts';
 import {
@@ -205,6 +206,15 @@ export { MEDIA_FOLDER_VARIABLE, QUESTION_FILE_VARIABLE } from './session-stores/
 const DEFAULT_STOP_REASON = 'stopped by client';
 
 /** Everything the service reaches outside its own memory. The daemon half binds these to kernel ports. */
+/** How long the owner's start waits for Projects to name the project of its folder before it is stamped with none. */
+const PROJECT_STAMP_WAIT_MS = 15_000;
+
+const RELOCATED_SAID =
+  "This ferret was moved here from another machine, so no project was noted for it: it reads only the machine's secrets and sign-in rules. Start a new ferret in the project's folder to give it the project's.";
+
+const HOME_ONLY_SAID =
+  "This folder is covered only by your home project, which is too broad to hand its secrets to a ferret, so no project was noted for this ferret: it reads only the machine's secrets and sign-in rules. Start it inside a repository or folder that a project lists itself to give it a project's.";
+
 export interface FerretsPorts {
   /** Kernel's shared read-only opinion; absent or unknown does not hold a start. */
   machineHold?(): import('@ferretry/kernel/contract').MachineHold | undefined;
@@ -264,6 +274,11 @@ export interface FerretsPorts {
    * guess "not secure".
    */
   projectSecureBrowser?(folder: string): Promise<boolean>;
+  /**
+   * The project that owns `folder` by the one ownership rule, or none (Projects off, nobody, a tie, Unfiled). Only the OWNER's own
+   * start asks it (`projectStamp`); unbound, no ferret is stamped.
+   */
+  projectOfFolder?(folder: string): Promise<string | HomeOnlyFolder | undefined>;
   harness(key: HarnessKey): Harness | undefined;
   harnessKeys(): readonly HarnessKey[];
   runner(ferret: FerretId): Runner | undefined;
@@ -1218,6 +1233,63 @@ export class FerretsService
     return this.registry.get(ferret)?.handle as RunnerHandle | undefined;
   }
 
+  /**
+   * The project a new ferret is STAMPED with, once, in the same write as its record (the Vault reads it for project secrets, Accounts
+   * for a project's sign-in rules). Never more than the ferret it belongs to has:
+   *   - ONLY the owner's own start (origin person, no parent, not a fork) asks the folder, by the one ownership rule, in the folder as
+   *     spelled AND as it really is: a link into another project, a tie or nobody gives none;
+   *   - every other start (a parent, a fork, the daemon, the Warden, a loop, the Board) takes the stamp of the ferret it belongs to,
+   *     its parent, the one a fork is cut from or the one behind the agent call, and never reads the folder: none if that has none;
+   *   - a start that names a machine (it does not come here), and a question that took longer than `PROJECT_STAMP_WAIT_MS` or failed, stamp nothing (the
+   *     latter says so, once, in the start's own notice).
+   */
+  private async projectStamp(
+    request: StartRequest,
+    origin: LaunchOrigin,
+    admission: StartAdmission,
+    spelled: string,
+    real: string,
+  ): Promise<{ readonly project?: NonNullable<FerretRecord['projectId']>; readonly said?: string }> {
+    // (`admission.linked` is NOT "runs on a linked machine": it is the RIGHT to, minted for every start of a person. A start that names a
+    // machine never reaches here: `start` hands it to `startOnMachine` first.)
+    if (request.machine !== undefined) return {};
+    // A ferret MOVED IN from another machine has no lead here and a folder beside the repository, but it is not the owner starting a
+    // fresh ferret in a project: its conversation came from elsewhere (a helper of another project's checkout may be in it), so it
+    // is never judged by its folder.
+    if (request.relocated !== undefined) return { said: RELOCATED_SAID };
+    const ownerStart = origin.kind === 'person' && request.parent === undefined && admission.stampFrom === undefined;
+    if (!ownerStart) {
+      const from = request.parent ?? admission.stampFrom ?? (origin.kind === 'agent' ? origin.ferret : undefined);
+      const stamp = from === undefined ? undefined : this.registry.get(from)?.projectId;
+      return stamp === undefined ? {} : { project: stamp };
+    }
+    const ask = this.ports.projectOfFolder;
+    if (ask === undefined) return {};
+    const said =
+      "No project could be noted for this ferret (the question took too long or failed), so it reads only the machine's secrets and sign-in rules.";
+    let cancel: (() => void) | undefined;
+    try {
+      const folders = [...new Set([spelled, real])];
+      const answers = await Promise.race([
+        Promise.all(folders.map(async folder => await ask(folder))),
+        new Promise<never>((_resolve, reject) => {
+          // On the kernel clock (`after`); a start with no clock bound waits for the answer itself.
+          cancel = this.ports.after?.(PROJECT_STAMP_WAIT_MS, () => reject(new Error('timed out')));
+        }),
+      ]);
+      // A folder only the home project covers is too broad for a project's secrets: none, and the start says why.
+      if (answers.some(answer => typeof answer === 'object')) return { said: HOME_ONLY_SAID };
+      const [first] = answers;
+      return typeof first === 'string' && answers.every(answer => answer === first)
+        ? { project: first as NonNullable<FerretRecord['projectId']> }
+        : {};
+    } catch {
+      return { said };
+    } finally {
+      cancel?.();
+    }
+  }
+
   async start(
     request: StartRequest,
     origin: LaunchOrigin,
@@ -1508,8 +1580,15 @@ export class FerretsService
                 request,
               );
         if (!decided.decision.allow) return refusedBy(decided.decision);
+        const stamp = await this.projectStamp(
+          request,
+          origin,
+          admission,
+          folder.value,
+          bound.value?.realPath ?? folder.value,
+        );
         const notice =
-          [chosenWhy, decided.notice ?? admission.released?.notice]
+          [chosenWhy, decided.notice ?? admission.released?.notice, stamp.said]
             .filter((line): line is string => line !== undefined)
             .join('\n') || undefined;
         request = decided.request;
@@ -1555,9 +1634,9 @@ export class FerretsService
           // The opening message with its attachments planned, still before the first write: a refusal leaves nothing behind.
           const opening = await this.openingFor(id, request.prompt, request.options?.initialAttachments);
           if (!opening.ok) return opening;
-          if (request.options !== undefined) {
+          if (request.options !== undefined || stamp.said !== undefined) {
             // The opening attachments are this start's request alone: their bytes are never written into `details.json`.
-            const { title, initialAttachments: _attached, allowScratch: _scratch, ...options } = request.options;
+            const { title, initialAttachments: _attached, allowScratch: _scratch, ...options } = request.options ?? {};
             await this.saveDetails(id, {
               ...(notice === undefined ? {} : { notice }),
               ...(Object.keys(options).length === 0 ? {} : { options }),
@@ -1576,6 +1655,7 @@ export class FerretsService
             harness: harnessKey,
             mode: launchMode(request.options?.mode),
             birth: birthOf(origin),
+            ...(stamp.project === undefined ? {} : { projectId: stamp.project }),
             runner: runner.runner,
             ...(runtimeName === undefined ? {} : { runtime: runtimeName }),
             ...(login === undefined ? {} : { login }),
