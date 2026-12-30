@@ -19,7 +19,7 @@ import { ConversationClientProvider } from '../../../../app/client.ts';
 import { forgetAttachmentShelves, shelfFor } from '../../../../app/composer/attachment-shelf.ts';
 import { daemonConnection, daemonFerretKey, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { askWhileGone, GONE_RETRIES_MS } from '../../../../app/chat/use-conversation-log.ts';
-import { FRESH_FERRET_MS } from '../../../../app/chat/use-fresh-ferret.ts';
+import { FIRST_WORDS_MS, FRESH_FERRET_MS } from '../../../../app/chat/use-fresh-ferret.ts';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { QueueChanged, turnFileInstruction } from '@ferretry/core-mailbox/contract';
 import { TurnPanel } from '../../../../app/toolbar/turn-panel.tsx';
@@ -392,7 +392,13 @@ describe('the chat screen', () => {
       message: 'Hello',
       fate: 'delivered',
     });
+    const reads = client.callsTo(SENDS).length;
     emit(QueueChanged.name, { ferret: 'shared', message: 'm1', change: 'moved' });
+    await waitFor(() => client.callsTo(SENDS).length > reads, 'the ledger read again', text);
+    await runAsync(async () => undefined);
+    // An answer that comes at once needs no words before it: the row stays as it was.
+    expect(text()).toContain('Nothing to read here yet.');
+    await runAsync(async () => await clock.wait(FIRST_WORDS_MS));
     await waitFor(() => text().includes('The first answer will stand here.'), 'the words after the message', text);
     expect(text()).not.toContain('no replies can be read');
 

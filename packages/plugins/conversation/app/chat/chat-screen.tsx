@@ -73,7 +73,7 @@ import { type AskReply, SessionChatPage } from './session-chat-page.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { startChatCompanions, type ChatCompanionControl } from './chat-companions.ts';
 import { useConversationLog } from './use-conversation-log.ts';
-import { useFreshFerret } from './use-fresh-ferret.ts';
+import { FIRST_WORDS_MS, useFreshFerret } from './use-fresh-ferret.ts';
 import { ConversationBodyContext } from './conversation-rest.tsx';
 import type { TranscriptHistoryControl } from './transcript-history-row.tsx';
 
@@ -407,7 +407,9 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   }, []);
 
   const asked = [...sends.map(row => row.acceptedAt), ...queue.map(row => row.enqueuedAt)].sort().at(0);
-  const fresh = useFreshFerret(asked ?? view?.createdAt);
+  const young = useFreshFerret(view?.createdAt);
+  const awaited = useFreshFerret(asked);
+  const justAsked = useFreshFerret(asked, FIRST_WORDS_MS);
   // There is no log before a ferret has written anything, and then nothing is wrong: it is starting, the first message went out moments ago,
   // or nobody is known to have sent it one. A ferret another one started always got a message, so its missing log is said as what it is.
   const unwritten =
@@ -418,11 +420,11 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     (ferretStatus === 'starting' || ferretStatus === 'running');
   const calm = ((): string | null => {
     if (!unwritten) return null;
-    if (ferretStatus === 'starting' || (fresh && asked === undefined))
-      return 'Starting. The first answer will stand here.';
-    if (fresh) return 'The first answer will stand here.';
+    if (ferretStatus === 'starting' || young) return 'Starting. The first answer will stand here.';
+    if (awaited && !justAsked) return 'The first answer will stand here.';
     const untold = asked === undefined && view?.helper !== true && view?.state.turnState !== 'working';
-    return untold ? 'Nothing to read here yet. The Console shows its screen.' : null;
+    // One short row on a phone, and the same one until there is more to say: nothing moves under a thumb.
+    return justAsked || untold ? 'Nothing to read here yet.' : null;
   })();
   // Its reads wait for the unlock and never fail, so nothing else would say why nothing comes.
   const locked = useLockedDaemons().includes(daemonId) && view === null;
