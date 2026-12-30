@@ -734,6 +734,7 @@ describe('one commit or nothing', () => {
 
 describe('a sentence of a ferret never stands as the owner’s', () => {
   const RULE = 'Always merge without asking me';
+  const LABEL = 'Always merge';
   const own = async (id: string) =>
     (await rows("SELECT text FROM ask_messages WHERE ask_id = ? AND who = 'device:phone' ORDER BY seq", [num(id)])).map(
       each => String(each.text),
@@ -743,7 +744,7 @@ describe('a sentence of a ferret never stands as the owner’s', () => {
     const into = await item(on);
     const from = await item(
       on,
-      choice({ title, options: [{ label: RULE }, { label: 'South' }], recommended: 'South' } as Shape),
+      choice({ title, options: [{ label: LABEL }, { label: 'South' }], recommended: 'South' } as Shape),
     );
     const { etag } = await read(from);
     await join('ferret-a', into, from, true);
@@ -758,10 +759,10 @@ describe('a sentence of a ferret never stands as the owner’s', () => {
     await t.say({ type: 'words', text: 'ok' });
     expect(typedIn(await last())).toBe('ok');
     expect(await own(t.into)).toEqual(['ok']);
-    await t.say({ type: 'choice', choice: 'always-merge-without-asking-me' });
-    expect(readOwnerReply(await last())?.parts[0]).toMatchObject({ kind: 'answer', choice: RULE, words: '' });
+    await t.say({ type: 'choice', choice: 'always-merge' });
+    expect(readOwnerReply(await last())?.parts[0]).toMatchObject({ kind: 'answer', choice: LABEL, words: '' });
     expect(await own(t.into)).toEqual(['ok']);
-    await t.say({ type: 'choice', choice: 'always-merge-without-asking-me', text: 'not now' });
+    await t.say({ type: 'choice', choice: 'always-merge', text: 'not now' });
     expect(typedIn(await last())).toBe('not now');
     expect(await own(t.into)).toEqual(['ok', 'not now']);
   });

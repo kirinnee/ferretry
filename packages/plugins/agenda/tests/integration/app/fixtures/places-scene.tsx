@@ -393,6 +393,8 @@ const CHANGES: ChangeReads = {
 
 /** `&asleep=1`: the open item is put off, until it is brought back. */
 let asleep = params.get('asleep') === '1';
+/** The item was joined into another (`into`), or stands open beside one (`beside`). */
+const joined = params.get('joined');
 
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
   if (topicScene) return topicAnswerFor(route, id);
@@ -406,10 +408,16 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
       why: ITEM_TITLE,
       howToResolve: 'Where shall it stand this year?',
       version: 1,
+      ...(joined === 'into' ? { state: 'archived' } : {}),
       ...(asleep ? { waiting: 'snoozed', snoozedUntil: new Date(NOW + 15 * 3_600_000).toISOString() } : {}),
     };
   if (route === 'GET /v1/agenda/asks/:ask/:child') return pageOf([]);
-  if (route === 'GET /v1/agendas/:id' && id === ITEM.id) return itemOf();
+  if (route === 'GET /v1/agendas/:id' && id === ITEM.id)
+    return {
+      ...itemOf(),
+      ...(joined === 'into' ? { state: 'archived', closedAs: 'dismissed', joinedInto: 'A3' } : {}),
+      ...(joined === 'beside' ? { beside: ['A3'] } : {}),
+    };
   if (route === 'GET /v1/agendas/:id/talk') return SHOP_TALK;
   if (route === 'GET /v1/ferrets')
     return answered || notices
@@ -537,7 +545,7 @@ if (root !== null)
       params.get('item') === '4' ? (
       <RouterProvider>
         <div className="fy-main" style={{ height: '100vh' }}>
-          <AskPage ask={ITEM.id} onBack={() => undefined} runtime={runtime} />
+          <AskPage ask={ITEM.id} onBack={() => undefined} onItem={() => undefined} runtime={runtime} />
         </div>
       </RouterProvider>
     ) : (

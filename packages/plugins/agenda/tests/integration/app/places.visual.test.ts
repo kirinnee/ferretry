@@ -851,6 +851,42 @@ for (const width of [390, 1280])
     }),
   );
 
+for (const [width, joined] of [
+  [390, 'into'],
+  [1280, 'into'],
+  [390, 'beside'],
+] as const)
+  check(`an item that was joined (${joined}) says so in sight, with its presses, at ${width}`, () =>
+    scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
+      await run.goto(`/?theme=watercolour-light&style=paint&item=1&joined=${joined}`);
+      await page.waitForSelector('[data-ask-joined]');
+      await settled(page);
+      const look = await page.evaluate(() => {
+        const inSight = (selector: string): boolean => {
+          const part = document.querySelector(selector);
+          const rect = part?.getBoundingClientRect();
+          if (part == null || rect === undefined || rect.height === 0 || rect.right > window.innerWidth) return false;
+          const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+          return top !== null && (part.contains(top) || top.contains(part));
+        };
+        return {
+          line: inSight('[data-ask-joined] p'),
+          open: inSight('[data-ask-joined-open="A3"]'),
+          undo: inSight('[data-ask-joined-undo]'),
+          words: document.querySelector('[data-ask-joined] p')?.textContent,
+        };
+      });
+      expect(look).toEqual({
+        line: true,
+        open: true,
+        undo: joined === 'into',
+        words: joined === 'into' ? 'Joined into ^A3. What you write here goes there.' : 'Goes together with ^A3',
+      });
+      await run.shot(page, `item-joined-${joined}-${width}`);
+      expect(run.errors).toEqual([]);
+    }),
+  );
+
 // A wide page reads the answers, what is needed and the grey lines at the sizes lizzette named; a phone keeps its own.
 check('the sizes of a wide page: 15 px words on the cards and in "Now", 14 px names, the badge 13, at 1280', () =>
   scene.open({ width: 1280, height: 844, scheme: 'light' }, async (page, run) => {

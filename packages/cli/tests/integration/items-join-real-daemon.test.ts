@@ -28,9 +28,9 @@ type: choice
 overview:
   - {label: You wanted, text: "Plants for the ${bed}."}
 now: |
-  The ${bed} is dug and empty.
+  You asked for plants for the ${bed} in the garden. It was dug last week and stands empty now, and the shop holds two plants that fit it until Friday.
 
-  Two plants fit it.
+  Beans grow fast and need a pole. Peas need a net and taste sweeter.
 
   Pick the one you want.
 tabs: not-needed
