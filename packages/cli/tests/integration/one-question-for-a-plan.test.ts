@@ -118,7 +118,13 @@ it('the owner answers the item, its ferret closes it: the plan is in the list ag
     readonly action: { readonly options: readonly { readonly id: string }[] };
   };
   const reply = { type: 'choice', choice: read.action.options[0]?.id };
-  expect((await daemon.call('POST', `/v1/agendas/${host}/answer`, { etag: read.etag, reply })).status).toBe(200);
+  const pressed = await daemon.call(
+    'POST',
+    `/v1/agendas/${host}/answer`,
+    { etag: read.etag, reply },
+    { 'x-fy-request-id': 'press-elm' },
+  );
+  expect([pressed.status, pressed.text]).toEqual([200, expect.any(String)]);
   expect(await fresh()).toEqual([]);
   expect((await daemon.fy('f1', ['agenda', 'done', host])).code).toBe(0);
   expect((await fresh()).map(row => row.title)).toEqual([expect.stringContaining('Elm door')]);
