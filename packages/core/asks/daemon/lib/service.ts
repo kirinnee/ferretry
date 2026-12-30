@@ -68,6 +68,8 @@ import {
   answerCursor,
   checkRaiseAuthority,
   digestOf,
+  HUNG_ACTS_READ,
+  type HungAct,
   nothingPressed,
   PRESS_FIRST,
   WORDS_FIRST,
@@ -94,7 +96,10 @@ import { patchedWords, readDocument } from './document.ts';
 import { decidedLine, finishedOf, finishedWords } from './finished.ts';
 import {
   offerAnew,
+  type HeldDb,
+  planHeld,
   planHeldOpen,
+  planItemOf,
   planOpenActs,
   planRests,
   planHomeless,
@@ -105,6 +110,7 @@ import {
   settleHung,
   showButton,
 } from './hung/statements.ts';
+import { actsRead } from './hung/reads.ts';
 import { KeyedQueue } from './keyed-queue.ts';
 import { type NearCandidate, nearItem, nearSentence } from './near.ts';
 import { changedAnything, comparedOfDocument, stillTrueProblem, unchangedFields } from './unchanged.ts';
@@ -1975,6 +1981,24 @@ export class AsksService {
         throw new AskRefusedError(PRESS_FIRST, 'acts_wait');
     } else if ((await this.#deps.store.one(planRests(row.id))) !== undefined)
       throw new AskRefusedError(WORDS_FIRST, 'act_rests');
+  }
+
+  /** The yeses that wait on an item now: read before its ferret closes it, so that it can be told which of them nobody sees afterwards ({@link onNoItem}). */
+  async waitsOn(ref: AskRef): Promise<readonly HungAct[]> {
+    const row = await this.row(ref);
+    if (row === undefined || row.kind !== 'agenda') return [];
+    const held = await this.#deps.store.rows<HeldDb>(planHeld(row.id, HUNG_ACTS_READ));
+    return (actsRead(held, [], false).hung ?? []).filter(act => act.state !== 'ended');
+  }
+
+  /** Those of them that still wait and stand on no item. */
+  async onNoItem(acts: readonly HungAct[]): Promise<readonly HungAct[]> {
+    const left: HungAct[] = [];
+    for (const act of acts) {
+      const row = await this.row(act.id);
+      if (row?.state === 'open' && (await this.#deps.store.one(planItemOf(row.id))) === undefined) left.push(act);
+    }
+    return left;
   }
 
   /** The person asks for the button of an act that rests: it may be pressed at once, whatever its ferret still reads. */

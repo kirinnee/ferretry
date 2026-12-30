@@ -106,6 +106,30 @@ for (const [name, title, item, first] of ORDERS)
     expect((await actsOf(rows[0]?.id ?? '')).map(act => act.thing)).toEqual([id]);
   });
 
+/** The code and the words, so that a red row says why. */
+const said = async (run: ReturnType<typeof add>): Promise<readonly [number, string]> => {
+  const { code, out, err } = await run;
+  return [code, out + err];
+};
+it('the ferret closes the item that shows a plan: the answer of that very command says what nobody sees now', async () => {
+  const shop = steps(daemon);
+  const id = await asked(shop, 'Birch gate');
+  expect(await said(add('Birch gate', [...gotIt(), links(id)]))).toEqual([0, expect.any(String)]);
+  await planned(shop, id);
+  const [item] = await fresh();
+  const closed = await daemon.fy('f1', ['agenda', 'done', item?.id ?? '', '--reason', 'said elsewhere']);
+  expect([closed.code, closed.out + closed.err]).toEqual([0, expect.any(String)]);
+  expect(closed.out).toContain(
+    `the spec of &${id} still waits for the owner's yes, and no open item of yours shows it now`,
+  );
+  // On an item again: nothing is missing, so closing another one says nothing.
+  expect(await said(add('Red paint for Sunday', [...gotIt(), links(id)]))).toEqual([0, expect.any(String)]);
+  expect(await said(add('Oak seats', gotIt()))).toEqual([0, expect.any(String)]);
+  const seats = (await fresh()).find(row => row.title === 'Oak seats');
+  const other = await daemon.fy('f1', ['agenda', 'done', seats?.id ?? '', '--reason', 'said elsewhere']);
+  expect([other.code, other.out.includes('still waits')]).toEqual([0, false]);
+});
+
 it('an item that names no task while a plan waits alone goes back once with the line to add; sent again it goes through', async () => {
   const shop = steps(daemon);
   const id = await asked(shop, 'Night lamp');

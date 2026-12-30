@@ -345,7 +345,9 @@ export async function finishAgenda(
   const leads = [FINISHED_LEAD, `${UNANSWERED_LEAD}${read.agenda.title}. `];
   const kept = last?.action.type === 'got-it' ? leads.find(own => read.agenda.whereWeAre.startsWith(own)) : undefined;
   // A Got it written after their reply ("I look it up") asks nothing, so nothing was left unanswered. A question asked since is.
-  const replied = answered || (last?.action.type === 'got-it' && lastAnswered(read.agenda.rounds) > 0);
+  // So was one that only told, when they pressed the yes that stood on it.
+  const pressed = read.hung?.some(act => act.ended?.by !== undefined) === true;
+  const replied = answered || (last?.action.type === 'got-it' && (pressed || lastAnswered(read.agenda.rounds) > 0));
   const lead = kept ?? (replied ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
   const words = `${lead}${text}`;
   const where = words.length > MAX_PART ? clipAtWord(words, MAX_PART, RESULT_TAIL) : words;
