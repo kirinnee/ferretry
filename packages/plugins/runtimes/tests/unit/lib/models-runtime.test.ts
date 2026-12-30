@@ -445,3 +445,43 @@ describe('runtimeModels', () => {
     });
   });
 });
+
+describe('a list whose names carry a geography', () => {
+  const american = (id: string) => ({
+    id,
+    origin: 'built-in' as const,
+    label: 'Amazon Bedrock',
+    docs: 'https://docs.example.test',
+    customIds: true,
+    claude: {
+      models: [{ id: 'us.anthropic.claude-opus-5-6', label: 'Opus', tier: 'best', efforts: [], default: true }],
+    },
+  });
+  const sources = (catalog: object) =>
+    ({ catalogs: { bedrock: catalog }, presets: [{ id: 'amazon-bedrock', catalog: 'bedrock', halves: {} }] }) as never;
+  const read = (env: Record<string, string> | undefined, catalog: object = american('bedrock')) =>
+    loginModelCatalog(
+      { store: 'environment', preset: 'amazon-bedrock', ...(env === undefined ? {} : { env }) },
+      'claude',
+      sources(catalog),
+    ).catalog;
+
+  it('should be read by a login that says an American region, and by no other', () => {
+    for (const region of ['us-east-1', 'us-west-2']) should(read({ AWS_REGION: region })?.id).equal('bedrock');
+    // Another region, the government's own, one kept in the secret store, or the profile's own that nobody read.
+    for (const env of [
+      { AWS_REGION: 'eu-west-1' },
+      { AWS_REGION: 'us-gov-west-1' },
+      { AWS_REGION: '${secret:REGION}' },
+      { AWS_PROFILE: 'acme' },
+      undefined,
+    ])
+      should(read(env)).equal(undefined);
+  });
+
+  it('should be read everywhere once its names are the owner’s own', () => {
+    const european = american('bedrock');
+    european.claude.models[0] = { ...european.claude.models[0], id: 'eu.anthropic.claude-opus-5-5' } as never;
+    should(read({ AWS_REGION: 'eu-west-1' }, european)?.id).equal('bedrock');
+  });
+});

@@ -23,10 +23,9 @@ import { displayNameOf, modelOwnerOf, signInCatalogOf } from '../harness-kind.ts
 import { credentialVariables } from '../account/halves.ts';
 import { builtinProfileName } from '../account/builtin-autonomous.ts';
 import type { ResolvedModelSet, ResolvedProfile } from '../account/layering.ts';
-import type { Credential } from '../account/schema.ts';
 import { CLAUDE_MODEL } from '../launch-model.ts';
 import type { HarnessKind } from '../manifest.ts';
-import { loginModelCatalog, type ModelCatalogSources } from './catalog.ts';
+import { type CatalogLogin, loginModelCatalog, type ModelCatalogSources } from './catalog.ts';
 import {
   type CatalogHalf,
   catalogDefault,
@@ -212,7 +211,7 @@ const asWritten = (
 export function noModelReason(
   modelSet: ResolvedModelSet | undefined,
   harness: HarnessKind,
-  credential: Pick<Credential, 'store' | 'preset'>,
+  credential: CatalogLogin,
   sources: ModelCatalogSources | undefined,
 ): string | undefined {
   const catalog = sources === undefined ? {} : loginModelCatalog(credential, harness, sources);
@@ -373,7 +372,7 @@ export interface LaunchModels {
  * starter model set, the same call a launch makes, so the pin records exactly what the first launch would have used.
  */
 export function launchModelsOf(
-  credential: Pick<Credential, 'store' | 'preset'>,
+  credential: CatalogLogin,
   harness: HarnessKind,
   sources: ModelCatalogSources | undefined,
   starter: string | undefined,

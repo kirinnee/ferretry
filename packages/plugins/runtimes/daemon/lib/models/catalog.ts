@@ -9,10 +9,14 @@
  * Pure.
  */
 import type { LocalModels } from '@ferretry/plugin-logins/contract';
+import { credentialVariables } from '../account/halves.ts';
 import type { Credential } from '../account/schema.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { signInCatalogOf, supportedKinds } from '../harness-kind.ts';
 import type { ModelCatalog } from './schema.ts';
+
+/** What is read of a login to find its catalog: where it is kept, its preset, and its variables for the region it goes to. */
+export type CatalogLogin = Pick<Credential, 'store' | 'preset'> & Partial<Parameters<typeof credentialVariables>[0]>;
 
 /**
  * Which catalog a login reads: a sign-in login its CLI's maker's (`signInCatalogOf`), an environment login its preset's.
@@ -20,7 +24,7 @@ import type { ModelCatalog } from './schema.ts';
  * offer what their profile's model set says, as before catalogs.
  */
 function loginModelCatalogId(
-  credential: Pick<Credential, 'store' | 'preset'>,
+  credential: CatalogLogin,
   harness: HarnessKind,
   presets: readonly Pick<ModelSourcePreset, 'id' | 'catalog'>[],
 ): string | undefined {
@@ -48,12 +52,25 @@ export interface ModelCatalogSources {
 }
 
 /**
+ * Whether a list's names can be used where this login goes. Amazon Bedrock's names carry the geography they run in (`us.anthropic.…`), and
+ * one of another geography is refused there. The list Ferretry ships holds the American names, so it is for a login that says an American
+ * region. One that says another region, or none (the AWS profile's own region counts then, which nobody reads here), gets no list: Claude
+ * Code knows the names of its own region (https://code.claude.com/docs/en/amazon-bedrock). A list the owner wrote with other names stands.
+ */
+function servesTheRegion(catalog: ModelCatalog, credential: CatalogLogin): boolean {
+  const american = [...(catalog.claude?.models ?? []), ...(catalog.codex?.models ?? [])].some(model =>
+    model.id.startsWith('us.'),
+  );
+  return !american || /^us-(?!gov-)/u.test(credentialVariables(credential).AWS_REGION ?? '');
+}
+
+/**
  * The catalog a login's runtime of `harness` reads, and the variables its preset declares as the
  * person's to fill in (`./runtime.ts`: a catalog pin never replaces those). No catalog when the login
  * names none, or names one this machine does not have.
  */
 export function loginModelCatalog(
-  credential: Pick<Credential, 'store' | 'preset'>,
+  credential: CatalogLogin,
   harness: HarnessKind,
   sources: ModelCatalogSources,
 ): {
@@ -62,7 +79,8 @@ export function loginModelCatalog(
   readonly local?: LocalModels;
 } {
   const id = loginModelCatalogId(credential, harness, sources.presets);
-  const catalog = id === undefined ? undefined : sources.catalogs[id];
+  const named = id === undefined ? undefined : sources.catalogs[id];
+  const catalog = named !== undefined && servesTheRegion(named, credential) ? named : undefined;
   const preset =
     credential.store === 'environment' ? sources.presets.find(entry => entry.id === credential.preset) : undefined;
   const personOwned = new Set(Object.keys(preset?.halves[harness]?.env ?? {}));

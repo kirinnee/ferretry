@@ -11,10 +11,10 @@ import { builtinProfileName } from '../account/builtin-autonomous.ts';
 import { slugName } from '../account/document.ts';
 import { displayNameOf } from '../harness-kind.ts';
 import type { HarnessKind } from '../manifest.ts';
-import { type ModelCatalogSources, loginModelCatalog, starterModelsOf } from '../models/catalog.ts';
+import { type CatalogLogin, type ModelCatalogSources, loginModelCatalog, starterModelsOf } from '../models/catalog.ts';
 import { isOwnClaudeCatalog, isShippedSet, ownModelsOf, runtimeModels } from '../models/runtime.ts';
 import { slotModelId } from '../models/schema.ts';
-import type { AccountModel, Credential } from '../account/schema.ts';
+import type { AccountModel } from '../account/schema.ts';
 
 /** What each settings component says, by name. */
 type SettingsBodies = NonNullable<Parameters<typeof resolveProfile>[0]['settingsBodies']>;
@@ -27,7 +27,7 @@ export function unknownModelSentence(
   model: string,
   login: string,
   harness: HarnessKind,
-  credential: Pick<Credential, 'store' | 'preset'>,
+  credential: CatalogLogin,
   sources: ModelCatalogSources | undefined,
 ): string | undefined {
   const tool = displayNameOf(harness);
@@ -48,7 +48,7 @@ export function unknownModelSentence(
 /** What says whether the person's own settings come before the shipped set: what they say, and the login's model list. */
 export interface OwnSettings {
   readonly bodies: SettingsBodies | undefined;
-  readonly credential: Pick<Credential, 'store' | 'preset'>;
+  readonly credential: CatalogLogin;
   readonly sources: ModelCatalogSources | undefined;
 }
 
