@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
 import { daemonTitle } from '../daemons/daemon-list.ts';
@@ -60,14 +60,25 @@ function Row({ words, act, more, isOpen, tells = false, onOpen }: RowProps) {
 function ComputerBehind({
   calls,
   daemon,
+  onUpdated,
   why,
 }: {
   readonly calls: UpdateDoorCalls;
   readonly daemon: string;
+  /** The computer was updated (by a press here, on another device, or in a terminal): this page asks it again which build it is. */
+  readonly onUpdated: () => void;
   readonly why: ReactNode;
 }) {
   const hold = useUpdateDoor(calls);
   const { view } = hold;
+  const updated = view.phase === 'done';
+  // This page was open while the computer changed: what it knew of the computer is old, and so is the line. Asking again makes it the newer side,
+  // so the line becomes the one that says to reload. The page itself is never loaded here: it may be in use.
+  const ask = useRef(onUpdated);
+  ask.current = onUpdated;
+  useEffect(() => {
+    if (updated) ask.current();
+  }, [updated]);
   useTellsOfUpdate(daemon, view.phase === 'updating' && !view.slow);
   const [opened, setOpened] = useState(false);
   const press = view.door?.can === 'press';
@@ -112,7 +123,13 @@ function ComputerBehind({
       }
       onOpen={open}
       tells={tells}
-      words={press ? 'Some parts are closed. Updating takes a minute.' : 'Some parts are closed until an update.'}
+      words={
+        updated
+          ? 'This computer was updated.'
+          : press
+            ? 'Some parts are closed. Updating takes a minute.'
+            : 'Some parts are closed until an update.'
+      }
     />
   );
 }
@@ -166,7 +183,13 @@ export function BehindBar() {
   return (
     <div className="fy-behind" data-behind-bar={isOlder ? 'update' : 'reload'}>
       {isOlder ? (
-        <ComputerBehind calls={client.forPackage('updates')} daemon={daemon} key={daemon} why={why} />
+        <ComputerBehind
+          calls={client.forPackage('updates')}
+          daemon={daemon}
+          key={daemon}
+          onUpdated={() => void client.refresh()}
+          why={why}
+        />
       ) : (
         <AppBehind key={daemon} why={why} />
       )}
