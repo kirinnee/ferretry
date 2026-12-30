@@ -6,7 +6,9 @@ import {
   TopicJoinResultSchema,
   type TopicRead,
   TopicReplaceSchema,
+  TidyLinesSchema,
   TopicUnjoinResultSchema,
+  askReference,
   changesText,
   topicChanges,
   topicReference,
@@ -281,7 +283,33 @@ export class TopicsController {
     }
     if (others > theirs.length) lines.push(`${others - theirs.length} more that are not yours`);
     if (more) lines.push('the list goes on: more topics exist than were read');
+    lines.push(...(await this.#tidiedByOthers(ferret)));
     this.io.success(lines.join('\n'));
+  }
+
+  /**
+   * What other ferrets closed, deleted or joined of this ferret's own things in the last week (the daemon keeps the ten newest and counts the rest):
+   * one line each, and NOTHING at all, not even a heading, when there is none or the read fails. What was taken back is not in it.
+   */
+  async #tidiedByOthers(ferret: string): Promise<string[]> {
+    const read = await this.client.call('GET /v1/tidy', { query: { ferret } }).then(
+      answer => TidyLinesSchema.safeParse(answer),
+      () => undefined,
+    );
+    if (read === undefined || !read.success || read.data.lines.length === 0) return [];
+    const reference = (what: 'topic' | 'item', id: string): string =>
+      what === 'topic' ? topicReference(id) : askReference(id);
+    const rows = read.data.lines.map(line => {
+      const act =
+        line.kind === 'joined' && line.into !== undefined
+          ? `joined into ${reference(line.what, line.into)}`
+          : line.kind === 'deleted'
+            ? 'deleted'
+            : 'closed';
+      return `${reference(line.what, line.ask)} '${line.title}' ${act} by ${line.byName}${line.why === undefined ? '' : `: ${line.why}`}`;
+    });
+    const more = read.data.more ?? 0;
+    return ['Tidied by other leads this week:', ...rows, ...(more > 0 ? [`and ${String(more)} more`] : [])];
   }
 
   /** `fy topic items <id> [--state S] [--before ID]`: the items on a topic, newest first; the closed ones go on by `--before`. */

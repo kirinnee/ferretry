@@ -10,7 +10,7 @@
  * 30 days, by the time they ended: never the whole store.
  */
 import type { Statement } from '@ferretry/kernel/worker-db';
-import { clipText, type TidyLinesView } from '../../../contract/v2/index.ts';
+import { clipText, isOwner, type TidyLinesView } from '../../../contract/v2/index.ts';
 import type { Plan } from '../store/queries.ts';
 import { idText } from '../store/rows.ts';
 import type { TopicsContext } from './context.ts';
@@ -168,10 +168,11 @@ async function recentFacts(
 /** What `GET /v1/tidy` reads: the lines of the last 30 days, newest end first, each with whether Undo can still take it back. */
 export async function readLines(
   ctx: TopicsContext,
-  query: { readonly ask?: number; readonly limit?: number },
+  query: { readonly ask?: number; readonly limit?: number; readonly ferret?: string; readonly by?: string },
 ): Promise<TidyLinesView> {
   const limit = Math.min(Math.max(query.limit ?? 50, 1), TIDY_WINDOW_MAX);
   const now = ctx.deps.clock.now();
+  if (query.ferret !== undefined) return await linesForFerret(ctx, query.ferret, query.by, now);
   if (query.ask !== undefined) {
     const fact = await tidyFactOf(ctx, query.ask);
     const row = (await ctx.deps.store.rows<FactRead>(factsOfIds([query.ask])))[0];
@@ -180,6 +181,38 @@ export async function readLines(
     };
   }
   return { lines: (await recentFacts(ctx, limit)).slice(0, limit).map(({ row, fact }) => lineOf(row, fact, now)) };
+}
+
+/** What a ferret reads of what OTHER ferrets did to its own things: the last week, at most this many lines, then how many more. */
+const FERRET_LINES = 10;
+const FERRET_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * The lines about the things of ONE ferret that another ferret closed, deleted or joined in the last seven days (what was taken back is no fact any
+ * more, so it is not there). A ferret asks for itself or for those below it; another's, and any other caller's, is answered with nothing. The owner's
+ * own acts have their own line and are not in it.
+ */
+async function linesForFerret(
+  ctx: TopicsContext,
+  ferret: string,
+  by: string | undefined,
+  now: string,
+): Promise<TidyLinesView> {
+  const allowed =
+    by !== undefined && (isOwner(by) || by === ferret || (await ctx.deps.isLeadOf?.(by, ferret)) === true);
+  if (!allowed) return { lines: [], more: 0 };
+  const since = new Date(Date.parse(now) - FERRET_WINDOW_MS).toISOString();
+  const facts = (await recentFacts(ctx, TIDY_WINDOW_MAX)).filter(
+    ({ fact }) => fact.by !== 'owner' && fact.by !== ferret && fact.at >= since,
+  );
+  if (facts.length === 0) return { lines: [], more: 0 };
+  const owners = await ctx.deps.store.rows<{ id: number; from_ferret: string | null }>({
+    sql: `SELECT id, from_ferret FROM asks WHERE id IN (SELECT value FROM json_each(?))`,
+    params: [JSON.stringify(facts.map(({ row }) => row.id))],
+  });
+  const mine = new Set(owners.filter(row => row.from_ferret === ferret).map(row => row.id));
+  const lines = facts.filter(({ row }) => mine.has(row.id)).map(({ row, fact }) => lineOf(row, fact, now));
+  return { lines: lines.slice(0, FERRET_LINES), more: Math.max(0, lines.length - FERRET_LINES) };
 }
 
 const lineOf = (row: FactRead, fact: TidyFact, now: string): TidyLinesView['lines'][number] => ({
