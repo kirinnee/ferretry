@@ -211,6 +211,12 @@ describe('the owner is asked once, and both hear the answer', () => {
     // Told and no more: nothing of the owner stands on mine, so no task, plan or topic of its ferret reads a yes there.
     expect(await rows('SELECT seq FROM ask_acts WHERE ask_id = ?', [num(mine)])).toEqual([]);
     expect(await rows('SELECT seq FROM ask_messages WHERE ask_id = ?', [num(mine)])).toEqual([]);
+    // Who writes on mine now is sent to the answer, and is not told how to ask again.
+    const now = await topics.joinedItemSentence(mine);
+    expect(now).toContain(
+      `was asked with ^${theirs} of another ferret, and that one does not wait for the owner any more`,
+    );
+    expect(now).not.toContain('--undo');
     // Answered: it stands no more, and no pass says it again or opens it.
     expect(await standsAt(theirs)).toEqual([]);
     expect(await pass()).toBe(0);
