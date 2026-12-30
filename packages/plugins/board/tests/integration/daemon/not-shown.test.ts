@@ -128,6 +128,10 @@ const world = async (owner = LEAD, agenda = true) => {
   if (question === undefined) throw new Error('nothing was asked');
   return {
     ...{ ...base, id, on, rests, led, metas, notes, talk, question, later, words, stage },
+    /** The stand-in Asks counts its own time: what is asked from here on was asked `minutes` after the start. */
+    askedAfter: (minutes: number) => {
+      store.clock = minutes * 60;
+    },
     plans: () => of('spec').map(ask => ask.state),
     notices: () => base.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.not-shown:') === true),
   };
@@ -347,6 +351,7 @@ describe('the plan of a task that was joined into another one', () => {
     for (const minutes of [1, 11, 70]) await w.later(minutes);
     expect([await w.words(), w.notices().length, open(w.plans())]).toEqual([[], 0, 0]);
 
+    w.askedAfter(91);
     await undo();
     expect(open(w.plans())).toBe(1);
     await w.later(9);
@@ -372,6 +377,7 @@ describe('the plan of a task that was joined into another one', () => {
     await w.later(70);
     expect([(await w.words()).length, w.notices().length]).toEqual([1, 1]);
 
+    w.askedAfter(93);
     await undo();
     await w.later(11);
     await w.later(11);
