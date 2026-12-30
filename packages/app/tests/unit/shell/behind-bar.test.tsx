@@ -197,8 +197,33 @@ describe('one part of a computer is closed', () => {
       try {
         expect(bar()?.dataset.behindBar).toBe('update');
         expect(bar()?.textContent).not.toContain('Updating takes a minute');
-        expect(bar()?.textContent).toContain('This computer was updated.');
+        expect(bar()?.textContent).toContain('Some parts are closed. This computer was updated.');
         expect([...must(bar(), 'the line').querySelectorAll('button')].map(b => b.textContent)).not.toContain('Reload');
+      } finally {
+        clock.restore();
+      }
+    });
+
+    test('the answer to the first askings is lost or still the old build: the page asks again, and the line says so meanwhile', async () => {
+      const builds = { app: 2, daemon: 1 };
+      const clock = installManualClock();
+      try {
+        const door = { ...DOOR };
+        await open({ accounts: { contract: 'older' } }, builds, door);
+        // The computer is newer from now on, yet its first two answers to "which build are you" still say the old one.
+        let reads = 0;
+        Object.defineProperty(builds, 'daemon', { configurable: true, get: () => ((reads += 1) <= 2 ? 1 : 3) });
+        Object.assign(door, { behind: false, last: { ok: true, ended: '2026-12-30T15:00:00.000Z' } });
+        await interact(() => clock.advance(31_000));
+        await settle();
+        expect(bar()?.dataset.behindBar).toBe('update');
+        expect(bar()?.textContent).toContain('Some parts are closed. This computer was updated.');
+        // The page asks again, with an end, and the line turns into the one that says to reload as soon as one answer says it.
+        await interact(() => clock.advance(10_000));
+        await settle();
+        expect(bar()?.dataset.behindBar).toBe('reload');
+        expect(bar()?.textContent).toContain('Some parts are closed until you reload.');
+        expect(reads).toBeLessThan(8);
       } finally {
         clock.restore();
       }
