@@ -66,7 +66,7 @@ export const LoopBudgetSchema = z.strictObject({
   usdPerDay: z.number().positive().max(1_000_000).optional(),
   /** One run's spend cap; counted only where spend is known. */
   usdPerRun: z.number().positive().max(1_000_000).optional(),
-  concurrent: z.number().int().min(1).max(64).optional(),
+  concurrent: z.number().int().min(1).max(63).optional(),
 });
 
 /** A loop's own stop rule. OPTIONAL; `maxRuns` and `haltAfter` only TIGHTEN the project's (`effective.ts`). */
