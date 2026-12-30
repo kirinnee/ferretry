@@ -52,10 +52,10 @@ describe('the lead mode a self-started watch rests on', () => {
     expect(await modeOf({ record: { runtime: 'r-1' }, catalog: skip, drift: 'other' })).toBe('free');
   });
 
-  test('a changed permission mode asks; a harness that cannot say, or no answer at all, is not known', async () => {
+  test('a changed permission mode asks; where nobody can say how it was launched, only a restart helps', async () => {
     expect(await modeOf({ record: { runtime: 'free-rt' }, catalog: skip, drift: 'mode' })).toBe('ask');
-    expect(await modeOf({ record: { runtime: 'free-rt' }, catalog: skip, drift: 'unknown' })).toBe('unknown');
-    expect(await modeOf({ record: { runtime: 'free-rt' }, catalog: skip, drift: 'no-port' })).toBe('unknown');
+    expect(await modeOf({ record: { runtime: 'free-rt' }, catalog: skip, drift: 'unknown' })).toBe('restart');
+    expect(await modeOf({ record: { runtime: 'free-rt' }, catalog: skip, drift: 'no-port' })).toBe('restart');
   });
 
   test('a read that fails is not known (never a yes)', async () => {
