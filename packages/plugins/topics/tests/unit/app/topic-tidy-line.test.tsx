@@ -1,6 +1,7 @@
 /** WHAT HAPPENED TO A TOPIC, ON ITS OWN PAGE: the line of a close, a delete or a join by a ferret, its link to the end of the chain, and the press that takes it back. */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
+import { ClosedFoot } from '../../../app/features/topic-closing.tsx';
 import { TopicTidyLine } from '../../../app/features/topic-tidy-line.tsx';
 import { topicRead } from '../../support/app/topic-world.ts';
 
@@ -118,5 +119,55 @@ describe('the line on a topic a ferret tidied away', () => {
     await mounted?.unmount();
     const root = await draw(client, topicRead({ state: 'archived' }));
     expect(root.querySelector('[data-topic-tidy-line]')).toBeNull();
+  });
+});
+
+describe('the foot of Topics', () => {
+  it('a joined topic says into which one and by whom, a join with no target says another topic, and each press says what it does', async () => {
+    const reopened: string[] = [];
+    const client = {
+      call: async (route: string, init?: { readonly query?: Record<string, string> }) => {
+        if (route === 'GET /v1/tidy')
+          return {
+            lines: [
+              line({ id: 1, ask: 'A1', kind: 'joined', into: 'A4', why: 'the same work' }),
+              line({ id: 2, ask: 'A2', kind: 'joined' }),
+              line({ id: 3, ask: 'A3', kind: 'closed', why: 'all done' }),
+              line({ id: 5, ask: 'A5', kind: 'deleted', title: 'A wrong start' }),
+            ],
+          };
+        if (route === 'GET /v1/topics' && init?.query?.state === 'archived')
+          return {
+            rows: ['A1', 'A2', 'A3'].map(id => ({ id, title: `Topic ${id}`, at: '2026-12-29T09:00:00.000Z' })),
+            next: null,
+          };
+        throw new Error(`not asked for here: ${route}`);
+      },
+      subscribe: () => () => undefined,
+    };
+    mounted = await mount(
+      <ClosedFoot
+        now={Date.parse('2026-12-30T12:00:00.000Z')}
+        onOpen={() => undefined}
+        onReopen={id => reopened.push(id)}
+        runtime={{ client, daemon: 'd' } as never}
+        version={0}
+      />,
+    );
+    await interact(() => undefined);
+    const root = mounted.container as HTMLElement;
+    await interact(() => root.querySelector<HTMLButtonElement>('[aria-expanded]')?.click());
+    await interact(() => undefined);
+    const words = [...root.querySelectorAll('[data-topic-tidy]')].map(each => each.textContent);
+    expect(words).toEqual([
+      'Zeus joined it into #T4: the same work. Undo until Jan 29.',
+      'Zeus joined it into another topic. Undo until Jan 29.',
+      'Zeus closed it: all done. Undo until Jan 29.',
+      'Zeus deleted it. Undo until Jan 29.',
+    ]);
+    const presses = [...root.querySelectorAll('button')].map(each => each.textContent);
+    expect(presses).toEqual(['Closed (4)', 'Undo', 'Undo', 'Open again', 'Bring back']);
+    await interact(() => [...root.querySelectorAll('button')].find(each => each.textContent === 'Undo')?.click());
+    expect(reopened).toEqual(['A1']);
   });
 });
