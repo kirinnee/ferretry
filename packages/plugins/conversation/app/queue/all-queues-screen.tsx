@@ -22,7 +22,9 @@ import { MessageSent } from '../../contract/index.ts';
 import { useConversationClient, useConversationDaemon } from '../client.ts';
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { NO_OUTBOX, POLL_MS, QueuePageView, type QueueRowHandlers } from './queue-page.tsx';
-import { type QueueGroup, ferretRows, queueGroups } from './queue-view.ts';
+import { useOpenRows } from './open-rows.ts';
+import { type QueueGroup, ferretRows, queueGroups, withOpenRows } from './queue-view.ts';
+import { savingLate, wordsToBox } from './late-edit.ts';
 import { queueActions, readFerretQueuePage } from './send-queue.ts';
 import { sendRetrier } from '../chat/chat-send-actions.ts';
 
@@ -60,6 +62,7 @@ function AllQueues({ client, daemon }: { readonly client: PluginClient; readonly
   const [listTick, setListTick] = useState(0);
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick(value => value + 1), []);
+  const open = useOpenRows();
 
   useEffect(() => {
     const cancels = [
@@ -137,13 +140,17 @@ function AllQueues({ client, daemon }: { readonly client: PluginClient; readonly
 
   const groups = useMemo<readonly QueueGroup[]>(() => {
     const listed = ferrets ?? [];
+    const held = [...open.rows.values()];
     const out: QueueGroup[] = listed.map(ferret => ({
       key: `${daemon}/${ferret.id}`,
       daemonId: daemon,
       machine: daemon,
       ferretId: ferret.id,
       ferret: ferret.name,
-      rows: ferretRows(daemon, ferret.id, ferret.name, queues.get(ferret.id) ?? [], outbox),
+      rows: withOpenRows(
+        ferretRows(daemon, ferret.id, ferret.name, queues.get(ferret.id) ?? [], outbox),
+        held.filter(row => row.ferretId === ferret.id),
+      ),
       ...(unread.has(ferret.id) ? { unread: unread.get(ferret.id) } : {}),
     }));
     // A message saved on this device for a ferret the list does not name still shows, under its id.
@@ -157,16 +164,39 @@ function AllQueues({ client, daemon }: { readonly client: PluginClient; readonly
         machine: daemon,
         ferretId: entry.ferretId,
         ferret: entry.ferretId,
-        rows: ferretRows(daemon, entry.ferretId, entry.ferretId, [], outbox),
+        rows: withOpenRows(
+          ferretRows(daemon, entry.ferretId, entry.ferretId, [], outbox),
+          held.filter(row => row.ferretId === entry.ferretId),
+        ),
+      });
+    }
+    // A row in somebody's hands whose ferret is gone meanwhile keeps its card.
+    for (const row of held) {
+      if (seen.has(row.ferretId)) continue;
+      seen.add(row.ferretId);
+      out.push({
+        key: `${daemon}/${row.ferretId}`,
+        daemonId: daemon,
+        machine: daemon,
+        ferretId: row.ferretId,
+        ferret: row.ferret,
+        rows: withOpenRows(
+          [],
+          held.filter(each => each.ferretId === row.ferretId),
+        ),
       });
     }
     return queueGroups(out);
-  }, [daemon, ferrets, outbox, queues, unread]);
+  }, [daemon, ferrets, open.rows, outbox, queues, unread]);
 
   const handlers = useMemo<QueueRowHandlers>(
     () => ({
-      edit: async (row, text) => {
-        await queueActions(client, row.ferretId, refresh, outboxStore ?? undefined).edit({ sendId: row.id }, text);
+      edit: async (row, text, words) => {
+        await savingLate(
+          async () =>
+            await queueActions(client, row.ferretId, refresh, outboxStore ?? undefined).edit({ sendId: row.id }, text),
+          () => wordsToBox(row, words),
+        );
       },
       cancel: async row => {
         await queueActions(client, row.ferretId, refresh, outboxStore ?? undefined).cancel({ sendId: row.id });
@@ -174,8 +204,9 @@ function AllQueues({ client, daemon }: { readonly client: PluginClient; readonly
       sendAgain: async row => {
         await sendRetrier(client, row.ferretId, refresh)({ sendId: row.id }, true);
       },
+      hold: open.hold,
     }),
-    [client, outboxStore, refresh],
+    [client, open.hold, outboxStore, refresh],
   );
 
   return (
