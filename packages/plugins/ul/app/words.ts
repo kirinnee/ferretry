@@ -30,9 +30,29 @@ const subjectOf = (shown: UlShown): { readonly kind: ShownKind; readonly id: str
   return undefined;
 };
 
-/** The line under a meaning: where the word comes from; a word of a part of the project says the part ("From Orders"), one line, as the file names it. */
-const fromOf = ({ from, space }: ShownWord): string =>
-  space === undefined ? FROM[from] : `From ${space.replace(/\s+/gu, ' ').trim().slice(0, 100)}`;
+/** The most letters of a part's name that stand under a meaning. */
+const SPACE_LETTERS = 100;
+
+/**
+ * A part's name as ONE plain line: format characters (a right-to-left override, a zero-width space) are dropped, every run of blanks, line
+ * breaks and control characters is one space, and it is trimmed and cut at SPACE_LETTERS whole letters (never in the middle of a pair). It is only ever a string given
+ * to the engine as the line under a meaning, never Markdown, never a link: what the file names is what the reader sees, letter for letter.
+ */
+const spaceLine = (space: string): string =>
+  Array.from(
+    space
+      .replace(/\p{Cf}+/gu, '')
+      .replace(/[\s\p{Cc}]+/gu, ' ')
+      .trim(),
+  )
+    .slice(0, SPACE_LETTERS)
+    .join('');
+
+/** The line under a meaning: where the word comes from; a word of a part of the project says the part ("From Orders"). A name that is nothing after that says what an old answer says. */
+const fromOf = ({ from, space }: ShownWord): string => {
+  const line = space === undefined ? '' : spaceLine(space);
+  return line === '' ? FROM[from] : `From ${line}`;
+};
 
 const termOf = (word: ShownWord): UlTerm => ({
   term: word.term,

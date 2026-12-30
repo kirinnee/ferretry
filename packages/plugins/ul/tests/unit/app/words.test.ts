@@ -287,3 +287,40 @@ describe('the sentence under a word of a part of the project', () => {
     stop();
   });
 });
+
+describe('a part’s name under a word is only ever one plain line', () => {
+  const lineOf = async (word: ShownWord): Promise<string | undefined> => {
+    const { client } = daemon({ 'item/A12': [word] });
+    const words = ulWords(client, coming());
+    const stop = words.watch({ item: 'A12' }, () => undefined);
+    await settle();
+    const from = words.read({ item: 'A12' })[0]?.from;
+    stop();
+    return from;
+  };
+  const WORD = { term: 'basket', meaning: 'What is picked', from: 'project' } as const;
+
+  test('an old answer, with no key, says "From the project", and "From the topic" and "From this item" stay as they were', async () => {
+    expect(await lineOf(WORD)).toBe('From the project');
+    expect(await lineOf({ ...WORD, from: 'topic' })).toBe('From the topic');
+    expect(await lineOf({ ...WORD, from: 'item' })).toBe('From this item');
+  });
+
+  test('a hostile name is not Markdown, not a link and not more than one line: it is shown letter for letter, cut whole', async () => {
+    // Markdown and markup stay as written (the engine draws the line as text); control, break and format characters are blanks
+    expect(await lineOf({ ...WORD, space: '[Pay](https://evil.test) **now** <b>x</b>' })).toBe(
+      'From [Pay](https://evil.test) **now** <b>x</b>',
+    );
+    expect(await lineOf({ ...WORD, space: 'Pay\nSecond line\r\n\tthird\u0007' })).toBe('From Pay Second line third');
+    expect(await lineOf({ ...WORD, space: '\u202Egnidnuf\u200B\u2066Orders' })).toBe('From gnidnufOrders');
+    // blanks and nothing but invisible characters are no name: the line of an old answer
+    expect(await lineOf({ ...WORD, space: ' \n\t ' })).toBe('From the project');
+    expect(await lineOf({ ...WORD, space: '\u200B\u202E' })).toBe('From the project');
+    // too long: cut at 100 whole letters, and a pair of code units (an emoji) is never cut in two
+    const long = await lineOf({ ...WORD, space: 'x'.repeat(300) });
+    expect(long).toBe(`From ${'x'.repeat(100)}`);
+    const pairs = await lineOf({ ...WORD, space: '\u{1F33F}'.repeat(101) });
+    expect(pairs).toBe(`From ${'\u{1F33F}'.repeat(100)}`);
+    expect(pairs?.includes('\uFFFD')).toBe(false);
+  });
+});
