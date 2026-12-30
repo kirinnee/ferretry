@@ -886,7 +886,7 @@ describe('queueActions', () => {
         await ask?.(`^A3 ${text.trim()}`);
         return 'typed' as const;
       },
-      cancel: async () => 'gone' as const,
+      cancel: async () => 'elsewhere' as const,
     };
     expect(await edit(has('^A3 new words'), outbox)).toBe(true);
     expect(await edit(has('^A3 old words'), outbox)).toBe('typed');
