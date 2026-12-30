@@ -231,8 +231,6 @@ export function topicRoutes(
         { requestId: requestIdOf(call), by },
         { ferret },
       );
-      if (call.request.headers.get(TOPIC_OWNER_WRITE_HEADER) === '1')
-        await service.noteOwnerWord(pathId(call) as never);
       const appended =
         written.changed &&
         before !== undefined &&

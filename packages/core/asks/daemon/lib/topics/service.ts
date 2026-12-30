@@ -69,7 +69,10 @@ export class TopicsService {
   async replaceTopic(...args: Rest<typeof topicWrites.replaceTopic>) {
     const joined = await joining.joinedRefusal(this.#ctx, args[1]);
     if (joined !== undefined) throw new AskRefusedError(joined.sentence, 'invalid');
-    return await topicWrites.replaceTopic(this.#ctx, ...args);
+    const written = await topicWrites.replaceTopic(this.#ctx, ...args);
+    // The owner's own write may be about the word (the same word again leaves no other trace): noted, so an Undo never gives back a wider one.
+    if (isOwner(args[3].by)) await joining.noteOwnerWord(this.#ctx, args[1]);
+    return written;
   }
 
   createAgenda(...args: Rest<typeof agendaWrites.createAgenda>) {

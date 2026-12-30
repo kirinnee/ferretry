@@ -86,9 +86,9 @@ const made = async (
 };
 const agenda = (on: AskId, action: 'got-it' | 'choice' = 'got-it'): AgendaCreate => ({
   agenda: {
-    title: `Question ${signs()}`,
+    title: `${signs()} ${signs()} ${signs()}`,
     topic: on,
-    premise: `Why now: ${signs()}`,
+    premise: `${signs()} ${signs()} ${signs()}`,
     context: '',
     whereWeAre: 'Nothing yet.',
     rounds: [
@@ -525,10 +525,10 @@ describe('what is written on the target after the join is kept', () => {
   });
 
   test('words too big for one topic: one tab says where they are, no word is cut, and the joined topic is whole', async () => {
-    const into = await made('ferret-a', [{ id: 'big', title: 'Big', type: 'notes', body: 'y'.repeat(190_000) }]);
+    const into = await made('ferret-a', [{ id: 'big', title: 'Big', type: 'notes', body: 'y'.repeat(130_000) }]);
     const from = await made('ferret-a', [
-      { id: 'one', title: 'One', type: 'notes', body: 'z'.repeat(150_000) },
-      { id: 'two', title: 'Two', type: 'notes', body: 'w'.repeat(150_000) },
+      { id: 'one', title: 'One', type: 'notes', body: 'z'.repeat(70_000) },
+      { id: 'two', title: 'Two', type: 'notes', body: 'w'.repeat(70_000) },
     ]);
     const before = await bodyOf(from);
     tick += 1;
@@ -739,7 +739,7 @@ describe('PROBES', () => {
     tick += 1;
     await topics.joinTopics('host', t4, { from: [t11] });
     tick += 1;
-    await topics.unjoinTopic('ferret-a', t9);
+    await topics.unjoinTopic('host', t9);
     expect((await fields.topicFields(t11))?.autonomy).toBe('ask');
   });
   test('P2 a ferret undo after the owner said ask himself', async () => {

@@ -162,6 +162,25 @@ export async function joinedInto(ctx: TopicsContext, target: number): Promise<re
   return found;
 }
 
+/**
+ * The word the target had before the joins that stand in it now: the `before` of the earliest of them whose word is still the one it set (the owner
+ * spoke since, or none stands: the word it has now).
+ */
+async function baseWord(
+  ctx: TopicsContext,
+  target: number,
+  current: 'own' | 'ask' | null,
+): Promise<'own' | 'ask' | null> {
+  const facts: { readonly at: string; readonly word: NonNullable<Moved['word']> }[] = [];
+  for (const id of await joinedInto(ctx, target)) {
+    const row = await ctx.deps.store.ask(id);
+    const fact = row === undefined ? undefined : await joinFactOf(ctx, row);
+    if (fact?.moved.word !== undefined) facts.push({ at: fact.at, word: fact.moved.word });
+  }
+  const first = facts.sort((left, right) => left.at.localeCompare(right.at)).find(entry => entry.word.set === current);
+  return first === undefined ? current : first.word.before;
+}
+
 /** Every topic that leads to `target` through joins, the target first: what a list of the target holds (a chain of joins is followed). */
 export async function joinedAll(ctx: TopicsContext, target: number): Promise<readonly number[]> {
   const all = [target];
@@ -471,9 +490,11 @@ export async function joinTopics(
       notes.push(
         `${text(id)}: its words did not fit as tabs, so ${gained.tabs.length === 0 ? 'none was made' : 'one tab says so'}; they stay whole under ${text(id)}`,
       );
-    const before = wordOf(intoBody);
-    const set = narrowed(before, [wordOf(fromBody)]);
-    if (set !== before)
+    const current = wordOf(intoBody);
+    // What the target had before ANY join still standing in it: a second join keeps the first one's word to go back to.
+    const before = await baseWord(ctx, into.id, current);
+    const set = narrowed(current, [wordOf(fromBody)]);
+    if (set !== current)
       notes.push(`${text(endId)} asks before it goes on by itself: ${text(id)} had no word to go on by itself`);
     const name = ferret === undefined ? 'the owner' : ((await ctx.deps.nameOf?.(ferret)) ?? 'a ferret');
     const fact = tidyFact({
@@ -493,14 +514,14 @@ export async function joinTopics(
       } satisfies Moved,
     });
     const rewrite =
-      gained.tabs.length === 0 && set === before
+      gained.tabs.length === 0 && set === current
         ? undefined
         : rewriteTarget(
             into,
             {
               ...intoBody,
               tabs: [...(intoBody.tabs ?? []), ...gained.tabs],
-              ...(set === null || set === before ? {} : { autonomy: set }),
+              ...(set === null || set === current ? {} : { autonomy: set }),
             },
             ferret ?? 'owner',
             at,
