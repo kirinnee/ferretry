@@ -20,10 +20,11 @@ beforeAll(async () => {
 afterAll(async () => await daemon?.dispose());
 
 interface Shown {
-  readonly task: {
-    readonly id: string;
-    readonly work?: { readonly stage: string; readonly topic?: { readonly id: string } };
-  };
+  readonly task: { readonly id: string; readonly work?: { readonly stage: string } };
+}
+interface Asked {
+  readonly state: string;
+  readonly agenda?: string;
 }
 
 const ran = async (who: string, ...args: string[]) => {
@@ -75,12 +76,10 @@ describe('what is never tiny', () => {
     await ran('f1', 'task', 'spec', id, '--file', file);
     should(await stageOf(id)).equal('spec');
 
-    // The item lies on the topic the Board gave the task.
-    const topic = ((await workOf(id))?.topic?.id ?? '').replace(/^A/u, 'T');
-    const list = await ran('owner', 'topic', 'items', topic);
-    const ours = list.out.split('\n').filter(line => line.includes('Approve the spec'));
-    expect(ours, list.out).toHaveLength(1);
-    const item = await ran('owner', 'topic', 'agenda', 'show', /A\d+/u.exec(ours[0] ?? '')?.[0] ?? '');
+    // The task names its one question, and the yes is the owner's.
+    const spec = JSON.parse((await daemon.call('GET', `/v1/board/tasks/${id}/spec`)).text) as Asked;
+    should(spec.state).equal('waiting-owner');
+    const item = await ran('owner', 'topic', 'agenda', 'show', spec.agenda ?? '');
     should(item.out).containEql('This is about the sign-in, so I show you the plan first.');
     should(item.out).not.containEql('another ferret');
   });

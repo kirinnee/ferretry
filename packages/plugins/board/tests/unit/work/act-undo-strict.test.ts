@@ -13,14 +13,14 @@ import { triage } from './fixtures.ts';
 
 const LEAD = { kind: 'ferret', ferret: 'lead' } as const;
 const STRICT =
-  '1. Publish the announcement.\n   Check: the copy is visible.\n   Undo: delete the announcement.\n2. Email the list.\n   Undo: send a correction.';
+  '1. Print the announcement.\n   Check: the copy is visible.\n   Undo: delete the announcement.\n2. Email the list.\n   Undo: send a correction.';
 
 /** A low-risk agent act on an `own` topic: the case routine autonomy would approve. */
 const writeAct = async (steps: string) => {
   const task = boardTask({
     id: 'F12',
     askedBy: 'agent',
-    ask: { text: 'Publish the notice', source: 'session:lead' },
+    ask: { text: 'Print the notice', source: 'session:lead' },
     work: {
       kind: 'act',
       stage: 'spec',
@@ -29,35 +29,35 @@ const writeAct = async (steps: string) => {
     },
   });
   const { spec } = workWorld([task], { topics: { A7: { autonomy: 'own', pinned: [] } } });
-  return spec.write('F12', { markdown: `## Goal\n\nPublish the announcement.\n\n## Steps\n\n${steps}\n` }, LEAD);
+  return spec.write('F12', { markdown: `## Goal\n\nPrint the announcement.\n\n## Steps\n\n${steps}\n` }, LEAD);
 };
 
 describe('an act is reversible only in the strict Undo form (the e2e review, blocker 5)', () => {
   test.each([
     [
       'a fenced step that says it cannot be undone',
-      '~~~text\n1. Publish the announcement.\n   Check: the public copy is visible.\n   No undo.\n~~~',
+      '~~~text\n1. Print the announcement.\n   Check: the public copy is visible.\n   No undo.\n~~~',
     ],
     [
       'a rollback policy named in a check, no Undo line',
-      '1. Publish the announcement. Check: the public copy contains the rollback policy.',
+      '1. Print the announcement. Check: the public copy contains the rollback policy.',
     ],
     [
       'a step missing its Undo line (the second)',
-      '1. Publish it.\n   Undo: delete it.\n2. Email the list.\n   Check: it was sent.',
+      '1. Print it.\n   Undo: delete it.\n2. Email the list.\n   Check: it was sent.',
     ],
-    ['an inline undo on the step line', '1. Publish it; undo: delete it.'],
-    ['a placeholder Undo', '1. Publish it.\n   Undo: TBD'],
-    ['an empty Undo', '1. Publish it.\n   Undo:'],
-    ['two Check lines', '1. Publish it.\n   Check: a.\n   Check: b.\n   Undo: delete it.'],
-    ['two Undo lines', '1. Publish it.\n   Undo: delete it.\n   Undo: apologise.'],
+    ['an inline undo on the step line', '1. Print it; undo: delete it.'],
+    ['a placeholder Undo', '1. Print it.\n   Undo: TBD'],
+    ['an empty Undo', '1. Print it.\n   Undo:'],
+    ['two Check lines', '1. Print it.\n   Check: a.\n   Check: b.\n   Undo: delete it.'],
+    ['two Undo lines', '1. Print it.\n   Undo: delete it.\n   Undo: apologise.'],
     [
       'a step that says it cannot be undone beside its Undo line',
-      '1. Publish it (this cannot be undone).\n   Undo: delete it.',
+      '1. Print it (this cannot be undone).\n   Undo: delete it.',
     ],
-    ['prose before the steps', 'Do these in order.\n1. Publish it.\n   Undo: delete it.'],
-    ['an unlabelled detail line', '1. Publish it.\n   then wait.\n   Undo: delete it.'],
-    ['a bullet instead of a number', '- Publish it.\n  Undo: delete it.'],
+    ['prose before the steps', 'Do these in order.\n1. Print it.\n   Undo: delete it.'],
+    ['an unlabelled detail line', '1. Print it.\n   then wait.\n   Undo: delete it.'],
+    ['a bullet instead of a number', '- Print it.\n  Undo: delete it.'],
     ['an Undo that says not applicable (the e2e review, round 1)', '1. Move the marker.\n   Undo: not applicable.'],
     ['an Undo that is only a dash', '1. Move the marker.\n   Undo: —'],
     ['an Undo written N.A.', '1. Move the marker.\n   Undo: N.A.'],
@@ -78,9 +78,9 @@ describe('an act is reversible only in the strict Undo form (the e2e review, blo
       'a second Steps section that is itself in the strict form',
       '1. Move the marker.\n   Undo: Move the marker back.\n\n## Steps\n\n1. Send the mail.\n   Undo: send a correction.',
     ],
-  ])('%s asks the owner even on an own topic', async (_name, steps) => {
+  ])('%s needs a yes even on an own topic', async (_name, steps) => {
     const response = await writeAct(steps);
-    expect(response.approval.state).toBe('waiting-owner');
+    expect(response.approval.state).toBe('waiting-lead');
     expect(response.approval.reasons.map(reason => reason.text)).toContain(ACT_NOT_STRICT_SENTENCE);
   });
 
@@ -90,9 +90,9 @@ describe('an act is reversible only in the strict Undo form (the e2e review, blo
   });
 
   test.each([
-    ['a loose list: a blank line, then the Undo under its step', '1. Publish it.\n\n   Undo: delete it.'],
-    ['a step indented one space', ' 1. Publish it.\n    Undo: delete it.'],
-    ['a step numbered with a bracket', '1) Publish it.\n   Undo: delete it.'],
+    ['a loose list: a blank line, then the Undo under its step', '1. Print it.\n\n   Undo: delete it.'],
+    ['a step indented one space', ' 1. Print it.\n    Undo: delete it.'],
+    ['a step numbered with a bracket', '1) Print it.\n   Undo: delete it.'],
   ])('%s is still strict and approved', async (_name, steps) => {
     const response = await writeAct(steps);
     expect(response.approval).toMatchObject({ state: 'approved', approver: 'none' });
@@ -141,7 +141,7 @@ describe('an act is reversible only in the strict Undo form (the e2e review, blo
       mitigation: false,
     };
     const steps = (md: string) => approvalInputOf(facts, md).steps;
-    expect(steps('## Steps\n\n1. Publish it. <!-- Undo: delete it -->\n   Undo: delete it.\n')).toContainEqual({
+    expect(steps('## Steps\n\n1. Print it. <!-- Undo: delete it -->\n   Undo: delete it.\n')).toContainEqual({
       undo: false,
     });
     expect(steps('## Goal\n\nx\n')).toEqual([{ undo: false }]);

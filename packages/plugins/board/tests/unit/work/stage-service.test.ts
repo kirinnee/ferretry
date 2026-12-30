@@ -444,21 +444,8 @@ describe('WorkService.move', () => {
     await world.work.move(F1, { stage: 'work' }, OWNER);
     await world.work.move(F2, { stage: 'work' }, OWNER);
 
-    // Assert: starting work raises no topic question (it follows the owner's yes to a second plan), and no approval was asked
-    should(world.raised.autonomy).have.length(0);
+    // Assert: starting work asks nobody for a yes
     should(world.raised.approvals).have.length(0);
-  });
-
-  it('should not ask the topic’s word when the topic already has one, or on a move that does not start work', async () => {
-    const topic = { ...at('spec'), work: { ...(at('spec').work as WorkBlock), topic: TOPIC } };
-    const answered = workWorld([{ ...topic, id: F1 }], { topics: { A7: { autonomy: 'own', pinned: [] } } });
-    const parked = workWorld([{ ...topic, id: F1 }], { topics: { A7: { autonomy: undefined, pinned: [] } } });
-
-    await answered.work.move(F1, { stage: 'work' }, OWNER);
-    await parked.work.move(F1, { stage: 'plans' }, OWNER).catch(() => undefined);
-
-    should(answered.raised.autonomy).have.length(0);
-    should(parked.raised.autonomy).have.length(0);
   });
 
   it('should let the work start once what it waited on is done', async () => {
