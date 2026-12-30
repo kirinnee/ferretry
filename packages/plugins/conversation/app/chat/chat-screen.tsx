@@ -421,7 +421,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     : fresh
       ? `${asked === undefined ? 'Starting. ' : ''}The first answer will stand here.`
       : asked === undefined && view?.state.turnState !== 'working'
-        ? 'No messages to show yet. The Console tab shows this ferret’s screen.'
+        ? 'No messages yet. The Console tab shows this ferret’s screen.'
         : null;
   // Its reads wait for the unlock and never fail, so nothing else would say why nothing comes.
   const locked = useLockedDaemons().includes(daemonId) && view === null;

@@ -382,7 +382,7 @@ describe('the chat screen', () => {
     expect(text()).not.toContain('no replies can be read');
 
     await runAsync(async () => await clock.wait(FRESH_FERRET_MS));
-    await waitFor(() => text().includes('No messages to show yet.'), 'the calm words', text);
+    await waitFor(() => text().includes('No messages yet.'), 'the calm words', text);
     expect(text()).not.toContain('Starting.');
     expect(view.container.querySelector('[data-session-error]')).toBeNull();
 
