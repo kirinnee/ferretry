@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { BoardDependency, Task } from '../../../contract/index.ts';
+import { SNOOZED_KIND, type BoardDependency, type Task } from '../../../contract/index.ts';
 import {
   BoardIndex,
   applyAction,
@@ -399,3 +399,19 @@ function mergedPr(): Task['links']['prs'][number] {
     polledAt: NOW,
   };
 }
+
+test('a task snoozed again has the new time alone, and what else it waits on stays', () => {
+  const asleep = (task: Task, at: string) => ({
+    ...task,
+    worldBlocks: [...putWorldBlock(task, { kind: SNOOZED_KIND, note: 'later', nudgeAt: at }, NOW).worldBlocks],
+  });
+  const waits = {
+    ...boardTask(),
+    worldBlocks: [...putWorldBlock(boardTask(), { kind: 'access', note: 'a key' }, NOW).worldBlocks],
+  };
+  const twice = asleep(asleep(waits, '2027-01-01T00:00:00.000Z'), '2027-01-02T00:00:00.000Z');
+  expect(twice.worldBlocks.map(block => [block.kind, block.nudgeAt])).toEqual([
+    ['access', undefined],
+    [SNOOZED_KIND, '2027-01-02T00:00:00.000Z'],
+  ]);
+});

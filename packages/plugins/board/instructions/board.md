@@ -23,4 +23,4 @@
 
 - The owner never works on the board: a task (`&F12`, never `#F12`) asks nothing. Their wishes: top-level, never `--parent`.
 - Each step: `fy task show <id> --yaml`, rewrite what is stale (PRs in doneSoFar; howToTest: where, do, see), then `fy task patch <id> --file f`.
-- Only you move your tasks, forward and back: `fy task stage <id> <stage> --reason "<why>"`. A move is no yes. Your `fy signal done` ends the task you stand on. A PR wakes you: `fy task on-merge F12 built`, `fy notice follow <PR>`. Waiting: `fy task depend`/`block`.
+- Only you move your tasks, forward and back: `fy task stage <id> <stage> --reason "<why>"`. A move is no yes. Your `fy signal done` ends the task you stand on. A PR wakes you: `fy task on-merge F12 built`, `fy notice follow <PR>`. Waiting: `fy task depend`/`block`/`snooze`.
