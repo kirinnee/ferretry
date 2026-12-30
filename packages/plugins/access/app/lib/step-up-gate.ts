@@ -166,6 +166,12 @@ interface Asker {
   readonly release: () => void;
 }
 
+/** A press of a prompt's button: the signal that ends its ceremony, and the ceremony run THIS press started (a press that joined a running one has none). */
+interface Pressed {
+  readonly controller: AbortController;
+  started: Promise<void> | undefined;
+}
+
 interface Waiting {
   readonly daemon: DaemonConnection;
   readonly acts: string[];
@@ -192,7 +198,7 @@ export class StepUpGate {
   #prompt: StepUpPrompt | null = null;
   readonly #ceremonies = new Map<DaemonId, Promise<void>>();
   /** The running ceremony of a PROMPT's press, per machine, ended when the last request waiting on it leaves. An inline press has none. */
-  readonly #cancelling = new Map<DaemonId, AbortController>();
+  readonly #cancelling = new Map<DaemonId, Pressed>();
   /** The machine on screen, whose background requests may ask. `null` until the shell says. */
   #focus: DaemonId | null = null;
   #waitingIds: readonly DaemonId[] = NOTHING_WAITING;
@@ -346,24 +352,31 @@ export class StepUpGate {
     this.#set({ ...kept, busy: true });
     // What the person read when they pressed: only these requests are answered by this yes. A request that came behind it asks anew.
     const covered = new Set(this.#waiting.get(prompt.daemon.daemonId)?.askers);
-    const cancelling = new AbortController();
-    this.#cancelling.set(prompt.daemon.daemonId, cancelling);
+    const pressed: Pressed = { controller: new AbortController(), started: undefined };
+    this.#cancelling.set(prompt.daemon.daemonId, pressed);
     try {
       const proof = this.#soleProof(prompt.daemon.daemonId);
-      await this.#ceremony(prompt.daemon, proof?.act, proof?.subject, cancelling.signal);
+      await this.#ceremony(prompt.daemon, proof?.act, proof?.subject, pressed.controller.signal, run => {
+        pressed.started = run;
+      });
     } catch (reason) {
-      if (this.#cancelling.get(prompt.daemon.daemonId) === cancelling) this.#cancelling.delete(prompt.daemon.daemonId);
-      // The prompt may have closed while the sheet ran (every request waiting on it was aborted): a late failure brings nothing back.
+      // A press whose last asker left was ended and taken out (see #leave): whatever it ends with — a late failure, a late yes — belongs
+      // to a prompt that is gone, and must not write over the prompt of a LATER press on the same machine, which may be showing other acts.
+      if (this.#cancelling.get(prompt.daemon.daemonId) !== pressed) return;
+      this.#cancelling.delete(prompt.daemon.daemonId);
       const now = this.#prompt;
       if (now === null || now.daemon.daemonId !== prompt.daemon.daemonId || !now.busy) return;
+      // Only `busy` and `failure` change, on the prompt AS IT STANDS NOW: its acts and words were kept in step with who waits (one that
+      // joined while the sheet ran is named, one that left is not), and the next press covers all who wait, so it must say all of them.
       this.#set({
-        ...kept,
+        ...now,
         busy: false,
-        failure: this.deps.describe(reason, kept.ownerCommand === undefined ? {} : { ownerCommand: kept.ownerCommand }),
+        failure: this.deps.describe(reason, now.ownerCommand === undefined ? {} : { ownerCommand: now.ownerCommand }),
       });
       return;
     }
-    if (this.#cancelling.get(prompt.daemon.daemonId) === cancelling) this.#cancelling.delete(prompt.daemon.daemonId);
+    if (this.#cancelling.get(prompt.daemon.daemonId) !== pressed) return;
+    this.#cancelling.delete(prompt.daemon.daemonId);
     this.#settle(prompt.daemon.daemonId, true, covered);
   }
 
@@ -388,15 +401,18 @@ export class StepUpGate {
     act?: StepUpAct,
     subject?: StepUpSubject,
     signal?: AbortSignal,
+    started?: (running: Promise<void>) => void,
   ): Promise<void> {
     const existing = this.#ceremonies.get(daemon.daemonId);
     if (existing !== undefined) return await existing;
     const running = this.deps.ceremony(daemon, act, subject, signal);
     this.#ceremonies.set(daemon.daemonId, running);
+    started?.(running);
     try {
       await running;
     } finally {
-      this.#ceremonies.delete(daemon.daemonId);
+      // Only its own entry: an ended run that finishes late must not remove the run a later press started.
+      if (this.#ceremonies.get(daemon.daemonId) === running) this.#ceremonies.delete(daemon.daemonId);
     }
   }
 
@@ -474,7 +490,14 @@ export class StepUpGate {
     if (waiting.askers.length === 0) {
       this.#waiting.delete(daemonId);
       // The sheet the person was answering ends with its last asker: a yes that comes in the same moment is not posted.
-      this.#cancelling.get(daemonId)?.abort();
+      // …and the ended run is taken out, so the next press on this machine starts a ceremony of its own, never one that is ending.
+      const pressed = this.#cancelling.get(daemonId);
+      if (pressed !== undefined) {
+        pressed.controller.abort();
+        this.#cancelling.delete(daemonId);
+        if (pressed.started !== undefined && this.#ceremonies.get(daemonId) === pressed.started)
+          this.#ceremonies.delete(daemonId);
+      }
       if (onScreen) this.#prompt = null;
       if (this.#prompt === null) this.#showNext();
       else this.#set(this.#prompt);
