@@ -10,6 +10,7 @@
 # THE TRUE COUNT (PR 4578): the rows of the 22 files that use .concurrent are the median over the same six runs of the time the FILE took (min of the sum of its cases and its own file time,
 # never under the longest case), measured from those runs' own JUnit; the browser gate sum is 446.0 + 10.19 = 456.2 against the cap 457. The five files PR 4583 split are not in those runs:
 # collision 20.2 and identities-parallel 18.0 are their CI case times (24h round), and the old release-guards file's 48.3 s is shared over its three parts by their measured shares (server run 4583): replaced by the next refresh.
+# release-guards-hosted 13.7 and release-guards-token-job 20.6: the old file's 33 s at GitHub, shared by their medians of three server runs (11.0 and 16.6, the old file 26.6).
 unit	0.0	packages/app/tests/unit/arrival-script.test.ts
 unit	0.0	packages/app/tests/unit/bad-network/cap.test.ts
 unit	0.0	packages/app/tests/unit/bad-network/chat-probe.test.ts
@@ -8196,9 +8197,10 @@ scripts	3.8	scripts/validate/pre-push-fresh.test.ts
 scripts	0.1	scripts/validate/publish-prerelease.test.ts
 scripts	4.4	scripts/validate/release-guards-feed.test.ts
 scripts	2.2	scripts/validate/release-guards-g23.test.ts
-scripts	19.8	scripts/validate/release-guards-hosted.test.ts
+scripts	13.7	scripts/validate/release-guards-hosted.test.ts
 scripts	7.1	scripts/validate/release-guards-preview.test.ts
 scripts	18.8	scripts/validate/release-guards-pwa-deploy.test.ts
+scripts	20.6	scripts/validate/release-guards-token-job.test.ts
 scripts	11.9	scripts/validate/release-guards-try.test.ts
 scripts	9.7	scripts/validate/release-guards.test.ts
 scripts	24.0	scripts/validate/repo-move.test.ts
