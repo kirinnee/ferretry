@@ -226,7 +226,7 @@ export interface AsksApiV2 {
     after: { readonly id: number; readonly task: string } | undefined,
     limit: number,
   ): Promise<OpenTaskLinks>;
-  /** Whether work waits on this ask: an open item of a plugin's in which the owner decides about a task. `undefined` for every other ask. */
+  /** Whether work waits on this ask: an open item of a plugin's in which the owner decides about a task. `undefined` for every other ask, one that is seen on a ferret's item only too. */
   decisionOf?(ref: AskRef): Promise<OwnerDecision | undefined>;
   /**
    * Puts a fact on the item in which `by` (the ferret that raised it) told a result: the line stands before its words, and a Got it
