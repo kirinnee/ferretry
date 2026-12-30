@@ -4,6 +4,7 @@ import {
   type AskId,
   type FerretRequest,
   type HungAct,
+  type ItemPage,
   hungThingOf,
   requestSaid,
   type ShownRequest,
@@ -68,6 +69,27 @@ export function shownRead(shown: readonly ShownDb[]): { readonly requests?: read
       };
     }),
   };
+}
+
+/**
+ * The page of an item with a tab for each thing whose yes stands on it: an item that only names its task has none of its own, and the button needs the
+ * text beside it. Only read so: what the ferret wrote stays as it is.
+ */
+export function withActTabs<P extends { readonly tabs?: ItemPage['tabs'] }>(page: P, acts: readonly HungAct[]): P {
+  const tabs = page.tabs ?? [];
+  const missing = acts.filter(
+    (act, at) =>
+      (act.kind === 'spec' || act.kind === 'design') &&
+      !tabs.some(tab => 'fromWork' in tab && tab.fromWork === act.kind && tab.task === act.thing) &&
+      acts.findIndex(each => each.kind === act.kind && each.thing === act.thing) === at,
+  );
+  if (missing.length === 0) return page;
+  const taken = new Set(tabs.map(tab => tab.id));
+  const added = missing.map(({ kind, thing }) => {
+    const id = `${kind}-${thing.toLowerCase()}`;
+    return { id: taken.has(id) ? `${id}-yes` : id, fromWork: kind as 'spec' | 'design', task: thing };
+  });
+  return { ...page, tabs: [...tabs, ...added] };
 }
 
 /** The acts of an item and, for a question that is one itself, the item it stands on: what a read of either adds. */

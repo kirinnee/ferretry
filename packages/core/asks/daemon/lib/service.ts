@@ -95,6 +95,7 @@ import {
   planHeldOpen,
   planOpenActs,
   planRests,
+  planHomeless,
   planSpentOffers,
   planStray,
   restHung,
@@ -1991,13 +1992,16 @@ export class AsksService {
     );
   }
 
-  /** Every so often: a question whose item is gone, or was answered a day ago with no word of its ferret since, stands alone again. */
+  /** Every so often: a question whose item is gone, or was answered a day ago with no word of its ferret since, stands alone again; one an open item would have goes onto it. */
   async sweepActs(): Promise<number> {
     const { store, clock, publish } = this.#deps;
     const before = new Date(Date.parse(clock.now()) - ACT_WAITS_MS).toISOString();
     const strays = await store.rows<{ id: number; overdue: number }>(planStray(before));
-    const spent = await store.rows<{ id: number }>(planSpentOffers);
-    for (const { id, overdue } of [...strays, ...spent.map(row => ({ id: row.id, overdue: 0 }))]) {
+    const late = [
+      ...(await store.rows<{ id: number }>(planSpentOffers)),
+      ...(await store.rows<{ id: number }>(planHomeless)),
+    ];
+    for (const { id, overdue } of [...strays, ...late.map(row => ({ id: row.id, overdue: 0 }))]) {
       const freed = (await store.rows<{ id: number }>(planHeldOpen(id))).map(row => row.id);
       const key = `acts:${randomUUID()}`;
       unwrap(
