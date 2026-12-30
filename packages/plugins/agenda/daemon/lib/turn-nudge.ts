@@ -387,7 +387,7 @@ const WAIT_START =
   /^\W*(?:(?:ok(?:ay)?|then|now|please|just|and|so)\W+)*(?:wait|hold on|stand by|standby|idle|sit tight)\b/iu;
 /** The only words that may follow a word of waiting: any other word is an order or a question ("Wait, revert that"), and in doubt it asks. */
 const WAIT_REST: ReadonlySet<string> = new Set(
-  'for work more now please here a moment while bit some something new task tasks further order orders instruction instructions until i am back say so tell you me know hear from on again there just few minute minutes second seconds thanks thank ok okay'.split(
+  'wait hold sit stand tight by for work more now please here a moment while bit some something new task tasks further order orders instruction instructions until i am back say so tell you me know hear from on again there just few minute minutes second seconds thanks thank ok okay'.split(
     ' ',
   ),
 );
