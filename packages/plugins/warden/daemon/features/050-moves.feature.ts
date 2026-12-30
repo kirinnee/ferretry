@@ -211,11 +211,11 @@ function register({
           actor: 'warden',
           movedBy: 'warden',
           ...(request.note === undefined ? {} : { note: request.note }),
-          // Everything that can refuse has passed when this is asked: a refusal after it is of a ferret whose pane was let go.
-          lastLook: async () => {
+          // Everything that can refuse has passed at the LAST look alone: only a refusal after that one is of a ferret whose pane was let go.
+          lastLook: async when => {
             lookedAt = kernel.clock.nowMs();
             passed = request.atBreak === true && !(await ferretAtBreak(conversation, sessionId));
-            paneLetGo = !passed;
+            paneLetGo = when === 'last' && !passed;
             return passed ? 'it had begun its next step' : undefined;
           },
           ...(request.atBreak === undefined

@@ -237,6 +237,9 @@ export async function relaunchInPlace(
   const by = request.movedBy ?? 'owner';
   const { conversation } = shape;
 
+  // The wrong moment already: no line in the journal, and the report of the last real move stays.
+  const notNow = await request.lastLook?.('first');
+  if (notNow !== undefined) throw new SessionMoveError('refused', notNow);
   const report = await ctx.inspect();
   const decision = ctx.preflight.gate(report, { force: request.forceInflight });
   if (!decision.proceed) {
@@ -287,16 +290,25 @@ export async function relaunchInPlace(
       };
     });
   };
-  await ctx.storage.append(id, 'session.moving', {
-    from,
-    to: agent,
-    by,
-    ...(model === undefined ? {} : { model }),
-    conversation: conversation.kind === 'resume' ? 'resumed' : 'fresh',
-    report: reportPath,
-    verdict: report.worstVerdict,
-  });
+  let toldMoving = false;
+  const tellMoving = async (): Promise<void> => {
+    if (toldMoving) return;
+    toldMoving = true;
+    await ctx.storage.append(id, 'session.moving', {
+      from,
+      to: agent,
+      by,
+      ...(model === undefined ? {} : { model }),
+      conversation: conversation.kind === 'resume' ? 'resumed' : 'fresh',
+      report: reportPath,
+      verdict: report.worstVerdict,
+    });
+  };
+  // A move with a last look is written down once that has passed (`committed`, still before anything is changed): one that only came at the
+  // wrong moment is asked again within seconds, and is neither a move nor a failed one.
+  if (request.lastLook === undefined) await tellMoving();
   const settle = async (ok: boolean, detail?: string): Promise<void> => {
+    await tellMoving();
     const observed = await ctx.observed();
     await ctx.reports.append(
       id,
@@ -319,6 +331,7 @@ export async function relaunchInPlace(
   };
   const paneBefore = await ctx.paneIdentity(id);
   let reachedCommit = false;
+  let badMoment = false;
   const rollBack = async (): Promise<void> => {
     const before = recordBefore;
     // Nothing to put back for a refusal that came before the document was restamped: it was never written.
@@ -397,9 +410,13 @@ export async function relaunchInPlace(
       // The attachments let go only here, once every refusal that leaves the ferret as it was has passed: a move that is then
       // refused (the harness's own second no) must not have cost a working ferret its attached jobs.
       committed: async () => {
-        const passed = await request.lastLook?.();
-        if (passed !== undefined) throw new ResumeRefused(passed);
+        const passed = await request.lastLook?.('last');
+        if (passed !== undefined) {
+          badMoment = true;
+          throw new ResumeRefused(passed);
+        }
         reachedCommit = true;
+        await tellMoving();
         await restamp();
         await jobsHandOff.detach();
       },
@@ -407,6 +424,7 @@ export async function relaunchInPlace(
       ...(shape.onto === undefined ? {} : { onto: shape.onto }),
     })
     .catch(async (error: unknown) => {
+      if (badMoment) relaunchRefusal(error);
       const paneNow = await ctx.paneIdentity(id);
       const rolledBack = await settleRejectedRelaunch({ from, paneBefore, paneNow, rollBack });
       const again = rolledBack === '' ? await startAgainOnOrigin(paneNow) : '';
