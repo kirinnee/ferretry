@@ -1357,3 +1357,76 @@ describe('where a refusal stands on the Add a device card', () => {
     expect(text.indexOf('data-pair-failure')).toBeLessThan(text.indexOf('may reach this machine'));
   });
 });
+
+/** What a person reads inside one node: its text, the pieces of it joined. */
+const textIn = (node: ReactTestInstance | undefined): string =>
+  node === undefined ? '' : node.children.map(child => (typeof child === 'string' ? child : textIn(child))).join('');
+
+describe('AddDeviceSurface, opened for a ferret’s ask', () => {
+  const ASK = { id: 'ask1', name: 'anna’s phone', askedRights: 'full' } as const;
+  const OTHER = { id: 'ask2', name: 'the old tablet', askedRights: 'limited' } as const;
+
+  const surfaceFor = async (ask: typeof ASK | typeof OTHER, client: PairingClientFactory) => {
+    let renderer: ReactTestRenderer | undefined;
+    await runAsync(async () => {
+      renderer = render(
+        <AddDeviceSurface
+          connection={connection()}
+          createClient={client}
+          now={() => NOW}
+          initialForm="phone"
+          ask={ask}
+        />,
+      );
+    });
+    return renderer as ReactTestRenderer;
+  };
+
+  it('starts on limited whatever was asked, names the ferret’s words as its own, and shows no code before the press', async () => {
+    const surface = await surfaceFor(ASK, fakeClient({}));
+    should(formRadio(surface, 'limited').props.checked).equal(true);
+    should(formRadio(surface, 'full').props.checked).equal(false);
+    const note = marked(surface, 'data-pair-ask-note')[0];
+    should(textIn(note)).containEql('anna’s phone');
+    should(textIn(note)).containEql('asked for full rights');
+    should(marked(surface, 'data-pair-code')).be.empty();
+    should(marked(surface, 'data-pair-url')).be.empty();
+  });
+
+  it('A8 sends the rights chosen and the ask with the first press; the next press, after the code ended, goes without the ask and keeps the rights', async () => {
+    const mintBodies: string[] = [];
+    const surface = await surfaceFor(ASK, fakeClient({ mintBodies }));
+    await runAsync(async () => marked(surface, 'data-pair-mint')[0]?.props.onClick());
+    await runAsync(async () => marked(surface, 'data-pair-revoke-code')[0]?.props.onClick());
+    await runAsync(async () => marked(surface, 'data-pair-revoke-code-confirm')[0]?.props.onClick());
+    // Made, ended: the screen stands there again, says the ask is answered, and the next code is the person's own.
+    should(textIn(marked(surface, 'data-pair-ask-note')[0])).containEql('That ask is answered');
+    await runAsync(async () => marked(surface, 'data-pair-mint')[0]?.props.onClick());
+    should(mintBodies).eql(['{"form":"phone","grants":"limited","ask":"ask1"}', '{"form":"phone","grants":"limited"}']);
+  });
+
+  it('A9 an ask that ran out while the screen stood is no dead end: the next press is the person’s own, with the rights still sent', async () => {
+    const mintBodies: string[] = [];
+    const inner = fakeClient({ mintBodies });
+    let refused = false;
+    const client: PairingClientFactory = async given => {
+      const base = await inner(given);
+      return {
+        request: async (path, schema, init) => {
+          if (path === '/v1/pair/code' && init?.method === 'POST' && !refused) {
+            refused = true;
+            mintBodies.push(String(init.body));
+            throw Object.assign(new Error('that ask is not open any more'), { code: 'pair_ask_closed', status: 409 });
+          }
+          return await base.request(path, schema, init);
+        },
+      };
+    };
+    const surface = await surfaceFor(ASK, client);
+    await runAsync(async () => formRadio(surface, 'full').props.onChange());
+    await runAsync(async () => marked(surface, 'data-pair-mint')[0]?.props.onClick());
+    await runAsync(async () => marked(surface, 'data-pair-mint')[0]?.props.onClick());
+    should(mintBodies).eql(['{"form":"phone","grants":"full","ask":"ask1"}', '{"form":"phone","grants":"full"}']);
+    should(marked(surface, 'data-pair-code')).have.length(1);
+  });
+});

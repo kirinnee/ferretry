@@ -3,6 +3,7 @@ export * from './address.ts';
 export * from './app-hooks.ts';
 export * from './grants.ts';
 export * from './pairing.ts';
+export * from './pair-ask.ts';
 export * from './pairing-redirect.ts';
 export * from './policy.ts';
 export * from './port.ts';

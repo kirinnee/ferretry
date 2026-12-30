@@ -19,6 +19,7 @@ import {
   type DeviceGrantSubsystem,
   type DeviceUnlockSubsystem,
   type PairingSubsystem,
+  NO_PAIR_ASKS,
   pairingRoutes,
 } from '../../../../daemon/lib/routes/pairing.ts';
 import {
@@ -167,7 +168,7 @@ async function mount(world: World = {}) {
     devices: async () => [...devices].map(([id, own]) => record(id, own)),
     revokeDevice: async () => false,
   };
-  const routes = pairingRoutes(pairing, world.service ?? service, {} as DeviceUnlockSubsystem);
+  const routes = pairingRoutes(pairing, world.service ?? service, {} as DeviceUnlockSubsystem, NO_PAIR_ASKS);
   /** One call, admitted as Gate would admit it, then answered by the route. */
   const dispatch = async (request: Call): Promise<ApiResponse> => {
     const [method, path] = request.key.split(' ') as [string, string];
@@ -241,6 +242,7 @@ describe('changing one device’s grants', () => {
       {} as PairingSubsystem,
       { mayWiden: () => ALL_OFF, change: async () => 'changed' } as DeviceGrantSubsystem,
       {} as DeviceUnlockSubsystem,
+      NO_PAIR_ASKS,
     ).find(candidate => `${candidate.method} ${candidate.path}` === KEY);
     const declared = manifest.actions?.routes?.find(candidate => `${candidate.method} ${candidate.path}` === KEY);
 
