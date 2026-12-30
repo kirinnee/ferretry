@@ -9,7 +9,7 @@ import { ensureDom, installManualClock, interact, type ManualClock, type Mounted
 import { flushKept, KEPT_STORAGE_KEY, putKept } from '../../../../app/hooks/use-kept.ts';
 import { type FormField, keepForm } from '../../../../app/lib/form-values.ts';
 import type { AgendaRound } from '../../../../app/lib/agenda-round.ts';
-import { pickedReply, pickField } from '../../../../app/lib/pick-form.ts';
+import { oneQuestion } from '../../../../app/lib/one-question.ts';
 import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { TOO_OLD } from '../../../../app/lib/ask-answers.ts';
 import { click, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
@@ -202,29 +202,26 @@ describe('one send takes everything', () => {
   });
 });
 
-describe('more than three answers are a form', () => {
-  it('one question to pick from; nothing is sent by a pick; the arrow sends the picked answer, with the words', async () => {
-    const { root, box, posts, type, send } = await open(fourRound());
-    expect(root.querySelectorAll('[data-answer], [data-form-send], [data-form-hint]')).toHaveLength(0);
-    const field = root.querySelector('[data-form-field="pick"]') as HTMLElement;
-    for (const said of ['Moss', 'it needs shade.', 'Plum', 'Reed', 'Sand']) expect(field.textContent).toContain(said);
-    expect(root.textContent).toContain('the wall is dark.');
-    expect(root.querySelector('[data-now-part="after"]')?.textContent).toContain('I paint it.');
-    expect(box.props.fields).toBe('empty');
-    expect(send).toThrow('Write your answer first.');
-    await pick(root, 'Reed');
-    expect(posts()).toHaveLength(0);
-    expect(box.props.fields).toBe('filled');
+describe('one question with options is answered by the press', () => {
+  it('four options as well: the press sends the one pressed, with the words and the file, and the box is empty', async () => {
+    const { root, box, posts, type } = await open(fourRound());
+    expect(root.querySelectorAll('[data-answer]')).toHaveLength(4);
+    expect(root.querySelectorAll('[data-agenda-form], [data-form-send]')).toHaveLength(0);
+    for (const said of ['Moss', 'it needs shade.', 'Plum', 'Reed', 'Sand', 'the wall is dark.'])
+      expect(root.textContent).toContain(said);
+    expect(box.props.fields).toBeUndefined();
     await type('But only the gate.');
-    await interact(send);
-    await spin();
+    box.more = true;
+    box.extras = { words: '%attachment:a1' };
+    await click(root, '[data-answer="reed"]');
     expect(posts().map(each => each.body)).toEqual([
-      { etag: 'etag-1', reply: { type: 'choice', choice: 'reed', text: 'But only the gate.' } },
+      { etag: 'etag-1', reply: { type: 'choice', choice: 'reed', text: 'But only the gate.\n\n%attachment:a1' } },
     ]);
-    expect(stored()).not.toContain('Reed');
+    expect(box.draft).toBe('');
+    expect(box.more).toBe(false);
   });
 
-  it('words alone are words, and without a message box the form has its own Send', async () => {
+  it('words alone are words', async () => {
     const one = await open(fourRound());
     await one.type('None of them.');
     await interact(one.send);
@@ -232,32 +229,47 @@ describe('more than three answers are a form', () => {
     expect(one.posts().map(each => each.body)).toEqual([
       { etag: 'etag-1', reply: { type: 'words', text: 'None of them.' } },
     ]);
-    await close();
-    const table = tableOf(askWorld());
-    table.world.daemon.asks.A1 = full(1, { from: FERRET, type: 'agenda' });
-    table.world.daemon.agendas.A1 = fourRound();
-    const opened = await openWithBox(table, false);
-    page = opened;
-    await pick(opened.root, 'Sand');
-    await click(opened.root, '[data-form-send]');
-    expect(opened.posts().map(each => each.body)).toEqual([
-      { etag: 'etag-1', reply: { type: 'choice', choice: 'sand' } },
+  });
+
+  it('a form with that one question too: its label stands over the options, and nothing is marked first', async () => {
+    const only = formRound({ fields: FIELDS.slice(0, 1) });
+    const { root, box, posts, type } = await open(only);
+    expect(root.querySelector('[data-one-question]')?.textContent).toBe('Which bed?');
+    expect(root.querySelectorAll('[data-agenda-form], [data-form-send], input')).toHaveLength(0);
+    expect(box.props.fields).toBeUndefined();
+    await type('The left half.');
+    await click(root, '[data-answer="pick-1"]');
+    expect(posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'form', values: { region: 'South' }, text: 'The left half.' } },
     ]);
   });
 
-  it('three stay buttons; so do four that allow something, have a word to type, or have one name twice', () => {
-    const own = { raisedBy: 'agent' };
-    const read = (over: Record<string, unknown> = {}) => fourRound(over) as unknown as AgendaRound;
-    const cut = (options: readonly unknown[]) => read({ action: { type: 'choice', options } });
-    const { options } = fourRound().action;
-    expect(pickField(own, read())?.options).toHaveLength(4);
-    expect(pickField(own, cut(options.slice(0, 3)))).toBeUndefined();
-    expect(pickField(own, cut([...options, { id: 'moss-2', label: 'Moss' }]))).toBeUndefined();
-    expect(pickField(own, read({ request: { yes: ['moss'] } }))).toBeUndefined();
-    expect(pickField({ raisedBy: 'daemon', raiser: 'board' }, read())).toBeUndefined();
-    expect(pickField(own, undefined)).toBeUndefined();
-    expect(pickedReply(read(), { type: 'form', values: {} })).toBeUndefined();
-    expect(pickedReply(read(), { type: 'got-it' })).toEqual({ type: 'got-it' });
+  it('is only a question to pick ONE from: a text, a pick of several and two questions stay a form', () => {
+    const of = (fields: readonly FormField[]) => oneQuestion(formRound({ fields }) as unknown as AgendaRound);
+    const sent: unknown[] = [];
+    const yes = of([{ id: 'go', type: 'yesno', label: 'Go on?', recommended: ['Yes'] }]);
+    const choices = yes?.choices(reply => sent.push(reply)) ?? [];
+    expect(choices.map(each => [each.label, each.recommended])).toEqual([
+      ['Yes', true],
+      ['No', false],
+    ]);
+    choices[1]?.onPress();
+    expect(sent).toEqual([{ type: 'form', values: { go: 'No' } }]);
+    expect(of(FIELDS)).toBeUndefined();
+    expect(of(FIELDS.slice(1, 2))).toBeUndefined();
+    expect(of([{ id: 'x', type: 'many', label: 'Which?', options: [{ label: 'A' }] }])).toBeUndefined();
+    expect(oneQuestion(fourRound() as unknown as AgendaRound)).toBeUndefined();
+    expect(oneQuestion(undefined)).toBeUndefined();
+  });
+
+  it('several answers wait for the message box, whose grey line counts them', async () => {
+    const { root, box } = await open(formRound());
+    expect(box.props.says).toBeUndefined();
+    await pick(root, 'South');
+    expect(box.props.says).toBe('Sends your answer');
+    await typeInto(field(root, 'note'), 'Yes.');
+    await typeInto(field(root, 'seed'), 'Oats.');
+    expect(box.props.says).toBe('Sends your 3 answers');
   });
 });
 

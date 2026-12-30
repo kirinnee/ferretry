@@ -33,7 +33,10 @@ afterEach(async () => {
 
 const FORM = {
   type: 'form',
-  fields: [{ id: 'bed', type: 'one', label: 'Which bed?', options: [{ label: 'North' }, { label: 'South' }] }],
+  fields: [
+    { id: 'bed', type: 'one', label: 'Which bed?', options: [{ label: 'North' }, { label: 'South' }] },
+    { id: 'note', type: 'text', label: 'Anything else?' },
+  ],
 };
 const COLOUR = {
   type: 'choice',
