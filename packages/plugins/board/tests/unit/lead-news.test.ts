@@ -6,6 +6,7 @@ import {
   begunLine,
   endedLine,
   helperDoneLine,
+  helperOnLine,
   helperUnderLine,
   mergedLine,
   newsWords,
@@ -168,6 +169,13 @@ describe('what a line says', () => {
     expect(helperDoneLine(open, 'brisa')).toContain('is done, and its pull request is still open (next:');
     expect(helperUnderLine(f12, 'brisa')).toStartWith('brisa started for &F12 with no task of its own. ');
     expect(helperUnderLine(f12, 'brisa')).toContain('fy task triage F12');
+    const held = '&F12 is not triaged yet.';
+    expect(helperOnLine(f12, 'brisa', { kind: 'untriaged', sentence: held } as never)).toBe(
+      'brisa started on &F12. &F12 is not triaged yet.',
+    );
+    expect(helperOnLine(f12, 'brisa', { kind: 'waits', sentence: held } as never)).toBe(
+      'brisa started on &F12, which stays in Triage while it waits for another task (next, once that is finished: fy task stage F12 work).',
+    );
     expect(staysLine(f12, { why: 'it is parked', next: 'fy task stage F12 done' })).toBe(
       '&F12 is still open after your done: it is parked (next: fy task stage F12 done).',
     );

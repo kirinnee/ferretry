@@ -131,10 +131,13 @@ describe('5. a wish with something unknown is a Discovery, and its end makes the
         origin: { kind: 'discovery', of: id, change: TWO[at]?.change ?? '' },
       });
       expect(flowOf(task).triage).toBeUndefined();
-      const said = await w.admits({ by: 'ferret', parent: 'f1', card: task?.id ?? '' });
-      expect(said.allow).toBe(false);
-      expect(said.reason).toContain(TRIAGE_COMMAND(task?.id ?? ''));
-      // Its lead's move goes through all the same, says that nobody triaged it, and approves nothing.
+      // A helper that takes it is sent back to its triage; its lead hands it over, and it stays in Triage.
+      expect(refused(await w.send('ferret:h1', `/${task?.id ?? ''}`, { action: 'claim' }))).toContain(
+        TRIAGE_COMMAND(task?.id ?? ''),
+      );
+      expect(await w.admits({ by: 'ferret', parent: 'f1', card: task?.id ?? '' })).toEqual({ allow: true });
+      expect((await w.flow(task?.id ?? '')).stage).toBe('triage');
+      // Its lead's move goes through too, says that nobody triaged it, and approves nothing.
       const moved = await w.stage(task?.id ?? '', 'work');
       expect(moved.status).toBe(200);
       expect(moved.body).toContain('Moved without a triage');
@@ -325,8 +328,9 @@ describe('something unknown on the way', () => {
     okay(await w.answers(question, { answer: 'Two greens.', next }));
     const [between = ''] = (await w.flow(question)).next ?? [];
     const under = await w.own('Find the key', 'Find the key', { parent: { id: between } });
-    const said = await w.admits({ by: 'ferret', parent: 'f1', card: under });
-    expect({ allow: said.allow, names: said.reason?.includes(`&${between} `) }).toEqual({ allow: false, names: true });
+    // A helper is told which one has to be triaged: the task between, not the one at the top.
+    expect(refused(await w.send('ferret:h1', `/${under}`, { action: 'claim' }))).toContain(`&${between} `);
+    expect(await w.admits({ by: 'ferret', parent: 'f1', card: under })).toEqual({ allow: true });
     expect((await w.flow(under)).stage).toBe('triage');
     const moved = await w.stage(under, 'work');
     expect(moved.status).toBe(200);
@@ -343,10 +347,8 @@ describe('something unknown on the way', () => {
     const [question = ''] = (await w.flow(id)).asks ?? [];
     okay(await w.answers(question, { answer: 'Two greens.', next: [TWO[0]] }));
     const [next = ''] = (await w.flow(question)).next ?? [];
-    const said = await w.admits({ by: 'ferret', parent: 'f1', card: next });
-    expect(said.allow).toBe(false);
-    expect(said.reason).toContain(TRIAGE_COMMAND(next));
-    await w.send('ferret:h1', `/${next}`, { action: 'claim' });
+    expect(refused(await w.send('ferret:h1', `/${next}`, { action: 'claim' }))).toContain(TRIAGE_COMMAND(next));
+    expect(await w.admits({ by: 'ferret', parent: 'f1', card: next })).toEqual({ allow: true });
     expect(await w.flow(next)).toMatchObject({ stage: 'triage', origin: { kind: 'discovery', of: question } });
     await w.host.stop();
   });

@@ -1289,6 +1289,23 @@ describe("a ferret's done on the board", () => {
     should(news).be.empty();
   });
 
+  it('should tell a lead whose done moved nothing why, and write it into the story of the task', async () => {
+    const { subject, ports, news } = saying('lead', { work: { ...AT_WORK, stage: 'parked', resumeTo: 'work' } });
+
+    const outcome = await subject.signalled('lead', 'shipped it');
+
+    const why = { why: 'it is parked', next: 'fy task stage F2 done' };
+    should(outcome).have.property('stays').eql(why);
+    should(stored(ports, 'F2').work.stage).equal('parked');
+    should(stored(ports, 'F2').history.at(-1)).match({
+      type: 'note',
+      text: 'its done moved nothing: it is parked (next: fy task stage F2 done)',
+    });
+    should(news).eql([
+      ['F2', 'stays', '&F2 is still open after your done: it is parked (next: fy task stage F2 done).'],
+    ]);
+  });
+
   it('should say nothing of a helper’s done on a task that is over', async () => {
     const { subject, news } = saying('child', { work: { ...AT_WORK, stage: 'done' } });
     await subject.signalled('child', 'shipped it');

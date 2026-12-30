@@ -71,6 +71,20 @@ const stored = (world: ReturnType<typeof workWorld>, id: TaskId): Task => {
   return task;
 };
 
+describe('SpecService.isAsked', () => {
+  it('should be a question that is open now: none was raised, one was answered, and one stage further are none', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record)]);
+    should(await world.spec.isAsked(stored(world, F1))).be.false();
+    await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+    should(await world.spec.isAsked(stored(world, F1))).be.true();
+    world.raised.withdrawn.push(specEntry(F1, 1));
+    should(await world.spec.isAsked(stored(world, F1))).be.false();
+    const task = stored(world, F1);
+    should(await world.spec.isAsked({ ...task, work: { ...task.work, stage: 'work' } })).be.false();
+  });
+});
+
 describe('SpecService.write', () => {
   it('should store the spec, wait for the owner on his own idea, and raise ONE ask for that version', async () => {
     const record = triage();
