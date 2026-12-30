@@ -16,6 +16,8 @@ import {
   isOwner,
   requireOwnerOrRaiser,
   topicReference,
+  closedWithOthers,
+  requestAnswerId,
 } from '../../../contract/v2/index.ts';
 import { type NearCandidate, type NearVerdict, nearItems, nearRefusal } from '../near.ts';
 import { idText } from '../store/rows.ts';
@@ -111,11 +113,18 @@ export async function nearTopics(ctx: TopicsContext, by: string): Promise<readon
 /** How long an answered question is still the one a new item may repeat: three days, a weekend with its evening before. */
 const ANSWERED_FOR_MS = 72 * 60 * 60 * 1_000;
 
+/** Whether the owner put away this one question. Not when it went with all of a ferret they stopped, or with all of the agent ferrets, or when a lead did it: nobody judged it. */
+const putAwayItself = (id: number, act: string | null | undefined): boolean => {
+  if (typeof act !== 'string') return false;
+  const { by, id: answer } = JSON.parse(act) as { readonly by: string; readonly id: string };
+  return isOwner(by) && !Object.values(closedWithOthers).some(of => requestAnswerId(by, of(idText(id))) === answer);
+};
+
 /**
  * What a new agenda of `by` may repeat: its own open ones, on every topic and on none. Another ferret's is never compared, on the same topic neither: an
  * item belongs to its ferret, and two that ask the same are two questions. A plugin's or the machine's agenda is never compared. With the open ones come those the
- * owner answered in the last {@link ANSWERED_FOR_MS}: what came of an answer, and what is asked anew, go on that same item. A Got it they pressed is
- * over, so it is not one of them.
+ * owner answered in the last {@link ANSWERED_FOR_MS}: what came of an answer, and what is asked anew, go on that same item. So do those they put away as
+ * not needed in that time: asked again, they would have to say no twice ({@link putAwayItself}). A Got it they pressed or put away is over, so it is not one of them.
  */
 export async function nearOpen(
   ctx: TopicsContext,
@@ -129,21 +138,29 @@ export async function nearOpen(
     topic_id: number | null;
     has_page: number | null;
     answered: number;
+    state?: string;
+    /** The act that put it away: who, and the id it is kept by. */
+    put_away?: string | null;
+    answered_at?: string | null;
   };
   const since = new Date(Date.parse(ctx.deps.clock.now()) - ANSWERED_FOR_MS).toISOString();
-  // The open ones come first, so what was answered never takes the place of one that is open.
+  // The open ones come first, so what is over never takes the place of one that is open.
   const sql =
-    "SELECT a.id, a.title, a.why, o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, (a.state = 'answered' OR a.waiting = 'ferret') AS answered FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND (a.state = 'open' OR (a.state = 'answered' AND a.close_reason IS NULL AND o.action IS NOT 'got-it' AND a.closed_at >= ?)) AND a.raiser = ? ORDER BY a.state = 'open' DESC, a.id DESC LIMIT 50";
+    "SELECT a.id, a.title, a.why, a.state, o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, (a.state <> 'open' OR a.waiting = 'ferret') AS answered, CASE WHEN a.state = 'dismissed' THEN (SELECT json_object('by', d.by, 'id', d.answer_id) FROM ask_acts d WHERE d.ask_id = a.id AND d.effect = 'dismiss' ORDER BY d.seq DESC LIMIT 1) END AS put_away, coalesce(a.closed_at, (SELECT max(d.at) FROM ask_acts d WHERE d.ask_id = a.id AND d.effect <> 'dismiss')) AS answered_at FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND (a.state = 'open' OR (o.action IS NOT 'got-it' AND a.closed_at >= ? AND ((a.state = 'answered' AND a.close_reason IS NULL) OR (a.state = 'dismissed' AND a.close_reason = 'dismissed')))) AND a.raiser = ? ORDER BY a.state = 'open' DESC, a.id DESC LIMIT 50";
   const rows = await ctx.deps.store.rows<Row>({ sql, params: [since, by] });
-  return rows.map(row => ({
-    id: idText(row.id),
-    title: row.title,
-    ask: row.why,
-    // An item on no topic stands under its own number (`no-topic.ts`), so it is never on this one. Only a row from before that has none at all.
-    card: row.topic_id === null ? topic : idText(row.topic_id),
-    ...(row.has_page === 1 ? { page: true } : {}),
-    ...(row.answered === 1 ? { answered: true } : {}),
-  }));
+  return rows
+    .filter(row => row.state !== 'dismissed' || putAwayItself(row.id, row.put_away))
+    .map(row => ({
+      id: idText(row.id),
+      title: row.title,
+      ask: row.why,
+      // An item on no topic stands under its own number (`no-topic.ts`), so it is never on this one. Only a row from before that has none at all.
+      card: row.topic_id === null ? topic : idText(row.topic_id),
+      ...(row.has_page === 1 ? { page: true } : {}),
+      ...(row.answered === 1 ? { answered: true } : {}),
+      ...(row.state === 'dismissed' ? { putAway: true } : {}),
+      ...(row.answered === 1 && row.answered_at ? { answeredAt: row.answered_at } : {}),
+    }));
 }
 
 export async function replaceTopic(
