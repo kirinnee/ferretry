@@ -66,7 +66,8 @@ export function doneRows(rows: () => Rows, skip = false): void {
   row('a ferret reads what the command that said done was refused, and ends when its turn is over', async () => {
     const { world } = rows();
     const left = path.join(world.daemon.project, 'left.pid');
-    const { at, release } = script(world, 'LEAD-1', `sleep 977 >/dev/null 2>&1 & echo $! > '${left}'; `);
+    // One that took itself out of the pane's session: it does not end with the pane, and once its shell is gone nothing leads to it.
+    const { at, release } = script(world, 'LEAD-1', `setsid sleep 977 >/dev/null 2>&1 & echo $! > '${left}'; `);
     const id = await world.ferret('LEAD-1', 'say hi');
     await readIts(world, 'LEAD-1');
     expect(await world.isRunning(id)).toBe(true);
