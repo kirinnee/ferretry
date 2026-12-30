@@ -1506,7 +1506,7 @@ export class AsksService {
    * What the owner says on an item reaches the ferrets whose own question stands with it too, in the SAME commit (`topics/standing-items.ts`). Asked
    * here and not on each road of an answer: whatever is delivered passes one of the two commits.
    */
-  async #toBoth(row: AskDb, by: string, decision: Decision): Promise<Decision> {
+  async #toBoth(row: AskDb, by: string, decision: Decision, at = this.#deps.clock.now()): Promise<Decision> {
     const effect = decision.outbox?.[0];
     if (row.kind !== 'agenda' || effect?.kind !== 'deliver') return decision;
     const held = (JSON.parse(effect.payload) as { readonly hold?: true }).hold === true;
@@ -1519,7 +1519,7 @@ export class AsksService {
       await redaction.read(async scope => await (scope.textAsync?.(text) ?? scope.text(text)));
     try {
       const object = await store.one<ObjectDb>(planObject(row.id));
-      const beside = await besideTheAnswer({ store, nameOf, mask }, row, object, by, effect, what);
+      const beside = await besideTheAnswer({ store, nameOf, mask }, row, object, by, effect, what, at);
       return beside === undefined
         ? decision
         : {
@@ -2064,7 +2064,7 @@ export class AsksService {
         changes: whole.changes as ChangeMark[],
         outbox: whole.outbox as NonNullable<Decision['outbox']>,
       });
-    const both = await settle(await this.#toBoth(row, pending.by, decision));
+    const both = await settle(await this.#toBoth(row, pending.by, decision, pending.at));
     // A question that stood with it was taken back in this moment: the answer lands alone, and who still stands there hears it by the pass.
     const done = unwrap(!both.ok && both.error.kind === 'stale' ? await settle(decision) : both);
     if (!done.replayed) {
