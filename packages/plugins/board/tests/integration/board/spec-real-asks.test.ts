@@ -20,6 +20,7 @@ import {
 } from '../../../contract/index.ts';
 import { AnswerFeed, type FeedOutcome } from '../../../daemon/adapters/answer-feed.ts';
 import { DroppedAsks } from '../../../daemon/adapters/dropped-asks.ts';
+import { AsksSpecAsks } from '../../../daemon/adapters/spec-asks.ts';
 import { allRows, entryOfKey } from '../../../daemon/adapters/asks.ts';
 import { isLineEntry } from '../../../daemon/adapters/line-asks.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/serial.ts';
@@ -435,6 +436,86 @@ describe('the topic’s word, through real Asks', () => {
     await reply(await agendaOf(`${word}:r3`), 'own');
     await drain();
     expect((await fields.topicFields(made.id))?.autonomy).toBe('own');
+  });
+
+  test('a question about a topic’s word that the owner dismissed stays the last word: after a join and its Undo, a new plan asks nothing more', async () => {
+    const { made, world, wiring, agendaOf } = await rigged([
+      { id: id(98), askedBy: 'agent' },
+      { id: id(981), askedBy: 'agent' },
+    ]);
+    const word = `board.autonomy:${made.id}`;
+    const count = async () =>
+      (
+        await rig
+          .store()
+          .rows<{ id: number }>({ sql: 'SELECT id FROM asks WHERE raise_key LIKE ? LIMIT 20', params: [`${word}%`] })
+      ).length;
+    await wiring.service.write(id(98), { markdown: spec() }, OWNER);
+    await wiring.service.write(id(981), { markdown: spec() }, OWNER);
+    await wiring.service.approve(id(98), { version: 1 }, OWNER);
+    await wiring.service.approve(id(981), { version: 1 }, OWNER);
+    expect(await count()).toBe(1);
+    await rig
+      .service()
+      .close(
+        'host',
+        (await agendaOf(word)) as never,
+        { reason: 'dismissed' },
+        { requestId: crypto.randomUUID(), by: 'host' },
+      );
+
+    const other = (
+      await topics.createTopic(
+        'asks',
+        { topic: { title: 'Garden', premise: 'Garden.', tabs: [] } },
+        { ...meta(), by: 'host' },
+      )
+    ).id;
+    await topics.joinTopics('host', other, { from: [made.id] });
+    await topics.unjoinTopic('host', made.id);
+    world.store.cards.set(
+      id(982),
+      boardTask({
+        id: id(982),
+        askedBy: 'agent',
+        work: { kind: 'make', stage: 'spec', triage: triage(), topic: { ferret: 'lead', id: made.id } },
+      }),
+    );
+    await wiring.service.write(id(982), { markdown: spec() }, OWNER);
+    await wiring.service.approve(id(982), { version: 1 }, OWNER);
+    // The owner's dismissal is the last word: no second round is asked.
+    expect(await count()).toBe(1);
+  });
+
+  test('two plans on one topic approved at about the same time ask how the topic runs once, not as a second round', async () => {
+    const { made } = await rigged([{ id: id(99), askedBy: 'agent' }]);
+    const plans = new AsksSpecAsks(boardView());
+    const draft = { topic: { id: made.id } as never, title: 'Badges' };
+    // Both plans read "not asked yet", then each raises: the second must find the first one standing.
+    await plans.autonomy(draft);
+    await plans.autonomy(draft);
+    const word = `board.autonomy:${made.id}`;
+    const rows = await rig
+      .store()
+      .rows<{ id: number }>({ sql: 'SELECT id FROM asks WHERE raise_key LIKE ? LIMIT 20', params: [`${word}%`] });
+    expect(rows).toHaveLength(1);
+    // After a join and its Undo the next round is asked once, however often two plans meet on it.
+    const other = (
+      await topics.createTopic(
+        'asks',
+        { topic: { title: 'Garden', premise: 'Garden.', tabs: [] } },
+        { ...meta(), by: 'host' },
+      )
+    ).id;
+    await topics.joinTopics('host', other, { from: [made.id] });
+    await topics.unjoinTopic('host', made.id);
+    await plans.autonomy(draft);
+    await plans.autonomy(draft);
+    const later = await rig.store().rows<{ raise_key: string }>({
+      sql: 'SELECT raise_key FROM asks WHERE raise_key LIKE ? ORDER BY id LIMIT 20',
+      params: [`${word}%`],
+    });
+    expect(later.map(row => row.raise_key)).toEqual([word, `${word}:r2`]);
   });
 
   test('the answer is recorded even though the board writes the word only afterwards: the probe that was refused', async () => {
