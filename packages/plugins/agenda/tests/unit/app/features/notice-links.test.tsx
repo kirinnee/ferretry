@@ -3,7 +3,7 @@
  * text): the page must hold a real anchor to each address, and a press must stay in the app: no new tab.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, type Mounted, ShellContext } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
@@ -27,7 +27,20 @@ const CONTEXT = [
   `Background jobs that hold a move are stopped after five minutes, also from then on. The ferret is told how to start them again. To let them hold a move, open [Settings › Warden](${WARDEN}) and untick "Stop its background jobs if they are in the way".`,
 ].join('\n');
 
-const drawn = async () => {
+/** A shell that pairs with the computer the links name (and knows nothing else): the shell's own links take a press only for a paired one. */
+const PAIRED = 'fy_daemon_machine-1';
+const shellOf = (paired: readonly string[]) =>
+  ({
+    runtime: new Proxy(
+      {
+        daemons: { get: (id: string) => (paired.includes(id) ? { id } : undefined) },
+        subscribe: () => () => undefined,
+      },
+      { get: (own, key) => (key in own ? Reflect.get(own, key) : () => undefined) },
+    ),
+  }) as never;
+
+const drawn = async (paired: readonly string[] = [PAIRED]) => {
   const world = askWorld();
   world.daemon.asks.A1 = full(1, {
     type: 'notice',
@@ -37,7 +50,11 @@ const drawn = async () => {
     raiser: 'logins',
   } as never);
   const table = tableOf(world);
-  mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />);
+  mounted = await mountShell(
+    <ShellContext.Provider value={shellOf(paired)}>
+      <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+    </ShellContext.Provider>,
+  );
   await spin(20);
   return mounted.container;
 };
@@ -58,5 +75,11 @@ describe('the notice about automatic moves, drawn by the item page', () => {
       const link = anchor(root, href);
       expect([href, link?.getAttribute('target') ?? '']).toEqual([href, '']);
     }
+  });
+
+  it('keeps the outside anchor for a computer this device never paired: the shell would hand that press to the browser, and the page would load anew', async () => {
+    const root = await drawn([]);
+    for (const href of [LOGINS, WARDEN])
+      expect([href, anchor(root, href)?.getAttribute('target') ?? '']).toEqual([href, '_blank']);
   });
 });

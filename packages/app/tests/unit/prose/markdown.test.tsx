@@ -1,4 +1,5 @@
 import { describe, test } from 'bun:test';
+import { ShellContext } from '../../../src/shell/context.tsx';
 import type { ReactTestInstance } from 'react-test-renderer';
 import should from 'should';
 import {
@@ -84,11 +85,20 @@ describe('Markdown prose', () => {
     should(anchor?.props.rel).equal('noopener noreferrer');
   });
 
-  test('should draw a page of this app as a same-frame anchor, so a press stays in the app; nothing else of the kind', () => {
+  test('should draw a page of a paired computer of this app as a same-frame anchor, so a press stays in the app; nothing else of the kind', () => {
     // Act
-    const own = render(<Markdown text="[Settings › Warden](/d/fy_daemon_x/settings/warden)" />);
-    const other = render(
-      <Markdown text="[a](//evil.test/d/x/y) [b](https://example.test/d/x/y) [c](/elsewhere/d/x) [d](/docs/readme)" />,
+    const shell = {
+      runtime: { daemons: { get: (id: string) => (id === 'fy_daemon_x' ? { id } : undefined) } },
+    } as never;
+    const own = render(
+      <ShellContext.Provider value={shell}>
+        <Markdown text="[Settings › Warden](/d/fy_daemon_x/settings/warden)" />
+      </ShellContext.Provider>,
+    );
+    const others = render(
+      <ShellContext.Provider value={shell}>
+        <Markdown text="[a](//evil.test/d/fy_daemon_x/y) [b](https://example.test/d/fy_daemon_x/y) [c](/d/fy_daemon_x/../../pair) [d](/d/other/settings) [e](/docs/readme)" />
+      </ShellContext.Provider>,
     );
 
     // Assert
@@ -96,7 +106,13 @@ describe('Markdown prose', () => {
     should(anchor?.props.href).equal('/d/fy_daemon_x/settings/warden');
     should(anchor?.props.target).be.undefined();
     should(anchor?.props.rel).be.undefined();
-    should(anchorsOf(other.root).map(each => each.props.target)).eql(['_blank', '_blank', '_blank', '_blank']);
+    should(anchorsOf(others.root).map(each => each.props.target)).eql([
+      '_blank',
+      '_blank',
+      '_blank',
+      '_blank',
+      '_blank',
+    ]);
   });
 });
 

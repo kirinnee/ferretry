@@ -61,6 +61,12 @@ describe('which clicks the shell takes in its router', () => {
     );
   });
 
+  test('an own page in somebody’s words goes in whole, its query and its hash with it: the page reads them for a tab, nothing is done by them', () => {
+    expect(inAppTarget(plain, link(`${ORIGIN}/d/d1/ferrets/a/chat?task=F12&tab=spec#top`), HERE, parse)).toBe(
+      '/d/d1/ferrets/a/chat?task=F12&tab=spec#top',
+    );
+  });
+
   test('the same page again is taken too (the browser would reload it)', () => {
     expect(inAppTarget(plain, link(HERE.href), HERE, parse)).toBe('/d/d1/ferrets/a/chat');
   });
