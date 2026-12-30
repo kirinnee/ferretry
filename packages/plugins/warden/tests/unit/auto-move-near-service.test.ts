@@ -783,6 +783,35 @@ describe('moving a ferret before its login is cut off', () => {
       expect(r.ledger().sessions.s1?.asked).toBeUndefined();
     });
 
+    it('should leave that wait too when the look comes as the message goes in: at rest, at no limit yet, and no job named', async () => {
+      const job = { pid: 9, command: 'bun run dev' };
+      const seen = { jobs: [job] as Parts['jobs'] };
+      const r = rig({
+        source: 100,
+        refusal: () => helper('refused'),
+        get jobs() {
+          return seen.jobs;
+        },
+      });
+      const atLimit = view('s1', 'your-turn', 'auto', 'rate_limited');
+      const goingIn = view('s1');
+      await r.sweep([atLimit]);
+      const began = r.ledger().sessions.s1?.asked?.at;
+      expect(began).toBe(new Date(NOW).toISOString());
+      seen.jobs = [];
+      await r.sweep([goingIn], config(), NOW + 15_000);
+      expect([r.tries(), r.ledger().sessions.s1?.asked?.at]).toEqual([1, began]);
+      // The limit answers again: the same wait goes on.
+      seen.jobs = [job];
+      await r.sweep([atLimit], config(), NOW + 30_000);
+      expect(r.ledger().sessions.s1?.asked?.at).toBe(began);
+      // More than three minutes at no limit: it works again, and a later limit has a wait of its own.
+      seen.jobs = [];
+      await r.sweep([goingIn], config(), NOW + 45_000);
+      await r.sweep([goingIn], config(), NOW + 45_000 + 181_000);
+      expect(r.ledger().sessions.s1?.asked).toBeUndefined();
+    });
+
     it('should drop the wait with the move itself when the ferret is moved at a break: it was for the login it left', async () => {
       const seen = { jobs: [{ pid: 9, command: 'bun run dev' }] as Parts['jobs'] };
       const r = rig({

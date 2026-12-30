@@ -2650,8 +2650,8 @@ export class WardenAutoMoveService {
     const waitStarted = waiting?.from === subject.agent ? instantMs(waiting.at) : undefined;
     // A job that ended by itself ends the wait: the move goes on at once, and a later job starts a wait of its own. While the ferret WORKS
     // (a message is tried on the full login), no job named is no job ended: the list holds only what is surely seen, and a try that is then
-    // refused would leave the wait to begin anew.
-    if (jobs.length === 0 && waiting !== undefined && subject.working !== true)
+    // refused would leave the wait to begin anew. One near its limit only may have begun to work since it was looked at: `settle` ends its wait.
+    if (jobs.length === 0 && waiting !== undefined && subject.working !== true && subject.near === undefined)
       memory = withSession(memory, subject.id, ({ asked: _ended, ...entry }) => entry);
     const stopping = jobs.length > 0 && !approved ? await this.jobsStopped(config) : { from: undefined, never: '' };
     if (jobs.length > 0 && !approved) {
