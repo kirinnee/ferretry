@@ -108,8 +108,8 @@ describe('the topics of a lead that ended', () => {
     await Bun.write(join(daemon.home, '..', 'ahead'), '40');
     const restarted = await daemon.fy('owner', ['daemon', 'restart']);
     expect([restarted.code, restarted.code === 0 ? '' : restarted.err]).toEqual([0, '']);
-    // Every pass of the start has run, and those of a minute twice: the background jobs begin at once, and this daemon started with the mark there.
-    await Bun.sleep(3_000);
+    // Every pass of the start has run: the background jobs begin at once here.
+    await Bun.sleep(5_000);
     expect(await stoppedAt()).toEqual(before);
     const later = await tidy('topic', 'close', topics.nyx as string, ...WHY);
     expect([later.went, later.said]).toEqual([false, expect.stringContaining('is stopped: ask the owner')]);
