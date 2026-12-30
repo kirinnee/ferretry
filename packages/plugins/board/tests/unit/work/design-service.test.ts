@@ -403,19 +403,17 @@ describe('the owner approves', () => {
 });
 
 describe('the owner says "Change it"', () => {
-  test('the task stays in its Discovery, its ferret gets the words, and does not get past them', async () => {
+  test('the task stays in its Discovery, its ferret gets the words, and goes past them only without the yes', async () => {
     const world = designWorld([inDiscovery()]);
     await world.hand(F1, PAGES, LEAD);
     await world.service.change(F1, 1, 'less water', OWNER, 'a1');
     expect(await world.view(F1, OWNER)).toMatchObject({ state: 'changes', words: 'less water', canApprove: false });
     expect(world.told).toMatchObject([{ verb: 'change', words: 'less water' }]);
     expect(world.closed).toEqual([{ version: 1, reason: 'changes-asked' }]);
-    const refused = await refusal(
-      world.work.move(F1, { stage: 'spec', reason: 'on with it', discovery: CLEAR() }, LEAD),
-    );
-    expect(refused.code).toBe('blocked-by');
-    expect(refused.message).toContain('--withdraw');
     expect(world.task(F1).work.stage).toBe('discovery');
+    const moved = await world.work.move(F1, { stage: 'spec', reason: 'on with it', discovery: CLEAR() }, LEAD);
+    expect(moved.next).toContain('Moved without the owner’s yes to its design');
+    expect(await world.view(F1, OWNER)).toMatchObject({ state: 'changes', inForce: null });
   });
   test('the next version always comes back to the owner, also on a topic that runs by itself', async () => {
     const world = designWorld([ofFerret()], OWN);
@@ -448,30 +446,36 @@ describe('the owner says "Change it"', () => {
   });
 });
 
-describe('a design that waits holds its task', () => {
-  test('a ferret does not go past it, not by a jump either; the owner’s own hand does', async () => {
+describe('a design that waits', () => {
+  test('its lead goes past it, by a jump too, and that is no yes: the answer and the plan’s question say so', async () => {
+    for (const stage of ['work', 'done'] as const) {
+      const jumps = designWorld([inDiscovery()]);
+      await jumps.hand(F1, PAGES, LEAD);
+      const { next } = await jumps.work.move(F1, { stage, reason: 'on with it' }, LEAD);
+      expect([stage, next]).toEqual([stage, expect.stringContaining('the owner’s yes to its design')]);
+      expect(jumps.task(F1).work.stage).toBe(stage);
+      expect(await jumps.view(F1, OWNER)).toMatchObject({ state: 'waits', inForce: null });
+    }
     const world = designWorld([inDiscovery()]);
     await world.hand(F1, PAGES, LEAD);
-    for (const stage of ['spec', 'work', 'done'] as const)
-      expect((await refusal(world.work.move(F1, { stage, reason: 'on with it' }, LEAD))).code).toBe('blocked-by');
-    await world.work.move(F1, { stage: 'parked', reason: 'later' }, LEAD);
-    expect((await refusal(world.work.move(F1, { stage: 'spec', reason: 'on with it' }, LEAD))).code).toBe('blocked-by');
-    await world.work.move(F1, { stage: 'discovery', reason: 'again' }, LEAD);
-    await world.work.move(F1, { stage: 'spec', reason: 'by hand', discovery: CLEAR() }, OWNER);
+    await world.work.move(F1, { stage: 'spec', reason: 'on with it', discovery: CLEAR() }, LEAD);
     expect(world.task(F1).work.stage).toBe('spec');
     await world.spec.write(F1, { markdown: spec(LARGE) }, LEAD);
     expect(world.raised.approvals[0]?.design).toBe('You have not said yes to the design of this task.');
   });
-  test('a find-out is not done before it', async () => {
+  test('a find-out is done without it, and says so', async () => {
     const world = designWorld([findOut()]);
     await world.hand(F1, PAGES, LEAD);
-    expect((await refusal(world.work.move(F1, { stage: 'done', reason: 'answered' }, LEAD))).code).toBe('blocked-by');
+    await world.work.move(F1, { stage: 'done', reason: 'answered' }, LEAD);
+    expect(world.task(F1).work.stage).toBe('done');
+    expect(JSON.stringify(world.task(F1).history)).toContain('without the owner’s yes to its design');
   });
-  test('designs that cannot be read hold it too, never let it pass', async () => {
+  test('designs that cannot be read let its lead pass too, and never count as a yes', async () => {
     const world = designWorld([inDiscovery()]);
     await world.hand(F1, PAGES, LEAD);
     world.designs.broken = true;
-    await expect(world.work.move(F1, { stage: 'spec', discovery: CLEAR() }, LEAD)).rejects.toThrow('cannot be read');
+    const { next } = await world.work.move(F1, { stage: 'spec', discovery: CLEAR() }, LEAD);
+    expect(next).toContain('the owner’s yes to its design');
   });
 });
 
@@ -496,25 +500,21 @@ describe('a design that was taken back', () => {
     await world.spec.approve(F1, { version: 1 }, OWNER);
     expect(world.task(F1).work.stage).toBe('work');
   });
-  test('no jump past the spec, and no older yes counts for it', async () => {
+  test('a jump past the spec: no older yes counts for it', async () => {
     const old = workSpecOf({
       version: 1,
       markdown: spec(LARGE),
       approved: { via: 'owner', at: '2020-01-01T00:00:00.000Z', by: 'owner' },
     });
     const world = await taken(ofFerret({ spec: old }), true, OWN);
-    const refused = await refusal(
-      world.work.move(F1, { stage: 'work', reason: 'on with it', discovery: CLEAR() }, LEAD),
-    );
-    expect(refused.message).toContain('taken back');
+    const { next } = await world.work.move(F1, { stage: 'work', reason: 'on with it', discovery: CLEAR() }, LEAD);
+    expect(next).toContain('the owner’s yes to its design');
   });
-  test('a find-out is not done without the owner', async () => {
+  test('a find-out is done without the owner’s yes, and says so', async () => {
     const world = await taken(findOut(), true);
-    expect((await refusal(world.work.move(F1, { stage: 'done', reason: 'answered' }, LEAD))).message).toContain(
-      'without them',
-    );
-    await world.work.move(F1, { stage: 'done' }, OWNER);
+    await world.work.move(F1, { stage: 'done', reason: 'answered' }, LEAD);
     expect(world.task(F1).work.stage).toBe('done');
+    expect(JSON.stringify(world.task(F1).history)).toContain('without the owner’s yes to its design');
   });
   test('while the owner is answering it is not taken back, and twice is once', async () => {
     const world = designWorld([inDiscovery()]);

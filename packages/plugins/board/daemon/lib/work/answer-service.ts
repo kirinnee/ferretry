@@ -39,7 +39,7 @@ import { freshNext, nextAnswer } from './answer-rules.ts';
 import { waitingOn } from './dependencies.ts';
 import { notTiny } from './design-rules.ts';
 import { neverTinyIn } from './never-small.ts';
-import { changedUnasked, changedUnaskedSentence, isQuick, isUntriaged } from './quick-path.ts';
+import { changedUnasked, isQuick, isUntriaged } from './quick-path.ts';
 import { admitted } from './stage-admission.ts';
 import { correctedWork } from './stage-correction.ts';
 import { stagedWork, triagedWork } from './stage-rules.ts';
@@ -111,7 +111,7 @@ export class AnswerService {
     const planned = await this.work.orTwin(stamp, async () => {
       const task = await this.work.requireTask(id);
       await this.requireLead(caller, task, 'end a Discovery');
-      await this.requireAnswerable(task, request);
+      this.requireAnswerable(task, request);
       const there = await this.nextOf(task);
       const { fresh, said } = freshNext(request.next, there);
       if ((task.work.next?.length ?? 0) + fresh.length > MAX_NEXT_TASKS)
@@ -131,7 +131,7 @@ export class AnswerService {
         async (current, reserved) => {
           const held = this.work.requireCard(current, id);
           await this.work.requireMayMove(caller, held);
-          await this.requireAnswerable(held, request);
+          this.requireAnswerable(held, request);
           if (freshNext(request.next, await this.nextOf(held)).fresh.length !== fresh.length)
             throw new BoardError(
               'version-conflict',
@@ -145,6 +145,8 @@ export class AnswerService {
           const better =
             text !== undefined && text !== before?.text && !(before?.later ?? []).some(each => each.text === text);
           let written = held;
+          const lacks = caller.kind === 'ferret' ? await this.endsWithout(held) : undefined;
+          if (lacks !== undefined) written = withEvent(written, { type: 'note', text: lacks }, { now, actor });
           if (better) {
             const answer = nextAnswer(held, { text, at: now, by });
             if (before !== undefined && answer.text !== before.text)
@@ -370,7 +372,7 @@ export class AnswerService {
   }
 
   /** Only a Discovery at work, or one that is done, takes an answer: it never moves a task that stands elsewhere. */
-  private async requireAnswerable(task: Task, request: WorkAnswerRequest): Promise<void> {
+  private requireAnswerable(task: Task, request: WorkAnswerRequest): void {
     const ref = formatTaskRef(task);
     const { kind, stage, answer, ownerHold } = task.work;
     if (isUntriaged(task)) throw new BoardError('invalid', triageFirstSentence(task));
@@ -388,17 +390,20 @@ export class AnswerService {
       );
     if (stage === 'work' && request.answer === undefined && answer === undefined)
       throw new BoardError('invalid', `say what was found: fy task answer ${task.id} --text "<the answer>"`);
-    if (stage !== 'work') return;
-    if (changedUnasked(task)) throw new BoardError('blocked-by', changedUnaskedSentence(task));
-    await this.ports.designGo?.(task, 'done', false).catch((error: unknown) => {
-      if (!(error instanceof BoardError)) throw error;
-      throw new BoardError(
-        error.code,
-        error.message.includes('waits for the owner')
-          ? `The design of ${ref} waits for the owner’s yes: end it after that.`
-          : error.message,
-      );
-    });
+  }
+
+  /** What a Discovery ends without: said in its story, and nothing is held back by it. */
+  private async endsWithout(task: Task): Promise<string | undefined> {
+    if (task.work.stage !== 'work') return undefined;
+    const design = await this.ports.designGo?.(task, 'done', false).then(
+      () => false,
+      () => true,
+    );
+    const lacks = [
+      ...(changedUnasked(task) ? ['a yes to the change its pull request makes'] : []),
+      ...(design === true ? ['the owner’s yes to its design'] : []),
+    ];
+    return lacks.length === 0 ? undefined : `ended without ${lacks.join(', and without ')}`;
   }
 
   private requireUnderWay(task: Task): void {
