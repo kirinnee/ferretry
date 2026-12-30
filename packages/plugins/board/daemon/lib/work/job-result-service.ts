@@ -58,7 +58,8 @@ export interface ResultPorts {
     addFact?(ferret: string, item: string, fact: ItemFact, key: string): Promise<boolean>;
   };
   /** `'stopped'`: nobody read it. */
-  readonly tell: (task: Task, text: string, key: string) => Promise<'stopped' | undefined>;
+  /** `start`: a ferret that has ended is started again for these words (the owner's answers); without it an ended ferret is only passed (`stopped`) and nothing wakes. */
+  readonly tell: (task: Task, text: string, key: string, start: boolean) => Promise<'stopped' | undefined>;
   /** Tells the owner that his answer reached nobody, on one item. */
   readonly unheard: (
     task: Task,
@@ -81,7 +82,7 @@ const FERRET_FIRST_MS = 10 * 60_000;
 
 /** What the ferret is told once, before the owner is told anything: where the result goes is its own choice. */
 const noItemWords = (task: Task): string =>
-  `${formatTaskRef(task)} is finished, and no item of yours tells the owner. Put the result on an item that names ${formatTaskRef(task)} (its links, or its words) as you would for anything he should read. If none does in 10 minutes, the Board sends him one plain notice.`;
+  `${formatTaskRef(task)} is finished, and no item of yours tells the owner. Put the result on an item that names ${formatTaskRef(task)} (its links, or its words) as you would for anything the owner should read. If none does in 10 minutes, the Board sends the owner one plain notice.`;
 
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -198,7 +199,7 @@ export class ResultService {
     }
     this.toldAt.set(entry, this.ports.now());
     const outcome = await this.ports
-      .tell(task, noItemWords(task), `result-ask-${entry}`)
+      .tell(task, noItemWords(task), `result-ask-${entry}`, false)
       .catch(() => 'stopped' as const);
     if (outcome !== 'stopped') return false;
     this.toldAt.delete(entry);
@@ -268,7 +269,7 @@ export class ResultService {
     text: string,
   ): Promise<void> {
     const { task, answerId, commit, words } = said;
-    if ((await this.ports.tell(task, text, `result-${answerId}`)) === 'stopped')
+    if ((await this.ports.tell(task, text, `result-${answerId}`, true)) === 'stopped')
       await this.ports.unheard(task, unheardEntry(task.id, finishOf(task), answerId), { commit, words });
   }
 }

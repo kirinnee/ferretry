@@ -140,7 +140,7 @@ describe('board daemon half: the spec and its yes (Work E3p)', () => {
     expect(stored?.history.filter(event => event.type === 'spec-approved')).toHaveLength(1);
   });
 
-  test('an agent-origin spec on a topic left to run on its own runs on with no ask; a topic with no word is not asked with the plan, and not after it either', async () => {
+  test('an agent-origin spec on a topic left to run on its own runs on with no ask; a topic with no word is not asked with the plan (the word follows the second yes)', async () => {
     const topic = { ferret: 'f1', id: 'A7' };
     const word: { autonomy: 'own' | 'ask' | undefined } = { autonomy: 'own' };
     const world = await boot({ through: through(word) });

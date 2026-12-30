@@ -8,11 +8,19 @@ import {
   clipAtWord,
 } from '@ferretry/core-asks/contract/v2';
 import { ROUNDS_STOPS, SPEC_APPROVE, specIntent } from '../../contract/index.ts';
-import { specEntry, type SpecApprovalDraft, type SpecAsks, type SpecClose } from '../lib/work/spec-service.ts';
+import {
+  autonomyEntry,
+  specEntry,
+  type AutonomyDraft,
+  type SpecApprovalDraft,
+  type SpecAsks,
+  type SpecClose,
+} from '../lib/work/spec-service.ts';
 import { deriveTaskTitle, NEW_WORK_TITLE } from '../lib/board/task-title.ts';
 import { DONE_BY_MERGE, MERGED_GREEN } from '../lib/work/loop-decisions.ts';
 import { planItemWords } from '../lib/work/plan-item.ts';
-import { allRows, boardKeyOf, leadOf, type LeadsAbove, seenOnItemOf } from './asks.ts';
+import { wholeName } from '../lib/work/whole-words.ts';
+import { boardKeyOf, leadOf, type LeadsAbove, seenOnItemOf } from './asks.ts';
 
 /** The options of the owner's yes to a spec. A reply names an option by its id, and these ids are the one spelling. */
 export { SPEC_APPROVE };
@@ -40,6 +48,8 @@ const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
 
 /** What the title takes of the task's own: "Approve the spec: " is 18 of the 50. */
 const APPROVAL_TITLE_TASK = 32;
+/** What the topic's question takes of the topic's name. */
+const AUTONOMY_TOPIC = 80;
 
 /**
  * The asks a spec raises, as AGENDAS on the task's topic (E7a's objects, written by Asks' `TopicsService`): the owner's yes to one
@@ -118,10 +128,46 @@ export class AsksSpecAsks implements SpecAsks {
     });
   }
 
-  /** Every open question about how a topic runs, closed with `note`: nobody is asked it any more (answers already given stay as they are). */
-  async closeAutonomy(note: string): Promise<void> {
-    for (const { id } of await allRows(this.asks, { keyPrefix: boardKeyOf('autonomy:'), state: ['open'] }))
-      await this.asks.close(id, { reason: 'withdrawn', note }, { requestId: requestIdOf('autonomy-close', id) });
+  async autonomy(draft: AutonomyDraft): Promise<void> {
+    const topic = draft.title === undefined ? undefined : wholeName(draft.title, AUTONOMY_TOPIC);
+    await this.raise(autonomyEntry(draft.topic), undefined, {
+      agenda: {
+        title: 'How should this topic run?',
+        topic: AskIdSchema.parse(draft.topic.id),
+        premise: [
+          `Work on ${topic === undefined ? 'this topic' : `the topic ${topic}`} needs one answer, once.`,
+          'Should its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
+        ].join('\n'),
+        context:
+          'It holds for the whole topic until you change it. Until you answer, every spec a ferret writes to build something on the topic comes to you.',
+        whereWeAre: 'No answer yet: a ferret’s spec to build something on this topic waits for your yes.',
+        rounds: [
+          {
+            action: {
+              type: 'choice',
+              options: [
+                {
+                  id: AUTONOMY_OWN,
+                  label: 'Keep going on its own',
+                  detail: `Specs a ferret thought of run on, and the lead decides when to merge. You are asked about risky steps${draft.loopsOff === true ? '.' : '; what rounds cost is not one of them.'}`,
+                },
+                {
+                  id: AUTONOMY_ASK,
+                  label: 'Ask me every time',
+                  detail:
+                    'Every spec to build something on this topic comes to you. The lead is told to ask before it merges.',
+                },
+              ],
+              recommended: AUTONOMY_ASK,
+              why: 'Choose whether each spec needs your yes.',
+            },
+            after: `Your pick is the topic’s word from then on. On its own, a task a ferret thought of may ${draft.loopsOff === true ? 'be built without asking you.' : `run rounds without asking you. ${ROUNDS_STOPS}`}`,
+          },
+        ],
+        links: { tasks: [], artifacts: [] },
+      },
+      urgency: 1,
+    });
   }
 
   /**

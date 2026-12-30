@@ -13,6 +13,7 @@ import {
   type SpecEffects,
   SpecService,
   type SpecApprovalDraft,
+  type AutonomyDraft,
   type SpecAsks,
   type SpecTopics,
   type TopicFields,
@@ -56,6 +57,7 @@ export const workWorld = (
     /** The topics' fields (by topic id), as Asks would answer them. */
     readonly topics?: Readonly<Record<string, TopicFields>>;
     /** The topic question cannot be raised (Asks is down): the message its failure carries. */
+    readonly autonomyFails?: string;
     /** Reading which agenda is the open yes fails (Asks is down). */
     readonly openFails?: string;
     /** The first withdrawal of an ask is lost (the process ended after the write, before its follow-up). */
@@ -143,18 +145,19 @@ export const workWorld = (
   // The asks a spec raises are only recorded: what the owner answers is the wiring's, tested there.
   const raised: {
     approvals: SpecApprovalDraft[];
-    /** The words every open question about how a topic runs was closed with (`closeAutonomy`), one entry for each call. */
-    autonomyClosed: string[];
+    autonomy: AutonomyDraft[];
     withdrawn: string[];
     /** Every close with the words it was closed with (`approved`, `changes-asked`, `superseded`…), in order. */
     closed: { entry: string; reason: string; note?: string }[];
   } = {
     approvals: [],
-    autonomyClosed: [],
+    autonomy: [],
     withdrawn: [],
     closed: [],
   };
   let lost = false;
+  /** Every topic whose word was ever raised, in any state: closing or answering the agenda never takes it out. */
+  const everRaised = new Set<string>();
   /** The plan items that were taken back, for a new one of the same version to take their place. */
   const takenBack = new Set<SpecApprovalDraft>();
   const asks: SpecAsks = {
@@ -169,8 +172,12 @@ export const workWorld = (
         raised.approvals.push(draft);
       options.whileAsking?.();
     },
-    closeAutonomy: async note => void raised.autonomyClosed.push(note),
-    raised: async () => false,
+    autonomy: async draft => {
+      if (options.autonomyFails !== undefined) throw new Error(options.autonomyFails);
+      everRaised.add(`autonomy:${draft.topic.id}`);
+      if (!raised.autonomy.some(each => each.topic.id === draft.topic.id)) raised.autonomy.push(draft);
+    },
+    raised: async entry => everRaised.has(entry),
     open: async entry => {
       if (options.openFails !== undefined) throw new Error(options.openFails);
       const found = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u.exec(entry);

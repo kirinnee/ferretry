@@ -123,6 +123,12 @@ const world = async (
     await base.host.clock.advance(31_000);
     await sweep();
   };
+  /** The ferret has heard once that no item of its own tells the owner and said nothing for ten minutes: the Board's plain notice may come. */
+  const late = async () => {
+    await quiet();
+    await base.host.clock.advance(10 * 60_000 + 1_000);
+    await sweep();
+  };
   const items = () => base.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.result:'));
   /** The ferret's own item about its task, with one press; `named`: it names the task. */
   const raisesItself = async (named = true) => {
@@ -173,6 +179,7 @@ const world = async (
     turnEnds,
     sweep,
     quiet,
+    late,
     items,
     read,
     raisesItself,
@@ -224,6 +231,22 @@ describe('a tiny job', () => {
     await w.host.stop();
   });
 
+  test('its ferret has ended: it is not started again only to hear where the result goes, and no note is left on the task', async () => {
+    const w = await world('act');
+    await w.stage('done', 'the old list is thrown away');
+    w.ferrets.setState(NOVA, 'stopped');
+    await w.sweep();
+    // The owner's plain notice stands on the first look, as before, and nothing woke the ended ferret for it.
+    expect(w.items()).toHaveLength(1);
+    expect(w.ferrets.resumes).toEqual([]);
+    expect(await w.read()).toEqual([]);
+    const task = (await w.store.get(w.id as never)) as { history: readonly { type: string; text?: string }[] };
+    expect(task.history.filter(event => event.type === 'note' && (event.text ?? '').includes('Not delivered'))).toEqual(
+      [],
+    );
+    await w.host.stop();
+  });
+
   test('its ferret raised the item itself: nothing more', async () => {
     const w = await world();
     await w.raisesItself();
@@ -238,7 +261,7 @@ describe('a tiny job', () => {
     const w = await world();
     await w.stage('built');
     await w.turnEnds();
-    await w.quiet();
+    await w.late();
     const [item] = w.items();
     if (item === undefined) throw new Error('there is no item');
     const before = (await w.read()).length;
@@ -269,7 +292,7 @@ describe('a tiny job', () => {
     const w = await world('make', 'tiny', ['src/badge.ts']);
     await w.stage('built');
     await w.turnEnds();
-    await w.quiet();
+    await w.late();
     const [item] = w.items();
     if (item === undefined) throw new Error('there is no item');
     expect(item.why).toBe('The change lies in the folder, not committed. It is finished.');
@@ -287,7 +310,7 @@ describe('a tiny job', () => {
     const w = await world('make', 'tiny', ['src/badge.ts']);
     await w.stage('built');
     await w.turnEnds();
-    await w.quiet();
+    await w.late();
     const [item] = w.items();
     if (item === undefined) throw new Error('there is no item');
     const before = (await w.read()).length;
@@ -391,7 +414,7 @@ describe('a tiny job', () => {
     await w.beginsAgain();
     await w.stage('built');
     await w.turnEnds();
-    await w.quiet();
+    await w.late();
     expect(w.items()).toHaveLength(1);
     await w.host.stop();
   });

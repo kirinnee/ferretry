@@ -1106,7 +1106,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       await droppedAsks.look();
       await notShown.look();
       await builtFirst.tidy();
-      await specs.service.tidyAutonomy();
     },
     lines: async ferret => sitrepLines(ferret, await heldBy(ferret)),
     heldBy,

@@ -110,7 +110,7 @@ import {
 } from './spec-rules.ts';
 import { withBeside, type WorkHost, type WorkPorts } from './stage-service.ts';
 import { stagedWork } from './stage-rules.ts';
-import { isStandingTopic } from './topic-word-rule.ts';
+import { isStandingTopic, STANDING_TOPIC_NOTE, topicWordDue } from './topic-word-rule.ts';
 import { wholeOfTheFour } from './unseen.ts';
 
 export { specEntry } from './spec-rules.ts';
@@ -164,6 +164,15 @@ const openPulls = (task: Task): Pick<SpecApprovalDraft, 'pulls'> => {
   return pulls.length === 0 ? {} : { pulls: pulls.map(({ url, number }) => ({ url, number })) };
 };
 
+/** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
+export interface AutonomyDraft {
+  readonly topic: AskRef;
+  /** The topic's name now: the question says it in its own words, so a later rename changes nothing the owner reads there. */
+  readonly title: string | undefined;
+  /** Loops is off: the item says no word of rounds. */
+  readonly loopsOff?: true;
+}
+
 /**
  * How a spec's question ends when its writer says so: the yes (`approved`), the owner's "Change" (`changes-asked`), "Not now" (`not-now`),
  * a newer version (`superseded`), or taken back. Whether the owner answered it in the agenda (the answer stays, and the time it ended) or
@@ -171,11 +180,10 @@ const openPulls = (task: Task): Pick<SpecApprovalDraft, 'pulls'> => {
  */
 export type SpecClose = 'approved' | 'changes-asked' | 'not-now' | 'withdrawn' | 'superseded';
 
-/** The agendas a spec raises on its topic: the owner's yes to a spec, idempotent by its entry. */
+/** The agendas a spec raises on its topic: the owner's yes to a spec, and the once-per-topic word. Both idempotent by their entry. */
 export interface SpecAsks {
   approval(draft: SpecApprovalDraft): Promise<void>;
-  /** Closes every question about how a topic runs that is still open, with `note`: the Board asks none any more (`ask me every time` is the rule). Never rejects. */
-  closeAutonomy(note: string): Promise<void>;
+  autonomy(draft: AutonomyDraft): Promise<void>;
   /** Ends the ask of an entry: closes it while it is open, or, once the owner answered it, records how that answer came out. */
   withdraw(entry: string, reason: SpecClose, note?: string): Promise<void>;
   /** Whether an entry's agenda was raised already, in ANY state (open, answered, closed without a pick, archived): one keyed look. */
@@ -255,9 +263,6 @@ export const parseSpecEntry = (entry: string): { readonly id: TaskId; readonly v
     : { id: found[1] as TaskId, version: Number(found[2]) };
 };
 /** `autonomy:<topic id>`: the once-per-topic word. */
-/** What a question about how a topic runs is closed with: nothing asks it any more. */
-export const AUTONOMY_AWAY_NOTE =
-  'No longer asked: every spec comes to you for your yes until you say otherwise on the topic (fy topic autonomy).';
 export const autonomyEntry = (topic: AskRef): string => `autonomy:${topic.id}`;
 export const parseAutonomyEntry = (entry: string): string | undefined => /^autonomy:(A[1-9][0-9]*)$/u.exec(entry)?.[1];
 
@@ -454,6 +459,8 @@ export class SpecService {
     requestId?: string,
     answeredAt?: string,
   ): Promise<WorkSpecResponse> {
+    // Whether the plan THIS yes is about needed the owner (a plan the lead could have approved is no plan "that needed a yes").
+    let neededOwner = false;
     const done = await this.act(id, caller, requestId, { approve: request }, async (held, context) => {
       const work = this.requireTriaged(held);
       const spec = work.spec;
@@ -469,6 +476,7 @@ export class SpecService {
         );
       const decided = await this.decide(held, spec.markdown ?? '');
       this.requireMaySay(held, decided, context.standing);
+      neededOwner = decided.approver === 'owner';
       // A part of a task that is being built waits for it from the instant of the yes, so it never starts beside the ferret that builds it.
       const noted = withOwnerNote(held, request.note, `the yes to spec version ${String(spec.version)}`, context);
       const joined = await this.withJoinWaits(noted, spec.markdown ?? '', context);
@@ -506,6 +514,9 @@ export class SpecService {
         ...(requestId === undefined ? {} : { requestId }),
       });
     }
+    // The topic's own word comes AFTER the owner's yes (and after the lead was told), as its own item, never before: only the owner's yes
+    // to a plan that needed him can be the second one.
+    if (caller.kind === 'owner' && neededOwner) await this.topicWord(done.task, caller);
     return await this.withNext(done, caller);
   }
 
@@ -1514,11 +1525,52 @@ export class SpecService {
   }
 
   /**
-   * On the Board's clock: a question about how a topic runs that was raised before the rule changed closes with a word. "Ask me every time" is the
-   * rule of every topic until the owner says otherwise (`fy topic autonomy`, at a terminal): nothing asks him for it. Never rejects.
+   * The topic's own word ("keep going on its own / ask me every time"), raised only by the rule in `topic-word-rule.ts`: not at the first
+   * plan of a topic ("ask me every time" is the default and needs no question), but after the owner's yes to the SECOND plan that needed
+   * one, and never once the topic has a word. Once per topic (the agenda's entry is the topic's). A task with no topic has none to ask; a
+   * question that cannot be raised is a note, never a failed move. Called only after the owner's yes to a plan that needed him.
    */
-  async tidyAutonomy(): Promise<void> {
-    await this.asks.closeAutonomy(AUTONOMY_AWAY_NOTE).catch(() => undefined);
+  private async topicWord(task: Task, caller: BoardCaller): Promise<void> {
+    try {
+      const top = await this.topTask(task);
+      const topic = top.work?.topic;
+      // Never on the project's standing approvals topic (its word would hold for every plan of the whole project): recognised, never made.
+      if (topic === undefined) return;
+      if (isStandingTopic(topic)) {
+        // A question raised there before this rule and still open is closed: the owner is not asked something that has no effect.
+        await this.asks.withdraw(autonomyEntry(topic), 'withdrawn', STANDING_TOPIC_NOTE).catch(() => undefined);
+        return;
+      }
+      const fields = await this.topics.fieldsOf(topic);
+      // Nothing read (topics are off, the topic is gone, Asks is down) is not "no word yet": nothing could apply the answer.
+      if (fields === undefined || fields.autonomy !== undefined) return;
+      // Asked once: the agenda of the topic's word, in whatever state it stands (open, answered, closed without a pick), is never raised again,
+      // and the whole board is not read for it.
+      if (await this.asks.raised(autonomyEntry(topic))) return;
+      const cards = (await this.ports.store.read('all')).cards;
+      const byId = new Map(cards.map(card => [card.id as string, card]));
+      const topOf = (card: Task): Task => {
+        let current = card;
+        for (let steps = 0; current.parent !== null && steps < 64; steps += 1) {
+          const next = byId.get(current.parent.id as string);
+          if (next === undefined) break;
+          current = next;
+        }
+        return current;
+      };
+      const onTopic = cards
+        .filter(card => card.work?.spec !== undefined && topOf(card).work?.topic?.id === topic.id)
+        .map(card => ({ task: card.id as string, ownerSaidYes: card.work?.spec?.approved?.via === 'owner' }));
+      if (!topicWordDue({ wordKnown: false, standing: false, needsYes: true, task: task.id as string, onTopic }))
+        return;
+      await this.asks.autonomy({ topic, title: fields.title, ...this.loopsOff() });
+    } catch (error) {
+      await this.noteFailure(
+        task.id,
+        caller,
+        `the owner’s question about how this topic runs could not be raised: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   /** A note on the task saying what could not be done; a note that fails is lost, never thrown (the spec write it follows stands). */

@@ -61,7 +61,8 @@ export interface ResultNeeds {
     readonly watched: () => Promise<readonly string[]>;
   };
   /** `'stopped'`: its ferret does not run and was not started, so nobody read it. */
-  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<'stopped' | undefined>;
+  /** `about` is left out for words that must not wake an ended ferret nor leave a note on its task: the ferret is then only passed. */
+  readonly tell: (ferret: string, text: string, key: string, about?: AlertAbout) => Promise<'stopped' | undefined>;
   /** The ferret that would not hear a word now, because it is stopped and the Board may not start it; `undefined`: it is heard. */
   readonly deaf?: (ferret: string) => Promise<{ readonly ferret: string; readonly byOwner: boolean } | undefined>;
   readonly warn: (message: string) => void;
@@ -206,7 +207,8 @@ export function resultWiring(needs: ResultNeeds) {
       addFact: async (by, item, fact, key) =>
         (await needs.find.addFact?.(item as never, fact, { by, requestId: `board.fact.${key}` })) ?? false,
     },
-    tell: async (task, text, key) => await needs.tell(holderOf(task), text, key, { task: task.id, start: true }),
+    tell: async (task, text, key, start) =>
+      await needs.tell(holderOf(task), text, key, start ? { task: task.id, start: true } : undefined),
     unheard: async (task, entry, said) => {
       const holder = holderOf(task);
       const name = await nameOf((await needs.deaf?.(holder))?.ferret ?? holder);
