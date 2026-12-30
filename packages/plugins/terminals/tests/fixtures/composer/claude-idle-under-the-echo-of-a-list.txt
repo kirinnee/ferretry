@@ -1,0 +1,15 @@
+● Done.
+✻ Crunched for 0s · done 8:34 PM
+❯ Do this:
+  1. Fir
+  2. Ash
+● Done.
+✻ Brewed for 0s · done 8:34 PM
+❯ 1. Do you want to paint it?
+  2. Approve this for me
+● Done.
+✻ Sautéed for 0s · done 8:34 PM
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
