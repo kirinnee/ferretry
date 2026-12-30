@@ -4,29 +4,17 @@
  * named here, line by line.
  */
 import { describe, expect, test } from 'bun:test';
-import { TopicsService } from '../../../../../core/asks/daemon/lib/topics/service.ts';
 import { compareDumps, type Difference, ownersWordsKept } from '../../support/owner-words/compare.ts';
 import type { Dump } from '../../support/owner-words/dump.ts';
 import { type OwnerWordsWorld, ownerWordsWorld } from '../../support/owner-words/store.ts';
 
 /** A store of its own for each story: an item keeps its newest 20 versions whole, and many joins into one item would cut its first ones to their words. */
-const withStore = async (story: (world: OwnerWordsWorld, topics: TopicsService) => Promise<void>): Promise<void> => {
+const withStore = async (
+  story: (world: OwnerWordsWorld, topics: OwnerWordsWorld['asks']['topics']) => Promise<void>,
+): Promise<void> => {
   const world = await ownerWordsWorld();
-  let tick = 0;
-  const topics = new TopicsService({
-    store: world.asks.rig.store(),
-    asks: world.asks.rig.service(),
-    clock: {
-      now: () => {
-        tick += 1_000;
-        return new Date(Date.UTC(2027, 0, 2) + tick).toISOString();
-      },
-    },
-    publish: { changed: () => undefined },
-    activity: (() => 'unavailable') as never,
-  });
   try {
-    await story(world, topics);
+    await story(world, world.asks.topics);
   } finally {
     await world.dispose();
   }

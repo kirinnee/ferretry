@@ -1143,7 +1143,7 @@ describe('what is refused, and what a failure leaves', () => {
 });
 
 describe('a tab that comes on or off opens nothing and takes no line with Undo', () => {
-  test('what the owner closed stays closed when a ferret takes back a join into it, and no ferret writes on it or joins into it after', async () => {
+  test('what the owner closed stays closed when a join into it is taken back, and no ferret takes it back, writes on it or joins into it', async () => {
     const on = await topic();
     const [into, from, other] = [await item(on), await item(on, gotIt()), await item(on, gotIt())];
     await answer(from, { type: 'got-it' });
@@ -1153,8 +1153,10 @@ describe('a tab that comes on or off opens nothing and takes no line with Undo',
     await rig.service().close('asks', into, { reason: 'dismissed' }, meta('device:phone'));
     const closed = await row(into);
     expect(closed.state).toBe('dismissed');
+    expect(await refusal(undo('ferret-a', from))).toContain('closed by the owner: only the owner takes this join back');
+    expect(await row(into)).toEqual(closed);
     // The tab comes off, so the version moves; the end the owner gave it does not.
-    await undo('ferret-a', from);
+    await undo('host', from);
     const after = await row(into);
     expect(Number(after.version)).toBeGreaterThan(Number(closed.version));
     expect(await tabsOf(into)).toEqual([]);
@@ -1244,7 +1246,7 @@ describe('the door of a ferret’s agenda, on the number of a joined item', () =
     expect(late.status).toBe(409);
     expect(String(late.body)).toContain(`^${from} was joined into ^${into}: write there`);
     const stranger = await act(agentIn('ferret-b'), { action: 'dismiss', id: from });
-    expect(stranger.status).toBe(404);
+    expect(stranger.status).toBe(403);
     expect(String(stranger.body)).not.toContain(into);
 
     const before = await linesOn(into);

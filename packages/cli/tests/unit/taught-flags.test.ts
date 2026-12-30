@@ -73,7 +73,8 @@ describe('the commands a ferret is taught', () => {
     should(problemOf('fy agenda add --file f')).be.undefined();
     should(problemOf('fy agenda add --kind todo')).equal('takes no --kind');
     should(problemOf('fy agenda add -k todo')).equal('takes no --k');
-    should(problemOf('fy agenda merge A1')).equal('"merge" is no verb under it');
+    should(problemOf('fy agenda merge A7 --into A3 --why x')).be.undefined();
+    should(problemOf('fy agenda split A1')).equal('"split" is no verb under it');
     should(problemOf('fy frobnicate')).equal('is no verb');
   });
 

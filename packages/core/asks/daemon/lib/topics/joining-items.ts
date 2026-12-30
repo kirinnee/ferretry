@@ -207,14 +207,14 @@ async function requireOneProject(ctx: TopicsContext, by: string, from: AskDb, in
 }
 
 /** What the owner put away themselves, only the owner touches. */
-async function refuseOwnersClose(ctx: TopicsContext, by: string, row: AskDb): Promise<void> {
+async function refuseOwnersClose(ctx: TopicsContext, by: string, row: AskDb, what = 'may join it'): Promise<void> {
   if (isOwner(by) || row.state === 'open' || row.close_reason !== 'dismissed') return;
   const last = await ctx.deps.store.one<{ by: string }>({
     sql: `SELECT by FROM ask_acts WHERE ask_id = ? AND effect = 'dismiss' ORDER BY seq DESC LIMIT 1`,
     params: [row.id],
   });
   if (last !== undefined && isOwner(last.by))
-    throw new AskForbiddenError(`${refOf(row.id)} was closed by the owner: only the owner may join it`);
+    throw new AskForbiddenError(`${refOf(row.id)} was closed by the owner: only the owner ${what}`);
 }
 
 // ─── what a commit is decided on ──────────────────────────────────────────────────────────────────────────────
@@ -689,6 +689,8 @@ export async function unjoinItem(ctx: TopicsContext, by: string, ref: AskRef): P
     const further = await joinOf(ctx, into.row);
     if (fact !== undefined && further !== undefined)
       throw new AskRefusedError(`undo ${refOf(into.row.id)} into ${refOf(further.into)} first`, 'invalid');
+    // The tab would come off what the owner closed; an item that only stands beside it takes nothing off it.
+    if (fact !== undefined) await refuseOwnersClose(ctx, by, into.row, 'takes this join back');
     if (into.object.answering !== null)
       throw new AskRefusedError('an answer is being applied; read it again shortly', 'busy');
     const intoKeys = itemKeysOf(await ctx.deps.store.one(planItemKeys(into.row.id)));

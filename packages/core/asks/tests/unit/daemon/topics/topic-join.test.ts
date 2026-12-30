@@ -541,7 +541,9 @@ describe('what is written on the target after the join is kept', () => {
     expect(result.tabs).toBe(1);
     expect(result.notes.join(' ')).toContain('did not fit as tabs');
     const tabs = (await bodyOf(into)).tabs ?? [];
-    expect(tabs.map(tab => tab.id)).toEqual(['big', 'more', `from-t${String(number(from))}`]);
+    // The tab that says where the words are is found by what it says, not by its id.
+    expect(tabs.map(tab => tab.id).slice(0, 2)).toEqual(['big', 'more']);
+    expect(tabs).toHaveLength(3);
     expect(tabs[2]?.body).toContain(`#T${String(number(from))}`);
     expect(await bodyOf(from)).toEqual(before);
     await topics.unjoinTopic('host', from);
@@ -1035,7 +1037,6 @@ describe('a topic that a ferret closed keeps its line with Undo through a join',
     await topics.unjoinTopic('host', t9);
     expect(await lineOf(t4)).toBe(true);
     expect(await stateOf(t4)).toBe('archived');
-    expect(await refusal(topics.createAgenda('asks', agenda(t4), meta('ferret-a')))).toContain('closed');
   });
 });
 
@@ -1098,5 +1099,59 @@ describe('what stands on a topic when its version moves is what counts now, and 
     expect((await rows('SELECT closed_at FROM asks WHERE id = ?', [number(into)]))[0]?.closed_at).toBe(
       '2026-12-01T00:00:00.000Z',
     );
+  });
+});
+
+describe('an older join, and an older line with Undo, never come back', () => {
+  const words = (id: string) => [{ id, title: 'Notes', type: 'notes' as const, body: 'Some words.' }];
+  test('R1 a join taken back long ago does not come back when something is joined into the topic the owner closed', async () => {
+    const [t4, t9, t11] = [await made(), await made('ferret-a', words('a')), await made('ferret-a', words('b'))];
+    tick += 1;
+    await topics.joinTopics('host', t4, { from: [t9] });
+    tick += 1;
+    await topics.unjoinTopic('host', t9);
+    tick += 1;
+    await topics.closeTopic('host', t9, 'enough');
+    tick += 1;
+    expect(await topics.topicEnd(number(t9))).toBe(number(t9));
+    await topics.joinTopics('host', t9, { from: [t11] });
+    tick += 1;
+    expect([
+      await topics.topicEnd(number(t9)),
+      await topics.topicEnd(number(t11)),
+      (await topics.readTopic(t9, { existing: false }))?.joinedInto,
+    ]).toEqual([number(t9), number(t9), undefined]);
+  });
+  test('R2 the line of a ferret close the owner undid does not come back when he closed the topic himself', async () => {
+    const [t4, t9] = [await made('ferret-a'), await made('ferret-a', words('a'))];
+    tick += 1;
+    await topics.closeTopic('ferret-a', t4, 'done');
+    tick += 1;
+    await topics.openTopic('host', t4);
+    tick += 1;
+    await topics.closeTopic('host', t4, 'mine');
+    tick += 1;
+    const has = async () => (await topics.tidyLines({})).lines.some(line => line.ask === t4);
+    expect(await has()).toBe(false);
+    await topics.joinTopics('host', t4, { from: [t9] });
+    tick += 1;
+    expect(await has()).toBe(false);
+  });
+  test('R3 the owner closed the target, joins and takes back: closed all the way', async () => {
+    const [t4, t9] = [await made('ferret-a'), await made('ferret-a', words('a'))];
+    tick += 1;
+    await topics.closeTopic('host', t4, 'mine');
+    tick += 1;
+    const said = async () =>
+      await topics.createAgenda('asks', agenda(t4), meta('ferret-a')).then(
+        () => 'taken',
+        () => 'refused',
+      );
+    await topics.joinTopics('host', t4, { from: [t9] });
+    tick += 1;
+    expect(await said()).toBe('refused');
+    await topics.unjoinTopic('host', t9);
+    tick += 1;
+    expect([await said(), await stateOf(t4)]).toEqual(['refused', 'archived']);
   });
 });

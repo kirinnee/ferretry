@@ -153,14 +153,14 @@ export default manifestFragment({
     verb('agenda merge', {
       withPlugin: 'agenda',
       summary:
-        'join agenda items into one: the words, replies and links stand in a tab of the other, the old number leads there, and it can be taken back',
+        'join agenda items into one: the words, replies and links stand in the other, the old number leads there, and it can be taken back',
       args: [{ name: 'from', help: 'the items to join, like A7 A9', optional: true, variadic: true }],
       options: [
         { flag: '--into <item>', help: 'the item they are joined into, like A3' },
         { flag: '--why <text>', help: 'one short line: why they are joined (a ferret always says why)' },
         {
           flag: '--same',
-          help: 'they ask the owner the same thing: your own open question closes as withdrawn and stands in the tab (without it, it stays open)',
+          help: 'they ask the owner the same thing: your own open question closes as withdrawn, and its words stand in the other (without it, it stays open)',
         },
         { flag: '--undo <item>', help: 'take back the join of this item, like A7, instead of joining (for 30 days)' },
       ],
