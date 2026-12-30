@@ -142,9 +142,9 @@ const decisionLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noL
     if (rounds && startsItsRounds(told.task)) {
       // The owner said yes to a plan that says "no loop": an order to start rounds would undo that word, and rounds cost money.
       const approved = `The owner approved ${plan}${noLoop ? ', with no loop' : ''}`;
-      // A plan that says "merged green" is built by the merge of its pull request: no round reads such a plan.
+      // A plan that says "merged green" is checked by the merge of its pull request: no round reads such a plan, and its lead moves it then.
       const step = asksMergedGreen(told.task.work.spec?.markdown)
-        ? 'build it yourself, open its pull request and see it merged green: the merge moves it to built, and it needs no rounds.'
+        ? `build it yourself, open its pull request and see it merged green, then finish it with ${finishCommand(told.task)}. It needs no rounds.`
         : noLoop
           ? `build it yourself, run its checks, then finish it with ${finishCommand(told.task)} and report.`
           : roundsByHand(told.task);

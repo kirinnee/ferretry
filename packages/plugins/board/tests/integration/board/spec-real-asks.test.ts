@@ -1232,7 +1232,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
       );
   });
 
-  test('a plan that is built by its merge is told to open the pull request, and starts no rounds', async () => {
+  test('a plan that is checked by its merge is told to open the pull request and to finish it after that, and starts no rounds', async () => {
     const task = id(377);
     const set = await rigged([{ id: task, askedBy: 'person', owner: 'lead-377' }], { rounds: true });
     const fits = '## Fits with the open work\n\n- nothing fits: another place, with words of its own\n';
@@ -1249,7 +1249,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     await set.drain();
     const [told] = await toldAbout(task);
     expect(told?.text).toBe(
-      'The owner approved the spec of &F377 (version 1): now build it yourself, open its pull request and see it merged green: the merge moves it to built, and it needs no rounds.',
+      'The owner approved the spec of &F377 (version 1): now build it yourself, open its pull request and see it merged green, then finish it with `fy task stage F377 built --reason "<what you checked>"`. It needs no rounds.',
     );
   });
 
