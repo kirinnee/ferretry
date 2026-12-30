@@ -432,6 +432,16 @@ button.fy-receipt {
     transform: translate(-50%, -50%);
     width: max(100%, var(--target-floor, 44px));
   }
+  /* The area of the time lies over the start of the message's last line, and a positioned box paints over what is not. What can be pressed
+     in the words of a message stands above it, so a finger on a word or a link there reaches it; the time keeps its 44px everywhere else. */
+  .fy-message .dh-doc :is(a[href], [data-dh-slot='term'], .cite-mark) {
+    position: relative;
+    z-index: 1;
+  }
+  /* The Jump pill is over the text, and over a link under it, also while a meaning is open (the transcript's mask, a stacking context of its own, is gone then). */
+  .fy-jump-latest-shell {
+    z-index: 2;
+  }
 }
 .fy-message-assistant {
   padding: 0 2px;

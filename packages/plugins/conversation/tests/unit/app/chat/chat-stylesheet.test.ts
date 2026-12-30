@@ -147,6 +147,17 @@ describe("the chat's own stylesheet", () => {
     }
   });
 
+  it('lifts what a finger can press in a message’s words above the time’s 44px area, and keeps the Jump pill above those', () => {
+    const coarse = css.slice(css.indexOf('@media (pointer: coarse) {\n  .fy-receipt-line button.fy-receipt::after'));
+    const block = coarse.slice(0, coarse.indexOf('\n}\n'));
+    expect(block).toContain(
+      "  .fy-message .dh-doc :is(a[href], [data-dh-slot='term'], .cite-mark) {\n    position: relative;\n    z-index: 1;\n  }",
+    );
+    expect(block).toContain('  .fy-jump-latest-shell {\n    z-index: 2;\n  }');
+    // the time keeps its area: the rule that draws it is still there
+    expect(block).toContain('height: var(--target-floor, 44px);');
+  });
+
   it('leaves the rules other homes own to them', () => {
     for (const foreign of ['.fy-question-form', '.fy-remote-browser', '.fy-chat-search', '.fy-convo-row'])
       expect(css).not.toContain(foreign);
