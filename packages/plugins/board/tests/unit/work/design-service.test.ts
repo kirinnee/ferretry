@@ -551,11 +551,12 @@ describe('a design that was taken back', () => {
 });
 
 describe('"Not now"', () => {
-  test('the task is put aside and the version waits on', async () => {
+  test('the task stays where it stands, nothing on it waits for the owner, and the version may still get its yes', async () => {
     const world = designWorld([inDiscovery()]);
     await world.hand(F1, PAGES, LEAD);
     await world.service.park(F1, 1, OWNER, 'a1');
-    expect(world.task(F1).work.stage).toBe('parked');
+    expect(world.task(F1).work.stage).toBe('discovery');
+    expect(openNonCardBlocks(world.task(F1))).toEqual([]);
     expect((await world.view(F1, OWNER)).state).toBe('waits');
     expect(world.closed).toEqual([{ version: 1, reason: 'not-now' }]);
   });

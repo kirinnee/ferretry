@@ -121,7 +121,7 @@ describe('the line its ferret gets', () => {
     [{ task: { ...task, work: { ...task.work, kind: 'find-out' } } as Task }, 'it is the result'],
     [{ verb: 'change', words: 'less water' }, 'less water. Find out what that needs'],
     [{ verb: 'change' }, 'wrote no words'],
-    [{ verb: 'park' }, 'put &C12 aside'],
+    [{ verb: 'park' }, 'and put it aside (fy task stage C12 parked)'],
     [{ verb: 'park', later: true }, 'the version before it counts'],
     [{ verb: 'park', task: DONE }, '&C12 stays done, and there is nothing to do.'],
     [

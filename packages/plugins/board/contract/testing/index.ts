@@ -57,7 +57,6 @@ export function fakeBoard(): BoardApi {
       return { cards: all.slice(start, end), nextCursor: end < all.length ? String(end) : null };
     },
     // The fake has no sweep: no task is ever reminded.
-    remindedAt: async () => ({}),
     // The fake's views are all `active`, so no task is ever orphaned here.
     orphanedCards: async () => ({
       cards: [...tasks.values()].map(view).filter(each => each.activity === 'orphaned'),
@@ -218,11 +217,6 @@ export function boardConformance(name: string, make: () => BoardApi | Promise<Bo
         true,
       );
       expect((await api.focusOf('f1' as FerretId))?.card.id).toBe(mine.value.id);
-    });
-    test('remindedAt names no task before the sweep has reminded one', async () => {
-      const api = await make();
-      await create(api);
-      expect(await api.remindedAt()).toEqual({});
     });
     test('orphanedCards lists no card while every card has a live ferret', async () => {
       const api = await make();

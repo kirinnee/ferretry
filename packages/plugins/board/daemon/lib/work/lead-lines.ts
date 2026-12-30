@@ -11,6 +11,7 @@ import { type HeldLine, MAX_HELD_LINE, type Task, type TaskId } from '../../../c
 import type { SerialRun } from '../projects/serial.ts';
 import type { LeadStop } from './lead-stop.ts';
 import { type LineFacts, lineRule } from './line-rule.ts';
+import { isPhase, rank } from './step-back.ts';
 
 export interface SaidLine
   extends Pick<HeldLine, 'version' | 'line' | 'sendId'>,
@@ -60,6 +61,9 @@ const fitting = (line: string, task: TaskId): string => {
 const NOT_NOW = /^(?:spec|design)-park-/u;
 const verbOf = (held: HeldLine): LineFacts['verb'] => (NOT_NOW.test(held.sendId) ? 'park' : held.verb);
 
+/** Whether work on the task goes on, so that a "not now" from before is over. */
+const isBegun = (task: Task): boolean => isPhase(task.work.stage) && rank(task.work.stage) >= rank('work');
+
 /** Whether the answer still means something: that plan is the one the task has, and nobody put the task aside. */
 const stillMeant = (task: Task | undefined, held: HeldLine, saidAfterTheEnd: boolean): task is Task =>
   task !== undefined &&
@@ -68,7 +72,7 @@ const stillMeant = (task: Task | undefined, held: HeldLine, saidAfterTheEnd: boo
   (held.sendId.startsWith('design-') || task.work?.spec?.version === held.version) &&
   (task.work.stage !== 'done' || saidAfterTheEnd) &&
   // "Do not go on" is over as soon as the task goes on, and every other word once it is put aside.
-  (task.work.stage === 'parked') === (verbOf(held) === 'park');
+  (verbOf(held) === 'park' ? !isBegun(task) : task.work.stage !== 'parked');
 
 export class LeadLines {
   constructor(private readonly ports: LeadLinesPorts) {}
@@ -91,9 +95,7 @@ export class LeadLines {
       if (known !== undefined) await this.drop(known);
       if (rule.do === 'tell') return hears;
       const { verb } = said;
-      // A "not now" that put nothing aside (another design counts) has nothing that a later look could still find true.
-      const aside = verb !== 'park' || (await this.ports.task(id))?.work.stage === 'parked';
-      if (rule.do === 'hold' && aside) {
+      if (rule.do === 'hold') {
         const { version, sendId } = said;
         const held: HeldLine = {
           task: id,

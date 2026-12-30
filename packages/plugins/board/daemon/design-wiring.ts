@@ -109,7 +109,7 @@ const answerLine = (told: DesignTold): string => {
   if (told.verb === 'park')
     return told.later === true
       ? `The owner does not decide on ${design} now: the version before it counts, go on with that one.`
-      : `The owner put ${ref} aside for now: do not go on with it until the owner asks for it.`;
+      : `The owner said not now to ${design}: do not go on with it until the owner asks for it, and put it aside (fy task stage ${id} parked).`;
   if (told.verb === 'approve') {
     if (told.later === true)
       return `The owner approved ${design}: it counts from now on. Look at what the spec of ${ref} says about the changed pages, and change it where it no longer fits.`;
@@ -164,8 +164,11 @@ export function designWiring(wiring: DesignWiringPorts) {
         version: event.version,
         line,
         sendId,
-        // The design of a job that only finds out is its result: the task is done with the yes.
-        nothingToDo: event.verb === 'approve' && event.task.work.kind === 'find-out',
+        // The design of a job that only finds out is its result: the task is done with the yes. A "not now" to a later design leaves the one before it standing.
+        nothingToDo:
+          event.verb === 'approve'
+            ? event.task.work.kind === 'find-out'
+            : event.verb === 'park' && (event.later === true || event.task.work.stage === 'done'),
         // A comment asks for something to change, so it waits and is sent as such an answer does.
         verb: event.verb === 'comments' ? ('change' as const) : event.verb,
         ...(event.answeredAt === undefined ? {} : { answeredAt: event.answeredAt }),
@@ -210,7 +213,7 @@ export function designWiring(wiring: DesignWiringPorts) {
         task.id,
         {
           stage: to,
-          reason: to === 'parked' ? 'the owner said not now to its design' : 'its design is approved',
+          reason: 'its design is approved',
           ...(to === 'spec' ? { discovery: { settle: [], add: [], outcome: { outcome: 'clear' as const } } } : {}),
         },
         caller,

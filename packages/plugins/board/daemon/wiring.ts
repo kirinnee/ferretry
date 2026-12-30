@@ -122,6 +122,7 @@ import { isPullNoticeEntry } from './adapters/pull-notices-asks.ts';
 import { type DayLimitWiring, dayLimitWiring } from './day-limit-wiring.ts';
 import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
 import { type LeadNewsWiring, leadNewsWiring } from './lead-news-wiring.ts';
+import { helperLeftLine, partFreeLine } from './lib/lead-news/words.ts';
 import { type PullsWiring, pullsWiring } from './pulls-wiring.ts';
 import type { Notices } from './lib/notices/service.ts';
 import { noticesWiring } from './notices-wiring.ts';
@@ -292,8 +293,6 @@ export interface BoardWorld {
   readonly ferretArchived: (payload: unknown) => Promise<number>;
   readonly lines: (ferret: string) => Promise<readonly SitrepLine[]>;
   readonly heldBy: (ferret: string) => Promise<readonly TaskView[]>;
-  /** When the sweep last reminded each open task's ferret (`BoardApi.remindedAt`). */
-  readonly remindedAt: () => Promise<Readonly<Record<string, string>>>;
   /** Every open orphaned task, from one snapshot (`BoardApi.orphanedCards`). */
   readonly orphanedCards: () => Promise<OrphanedTasks>;
   /** The task a ferret works on, when it is on this machine (`BoardApi.focusOf`). Not-found is `undefined`. */
@@ -672,10 +671,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const work = new WorkService(
     workPorts,
     service,
-    // A task a helper holds under his ask could not start after the triage: its holder is told why.
-    async (task, holder, sentence) => {
-      await messages.send(holder, sentence, `board-start-refused-${task.id}`, { task: task.id, start: false });
-    },
+    async task => await leadNews.tell(task, 'part', partFreeLine(task)),
     async (id, request, caller) => await builtFirst.beforeMove(id, request, caller),
     {
       leaving: async (task, caller, on) => await specs.service.leaving(task, caller, on),
@@ -823,24 +819,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   });
   const watch = githubWatchJob({
     pulls: pulls.looks,
-    alerts: {
-      mode: async ferret => await messages.mode(ferret),
-      send: async (ferret, message, about) => {
-        await messages.send(ferret, message, `board-alert-${kernel.ids.mint('alert')}`, about);
-      },
-      remind: async (ferret, message, task) => {
-        await messages.remind(ferret, message, task, kernel.ids.mint('reminder'));
-      },
-      withdraw: async (ferret, task) => await messages.withdraw(ferret, task),
-      withheld: async (ferret, message) => await messages.withheld(ferret, message),
-    },
-    surface: {
-      around: async id => await service.snapshotAround(id),
-      note: async (task, text) => {
-        await service.act(task, { action: 'note', text }, { kind: 'daemon' });
-      },
-      machineId,
-    },
     refiler: {
       archived,
       board: {
@@ -894,16 +872,17 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const sweep = new BoardSweep({
     board: service,
     sessions: liveness,
-    guard: liveness,
     stack,
     memory: sweepMemory,
-    nudges: {
-      // A stale task's nudge is a reminder (one per task, replacing the one still waiting); a go-ahead is said once.
-      send: async (ferret, message, kind, task) => {
-        if (kind === 'stale') await watch.alerts.remind(ferret, message, task);
-        else await watch.alerts.send(ferret, message, task, { start: false, surface: false });
+    tell: {
+      goAhead: async ({ lead, message, key, cardId }) =>
+        await tellFerret(lead, message, key, { task: cardId, start: true }),
+      left: async ({ task, ferret }) => {
+        // One that said done has told its lead with that done.
+        const ended = await stoppedLead(ferrets, ferret);
+        if (ended === 'running' || ended.ended === 'completed') return;
+        await leadNews.tell(task, `left-${ferret}`, helperLeftLine(task, await names.nameOf(ferret)));
       },
-      withdraw: async (ferret, task) => await watch.alerts.withdraw(ferret, task),
     },
     clock,
     diagnostics,
@@ -1246,7 +1225,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     lines: async ferret => sitrepLines(ferret, await heldBy(ferret)),
     heldBy,
-    remindedAt: async () => (await sweepMemory.read()).nudged,
     orphanedCards: async () => {
       const { views } = await service.orphanedCards();
       return { cards: views };

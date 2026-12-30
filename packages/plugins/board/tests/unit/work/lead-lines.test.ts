@@ -333,7 +333,7 @@ describe('a line for a stopped ferret', () => {
       const p = played();
       await p.say();
       p.set.lead = lead;
-      p.set.task = at(1, { stage: 'parked' });
+      p.set.task = at(1, { stage: 'spec' });
       expect(await p.say(PARK)).toBeUndefined();
       for (let look = 0; look < 3; look += 1) await p.lines.look();
       expect(p.seen.told).toEqual([]);
@@ -346,18 +346,19 @@ describe('a line for a stopped ferret', () => {
     }
   });
 
-  test('"not now" is forgotten once the task goes on, and is only a note where nothing was put aside or its ferret is gone', async () => {
+  test('"not now" is forgotten once the task goes on, and is only a note where it leaves nothing to do or its ferret is gone', async () => {
     const p = played();
     p.set.task = at(1, { stage: 'parked' });
     await p.say(PARK);
+    await p.lines.look();
     expect(await p.held.lines()).toHaveLength(1);
     p.set.task = at(1);
     p.set.lead = 'running';
     await p.lines.look();
     expect([p.seen.told, await p.held.lines()]).toEqual([[], []]);
     p.set.lead = WARDEN;
-    await p.say(PARK);
-    p.set.task = at(1, { stage: 'parked' });
+    await p.say({ ...PARK, nothingToDo: true });
+    p.set.task = at(1, { stage: 'spec' });
     p.set.lead = { ended: 'gone', causes: { kind: 'absent' } };
     await p.say({ ...PARK, sendId: 'spec-park-answer-a3' });
     expect(await p.held.lines()).toEqual([]);
