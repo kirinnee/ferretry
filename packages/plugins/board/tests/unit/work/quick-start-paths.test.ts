@@ -49,36 +49,30 @@ test("the owner's start of a task nobody waits on still gets its delegation", as
   expect((await tasks.startOn(undefined, 'F1')).delegation).toMatchObject({ id: 'F1', byOwner: true });
 });
 
-test('fy start --task of a lead refuses a blocked quick start the same way', async () => {
-  const { tasks, store, exactReason } = await startRig();
-  const preflight = await tasks.startOn('lead', 'F2');
-  expect({ refusal: preflight.refusal, assignee: (await store.get('F2'))?.assignee }).toEqual({
-    refusal: expect.stringContaining(exactReason),
-    assignee: null,
-  });
-});
-
-test('fy new --task refuses a blocked quick start before handing over', async () => {
-  const { tasks, store, exactReason } = await startRig();
+test('fy new --task of a lead is held back by no wait: the helper has the task, and it stays in Triage', async () => {
+  const { tasks, store } = await startRig();
   const delegated = await tasks.delegate('lead', { card: 'F2', brief: 'Work on F2' }, true);
-  if (delegated.delegation !== undefined) {
-    await tasks.open({ ferret: 'child', parent: 'lead', brief: 'Work on F2', delegation: delegated.delegation });
-  }
-  expect({ refusal: delegated.refusal, assignee: (await store.get('F2'))?.assignee }).toEqual({
-    refusal: expect.stringContaining(exactReason),
-    assignee: null,
+  expect(delegated.refusal).toBeUndefined();
+  const opened = await tasks.open({
+    ferret: 'child',
+    parent: 'lead',
+    brief: 'Work on F2',
+    delegation: delegated.delegation as NonNullable<typeof delegated.delegation>,
   });
+  expect(opened).toMatchObject({ card: { id: 'F2' }, notes: [expect.stringContaining('&F2 stays in Triage')] });
+  expect(opened).not.toHaveProperty('triage');
+  expect(await store.get('F2')).toMatchObject({ assignee: 'child', work: { stage: 'triage' } });
 });
 
-test('a handover that a dependency overtakes after the judgement still assigns nothing', async () => {
+test('a handover that a dependency overtakes after the judgement assigns it all the same, and starts no work', async () => {
   const { board, store, ports } = workWorld([blocker(), boardTask({ ask: AGENT_ASK, id: 'F2' })], { parts: true });
   const held = { owner: 'lead', assignee: null };
   const stored = await store.get('F2');
   store.cards.set('F2', { ...stored!, owner: 'lead' });
   await board.act('F2', { action: 'depend', ...buildAfter }, { kind: 'ferret', ferret: 'lead' });
-  await expect(board.handOver('F2', 'lead', 'child', held)).rejects.toMatchObject({ code: 'blocked-by' });
-  expect((await store.get('F2'))?.assignee).toBeNull();
-  expect(await ports.focus.focusOf('child')).toBeNull();
+  await board.handOver('F2', 'lead', 'child', held);
+  expect(await store.get('F2')).toMatchObject({ assignee: 'child', work: { stage: 'triage' } });
+  expect(await ports.focus.focusOf('child')).toEqual({ id: 'F2' } as never);
 });
 
 test('approval settles an open spec-after and finishes a recorded done without a watcher', async () => {
@@ -143,24 +137,19 @@ test.each([
   },
 );
 
-/** The awaited `start.decide` taker: both verbs, the reviewer's exact input (F2 waits on F1, build-after), refused before any launch. */
-test.each([
-  ['fy start --card F2', undefined],
-  ['fy new --card F2', 'lead'],
-] as const)(
-  '%s is refused by the start.decide taker with the stage rules sentence, and F2 is unchanged',
-  async (_verb, parent) => {
-    const { tasks, store, exactReason } = await startRig();
-    const before = await store.get('F2');
-    const decision = await admitNamedTask(tasks, {
-      card: 'F2',
-      by: 'owner',
-      ...(parent === undefined ? {} : { parent: parent as FerretId }),
-    });
-    expect(decision).toEqual({ allow: false, reason: expect.stringContaining(exactReason) });
-    expect(await store.get('F2')).toEqual(before);
-  },
-);
+/** The awaited `start.decide` taker: the reviewer's exact input (F2 waits on F1, build-after). */
+test('fy start --card F2 is refused by the start.decide taker with the stage rules sentence, fy new --card F2 is not, and F2 is unchanged', async () => {
+  const { tasks, store, exactReason } = await startRig();
+  const before = await store.get('F2');
+  expect(await admitNamedTask(tasks, { card: 'F2', by: 'owner' })).toEqual({
+    allow: false,
+    reason: expect.stringContaining(exactReason),
+  });
+  expect(await admitNamedTask(tasks, { card: 'F2', by: 'ferret', parent: 'lead' as FerretId })).toEqual({
+    allow: true,
+  });
+  expect(await store.get('F2')).toEqual(before);
+});
 
 test("the start.decide taker admits an unblocked task, a start naming no task, Board's own start and a relaunch", async () => {
   const { tasks } = await startRig();
@@ -200,7 +189,7 @@ test('fy new with no task goes through, whoever starts it and whatever the lead 
     expect(await admitNamedTask(tasks, start)).toEqual({ allow: true });
 });
 
-test('fy start --task of HIS ask that waits on another task is refused for the dependency first: the hold does not hide it', async () => {
+test('fy start --task of HIS ask that waits on another task is refused for the dependency first, the hold does not hide it; its lead is not', async () => {
   const rig = workWorld([blocker(), boardTask({ id: 'F2', dependsOn: [buildAfter] })]);
   const tasks = new FerretTasks({
     board: rig.board,
@@ -217,6 +206,6 @@ test('fy start --task of HIS ask that waits on another task is refused for the d
   const lead = await tasks.startOn('lead', 'F2');
   expect(owner.delegation).toBeUndefined();
   expect(owner.refusal).toContain('waits on &F1');
-  expect(lead.refusal).toContain('waits on &F1');
+  expect(lead.delegation).toMatchObject({ id: 'F2' });
   expect((await rig.store.get('F2'))?.assignee).toBeNull();
 });

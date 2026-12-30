@@ -1066,8 +1066,9 @@ export class BoardService {
   }
 
   /**
-   * The lead the caller may claim the task from (`claimableFrom`), read from the session registry's lineage: asked only
-   * for a claim, and for a ferret with no standing on the task, whose refusal can then name the claim.
+   * Whom the caller may claim the task from: its own lead that holds it (`claimableFrom`, read from the session registry's lineage), or, for who leads the
+   * task and could assign it to itself, whoever holds it. Asked only for a claim, and for a ferret with no standing on the task, whose refusal can then name
+   * the claim.
    */
   private async claimedFrom(
     caller: BoardCaller,
@@ -1076,6 +1077,8 @@ export class BoardService {
     standing: BoardStanding,
   ): Promise<string | undefined> {
     if (caller.kind !== 'ferret' || (request.action !== 'claim' && standing !== 'reader')) return undefined;
+    const holder = effectiveAssignee(task);
+    if (caller.ferret !== holder && mayDo('assign', standing)) return holder;
     return claimableFrom(caller, task, await ancestorsOf(caller.ferret, this.ports.parents));
   }
 

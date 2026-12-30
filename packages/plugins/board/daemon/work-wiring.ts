@@ -193,7 +193,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
               case 'no-folder':
                 return (await folderOfTask(task)) !== undefined;
               case 'no-authority':
-                return startAuthorityRefusal(task) === undefined;
+                return (await startAuthorityRefusal(task, async id => await needs.store.get(id))) === undefined;
               case 'start-refused':
                 return false;
             }
