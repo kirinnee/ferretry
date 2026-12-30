@@ -404,7 +404,10 @@ export async function ownerWordsWorld(): Promise<OwnerWordsWorld> {
     asks: rig.service(),
     lineage: { isLeadOf: async (lead: string, ferret: string) => rig.leads.get(ferret) === lead },
     clock,
-    publish: { changed: () => undefined, answered: payload => void rig.published.answered.push(payload) },
+    publish: {
+      changed: () => undefined,
+      answered: (payload: AsksRig['published']['answered'][number]) => void rig.published.answered.push(payload),
+    },
   } as never);
   const request = await attempt(
     'a Request',
