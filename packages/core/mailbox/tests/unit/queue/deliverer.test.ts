@@ -870,6 +870,7 @@ describe('handing over a queue', () => {
         fate: async () => undefined,
         neverTyped: async () => false,
         clearOwnDraft: async () => ({ kind: 'foreign' }),
+        mayStop: async () => true,
         recheck: async () => undefined,
       },
       sessions: () => [ID],
