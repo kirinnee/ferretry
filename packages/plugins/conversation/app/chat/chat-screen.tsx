@@ -422,7 +422,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
       return 'Starting. The first answer will stand here.';
     if (fresh) return 'The first answer will stand here.';
     const untold = asked === undefined && view?.helper !== true && view?.state.turnState !== 'working';
-    return untold ? 'Nothing to read here yet. The Console tab shows this ferret’s screen.' : null;
+    return untold ? 'Nothing to read here yet. The Console shows its screen.' : null;
   })();
   // Its reads wait for the unlock and never fail, so nothing else would say why nothing comes.
   const locked = useLockedDaemons().includes(daemonId) && view === null;
