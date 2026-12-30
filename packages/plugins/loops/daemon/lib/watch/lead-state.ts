@@ -54,3 +54,51 @@ export const leadAliveOf =
       return 'unknown';
     }
   };
+
+/** What a runtime's walls are: `walls` (a check the daemon spawns runs outside them), `open` (none), `unknown` (it cannot be read just now). */
+export type Walls = 'walls' | 'open' | 'unknown';
+
+/**
+ * Whether the lead's runtime has WALLS the check does not run inside: its commands are judged or sandboxed when typed, and the daemon spawns the check outside
+ * them. Claude's own judge sees the whole command with the watch's command in it, so it has none; a runtime that runs anything unasked (skip, and launched so)
+ * has no walls to be outside of. Every other runtime on Auto (Codex) has them. What cannot be read is `unknown`: a start waits as it always did, and nothing already running is ended on it.
+ */
+export const leadWallsOf =
+  (
+    ferrets: Pick<FerretsApi, 'get' | 'launchDrift'>,
+    runtimes: () => Pick<RuntimesApi, 'catalog'> | undefined,
+  ): ((lead: FerretId) => Promise<Walls>) =>
+  async lead => {
+    try {
+      const catalog = runtimes();
+      const record = await ferrets.get(lead);
+      if (catalog === undefined || record === undefined || record.runtime === undefined) return 'unknown';
+      const view = (await catalog.catalog()).find(each => each.name === record.runtime || each.id === record.runtime);
+      if (view === undefined) return 'unknown';
+      if (view.harness === 'claude-code') return 'open';
+      if (view.fixedLayer?.agentPermissions !== 'skip') return 'walls';
+      const drift = await ferrets.launchDrift?.(lead);
+      return drift === 'current' || drift === 'other' ? 'open' : drift === 'mode' ? 'walls' : 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  };
+
+/** How many steps up the lineage of a ferret are followed: a chain longer than this is no lineage. */
+const MAX_LINEAGE_DEPTH = 16;
+
+/** Whether this ferret IS one of the holders or started one of them, however far down within {@link MAX_LINEAGE_DEPTH}: `parentOf` names who started a ferret. */
+export const lineageHolds = async (
+  holders: readonly (string | null | undefined)[],
+  ferret: string,
+  parentOf: (id: string) => Promise<string | undefined>,
+): Promise<boolean> => {
+  for (const holder of holders) {
+    let current: string | undefined = holder ?? undefined;
+    for (let depth = 0; current !== undefined && depth <= MAX_LINEAGE_DEPTH; depth += 1) {
+      if (current === ferret) return true;
+      current = await parentOf(current);
+    }
+  }
+  return false;
+};

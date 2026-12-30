@@ -17,6 +17,7 @@ import { startOnFreePort } from '../../../../core/kernel/testing/free-port.ts';
 import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 import { SHOWN_COMMANDS, SHOWN_FOR } from '../../contract/shown-commands.ts';
 import { taskStageBuilt } from '../../daemon/lib/rounds/stage-command.ts';
+import { restartLine } from '../../daemon/lib/watch/wake.ts';
 
 /** In the table still, and shown by nothing any more: what the owner's choice about a stopped loop typed. */
 const { taskStageWork: _work, taskDrop: _drop, taskSupersede: _supersede, ...STILL_SHOWN } = SHOWN_COMMANDS;
@@ -368,16 +369,78 @@ afterAll(async () => {
 });
 
 describe('every command Loops shows runs against a real daemon', () => {
-  test('watch start: the lead types it and the watch waits for the owner', async () => {
+  test('watch start: the lead types it and the watch starts at once, nobody is asked', async () => {
     const started = await type('watchStart', ids.watch);
-    expect(started.out).toContain('WAITING FOR THE OWNER');
+    expect(started.out).not.toContain('WAITING FOR THE OWNER');
+    expect(started.out).toMatch(/WATCHING until/u);
   }, 90_000);
 
-  test('watch show: reads the waiting watch and prints the digest the daemon made', async () => {
+  test('the line a ferret is told to start its watch anew: through a real shell and the real fy it makes the same watch', async () => {
+    const page = await file('lamp.yaml', 'title: The lamp post\npremise: It stands outside.\ntabs: []\n');
+    const topic = /#(T\d+)/u.exec((await fy(['topic', 'new', '--file', page], 'lead')).out)?.[1];
+    if (topic === undefined) throw new Error('no topic');
+    const made = await fy(
+      [
+        ...[
+          'task',
+          'new',
+          '--kind',
+          'feature',
+          '--title',
+          'Watch the lamp post',
+          '--ask',
+          'Please watch the lamp post.',
+        ],
+        ...['--ask-source', 'https://example.test/pine-ledger', '--assignee', LEAD_NAME, '--thread', topic, '--json'],
+      ],
+      'lead',
+    );
+    const task = /"id"\s*:\s*"(F\d+)"/u.exec(made.out)?.[1];
+    if (task === undefined) throw new Error(`no task: ${made.err}${made.out}`);
+    const target = 'grep "a b" lamp.log | wc -l $HOME `echo hi` $(id) it\'s';
+    const until = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+    const rules = [
+      { kind: 'contains', text: 'ERROR it\'s "bad" $(x)', ignoreCase: false },
+      { kind: 'contains', text: 'warn', ignoreCase: true },
+      { kind: 'not-contains', text: 'ok', ignoreCase: false },
+      { kind: 'threshold', op: 'above', limit: 5 },
+      { kind: 'exit-nonzero' },
+    ];
+    const line = restartLine(
+      task,
+      {
+        probe: { kind: 'command', target, timeoutSec: 20 },
+        everySec: 60,
+        window: { until },
+        rules,
+        wake: LEAD_ID,
+        decisionApi: false,
+        modelFilter: false,
+      } as never,
+      Date.now(),
+    );
+    // The shell only splits the line into the words fy would receive; nothing in it is run.
+    const split = Bun.spawnSync(['bash', '-c', `set -f; printf '%s\\0' ${line.replace(/^fy /u, '')}`], {
+      env: { HOME: '/home/made-up' },
+    });
+    expect(split.exitCode).toBe(0);
+    const args = split.stdout.toString().split('\0').slice(0, -1);
+    const started = await fy(args, 'lead');
+    expect(started.code, started.err + started.out).toBe(0);
+    const shown = await fy(['watch', 'show', task, '--json'], 'lead');
+    const row = JSON.parse(shown.out.trim().split('\n').at(-1) ?? '{}') as {
+      spec: { probe: { target: string }; rules: unknown[]; everySec: number; window: { until: string } };
+    };
+    expect(row.spec.probe.target).toBe(target);
+    expect(row.spec.everySec).toBe(60);
+    expect(row.spec.window.until).toBe(until);
+    expect(row.spec.rules).toEqual(rules as never);
+  }, 90_000);
+
+  test('watch show: reads the watch and prints the digest the daemon made', async () => {
     const shown = await type('watchShow', ids.watch);
-    expect(shown.out).toContain('WAITING FOR THE OWNER');
-    // The status line itself names the approve command, with the digest it printed on its last line.
-    expect(shown.out).toContain(COMMANDS.watchApprove(ids.watch, /digest: ([0-9a-f]+)/u.exec(shown.out)?.[1] ?? '?'));
+    expect(shown.out).not.toContain('WAITING FOR THE OWNER');
+    expect(/digest: ([0-9a-f]+)/u.exec(shown.out)?.[1]).toBeDefined();
   }, 90_000);
 
   test('watch approve: the unreadable-card fallback (with the real digest) approves the watch', async () => {
