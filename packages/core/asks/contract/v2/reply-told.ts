@@ -7,7 +7,7 @@
  * device's row and the machine's together must also ask whether they say the same ({@link sameReplyWords}).
  */
 
-import type { AgendaFormField, AgendaResponse } from '../snapshot/agenda.ts';
+import type { AgendaResponse } from '../snapshot/agenda.ts';
 import { sha256Hex } from '../snapshot/sha256.ts';
 import { readOwnerReply } from './agenda-reply.ts';
 import { deliveryText } from './delivery-text.ts';
@@ -15,6 +15,7 @@ import { withoutNothingPressed } from './hung.ts';
 import type { AnswerId } from './answers.ts';
 import type { AnswerInput } from './input.ts';
 import { doneStepsOf } from './item-page.ts';
+import { type AgendaOfRound, itemOfRound, type ReplyItem } from './reply-item.ts';
 import { type AgendaReplyInput, answerOfReply } from './topics.ts';
 
 /** The id of the answer to one round (counted from 0) of an agenda: made of the two alone, never of the request, so a round has one answer. */
@@ -64,13 +65,12 @@ export interface RepliedRound extends Raised {
   /** `A5`. */
   readonly id: string;
   readonly title: string;
-  readonly rounds: readonly {
-    readonly action: {
-      readonly type: string;
-      readonly options?: readonly { readonly id: string; readonly label: string }[];
-      readonly fields?: readonly AgendaFormField[];
-    };
-  }[];
+  readonly rounds: AgendaOfRound['rounds'];
+  /** Its words as they were read: what the item asked stands under the owner's own ({@link itemOfRound}). */
+  readonly premise?: string | undefined;
+  readonly whereWeAre?: string | undefined;
+  readonly context?: string | undefined;
+  readonly page?: Parameters<typeof itemOfRound>[3];
   /** The default of its Request has run: a yes is then told as "raise it again", in the machine's own words. */
   readonly expired?: boolean;
   /** The steps of its to-do, and the ids of those that are ticked. */
@@ -112,7 +112,18 @@ export function toldOfReply(read: RepliedRound, reply: AgendaReplyInput['reply']
             done: steps.filter(step => done.has(step.id)).map(step => step.text),
             open: steps.filter(step => !done.has(step.id)).map(step => step.text),
           },
-      action?.options?.find(option => option.id === answer.choice)?.label,
+      action?.type === 'choice' ? action.options.find(option => option.id === answer.choice)?.label : undefined,
+      itemOfRound(
+        read.id,
+        read.title,
+        {
+          premise: read.premise ?? '',
+          whereWeAre: read.whereWeAre ?? '',
+          context: read.context,
+          rounds: read.rounds,
+        },
+        read.page,
+      ),
     ),
   };
 }
@@ -161,7 +172,12 @@ export interface ItemAct {
 
 /** What an answer or a "not needed" on an item will tell a ferret, given by `by` under `requestId`; the other acts tell nobody. */
 export function toldOfAct(
-  item: Raised & { readonly id: string; readonly title: string },
+  item: Raised & {
+    readonly id: string;
+    readonly title: string;
+    /** What it asked, where the screen has read it: without it the words are told without the question. */
+    readonly asks?: ReplyItem | undefined;
+  },
   { action, response, note }: ItemAct,
   by: string,
   requestId: string,
@@ -176,7 +192,7 @@ export function toldOfAct(
     : {
         id: answerSendId(requestAnswerId(by, requestId)),
         ferret,
-        text: deliveryText(`^${item.id}`, item.title, answer, by),
+        text: deliveryText(`^${item.id}`, item.title, answer, by, undefined, undefined, undefined, item.asks),
         byGiver: true,
       };
 }

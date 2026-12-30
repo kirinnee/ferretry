@@ -6,6 +6,8 @@
 
 import {
   deviceGiver,
+  itemOfAsk,
+  itemOfRound,
   type ItemAct,
   moreSendId,
   moreText,
@@ -14,18 +16,34 @@ import {
   toldOfReply,
   type ToldReply,
 } from '@ferretry/core-asks/contract/v2';
-import type { AskRow } from '../../contract/index.ts';
+import type { AskFull, AskRow } from '../../contract/index.ts';
 import type { AgendaRound, AgendaRoundReply } from './agenda-round.ts';
 import { itemPageOf } from './item-page.ts';
 
 /** The round a reply names, with as much of it as the screen that sends it has read (a topic's decisions read no rounds). */
 export type RoundAsRead = Pick<AgendaRound, 'etag'> & {
-  readonly agenda?: { readonly rounds?: AgendaRound['agenda']['rounds'] };
+  readonly agenda?: Partial<Pick<AgendaRound['agenda'], 'premise' | 'whereWeAre' | 'context' | 'rounds'>>;
   readonly request?: { readonly expired?: unknown } | undefined;
 };
 
+type Page = Parameters<typeof itemOfRound>[3];
+/** The page of the item as the machine sent it: both sides make the question from the same. */
+const pageOf = (round: object): Page => (round as { readonly page?: Page }).page;
+
 /** The item as the screen holds it. */
-type Item = Pick<AskRow, 'id'> & Partial<Pick<AskRow, 'title' | 'type' | 'raisedBy' | 'from'>>;
+type Item = Pick<AskRow, 'id'> &
+  Partial<Pick<AskRow, 'title' | 'type' | 'raisedBy' | 'from'>> &
+  Partial<Pick<AskFull, 'why' | 'options'>>;
+
+/** What the item asked, where this screen has read it: an agenda's from its round, any other's from the whole item (a list row has no question). */
+const asksOf = ({ id, title = '', type, why, options }: Item, round: AgendaRound | undefined) =>
+  type === 'agenda'
+    ? round === undefined
+      ? undefined
+      : itemOfRound(id, title, round.agenda, pageOf(round))
+    : why === undefined || type === undefined || type === 'form'
+      ? undefined
+      : itemOfAsk({ id, title, kind: type, why, options });
 
 /** What a reply to a round tells a ferret; `undefined`: nobody hears of it, or this screen has not read enough to say it. */
 export const toldOfAnswer = (item: Item, round: RoundAsRead, reply: AgendaRoundReply): ToldReply | undefined => {
@@ -41,6 +59,10 @@ export const toldOfAnswer = (item: Item, round: RoundAsRead, reply: AgendaRoundR
       raisedBy,
       from,
       rounds,
+      premise: round.agenda?.premise,
+      whereWeAre: round.agenda?.whereWeAre,
+      context: round.agenda?.context,
+      page: pageOf(round),
       expired: round.request?.expired !== undefined,
       steps: page?.steps,
       ticked: [...(page?.done ?? [])],
@@ -54,11 +76,13 @@ export const toldOfAnswer = (item: Item, round: RoundAsRead, reply: AgendaRoundR
  * not know yet what the machine calls it says nothing early.
  */
 export const toldOfItemAct =
-  ({ id, title, type, raisedBy, from }: Item, act: ItemAct, deviceId: string | undefined) =>
-  (requestId: string): ToldReply | undefined =>
-    deviceId === undefined || title === undefined || type === undefined || raisedBy === undefined
-      ? undefined
-      : toldOfAct({ id, title, kind: type, raisedBy, from }, act, deviceGiver(deviceId), requestId);
+  (item: Item, act: ItemAct, deviceId: string | undefined, round?: AgendaRound) =>
+  (requestId: string): ToldReply | undefined => {
+    const { id, title, type, raisedBy, from } = item;
+    if (deviceId === undefined || title === undefined || type === undefined || raisedBy === undefined) return undefined;
+    const asks = asksOf(item, round);
+    return toldOfAct({ id, title, kind: type, raisedBy, from, asks }, act, deviceGiver(deviceId), requestId);
+  };
 
 /** What one more line on an answered item tells its ferret, under the id of the request it travels as. */
 export const toldOfMore =

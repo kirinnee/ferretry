@@ -26,6 +26,8 @@ const ROUND: RepliedRound = {
     {
       action: {
         type: 'choice',
+        recommended: 'ferns',
+        why: 'They are dry.',
         options: [
           { id: 'roses', label: 'Roses' },
           { id: 'ferns', label: 'Ferns' },

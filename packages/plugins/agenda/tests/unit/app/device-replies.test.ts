@@ -135,7 +135,9 @@ describe('an answer of this device in its ferret’s chat', () => {
     const posting = p.answers.reply(D, ITEM, round(), FERNS);
     await flush();
     expect(p.held).toHaveLength(0);
-    expect(p.hook.entries(WREN)).toMatchObject([{ id: ID, message: SAID, ferretId: WREN, phase: 'sending' }]);
+    expect(p.hook.entries(WREN)).toMatchObject([
+      { id: ID, message: expect.stringContaining(SAID), ferretId: WREN, phase: 'sending' },
+    ]);
     stored?.();
     (await posting).outcome.catch(() => undefined);
   });
@@ -193,7 +195,7 @@ describe('an answer of this device in its ferret’s chat', () => {
     const second = page(first.backend);
     second.watch();
     await second.answers.outbox.load();
-    expect(second.hook.entries(WREN)).toMatchObject([{ id: ID, message: SAID }]);
+    expect(second.hook.entries(WREN)).toMatchObject([{ id: ID, message: expect.stringContaining(SAID) }]);
     void second.answers.outbox.drainAll();
     await flush();
     second.held[0]?.answer({ answered: true, told: WREN });
@@ -398,7 +400,9 @@ test('one more line follows its answer, each under its own id, in the order they
   await p.answers.more(D, ITEM, 'and the gate too');
   await flush();
   const [answered, line] = p.hook.entries(WREN);
-  expect([answered?.message, line?.message]).toEqual([SAID, '^A5 and the gate too']);
+  expect([answered?.message, line?.message]).toEqual([expect.stringContaining(SAID), '^A5 and the gate too']);
+  // The question and every choice stand under the owner's words, as the machine will say them.
+  expect(answered?.message).toContain('The choices: Roses | Ferns (picked)');
   expect(line?.id).toBe(`more:A5/${line?.key}`);
 });
 

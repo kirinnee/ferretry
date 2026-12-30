@@ -7,9 +7,12 @@ import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import {
   type AgendaRead,
   answerOfResponse,
+  type AskFull,
   type AskRow,
   deviceGiver,
   type ItemAct,
+  itemOfAsk,
+  itemOfRound,
   toldOfAct,
   toldOfReply,
 } from '../../../../contract/v2/index.ts';
@@ -93,7 +96,11 @@ const toldBy = ({ read, row }: { readonly read: AgendaRead; readonly row: AskRow
       kind: row.type,
       raisedBy: row.raisedBy,
       from: row.from,
-      rounds: read.agenda.rounds as never,
+      rounds: read.agenda.rounds,
+      premise: read.agenda.premise,
+      whereWeAre: read.agenda.whereWeAre,
+      context: read.agenda.context,
+      page: read.page as never,
       steps: read.page?.steps,
       ticked: Object.keys(read.page?.ticks.done ?? {}),
     },
@@ -117,6 +124,14 @@ const FIELDS = {
       options: [{ label: 'Now' }, { label: 'Later' }],
     },
     { id: 'note', type: 'text', label: 'Anything else?', name: 'Note' },
+  ],
+};
+/** Two questions with the same two answers: each says which was pressed there. */
+const YES_NO = {
+  type: 'form',
+  fields: [
+    { id: 'old', type: 'yesno', label: 'Dig up the old one?', name: 'Old one' },
+    { id: 'new', type: 'yesno', label: 'Plant a new one?', name: 'New one' },
   ],
 };
 const STEPS = {
@@ -145,8 +160,15 @@ const CASES: readonly (readonly [string, Record<string, unknown>, (read: AgendaR
       text: 'but only the front row',
     }),
   ],
+  // What the agenda's box holds beside its words goes as words: each file by its token, after a blank line.
+  [
+    'words with a file',
+    OPTIONS,
+    () => ({ type: 'words', text: 'Like in this plan.\n\n%attachment:0123456789/plan.pdf' }),
+  ],
   ['words on a choice', OPTIONS, () => ({ type: 'words', text: 'Ask me tomorrow.' })],
   ['a form, one field left empty', FIELDS, () => ({ type: 'form', values: { when: 'Now' }, text: 'and be quick' })],
+  ['a form of two yes or no', YES_NO, () => ({ type: 'form', values: { old: 'No', new: 'Yes' } })],
   ['a form answered in words', FIELDS, () => ({ type: 'words', text: 'Not now.' })],
   ['a to-do with one step done', STEPS, () => ({ type: 'form', values: { steps: ['Fill the can'] } })],
 ];
@@ -185,6 +207,16 @@ const ACTS: readonly (readonly [string, Record<string, unknown>, ItemAct])[] = [
     { kind: 'yesno' },
     { action: 'resolve', response: { kind: 'permission', decision: 'reject' }, note: ' not on a Monday ' },
   ],
+  [
+    'a permission',
+    { kind: 'permission' },
+    { action: 'resolve', response: { kind: 'permission', decision: 'approve' } },
+  ],
+  [
+    'a pick of an older kind',
+    { kind: 'choice', options: [{ label: 'Roses' }, { label: 'Ferns' }] },
+    { action: 'resolve', response: { kind: 'multiple-choice', choice: 'Ferns' } },
+  ],
   ['a bare Got it on a notice', { kind: 'notice' }, { action: 'resolve' }],
   ['a Got it with words on a notice', { kind: 'notice' }, { action: 'resolve', note: 'thanks' }],
   ['not needed', { kind: 'yesno' }, { action: 'dismiss', note: 'it rained' }],
@@ -199,11 +231,18 @@ for (const [name, item, act] of ACTS)
       .raise({ title, why: 'why', raisedBy: 'agent', from: WREN, ...item } as never, {
         requestId: `raise-${name.replaceAll(' ', '-')}`,
       });
-    const row = (await rig.service().show(id as never)) as AskRow;
+    const row = (await rig.service().show(id as never)) as AskFull;
     const by = deviceGiver('fy_dev_made_up');
     const requestId = `req-${name.replaceAll(' ', '-')}`;
     const ours = toldOfAct(
-      { id: row.id, title: row.title, kind: row.type, raisedBy: row.raisedBy, from: row.from },
+      {
+        id: row.id,
+        title: row.title,
+        kind: row.type,
+        raisedBy: row.raisedBy,
+        from: row.from,
+        asks: itemOfAsk({ id: row.id, title: row.title, kind: row.type, why: row.why, options: row.options }),
+      },
       act,
       by,
       requestId,
@@ -216,6 +255,25 @@ for (const [name, item, act] of ACTS)
     );
     expect(ours === undefined).toBe(name === 'a bare Got it on a notice');
   });
+
+test('an agenda item closed as not needed: the question stands in both texts, the same', async () => {
+  const id = await raised('Shall we weed', OPTIONS);
+  const { read, row } = await asRead(id);
+  const by = deviceGiver('fy_dev_made_up');
+  const asks = itemOfRound(row.id, row.title, read.agenda, read.page as never);
+  const ours = toldOfAct(
+    { id: row.id, title: row.title, kind: row.type, raisedBy: row.raisedBy, from: row.from, asks },
+    { action: 'dismiss' },
+    by,
+    'req-weed',
+  );
+  await rig
+    .service()
+    .view('agenda')
+    .close(row.id, { reason: 'dismissed' }, { requestId: 'req-weed' as never, by });
+  expect(await delivered()).toEqual([{ ferret: WREN, text: ours?.text ?? '', id: ours?.id ?? '' }]);
+  expect(ours?.text).toContain('Roses');
+});
 
 test('putting an item off, and taking that back, are told to nobody', () => {
   const item = { id: 'A5', title: 'Bed', kind: 'yesno', raisedBy: 'agent', from: WREN };
