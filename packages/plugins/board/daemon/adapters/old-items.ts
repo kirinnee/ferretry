@@ -7,13 +7,13 @@
  */
 import { createHash } from 'node:crypto';
 import type { AgendaRead, AskId } from '@ferretry/core-asks/contract/v2';
-import type { Task, TaskId } from '../../contract/index.ts';
+import type { Task, TaskId, WorkWordKind } from '../../contract/index.ts';
 import type { BoardAsks, RoadKind } from '../board-door.ts';
 import type { UnreadMarks } from '../job-result-wiring.ts';
 import { allRows, boardKeyOf, entryOfKey } from './asks.ts';
 
 /** `task`: what it said stands on its task from now on; `way`: and how to go on from there too. `again`: the thing itself is still there, and is said again along the road. */
-const OLD: Readonly<Record<Exclude<RoadKind, 'autonomy' | 'said'>, 'task' | 'way' | 'again'>> = {
+const OLD: Readonly<Record<Exclude<RoadKind, 'autonomy' | 'said' | WorkWordKind>, 'task' | 'way' | 'again'>> = {
   result: 'task',
   'built-first': 'task',
   'lead-line': 'way',
