@@ -33,7 +33,15 @@ import {
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { AUTO_RESUME_JOB } from '../../../daemon/modules/auto-resume.ts';
 import manifest from '../../../manifest.ts';
-import { as, fakeLogins, fakeRuntimeStartAnswer, host, portConsumer, record } from '../daemon/ferrets/route-fixture.ts';
+import {
+  as,
+  fakeLogins,
+  fakeRuntimeStartAnswer,
+  host,
+  portConsumer,
+  record,
+  turnEnds,
+} from '../daemon/ferrets/route-fixture.ts';
 import { memoryStorage, RecordingLog, sessionState } from '../../support/daemon/storage.ts';
 import {
   effectFileName,
@@ -373,6 +381,7 @@ describe('ferret documents parity (the v4 session folder is state/ferrets/<ferre
       ...as(world.id),
     });
     expect(done.status).toBe(200);
+    await turnEnds(world.h, world.id);
     return world;
   };
 

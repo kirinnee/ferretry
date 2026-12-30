@@ -127,6 +127,18 @@ describe('a done is carried out when the turn is over', () => {
   });
 });
 
+describe('a done said twice in one turn', () => {
+  test('the last words stand, and one with no words keeps the ones before it', async () => {
+    const { w, start } = world();
+    const service = start();
+    await service.keep('kid', 'a');
+    await service.keep('kid', 'b');
+    await service.keep('kid', undefined);
+    await service.turnEnded('kid');
+    expect(w.finished.map(each => each.message)).toEqual(['b']);
+  });
+});
+
 describe('what takes a done back', () => {
   test('a message of the owner that waits, or one they wrote after it', async () => {
     for (const owner of [{ waits: true }, { waits: false, lastAt: at(5_000) }]) {

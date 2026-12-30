@@ -13,7 +13,7 @@ import {
 } from '../../../contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../contract/testing/index.ts';
 import { FY_REQUEST_ID_HEADER } from '../../../daemon/lib/protocol/headers.ts';
-import { as, host, record } from '../daemon/ferrets/route-fixture.ts';
+import { as, host, record, turnEnds } from '../daemon/ferrets/route-fixture.ts';
 import { type RequestOf, jsonOf, requestOf } from '../daemon/support/requests.ts';
 import { refusalOf } from '../daemon/support/calls.ts';
 import type { ManagedWorktreeView } from '../../../contract/index.ts';
@@ -403,14 +403,20 @@ describe('R-0371 POST /v1/ferrets/:ferretId/signal', () => {
   const say = async (h: TestHost, id: string, body: unknown, who?: string) =>
     await h.request('POST', `/v1/ferrets/${id}/signal`, { body, ...(who === undefined ? {} : as(who)) });
 
-  test('R-0371 done answers the stopped ferret, keeps its summary and writes session.stopped then session.completed', async () => {
+  test('R-0371 done is taken, and at the turn’s end it stops the ferret, keeps its summary and writes session.stopped then session.completed', async () => {
     const { h } = await world();
     const id = await started(h, 'wren');
     const done = await say(h, id, { kind: 'done', message: 'shipped the thing' }, id);
     expect(done.status).toBe(200);
-    expect(done.json<FerretSummary>()).toMatchObject({ id, state: 'stopped' });
+    expect(done.json<FerretSummary>()).toMatchObject({ id, state: 'working' });
+    await turnEnds(h, id);
+    expect((await view(h, id)).state).toBe('stopped');
     expect(await h.provided(FerretsPort).summary(id)).toBe('shipped the thing\n');
-    expect(events(h, id).map(event => event.type)).toEqual(['session.stopped', 'session.completed']);
+    expect(events(h, id).map(event => event.type)).toEqual([
+      'session.done_said',
+      'session.stopped',
+      'session.completed',
+    ]);
     await h.stop();
   });
 

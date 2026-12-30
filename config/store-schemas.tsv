@@ -101,6 +101,7 @@ feed:feed/held.json	json	1	0	7d0cd0c767e5bdbc39abed738a287b2303d325c31e2c234995b
 ferrets:*/causes.jsonl	jsonl	1	0	e9eca9889b3f88b8442c616edd9740478fed48ca3a85c6651f29c56cdbdadc70	initial
 ferrets:*/config.json	json	1	0	7da3ee9d65cae8abd514e880f6f2992d70b22446c7c73915a81f42d0b8e0ff92	initial
 ferrets:*/details.json	json	1	0	408c0c5fdfee2378cecccb3e1e26a7562f41a3e70bc4ea119efba0b65001487e	initial
+ferrets:*/done-said.json	json	1	0	0e19635a11150cc0b48828bfb609f15c7798f99167d471834ce8a3151a7fa049	initial
 ferrets:*/ferret.json	json	1	0	7673a52c85a357d238fb8215037c72df45c41f43a4e0b2e1199d334f907e9a85	initial
 ferrets:*/history.jsonl	jsonl	1	0	f35642e251f44a93d57ed82c64e6ff84f65f7eac10dc81cb6491f762d95d70f8	initial
 ferrets:*/launch-basis.json	json	1	0	716f327034f51bbb6e480ffd2e429d2634ce2399eb1de6f1a06d84795299163a	initial

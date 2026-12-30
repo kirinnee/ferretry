@@ -64,8 +64,15 @@ export function doneRows(rows: () => Rows, skip = false): void {
     const ended = await stops(world, id);
     console.log(`ended ${String(ended - at.answered)} ms after its last words`);
     expect(ended - at.answered).toBeLessThan(ENDS_WITHIN_MS);
-    const read = await world.daemon.call('GET', `/v1/ferrets/${id}/result`);
-    expect([read.json.finished, read.json.summary]).toEqual([true, 'it is built\n']);
+    // Stopped first, finished a moment later: the words are there once it is finished.
+    const result = async () => (await world.daemon.call('GET', `/v1/ferrets/${id}/result`)).json;
+    await eventually(
+      'its words are its result',
+      async () => (await result()).finished === true,
+      () => world.daemon.logs().slice(-3000),
+      10_000,
+    );
+    expect((await result()).summary).toBe('it is built\n');
   });
 
   row('a message of the owner takes the done back: it is read, and the ferret lives on', async () => {

@@ -83,11 +83,14 @@ export class DoneSaidService {
     if (live === undefined || !this.ports.watched(ferret)) return false;
     const before = this.#kept.get(ferret);
     const at = iso(this.ports.nowMs());
+    const same = before?.launch === live.launch ? before : undefined;
+    // Said again with no words: the ones it gave before still stand.
+    const words = message ?? same?.message;
     const said: DoneSaid = {
       launch: live.launch,
       at,
-      since: before?.launch === live.launch ? before.since : at,
-      ...(message === undefined ? {} : { message }),
+      since: same?.since ?? at,
+      ...(words === undefined ? {} : { message: words }),
     };
     try {
       await this.ports.write(ferret, said);
