@@ -113,9 +113,10 @@ export interface Admission<Standing extends object = CallStanding, Member extend
   /**
    * Told once when the daemon, by itself and with nobody at the machine, put a ferret-asked change back at the end of its ten
    * seconds (or could not): Gate writes it into the security log. Names and an id only — the note has no field for a value.
-   * Never changes the answer; a throw is swallowed.
+   * Done when the line stands: only then the kernel forgets what it put back, so a daemon that ends in between tells it again at its
+   * next start, and Gate writes ONE line for an ask however often it is told. Never changes the answer; a throw is swallowed.
    */
-  configReturned?(note: ConfigReturnNote): void;
+  configReturned?(note: ConfigReturnNote): Promise<void>;
 }
 
 /** One change put back by the daemon alone: the ask's id, the titles of what was touched, and whether it went back. */

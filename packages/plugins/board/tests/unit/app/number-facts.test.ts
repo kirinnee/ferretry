@@ -7,6 +7,11 @@ describe('what the small card on a task’s number says', () => {
     expect(taskNumberFacts({ badges: ['blocked'] }, 'Doing')).toEqual({ stands: 'Doing', needsYou: false });
   });
 
+  it('asks the owner on a done task too, while a question on it is open: the daemon says when', () => {
+    expect(taskNumberFacts({ badges: ['needs-you'] }, 'Done')).toEqual({ stands: 'Done', needsYou: true });
+    expect(taskNumberFacts({ badges: [] }, 'Done')).toEqual({ stands: 'Done', needsYou: false });
+  });
+
   it('leaves where it stands out when the page names no lane', () => {
     expect(taskNumberFacts({}, undefined)).toEqual({ needsYou: false });
     expect(taskNumberFacts({ badges: [] }, '')).toEqual({ needsYou: false });

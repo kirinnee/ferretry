@@ -25,7 +25,8 @@ class MemoryJournal implements AuditJournalPort {
     return true;
   }
   async recent() {
-    return { records: [], kept: [], keptTotal: 0, unreadable: 0 };
+    const of = (store: AuditStore) => this.lines.filter(line => line.store === store).map(line => line.record);
+    return { records: of('general'), kept: of('kept'), keptTotal: of('kept').length, unreadable: 0 };
   }
 }
 
@@ -315,6 +316,34 @@ describe('reading the audit back', () => {
       [7, 0],
     ]);
   });
+});
+
+test('a record handed over again after a stop is one line, wherever the first one went; another ask or act has its own', async () => {
+  const back = (subject: string, outcome: 'succeeded' | 'failed', action = 'ferret-ask-return') => ({
+    event: AUDIT_KINDS['fleet.configured'],
+    actor: { kind: 'host' as const },
+    subject,
+    outcome,
+    detail: { action, names: 'layout.yaml' },
+    cause: 'daemon' as const,
+  });
+  const { audit, journal, advance } = log();
+  await audit.recordOnce(back('ask-1', 'succeeded'));
+  await audit.recordOnce(back('ask-1', 'succeeded'));
+  await audit.recordOnce(back('ask-1', 'failed'));
+  await audit.recordOnce(back('ask-2', 'failed'));
+  advance(AUDIT_FOLD_WINDOW_MS + 1);
+  await audit.recordOnce(back('ask-2', 'failed'));
+  await audit.recordOnce(back('ask-1', 'succeeded', 'ferret-ask-undo'));
+  // A line of a kind that is kept stands in the other store.
+  await audit.recordOnce(paired('host'));
+  await audit.recordOnce(paired('host'));
+  expect(journal.lines.map(({ store, record }) => [store, record.subject, record.detail?.action])).toEqual([
+    ['general', 'ask-1', 'ferret-ask-return'],
+    ['general', 'ask-2', 'ferret-ask-return'],
+    ['general', 'ask-1', 'ferret-ask-undo'],
+    ['kept', 'dev-x', undefined],
+  ]);
 });
 
 test('a transfer gets its own append even when the ordinary record would fold', async () => {

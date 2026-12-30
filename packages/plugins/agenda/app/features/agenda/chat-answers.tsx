@@ -186,7 +186,13 @@ function Answers({
     subject: shown,
     roundEtag: ready?.state === 'open' ? ready.etag : undefined,
     // The chat stays: there is nowhere to go on to, and this was the only one that waited.
-    leaving: () => onwardTo(undefined, () => ferretPass.end(`${daemon}/${ferret}`)),
+    leaving: () =>
+      onwardTo(undefined, () => {
+        const of = `${daemon}/${ferret}`;
+        // Answered here it is no skipped one any more: the end speaks of what is left.
+        ferretPass.at(of, row.id);
+        ferretPass.end(of);
+      }),
     readAgain: () => {
       reload();
       setTurn(last => last + 1);
