@@ -608,8 +608,9 @@ describe('install.sh hints', () => {
   });
 
   test('says how to keep the daemon running after logout when lingering is off', async () => {
-    const result = await run({ stubs: { loginctl: 'echo Linger=no' } });
+    const result = await run({ stubs: { loginctl: 'echo Linger=no', id: TESTER_ID } });
     expect(result.out).toContain('loginctl enable-linger "tester"');
+    expect(result.out).not.toContain('[Y/n]');
   });
 
   test('says nothing about lingering when it is already on', async () => {
@@ -620,6 +621,119 @@ describe('install.sh hints', () => {
   test('says nothing about lingering on a Mac', async () => {
     const result = await run({ os: 'Darwin', arch: 'arm64', stubs: { loginctl: 'echo Linger=no' } });
     expect(result.out).not.toContain('enable-linger');
+  });
+});
+
+describe('install.sh offers to keep Ferretry running after a logout', () => {
+  const ASKED = 'Keep Ferretry running after you log out? [Y/n]';
+  const HINT = '     loginctl enable-linger "tester"';
+  const ON = '✅ Ferretry keeps running after you log out';
+  /** Off until it is turned on; what it holds is a file, as systemd keeps it. */
+  const LOGINCTL =
+    'echo "loginctl $*" >>"$LOG"; case "$1" in enable-linger) : >"$HOME/lingers" ;; *) [ -e "$HOME/lingers" ] && echo Linger=yes || echo Linger=no ;; esac';
+  const stubs = { loginctl: LOGINCTL, sudo: SUDO, id: TESTER_ID };
+  const env = { BIN_DIR: '__TOOLS__' };
+  const turnedOn = (result: Outcome): readonly string[] => result.calls.filter(call => call.includes('enable-linger'));
+
+  test('yes: the command is shown, asked about, run with sudo BEFORE anything is copied, looked at again, and no hint is left', async () => {
+    const result = await run({ stubs, env, answers: 'y\n' });
+    expect(result.code).toBe(0);
+    const shown = result.out.indexOf('$ sudo loginctl enable-linger "tester"');
+    expect(shown).toBeGreaterThan(-1);
+    expect(result.out).toContain('until:  sudo loginctl disable-linger "tester"');
+    expect(result.out.indexOf(ASKED)).toBeGreaterThan(shown);
+    expect(result.out.indexOf('📦 installing to')).toBeGreaterThan(result.out.indexOf(ON));
+    expect(turnedOn(result)).toEqual(['sudo loginctl enable-linger tester', 'loginctl enable-linger tester']);
+    const service = result.calls.findIndex(call => call.startsWith('daemon install'));
+    expect(service).toBeGreaterThan(result.calls.indexOf('loginctl enable-linger tester'));
+    expect(result.out).toContain(ON);
+    expect(result.out).not.toContain(HINT);
+  });
+
+  test('no, and a terminal that closed: nothing is run, the service is installed, and the line stands at the end', async () => {
+    for (const answers of ['n\n', '']) {
+      const result = await run({ stubs, env, answers });
+      expect(result.code).toBe(0);
+      expect(result.out).toContain(ASKED);
+      expect(turnedOn(result)).toEqual([]);
+      expect(result.calls.some(call => call.startsWith('daemon install'))).toBe(true);
+      expect(result.out).toContain(HINT);
+      expect(result.out).not.toContain(ON);
+    }
+  });
+
+  test('nobody to say yes (no terminal, FY_INSTALL_YES=1, an update), or no sudo: no question, only the line', async () => {
+    const answers = 'y\n';
+    const nobody: readonly Parameters<typeof run>[0][] = [
+      { stubs, env },
+      { stubs, env: { ...env, FY_INSTALL_YES: '1' }, answers },
+      { stubs, env: { ...env, FY_UPDATE_KEEPS_PROGRAMS: '1' }, answers },
+      { stubs: { ...stubs, sudo: null }, env, answers },
+    ];
+    for (const spec of nobody) {
+      const result = await run(spec);
+      expect(result.code).toBe(0);
+      expect(result.out).not.toContain('Keep Ferretry running');
+      expect(turnedOn(result)).toEqual([]);
+      expect(result.out).toContain(HINT);
+    }
+  });
+
+  test('a sudo that refuses, and one that says yes while nothing changed: said as not turned on, and the install goes on', async () => {
+    for (const sudo of [SUDO_REFUSES, 'exit 0']) {
+      const result = await run({ stubs: { ...stubs, sudo }, env, answers: 'y\n' });
+      expect(result.code).toBe(0);
+      expect(result.out).toContain('That did not turn it on.');
+      expect(result.out).not.toContain(ON);
+      expect(result.out).toContain(HINT);
+      expect(result.calls.some(call => call.startsWith('daemon install'))).toBe(true);
+    }
+  });
+
+  test('Ctrl-C at the password: the install ends with nothing copied, and the programs from before are untouched', async () => {
+    const sudo = 'kill -INT "$PPID"; exit 1';
+    const result = await run({ stubs: { ...stubs, sudo }, already: 'older', answers: 'y\n' });
+    expect(result.code).toBe(130);
+    expect(result.out).toContain(ASKED);
+    expect(result.out).not.toContain('installing to');
+    expect(fyLeftAlone(result)).toBe(true);
+    expect(result.calls.some(call => call.startsWith('daemon'))).toBe(false);
+  });
+
+  test('FY_INSTALL_SERVICE=0: there is no service to keep, so nobody is asked', async () => {
+    const result = await run({ stubs, env: { ...env, FY_INSTALL_SERVICE: '0' }, answers: 'y\n' });
+    expect(result.code).toBe(0);
+    expect(result.out).not.toContain('Keep Ferretry running');
+    expect(turnedOn(result)).toEqual([]);
+  });
+
+  test('root needs no sudo', async () => {
+    const id = 'case "$1" in -un) echo root ;; *) echo 0 ;; esac';
+    const result = await run({ stubs: { ...stubs, id }, env, answers: '\n' });
+    expect(turnedOn(result)).toEqual(['loginctl enable-linger root']);
+    expect(result.out).toContain(ON);
+  });
+
+  test('already on, not known, or a Mac: not a word', async () => {
+    for (const loginctl of ['echo Linger=yes', 'exit 1']) {
+      const result = await run({ stubs: { ...stubs, loginctl }, env, answers: 'y\n' });
+      expect(result.code).toBe(0);
+      expect(result.out).not.toContain('linger');
+      expect(result.out).not.toContain('Keep Ferretry running');
+    }
+    const mac = await run({ os: 'Darwin', arch: 'arm64', stubs, env, answers: 'y\n' });
+    expect(mac.out).not.toContain('Keep Ferretry running');
+  });
+
+  test('the same build again, already running: it is asked there too, and nothing is replaced', async () => {
+    const result = await run({
+      stubs: { ...stubs, systemctl: 'echo 4242', readlink: 'echo "$HOME/.local/bin/fyd"' },
+      already: 'same',
+      answers: 'n\ny\n',
+    });
+    expect(result.out).toContain('Nothing was changed.');
+    expect(result.out).toContain(ON);
+    expect(turnedOn(result)).toHaveLength(2);
   });
 });
 
@@ -739,6 +853,8 @@ const SUDO_UPDATE_ONLY =
 /** An account sudo refuses, the way a real one does: `-v` fails and nothing else ever runs. */
 const SUDO_REFUSES = 'echo "sudo $*" >>"$LOG"; echo "bob is not in the sudoers file." >&2; exit 1';
 const USER_ID = 'echo 1000';
+/** An account that is not root, with a name: `id -un` is asked for it. */
+const TESTER_ID = 'case "$1" in -un) echo tester ;; *) echo 1000 ;; esac';
 const ROOT_ID = 'echo 0';
 
 describe('install.sh installs a missing tmux after one question', () => {
