@@ -400,6 +400,13 @@ export class NoReviewService {
     }
   }
 
+  /** Every open item of this rule closes, unanswered: nothing waits for it any more. Never rejects. */
+  async closeAll(): Promise<void> {
+    await this.closeUnder(NO_REVIEW, 'The task’s own ferret moves it now, so this needs no answer any more.').catch(
+      (error: unknown) => this.ports.warn(`the old questions about work nobody looked at stay open: ${said(error)}`),
+    );
+  }
+
   private async closeUnder(prefix: string, why: string, except?: string): Promise<void> {
     for (const item of await this.ports.items.openUnder(prefix)) if (item.entry !== except) await item.close(why);
   }

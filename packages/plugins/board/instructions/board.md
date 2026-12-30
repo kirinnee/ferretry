@@ -22,4 +22,4 @@
 
 - The owner never works on the board: a task (`&F12`, also where a rule says `#F12`) asks nothing. Their wishes: top-level, never `--parent`.
 - Each step: `fy task show <id> --yaml`, rewrite what is stale in title, summary, progress (PRs in doneSoFar) and howToTest (where, do, see), then `fy task patch <id> --file f`.
-- A task moves by itself. Wrong: `fy task stage <id> <stage> --reason "<why>"`. Waiting: `fy task depend`/`block`.
+- You move your tasks, forward and back, and nothing refuses it: `fy task stage <id> <stage> --reason "<why>"`. The answer names what was missing; a move is never the owner's yes. Waiting: `fy task depend`/`block`.
