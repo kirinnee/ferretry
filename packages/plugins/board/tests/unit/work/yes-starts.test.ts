@@ -6,6 +6,7 @@ const TASK = { id: 'F3', owner: 'f77' };
 const world = (over: Partial<YesStartsNeeds> = {}) => {
   const written = new Map<string, string>();
   const said: string[] = [];
+  const left: string[][] = [];
   const seen = { starts: 0, holder: undefined as string | undefined };
   const needs: YesStartsNeeds = {
     lead: async () => ({ ended: 'gone', causes: { kind: 'absent' } }) as never,
@@ -22,6 +23,7 @@ const world = (over: Partial<YesStartsNeeds> = {}) => {
     },
     holder: async () => seen.holder,
     note: async (_task, text, requestId) => void written.set(requestId, text),
+    leave: async (...words) => void left.push(words),
     ...over,
   };
   return {
@@ -29,6 +31,7 @@ const world = (over: Partial<YesStartsNeeds> = {}) => {
     said,
     seen,
     written,
+    left,
     says: async (sendId = 'spec-answer-1', task = TASK) => await yesStarts(needs)(task as never, 'go on', sendId),
   };
 };
@@ -38,7 +41,7 @@ describe('the owner’s yes to a task nobody leads', () => {
     const w = world();
     expect(await w.says()).toBe(true);
     expect(await w.says()).toBe(true);
-    expect([w.seen.starts, w.said]).toEqual([1, ['new-1: go on', 'new-1: go on']]);
+    expect([w.seen.starts, w.said, w.left]).toEqual([1, ['new-1: go on', 'new-1: go on'], []]);
 
     // That ferret has ended: still nobody new, and nobody is told.
     w.seen.holder = undefined;
@@ -91,6 +94,10 @@ describe('the owner’s yes to a task nobody leads', () => {
     expect(await w.says()).toBe(true);
     expect([...w.written.values()].join('\n')).toContain('nobody goes on: No ferret was started on &F3: no quota');
     expect(w.said).toEqual([]);
+    // It is there for the owner to read, not a line of the story alone.
+    expect(w.left).toEqual([
+      ['F3', 'You approved its plan, and no ferret goes on with it.', expect.stringContaining('no quota'), 'yes-start:spec-answer-1'],
+    ]);
   });
 
   it('never says that nobody goes on when only the line to the new ferret failed', async () => {
@@ -99,6 +106,7 @@ describe('the owner’s yes to a task nobody leads', () => {
     const notes = [...w.written.values()].join('\n');
     expect(notes).toContain('could not tell it (the outbox is full); write it a line: go on');
     expect(notes).not.toContain('nobody goes on');
+    expect(w.left.map(([, line]) => line)).toEqual(['Its ferret could not be told what you answered.']);
     expect(w.seen.starts).toBe(1);
   });
 

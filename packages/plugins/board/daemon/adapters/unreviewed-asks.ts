@@ -1,77 +1,13 @@
-import { createHash } from 'node:crypto';
-import {
-  ASK_STATES,
-  type AsksApiV2,
-  AskIdSchema,
-  clipAtWord,
-  NOTICE_TITLE_LENGTH,
-} from '@ferretry/core-asks/contract/v2';
-import type { Task } from '../../contract/index.ts';
+import { ASK_STATES, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { ACCEPT, type ItemState, LEAVE_OPEN, type OpenItem, REVIEW_IT } from '../lib/work/no-review-service.ts';
-import { allRows, boardKeyOf, entryOfKey, leadOf } from './asks.ts';
-
-/** One press of the item, and what it does in a few words. */
-interface Press {
-  readonly id: string;
-  readonly label: string;
-  readonly detail: string;
-}
-
-/** An item about work nobody else has looked at: what it says, and its presses (with one alone it is a plain Got it). */
-export interface UnreviewedItem {
-  readonly task: Pick<Task, 'id' | 'title' | 'owner'>;
-  /** The topic it is raised on (an ask id); none while topics are off. */
-  readonly topic: string | undefined;
-  /** What the item is about, before the task's own title: "Small change done". */
-  readonly about: string;
-  readonly premise: string;
-  readonly context: string;
-  readonly whereWeAre: string;
-  readonly presses: readonly Press[];
-  /** The id of the press that is recommended, and why. */
-  readonly recommended: string;
-  readonly why: string;
-  readonly after: string;
-}
+import { allRows, boardKeyOf, entryOfKey } from './asks.ts';
 
 /**
- * THE ONE KIND OF ITEM the Board raises about work nobody else has looked at (docs/board.md "Nobody else has looked"): one item per
- * entry, found again by its raise key, so a retry, a replay or a restart never makes a second. The answer reaches the board through
- * the committed-answer feed like a spec's.
+ * THE ITEMS THE BOARD RAISED ABOUT WORK NOBODY ELSE HAS LOOKED AT, and about results, before it stopped raising any (docs/board.md 'The program raises
+ * nothing by itself'): found by their raise keys, so that what the owner answered on one still counts and nothing is said again beside it.
  */
 export class UnreviewedAsks {
-  constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close'>) {}
-
-  /** Raises the entry's item, or finds it. Rejects when it could not be raised: the caller must not say the owner has it. */
-  async raise(entry: string, item: UnreviewedItem): Promise<void> {
-    if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
-    const key = boardKeyOf(entry);
-    const options = item.presses.map(press => ({ ...press }));
-    await this.asks.raiseAgenda(
-      {
-        agenda: {
-          title: `${item.about}: ${clipAtWord(item.task.title, NOTICE_TITLE_LENGTH - item.about.length - 2)}`,
-          ...(item.topic === undefined ? {} : { topic: AskIdSchema.parse(item.topic) }),
-          premise: item.premise,
-          context: item.context,
-          whereWeAre: item.whereWeAre,
-          rounds: [
-            {
-              action:
-                options.length < 2
-                  ? { type: 'got-it' }
-                  : { type: 'choice', options, recommended: item.recommended, why: item.why },
-              after: item.after,
-            },
-          ],
-          links: { tasks: [item.task.id], artifacts: [] },
-        },
-        urgency: 1,
-      },
-      { requestId: `board.unreviewed.${createHash('sha256').update(key).digest('hex').slice(0, 40)}`, raiseKey: key },
-      leadOf(item.task),
-    );
-  }
+  constructor(private readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'close'>) {}
 
   /** How the entry's item stands ({@link ItemState}); `none` when it was never raised. */
   async state(entry: string): Promise<ItemState> {
