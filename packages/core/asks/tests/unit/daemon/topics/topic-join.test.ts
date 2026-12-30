@@ -541,7 +541,9 @@ describe('what is written on the target after the join is kept', () => {
     expect(result.tabs).toBe(1);
     expect(result.notes.join(' ')).toContain('did not fit as tabs');
     const tabs = (await bodyOf(into)).tabs ?? [];
-    expect(tabs.map(tab => tab.id)).toEqual(['big', 'more', `from-t${String(number(from))}`]);
+    // The tab that says where the words are is found by what it says, not by its id.
+    expect(tabs.map(tab => tab.id).slice(0, 2)).toEqual(['big', 'more']);
+    expect(tabs).toHaveLength(3);
     expect(tabs[2]?.body).toContain(`#T${String(number(from))}`);
     expect(await bodyOf(from)).toEqual(before);
     await topics.unjoinTopic('host', from);

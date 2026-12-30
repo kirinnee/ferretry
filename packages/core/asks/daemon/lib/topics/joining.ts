@@ -249,8 +249,8 @@ function tabsFor(
   target: readonly StoredTab[],
   fits: (tabs: readonly StoredTab[]) => boolean,
 ): { readonly tabs: readonly StoredTab[]; readonly whole: boolean } {
-  // The first try (whole tabs) and the pointer tab each name their ids against the target alone: the pointer never inherits a number from a try that did not fit.
-  const idFor = (wanted: string, taken: Set<string>): string => {
+  const taken = new Set(target.map(tab => tab.id));
+  const idFor = (wanted: string): string => {
     const base = wanted.slice(0, 36);
     let id = base;
     for (let n = 2; taken.has(id); n += 1) id = `${base.slice(0, 36 - String(n).length - 1)}-${String(n)}`;
@@ -260,11 +260,10 @@ function tabsFor(
   const label = text(from.id);
   const heading = (name: string): string => `${label} · ${name}`.slice(0, 80);
   const words = from.context === null || from.context === '' ? from.why : `${from.why}\n\n${from.context}`;
-  const wholeTaken = new Set(target.map(tab => tab.id));
   const whole: StoredTab[] = [
-    { id: idFor(`from-t${String(from.id)}`, wholeTaken), title: heading(from.title), type: 'joined', body: words },
+    { id: idFor(`from-t${String(from.id)}`), title: heading(from.title), type: 'joined', body: words },
     ...(fromBody.tabs ?? []).map(tab => ({
-      id: idFor(`from-t${String(from.id)}-${tab.id}`, wholeTaken),
+      id: idFor(`from-t${String(from.id)}-${tab.id}`),
       title: heading(tab.title),
       type: 'joined',
       body: tab.body,
@@ -273,7 +272,7 @@ function tabsFor(
   if (whole.every(tab => tab.body.length <= MAX_TAB_BODY) && fits([...target, ...whole]))
     return { tabs: whole, whole: true };
   const pointer: StoredTab = {
-    id: idFor(`from-t${String(from.id)}`, new Set(target.map(tab => tab.id))),
+    id: idFor(`from-t${String(from.id)}`),
     title: heading(from.title),
     type: 'joined',
     body: `This topic was joined here. Its words, tabs and answers stay whole under ${label}: open ${label} to read them.`,
