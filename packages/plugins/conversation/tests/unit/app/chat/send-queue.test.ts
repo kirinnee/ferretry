@@ -222,14 +222,31 @@ describe('joinQueue', () => {
       ]);
     });
 
-    test('is left as it is for a typed message, a message of Ferretry, and a message of another ferret', () => {
-      const typed = joinQueue([row({ withdrawn: true })], [message({ waitReason: 'busy' })]);
+    test('is a wait too for a typed message and an answer on an item: the queue has it, whatever the last try of typing came to', () => {
+      for (const by of [undefined, { kind: 'owner' }, { kind: 'owner', feature: 'Asks' }])
+        for (const state of ['queued', 'typing', 'delivered'] as const) {
+          const held = message({ state, enqueuedAt: '2026-10-30T09:59:00.000Z', ...(by === undefined ? {} : { by }) });
+          const [joined] = joinQueue([row({ withdrawn: true, message: 'plain words' })], [held]);
+          expect(joined).toMatchObject({
+            message: 'plain words',
+            fate: state === 'delivered' ? 'delivered' : 'accepted',
+          });
+          expect(joined?.withdrawn).toBeUndefined();
+          // The ledger's row is made anew at every try; two that wait would change places by it.
+          if (state !== 'delivered') expect(joined?.acceptedAt).toBe('2026-10-30T09:59:00.000Z');
+        }
+      const typed = row({ withdrawn: true });
+      expect(joinQueue([typed], [message({ state: 'cancelled' })])[0]?.withdrawn).toBe(true);
+      expect(joinQueue([typed], [message()], new Set(['m1']))[0]?.withdrawn).toBe(true);
+    });
+
+    test('is left as it is for a message of Ferretry and a message of another ferret', () => {
       const notice = joinQueue(
         [tombstone()],
         [spokenMessage({ sender: 'daemon', by: { kind: 'ferretry', feature: 'Warden' } })],
       );
       const peer = joinQueue([tombstone()], [spokenMessage({ sender: 'agent', from: 'abc', fromName: 'rhett' })]);
-      expect([typed[0]?.withdrawn, notice[0]?.withdrawn, peer[0]?.withdrawn]).toEqual([true, true, true]);
+      expect([notice[0]?.withdrawn, peer[0]?.withdrawn]).toEqual([true, true]);
     });
   });
 

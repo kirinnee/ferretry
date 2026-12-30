@@ -86,8 +86,9 @@ const queueReceipt = (record: LedgerSendRecord, detail: string): SendReceipt | u
             detail,
             ...(record.queue?.waitReason === undefined ? {} : { chip: detail }),
           };
+    // Still the queue's: a ferret at work may refuse the typing, and is tried again. The words beside it say that it is being typed.
     case 'typing':
-      return record.fate === 'cancelled' ? undefined : { kind: 'queued', name: 'Sending', detail };
+      return record.fate === 'cancelled' ? undefined : { kind: 'queued', name: 'Queued', detail };
     case 'unconfirmed':
       return record.fate === 'cancelled' || record.fate === 'delivered'
         ? undefined
