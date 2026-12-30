@@ -116,6 +116,11 @@ describe('E17 review probes: the authoritative round detail', () => {
     expect(view.breaker).toBeNull();
   });
 
+  test('an old run that tripped without a reason, and whose question is gone, says just that', () => {
+    const view = projectRoundDetail(detailFacts({ run: { ...RUN, state: 'tripped', reason: null } }));
+    expect(view.judge).toEqual({ outcome: 'tripped', reason: 'The recorded trip question is unavailable.' });
+  });
+
   test('nothing, watch-only, notes, verify, missed rounds and an unreadable judgement stay explicit', async () => {
     const empty = projectRoundDetail(
       detailFacts({
