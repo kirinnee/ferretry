@@ -99,6 +99,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
   const commit = useRef<(() => Promise<void>) | null>(null);
   const inflight = useRef<Promise<void> | null>(null);
   const [saving, setSaving] = useState(false);
+  const [skipAsked, setSkipAsked] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const asked = useRef(false);
   const heldSaid = useRef(false);
@@ -243,15 +244,19 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
   }, [step, offer]);
 
   /** Skip: rules only, recorded as skipped. Never a dead end, whatever is missing. */
-  const skip = useCallback(async (): Promise<void> => {
+  const skip = useCallback((): void => {
     skipping.current = true;
     heldSaid.current = false;
     asked.current = true;
     setChoice('rules');
-    // The save follows the pick on the next render; wait for it to be registered.
-    await new Promise(resolve => setTimeout(resolve, 0));
-    await confirm();
-  }, [confirm]);
+    setSkipAsked(true);
+  }, []);
+  // The save follows the pick: it is registered by the effect above in the SAME render this one runs in, so the press goes on from here, never on a timer.
+  useEffect(() => {
+    if (!skipAsked || choice !== 'rules' || loaded === null) return;
+    setSkipAsked(false);
+    void confirm();
+  }, [skipAsked, choice, loaded, confirm]);
 
   const decline = useCallback(async (): Promise<void> => {
     await deps.writeAnswer('declined').catch(() => undefined);
@@ -348,7 +353,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
         </div>
       ) : choiceSpends(choice) ? (
         <div className="wd-step__note" data-warden-actions="">
-          <Button variant="quiet" onClick={() => void skip()}>
+          <Button variant="quiet" onClick={skip}>
             Skip: rules only
           </Button>
         </div>

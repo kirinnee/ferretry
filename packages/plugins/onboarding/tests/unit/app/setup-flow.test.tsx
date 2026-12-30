@@ -3685,12 +3685,11 @@ describe('steps the setup never asks (asked: false)', () => {
     expect(run.answers.filter(answer => answer.state === 'done').map(answer => answer.step)).toEqual(
       expect.arrayContaining(['speedups', 'warden']),
     );
-    // Every row's Change link goes to its own Settings page.
-    expect(rowKeys()).toEqual(['warden.warden', 'voice.speedups']);
+    // Every row's Change link goes to its own Settings page. The Warden's page is asked in the real rail, so the closing list names no row for it.
+    expect(rowKeys()).toEqual(['voice.speedups']);
     const change = (key: string) =>
       view?.container.querySelector(`[data-defaults-change="${key}"]`)?.getAttribute('href');
     expect(change('voice.speedups')).toBe(`/d/${A}/settings/voice/speedups`);
-    expect(change('warden.warden')).toBe(`/d/${A}/settings/warden`);
     expect(view?.container.querySelector('[data-defaults-pending]')).toBeNull();
   });
 
@@ -3793,7 +3792,7 @@ describe('steps the setup never asks (asked: false)', () => {
     await settleAll();
     expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
     expect(defaults.writes).toHaveLength(2);
-    expect(rowKeys()).toEqual(['warden.warden', 'voice.speedups']);
+    expect(rowKeys()).toEqual(['voice.speedups']);
   });
 
   it('a reload with only the first recorded writes only the second, and the first is never written twice', async () => {

@@ -5,7 +5,13 @@ import manifest from '../manifest.ts';
 import { wardenCommands } from './command-bar.ts';
 import { lazyComponent } from './lazy.ts';
 
-type ViewName = 'warden-screen' | 'warden-settings' | 'warden-home' | 'warden-ferret' | 'warden-onboarding';
+type ViewName =
+  | 'warden-screen'
+  | 'warden-settings'
+  | 'warden-home'
+  | 'warden-ferret'
+  | 'warden-onboarding'
+  | 'warden-offer';
 
 /**
  * A view module (React), loaded on first use. The specifier is a Vite dynamic-import variable (`./views/*.tsx`), which
@@ -41,12 +47,12 @@ export default provideToShell(
           'warden.warden',
           viewOf<PanelProps>('warden-onboarding', 'createWardenOnboarding', client),
         ),
+        // The same offer as one card on the setup's closing page, only for its own subject.
+        'onboarding-offer': forSubject(
+          'warden.offer',
+          viewOf<PanelProps>('warden-offer', 'createWardenOfferCard', client),
+        ),
       },
-      // The offer card on the setup's closing page, only for its own subject.
-      'onboarding-offer': forSubject(
-        'warden.offer',
-        viewOf<PanelProps>('warden-offer', 'createWardenOfferCard', client),
-      ),
       settings: { warden: viewOf<SettingsProps>('warden-settings', 'createWardenSettings', client) },
     }),
   }),

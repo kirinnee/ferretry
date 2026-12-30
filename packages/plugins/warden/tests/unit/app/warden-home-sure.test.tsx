@@ -41,6 +41,9 @@ const manual = () => {
   };
 };
 const settle = async (): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, 15)));
+/** How many times the Warden's status was read (the offer's own record read is another route and is not counted). */
+const statusReads = (client: { readonly calls: readonly string[] }): number =>
+  client.calls.filter(call => call === 'GET /v1/warden/status').length;
 const task = (id: string) => ({
   id,
   title: id,
@@ -157,13 +160,13 @@ describe('the Warden when the computer comes back', () => {
     }
     const view = await mount(<Page />);
     await settle();
-    expect(client.calls.length).toBe(1);
+    expect(statusReads(client)).toBe(1);
     expect(said(view.container)).toBe('0|ferret checks|-');
     state.down = false;
     await interact(async () => set(false));
     await interact(async () => set(true));
     await settle();
-    expect(client.calls.length).toBe(2);
+    expect(statusReads(client)).toBe(2);
     expect(said(view.container)).toBe('0||-');
     await view.unmount();
   });
@@ -187,7 +190,7 @@ describe('the Warden when the computer comes back', () => {
     await settle();
     await interact(async () => set(true));
     await settle();
-    expect(client.calls.length).toBe(1);
+    expect(statusReads(client)).toBe(1);
     await view.unmount();
   });
 });
