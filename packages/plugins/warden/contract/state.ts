@@ -12,6 +12,7 @@ import {
   wardenNotes,
 } from './wire.ts';
 import { OnePressPlanFileSchema } from './one-press.ts';
+import { WardenSetupAnswerFileSchema } from './setup-answer.ts';
 
 /** `state/warden/state.json`: sweep memory, blessings, the move ledger, daily statistics. */
 export const WARDEN_STATE = defineState({
@@ -131,4 +132,19 @@ export const WARDEN_CONFIG = defineConfig({
   axis: 'configure',
   loosens: wardenLoosens,
   notes: wardenNotes,
+});
+
+/**
+ * `state/warden/setup-answer.json`: whether a PERSON answered the Warden's setup (`saved`, `skipped` or `declined`) and when. It is the ONLY
+ * thing that tells a person's answer from the default's, so a machine without it has had no answer, whatever `warden.yaml` says. Damaged
+ * reads as no answer: the one quiet offer may be shown once more, and the next answer made repairs the file.
+ */
+export const WARDEN_SETUP_ANSWER = defineState({
+  name: 'setup-answer',
+  path: 'setup-answer.json',
+  store: 'json',
+  format: 1,
+  schema: WardenSetupAnswerFileSchema,
+  maxBytes: 512,
+  onDamaged: { narrower: 'reads as no answer: the one quiet offer may be shown once more' },
 });

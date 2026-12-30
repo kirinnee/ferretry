@@ -1266,6 +1266,21 @@ against today's cap — even with the LLM layer off, because the owner asked. `G
 a thin read of the Warden's own open notifications on this machine's live ferrets — never a second list —
 with a degraded banner when a board, the reports or the sweep could not be read.
 
+### Whether a person answered the setup
+
+The Warden keeps one tiny record of whether a **person** answered its setup question (the page in New machine setup, or
+`fy daemon setup`): `state/warden/setup-answer.json` (`{ format: 1, answer, at }`, at most 512 bytes). `answer` is one of
+three words: `saved` (a person saved a choice), `skipped` (a person pressed Skip: rules only) or `declined` (a person said
+No to the one offer). A machine **without** the record has had no answer, whatever `warden.yaml` says: **this record is the
+only thing that tells a person's answer from the default's**, and no `warden.yaml` is converted or guessed from. It survives
+restarts and updates. A damaged file reads as no answer (the one quiet offer may be shown once more; never an error), and
+the next answer written repairs it.
+
+- `GET /v1/warden/setup-answer` (`warden.use`) answers `{ answer: "none" | "saved" | "skipped" | "declined", at? }`.
+- `PUT /v1/warden/setup-answer` (`warden.configure`) takes `{ answer: "saved" | "skipped" | "declined" }` and nothing else; an
+  answer replaces the record, and the same answer twice changes nothing (the first instant stays). Only a person calls either:
+  a ferret and a connector are refused (`owner_only`). The audit log names the act and nothing more.
+
 ## Settings that are saved but not in effect
 
 A few money and authority keys are accepted and kept but **have no effect yet on what they describe**. Each file that holds one gets ONE warning

@@ -17,6 +17,7 @@ import { secureCopyOriginExemption } from './secure-copy-origin-exemption.ts';
 import { modelSwitchOwnerPathExemption } from './model-switch-owner-path-exemption.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { registryRunInstalledExemption } from './registry-run-installed-exemption.ts';
+import { wardenSettingsRouteExemption } from './warden-settings-route-exemption.ts';
 import { registryRunPublishExemption } from './registry-run-publish-exemption.ts';
 import { registryRunNpmExemption } from './registry-run-npm-exemption.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
@@ -317,8 +318,17 @@ const ROWS: readonly Row[] = [
       '@ferretry/plugin-lessons',
       '@ferretry/plugin-shells',
       '@ferretry/plugin-voice',
-      '@ferretry/plugin-warden',
     ].includes(toPkg.name) &&
+    (to === 'app' || to === 'tests'),
+
+  // The Warden's page picture: the page is drawn inside Onboarding's own frame (its footer, its scroll box) over fixed fake data, because
+  // a field that is "in sight" only means something above the real footer. One named scene file of Onboarding may reach the Warden's page
+  // and the fakes its own tests stand on.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-onboarding' &&
+    inside(edge) === 'tests/integration/app/fixtures/warden-step-scene.tsx' &&
+    toPkg.name === '@ferretry/plugin-warden' &&
     (to === 'app' || to === 'tests'),
 
   // An answer on an agenda item stands in the chat from the press on: that no draw is without it, or has it twice, is only true of the two REAL
@@ -461,6 +471,7 @@ const ROWS: readonly Row[] = [
 
   // The exemptions named in their own files, each with its own reason.
   ({ edge }) => registryRunInstalledExemption(edge), // Exact registry proof seam
+  ({ edge }) => wardenSettingsRouteExemption(edge), // The Warden settings answer over a real daemon's route
   ({ edge }) => registryRunPublishExemption(edge), // Exact registry proof seam
   ({ edge }) => registryRunNpmExemption(edge), // Exact registry proof seam
   ({ edge }) => importPasskeyProofExemption(edge), // The exact-selection import passkey proof over real halves
