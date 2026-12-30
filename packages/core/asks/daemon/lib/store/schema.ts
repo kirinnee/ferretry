@@ -94,4 +94,17 @@ export const ASKS_SCHEMA: readonly string[] = [
   ...ASK_OBJECT_SEARCH_SCHEMA,
   // Owner answers remain consumed after the request ledger is swept: old answers never restore a revoked grant.
   'CREATE TABLE ask_topic_autonomy_answers (answer_id TEXT PRIMARY KEY, caller TEXT NOT NULL, topic_id INTEGER NOT NULL, autonomy TEXT NOT NULL)',
+  // Ferrets tidy up by themselves (the owner, 2026-12-29): ONE line per act (a topic or item closed, a topic deleted, a topic or item joined
+  // into another), appended as a table of its own because an existing file takes no ALTER. `asks.state` stays the one word every build reads
+  // (archived); an older build ignores this table and shows an ordinary archived topic. `v` is the asks.version the act made: the line counts
+  // only while the row is still at it, so a later write by anybody ends its Undo by itself. `until` is 30 days after `at`.
+  `CREATE TABLE ask_tidy (
+     id INTEGER PRIMARY KEY, ask_id INTEGER NOT NULL, kind TEXT NOT NULL, what TEXT NOT NULL, into_ask_id INTEGER, project TEXT,
+     by TEXT NOT NULL, by_name TEXT NOT NULL, why TEXT, at TEXT NOT NULL, until TEXT NOT NULL, v INTEGER NOT NULL,
+     moved_json TEXT, undone_at TEXT, undone_by TEXT)`,
+  // The line of one ask (its newest first), and the redirect of a joined number to the one it was joined into.
+  'CREATE INDEX ask_tidy_ask ON ask_tidy (ask_id, id)',
+  'CREATE INDEX ask_tidy_into ON ask_tidy (into_ask_id, id) WHERE into_ask_id IS NOT NULL',
+  // The Agenda's closed list and the 30-day clean-up: the lines Undo can still take back, soonest to end first.
+  'CREATE INDEX ask_tidy_live ON ask_tidy (until, id) WHERE undone_at IS NULL',
 ];

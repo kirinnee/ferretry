@@ -12,8 +12,8 @@ import {
   type AskRef,
   AskRefusedError,
   digestOf,
+  AskForbiddenError,
   isOwner,
-  requireOwner,
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
@@ -21,13 +21,16 @@ import type { Plan } from '../store/queries.ts';
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { mark, numberOf } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
+import { insertTidy } from './tidy.ts';
 
-/** The fact. `by` is who closed it; `name` is how the sentences say so. */
+/** The fact. `by` is who closed it (the owner, or a lead ferret, named by `ferret`); `name` is how the sentences say so. */
 export interface ClosedFact {
   /** The asks.version the closing made. */
   readonly v: number;
   readonly by: 'owner' | 'ferret';
   readonly name: string;
+  /** The ferret that closed it (`by: 'ferret'`): the line for the owner finds it, and an Undo is its inverse. */
+  readonly ferret?: string;
   readonly why?: string;
   readonly at: string;
 }
@@ -50,6 +53,7 @@ function closedFactOf(contentJson: string | null | undefined): ClosedFact | unde
     by: found.by as 'owner' | 'ferret',
     name: typeof found.name === 'string' ? found.name : found.by === 'owner' ? 'the owner' : 'its ferret',
     at: found.at as string,
+    ...(typeof found.ferret === 'string' && found.ferret !== '' ? { ferret: found.ferret } : {}),
     ...(typeof found.why === 'string' && found.why !== '' ? { why: found.why } : {}),
   };
 }
@@ -147,22 +151,57 @@ async function tellLead(
 const openedSentence = (id: number, at: string): string =>
   `The owner opened #T${String(id)} again on ${new Date(at).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })}: go on with it.`;
 
-/** Closes the topic `ref` for the owner. An already closed or archived topic is left as it is. */
+/**
+ * WHO MAY CLOSE OR OPEN A TOPIC BY ITSELF (the owner, 2026-12-29: "allow them to close topics"): the owner always; a LEAD ferret for its own
+ * topics and those of the ferrets below it (the one lineage, `isLeadOf`). Never a helper (it asks its lead), never another lead's topic (the
+ * sentence says whom to write to), never a topic nobody leads, never the project's standing topic (the next plan question is asked on it). A
+ * ferret always says why. Answers the ferret that acts, or `undefined` for the owner.
+ */
+async function mayTidy(
+  ctx: TopicsContext,
+  by: string,
+  row: Pick<AskDb, 'id' | 'from_ferret' | 'raise_key'>,
+  what: string,
+  why: string | undefined,
+  needsWhy = true,
+): Promise<string | undefined> {
+  if (isOwner(by)) return undefined;
+  const ref = `#T${String(row.id)}`;
+  if ((await ctx.deps.isHelper?.(by)) === true)
+    throw new AskForbiddenError(`${what} is for a lead: ask your lead to do it`);
+  const lead = row.from_ferret;
+  if (lead === null || lead === '' || isOwner(lead))
+    throw new AskForbiddenError(`${ref} is the owner's, not a ferret's: ask the owner`);
+  if (lead !== by && (await ctx.deps.isLeadOf?.(by, lead)) !== true) {
+    const whom = (await ctx.deps.nameOf?.(lead)) ?? 'the ferret that leads it';
+    throw new AskForbiddenError(`${ref} belongs to another lead: write to ${whom}`);
+  }
+  if (row.raise_key?.startsWith('standing:') === true)
+    throw new AskForbiddenError(
+      `${ref} is the project's standing topic, which plans are asked on: only the owner may do this`,
+    );
+  if (needsWhy && (why === undefined || why.trim() === ''))
+    throw new AskRefusedError(`say why: ${what.toLowerCase()} takes --why`, 'invalid');
+  return by;
+}
+
+/** Closes the topic `ref` for the owner, or for the lead ferret that may (`mayTidy`). An already closed or archived topic is left as it is. */
 export async function closeTopic(
   ctx: TopicsContext,
   by: string,
   ref: AskRef,
   why: string | undefined,
 ): Promise<{ readonly closed: boolean }> {
-  requireOwner(by, 'Closing a topic');
   const row = await ctx.deps.store.ask(numberOf(ref));
   if (row?.kind !== 'topic') throw new AskRefusedError(`${ref} is no topic`, 'not-found');
+  const ferret = await mayTidy(ctx, by, row, 'Closing a topic', why);
   if (row.state !== 'open') return { closed: false };
   const at = ctx.deps.clock.now();
   const fact: ClosedFact = {
     v: row.version + 1,
-    by: 'owner',
-    name: 'the owner',
+    ...(ferret === undefined
+      ? { by: 'owner' as const, name: 'the owner' }
+      : { by: 'ferret' as const, name: (await ctx.deps.nameOf?.(ferret)) ?? 'a ferret', ferret }),
     at,
     ...(why === undefined || why.trim() === '' ? {} : { why: why.trim() }),
   };
@@ -173,23 +212,47 @@ export async function closeTopic(
       digest: digestOf('close-topic', ref),
       result: '{}',
     },
-    statements: closeTopicStatements(row, fact),
+    // A ferret's close leaves its line for the owner (who, why, Undo) in the SAME commit; the owner's own close leaves none.
+    statements: [
+      ...closeTopicStatements(row, fact),
+      ...(ferret === undefined
+        ? []
+        : [
+            insertTidy({
+              ask: row.id,
+              kind: 'closed',
+              what: 'topic',
+              by: ferret,
+              byName: fact.name,
+              ...(fact.why === undefined ? {} : { why: fact.why }),
+              at,
+              v: fact.v,
+            }),
+          ]),
+    ],
     changes: [mark(row.id)],
   });
   if (!done.ok && done.error.kind === 'stale')
     throw new AskRefusedError(`${ref} changed while it was closed: read it again`, 'stale');
   if (!unwrap(done).replayed) {
     ctx.deps.publish.changed({ ask: idText(row.id) });
-    await tellLead(ctx, row, closedSentence(row.id, fact), `topic-closed:${String(row.id)}:${fact.at}`);
+    // The lead is told, unless it is the one that closed it.
+    if (ferret === undefined || ferret !== row.from_ferret)
+      await tellLead(ctx, row, closedSentence(row.id, fact), `topic-closed:${String(row.id)}:${fact.at}`);
   }
   return { closed: true };
 }
 
 /** Opens a topic the owner closed again, whole. A topic that is not closed by the owner is left as it is. */
 export async function openTopic(ctx: TopicsContext, by: string, ref: AskRef): Promise<{ readonly opened: boolean }> {
-  requireOwner(by, 'Opening a closed topic');
   const row = await ctx.deps.store.ask(numberOf(ref));
   if (row?.kind !== 'topic') throw new AskRefusedError(`${ref} is no topic`, 'not-found');
+  const ferret = await mayTidy(ctx, by, row, 'Opening a closed topic', undefined, false);
+  // What the owner closed himself, only he opens (the owner's word stands over a ferret's).
+  if (ferret !== undefined && row.state === 'archived') {
+    const shut = await closedOf(ctx, row);
+    if (shut?.by === 'owner') throw new AskForbiddenError(`${ref} was closed by the owner: only the owner opens it`);
+  }
   // Any archived topic: the owner may open one its ferret or the machine put away as well as one they closed (the button on the foot never refuses).
   if (row.state !== 'archived') return { opened: false };
   const was = await closedOf(ctx, row);
