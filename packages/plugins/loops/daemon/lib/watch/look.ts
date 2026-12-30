@@ -12,9 +12,6 @@ import type { WatchSpec } from '../../../contract/index.ts';
  */
 export type LeadMode = 'free' | 'ask' | 'restart' | 'unknown';
 
-/** On what a watch its lead started alone stands: the lead's own mode, or being only a look. The others are no. */
-export type AloneStanding = 'free' | 'look' | 'ask' | 'restart' | 'unknown';
-
 /** Words can leave in an address: a longer path or name is no plain page. */
 const LONGEST_LOOK_PATH = 120;
 const LONGEST_LOOK_HOST = 100;
@@ -56,10 +53,6 @@ export const isLook = (spec: Pick<WatchSpec, 'probe'>, folder: string): boolean 
     ? !isSecretLook(folder, spec.probe.target)
     : spec.probe.kind === 'http' && isPlainPage(spec.probe.target);
 
-/** What a watch its lead started alone stands on, given the lead's mode now. PURE. */
-export const standsAlone = (mode: LeadMode, spec: Pick<WatchSpec, 'probe'>, folder: string): AloneStanding =>
-  mode !== 'free' && isLook(spec, folder) ? 'look' : mode;
-
 /** The address of a page as it is COUNTED and as it is SENT: one function, so no other spelling of a counted page carries more words out. */
 export const pageAddress = (target: string): string => new URL(target).href;
 
@@ -95,4 +88,4 @@ export class NewPages {
 
 /** What a ferret is told whose command waits only because nobody knows how it was launched. */
 export const RESTART_HINT =
-  'Nobody can say how this ferret was launched, so its command asks the owner. Once the ferret was restarted, such a watch starts by itself.';
+  'Nobody can say how this ferret was launched, so its command asks the owner. After the ferret was restarted, start it again.';
