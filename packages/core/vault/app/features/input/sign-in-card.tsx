@@ -379,6 +379,22 @@ export function SignInCard({
   const off = sending || request.observedDigest === undefined;
   // The amber box belongs to the question: once the new value is being typed, the old refusal is over.
   const wrong = card.phase === 'ask' ? wrongWords(card) : undefined;
+  /** What the person must not miss, once more right over the buttons: another site, not encrypted. */
+  const warning =
+    card.phase !== 'ask'
+      ? undefined
+      : [
+          wrong === undefined ? undefined : twoSentences(wrong)[0],
+          addressView(card.start).secure ? undefined : NOT_ENCRYPTED,
+        ]
+          .filter(each => each !== undefined)
+          .join(' ');
+  const warnNote =
+    warning === undefined || warning === '' ? undefined : (
+      <span className="text-warn" data-request-warning="">
+        {warning}
+      </span>
+    );
   const save = card.save;
   const over = save !== undefined && savingTimeOver(save.until, now);
   // The mark is offered only with every field at once, and only when a password stands among them.
@@ -721,19 +737,17 @@ export function SignInCard({
             {SAVE_FAILED_WORDS}
           </p>
           <RequestButtons says={refused}>
-            {() => (
-              <div className={ACTIONS} ref={actionsRef}>
-                <Button
-                  className="min-h-[44px] w-full sm:w-auto"
-                  data-sign-in-not-now=""
-                  disabled={sending}
-                  onClick={() => void answerSave('not_now')}
-                  type="button"
-                >
-                  Close
-                </Button>
-              </div>
-            )}
+            <div className={ACTIONS} ref={actionsRef}>
+              <Button
+                className="min-h-[44px] w-full sm:w-auto"
+                data-sign-in-not-now=""
+                disabled={sending}
+                onClick={() => void answerSave('not_now')}
+                type="button"
+              >
+                Close
+              </Button>
+            </div>
           </RequestButtons>
         </div>
       ) : save !== undefined ? (
@@ -823,7 +837,7 @@ export function SignInCard({
               {TOO_LATE_WORDS}
             </p>
           ) : (
-            <RequestButtons says={refused}>
+            <RequestButtons note={warnNote} says={refused}>
               <div className={ACTIONS} ref={actionsRef}>
                 <Button
                   className="min-h-[44px] w-full sm:w-auto"
@@ -851,7 +865,7 @@ export function SignInCard({
           )}
         </div>
       ) : card.phase === 'save' ? null : (
-        <RequestButtons says={refused}>
+        <RequestButtons note={warnNote} says={refused}>
           <div className={ACTIONS} ref={actionsRef}>
             <Button
               className="min-h-[44px] w-full sm:w-auto"

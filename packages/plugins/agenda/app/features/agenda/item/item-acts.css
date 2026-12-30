@@ -105,7 +105,7 @@
 [data-dock-request]:has(button) {
   margin-block: var(--gap-sm) 8px;
 }
-/* "See the request" as wide as the answers that come in its place. */
+/* The request line of the dock, as wide as the answers. */
 .fy-dock-request > div {
   display: grid;
 }

@@ -162,6 +162,18 @@ const risksOf = (request: InputRequest) => [
   ).values(),
 ];
 
+/** What the card warns of, once more as one short line right over its buttons: it must not stand only far above them. */
+const warningNote = (request: InputRequest): ReactNode => {
+  const lines = risksOf(request)
+    .filter(risk => risk.level !== 'green')
+    .map(risk => risk.reason);
+  return lines.length === 0 ? undefined : (
+    <span className="text-warn" data-request-warning="">
+      {lines.join(' ')}
+    </span>
+  );
+};
+
 /** The keyboard of a phone takes half the screen: the box one types into is brought back into sight each time the room for it changes. */
 function useTypedBoxInView(card: RefObject<HTMLElement | null>): void {
   useEffect(() => {
@@ -609,6 +621,7 @@ function InputForm({
         )}
       </form>
       <RequestButtons
+        note={warningNote(request)}
         says={
           failure === null ? null : (
             <p className="m-0 text-meta text-err" data-input-failure="" role="alert">
@@ -852,6 +865,7 @@ function SealedPasteSection({
       ) : null}
       {ended ? null : (
         <RequestButtons
+          note={warningNote(request)}
           says={
             failure === null ? null : (
               <p className="m-0 text-ui text-err" data-input-failure="" role="alert">

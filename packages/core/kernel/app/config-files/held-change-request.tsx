@@ -191,11 +191,6 @@ export function HeldChangeCard({
           I have looked at the change as it is now
         </Button>
       ) : null}
-      {knowsNoLaterChange(pending) ? null : (
-        <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-refuse-drops="">
-          {NO_ALSO_TAKES_BACK}
-        </p>
-      )}
       <details className="min-w-0" data-held-change-details="">
         <summary className="cursor-pointer text-cell text-fg-muted">Details</summary>
         <div className="mt-2 flex flex-col gap-2">
@@ -231,6 +226,13 @@ export function HeldChangeCard({
         </div>
       </details>
       <RequestButtons
+        note={
+          knowsNoLaterChange(pending) ? undefined : (
+            <span className="text-warn" data-held-change-refuse-drops="" data-request-warning="">
+              {NO_ALSO_TAKES_BACK}
+            </span>
+          )
+        }
         says={
           doing.status === 'failed' ? (
             <span

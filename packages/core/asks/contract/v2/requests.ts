@@ -49,8 +49,8 @@ const line = (max: number) =>
     .refine(storableText, UNSTORABLE_TEXT_MESSAGE);
 
 /**
- * A risky yes needs a match: the owner types `text` (the branch name of a force-push) and only then is the option `yes` accepted. The
- * option must belong to the round's choice, and a match-gated yes can never be a default.
+ * A risky yes carries a match: `text` (the branch name of a force-push) travels with the option `yes`, sent by the page itself; a yes without it is
+ * no longer refused. The option must belong to the round's choice, and a match-gated yes can never be a default.
  */
 const OptionIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u);
 

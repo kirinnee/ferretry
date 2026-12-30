@@ -23,6 +23,7 @@ import type { DaemonConnection } from '../lib/machine.ts';
 import { diffSections } from '../lib/spec-sections.ts';
 import { type SpecView, specView } from '../lib/work-detail.ts';
 import { useEndSeen } from '../hooks/use-end-seen.ts';
+import { useStill } from '../hooks/use-still.ts';
 import { WorkDocument } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
 import { YesStartsLine } from './detail/yes-starts-line.tsx';
@@ -212,7 +213,9 @@ export function SpecDocument({
   const version = shown?.version;
   const newest = live?.version;
   const written = shown !== null && shown.markdown !== '';
-  const whole = written && stands;
+  // A second tap meant for something that moved is no yes: the text counts as whole for a press only once this view has stood still for a moment (no word beside it).
+  const still = useStill(`${String(version)} ${String(stands)} ${String(newer)}`, APPROVE_SETTLE_MS);
+  const whole = written && stands && still;
   // Only the version on screen can be said yes to, and only while it is also the version the board holds.
   const canApprove = !newer && view?.canApprove === true && view.version === version && settled;
   const here = who === 'here' && canApprove;

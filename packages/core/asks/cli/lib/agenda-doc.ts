@@ -141,7 +141,7 @@ export class AgendaDocController {
       /** An instant, or `true` for a bare `--later`: 14 days. */
       readonly later?: string | true;
       readonly text?: string;
-      /** What a risky yes needs typed in full (a Request's match, like a branch name). */
+      /** The word a risky yes carries (a Request's match, like a branch name); the computer does not refuse a yes without it. */
       readonly match?: string;
     },
   ): Promise<void> {
