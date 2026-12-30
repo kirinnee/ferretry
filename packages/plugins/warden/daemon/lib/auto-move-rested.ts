@@ -1,7 +1,7 @@
 /**
- * A RESTED LOGIN AS A TARGET. The short token of a Claude login ends some hours after its last use. Ferretry reads what is left on a login
- * with that token and renews none, so of a login nobody has used for a while there is no fresh number, only the last one. The tool renews the
- * sign-in by itself when a ferret starts there. So the last number decides, in this order:
+ * A RESTED LOGIN AS A TARGET. The short token of a login (Claude's, some hours after its last use) has ended. Ferretry reads what is left on a
+ * login with that token and renews none for it, so of a login nobody has used for a while there is no fresh number, only the last one. The tool
+ * renews the sign-in by itself when a ferret starts there. So the last number decides, in this order:
  *
  *   1. a login with a fresh number;
  *   2. a rested login whose last number showed room: a window that has reset since counts as empty;

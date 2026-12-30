@@ -67,6 +67,8 @@ function world(logins: Readonly<Record<string, Login>>, brings: Readonly<Record<
   const questions: { id: string; key: string; details: string; state: 'open' | 'gone' | 'no' }[] = [];
   /** What the owner does in the very moment a question is taken back. */
   let onTakeBack: (() => void) | undefined;
+  /** What of the owner's is open on the ferret. */
+  let hold: string | undefined;
   const numbers: (readonly string[])[] = [];
   const agents = new Map<string, string>();
   let ledger: unknown;
@@ -74,7 +76,7 @@ function world(logins: Readonly<Record<string, Login>>, brings: Readonly<Record<
     lead: async () => 'pending',
     facts: async () => read(),
     launchOf: async () => ({ model: 'exact-model' }),
-    ownerHold: async () => undefined,
+    ownerHold: async () => hold,
     after: () => () => undefined,
     refreshNumbers: async ids => {
       numbers.push(ids);
@@ -138,6 +140,9 @@ function world(logins: Readonly<Record<string, Login>>, brings: Readonly<Record<
     asked,
     numbers,
     questions,
+    holds: (words: string | undefined) => {
+      hold = words;
+    },
     says: (word: 'no', when: 'now' | 'as it is taken back') => {
       const say = () => {
         for (const question of questions) question.state = word;
@@ -316,6 +321,17 @@ describe('moving a ferret to a rested login', () => {
       w.becomes({ b: { used: 100 } });
       await w.look([view('s1', 'at-limit')], NOW + 4 * MINUTE);
       expect([w.moves, w.questions.map(question => question.state)]).toEqual([[], ['open']]);
+    });
+
+    it('should let it stand while a page waits for the owner, whose Approve still moves the ferret', async () => {
+      const w = await asksFirst();
+      w.becomes({ b: { used: 10 } });
+      w.holds('it handed its browser to the owner, who has not given it back');
+      await w.look([view('s1', 'at-limit')], NOW + 1_000);
+      expect([w.moves, w.questions.map(question => question.state)]).toEqual([[], ['open']]);
+      w.holds(undefined);
+      await w.look([view('s1', 'at-limit')], NOW + 2_000);
+      expect([w.moves, w.questions.map(question => question.state)]).toEqual([['b'], ['gone']]);
     });
 
     it('should keep the No of the owner, also one given in that very moment', async () => {

@@ -1818,7 +1818,8 @@ export class WardenAutoMoveService {
 
   /**
    * A question that was asked ONLY because nothing was known of the room of the other logins is taken back as soon as one of them can take the
-   * ferret by itself: a number came, or it is a rested login. Numbers are asked for as before any move, at most once a minute.
+   * ferret by itself: a number came, or it is a rested login. Numbers are asked for as before any move, at most once a minute. While anything
+   * else holds the ferret the question stands: its Approve is the one button the owner has.
    */
   private async takeBackWithANumber(
     subject: AutoMoveSubject,
@@ -1830,6 +1831,13 @@ export class WardenAutoMoveService {
     const asked = sessionMemory(memory, subject.id).proposed;
     if (asked?.askId === undefined || asked.rejected === true || asked.from !== subject.agent) return memory;
     if (asked.reading === undefined || subject.near !== undefined || this.ports.withdraw === undefined) return memory;
+    if (
+      retryPending(memory, subject, nowMs) ||
+      movedJustNow(memory, subject.id, nowMs) ||
+      movesInLastHour(memory, subject.id, nowMs) >= config.autoMove.maxMovesPerHour ||
+      (await this.holdNow(subject.id, subject.trigger === 'login_ended', 'with-owner')) !== undefined
+    )
+      return memory;
     let facts = this.lookFacts ?? wave?.facts ?? (await this.factsOfThisLook());
     const ready = () =>
       rankMoveTargets({

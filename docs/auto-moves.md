@@ -64,7 +64,8 @@ decides by itself from then on." When the hour is over the question is taken bac
 No, also one given in that very moment, stays a No.
 
 **A question for want of a number goes by itself too.** When nothing was known of the room of the other login, the question says so. As soon as a login can take
-the ferret by itself, it is taken back the same way and the ferret goes on. A question asked for any other reason is never taken back like this.
+the ferret by itself, it is taken back the same way and the ferret goes on. While something else holds the ferret (a page that waits for the owner, the moves of the
+hour) the question stands, because its Approve still moves it. A question asked for any other reason is never taken back like this.
 
 **A login nobody has used for hours** can still take a ferret (`auto-move-rested.ts`). The short token of a Claude login ends some hours after its last use, and
 Ferretry renews none: the usage read of such a login (status "Refresh due") is refused, so there is only its last number. Claude renews the sign-in by itself when a
@@ -78,6 +79,9 @@ The last number can be too low, because the same account may be used on another 
 full goes on by the same rule, inside `maxMovesPerHour`, and never back to a login that is known to be full. When the maker refuses to renew the sign-in, the login
 is marked as ended, the owner is asked to sign in to it, and the ferret goes on to the next login. With none left it waits there with its whole conversation and goes back
 to its first login once that one has reset. The terminal's own sign-in is no such target.
+
+**GAP (declared).** That a renewal was refused is known from the login's file alone, which Claude empties then. A Claude that left its old tokens in the file would
+leave the login at "Refresh due", and the next ferret would be sent there too.
 
 **Fail closed.** The Warden reads the answer from Logins' row for each login, and Logins publishes a yes only while that login's
 file is **in effect**. So these all read as not allowed, and the move is proposed: a file that does not check (the kernel keeps
