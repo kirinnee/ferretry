@@ -25,48 +25,59 @@ const reconnecting: ConnectionHealthState = {
   stalled: false,
 };
 
-test('a device view under WithoutShell offers the escape for a machine in an outage, and the button clears the choice', async () => {
-  const harness = deviceViewHarness({ plugin: 'connections', fragments: [] });
-  harness.setPaired([DAEMON]);
-  let stored: string | null = JSON.stringify({ [DAEMON]: 'tunnel' });
-  const preferences = new CarrierPreferenceStore({
-    getItem: () => stored,
-    setItem: (_key, value) => {
-      stored = value;
-    },
-  });
-  // The document-local list Connections holds (`connect.daemons`): one stable snapshot with the machine paired.
-  const held = {
-    daemons: [
-      {
-        daemon: DAEMON,
-        machine: 'a-host',
-        deviceId: 'd',
-        address: 'https://daemon.test',
-        carriers: [],
-        pairedAt: 1,
-        lastSelectedAt: 1,
+// The words hold whichever the outage is: the machine off or asleep, or this device's network blocking the tunnel.
+for (const cause of ['unknown', 'daemon-unreachable', 'relay-unreachable'] as const)
+  test(`a device view under WithoutShell offers the escape for a machine in an outage (${cause}), and the button goes to Relay`, async () => {
+    // One object: a store whose snapshot is a new object on every read loops forever.
+    const outage: ConnectionHealthState = { ...reconnecting, cause };
+    const harness = deviceViewHarness({ plugin: 'connections', fragments: [] });
+    harness.setPaired([DAEMON]);
+    let stored: string | null = JSON.stringify({ [DAEMON]: 'tunnel' });
+    const preferences = new CarrierPreferenceStore({
+      getItem: () => stored,
+      setItem: (_key, value) => {
+        stored = value;
       },
-    ],
-    selected: DAEMON,
-  };
-  const daemons = { snapshot: () => held, subscribe: () => () => undefined };
-  const { Harness } = harness;
-  const Escape = carrierEscapeView(() => ({
-    preferences,
-    health: { state: () => reconnecting, subscribe: () => () => undefined },
-    daemons: daemons as never,
-  }));
-  view = await mount(
-    <Harness>
-      <Escape />
-    </Harness>,
-  );
-  const button = view.container.querySelector('[data-carrier-escape-action]');
-  expect(button?.textContent).toBe('Use the default');
-  expect(view.container.textContent).toContain('over “Tunnel only”');
-  // The press itself: the stuck "Tunnel only" choice is cleared, and the machine is back on the Default.
-  expect(preferences.preference(DAEMON)).toBe('tunnel');
-  await interact(() => button?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })));
-  expect(preferences.chosen(DAEMON)).toBe(false);
-});
+    });
+    // The document-local list Connections holds (`connect.daemons`): one stable snapshot with the machine paired.
+    const held = {
+      daemons: [
+        {
+          daemon: DAEMON,
+          machine: 'a-host',
+          deviceId: 'd',
+          address: 'https://daemon.test',
+          carriers: [],
+          pairedAt: 1,
+          lastSelectedAt: 1,
+        },
+      ],
+      selected: DAEMON,
+    };
+    const daemons = { snapshot: () => held, subscribe: () => () => undefined };
+    const { Harness } = harness;
+    const Escape = carrierEscapeView(() => ({
+      preferences,
+      health: { state: () => outage, subscribe: () => () => undefined },
+      daemons: daemons as never,
+    }));
+    view = await mount(
+      <Harness>
+        <Escape />
+      </Harness>,
+    );
+    const button = view.container.querySelector('[data-carrier-escape-action]');
+    // "Tunnel only" is the one choice with its own words and its own way back: the one press goes to Relay.
+    expect(button?.textContent).toBe('Back to Relay');
+    expect(view.container.textContent).toContain('over “Tunnel only”');
+    // Words that hold whether the machine is off or this device's network blocks the tunnel: nobody knows which at that moment.
+    expect(view.container.textContent).toContain(
+      'a-host may be off or asleep, or something on this device’s network blocks the tunnel',
+    );
+    expect(view.container.textContent).not.toContain('says its tunnel is up');
+    expect(preferences.preference(DAEMON)).toBe('tunnel');
+    await interact(() =>
+      button?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })),
+    );
+    expect(preferences.preference(DAEMON)).toBe('relay');
+  });

@@ -21,7 +21,7 @@ export function startupModelArguments(model: string): readonly string[] {
  * waits on an `account/read` round trip to chatgpt.com, which can take up to fifteen seconds before it times out — so
  * the `/model` landed in a harness that could not run it yet: Codex parked it behind `Waiting for startup` and
  * replayed it later, or never, and the picker driver, which reads a bounded number of frames, saw an idle prompt and
- * failed the start with 'Codex did not reach a model list'. No observation budget fixes that, because the wait is the
+ * failed the start with 'Codex did not open its model list'. No observation budget fixes that, because the wait is the
  * network's, not the host's. `-c model_reasoning_effort=…` has no such window: Codex reads it as configuration before
  * it draws anything, and it is the form every relaunch already uses.
  *

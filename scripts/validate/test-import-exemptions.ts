@@ -27,6 +27,7 @@ import { wardenWorktreeTrashExemption } from './warden-worktree-trash-exemption.
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
 import { packStartPrinterExemption } from './pack-start-printer-exemption.ts';
 import { queuedLaunchExemption } from './queued-launch-exemption.ts';
+import { dddWithUlExemption } from './ddd-with-ul-exemption.ts';
 import { ulRealAsksExemption } from './ul-real-asks-exemption.ts';
 import { usageArchivedExemption } from './usage-archived-exemption.ts';
 import { valueWindowExemption } from './value-window-exemption.ts';
@@ -319,6 +320,15 @@ const ROWS: readonly Row[] = [
     ].includes(toPkg.name) &&
     (to === 'app' || to === 'tests'),
 
+  // An answer on an agenda item stands in the chat from the press on: that no draw is without it, or has it twice, is only true of the two REAL
+  // halves together (Agenda's outbox and the chat's join). One named test file of Conversation may reach that outbox.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-conversation' &&
+    inside(edge) === 'tests/unit/app/chat/chat-screen.test.tsx' &&
+    toPkg.name === '@ferretry/plugin-agenda' &&
+    to === 'app',
+
   // THIRD EXEMPTION: Gate's loosening judge decides what a remote device's import may put into effect, and the proof that one
   // import is ONE act on one passkey (C59 O5-10b) needs that judge over the REAL halves that write (Runtimes, Claude Code).
   // Only Gate's tests may load halves, and only through the generated daemon registry, never a half's own path.
@@ -466,6 +476,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => tailHostExemption(edge), // The Tail link's daemon end and the Tail host's own database, named in its own file
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half
   ({ edge }) => ulRealAsksExemption(edge), // UL's one integration file over the real Asks
+  ({ edge }) => dddWithUlExemption(edge), // ddd's one integration file with the real UL beside it
   ({ edge }) => wardenMoveApprovalExemption(edge), // One real Asks/Warden approval-race integration test
   ({ edge }) => wardenBootRecoveryExemption(edge), // Warden's boot handoff proof drives core's real boot job
   ({ edge }) => streamingRealRedactionExemption(edge), // Live replies' real-redaction test

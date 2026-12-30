@@ -196,6 +196,16 @@ export default definePlugin({
         audit: { record: FLEET_CONFIGURED },
         guard: { none: 'what became of the ask and whether a restart is needed' },
       }),
+      // The seconds after a yes: Undo puts the earlier values back (a passkey only when going back allows more), Keep ends the time.
+      route('POST /v1/config/asks/undo', {
+        naturallyIdempotent: 'an Undo is made once: a repeat finds it gone and changes nothing',
+        minimum: 'operator',
+        caller: 'person',
+        capability: FLEET_USE,
+        noStore: true,
+        audit: { record: FLEET_CONFIGURED },
+        guard: { none: 'what became of the change and whether a restart is needed; never a file’s text' },
+      }),
       // Simple mode's confirm: the plugins turning it on would stop and the ones it keeps (the CLI prints the same list).
       route('GET /v1/plugins/simple', {
         minimum: 'operator',

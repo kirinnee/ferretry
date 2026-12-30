@@ -6,17 +6,11 @@
  * what the daemon holds a moment later. What a ferret wrote (title, question, choices) goes in as one line each; the person's own words stay whole.
  * The grammar is `reply-part.ts`; the text of an answer is `deliveryText`; this file is the words that answer nothing and the way back to the person's words.
  */
-import {
-  askedLines,
-  cutAddedPart,
-  END_OF_WORDS,
-  NEEDS_PRESS,
-  NOTHING_ANSWERED,
-  oneLine,
-  sealWords,
-} from './reply-part.ts';
-import { optionIds } from './item-page.ts';
-import { readOwnerReply } from './agenda-reply.ts';
+import { askedLines, fencedWords, lineOf, NEEDS_PRESS, NOTHING_ANSWERED } from './reply-part.ts';
+import { type ItemPageBody, optionIds } from './item-page.ts';
+import { itemWords, needOf } from './item-words.ts';
+import type { AgendaAction } from './topics.ts';
+import { readOwnerReply, rewriteWords } from './agenda-reply.ts';
 
 /** One question of the item with its choices, as the person READ them. A form has several, every other item at most one. */
 export interface ReplyQuestion {
@@ -34,14 +28,14 @@ export interface ReplyItem {
 
 /** Words about an item that answer nothing. `needsPress`: only a press can allow it (permission, request, spec, design), and the text says so. */
 export function aboutItemText(item: ReplyItem, words: string, options?: { readonly needsPress?: boolean }): string {
-  const head = `The owner wrote about ^${item.id} (${oneLine(item.title)}):`;
+  const head = `The owner wrote about ^${item.id} (${lineOf(item.title)}):`;
   const nothing = `${NOTHING_ANSWERED}${options?.needsPress === true ? NEEDS_PRESS : '.'}`;
-  return [head, sealWords(words), '', ...askedLines(item), nothing].join('\n');
+  return [head, fencedWords(words), '', ...askedLines(item), nothing].join('\n');
 }
 
 /** The person's own words of a message alone (Edit, Take back): without the item, the question, the choices and our last lines. The text itself when it is no reply. */
 export function ownWordsOf(text: string): string {
-  // The reader cuts our part off itself, once: cutting here too would cut the person's own lines that look like it.
+  // The reader takes our part and our last line off itself, once: doing it here too would cut the person's own lines that look like them.
   const reply = readOwnerReply(text);
   if (reply === undefined || reply.parts.length === 0) return text;
   return reply.parts
@@ -51,24 +45,24 @@ export function ownWordsOf(text: string): string {
 }
 
 /**
- * The same message with other words of the person in it, the item kept (its head, the pick, the question and the choices stay); the new words
- * themselves when the text is no reply. A burst of several replies, and a board form with a note under its words, are not edited in place: the
- * text comes back as it was (the caller can ask first). `withOwnWords(t, ownWordsOf(t)) === t` for a reply of one part.
+ * The same message with other words of the person in it, the item kept (its head, the pick, the question and the choices stay, and so does the
+ * note of a form answered in words alone); the new words themselves when the text is no reply. The message is taken apart and written again from its
+ * parts, never searched for the old words. A reply of several parts (a burst, or an answer with a chat line after it) is not edited in place: the
+ * answer is `undefined`, never the old text back (a Save that changes nothing would say nothing); ask {@link canEditOwnWords} to offer no edit there.
+ * `withOwnWords(t, ownWordsOf(t)) === t` for every text of one reply.
  */
-export function withOwnWords(text: string, words: string): string {
-  const { above, tail } = cutAddedPart(text);
+export function withOwnWords(text: string, words: string): string | undefined {
   const reply = readOwnerReply(text);
   if (reply === undefined || reply.parts.length === 0) return words;
-  const only = reply.parts[0];
-  if (reply.parts.length > 1 || only === undefined || only.note !== undefined) return text;
-  const old = only.words;
-  const at = old === '' ? -1 : above.lastIndexOf(old);
-  const inline = /^\s*(?:[\^@]A[1-9]|\[)/u.test(above);
-  const head = at >= 0 ? above.slice(0, at) : `${above.trimEnd()}${inline ? ' ' : '\n'}`;
-  // The seal that stood after the old words goes with them; the new words are sealed only when nothing of ours follows them.
-  const after = tail.startsWith(`\n\n${END_OF_WORDS}`) ? tail.slice(END_OF_WORDS.length + 2) : tail;
-  const written = after === '' ? sealWords(words) : words;
-  return words === '' && after === '' ? head.trimEnd() : `${head}${written}${after}`;
+  if (words === ownWordsOf(text)) return text;
+  return rewriteWords(text, words);
+}
+
+/** Whether the words of this message can be edited in place: a text that is no reply, or one reply. Not a reply of several parts. */
+export function canEditOwnWords(text: string): boolean {
+  const reply = readOwnerReply(text);
+  if (reply === undefined || reply.parts.length === 0) return true;
+  return rewriteWords(text, ownWordsOf(text)) !== undefined;
 }
 
 /** What the outbox keeps beside an answer: the item as read, its round, and whom the machine will tell. Made by one function from the round on screen. */
@@ -115,4 +109,96 @@ export function readItemOf(shown: ShownRound): ReadItem {
     round: shown.round ?? 1,
     ...(shown.ferret === undefined ? {} : { ferret: shown.ferret }),
   };
+}
+
+/** The parts of an agenda a reply is about: what the page was written from (`AgendaRead.agenda`, its rounds with the actions asked in each). */
+export interface AgendaOfRound {
+  readonly premise: string;
+  readonly whereWeAre: string;
+  readonly context?: string | undefined;
+  readonly rounds: readonly { readonly action: AgendaAction }[];
+}
+
+/** The choices of a form field as the person pressed them: a pick is recorded by its label, a yes or no by Yes and No. */
+const fieldChoices = (field: Extract<AgendaAction, { type: 'form' }>['fields'][number]): ReplyQuestion['choices'] =>
+  field.type === 'yesno'
+    ? [
+        { id: 'Yes', label: 'Yes' },
+        { id: 'No', label: 'No' },
+      ]
+    : (field.options ?? []).map(option => ({ id: option.label, label: option.label }));
+
+/**
+ * THE ITEM OF A ROUND, made once from what the device and the machine both hold (the agenda document, its page, the title and the id): the
+ * question is the sentence the person sees as the question on the item's page (`itemWords(...).need`; the title when the page has none), never the
+ * whole premise; a choice's choices are the options of the round asked last, a form's questions are its fields' own, a Got it and a Later have a question
+ * and no choices. The text of a press written on the device and the one the machine writes agree because both call this.
+ */
+export function itemOfRound(
+  id: string,
+  title: string,
+  agenda: AgendaOfRound,
+  page?: Pick<ItemPageBody, 'overview' | 'need' | 'basis' | 'around' | 'idea' | 'leftOut'> | undefined,
+): ReplyItem {
+  const action = agenda.rounds.at(-1)?.action;
+  const need = itemWords({
+    premise: agenda.premise,
+    whereWeAre: agenda.whereWeAre,
+    context: agenda.context,
+    page,
+  }).need;
+  const ask = need ?? needOf(agenda.whereWeAre) ?? title;
+  const questions: readonly ReplyQuestion[] =
+    action?.type === 'choice'
+      ? [{ question: ask, choices: action.options.map(option => ({ id: option.id, label: option.label })) }]
+      : action?.type === 'form'
+        ? action.fields.map(field => ({ question: field.label, choices: fieldChoices(field) }))
+        : [{ question: ask, choices: [] }];
+  return { id: id.replace(/^[\^@]/u, ''), title, questions };
+}
+
+/** An ask that is no agenda (a permission, a plain question, an update), as far as a reply needs it. */
+export interface AskOfRow {
+  readonly id: string;
+  readonly title: string;
+  /** `permission`, `input`, `notice`, `choice`, and the like: what the row is. */
+  readonly kind: string;
+  /** The ask sentence the person saw beside the title. */
+  readonly why: string;
+  readonly options?: readonly { readonly label: string }[] | undefined;
+  readonly fields?:
+    | readonly { readonly label: string; readonly options?: readonly { readonly label: string }[] | undefined }[]
+    | undefined;
+}
+
+/**
+ * THE ITEM OF AN ASK THAT IS NO AGENDA: the question is the ask sentence (the title when it has none); the choices are its options, a permission's
+ * Approve and Reject, nothing for an update or a secret form (an input has no choices and no value: the part names the question only).
+ */
+export function itemOfAsk(ask: AskOfRow): ReplyItem {
+  const question = ask.why.trim() === '' ? ask.title : ask.why;
+  const fields = ask.fields ?? [];
+  const questions: readonly ReplyQuestion[] =
+    ask.kind === 'input'
+      ? [{ question, choices: [] }]
+      : fields.length > 0
+        ? fields.map(field => ({
+            question: field.label,
+            choices: (field.options ?? []).map(option => ({ id: option.label, label: option.label })),
+          }))
+        : [
+            {
+              question,
+              choices:
+                ask.options !== undefined && ask.options.length > 0
+                  ? ask.options.map(option => ({ id: option.label, label: option.label }))
+                  : ask.kind === 'permission'
+                    ? [
+                        { id: 'approve', label: 'Approve' },
+                        { id: 'reject', label: 'Reject' },
+                      ]
+                    : [],
+            },
+          ];
+  return { id: ask.id.replace(/^[\^@]/u, ''), title: ask.title, questions };
 }

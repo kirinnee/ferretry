@@ -13,7 +13,7 @@ import { createElement, useCallback, useEffect, useMemo, useRef, useState, useSy
 import { type LinkModePort, type PublishedCarriers, publishLinkMode } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { memberCarriers } from './carriers/member-carriers.ts';
-import { CarrierRouter, directAddresses } from './carriers/router.ts';
+import { CarrierRouter, daemonCarriers, directAddresses } from './carriers/router.ts';
 import { directNote } from './lib/direct-address.ts';
 import { bundledRelayDirectory, documentRelayDiscovery, relayReadFailed } from './discovery/hosted-relay.ts';
 import { ActiveCarrierCard } from './features/carrier/active-carrier-card.tsx';
@@ -48,6 +48,8 @@ import {
 } from './lib/connection-signals.ts';
 import type { ConnectionChoice } from './lib/connection.ts';
 import { IntroducerRegistry } from './lib/introducers.ts';
+import { checkTunnelFromHere } from './lib/tunnel-check.ts';
+import type { TunnelCheck } from './lib/tunnel-blocked.ts';
 import { readTunnelService, type TunnelServiceState } from './lib/tunnel-service.ts';
 import { keptTunnel, type TunnelSwitchState, TunnelSwitchStore } from './lib/tunnel-switch.ts';
 import { relayLineSaid, relayOffReason, withoutRelayBlame } from './lib/relay-off-by-choice.ts';
@@ -258,6 +260,16 @@ export function buildConnect(
     /** The clock `health.since` was read from: the outage view measures how long ago against the same one. */
     now: ports.now,
     daemons: ports.daemons,
+    /** Whether THIS device can open the tunnel this machine published, asked before "Tunnel only" is kept. */
+    checkTunnel: async (daemonId: string): Promise<TunnelCheck> => {
+      const paired = ports.daemons.get(daemonId);
+      const tunnel = paired === undefined ? undefined : daemonCarriers(paired).find(method => method.kind === 'tunnel');
+      return await checkTunnelFromHere(
+        { openSocket: ports.openSocket, after: ports.after },
+        tunnel?.kind === 'tunnel' ? tunnel : undefined,
+        daemonId,
+      );
+    },
   };
 }
 
@@ -268,7 +280,7 @@ export function buildConnectionsApp(
   /** The machine's tunnel switch and the WebRTC dialer: what the preference screen and the panel read (R635, R677). */
   live:
     | (Pick<Connect, 'tunnelSwitch' | 'webrtc'> &
-        Partial<Pick<Connect, 'health' | 'now' | 'stats'>> & {
+        Partial<Pick<Connect, 'health' | 'now' | 'stats' | 'checkTunnel'>> & {
           /** The stored pairings: whether a machine is paired over a relay alone decides if "Pair again" is ever offered. */
           readonly daemons?: Pick<Connect['daemons'], 'get'>;
         })
@@ -420,6 +432,10 @@ export function buildConnectionsApp(
               ? undefined
               : 'This machine has no tunnel yet.',
           tunnelPublished: published.heard() ? carriers.some(c => c.kind === 'tunnel') : undefined,
+          checkTunnel:
+            live?.checkTunnel === undefined
+              ? undefined
+              : () => live.checkTunnel?.(daemonId) ?? Promise.resolve({ ok: true as const }),
           tunnel:
             tunnelSwitch === undefined
               ? undefined
@@ -574,6 +590,7 @@ function DeviceConnection() {
         drops: connect.drops,
         linkMode: connect.linkMode,
         webrtc: connect.webrtc !== undefined,
+        checkTunnel: connect.checkTunnel,
       });
 }
 

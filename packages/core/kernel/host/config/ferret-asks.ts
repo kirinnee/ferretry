@@ -63,6 +63,9 @@ import {
   titleList,
 } from './plugin-switch-route.ts';
 import { configAccess } from './routes.ts';
+import { ferretUndo } from './ferret-undo.ts';
+import type { FerretUndoStore } from './ferret-undo-state.ts';
+import type { FerretUndoBodySchema } from '../../contract/ferret-undo.ts';
 
 /** The most asks that may wait on the machine at once, whoever made them. */
 export const MAX_OPEN = 10;
@@ -86,6 +89,8 @@ type AnswerBody = z.infer<typeof FerretAskAnswerBodySchema>;
 
 export interface FerretAsksSources extends PluginSwitchSources {
   store: FerretAsksStore;
+  /** What an Undo of a yes would put back, kept for a few seconds. */
+  undoStore: FerretUndoStore;
   /** Asks as bound now; absent while it is not serving: the card still stands in the app, only no item is made. */
   asks(): HeldRequestAsks | undefined;
   /** Who a ferret is and whether it is still there. */
@@ -109,6 +114,8 @@ export interface FerretAsks {
   list(): Promise<readonly FerretAskView[]>;
   /** A person's answer (Gate judges the caller for every file it would change, as a change in Settings is judged). */
   answer(body: AnswerBody): Promise<ApiResponse>;
+  /** The person's press of Undo or Keep on a change that was allowed (`ferret-undo.ts`). */
+  undo(body: z.infer<typeof FerretUndoBodySchema>): Promise<ApiResponse>;
   start(): () => void;
 }
 
@@ -215,6 +222,32 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
   const gone: { readonly view: FerretAskView; readonly atMs: number }[] = [];
   /** Asks whose ferret was not there, or whose file was busy, at one look: only one that is still so a while later leaves (a restart comes back in between). */
   const missing = new Map<string, number>();
+
+  /** What a yes changed is kept for a few seconds, and goes back by one press (and what can blind the app, by itself). */
+  const undoing = ferretUndo({
+    store: sources.undoStore,
+    access,
+    writer: () => sources.writer(),
+    admission: () => sources.admission(),
+    running: sources.running,
+    nowMs: () => sources.nowMs(),
+    after: (ms, fn) => sources.after(ms, fn),
+    changed: () => sources.changed(openCount()),
+    ended: (id, says) => {
+      const at = gone.findIndex(each => each.view.id === id);
+      const found = gone[at];
+      if (found !== undefined) gone[at] = { ...found, view: { ...found.view, says } };
+    },
+    // The word to the ferret that went back is owed like every other, once (its `sendId`), in a turn of its own.
+    told: async word => {
+      await inTurn(async () => {
+        if (!state.owed.some(other => other.sendId === word.sendId))
+          await save({ ...state, owed: [...state.owed, word].slice(-80) });
+        await tellOwed();
+      });
+    },
+    log: sources.log,
+  });
 
   /** One thing at a time: an ask, an answer and a look never see each other half done. */
   const inTurn = async <T>(act: () => Promise<T>): Promise<T> => {
@@ -796,6 +829,7 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
       return refuse(403, 'this daemon could not check what this caller may do, so nothing was changed', 'forbidden');
     if (!opened.allowed) return opened.response;
     const done: string[] = [];
+    const wroteEtag = new Map<string, string>();
     try {
       for (const file of files) {
         const verdict = access.judge(file.target, 'confirm');
@@ -808,6 +842,7 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
           .catch(() => undefined);
         if (wrote?.kind !== 'written') break;
         done.push(file.path);
+        wroteEtag.set(file.path, wrote.etag);
       }
     } finally {
       opened.end();
@@ -821,6 +856,23 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
       );
     }
     const left = files.map(file => file.path).filter(path => !done.includes(path));
+    const kept = await undoing.begin({
+      id: row.id,
+      wish: 'settings',
+      names: done.map(settingsFileTitle),
+      ids: [],
+      ferret: row.ferret,
+      ...(row.ferretName === undefined ? {} : { ferretName: row.ferretName }),
+      raisedAt: row.raisedAt,
+      files: files
+        .filter(file => done.includes(file.path))
+        .map(file => ({
+          path: file.path,
+          existed: !file.isNew,
+          before: file.before,
+          afterEtag: wroteEtag.get(file.path) ?? '',
+        })),
+    });
     if (left.length > 0) {
       await leave(
         row,
@@ -835,9 +887,12 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
         'config_conflict',
       );
     }
-    await leave(row, 'Allowed.', `The owner allowed your ask: ${changed(done)} as you asked.`, {
-      ends: 'approved',
-    });
+    await leave(
+      row,
+      kept.says === undefined ? 'Allowed.' : `Allowed. ${kept.says}`,
+      `The owner allowed your ask: ${changed(done)} as you asked.`,
+      { ends: 'approved' },
+    );
     sources.changed(openCount());
     await tellOwed();
     return jsonResponse({ outcome: 'allowed', restartNeeded: false });
@@ -906,6 +961,20 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
       }
       const did = JSON.parse(response.body) as PluginSwitchAnswer;
       const allowed = `The owner allowed your ask: ${names(row.asked)} ${row.asked.length === 1 ? 'is' : 'are'} turned ${row.to}`;
+      if (did.outcome === 'applied' && did.etag !== undefined)
+        await undoing.begin({
+          id: row.id,
+          wish: 'plugins',
+          names: row.ids.map(id => manifestOf(id)?.title ?? id),
+          ids: row.ids,
+          to: row.to,
+          ferret: row.ferret,
+          ...(row.ferretName === undefined ? {} : { ferretName: row.ferretName }),
+          raisedAt: row.raisedAt,
+          files: [
+            { path: PLUGINS_FILE, existed: file?.exists === true, before: file?.text ?? '', afterEtag: did.etag },
+          ],
+        });
       if (did.restartNeeded) {
         await save({
           ...state,
@@ -942,17 +1011,35 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
       await inTurn(async () => {
         const now = sources.nowMs();
         const rows: FerretAskView[] = [];
+        const undoable = await undoing.rows();
         for (const row of state.asks) {
           if (!mayRead(row)) continue;
           const files = await nowOf(row);
           // Nothing to draw: the next look takes it away and says why.
-          if (row.wish === 'plugins' || files.settings.some(file => file.lines.length > 0))
-            rows.push(viewOf(row, files));
+          if (row.wish === 'plugins' || files.settings.some(file => file.lines.length > 0)) {
+            const undo = row.phase === 'restart' ? undoable.find(each => each.entry.id === row.id) : undefined;
+            rows.push(undo === undefined ? viewOf(row, files) : { ...viewOf(row, files), undo: undo.undo });
+          }
         }
-        return [...rows, ...gone.filter(each => now - each.atMs < GONE_LISTED_MS).map(each => each.view)];
+        // What was allowed stays on its card for the seconds it can be taken back: the word of it carries the Undo line.
+        const word = gone
+          .filter(each => now - each.atMs < GONE_LISTED_MS)
+          .map(each => {
+            const undo = undoable.find(item => item.entry.id === each.view.id);
+            return undo === undefined ? each.view : { ...each.view, undo: undo.undo };
+          });
+        // After a restart of the daemon the earlier word is gone, the seconds still run.
+        const bare = undoable
+          .filter(
+            item => !state.asks.some(row => row.id === item.entry.id) && !word.some(each => each.id === item.entry.id),
+          )
+          .map(item => undoing.view(item));
+        return [...rows, ...word, ...bare];
       }),
+    undo: async body => await undoing.press(body),
     start: () => {
       running = true;
+      const stopUndo = undoing.start();
       const stop = sources.onFile(path => {
         const moved = (row: FerretAskRow): boolean =>
           row.wish === 'plugins' ? path === PLUGINS_FILE : row.changes.some(change => change.path === path);
@@ -961,6 +1048,7 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
       lookSoon();
       return () => {
         running = false;
+        stopUndo();
         stop();
         cancelLook?.();
       };

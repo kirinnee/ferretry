@@ -211,7 +211,7 @@ function QueueRowView({
   );
   // A reply keeps the item it is about: Edit changes the person's own words in it and nothing else.
   const edit = editOf(row.text, files);
-  const { words } = edit;
+  const words = edit?.words ?? '';
   const source = useMemo(
     () => ({ daemon: daemonConnection(row.daemonId), sessionId: row.ferretId }),
     [row.daemonId, row.ferretId],
@@ -260,7 +260,7 @@ function QueueRowView({
           </time>
         )}
       </p>
-      {editing ? (
+      {editing && edit !== undefined ? (
         <div className="fy-queue-edit">
           <textarea
             disabled={pending}
@@ -317,7 +317,7 @@ function QueueRowView({
           spinner={spinner}
         />
       ) : null}
-      {row.editable && !editing ? (
+      {row.editable && edit !== undefined && !editing ? (
         <div className="fy-queue-actions">
           <button
             className="fy-queue-action"

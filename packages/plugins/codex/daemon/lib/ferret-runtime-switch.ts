@@ -22,11 +22,12 @@ import { isAddressablePickerKey } from './pane-commands.ts';
 import {
   CodexModelPickerDriver,
   CodexPickerDriveError,
+  type CodexCursorKeyExpectation,
   type CodexPickerDrivePort,
   type CodexPickerKeyExpectation,
   type PickerSleeper,
 } from './picker-drive.ts';
-import { pickerStillShows } from './picker-screen.ts';
+import { pickerStillMarks, pickerStillShows } from './picker-screen.ts';
 import type { CodexPickerPanePort } from './ports.ts';
 import { CodexQuirkService } from './quirk-service.ts';
 
@@ -59,7 +60,11 @@ class FerretPickerPane implements CodexPickerPanePort {
  * different model.
  */
 export class VerifiedPickerTransport implements CodexPickerDrivePort {
-  constructor(private readonly transport: CodexPickerDrivePort) {}
+  constructor(
+    private readonly transport: CodexPickerDrivePort,
+    /** The pane's own keys, for a row no digit reaches. */
+    private readonly pane?: Pick<RuntimeSwitchPane, 'key'>,
+  ) {}
 
   async openPicker() {
     return await this.transport.openPicker();
@@ -77,6 +82,14 @@ export class VerifiedPickerTransport implements CodexPickerDrivePort {
     if (!pickerStillShows(frame.visible, expected))
       throw new CodexPickerDriveError('the Codex picker changed before the verified shortcut could be sent');
     await this.transport.sendKey(key, expected);
+  }
+
+  async sendCursorKey(key: 'Down' | 'Enter', expected: CodexCursorKeyExpectation): Promise<void> {
+    if (this.pane === undefined) throw new CodexPickerDriveError('this terminal cannot move through a Codex list');
+    const frame = await this.transport.readPane();
+    if (!pickerStillMarks(frame.visible, expected))
+      throw new CodexPickerDriveError('the Codex picker changed before the marked row could be chosen');
+    await this.pane.key(key);
   }
 }
 
@@ -115,7 +128,7 @@ export function codexRuntimeSwitch(
           catalog as Parameters<typeof fastModeFacts>[1],
         ),
       pickerDriver: (transport, sleeper: PickerSleeper) =>
-        new CodexModelPickerDriver(new VerifiedPickerTransport(transport), sleeper),
+        new CodexModelPickerDriver(new VerifiedPickerTransport(transport, pane), sleeper),
     },
     liveCatalog: options.choices,
   });
