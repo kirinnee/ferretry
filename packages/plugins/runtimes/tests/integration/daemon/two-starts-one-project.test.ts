@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { type FreshDaemon, startFreshDaemon } from '../../../plugins/runtimes/tests/support/fresh-daemon.ts';
-import { FY_COMMAND } from './support/real-daemon.ts';
+import { type FreshDaemon, startFreshDaemon } from '../../support/fresh-daemon.ts';
 
 /**
  * TWO FERRETS THE DAEMON STARTED ITSELF, in one registered folder (a REAL `fyd` on an empty home, the repository's fake `claude`, the REAL `fy`
@@ -10,6 +9,9 @@ import { FY_COMMAND } from './support/real-daemon.ts';
  * told of the first one's topic and of its like item, and its own item goes on that topic. A third works in another project.
  */
 setDefaultTimeout(240_000);
+
+/** The real `fy`, run as a program. */
+const FY_COMMAND: readonly string[] = [process.execPath, join(import.meta.dir, '../../../../../cli/bin/fy.ts')];
 
 let daemon: FreshDaemon;
 let bakery = '';
