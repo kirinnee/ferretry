@@ -55,7 +55,11 @@ export async function unseenFoot(card: RequestCard): Promise<UnseenFoot> {
       other: said(buttons.filter(each => !isLook(each) && !isFree(each))),
     };
   } finally {
-    await mounted.unmount();
-    clock.restore();
+    // The clock comes back also when the unmount throws, or every later row of the file would stand on a stopped one.
+    try {
+      await mounted.unmount();
+    } finally {
+      clock.restore();
+    }
   }
 }

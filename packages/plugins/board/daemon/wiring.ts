@@ -572,8 +572,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     await note(id, text, requestId);
     return true;
   };
+  const designStore = designStoreOf(kernel, serial);
   const leadLines = leadLinesWiring({
     kernel,
+    designs: designStore,
     file: defs.heldLines,
     asks,
     ferrets,
@@ -655,7 +657,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const designs = designWiring({
     above,
     items: () => !agendaOff(),
-    designs: designStoreOf(kernel, serial),
+    designs: designStore,
     ports: workPorts,
     host: service,
     spec: specs.service,

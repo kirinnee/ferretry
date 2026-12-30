@@ -135,6 +135,8 @@ export interface GateAdmissionDeps {
   readonly refused: (draft: AuditDraft) => void;
   /** Where a descriptor-declared record of an admitted call goes (`recorded`). */
   readonly recorded?: (draft: AuditDraft) => void;
+  /** Where the record of a change the daemon put back goes: done when its line stands, one line however often it comes (`AuditLog.recordOnce`). */
+  readonly recordedOnce?: (draft: AuditDraft) => Promise<void>;
   /** The kind of a config file named by its path under `config/` (the plugin that declares it), for a record. */
   readonly configKind?: (path: string) => string | undefined;
   /** The binary's name, for refusal sentences that name a command. */
@@ -332,11 +334,11 @@ export class GateAdmission implements Admission {
 
   /**
    * Told by the kernel when the daemon alone put a ferret-asked change back (`configReturnedDraft`): `fleet.configured`, the
-   * ask's id and the titles — never a value. Fired and forgotten like `recorded`.
+   * ask's id and the titles — never a value. Done when the line stands: the kernel forgets the change only then.
    */
-  configReturned(note: ConfigReturnNote): void {
+  async configReturned(note: ConfigReturnNote): Promise<void> {
     try {
-      this.deps.recorded?.(configReturnedDraft(note));
+      await this.deps.recordedOnce?.(configReturnedDraft(note));
     } catch {
       // The audit log reports its own failures; the file is already back.
     }
