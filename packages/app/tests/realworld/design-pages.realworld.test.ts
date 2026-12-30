@@ -456,9 +456,16 @@ test('in its item the answers stay in sight while the pages are read', async () 
       }
       if (line === 18) await shot(page, `item-${width}`);
     }
-    // What a press asks for stands over the answers, and they stay in sight with it.
+    // What a press asks for stands over the answers, and they stay in sight with it. Words for the ferret go in the ONE message box under
+    // the item (there is no box of its own in the note any more): the note says that box answers Change now, and the box is on the screen.
     await page.locator('[data-answer="change"]').click();
-    await page.locator('.fy-dock-note textarea').waitFor();
+    await page.locator('[data-ask-wanted="change"]').waitFor();
+    const box = page.locator('.fy-live-editor').filter({ visible: true }).last();
+    await box.waitFor();
+    const placed = await box.boundingBox();
+    expect((placed?.y ?? 9_999) + (placed?.height ?? 0), `the message box is in sight at ${width}`).toBeLessThanOrEqual(
+      page.viewportSize()?.height ?? 0,
+    );
     await free('Approve, with words to write');
     await shot(page, `item-change-${width}`);
   }
