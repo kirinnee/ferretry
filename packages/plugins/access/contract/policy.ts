@@ -23,6 +23,8 @@ export const NARROW = {
 export const AUDIT = {
   deviceRevoked: auditKind('device.revoked'),
   grantsChanged: auditKind('grants.changed'),
+  pairAsked: auditKind('pair-ask.asked'),
+  pairAskAnswered: auditKind('pair-ask.answered'),
   pairingCodeMinted: auditKind('pairing.code-minted'),
   pairingCodeRevoked: auditKind('pairing.code-revoked'),
   passkeyRegistered: auditKind('passkey.registered'),

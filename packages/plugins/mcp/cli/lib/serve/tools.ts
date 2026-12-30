@@ -906,7 +906,7 @@ const CONFIG_TOOLS: readonly McpToolDefinition[] = [
   },
 ];
 
-/** `plugin_ask` and `config_ask` (docs/config-files.md "A ferret asks for a plugin or a setting"): they change nothing; a person says yes or no on the request. */
+/** `plugin_ask`, `config_ask` and `pair_ask` (docs/config-files.md "A ferret asks for a plugin or a setting", docs/pairing.md "A ferret asks for a pairing"): they change nothing; a person says yes or no on the request. */
 const ASK_THE_OWNER_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'plugin_ask',
@@ -965,6 +965,32 @@ const ASK_THE_OWNER_TOOLS: readonly McpToolDefinition[] = [
         },
       },
       ['changes', 'why'],
+    ),
+  },
+  {
+    name: 'pair_ask',
+    description:
+      'Ask the owner to add a new device (a phone, a laptop) to this machine. Ask them first if they did not say limited or full. You never see a code: the owner makes it on their own screen, and you are told only that one was made, or that they said no. One open ask at a time; after a no, do not ask again today.',
+    inputSchema: object(
+      {
+        name: {
+          type: 'string',
+          maxLength: 40,
+          description: 'What to call the new device, as the owner said it: "anna\'s phone".',
+        },
+        rights: {
+          type: 'string',
+          enum: ['limited', 'full'],
+          description:
+            'limited: the device may use ferrets and look; full: everything this machine allows. The owner picks again on the request.',
+        },
+        why: {
+          type: 'string',
+          maxLength: 200,
+          description: 'One sentence for the owner: why this device is to be added.',
+        },
+      },
+      ['name', 'rights', 'why'],
     ),
   },
 ];

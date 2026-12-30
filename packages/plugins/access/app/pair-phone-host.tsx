@@ -15,31 +15,37 @@ import { distinctDaemonName } from '@ferretry/app';
 import { useCallback, useSyncExternalStore } from 'react';
 import { connectionRecord, pairingClientOf } from './daemon-scope.tsx';
 import { readGrants } from './features/settings/grants-api.ts';
+import type { PairAskHeld } from './features/settings/add-device-settings.tsx';
 import { mayPairPhone, PAIR_PHONE_DESCRIPTION, PairPhoneSheet } from './features/settings/pair-phone.tsx';
 import { useLayoutMode } from './shell-pairing.ts';
 
-/** Which machine's "Pair a phone" sheet is open, if any: a machine id, never a code. */
+/** Which machine's "Pair a phone" sheet is open, and the ferret's ask it answers when it does: ids and the ferret's words, never a code. */
+interface OpenSheet {
+  readonly daemon: string;
+  readonly ask?: PairAskHeld;
+}
+
 class PairPhoneRequests {
-  #open: string | null = null;
+  #open: OpenSheet | null = null;
   readonly #listeners = new Set<() => void>();
 
-  snapshot = (): string | null => this.#open;
+  snapshot = (): OpenSheet | null => this.#open;
 
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   };
 
-  open(daemon: string): void {
-    this.#set(daemon);
+  open(daemon: string, ask?: PairAskHeld): void {
+    this.#set(ask === undefined ? { daemon } : { daemon, ask });
   }
 
   close(): void {
     this.#set(null);
   }
 
-  #set(next: string | null): void {
-    if (next === this.#open) return;
+  #set(next: OpenSheet | null): void {
+    if (next?.daemon === this.#open?.daemon && next?.ask?.id === this.#open?.ask?.id) return;
     this.#open = next;
     for (const listener of this.#listeners) listener();
   }
@@ -85,14 +91,15 @@ export function PairPhoneHost({ ports }: { readonly ports: Pick<PasskeyPorts, 'c
   const snapshot = useSyncExternalStore(ports.daemons.subscribe, ports.daemons.snapshot, ports.daemons.snapshot);
   const phone = useLayoutMode() === 'drawer';
   const close = useCallback(() => pairPhoneRequests.close(), []);
-  const paired = open === null ? undefined : snapshot.daemons.find(candidate => candidate.daemon === open);
-  const client = open === null ? undefined : ports.client(open);
+  const paired = open === null ? undefined : snapshot.daemons.find(candidate => candidate.daemon === open.daemon);
+  const client = open === null ? undefined : ports.client(open.daemon);
   if (paired === undefined || client === undefined) return null;
   return (
     <PairPhoneSheet
       connection={connectionRecord(paired)}
       machineName={distinctDaemonName(paired, snapshot.daemons)}
       open
+      {...(open?.ask === undefined ? {} : { ask: open.ask })}
       presentation={phone ? 'sheet' : 'dialog'}
       onClose={close}
       createClient={async () => pairingClientOf(client)}
