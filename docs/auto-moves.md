@@ -76,6 +76,11 @@ that stands at its own question about the limit counts as resting when its trans
 stays where it is, the reason is recorded under Recent actions, and **no proposal is raised** for it (the owner already said
 the Warden may move it; what is in the way is not a question for them).
 
+A turn that runs is **not now**, and no failure: a message to a ferret on a full login is tried there first, so a look can meet it at work. Nothing is written or
+told, and the next look tries again. The wait for its jobs goes on over a short turn: under another limit (another reset, or one
+nobody knows), or after more than three minutes of work, it begins anew. After ten minutes of it the refusal is told like any other, so a ferret that hangs in a turn
+is not kept silent. A move you approved is always told.
+
 **The owner's off wins, right up to the move.** Both logins are read again immediately before the move, after the facts and
 jobs reads and after any jobs were stopped: a login taken out meanwhile turns the move into a proposal.
 

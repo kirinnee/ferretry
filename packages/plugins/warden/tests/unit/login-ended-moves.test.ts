@@ -854,7 +854,13 @@ describe('login_ended moves', () => {
   it('should give a roomier login more, and a login with no fresh reading nothing while a measured one can take it', () => {
     // Arrange
     const f = facts({
-      runtimes: [runtime('a'), runtime('b'), runtime('t')],
+      // The roomy login has two runtimes: what counts is the login.
+      runtimes: [
+        runtime('a'),
+        runtime('a2', { credential: { id: 'a-login', store: 'ferretry' } }),
+        runtime('b'),
+        runtime('t'),
+      ],
       credentials: [login('a-login', measured(0)), login('b-login', measured(50)), login('t-login')],
       tools: [tool('claude', true)],
     });
@@ -865,7 +871,7 @@ describe('login_ended moves', () => {
     for (let index = 0; index < 8; index += 1) {
       const pick = pickSpread(f.runtimes, f, placed);
       picks.push(pick?.name ?? '?');
-      placed.set(pick?.wrapper ?? '', (placed.get(pick?.wrapper ?? '') ?? 0) + 1);
+      placed.set(pick?.credential.id ?? '', (placed.get(pick?.credential.id ?? '') ?? 0) + 1);
     }
 
     // Assert: a (100 left) twice as often as b (50); the unmeasured t is never guessed at, so it gets none.
@@ -895,7 +901,7 @@ describe('login_ended moves', () => {
     for (let index = 0; index < 4; index += 1) {
       const pick = pickSpread(f.runtimes, f, placed);
       picks.push(pick?.name ?? '?');
-      placed.set(pick?.wrapper ?? '', (placed.get(pick?.wrapper ?? '') ?? 0) + 1);
+      placed.set(pick?.credential.id ?? '', (placed.get(pick?.credential.id ?? '') ?? 0) + 1);
     }
 
     // Assert
@@ -1301,7 +1307,9 @@ describe('a harness that EXITED on its dead login', () => {
 });
 
 describe('a login_ended ferret that is held is parked, never told, and resumed once its login is back', () => {
-  const recentlyMoved = (id: string): AutoMoveMemory => recordMove(EMPTY_AUTO_MOVE_MEMORY, id, NOW - 10 * 60_000);
+  /** Moved as often in the last hour as the settings allow by default. */
+  const recentlyMoved = (id: string): AutoMoveMemory =>
+    [30, 20, 10].reduce((memory, minutes) => recordMove(memory, id, NOW - minutes * 60_000), EMPTY_AUTO_MOVE_MEMORY);
   const parkedPhases = (r: Rig) => Object.values(ends(r)).map(end => `${end.ferret}:${end.phase}`);
 
   it('should park a ferret held by the hourly cap without a notice, keeping the first instant', async () => {
