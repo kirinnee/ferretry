@@ -42,7 +42,10 @@ describe('what the owner wrote to this ferret', () => {
 
   it('should say when the owner last wrote, typed to it or handed on by a part of Ferretry in their name', async () => {
     for (const change of [{}, { senderKind: 'human' }, { by: { kind: 'owner', feature: 'Agenda' } }])
-      should((await pendingFor(parts([], [row(change)]), FERRET)).owner).eql({ waits: false, lastAt: AT });
+      should((await pendingFor(parts([], [row({ ...change, attemptAt: AT })]), FERRET)).owner).eql({
+        waits: false,
+        lastAt: AT,
+      });
     should((await pendingFor(parts([queued({ sender: 'human', state: 'read' })], []), FERRET)).owner).eql({
       waits: false,
       lastAt: AT,
