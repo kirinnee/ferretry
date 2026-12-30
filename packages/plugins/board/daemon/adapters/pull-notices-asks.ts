@@ -9,6 +9,8 @@ export const isPullNoticeEntry = (entry: string): boolean => entry.startsWith(EN
 
 /** How many pull requests an item names. */
 const LISTED = 12;
+/** Room for the longest name of a repository, twice, and a title. */
+const LINE_LENGTH = 700;
 /** Quiet: it stands on the agenda and never buzzes a phone. */
 const URGENCY = 1;
 
@@ -20,7 +22,7 @@ const wordsOf = ({ about, lines }: OwnerItem) => {
   return about === 'merge'
     ? {
         title: `${count} ${waits} for your merge`,
-        why: 'The checks are green, and only you may merge here.',
+        why: 'The ferret has done its part. Only the merge is missing.',
         howToResolve: 'Open the pull request and merge it, or close it. A line goes away by itself.',
       }
     : {
@@ -46,12 +48,23 @@ export class PullNoticesAsks {
     for (const item of items) await this.one(item);
   }
 
+  /** Which of these pull requests an open item of this ferret's own names already. */
+  async namedBy(ferret: string, urls: readonly string[]): Promise<ReadonlySet<string>> {
+    const rows = await allRows(this.asks, { in: `ferret:${ferret}`, state: ['open'] });
+    const named = new Set<string>();
+    for (const row of rows.filter(each => each.raisedBy === 'agent')) {
+      const text = JSON.stringify((await this.asks.show(row.id)) ?? '');
+      for (const url of urls) if (names(text, url)) named.add(url);
+    }
+    return named;
+  }
+
   private async one(item: OwnerItem): Promise<void> {
     const key = boardKeyOf(entryOf(item));
     const [row] = (await this.asks.find({ key, state: [...ASK_STATES], limit: 1 })).rows;
     const latest = row === undefined ? undefined : await this.asks.show(row.id);
-    const lines = item.lines.map(each => `- ${clipAtWord(each.line, 300)}`);
-    if (latest !== undefined && latest.state !== 'open' && wasRead(latest, lines)) return;
+    const lines = item.lines.map(each => `- ${clipAtWord(each.line, LINE_LENGTH)}`);
+    if (latest !== undefined && latest.state !== 'open' && wasRead(latest, item, lines)) return;
     const hidden = lines.length - LISTED;
     const listed = [...lines.slice(0, LISTED), ...(hidden > 0 ? [`…and ${String(hidden)} more.`] : [])];
     const input = {
@@ -76,8 +89,21 @@ export class PullNoticesAsks {
 /** A task that got another title is no new line. */
 const withoutTitle = (line: string): string => line.replace(/ for “.*”/u, '');
 
-/** Whether a closed item had every line already. */
-const wasRead = ({ context }: AskFull, lines: readonly string[]): boolean => {
+/**
+ * Whether the owner closed the last one with every line on it. One the Board closed itself was read by nobody, and a line that came later is news, also when it
+ * says the same: the checks are red once more.
+ */
+const wasRead = ({ context, closeReason, closedAt }: AskFull, { lines }: OwnerItem, said: readonly string[]): boolean => {
+  if (closeReason === 'source-gone' || closedAt === undefined) return false;
   const read = new Set((context ?? '').split('\n').map(withoutTitle));
-  return lines.slice(0, LISTED).every(line => read.has(withoutTitle(line)));
+  return lines
+    .slice(0, LISTED)
+    .every((line, index) => read.has(withoutTitle(said[index] ?? '')) && Date.parse(line.at) <= Date.parse(closedAt));
+};
+
+/** Whether a text names this pull request: by its address, or as "PR #12". */
+const names = (text: string, url: string): boolean => {
+  const number = /\d+$/u.exec(url)?.[0] ?? '';
+  const isAddress = text.split(url).slice(1).some(rest => !/^\d/u.test(rest));
+  return isAddress || new RegExp(`\\b(?:PR|pull request) ?#?${number}(?!\\d)`, 'iu').test(text);
 };

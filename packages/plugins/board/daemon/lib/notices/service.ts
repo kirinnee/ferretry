@@ -45,6 +45,12 @@ const OWNER = 'owner';
 /** Who has the news that nobody took. */
 const NOBODY = 'nobody';
 
+/** One line before the owner. `at`: since when it stands there. */
+export interface OwnerLine extends PullNoticeLeft {
+  readonly url: string;
+  readonly at: string;
+}
+
 /**
  * One item before the owner. `merge`: pull requests that only wait for the owner's merge, on the item of the ferret that leads them; `nobody`: what no ferret took,
  * where no Warden keeps the list.
@@ -52,7 +58,7 @@ const NOBODY = 'nobody';
 export interface OwnerItem {
   readonly about: 'merge' | 'nobody';
   readonly lead?: string;
-  readonly lines: readonly PullNoticeLeft[];
+  readonly lines: readonly OwnerLine[];
 }
 
 /** What a notice needs of its task. */
@@ -88,6 +94,8 @@ export interface NoticesPorts {
   readonly nameOf: (ferret: string) => Promise<string>;
   /** How long a ferret at rest may leave a notice untaken. */
   readonly limitMs: () => number;
+  /** Which of these pull requests an open item of this ferret names already; `undefined`: nobody can tell now. */
+  readonly namedBy: (ferret: string, urls: readonly string[]) => Promise<ReadonlySet<string> | undefined>;
   /** Keeps exactly these items before the owner, and closes every other one of these. `false`: it was refused, and is tried again. */
   readonly items: (items: readonly OwnerItem[]) => Promise<boolean>;
   readonly mintSendId: () => string;
@@ -229,12 +237,14 @@ export class Notices implements PullNotices {
   }
 
   /** How the owner reads them, in the same order. */
-  private async forOwner(notices: readonly PullNotice[]): Promise<readonly PullNoticeLeft[]> {
+  private async forOwner(notices: readonly PullNotice[]): Promise<readonly OwnerLine[]> {
     const tasks = await this.tasksOf(notices);
     return notices.map(each => ({
       n: each.n,
       line: ownerLine(each, each.task === undefined ? undefined : tasks.get(each.task)?.title),
       since: each.since ?? each.openedAt,
+      url: each.url,
+      at: lastOf(each)?.at ?? each.openedAt,
     }));
   }
 
@@ -371,30 +381,38 @@ export class Notices implements PullNotices {
   }
 
   /** What only the owner is left for. */
-  private async left(): Promise<readonly PullNoticeLeft[]> {
+  private async left(): Promise<readonly OwnerLine[]> {
     const { open } = await this.ports.read();
     return await this.forOwner(open.filter(each => isWaiting(each) && lastOf(each)?.step === 'owner'));
   }
 
   /** One item for each lead whose pull requests wait for the owner's merge, and one for what nobody took. */
-  private async keepItems(left: readonly PullNoticeLeft[]): Promise<void> {
+  private async keepItems(left: readonly OwnerLine[]): Promise<void> {
     const merges = (await this.ports.read()).open.filter(isOwners);
     const hearers = await this.hearersOf(merges);
     // While nobody can tell whose they are, the items stay as they stand.
     if (merges.some(each => !hearers.has(each.n))) return;
-    const byLead = new Map<string | undefined, PullNoticeLeft[]>();
+    const byLead = new Map<string | undefined, OwnerLine[]>();
     for (const line of await this.forOwner(merges)) {
       const lead = hearers.get(line.n);
       byLead.set(lead, [...(byLead.get(lead) ?? []), line]);
     }
-    const items: readonly OwnerItem[] = [
-      ...[...byLead].map(([lead, lines]) => ({
-        about: 'merge' as const,
-        ...(lead === undefined ? {} : { lead }),
-        lines,
-      })),
-      ...(left.length === 0 ? [] : [{ about: 'nobody' as const, lines: left }]),
-    ];
+    const items: OwnerItem[] = [];
+    for (const [lead, lines] of byLead) {
+      if (lead === undefined) {
+        items.push({ about: 'merge', lines });
+        continue;
+      }
+      // The ferret has asked for this merge itself: one thing stands before the owner once.
+      const named = await this.ports.namedBy(
+        lead,
+        lines.map(each => each.url),
+      );
+      if (named === undefined) return;
+      const others = lines.filter(each => !named.has(each.url));
+      if (others.length > 0) items.push({ about: 'merge', lead, lines: others });
+    }
+    if (left.length > 0) items.push({ about: 'nobody', lines: left });
     const say = JSON.stringify(items);
     if (say !== this.itemsSay && (await this.ports.items(items))) this.itemsSay = say;
   }

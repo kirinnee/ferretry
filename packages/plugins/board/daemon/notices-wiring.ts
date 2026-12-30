@@ -55,6 +55,18 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
   const items = new PullNoticesAsks(needs.asks);
   /** Why the owner's items were last refused: said once, and tried again at each beat. */
   let refused: string | undefined;
+  const asked = async <Answer>(work: () => Promise<Answer>): Promise<Answer | undefined> => {
+    try {
+      const answer = await work();
+      refused = undefined;
+      return answer;
+    } catch (error) {
+      const why = String(error);
+      if (why !== refused) needs.diagnostics.warn(`the items about pull requests could not be kept: ${why}`);
+      refused = why;
+      return undefined;
+    }
+  };
   return new Notices({
     serial: needs.serial,
     read: async () => await kept.read(),
@@ -95,18 +107,12 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
     },
     nameOf: async ferret => await new FerretsNames(needs.ferrets).nameOf(ferret),
     limitMs: () => needs.takeWithin() * 60_000,
-    items: async wanted => {
-      try {
+    namedBy: async (ferret, urls) => await asked(async () => await items.namedBy(ferret, urls)),
+    items: async wanted =>
+      (await asked(async () => {
         await items.keep(wanted);
-        refused = undefined;
         return true;
-      } catch (error) {
-        const why = String(error);
-        if (why !== refused) needs.diagnostics.warn(`the items about pull requests could not be kept: ${why}`);
-        refused = why;
-        return false;
-      }
-    },
+      })) === true,
     mintSendId: () => `board-notice-${needs.kernel.ids.mint('notice')}`,
     now: () => clock.now() as string,
     bin: 'fy',

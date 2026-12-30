@@ -29,6 +29,7 @@ const world = (folder = new MemoryStateFolder()) => {
   let minted = 0;
   const conversation = fakeConversation();
   const store = new StubAsksV2Store();
+  store.at = () => new Date(time.ms).toISOString() as never;
   const plain = store.view('board');
   const refuses = { asks: false };
   const asks = {
@@ -86,7 +87,17 @@ const world = (folder = new MemoryStateFolder()) => {
   const owner = async (id: AskId | undefined): Promise<void> => {
     await store.view('agenda').answer(id as AskId, { effect: 'done' }, { requestId: 'got-it', by: 'host' });
   };
-  return { owner, folder, said, conversation, ferrets, notices, pass, sent, items, refuses };
+  /** An item the lead writes itself. */
+  const asksItself = async (title: string): Promise<void> => {
+    await store.view(LEAD).raise(
+      {
+        ...{ kind: 'notice', title, why: 'It is ready.', raisedBy: 'agent', urgency: 2 },
+        about: { kind: 'ferret', ref: LEAD },
+      } as never,
+      { requestId: `own-${title}` },
+    );
+  };
+  return { asksItself, owner, folder, said, conversation, ferrets, notices, pass, sent, items, refuses };
 };
 
 describe('a pull request that waits for its lead', () => {
@@ -172,6 +183,43 @@ describe('a pull request nobody takes, with no Warden there', () => {
     await pass(4);
     expect(items()).toHaveLength(1);
     expect(items()[0]?.context).toMatch(/^- \[Pull request 12 of acme\/app\]\(https:\S+\) for “Board store” \w.*\.$/u);
+  });
+
+  it.each(['the owner read it', 'the Board closed it itself'])('should stand there anew when it is so again: %s', async how => {
+    const { notices, ferrets, pass, items, owner } = world();
+    for (const id of [LEAD, BOSS])
+      ferrets.add({ id, state: 'stopped', cause: { kind: 'completed', at: new Date(START).toISOString() } as never });
+    const isRed = [look({ task: 'F1' }, [seen('red')])];
+    await notices.reconcile(isRed);
+    await pass(4);
+    if (how === 'the owner read it') await owner(items()[0]?.id);
+    await pass(1);
+    expect(items()).toHaveLength(how === 'the owner read it' ? 0 : 1);
+    await notices.reconcile([look({ task: 'F1' }, [])]);
+    await pass(1);
+    expect(items()).toEqual([]);
+    await notices.reconcile(isRed);
+    await pass(4);
+    expect(items().map(each => each.title)).toEqual(['A pull request waits and no ferret took it']);
+  });
+
+  it('should leave out a merge its lead asks for on an item of its own, and say it once that is closed', async () => {
+    const { notices, pass, items, owner, asksItself, refuses, said } = world();
+    const waits = (pull: number) => look({ task: 'F1' }, [seen('owner-merge', 'head-1', { waitsFor: 'owner' })], pull);
+    await asksItself('May I merge PR #1?');
+    await asksItself('Look at https://github.com/acme/app/pull/2 please');
+    await notices.reconcile([1, 2, 11, 21].map(waits));
+    await pass(1);
+    const lines = () =>
+      items().flatMap(each => (each.raisedBy === 'daemon' ? (each.context ?? '').match(/request \d+/gu) : []));
+    expect(lines()).toEqual(['request 11', 'request 21']);
+    refuses.asks = true;
+    await pass(1);
+    expect(said.filter(each => each.includes('could not be kept'))).toHaveLength(1);
+    refuses.asks = false;
+    await owner(items().find(each => each.title.includes('PR #1'))?.id);
+    await pass(1);
+    expect(lines()).toEqual(['request 1', 'request 11', 'request 21']);
   });
 
   it('should name twelve of many on the item', async () => {

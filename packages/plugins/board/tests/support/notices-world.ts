@@ -44,6 +44,9 @@ export const noticesWorld = (
     items: [] as readonly OwnerItem[],
     itemWrites: 0,
     isItemRefused: false,
+    /** The pull requests an open item of their lead names. */
+    named: new Set<string>(),
+    isAgendaAway: false,
   };
   const make = (): Notices =>
     new Notices({
@@ -94,6 +97,8 @@ export const noticesWorld = (
       },
       nameOf: async ferret => `:${ferret}`,
       limitMs: () => 10 * MINUTE,
+      namedBy: async (_ferret, urls) =>
+        world.isAgendaAway ? undefined : new Set(urls.filter(each => world.named.has(each))),
       items: async items => {
         world.itemWrites += 1;
         if (!world.isItemRefused) world.items = items;
