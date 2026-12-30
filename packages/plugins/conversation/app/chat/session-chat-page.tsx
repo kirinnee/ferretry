@@ -386,6 +386,7 @@ export function SessionChatPage({
   const aboutItem = useRef(ask?.about);
   aboutItem.current = ask?.about;
   const sendForm = answerForm ?? besideBox?.answer?.send;
+  const onDraft = askId === undefined ? besideBox?.onWords : ask?.onDraft;
   const plainApi = useMemo(() => composerApi(client), [client]);
   const onSent = useCallback(() => {
     setPinSignal(signal => signal + 1);
@@ -861,7 +862,7 @@ export function SessionChatPage({
                             placeholder: besideBox.says ?? 'Or say what you want instead',
                             answering: besideBox.title,
                           })}
-                    {...(ask?.onDraft === undefined ? {} : { onDraftChange: ask.onDraft })}
+                    {...(onDraft === undefined ? {} : { onDraftChange: onDraft })}
                     onSent={onSent}
                     // Only a message gets here: an answer goes through `onFormSend`, and the Inbox is told nothing of it.
                     {...(ask?.onReplied === undefined ? {} : { onInChat: ask.onReplied })}

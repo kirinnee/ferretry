@@ -248,6 +248,8 @@ export interface ConversationItemAtBox {
   readonly answer?: { readonly send: () => void; readonly takes: (words: string) => boolean };
   /** The items as they stand on the screen, one or more: words that are no answer go as a message that carries them all. */
   readonly about: readonly [WaitingItem, ...WaitingItem[]];
+  /** Told what stands in the box, at every change of it: what several items ask is read only once he writes. */
+  readonly onWords?: (words: string) => void;
 }
 
 /**

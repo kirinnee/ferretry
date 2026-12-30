@@ -4,7 +4,8 @@
  * - WHAT IS TYPED IS THE REPLY TO THEM, by itself (the owner, 2026-12-29: "it always writes to chat. but if we have an agenda, it is automatically a
  *   reply to agenda, with all info and choices of the agenda included"). It always carries every item that waits. An item is ANSWERED by it, and sleeps,
  *   only when it is surely that question he answered: it is known to be the only one (`alone`), a question of the ferret's own that is no heavy one, and it
- *   stood there unchanged when he began to write (`cameOver`). In every other case all stay open and the ferret reads what the words are for.
+ *   stood there unchanged when he began to write (`cameAt`). In every other case all stay open and the ferret reads what the words are for.
+ *   One item is read as the chat opens, for its buttons; of several nothing is, until he writes (`useWaitingTexts`).
  * - THE ANSWERS OF THE ONE ITEM THAT WAITS stand right on the box, under its question in one line that opens it: only while it is the ONLY one
  *   (`alone`), only what the ferret asks for itself (`answeredInChat`), and only one to three plain answers (`plainAnswers`, the item page's rule).
  *   A press goes out the item page's own way (`use-give-answer.ts`), under the version that was drawn. A question that changed meanwhile is refused by
@@ -21,7 +22,7 @@
 import { ChevronRight, X } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { answeredInChat, saysHeavy, titleSaysHeavy, type WaitingItem } from '@ferretry/core-asks/contract/v2';
-import type { AskRow } from '../../../contract/index.ts';
+import type { AskFull, AskRow } from '../../../contract/index.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useFootFull } from '../../hooks/use-foot-room.ts';
 import { useAskedAnew } from '../../hooks/use-asked-anew.ts';
@@ -29,8 +30,9 @@ import { useFresh } from '../../hooks/use-fresh.ts';
 import { useGiveAnswer } from '../../hooks/use-give-answer.ts';
 import { forgetKept, peekKept } from '../../hooks/use-kept.ts';
 import { useMayAnswer } from '../../hooks/use-may-answer.ts';
+import { useWaitingTexts, type WaitingText } from '../../hooks/use-waiting-texts.ts';
 import { onwardTo } from '../../hooks/use-next-item.ts';
-import { takesWords } from '../../lib/agenda-round.ts';
+import { type AgendaRound, takesWords } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { choiceSent, NOT_SURE, refusedLine } from '../../lib/answer-words.ts';
 import { askAnswers, FORM_ANSWER_LIMIT } from '../../lib/ask-answer.ts';
@@ -56,6 +58,7 @@ export type ItemAtBox = (
         readonly says?: string;
         readonly answer?: { readonly send: () => void; readonly takes: (words: string) => boolean };
         readonly about: readonly [WaitingItem, ...WaitingItem[]];
+        readonly onWords?: (words: string) => void;
       }
     | undefined,
 ) => void;
@@ -94,8 +97,25 @@ function Rested({ children }: { readonly children: ReactNode }) {
 /** Items whose answers were put away here, by the words they asked with: written anew, they stand here again. */
 const putAway = new Map<string, string>();
 
-/** What stood in the chat's box when an item came to ask what it asks now, for this page load. Words that begin with it were written for something else. */
-const cameOver = new Map<string, { readonly asked: string; readonly words: string; readonly more: boolean }>();
+/** Since when an item stands here ALONE with what it asks now, on the page's own clock. Words begun before were written for something else. */
+const cameAt = new Map<string, { readonly asked: string; readonly at: number }>();
+
+/** What an item asks now, in one line that changes with it; `undefined` until it was read. */
+const askedNow = (title: string, shown: AskFull | undefined, ready: AgendaRound | undefined): string | undefined =>
+  ready === undefined ? shown && `${title} ${shown.version}` : askedOf(title, ready);
+
+/**
+ * The item as a message carries it. A press alone counts where another part of the program asks (known from its row, read or not), where it gives a
+ * right, while a yes waits on it, and in a round that takes no words.
+ */
+const aboutOf = (row: AskRow, shown: AskFull | undefined, ready: AgendaRound | undefined): WaitingItem => ({
+  item: itemOnScreen(shown ?? row, ready),
+  ...(needsPress(row, shown, ready) || (ready !== undefined && !takesWords(row.raisedBy, ready))
+    ? { needsPress: true }
+    : {}),
+});
+const needsPress = (row: AskRow, shown: AskFull | undefined, ready: AgendaRound | undefined): boolean =>
+  !answeredInChat(row) || (shown !== undefined && !answeredInChat(shown)) || actsWait(itemActsOf(ready));
 
 function Answers({
   runtime,
@@ -170,12 +190,7 @@ function Answers({
     if (wrong !== undefined) onRefused({ title, message: wrong });
   }, [wrong]);
 
-  const asked =
-    shown === undefined || (agenda && ready === undefined)
-      ? undefined
-      : ready === undefined
-        ? `${title} ${shown.version}`
-        : askedOf(title, ready);
+  const asked = shown === undefined || (agenda && ready === undefined) ? undefined : askedNow(title, shown, ready);
   const anew = useAskedAnew({
     id: row.id,
     asked,
@@ -225,7 +240,7 @@ function Answers({
     (away && !sending) ||
     (ready !== undefined && !roundIsOpen(ready));
   /** It gives a right, or another part of the program asks: read in its item first. A spec that waits on it is read there before its yes too. */
-  const pressOnly = shown !== undefined && (!answeredInChat(shown) || actsWait(itemActsOf(ready)));
+  const pressOnly = needsPress(row, shown, ready);
   /** The one question here that may be answered away from its item. */
   const answersHere =
     alone &&
@@ -262,22 +277,28 @@ function Answers({
   const full = useFootFull(content, !hidden);
   // Words are an answer to what a ferret asks itself, in its own round; an older kind of question takes a press.
   const inWords = ready !== undefined && takesWords(shown?.raisedBy, ready);
-  const takes = answersHere && inWords && ![title, ...choices.map(choice => choice.label)].some(titleSaysHeavy);
+  const takes =
+    answersHere &&
+    inWords &&
+    ![
+      title,
+      // Every question of a form with its choices, and every step of a to-do.
+      ...itemOnScreen(shown ?? row, ready).questions.flatMap(({ question, choices: each }) => [
+        question,
+        ...each.map(choice => choice.label),
+      ]),
+      ...(itemPageOf(ready)?.steps ?? []).flatMap(step => [step.text, step.detail ?? '']),
+    ].some(titleSaysHeavy);
   useEffect(() => {
-    if (asked === undefined || cameOver.get(awayKey)?.asked === asked) return;
-    const box = composerQuoteTarget(daemonFerretScope({ daemonId: daemon }, ferret));
-    cameOver.set(awayKey, { asked, words: box?.draft().trim() ?? '', more: box?.holdsMore?.() === true });
-  }, [asked, awayKey, daemon, ferret]);
+    if (!alone || asked === undefined) cameAt.delete(awayKey);
+    else if (cameAt.get(awayKey)?.asked !== asked) cameAt.set(awayKey, { asked, at: performance.now() });
+  }, [alone, asked, awayKey]);
   /** Asked at the press: few enough for an answer, and begun under the question that stands there now. */
   const isAnswer = useRef((_words: string): boolean => false);
   isAnswer.current = words => {
-    const before = cameOver.get(awayKey);
-    return (
-      before !== undefined &&
-      words.length <= FORM_ANSWER_LIMIT &&
-      (before.words === '' || !words.startsWith(before.words)) &&
-      !(before.more && chatBox()?.holdsMore?.() === true)
-    );
+    const came = cameAt.get(awayKey);
+    const begun = chatBox()?.begunAt?.();
+    return came !== undefined && begun !== undefined && begun > came.at && words.length <= FORM_ANSWER_LIMIT;
   };
   const sendWords = useRef((): void => undefined);
   sendWords.current = () => {
@@ -288,10 +309,7 @@ function Answers({
     go(said, words => reply(ready, { type: 'words', text: words }, { said: words }));
   };
   // Told by its content, never by its identity: the list is a new one at every drawing of the chat.
-  const about = JSON.stringify({
-    item: itemOnScreen(shown ?? row, ready),
-    ...(pressOnly || (ready !== undefined && !inWords) ? { needsPress: true } : {}),
-  } satisfies WaitingItem);
+  const about = JSON.stringify(aboutOf(row, shown, ready));
   useEffect(() => {
     onWaits(row.id, {
       out,
@@ -353,12 +371,27 @@ function Answers({
   );
 }
 
-/** An item that was not read yet: a reply to it carries its title alone. */
-const unread = (row: AskRow): Waits => ({ out: false, stands: false, about: { item: itemOnScreen(row) } });
+/** One of several items, or one that was not read yet: until its text is there a reply carries its title alone. */
+const waitsOf = (daemon: string, row: AskRow, text?: WaitingText): Waits => {
+  const ready = text !== undefined && 'round' in text ? text.round : undefined;
+  const shown = text !== undefined && 'ask' in text ? text.ask : undefined;
+  const away = putAway.get(`${daemon}/${row.id}`);
+  const asked = askedNow(plainTitle(shown?.title ?? row.title), shown, ready);
+  return {
+    out:
+      (away !== undefined && (asked === undefined || asked === away)) ||
+      (shown !== undefined && shown.state !== 'open') ||
+      (ready !== undefined && !roundIsOpen(ready)),
+    stands: false,
+    about: aboutOf(row, shown, ready),
+  };
+};
 
 /** What the empty box says in grey: under answers that can be pressed it is the chat's own line for words in their place. */
 const saysOf = (waits: number, stands: boolean): string | undefined =>
   stands ? undefined : waits === 1 ? 'Answer this item' : `Answer these ${waits} items`;
+
+const NONE: readonly AskRow[] = [];
 
 export function ChatAnswers({
   runtime,
@@ -400,7 +433,26 @@ export function ChatAnswers({
   }, []);
   // A press is not on this device yet and its item has left the list: it stands here until it is known how the press ended.
   const shown = busy === undefined || rows.some(row => row.id === busy.id) ? rows : [busy, ...rows];
-  const waits = rows.map(row => known.get(row.id) ?? unread(row)).filter(({ out }) => !out);
+  const daemon = runtime.connection.daemonId;
+  const several = rows.length > 1;
+  /** Words stand in the box: told by it at every change, and asked when a second item comes. */
+  const [writing, setWriting] = useState(false);
+  const onWords = useCallback((words: string): void => setWriting(words.trim() !== ''), []);
+  useEffect(() => {
+    if (several) onWords(composerQuoteTarget(daemonFerretScope({ daemonId: daemon }, ferret))?.draft() ?? '');
+  }, [several, onWords, daemon, ferret]);
+  // Words written while several wait are for any of them, also for the one that is left.
+  const together = several ? rows.map(row => row.id).join(' ') : '';
+  useEffect(() => {
+    for (const id of together.split(' ')) cameAt.delete(`${daemon}/${id}`);
+  }, [together, daemon]);
+  const texts = useWaitingTexts(runtime, several ? rows : NONE, writing);
+  const waits = rows
+    .map(
+      row =>
+        (several && row.id !== busy?.id ? undefined : known.get(row.id)) ?? waitsOf(daemon, row, texts.get(row.id)),
+    )
+    .filter(({ out }) => !out);
   const only = waits.length === 1 ? waits[0] : undefined;
   const answer = only?.answer;
   const says = saysOf(waits.length, only?.stands === true);
@@ -414,9 +466,10 @@ export function ChatAnswers({
       about: [first, ...others],
       ...(says === undefined ? {} : { says }),
       ...(answer === undefined ? {} : { answer }),
+      ...(several ? { onWords } : {}),
     });
     return () => itemAtBox(undefined);
-  }, [told, says, answer, itemAtBox]);
+  }, [told, says, answer, several, onWords, itemAtBox]);
   return (
     <>
       {/* It stands although the item is gone (closed or answered elsewhere meanwhile), until he has seen it. */}
@@ -428,7 +481,7 @@ export function ChatAnswers({
           </button>
         </p>
       )}
-      {shown.map(row => (
+      {(several ? shown.filter(row => row.id === busy?.id) : shown).map(row => (
         <Answers
           alone={alone || row.id === busy?.id}
           ferret={ferret}

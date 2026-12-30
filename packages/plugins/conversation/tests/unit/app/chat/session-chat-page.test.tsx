@@ -582,10 +582,13 @@ describe('SessionChatPage', () => {
     expect(aboutOf(leaves('/compact', true))).toBeUndefined();
     // Several wait: every one of them goes along, with files alone too.
     const other = { item: { id: 'A6', title: 'Which pot?', questions: [] }, needsPress: true };
-    run(() => slot().itemAtBox({ title: 'Roses or ferns?, Which pot?', about: [{ item }, other] }));
+    const onWords = () => undefined;
+    run(() => slot().itemAtBox({ title: 'Roses or ferns?, Which pot?', about: [{ item }, other], onWords }));
+    expect(page.root.findByType(Composer).props.onDraftChange, 'told when he writes').toBe(onWords);
     for (const words of ['the roses', ''])
       expect([referencesOf(leaves(words)), aboutOf(leaves(words))]).toEqual([['A5', 'A6'], { item, others: [other] }]);
     run(() => slot().itemAtBox(undefined));
+    expect(page.root.findByType(Composer).props.onDraftChange).toBeUndefined();
     expect(page.root.findByType(Composer).props.formLeaves, 'nothing waits: a plain message').toBeUndefined();
     // The item's own page: a command under it is words, a long text a message about it.
     const under = draw({ ask: { id: 'A3', about: { item }, most: 10, answerForm: () => undefined } });
