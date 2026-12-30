@@ -136,6 +136,41 @@ export function lastTurnOf(rows: readonly Row[]): LastTurn | undefined {
   return undefined;
 }
 
+/** What a piece of a rollout says last of a turn, where in the file that stands, and which turn it calls cut off last. */
+export interface TurnWords {
+  readonly last?: LastTurn;
+  /** The byte the last word's line begins at. */
+  readonly at: number;
+  readonly cut?: string;
+}
+
+/** Reads {@link TurnWords} off the bytes of a rollout that begin at `start`; a line that is not a record says nothing. */
+export function turnWords(bytes: Uint8Array, start: number): TurnWords {
+  const decoder = new TextDecoder();
+  let last: LastTurn | undefined;
+  let at = start;
+  let cut: string | undefined;
+  for (let end = bytes.length; end > 0 && (last === undefined || cut === undefined); ) {
+    const begin = bytes.lastIndexOf(NEWLINE, end - 1) + 1;
+    const line = decoder.decode(bytes.subarray(begin, end));
+    end = begin - 1;
+    // Most lines are long and name no turn: only one that says the word is parsed.
+    if (!TURN_WORD.test(line)) continue;
+    const rows = rolloutRows(line);
+    const word = lastTurnOf(rows);
+    if (word === undefined) continue;
+    if (last === undefined) {
+      last = word;
+      at = start + begin;
+    }
+    if (word === 'aborted') cut = `${String(rows[0]?.timestamp)} ${String(rows[0]?.payload.turn_id)}`;
+  }
+  return { ...(last === undefined ? {} : { last }), at, ...(cut === undefined ? {} : { cut }) };
+}
+
+const NEWLINE = 0x0a;
+const TURN_WORD = /"(?:task_started|task_complete|turn_aborted)"/u;
+
 /** Whether the newest turn of a rollout still runs: started, ended (either way), or `undefined` when it has none. */
 export function lastTurnWord(rows: readonly Row[]): 'started' | 'ended' | undefined {
   const last = lastTurnOf(rows);

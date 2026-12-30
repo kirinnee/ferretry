@@ -7,6 +7,7 @@ import {
   MAX_SUBAGENT_DEPTH,
   rolloutRows,
   subagentsOf,
+  turnWords,
   type RolloutReader,
 } from '../../daemon/lib/background-work.ts';
 
@@ -148,6 +149,20 @@ describe('a rollout’s last word about its turns', () => {
     expect(lastTurnWord(rolloutRows(text(started, aborted)))).toBe('ended');
     expect(lastTurnOf(rolloutRows(text(started, aborted, started)))).toBe('started');
     expect(lastTurnOf([])).toBeUndefined();
+  });
+
+  test('stands at the byte its line begins at, beside the last turn that was cut off', () => {
+    const cut = JSON.stringify({ timestamp: 'T1', type: 'event_msg', payload: { type: 'turn_aborted', turn_id: 'a' } });
+    const said = line('response_item', { type: 'message', text: 'é says "task_complete"' });
+    const before = text(started, cut);
+    const bytes = new TextEncoder().encode(`${before}${text(started, said)}{"type":"event_msg","payload":{"type":"task_comp`);
+    const at = Buffer.byteLength(before);
+
+    expect(turnWords(bytes, 0)).toEqual({ last: 'started', at, cut: 'T1 a' });
+    // A piece from the middle of the file: its first line is a rest of one and says nothing, and places count from the file's start.
+    expect(turnWords(bytes.subarray(3), 1_003)).toEqual({ last: 'started', at: 1_000 + at, cut: 'T1 a' });
+    expect(turnWords(new TextEncoder().encode(text(said)), 50)).toEqual({ at: 50 });
+    expect(turnWords(new Uint8Array(), 0)).toEqual({ at: 0 });
   });
 
   test('leaves out a line that is not a record, such as one being written', () => {

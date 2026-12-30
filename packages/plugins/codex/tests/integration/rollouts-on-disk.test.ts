@@ -462,36 +462,83 @@ describe('G162 Codex rollouts: transcriptBytes is a windowed, unmasked byte hand
     expect(await at(event('task_started'), said('x'.repeat(700 * 1024)))).toBe('after-turn');
   });
 
-  test('a turn that began before this launch died with its process, so its start does not say that a turn runs', async () => {
-    const w = await world();
-    await w.rollouts.launched(w.specOf('f1'));
-    const target = join(w.agent('f1'), 'sessions', 'rollout-a.jsonl');
-    const event = (type: string): string => line('event_msg', { type });
-    const before = `${header('native-a', w.agent('f1'))}${event('task_started')}${said('é')}`;
-    const resumed = async (conversation: string) =>
+  describe('what the log alone proves of a running turn', () => {
+    const LAUNCH = '11111111-2222-4333-8444-555555555555';
+    const event = (type: string, turn_id = 't'): string => line('event_msg', { type, turn_id });
+
+    /** A ferret resumed on `native-a` when its rollout held `before`; `at` writes what this launch added and reads the log. */
+    async function resumed(before: string, launch: { readonly id?: string; readonly conversation?: string } = {}) {
+      const w = await world();
+      const text = `${header('native-a', w.agent('f1'))}${before}`;
+      const target = join(w.agent('f1'), 'sessions', 'rollout-a.jsonl');
+      await w.rollouts.launched(w.specOf('f1'), 'native-a', LAUNCH);
       await w.port.write(
         CODEX_LAUNCH_SETTINGS,
         {
           format: 1,
-          rollout: { conversation, position: Buffer.byteLength(before) },
+          launchId: launch.id ?? LAUNCH,
+          rollout: { conversation: launch.conversation ?? 'native-a', position: Buffer.byteLength(text) },
           sections: { 'permission-mode': HASH, 'fixed-layer': HASH, settings: HASH, hooks: HASH },
         },
         F1,
       );
-    const at = async (...rows: string[]) => {
-      await writeFile(target, `${before}${rows.join('')}`);
-      return await w.rollouts.queueGate(F1);
-    };
-    expect(await at()).toBe('after-turn');
-    await resumed('native-a');
-    expect(await at()).toBeUndefined();
-    expect(await at(said('words'))).toBeUndefined();
-    expect(await at(event('task_started'))).toBe('after-turn');
-    expect(await at(event('task_started'), event('turn_aborted'))).toBe('shut');
-    expect(await at(event('task_started'), said('x'.repeat(700 * 1024)))).toBe('after-turn');
-    // The place belongs to one conversation: for another one the whole file is judged.
-    await resumed('native-b');
-    expect(await at()).toBe('after-turn');
+      const at = async (...rows: string[]) => {
+        await writeFile(target, `${text}${rows.join('')}`);
+        const { written: _written, ...log } = await w.rollouts.turnLog(F1);
+        return log;
+      };
+      return { ...w, at };
+    }
+
+    test('a start of this launch runs; one an earlier process left without an end died with it', async () => {
+      const { at } = await resumed(`${event('task_started')}${said('é')}`);
+      expect(await at()).toEqual({});
+      expect(await at(said('words'))).toEqual({});
+      expect(await at(event('task_started'))).toEqual({ gate: 'after-turn', runs: true });
+      expect(await at(event('task_started'), event('task_complete'))).toEqual({});
+      expect(await at(event('task_started'), event('turn_aborted', 'x'))).toEqual({
+        gate: 'shut',
+        cut: '2026-10-20T09:00:00.000Z x',
+      });
+      // Its next turn runs already, and the cut before it is still named.
+      expect(await at(event('task_started'), event('turn_aborted', 'x'), event('task_started'))).toEqual({
+        gate: 'after-turn',
+        runs: true,
+        cut: '2026-10-20T09:00:00.000Z x',
+      });
+    });
+
+    test('a launch whose record does not say where it began proves nothing: the screen decides with the log, as before', async () => {
+      for (const launch of [{ id: '99999999-2222-4333-8444-555555555555' }, { conversation: 'native-b' }]) {
+        const { at } = await resumed('', launch);
+        expect(await at(event('task_started'))).toEqual({ gate: 'after-turn' });
+      }
+    });
+
+    test('a turn that wrote more than the window since its start is still known, and one longer than the second look only guessed', async () => {
+      const w = await world();
+      await w.rollouts.launched(w.specOf('f1'));
+      const target = join(w.agent('f1'), 'sessions', 'rollout-a.jsonl');
+      const long = `${header('native-a', w.agent('f1'))}${event('task_started')}${said('x'.repeat(700 * 1024))}`;
+      await writeFile(target, long);
+      expect(await w.rollouts.turnLog(F1)).toMatchObject({ gate: 'after-turn', runs: true });
+      await writeFile(target, `${long}${said('y'.repeat(700 * 1024))}`);
+      expect(await w.rollouts.turnLog(F1)).toMatchObject({ gate: 'after-turn', runs: true });
+      w.rollouts.forget(F1);
+      await writeFile(target, `${long}${said('y'.repeat(17 * 1024 * 1024))}`);
+      const { written: _written, ...guess } = await w.rollouts.turnLog(F1);
+      expect(guess).toEqual({ gate: 'after-turn' });
+    });
+
+    test('a log that is silent for ten minutes proves nothing any longer, and does again with its next line', async () => {
+      const w = await resumed('');
+      expect(await w.at(event('task_started'))).toMatchObject({ runs: true });
+      w.time.ms = Date.now() + 11 * 60_000;
+      expect(await w.rollouts.turnLog(F1)).toMatchObject({ gate: 'after-turn' });
+      expect((await w.rollouts.turnLog(F1)).runs).toBeUndefined();
+      w.time.ms = Date.now();
+      expect(await w.at(event('task_started'), said('words'))).toMatchObject({ runs: true });
+    });
   });
 
   test('the last turn is named from the rollout, and nothing is said once the file or its ownership record cannot be read', async () => {

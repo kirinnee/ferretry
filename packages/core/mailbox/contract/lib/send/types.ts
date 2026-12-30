@@ -1,5 +1,5 @@
 import type { SendDisposition } from '../../protocol-names.ts';
-import type { FerretSummary, HarnessQueueGate } from '@ferretry/core-ferrets/contract';
+import type { FerretSummary, HarnessTurnLog } from '@ferretry/core-ferrets/contract';
 import type { SessionHealth, SessionStatus } from '../../ferret-types.ts';
 import type { SessionId } from '../../session-id.ts';
 import type { SendLedger, SendNoticeOwed, SendPath, SendRecord, SendSenderKind, SendSettlement } from '../../stores.ts';
@@ -254,8 +254,8 @@ export interface SendTerminal {
    * held a moment and goes as one turn. Absent: it does not. Reads only.
    */
   sendsNow?(id: SessionId): Promise<boolean>;
-  /** What the harness's own queue does with a message handed to it now (Ferrets' `queueGate`, Codex). Absent: it has none. Reads only. */
-  queueGate?(id: SessionId): Promise<HarnessQueueGate | undefined>;
+  /** What the harness's own log says of its turn, and so what its queue does with a message now (Ferrets' `turnLog`, Codex). Reads only. */
+  turnLog?(id: SessionId): Promise<HarnessTurnLog>;
 }
 
 /** Where a send's fate is decided, told each time a transport finishes so it can look. */

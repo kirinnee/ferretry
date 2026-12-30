@@ -4,7 +4,7 @@ import { targetRef } from '@ferretry/core-vault/contract';
 import type {
   Harness,
   HarnessDeliveryFailure,
-  HarnessQueueGate,
+  HarnessTurnLog,
   RunnerDeliveryFailure,
 } from '../../../../contract/index.ts';
 import { FakeRunnerFailure, ferretId } from '../../../../contract/testing/index.ts';
@@ -233,14 +233,20 @@ describe('harness-refusals: interrupt presses the HARNESS’s stop key, only und
   });
 
   describe('a harness whose own log says that a turn runs (Codex shows no work while it writes its answer)', () => {
-    /** An idle-looking pane, and a log that answers `said` in turn (the last one for ever). */
-    async function writing(...said: (HarnessQueueGate | undefined)[]) {
+    const RUNS: HarnessTurnLog = { gate: 'after-turn', runs: true, cut: 'an older one' };
+    const CUT: HarnessTurnLog = { gate: 'shut', cut: 'this one' };
+    const ENDED: HarnessTurnLog = { cut: 'an older one' };
+
+    /** An idle-looking pane whose text moves at every read, and a log that answers `said` in turn (the last one for ever). */
+    async function writing(...said: HarnessTurnLog[]) {
       const f = await running({}, 'auto');
       f.harness.turnStop = { key: 'Escape', safeWhenIdle: false };
       f.runner.working = false;
-      const reads: (HarnessQueueGate | undefined)[] = [];
-      (f.harness as { queueGate?: Harness['queueGate'] }).queueGate = async () => {
-        const now = said[Math.min(reads.length, said.length - 1)];
+      let lines = 0;
+      f.runner.lastScreen = async () => `line ${(lines += 1)}`;
+      const reads: HarnessTurnLog[] = [];
+      (f.harness as { turnLog?: Harness['turnLog'] }).turnLog = async () => {
+        const now = said[Math.min(reads.length, said.length - 1)] ?? {};
         reads.push(now);
         return now;
       };
@@ -248,26 +254,46 @@ describe('harness-refusals: interrupt presses the HARNESS’s stop key, only und
     }
 
     test('is pressed once, and is stopped when the log says that the turn was cut off', async () => {
-      const f = await writing('after-turn', 'after-turn', 'after-turn', 'shut');
+      const f = await writing(RUNS, RUNS, RUNS, CUT);
       expect(await f.seam.interrupt()).toEqual({ ok: true, value: { pressed: true, working: false, turn: 'stopped' } });
       expect(f.runner.pressed).toEqual([{ handle: f.handle, key: 'Escape' }]);
       expect(f.runner.stops.map(entry => entry.stop)).toEqual([{ key: 'Escape', whenIdle: false, turnRuns: true }]);
       expect(f.reads).toHaveLength(4);
     });
 
+    test('is stopped as well when the next turn began before the log was read again: the cut is new since the key', async () => {
+      const f = await writing(RUNS, { ...RUNS, cut: 'this one' });
+      expect(await f.seam.interrupt()).toMatchObject({ value: { pressed: true, turn: 'stopped' } });
+      const now = await writing(RUNS, { ...RUNS, cut: 'this one' });
+      expect((await now.seam.stopActive?.())?.ok).toBe(true);
+    });
+
+    test('does not run when neither its log nor its screen moves after the key, whatever an unfinished log says', async () => {
+      const f = await writing(RUNS);
+      f.runner.lastScreen = async () => 'the same screen';
+      expect(await f.seam.interrupt()).toMatchObject({ value: { pressed: true, turn: 'ended' } });
+      expect((await f.seam.stopActive?.())?.ok).toBe(true);
+
+      const grows = await writing(RUNS);
+      grows.runner.lastScreen = async () => 'the same screen';
+      let written = 0;
+      (grows.harness as { turnLog?: Harness['turnLog'] }).turnLog = async () => ({ ...RUNS, written: (written += 1) });
+      expect(await grows.seam.interrupt()).toMatchObject({ value: { pressed: true, turn: 'runs' } });
+    });
+
     test('is not called stopped when the turn came to its own end, nor for one read of the log that failed', async () => {
-      const ended = await writing('after-turn', undefined);
+      const ended = await writing(RUNS, ENDED);
       expect(await ended.seam.interrupt()).toMatchObject({ value: { pressed: true, turn: 'ended' } });
-      const failed = await writing('after-turn', undefined, 'shut');
+      const failed = await writing(RUNS, {}, CUT);
       expect(await failed.seam.interrupt()).toMatchObject({ value: { pressed: true, turn: 'stopped' } });
     });
 
     test('still runs when the log never says that it ended, or when the key was withheld; still one key at most', async () => {
-      const f = await writing('after-turn');
+      const f = await writing(RUNS);
       expect(await f.seam.interrupt()).toMatchObject({ value: { pressed: true, turn: 'runs' } });
       expect(f.runner.pressed).toHaveLength(1);
 
-      const prompt = await writing('after-turn');
+      const prompt = await writing(RUNS);
       prompt.runner.stopTurn = async () => ({ pressed: false, working: false });
       expect(await prompt.seam.interrupt()).toMatchObject({ value: { pressed: false, turn: 'runs' } });
       prompt.runner.stopTurn = async () => ({ pressed: false, working: false, questionOpen: true });
@@ -277,12 +303,12 @@ describe('harness-refusals: interrupt presses the HARNESS’s stop key, only und
       });
     });
 
-    test('a log that names no running turn, and an unattended caller, leave the screen to decide as before', async () => {
-      for (const said of ['shut', undefined] as const) {
+    test('a log that proves no running turn, and an unattended caller, leave the screen to decide as before', async () => {
+      for (const said of [CUT, ENDED, {}, { gate: 'after-turn' }] as const) {
         const f = await writing(said);
         expect(await f.seam.interrupt()).toEqual({ ok: true, value: { pressed: false, working: false } });
       }
-      const f = await writing('after-turn');
+      const f = await writing(RUNS);
       expect(await f.seam.interrupt({ refuseOverPrompt: true })).toEqual({
         ok: true,
         value: { pressed: false, working: false },
@@ -291,11 +317,11 @@ describe('harness-refusals: interrupt presses the HARNESS’s stop key, only und
     });
 
     test('a send-now presses there too, and its words wait for the log: a turn that goes on takes none', async () => {
-      const f = await writing('after-turn', 'after-turn', 'shut');
+      const f = await writing(RUNS, RUNS, CUT);
       expect((await f.seam.stopActive?.())?.ok).toBe(true);
       expect(f.runner.pressed).toHaveLength(1);
 
-      const on = await writing('after-turn');
+      const on = await writing(RUNS);
       expect(await on.seam.stopActive?.()).toEqual({ ok: false, error: { refused: 'turn_runs' } });
       expect(on.runner.pressed).toHaveLength(1);
     });
@@ -370,6 +396,7 @@ test('decision 18: the seam offers deliver, queue (U3), interrupt, transcript an
     'processIdentity',
     'queue',
     'queueGate',
+    'turnLog',
     'replyPane',
     'sendProtocol',
     'sendsNow',
