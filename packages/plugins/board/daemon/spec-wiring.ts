@@ -60,6 +60,7 @@ export interface SpecWiringPorts {
     | 'show'
     | 'close'
     | 'closeIfRevision'
+    | 'readAgenda'
     | 'topicFields'
     | 'topicEnd'
     | 'setTopicAutonomy'

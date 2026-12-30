@@ -109,6 +109,7 @@ import {
   withSpecDecision,
 } from './spec-rules.ts';
 import { withBeside, type WorkHost, type WorkPorts } from './stage-service.ts';
+import { type SeenNow, seenSentence } from './seen-words.ts';
 import { stagedWork } from './stage-rules.ts';
 import { isStandingTopic, JOINED_TOPIC_NOTE, STANDING_TOPIC_NOTE, topicWordDue } from './topic-word-rule.ts';
 import { wholeOfTheFour } from './unseen.ts';
@@ -192,6 +193,8 @@ export interface SpecAsks {
   raised(entry: string): Promise<boolean>;
   /** The id of the OPEN agenda an entry raised, when there is one: the one agenda that is the owner's yes to that version of that spec. */
   open(entry: string): Promise<string | undefined>;
+  /** Where the owner sees that open agenda now; `undefined`: it stands alone, or there is none. */
+  seen(entry: string): Promise<SeenNow | undefined>;
   /**
    * Takes the entry's open agenda back, so that no yes can be given to it any more, and answers its id; `undefined` when none is open.
    * `'busy'`: the owner is answering it, or it was changed just now, and it was left as it is.
@@ -435,13 +438,21 @@ export class SpecService {
     return specBytes(text) <= MAX_WORK_SPEC_BYTES ? text : withAdded(markdown, []);
   }
 
-  /** The answer with the next step in it, for a ferret whose plan was just taken: "at work" alone was read as "build it yourself". */
+  /**
+   * The answer with the next step in it, for a ferret. Its plan was just taken: "at work" alone was read as "build it yourself". Its plan waits for the
+   * owner: whether they see it now, and what to do when no item shows it.
+   */
   private async withNext(
-    done: { readonly task: Task; readonly response: WorkSpecResponse },
+    done: { readonly task: Task; readonly response: WorkSpecResponse; readonly version: number },
     caller: BoardCaller,
   ): Promise<WorkSpecResponse> {
-    if (caller.kind !== 'ferret' || done.response.approval.state !== 'approved' || done.task.work.stage !== 'work')
-      return done.response;
+    if (caller.kind !== 'ferret') return done.response;
+    if (done.response.approval.state === 'waiting-owner') {
+      const { id } = done.task;
+      const seen = await this.asks.seen(specEntry(id, done.version)).catch(() => undefined);
+      return { ...done.response, next: seenSentence(id, seen) };
+    }
+    if (done.response.approval.state !== 'approved' || done.task.work.stage !== 'work') return done.response;
     const next = await this.effects.nextStep?.(done.task, caller.ferret).catch(() => undefined);
     return next === undefined ? done.response : { ...done.response, next };
   }
@@ -693,7 +704,7 @@ export class SpecService {
     if (done.current && done.stopped.length > 0) await this.effects.pause?.(done.stopped);
     await this.asks.withdraw(specEntry(done.task.id, done.version - 1), 'superseded').catch(() => undefined);
     if (done.current) await this.ensureAsks(done.task, caller);
-    return done.response;
+    return await this.withNext(done, caller);
   }
 
   /**

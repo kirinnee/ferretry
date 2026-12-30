@@ -116,6 +116,7 @@ describe('the answer to a plan that was taken at once', () => {
     expect((await written({ loop: 'yes' }, { kind: 'owner' })).answer.next).toBeUndefined();
     const waiting = (await written({ loop: 'yes', autonomy: 'ask' })).answer;
     expect(waiting.approval.state).not.toBe('approved');
-    expect(waiting.next).toBeUndefined();
+    // Of no rounds: only that the question is up, once.
+    expect(waiting.next).toBe('Raise no second question about it.');
   });
 });

@@ -1204,7 +1204,8 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
     `onItemOnly`, waits for the next item. The
     answer of a command that closes such an item says which yes no open item shows now, and how to show it again.
   - **Words press nothing:** an answer in words to the item makes its questions rest (the machine refuses a yes) until the ferret writes the item again, or the owner
-    presses "Show the button now" (`POST /v1/agendas/:id/show-button`). After a day without a word from the ferret the question stands alone.
+    presses "Show the button now" (`POST /v1/agendas/:id/show-button`). After a day without a word from the ferret the question stands alone; for one raised with
+    `onItemOnly` the plugin that raised it says it sooner (the Board: [board.md](board.md)).
   - A read says `hung` (what stands on it), `on` (the item it stands on) and `rests`. Where a question stands is kept in the key ledger (`raise_keys`, names that begin with
     `#`, which no caller can use), so an older program shows each question alone, as it always did.
 - **A yes has one place.** A spec or a design that waits for the owner is only read in every item but the one that asks: there it says "Version 4

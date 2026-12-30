@@ -18,6 +18,7 @@ import type {
   OpenTaskAsk,
   TaskAskReader,
 } from '../lib/board/index.ts';
+import type { SeenNow } from '../lib/work/seen-words.ts';
 
 /** Every raise key the board makes starts with its plugin id; the board reads and closes only keys in its own namespace. */
 const BOARD_KEY_NAMESPACE = 'board.';
@@ -43,6 +44,12 @@ export const seenOnItemOf = async (
   if (ferret === undefined || !items()) return {};
   const leads = ((await above?.(ferret).catch(() => [])) ?? []).slice(0, MAX_ABOVE);
   return { onItemOnly: true, ...(leads.length === 0 ? {} : { alsoOn: [...leads] }) };
+};
+/** Where the owner sees an open question for a yes now; `undefined`: it stands alone, in sight. One that rests is seen by nobody. */
+export const seenNow = async (asks: Pick<AsksApiV2, 'readAgenda'>, question: string): Promise<SeenNow | undefined> => {
+  const read = await asks.readAgenda?.(AskIdSchema.parse(question));
+  if (read?.on !== undefined && read.rests !== true) return { item: read.on };
+  return read?.onItemOnly === true ? 'nowhere' : undefined;
 };
 /** The entry a raise key names; empty for a key that is not the board's. */
 export const entryOfKey = (key: string): string => (isBoardKey(key) ? key.slice(BOARD_KEY_NAMESPACE.length) : '');

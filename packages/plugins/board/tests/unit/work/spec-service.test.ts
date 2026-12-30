@@ -109,6 +109,19 @@ describe('SpecService.write', () => {
     should(task.worldBlocks?.[0]?.note).containEql('spec:F1:v1');
   });
 
+  it('should tell the ferret whether the owner sees the question now; the owner who writes it, and one whose Asks is away, hear nothing of it', async () => {
+    const record = triage();
+    const next = async (options: Parameters<typeof workWorld>[1], caller: BoardCaller = LEAD) =>
+      (await workWorld([atSpec(record)], options).spec.write(F1, { markdown: spec(record) }, caller)).next;
+
+    should(await next({ seen: 'nowhere' })).startWith(
+      'The owner does NOT see it yet: no open item of yours names &F1.',
+    );
+    should(await next({ seen: { item: 'A12' } })).containEql('on the item ^A12');
+    should(await next({ openFails: 'asks is away' })).equal('Raise no second question about it.');
+    should(await next({ seen: 'nowhere' }, OWNER)).equal(undefined);
+  });
+
   it('should store a plan without the template’s remarks to its writer, and with the writer’s own', async () => {
     const record = triage();
     const goal = "<!-- The owner's own words. -->\nStay signed in\n<!-- asked twice -->";
@@ -966,6 +979,17 @@ describe('SpecService.supersede', () => {
     should(task.history.at(-1)).containEql({ type: 'note' });
     should(world.raised.withdrawn).deepEqual(['spec:F1:v1']);
     should(world.raised.approvals).have.length(1);
+  });
+
+  it('should tell the lead who changed the plan that the owner does not see the new version yet, and still what to re-triage', async () => {
+    const record = triage();
+    const child = boardTask({ id: F2, parent: { id: F1 }, assignee: 'child', work: { kind: 'make', stage: 'work' } });
+    const world = workWorld([approved(record), child], { seen: 'nowhere' });
+
+    const answer = await world.spec.supersede(F1, { words: 'use sqlite after all' }, LEAD);
+
+    should(answer.next).startWith('The owner does NOT see it yet: no open item of yours names &F1.');
+    should(answer.retriage).deepEqual([{ id: 'F2' }]);
   });
 
   it('should only note who to stop when no pause hook is there, and take the new text when one is given', async () => {
