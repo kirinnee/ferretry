@@ -354,17 +354,45 @@ describe('every other helper of the harness never holds a move', () => {
     ['a tool server', 'node /opt/run-commands-mcp/index.js'],
     ['the tools server', 'fy mcp serve'],
   ] as const)
-    for (const command of ['./release.sh', 'python import-all.py'])
-      it(`should hold for ${command}, which ${name} runs through a shell`, async () => {
+    for (const [shape, command, below] of [
+      ['a shell that stays', './release.sh', ["/bin/sh -c './release.sh'", '/bin/sh ./release.sh']],
+      ['a shell that gave its place to the script', './release.sh', ['/bin/sh ./release.sh']],
+      ['a shell that stays', 'python import-all.py', ["/bin/sh -c 'python import-all.py'", 'python import-all.py']],
+      ['a shell it keeps open', 'python import-all.py', ['bash --norc', 'python import-all.py']],
+    ] as const)
+      it(`should hold for ${command}, which ${name} runs through ${shape}`, async () => {
         const seen = await look([
           [200, PANE, server, PIPED],
-          [201, 200, `bash -c '${command}'`],
-          [202, 201, command],
+          ...below.map((argv, at): Row => [201 + at, 200 + at, argv]),
         ]);
         should(seen.goes).be.false();
         should(seen.reasons.join('\n')).containEql(command);
         should(seen.reasons.join('\n')).not.containEql(server);
       });
+
+  it('should not hold for a shell a tool server keeps open and runs nothing in', async () => {
+    const tree: readonly Row[] = [
+      [200, PANE, 'node /opt/run-commands-mcp/index.js', PIPED],
+      [201, 200, 'bash --norc'],
+    ];
+    should(await look(tree)).match(FREE);
+  });
+
+  it('should not hold for the fresh tools server below an old one, when a package puts a script before it', async () => {
+    const tree: readonly Row[] = [
+      [200, PANE, 'fy mcp serve', PIPED],
+      [201, 200, '/bin/bash -e /nix/store/abc-ferretry/bin/fy mcp serve'],
+    ];
+    should(await look(tree)).match(FREE);
+  });
+
+  it('cannot tell a program with no shell to be seen from the server’s own helper: the declared limit of this rule', async () => {
+    const tree: readonly Row[] = [
+      [200, PANE, 'node /opt/run-commands-mcp/index.js', PIPED],
+      [201, 200, 'python import-all.py'],
+    ];
+    should(await look(tree)).match(FREE);
+  });
 
   for (const [name, starter] of [
     ['npm', 'npm exec @acme/search-mcp@latest'],
@@ -377,9 +405,15 @@ describe('every other helper of the harness never holds a move', () => {
       const tree: readonly Row[] = [
         [200, PANE, starter, PIPED],
         [201, 200, 'sh -c search-mcp'],
-        [202, 201, 'node /home/user/.npm/_npx/1/node_modules/.bin/search-mcp'],
+        // The file a package manager writes for a program is itself a script of the shell.
+        [202, 201, '/bin/sh /home/user/.cache/dlx/1/node_modules/.bin/search-mcp'],
+        [203, 202, 'node /home/user/.cache/dlx/1/node_modules/search-mcp/index.js'],
       ];
       should(await look(tree)).match(FREE);
+      // What the started server then runs through a shell of its own is work again.
+      const works = await look([...tree, [204, 203, '/bin/sh ./release.sh']]);
+      should(works.goes).be.false();
+      should(works.reasons.join('\n')).containEql('./release.sh');
     });
 
   it('should hold for the shell of a package manager that was given a script to run, not a package', async () => {

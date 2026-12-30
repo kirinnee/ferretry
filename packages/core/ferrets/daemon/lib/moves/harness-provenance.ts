@@ -175,7 +175,7 @@ const PACKAGE_STARTERS: Readonly<Record<string, readonly string[] | undefined>> 
   bun: ['x'],
 };
 
-/** Whether a row is a package manager starting ONE program: the shell below it is that program's own, not a command for the ferret. */
+/** Whether a row is a package manager starting ONE program: the shells below it are that program's own, not commands for the ferret. */
 function startsAPackage(row: ProcRow | undefined): boolean {
   if (row === undefined) return false;
   const words = wordsOf(row);
@@ -189,15 +189,29 @@ function startsAPackage(row: ProcRow | undefined): boolean {
   return verb !== undefined && verbs.includes(verb);
 }
 
+/** A shell that waits for commands and runs none of its own: what stands below it is a command somebody gave it. */
+const isIdleShell = (row: ProcRow | undefined): boolean =>
+  row !== undefined && isShell(row.argv) && verdictOf(row) === 'safe_to_kill';
+
 /**
  * Whether what a tool server started is work FOR THE FERRET, which its server must not hide: anything that would leave something half
- * done, and a shell handed a command the gate would hold for anywhere else, one nobody knows included. A program the server
- * starts with no shell and nobody knows cannot be told from its own helper (a browser): it stays the server's.
+ * done, and whatever a SHELL runs that the gate would hold for anywhere else, a script nobody knows included. A shell handed one
+ * command often gives its place to it: `bash -c './release.sh'` stands in the table as `/bin/sh ./release.sh`, so a shell that runs a
+ * file is a command like one that was handed text. A program with no shell to be seen that nobody knows cannot be told from the
+ * server's own helper (a browser), also when a shell gave it its place: it stays the server's.
  */
-function isWorkOfTheFerret(row: ProcRow, parent: ProcRow | undefined): boolean {
+function isWorkOfTheFerret(
+  row: ProcRow,
+  parent: ProcRow | undefined,
+  provenance: Provenance,
+  startsItself: boolean,
+): boolean {
   const verdict = verdictOf(row);
   if (verdict === 'destructive_to_interrupt') return true;
-  return verdictBlocksMove(verdict) && isCommandShell(row.argv) && !startsAPackage(parent);
+  if (!verdictBlocksMove(verdict) || startsItself) return false;
+  // A package puts a script before our own client, so the fresh tools server below an old one can be a shell.
+  if (isToolsServerWords(wordsOf(row), provenance.binaryName, provenance.toolsServerArguments)) return false;
+  return isShell(row.argv) || isIdleShell(parent);
 }
 
 /** No harness lets a hook run longer than this unless the person says so; a program that has is no hook. */
@@ -292,10 +306,15 @@ export function identifyKnownProcesses(
   const known = new Map<number, KnownProcess>();
   const byPid = new Map(rows.map(row => [row.pid, row]));
   const carrying = launchers(rows, provenance, byPid);
+  // The shells between a package manager and the program it starts: `sh -c search-mcp`, and the script `.bin/search-mcp` below it.
+  const starting = new Set<number>();
   for (const row of rows) {
     const parent = known.get(row.ppid);
     if (parent !== undefined && parent.kind !== 'harness') {
-      if (!RUN_COMMANDS.has(parent.kind) || !isWorkOfTheFerret(row, byPid.get(row.ppid))) known.set(row.pid, parent);
+      const above = byPid.get(row.ppid);
+      if (isShell(row.argv) && (starting.has(row.ppid) || startsAPackage(above))) starting.add(row.pid);
+      if (!RUN_COMMANDS.has(parent.kind) || !isWorkOfTheFerret(row, above, provenance, starting.has(row.pid)))
+        known.set(row.pid, parent);
       continue;
     }
     if (row.ppid === provenance.rootPid || parent?.kind === 'harness') {

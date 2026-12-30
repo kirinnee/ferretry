@@ -57,14 +57,15 @@ const isOurs = (pid: number): boolean => {
 /** Starts a harness and waits until its child has written its own number to the file it is handed. */
 async function under(
   start: (folder: string, childFile: string) => readonly string[],
-  environment: Readonly<Record<string, string>> = {},
+  /** The child is not the harness's own but one a tool server of it started. */
+  viaServer = false,
 ) {
   const folder = mkdtempSync(join(tmpdir(), 'fy-lines-'));
   const childFile = join(folder, 'child');
   const harness = Bun.spawn([...start(folder, childFile)], {
     ...{ stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' },
     // A test that a Claude runs would hand its own mark on.
-    env: { ...process.env, CLAUDE_CODE_CHILD_SESSION: undefined, ...environment },
+    env: { ...process.env, CLAUDE_CODE_CHILD_SESSION: undefined },
   });
   cleanups.push(async () => {
     // The harness by its handle; the two below it by the numbers they wrote down themselves, if they did not end with it.
@@ -95,7 +96,12 @@ async function under(
   if (seen.kind !== 'observed') throw new Error(seen.reason);
   const row = seen.processes.find(entry => entry.pid === child);
   if (row === undefined) throw new Error('the child was not seen');
-  should(row.ppid).equal(harness.pid);
+  if (!viaServer) should(row.ppid).equal(harness.pid);
+  else {
+    const server = seen.processes.find(entry => entry.pid === row.ppid);
+    should(server?.known?.kind).equal('tool-server');
+    should(server?.ppid).equal(harness.pid);
+  }
   return row;
 }
 
@@ -134,6 +140,34 @@ describe.skipIf(!linux)('what a harness talks to, under real processes', () => {
       );
       return [process.execPath, harness];
     });
+    should(row.known).be.undefined();
+    should(row.verdict).equal('unknown');
+  }, 30_000);
+
+  it('should leave a script its own that a tool server runs through bash, which gives its place to it', async () => {
+    const row = await under((folder, childFile) => {
+      const [harness, server, script] = ['claude.js', 'server.js', 'release.sh'].map(name => join(folder, name)) as [
+        string,
+        string,
+        string,
+      ];
+      // It lives until its server closes its input.
+      writeFileSync(script, '#!/bin/sh\necho $$ > "$1"\nread -r answer\n', { mode: 0o755 });
+      writeFileSync(
+        server,
+        `require('fs').writeFileSync(${JSON.stringify(`${childFile}.neighbour`)}, String(process.pid));
+         const c = require('child_process').spawn('bash', ['-c', ${JSON.stringify(`${script} ${childFile}`)}], { stdio: ['pipe', 'pipe', 'ignore'] });
+         c.stdout.resume(); process.stdin.on('end', () => c.stdin.end()); process.stdin.resume();`,
+      );
+      writeFileSync(
+        harness,
+        `const c = require('child_process').spawn(process.execPath, [${JSON.stringify(server)}], { stdio: ['pipe', 'pipe', 'ignore'] });
+         c.stdout.resume(); process.stdin.on('end', () => c.stdin.end()); process.stdin.resume();`,
+      );
+      return [process.execPath, harness];
+    }, true);
+    // No `-c` is left anywhere: only the script's own shell.
+    should(row.argv).match(/^\/bin\/sh \S+release\.sh/u);
     should(row.known).be.undefined();
     should(row.verdict).equal('unknown');
   }, 30_000);
