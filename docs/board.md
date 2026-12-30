@@ -2500,7 +2500,8 @@ in Triage for good. So the end of a LEAD's turn is read first by this rule (`dae
     branch?". Typed instead of pressed, on an item with that option, "go ahead" counts too; a bare "Yes" never.
   - The item was raised by this ferret after the task was made, is not withdrawn, and names no other task. When it names none (or was rewritten
     since), no other `make` task of this ferret was going since it was raised, ended ones too, and it lies on the task's own topic, or on one no other task lies on.
-  - It is the only such press, it was not used for another plan, and he wrote nothing AFTER it, on the item or in the chat.
+  - It is the only such press, it was not used for another plan, and he wrote nothing AFTER it, on the item, on another item of this ferret, or in the chat. (A further line on an item only
+    stops things here: which work it may open is read from the item itself, never from the chat's record.)
   - **Words beside the press are part of the order** (owner, 2026-12-26: "it should include the forms answer + the composer answer. the ferret will
     decide what to do"), not a condition that needs a second yes. They get the same look as the option, and a closer one: money, stored data, deleting,
     taking away, going live or sign-in in them, and he is asked as ever. They must stand whole in the plan (`missingFrom`), the one text every builder
