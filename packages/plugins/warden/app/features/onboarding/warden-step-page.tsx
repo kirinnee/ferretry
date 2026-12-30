@@ -72,6 +72,9 @@ const WAIT_NOTICE_MS = 1_500;
 const SAVE_BUSY = 'Waiting for the machine. If it asks for your passkey, confirm it there.';
 
 /** Said at once when a save does not answer quickly: the likeliest reason, and the way out. Never a silent dark button. */
+/** The one line on the page after a passkey was not given (Cancel, or no passkey): what is true now and what to press. */
+const NOTHING_SAVED = 'Nothing is saved yet. Press Next to try again, or Skip for now.';
+
 const PASSKEY_AHEAD =
   'Saving this asks for your passkey. If this device has none, add one in Settings first, or press Skip for now.';
 
@@ -258,6 +261,8 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
         setStepUp(false);
       } catch (cause) {
         if (!isStepUpRefusal(cause)) throw cause;
+        // Said on the page itself, not only in the thrown text: a person who pressed Cancel in the passkey dialog must read why nothing was saved.
+        setLine(NOTHING_SAVED);
         setStepUp(true);
         throw new Error(STEP_UP_LINE);
       }

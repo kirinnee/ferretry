@@ -600,6 +600,7 @@ describe('a save that waits for the machine (a passkey sheet, or no passkey at a
     expect(Date.now() - at).toBeLessThan(1_000);
     await settle();
     expect(page.container.querySelector('[data-warden-unlock] button')?.textContent).toBe('Confirm it’s you');
+    expect(page.container.textContent).toContain('Nothing is saved yet. Press Next to try again, or Skip for now.');
     await expect(interact(() => run.runCommit())).rejects.toThrow('add one in Settings, or press Skip for now');
   });
 });
