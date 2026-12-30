@@ -568,6 +568,40 @@ describe('nobody answered it there', () => {
     expect(await heard(theirs)).toEqual([]);
   });
 
+  test('theirs gives a right by the time of the look, and its answer landed without mine: the pass tells nothing of it, and mine is open again', async () => {
+    const request = JSON.stringify({ kind: 'other', default: 'no', yes: ['north'] });
+    for (const right of ['a Request', 'a yes hangs on it'] as const) {
+      const { mine, theirs } = await pair();
+      const plan = await item('theo');
+      await write(
+        'INSERT INTO raise_keys (raiser, raise_key, ask_id) VALUES (?, ?, ?)',
+        HOLDS,
+        `${String(num(theirs))}/${String(num(plan)).padStart(12, '0')}/yes`,
+        num(plan),
+      );
+      await answer(theirs);
+      if (right === 'a Request') {
+        await write('DELETE FROM raise_keys WHERE raiser = ?', HOLDS);
+        await write(
+          "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, ?, 'request', '2027-01-02T00:00:00.000Z', ?)",
+          num(theirs),
+          request,
+          theirs,
+        );
+      }
+      // The commit of the answer did not reach mine: only the pass can tell it.
+      await write(
+        "UPDATE ask_versions SET content_json = json_set(content_json, '$.tidy.stands.heard', 0) WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
+        num(mine),
+        num(mine),
+      );
+      expect([right, await stateOf(mine)]).toEqual([right, 'archived']);
+      await pass();
+      expect([right, await stateOf(mine), await heard(theirs)]).toEqual([right, 'open', []]);
+      await write('DELETE FROM raise_keys WHERE raiser = ?', HOLDS);
+    }
+  });
+
   test('its topic is closed or its ferret stopped: theirs still asks, so mine goes on standing', async () => {
     const { mine, theirs } = await pair();
     facts.theo = { project: 'garden', stoppedAt: new Date(START - 200 * HOUR).toISOString() };
