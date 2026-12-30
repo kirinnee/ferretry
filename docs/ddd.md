@@ -67,6 +67,8 @@ plugin. So Board, Agenda and Topics do not know this plugin, and with it off no 
 An item with no mark of its own shows the contexts of the tasks it is about; a topic, those of its tasks. A tiny task that crosses a border stays
 tiny: its result says so.
 
+With UL on, the names of a thing's contexts, letter for letter, are the parts whose words UL shows under a word (`parts:` in `UL.yaml`, [ul.md](ul.md)): a task gives its own, an item its own or its tasks', a topic only the mark of its own. Without UL nothing is asked.
+
 ## What is stored
 
 `state/ddd/marks/<id>.json`, one small file for each thing: the contexts **as they read when it was marked**, its crossings, and the topic of a task.

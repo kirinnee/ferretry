@@ -1,5 +1,8 @@
-import type { ShownSubject, WordSpace } from '../../contract/index.ts';
-import { type ProjectPlace, projectSpaces } from './project-place.ts';
+import type { ShownSubject, SpaceThing, WordSpace } from '../../contract/index.ts';
+import { partSpaces, type ProjectPlace, projectSpaces } from './project-place.ts';
+
+/** The keys of the parts of a project a text belongs to, nearest first: what the contributors of `ul.spaces` name. Never throws; no names is no parts. */
+export type PartKeys = (thing: SpaceThing) => Promise<readonly string[]>;
 
 /** What UL needs to know about the world to find the namespaces of a text. Every read is optional or may say "not there". */
 export interface WordWorld {
@@ -37,7 +40,16 @@ export class NotThere extends Error {
  * repository's and are read by every caller. A project that cannot be found leaves its namespace out and is never an error of the text.
  */
 export class WordPlaces {
-  constructor(private readonly world: WordWorld) {}
+  constructor(
+    private readonly world: WordWorld,
+    /** Asked only once the caller may read the text, and only when the text has a project to read the parts in. */
+    private readonly partKeys: PartKeys = async () => [],
+  ) {}
+
+  /** The namespaces of the parts a text belongs to in its project, nearest first (before the words of the whole project). */
+  private async parts(place: ProjectPlace | undefined, thing: SpaceThing): Promise<WordSpace[]> {
+    return place === undefined ? [] : partSpaces(place, await this.partKeys(thing));
+  }
 
   private mayTouch(caller: Caller, from: string): boolean {
     return caller.ferret === undefined || this.world.mayTouch(caller.ferret, from);
@@ -58,17 +70,25 @@ export class WordPlaces {
         const first = await this.writable(caller, subject);
         const ask = await this.world.ask(subject.id);
         const topic = await this.topicFor(await this.world.topicOfItem(subject.id), subject.id);
+        const place = ask === undefined ? undefined : await this.world.projectOfFerret(ask.from);
+        // item, topic, the parts it belongs to, the project
         return [
           first,
           ...topic,
-          ...projectSpaces(ask === undefined ? undefined : await this.world.projectOfFerret(ask.from)),
+          ...(await this.parts(place, { kind: 'item', id: subject.id })),
+          ...projectSpaces(place),
         ];
       }
       case 'topic': {
         // Read by every ferret, as fy topic show reads any topic; only a write needs the lineage.
         const ask = await this.world.ask(subject.id);
         if (ask === undefined || !ask.topic) throw new NotThere('topic');
-        return [{ kind: 'topic', id: subject.id }, ...projectSpaces(await this.world.projectOfFerret(ask.from))];
+        const place = await this.world.projectOfFerret(ask.from);
+        return [
+          { kind: 'topic', id: subject.id },
+          ...(await this.parts(place, { kind: 'topic', id: subject.id })),
+          ...projectSpaces(place),
+        ];
       }
       case 'task': {
         const task = await this.world.task(subject.id);
@@ -82,7 +102,7 @@ export class WordPlaces {
             : holder?.project === task.project
               ? holder
               : { project: task.project };
-        return [...topic, ...projectSpaces(place)];
+        return [...topic, ...(await this.parts(place, { kind: 'task', id: subject.id })), ...projectSpaces(place)];
       }
       case 'ferret': {
         if (caller.ferret !== undefined && !this.world.mayTouch(caller.ferret, subject.id))

@@ -115,3 +115,72 @@ describe('the namespaces of a text, nearest first', () => {
     expect(await lone.of(OWNER, { kind: 'ferret', id: 'f-lone' })).toEqual([]);
   });
 });
+
+describe('the parts a text belongs to, between its topic and the project', () => {
+  const asked: { kind: string; id: string }[] = [];
+  const places = new WordPlaces(world(), async thing => {
+    asked.push(thing);
+    return ['orders', 'stock'];
+  });
+  const shown = (spaces: readonly { kind: string; id: string }[]) =>
+    spaces.map(space => `${space.kind}:${space.id.replaceAll('\u0001', '#')}`);
+
+  test('an item: itself, its topic, each part (the repository first, then the project folder), then the whole project', async () => {
+    asked.length = 0;
+    expect(shown(await places.of(OWNER, { kind: 'item', id: 'A1' }))).toEqual([
+      'item:A1',
+      'topic:T1',
+      'project:garden|api#orders',
+      'project:garden#orders',
+      'project:garden|api#stock',
+      'project:garden#stock',
+      'project:garden|api',
+      'project:garden',
+    ]);
+    expect(asked).toEqual([{ kind: 'item', id: 'A1' }]);
+  });
+
+  test('a topic and a task are asked for their own names, and a task with no project is not asked at all', async () => {
+    asked.length = 0;
+    expect(shown(await places.of(OWNER, { kind: 'topic', id: 'T1' }))).toEqual([
+      'topic:T1',
+      'project:garden#orders',
+      'project:garden#stock',
+      'project:garden',
+    ]);
+    await places.of(OWNER, { kind: 'task', id: 'K1' });
+    await places.of(OWNER, { kind: 'task', id: 'K3' });
+    expect(asked).toEqual([
+      { kind: 'topic', id: 'T1' },
+      { kind: 'task', id: 'K1' },
+    ]);
+  });
+
+  test("a ferret's chat and a project are never asked: a ferret has no one part", async () => {
+    asked.length = 0;
+    await places.of(OWNER, { kind: 'ferret', id: 'f-own' });
+    await places.of(OWNER, { kind: 'project', id: 'garden' });
+    expect(asked).toEqual([]);
+  });
+
+  test('RIGHTS FIRST: a ferret with no right to A1 hears "not there" and the names are never asked', async () => {
+    asked.length = 0;
+    await expect(places.of({ ferret: 'f-other' }, { kind: 'item', id: 'A1' })).rejects.toBeInstanceOf(NotThere);
+    await expect(places.of({ ferret: 'f-other' }, { kind: 'item', id: 'A9' })).rejects.toBeInstanceOf(NotThere);
+    await expect(places.of(OWNER, { kind: 'topic', id: 'T9' })).rejects.toBeInstanceOf(NotThere);
+    expect(asked).toEqual([]);
+    // The owner of the text, and a lead of it, are let in and the names are asked once.
+    await places.of({ ferret: 'f-own' }, { kind: 'item', id: 'A1' });
+    await places.of({ ferret: 'f-lead' }, { kind: 'item', id: 'A1' });
+    expect(asked).toHaveLength(2);
+  });
+
+  test('with nobody naming parts the list is what it was', async () => {
+    expect(shown(await new WordPlaces(world()).of(OWNER, { kind: 'item', id: 'A1' }))).toEqual([
+      'item:A1',
+      'topic:T1',
+      'project:garden|api',
+      'project:garden',
+    ]);
+  });
+});

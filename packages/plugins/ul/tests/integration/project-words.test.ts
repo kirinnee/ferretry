@@ -163,3 +163,60 @@ describe('a project of several repositories', () => {
     expect(await reader.read('shed|api')).toEqual([]);
   });
 });
+
+describe('the words of a part of a project', () => {
+  const FILE = `language:\n  seedling:\n    desc: A young plant.\nparts:\n  Orders:\n    seedling:\n      desc: A tray on an order.\n    basket:\n      desc: What a customer has picked.\n  Stock:\n    shelf:\n      desc: Where the trays stand.\n`;
+  const DOCS = `parts:\n  ORDERS:\n    basket:\n      desc: The docs' basket.\n    invoice:\n      desc: What is sent after.\n`;
+
+  test('a part is read by its key, the nearest file keeps a word, each word says its part, and the whole project is untouched', async () => {
+    const { reader } = folder({
+      'UL.yaml': { text: FILE, mtimeMs: 1 },
+      'docs/UL.yaml': { text: DOCS, mtimeMs: 1 },
+    });
+    expect((await reader.read('garden\u0001orders')).map(word => [word.term, word.meaning, word.space])).toEqual([
+      ['seedling', 'A tray on an order.', 'Orders'],
+      ['basket', 'What a customer has picked.', 'Orders'],
+      ['invoice', 'What is sent after.', 'ORDERS'],
+    ]);
+    expect((await reader.read('garden\u0001stock')).map(word => word.term)).toEqual(['shelf']);
+    expect((await reader.read('garden')).map(word => [word.term, word.space])).toEqual([['seedling', undefined]]);
+  });
+
+  test('a part nobody writes, or of a project nobody knows, has no words; the file is read once for the part and the project together', async () => {
+    const { state, reader } = folder({ 'UL.yaml': { text: FILE, mtimeMs: 1 } });
+    expect(await reader.read('garden\u0001nothing')).toEqual([]);
+    expect(await reader.read('shed\u0001orders')).toEqual([]);
+    await reader.read('garden\u0001orders');
+    await reader.read('garden');
+    expect(state.reads).toBe(1);
+  });
+
+  test("a part of a repository reads the repository's file, anchored at the project folder as the whole project is", async () => {
+    const scopes: { subfolder: string; within: string }[] = [];
+    const files: Record<string, Held> = { 'UL.yaml': { text: FILE, mtimeMs: 1 } };
+    const handle = {
+      resolve: (relative: string) => ({ ok: true, value: relative }),
+      openBytes: async (path: string) => {
+        const file = files[path];
+        if (file === undefined) return undefined;
+        const bytes = new TextEncoder().encode(file.text);
+        return {
+          stat: async () => ({ size: bytes.length, mtimeMs: file.mtimeMs }),
+          read: async () => bytes,
+          close: async () => undefined,
+        };
+      },
+    } as unknown as RootHandle;
+    const reader = new ProjectWordFiles(
+      {
+        root: (_name: string, scope?: { subfolder?: string; within?: string }) => {
+          scopes.push({ subfolder: scope?.subfolder ?? '', within: scope?.within ?? '' });
+          return handle;
+        },
+      },
+      async project => (project === 'garden' ? '/work/garden' : undefined),
+    );
+    expect((await reader.read('garden|api\u0001orders')).map(word => word.term)).toEqual(['seedling', 'basket']);
+    expect(scopes).toEqual([{ subfolder: '/work/garden/api', within: '/work/garden' }]);
+  });
+});
