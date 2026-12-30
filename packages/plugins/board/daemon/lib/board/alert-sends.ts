@@ -34,6 +34,8 @@ import { taskVisibility } from './visibility.ts';
 export interface AlertAbout {
   readonly task: TaskId;
   readonly start: boolean;
+  /** To this very ferret: whoever sends it chose who hears it already, so a lead that has a lead itself is not passed over. */
+  readonly exactly?: true;
 }
 
 export interface BoardAlertPorts {

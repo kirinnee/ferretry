@@ -1,5 +1,5 @@
 /**
- * WHETHER THE RESULT IS COMMITTED IS A FACT FROM GIT, never a word of the ferret (docs/board.md "A job ends on one result item"). A result that says nothing of
+ * WHETHER THE RESULT IS COMMITTED IS A FACT FROM GIT, never a word of the ferret (docs/board.md "A job's result reaches the owner"). A result that says nothing of
  * it reads as if the change were in. Pure: what git says, what an item says already, and what it still needs.
  */
 import { type AgendaRound, COMMIT_LABEL, COMMIT_PRESS, type ItemFact } from '@ferretry/core-asks/contract/v2';
@@ -16,7 +16,7 @@ const PRESSES = [
 ] as const;
 
 /** The question on either kind of item. */
-export const COMMIT_QUESTION = {
+const COMMIT_QUESTION = {
   presses: PRESSES,
   why: 'Until then the change is only in the folder.',
   after: 'Commit it: its ferret commits the change and tells you. Leave it: nothing happens to it.',
