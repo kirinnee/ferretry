@@ -183,7 +183,13 @@ describe('a ferret asks for a setting', () => {
     // Nobody presses: the daemon puts it back at ten seconds, and says so in the security log.
     for (let waited = 0; look().includes('night') && waited < 14_000; waited += 250) await Bun.sleep(250);
     expect(look()).not.toContain('night');
-    const returned = (await lines()).find(line => line.detail?.action === 'ferret-ask-return');
+    // The file is back first, and its line is written a moment later.
+    const wentBack = async () => (await lines()).find(line => line.detail?.action === 'ferret-ask-return');
+    let returned = await wentBack();
+    for (let tries = 0; tries < 50 && returned === undefined; tries += 1) {
+      await Bun.sleep(100);
+      returned = await wentBack();
+    }
     expect(returned, JSON.stringify(await lines())).toMatchObject({
       actor: { kind: 'host' },
       subject: open?.id,
