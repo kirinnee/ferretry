@@ -1,4 +1,5 @@
-import { clipAtWord, MAX_AGENDA_DETAIL_LENGTH, MAX_AGENDA_SUBJECT_LENGTH } from './protocol.ts';
+import { NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
+import { clipAtWord, MAX_AGENDA_DETAIL_LENGTH } from './protocol.ts';
 import { MAX_ROW_LENGTH, type StuckRow, stuckTitle } from './stuck-work.ts';
 
 /** The entry of the one machine item every stuck task or agenda item is listed on (`standing`, keyed by it). */
@@ -15,6 +16,9 @@ export interface StuckItem {
   readonly context: string;
 }
 
+/** Why nobody has to press anything for it. */
+const GOES_AWAY = 'A thing leaves this item by itself when its work moves.';
+
 const bodyOf = (rows: readonly string[], hidden: number): string =>
   [...rows, ...(hidden > 0 ? [`…and ${String(hidden)} more.`] : [])].join('\n');
 
@@ -30,14 +34,20 @@ export function stuckItem(rows: readonly StuckRow[]): StuckItem | undefined {
   const shown = ordered.slice(0, MAX_LISTED_STUCK).map(row => `- ${clipAtWord(row.line, MAX_ROW_LENGTH)}`);
   while (shown.length > 1 && bodyOf(shown, ordered.length - shown.length).length > MAX_AGENDA_DETAIL_LENGTH)
     shown.pop();
-  const one = ordered.length === 1;
+  const subject = clipAtWord(stuckTitle(ordered), NOTICE_TITLE_LENGTH);
+  const [first] = ordered;
+  // The page shows `howToResolve` first, then `why`, both whole, then the context, which a phone cuts when it is long.
+  if (ordered.length === 1 && first !== undefined)
+    return {
+      subject,
+      howToResolve: clipAtWord(first.line, MAX_ROW_LENGTH),
+      why: 'Tell the ferret to go on, or that it can drop it.',
+      context: GOES_AWAY,
+    };
   return {
-    subject: clipAtWord(stuckTitle(ordered.length), MAX_AGENDA_SUBJECT_LENGTH),
-    why: one
-      ? 'Nobody below you moved it on. The line says who has it and since when.'
-      : 'Nobody below you moved them on. Each line says who has it and since when.',
-    howToResolve:
-      'Open the ferret in the line and tell it to go on, or that it can drop it. If it has ended, start it again or tell its lead who takes it over. A line goes away by itself when the work moves.',
+    subject,
+    howToResolve: 'Tell each ferret to go on, or that it can drop it.',
+    why: GOES_AWAY,
     context: bodyOf(shown, ordered.length - shown.length),
   };
 }
