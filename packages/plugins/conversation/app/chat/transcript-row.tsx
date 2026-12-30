@@ -2,6 +2,7 @@ import {
   type HandoffPointer,
   parseCombinedDelivery,
   parseFerretryNotice,
+  parseGuestMessage,
   parsePeerEnvelope,
 } from '@ferretry/core-mailbox/contract';
 import { type ReactNode, useState } from 'react';
@@ -358,7 +359,9 @@ function HandoffRow({
   const instructions =
     reading.state === 'read' ? parseInstructionsUpdate(reading.handoff.message, entry.send?.queue?.by) : null;
   if (instructions !== null) return <InstructionsUpdateRow entry={entry} rhythm={rhythm} update={instructions} />;
-  const ferretryFeature = ferretryRowFeature(entry.send);
+  const ferretryFeature =
+    ferretryRowFeature(entry.send) ??
+    (reading.state === 'read' && parseGuestMessage(reading.handoff.message) !== null ? 'Guest' : undefined);
   if (ferretryFeature !== undefined && reading.state === 'read')
     return (
       <FerretryMessageRow entry={entry} feature={ferretryFeature} rhythm={rhythm} text={reading.handoff.message} />

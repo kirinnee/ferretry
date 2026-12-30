@@ -39,6 +39,8 @@ export type TypedSend = UnwiredSend & {
   readonly loops?: true;
   /** The Board is speaking (`ConversationCaller` `board`): typed bare, recorded as the daemon's own (chip: Board), never reviving. */
   readonly board?: true;
+  /** A guest is speaking (`lib/guest-send.ts`): already framed, recorded as the daemon's own (chip: Guest), never reviving. */
+  readonly guest?: true;
   /**
    * The daemon itself is the sender (a failed-send notice): recorded as the daemon's own under the Delivery feature,
    * with no sender session, so nothing retries it and a notice that cannot be delivered never notifies anybody.

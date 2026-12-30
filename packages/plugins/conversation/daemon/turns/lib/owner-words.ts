@@ -29,8 +29,8 @@ export interface TurnDocuments {
  */
 export const NO_TURN_DOCUMENTS: TurnDocuments = { list: async () => [] };
 
-/** The first line of a ferret's message, as it is wrapped for the agent: everything under it is the ferret's. */
-const FROM_FERRET = /^\[(?:message|reply|question) from ferret\b/u;
+/** The first line of a ferret's or a guest's message, as it is wrapped for the agent: everything under it is theirs. */
+const FROM_FERRET = /^\[(?:message|reply|question) from (?:ferret\b|a guest,)/u;
 
 /** A burst of ferrets' messages, as the mailbox heads it: "[2 messages from ferrets, oldest first …". */
 const FROM_FERRETS_BURST = /^\[\d+ messages? from ferrets?\b/u;
@@ -68,9 +68,10 @@ const OPENINGS: readonly RegExp[] = [
   /^The owner (?:answered|dismissed|removed|changed) /u,
   /^\[answer to [\^!]/u,
   /^\[re [\^!]/u,
+  /^\[message from a guest,/u,
 ];
 
-/** Whether a text opens as one of Ferretry's own does (a notice, an agenda answer it relays): never what a person typed. */
+/** Whether a text opens as one of Ferretry's own does (a notice, an agenda answer it relays, the line over a guest's words): never what the owner typed. */
 export const openedByFerretry = (text: string): boolean => OPENINGS.some(pattern => pattern.test(firstLine(text)));
 
 /**
