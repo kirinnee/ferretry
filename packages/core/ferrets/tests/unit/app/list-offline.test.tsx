@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
-import type { ShellModel } from '@ferretry/app';
 import { type Mounted, mount, ShellContext } from '@ferretry/app/testing';
+import type { ContextType } from 'react';
 import { ListOfflineLine } from '../../../app/features/list/list-offline.tsx';
+
+type ShellModel = NonNullable<ContextType<typeof ShellContext>>;
 
 /**
  * What the ferret list says while its machine has not answered (the list's own words, and the one sentence all three
