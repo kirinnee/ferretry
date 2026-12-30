@@ -50,7 +50,14 @@ export * from './delivery.ts';
 export * from './delivery-text.ts';
 export * from './reply-told.ts';
 export * from './reply-item.ts';
-export { type AddedPart, type AskedPart, cutAddedPart, withoutOurParts } from './reply-part.ts';
+export {
+  type AddedPart,
+  type AskedPart,
+  cutAddedPart,
+  FILE_LIST_HEADING,
+  splitFileList,
+  withoutOurParts,
+} from './reply-part.ts';
 export * from './document.ts';
 
 /**

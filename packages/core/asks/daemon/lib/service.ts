@@ -1730,7 +1730,7 @@ export class AsksService {
       kind: row.kind,
       why: row.why,
       options: readList<{ label: string }>(row.options_json),
-      fields: readList<{ label: string; options?: readonly { label: string }[] }>(row.fields_json),
+      fields: readList<{ id?: string; label: string; options?: readonly { label: string }[] }>(row.fields_json),
     });
   }
 
