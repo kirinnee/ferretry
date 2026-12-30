@@ -24,7 +24,7 @@ export default implementApp(manifest, {
       return surfaces;
     };
     return {
-      // The Agenda's ask page draws a watch waiting for approval and a stopped loop with these cards (raiser `loops`).
+      // The Agenda's ask page draws a watch waiting for approval with these cards (raiser `loops`).
       renderers: {
         'ask:loops': lazyComponent<RendererProps>(async () => {
           const view = await import('./features/ask-cards/renderer.tsx');

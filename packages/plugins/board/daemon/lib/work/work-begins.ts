@@ -27,7 +27,6 @@ export const mayBegin = (
 ): boolean =>
   task.dropped === null &&
   task.work.stage === 'work' &&
-  task.work.ownerHold === undefined &&
   task.assignee === null &&
   task.owner === ferret &&
   !emptiedByHand(task);

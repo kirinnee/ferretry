@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
-import { ConversationMessages, reminderPrefix } from '../../../daemon/adapters/messages.ts';
+import { ConversationMessages } from '../../../daemon/adapters/messages.ts';
 import { ScheduledFerrets } from '../../../daemon/adapters/scheduled-ferrets.ts';
 import { ownersStop, startRefusal } from '../../../daemon/adapters/may-start.ts';
 
@@ -59,22 +59,6 @@ describe('the Board is not the owner', () => {
     expect([await messages.deaf('f1', true), await messages.deaf('f1')]).toEqual([undefined, 'f2']);
     expect(await messages.send('f1', 'its helper is done', 'board-1', { task: 'F7', start: false })).toBe('stopped');
     expect((await conversation.sends(F1)).sends).toHaveLength(1);
-  });
-
-  test('a reminder is the daemon’s own words too, and a waiting one sent as the owner before the update is still found and replaced', async () => {
-    const { conversation, messages } = world();
-    await conversation.send(F1, { kind: 'owner' }, { message: 'idle 1h', sendId: `${reminderPrefix('F7')}old` });
-
-    await messages.remind('f1', 'idle 2h', 'F7', 'new');
-    const waiting = (await conversation.queue(F1)).messages.filter(entry => entry.state === 'queued');
-
-    expect(waiting.map(entry => entry.text)).toEqual(['idle 2h']);
-
-    await messages.withdraw('f1', 'F7');
-    await messages.remind('f1', 'idle 3h', 'F7', 'newer');
-    const again = (await conversation.queue(F1)).messages.filter(entry => entry.state === 'queued');
-    expect(again.map(entry => entry.text)).toEqual(['idle 3h']);
-    expect((await conversation.sendRecord(F1, again[0]?.id ?? ''))?.senderKind).toBe('daemon');
   });
 });
 
@@ -244,16 +228,15 @@ describe('a message to a stopped ferret never starts it by itself', () => {
     expect(notes.map(note => note.task)).toEqual(['F7']);
   });
 
-  test('a reminder, or a check about no task, is dropped and SAID in the log: nothing is started, nothing is lost in silence', async () => {
+  test('a check about no task is dropped and SAID in the log: nothing is started, nothing is lost in silence', async () => {
     const { conversation, ferrets, messages, notes, warnings } = world('stopped');
 
     await messages.send('f1', 'you worked without a card', 'board-check-1');
-    await messages.remind('f1', '&F7 is idle', 'F7', 'a');
 
     expect(ferrets.resumes).toEqual([]);
     expect(notes).toEqual([]);
     expect((await conversation.queue(F1)).messages).toEqual([]);
-    expect(warnings.filter(line => line.includes('dropped'))).toHaveLength(2);
+    expect(warnings.filter(line => line.includes('dropped'))).toHaveLength(1);
   });
 });
 

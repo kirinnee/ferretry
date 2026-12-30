@@ -35,7 +35,6 @@ const board = (stuck: () => readonly TaskView[], pullNotices?: PullNoticesWay): 
             : { cards: stuck().slice(1), nextCursor: null };
       if (property === 'orphanedCards') return async () => ({ cards: [] });
       if (property === 'cardWaits') return async () => [];
-      if (property === 'remindedAt') return async () => ({});
       return async () => undefined;
     },
   });
@@ -130,7 +129,7 @@ describe('the way up for stuck work, through the real subsystem', () => {
     }
   });
 
-  it('should keep the item while a task is only woken by a reminder, and close it when the card itself moves', async () => {
+  it('should keep the item while a task is only woken by a message, and close it when the card itself moves', async () => {
     // Arrange
     let tasks: readonly TaskView[] = [stale('F1')];
     let woken: TaskView | undefined;
@@ -139,7 +138,7 @@ describe('the way up for stuck work, through the real subsystem', () => {
     try {
       // Act + Assert: stuck, and listed after the first hour
       should(has([...(await pass(70)), ...said()], ONE)).be.true();
-      // the board no longer calls it stale (its ferret woke for a reminder), the card has not moved: the row stays
+      // the board no longer calls it stale (its ferret woke for a message), the card has not moved: the row stays
       tasks = [];
       woken = taskView({ owner: 'nora', assignee: 'nora', id: 'F1' as never }, { activity: 'active' });
       should(has(await pass(11), ONE)).be.true();
