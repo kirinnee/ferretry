@@ -35,6 +35,9 @@ const RULE = /^[─━]{3,}/u;
 const NAMED_RULE = /\s[─━]+$/u;
 /** The chosen row of a menu that is drawn further in, as Claude marks it. */
 const CHOSEN = /^\s+❯\s*\d+[.)]/u;
+/** What a question of the harness draws and the status rows under a box never do: a numbered choice, a row of its keys, a rule. */
+const OF_A_QUESTION =
+  /^[─━]{3,}|^\s*[│|]?\s*(?:[>›❯»▌]\s*)?\d+[.)]\s|\b(?:enter to (?:select|confirm|submit|continue)|tab to amend|esc to (?:cancel|exit|close|go back))\b/iu;
 /** A later row of the draft. */
 const INDENTED = /^\s{2,}\S/u;
 
@@ -60,15 +63,31 @@ function closingRule(lines: readonly string[], at: number): number | undefined {
 export const isMenuRow = (lines: readonly string[], at: number): boolean =>
   NUMBERED.test(lines[at] ?? '') && closingRule(lines, at - 1) === undefined;
 
+/** The lowest proved box of the frame: the rows of its two rules. */
+function lowestBox(lines: readonly string[]): { readonly top: number; readonly end: number } | undefined {
+  for (let top = lines.length - 1; top >= 0; top -= 1) {
+    const end = closingRule(lines, top);
+    if (end !== undefined) return { top, end };
+  }
+  return undefined;
+}
+
+/**
+ * Whether the message box is the last thing Claude has drawn, with only its status rows under it. Claude draws a question of its own
+ * IN PLACE of the box, so then none is open, whatever the conversation above asks and lists ("Would you like to …" over 1. and 2.).
+ * One row under the box that could be a question's, or no proved box, and nothing is said.
+ */
+export function boxStandsLast(lines: readonly string[]): boolean {
+  const box = lowestBox(lines);
+  return box !== undefined && !lines.slice(box.end + 1).some(line => OF_A_QUESTION.test(line));
+}
+
 /**
  * The frame with nothing typed in Claude's message box: the same rows, the box drawn empty. What a person wrote there is no
  * question of the harness, though it be a numbered list under the words "do you want to". A frame with no box stands as it is.
  */
 export function withEmptyBox(lines: readonly string[]): readonly string[] {
-  for (let at = lines.length - 1; at >= 0; at -= 1) {
-    const end = closingRule(lines, at);
-    if (end !== undefined)
-      return lines.map((line, index) => (index === at + 1 ? '❯' : index > at && index < end ? '' : line));
-  }
-  return lines;
+  const box = lowestBox(lines);
+  if (box === undefined) return lines;
+  return lines.map((line, at) => (at === box.top + 1 ? '❯' : at > box.top && at < box.end ? '' : line));
 }

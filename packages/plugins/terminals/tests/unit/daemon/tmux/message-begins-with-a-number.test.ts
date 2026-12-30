@@ -10,6 +10,7 @@ import { heldAt, readComposer } from '../../../../daemon/lib/tmux/composer-scree
 import { composerLanding, composerState, type DeliveryFrame } from '../../../../daemon/lib/tmux/delivery.ts';
 import { idlePromptShown, paneShowsPermissionPrompt, promptIsReady } from '../../../../daemon/lib/tmux/pane.ts';
 import { parsePermissionPrompt } from '../../../../daemon/lib/tmux/permission-prompt.ts';
+import { turnLookOf } from '../../../../daemon/lib/tmux/turn-look.ts';
 
 const PLUGINS = join(import.meta.dir, '../../../../..');
 const STUCK = readFileSync(
@@ -19,14 +20,15 @@ const STUCK = readFileSync(
 const RULE = '─'.repeat(40);
 
 /** Claude at rest under `said`, these lines in its box and the cursor behind the last of them. */
-function claude(draft: readonly string[], said = '● Done.'): DeliveryFrame {
+function claude(draft: readonly string[], said = '● Done.', width = 40): DeliveryFrame {
+  const rule = '─'.repeat(width);
   const rows = draft.map((line, at) => (at === 0 ? `❯\u00a0${line}` : line === '' ? '' : `  ${line}`));
-  const above = [said, '', RULE];
+  const above = [said, '', rule];
   return {
     alive: true,
     dead: false,
     promptReady: false,
-    visible: [...above, ...rows, RULE, '  ⏵⏵ bypass permissions on (shift+tab to cycle)', ''].join('\n'),
+    visible: [...above, ...rows, rule, '  ⏵⏵ bypass permissions on (shift+tab to cycle)', ''].join('\n'),
     cursorX: Math.max(2, rows.at(-1)?.length ?? 0),
     cursorY: above.length + rows.length - 1,
   };
@@ -77,6 +79,51 @@ describe('a message that begins with a number', () => {
   });
 });
 
+describe('a question with a list in the conversation above the message box', () => {
+  const ECHO = readFileSync(
+    join(PLUGINS, 'terminals/tests/fixtures/composer/claude-idle-under-the-echo-of-a-list.txt'),
+    'utf8',
+  );
+  /** What may hold a message, off one look at the pane: a permission question, a dialog, a startup prompt, no idle box. */
+  const held = (visible: string) => {
+    const { permission, request, dialog, prompt, atPrompt } = turnLookOf(
+      { alive: true, dead: false, promptReady: false, history: '', visible },
+      text => text,
+    );
+    return { permission, request, dialog, prompt, atPrompt };
+  };
+  const FREE = { permission: false, request: undefined, dialog: undefined, prompt: undefined, atPrompt: true };
+
+  it('should hold no message: not the echo of a list the person sent, off a real screen', () => {
+    expect(ECHO).toContain('Approve this for me');
+    expect(held(ECHO)).toEqual(FREE);
+  });
+
+  it('should hold none where the ferret asks so, on a wide screen and a narrow one', () => {
+    const asks = '● Would you like to have it painted?\n\n  1. Yes, green\n  2. No';
+    for (const width of [80, 45])
+      for (const draft of ['', 'the first one', '1. and quickly']) {
+        const { visible } = claude([draft], asks, width);
+        expect([width, draft, held(visible)]).toEqual([width, draft, FREE]);
+      }
+  });
+
+  it('should be a question again as soon as one part of the proof is missing', () => {
+    const asks = ' Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel';
+    const { visible } = claude([''], asks);
+    const rows = visible.split('\n');
+    const upper = rows.findIndex(row => row.startsWith('───'));
+    const doubts: Readonly<Record<string, string>> = {
+      'no box at all': asks,
+      'under an older box': `${claude(['elm']).visible}\n${asks}`,
+      'the upper rule shorter than the lower': rows.with(upper, '────').join('\n'),
+      'the lower rule out of the picture': rows.slice(0, upper + 2).join('\n'),
+    };
+    for (const [why, frame] of Object.entries(doubts))
+      expect([why, paneShowsPermissionPrompt(frame)]).toEqual([why, true]);
+  });
+});
+
 describe('a real menu', () => {
   const MENU = /^\s*[│|]?\s*[>›❯»]\s*\d+[.)]/u;
   const recorded = readdirSync(PLUGINS).flatMap(plugin => {
@@ -88,7 +135,7 @@ describe('a real menu', () => {
       // A plugin with no recorded screens.
     }
     return names
-      .filter(name => !name.endsWith('claude-draft-begins-with-a-number.txt'))
+      .filter(name => !/claude-(?:draft-begins-with-a-number|idle-under-the-echo-of-a-list)\.txt$/u.test(name))
       .map(name => ({ name: join(plugin, name), lines: readFileSync(join(dir, name), 'utf8').split('\n') }));
   });
 
@@ -101,6 +148,19 @@ describe('a real menu', () => {
       true,
     );
     expect(rows.filter(({ menu }) => !menu)).toEqual([]);
+  });
+
+  it('should stay a question on every recorded screen that asks one, on wide panes and on 45 columns', () => {
+    const choice = /^\s*[│|]?\s*(?:[>›❯»▌]\s*)?[1-9][.)]\s+\S/u;
+    const asks = /do you want to|would you like to|allow command|approve this/iu;
+    const questions = recorded.filter(({ lines }) => {
+      const shown = lines.join('\n').trimEnd().split('\n').slice(-25);
+      return shown.filter(line => choice.test(line)).length > 1 && asks.test(shown.join('\n'));
+    });
+    expect(questions.length).toBeGreaterThan(60);
+    expect(questions.filter(({ name }) => /-45(?:col|x\d+)?\.txt$/u.test(name)).length).toBeGreaterThan(5);
+    const missed = questions.filter(({ lines }) => !paneShowsPermissionPrompt(lines.join('\n')));
+    expect(missed.map(({ name }) => name)).toEqual([]);
   });
 
   it('should never take a message, though its choices stand under a rule', () => {

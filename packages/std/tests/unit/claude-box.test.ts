@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { isMenuRow, withEmptyBox } from '../../src/claude-box.ts';
+import { boxStandsLast, isMenuRow, withEmptyBox } from '../../src/claude-box.ts';
 
 const RULE = '─'.repeat(40);
 const FOOT = '  ⏵⏵ bypass permissions on (shift+tab to cycle)';
@@ -64,6 +64,22 @@ describe('a numbered row after a prompt sign', () => {
   it('should never be a menu’s without a number, or outside the frame', () => {
     expect(isMenuRow(['❯ Yes', '  No'], 0)).toBe(false);
     expect(isMenuRow(['❯ 1. Yes'], 4)).toBe(false);
+  });
+});
+
+describe('the message box as the last thing on the screen', () => {
+  const question = ['● Would you like to paint it?', '  1. Yes', '  2. No'];
+  it('should stand last under any conversation, empty or written in, with its status rows below', () => {
+    for (const draft of [[''], ['elm'], ['1. Elm', '2. Pear']])
+      expect([draft, boxStandsLast([...question, ...box(draft)])]).toEqual([draft, true]);
+    expect(boxStandsLast([...box(['']), '  12% until auto-compact · esc to interrupt'])).toBe(true);
+  });
+
+  it('should not where a question may stand under it, or where no box is proved', () => {
+    const rows = ['❯ 1. Yes', '  2. No', ' Enter to confirm · Esc to cancel', ' Esc to cancel · Tab to amend', RULE];
+    for (const row of rows) expect([row, boxStandsLast([...box(['elm']), row])]).toEqual([row, false]);
+    expect(boxStandsLast(question)).toBe(false);
+    expect(boxStandsLast([])).toBe(false);
   });
 });
 

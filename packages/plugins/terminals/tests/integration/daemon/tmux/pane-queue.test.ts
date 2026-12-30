@@ -197,10 +197,11 @@ describe('tmux pane queue', () => {
     pane.menuBelow = ['  ⏵⏵ bypass permissions on (shift+tab to cycle)'];
     const { subject } = queue(pane);
 
-    // Act — what the pane proves afterwards is not the question here: that Enter went in, once, is.
-    await subject.queue(SESSION, '1. Elm, 2. Pear').catch(() => undefined);
+    // Act
+    const outcome = await subject.queue(SESSION, '1. Elm, 2. Pear');
 
     // Assert
+    should(outcome).equal('left');
     should(pane.keysSent()).deepEqual(['Enter']);
     should(pane.pending).equal('1. Elm, 2. Pear');
   });

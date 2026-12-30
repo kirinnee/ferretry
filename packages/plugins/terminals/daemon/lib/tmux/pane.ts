@@ -1,5 +1,5 @@
 import { recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
-import { isMenuRow, withEmptyBox } from '@ferretry/std/claude-box';
+import { boxStandsLast, isMenuRow, withEmptyBox } from '@ferretry/std/claude-box';
 import { COMPACTING_LINE } from '@ferretry/std/compaction-line';
 import type { PaneActivity, PaneMetadata, PaneState } from './contracts.ts';
 import { parseHarnessDialog } from './harness-dialog.ts';
@@ -281,13 +281,16 @@ const PERMISSION_WINDOW_LINES = 25;
  * The agent is not working and it is not the person's ordinary turn either: nothing moves until
  * somebody picks a choice. Recognition needs both halves — a permission question and at least two
  * numbered choices — within the bottom of the frame, because a choice list that has scrolled up is
- * history.
+ * history. So is one that stands above Claude's own message box: a ferret that asks "Would you like 1. … or 2. …?" is at
+ * rest and waits for the answer, which used to wait for the list to leave the screen.
  */
 export function paneShowsPermissionPrompt(pane: string): boolean {
   // Trailing blank rows first: a tall pane draws its prompt near the top and pads the rest, and those
   // rows would otherwise push the live prompt out of the window.
   // What stands in the message box is the person's, whatever it lists.
-  const lines = withEmptyBox(pane.replaceAll('\r\n', '\n').trimEnd().split('\n')).slice(-PERMISSION_WINDOW_LINES);
+  const frame = pane.replaceAll('\r\n', '\n').trimEnd().split('\n');
+  if (boxStandsLast(frame)) return false;
+  const lines = withEmptyBox(frame).slice(-PERMISSION_WINDOW_LINES);
   const choices = lines.filter(line => NUMBERED_CHOICE.test(line)).length;
   if (choices < 2) return false;
   const lower = lines.join('\n').toLowerCase();
