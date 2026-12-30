@@ -316,7 +316,7 @@ describe('where the join refuses, nothing is made', () => {
     await refused(async () => await same('mara', theirs, made), 'where your items may not stand', 'topic: T12');
     await write('UPDATE asks SET raise_key = NULL WHERE id = ?', num(await topicOf('theo')));
     const closed = await newTopic('mara');
-    await topics.closeTopic('device:phone', closed);
+    await topics.closeTopic('device:phone', closed, undefined);
     await refused(async () => await same('mara', theirs, file({ topic: closed })), 'closed');
   });
 
