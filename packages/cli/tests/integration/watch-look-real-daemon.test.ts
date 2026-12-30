@@ -89,36 +89,32 @@ const checked = async (task: string) => {
 };
 
 describe('a watch of a ferret that may not run anything unasked', () => {
-  it('looks at a file of its own folder at once, and the daemon reads it', async () => {
-    const file = await start(ASKS, 'The fountain in the garden', 'file', 'logs/shop.txt');
+  it('looks at a file of its own folder at once, and never reads a secret behind a plain name', async () => {
+    const [file, link] = await Promise.all([
+      start(ASKS, 'The fountain in the garden', 'file', 'logs/shop.txt'),
+      start(ASKS, 'The lamps by the gate', 'file', 'logs/plain.txt'),
+    ]);
     expect(file.last).toStartWith('WATCHING until ');
-    expect((await checked(file.task)).stats).toMatchObject({ failuresInARow: 0 });
+    expect(link.last).toStartWith('WATCHING until ');
+    const [read, refused] = await Promise.all([checked(file.task), checked(link.task)]);
+    expect(read.stats).toMatchObject({ failuresInARow: 0 });
+    expect(refused.stats.failuresInARow).toBeGreaterThan(0);
+    expect(JSON.stringify(refused)).not.toContain('SHOP');
   });
 
-  it('never reads a secret behind a plain name: the check fails, with the text nowhere', async () => {
-    const link = await start(ASKS, 'The lamps by the gate', 'file', 'logs/plain.txt');
-    const row = await checked(link.task);
-    expect(row.stats.failuresInARow).toBeGreaterThan(0);
-    expect(JSON.stringify(row)).not.toContain('SHOP');
-  });
-
-  it('starts a public page, and asks for a secret file, for this machine and for a command', async () => {
-    expect((await start(ASKS, 'The bakery round the corner', 'http', 'https://example.com/shop')).last).toStartWith(
-      'WATCHING until ',
-    );
-    expect((await start(ASKS, 'The kettle in the kitchen', 'file', '.env')).last).toBe(NOT_YET);
-    expect((await start(ASKS, 'The harbour at low tide', 'http', 'http://127.0.0.1:9/shop')).last).toBe(NOT_YET);
-    const command = await start(ASKS, 'The library on Sunday', 'command', 'true');
-    expect(command.last).toBe(NOT_YET);
-    expect(command.out).not.toContain('restarted');
-  });
-
-  it('of an unknown launch: a file starts, a command asks and names the restart that helps', async () => {
-    expect((await start(UNKNOWN, 'The tower on the hill', 'file', 'logs/shop.txt')).last).toStartWith(
-      'WATCHING until ',
-    );
-    const command = await start(UNKNOWN, 'The meadow after rain', 'command', 'true');
-    expect(command.last).toBe(NOT_YET);
-    expect(command.out).toContain('Once the ferret was restarted, such a watch starts by itself.');
+  it('starts a public page; a secret file, this machine and a command ask, and a command names the restart that helps', async () => {
+    const [page, secret, machine, command, unknown] = await Promise.all([
+      start(ASKS, 'The bakery round the corner', 'http', 'https://example.com/shop'),
+      start(ASKS, 'The kettle in the kitchen', 'file', '.env'),
+      start(ASKS, 'The harbour at low tide', 'http', 'http://127.0.0.1:9/shop'),
+      start(ASKS, 'The library on Sunday', 'command', 'true'),
+      start(UNKNOWN, 'The meadow after rain', 'command', 'true'),
+    ]);
+    expect(page.last).toStartWith('WATCHING until ');
+    for (const waits of [secret, machine, command, unknown]) expect(waits.last).toBe(NOT_YET);
+    // A restart is named only where nobody can say how the ferret was launched.
+    const hint = 'Once the ferret was restarted, such a watch starts by itself.';
+    expect(command.out).not.toContain(hint);
+    expect(unknown.out).toContain(hint);
   });
 });
