@@ -1,0 +1,218 @@
+/**
+ * A LEAD CLOSES AN ITEM OF A FERRET BELOW IT, and takes the close back. It is written the way the join of
+ * items is: the item goes to `archived` (the word every build reads) with `closed_at`, `withdrawn` and the version one higher, and ONE fact of the key
+ * `tidy` (kind `closed`, what `item`) beside it, in ONE commit. A close with nobody named is what must never happen, so neither write stands alone.
+ *
+ *  - WHO: the one rule of the join (`mayJoin`): its own ferret, a lead ABOVE it, or the owner. No other ferret, gone or not; a helper never.
+ *  - WHAT STAYS: a Request, a question of the program, anything a question of the owner stands on or that waits on it. What the owner wrote or answered
+ *    on an item is held for a lead above it (`planOwnerSpoke`): only its ferret or the owner closes that.
+ *  - THE LINE: the lead's name and why stand on the item as the line the owner's page shows beside "withdrawn"; the ferret is told once, quietly.
+ *  - UNDO: the same address as the join's. It opens the item as it was, unless something was written on it since.
+ */
+import {
+  AskForbiddenError,
+  AskRefusedError,
+  type AskRef,
+  type ItemUnjoinResult,
+  topicReference,
+} from '../../../contract/v2/index.ts';
+import { planOpenActs } from '../hung/statements.ts';
+import { idText } from '../store/rows.ts';
+import { insertMessage } from '../store/statements.ts';
+import type { TopicsContext } from './context.ts';
+import {
+  committed,
+  holds,
+  markJoined,
+  type Moved,
+  mayJoin,
+  refuseOwnersWords,
+  refOf,
+  isRequest,
+  settled,
+  sideOf,
+  tellLeads,
+  unjoinItem,
+} from './joining-items.ts';
+import { numberOf } from './service-parts.ts';
+import { tidyFact, tidyFactOf, writeTidy } from './tidy.ts';
+
+/** What a close answers: whether this call closed it, what to tell the one who did, and until when Undo is there. */
+interface ItemClosed {
+  readonly closed: boolean;
+  readonly item: string;
+  readonly notes: readonly string[];
+  readonly undoUntil: string;
+}
+
+/** What a commit hands on: the quiet line to the ferret, said after it landed. */
+interface Told {
+  readonly tell?: () => Promise<void>;
+}
+
+/** What the close keeps for its Undo: the join's own record of how it stood, and how many lines it held once the close's own was written. */
+type Kept = Moved & { readonly lines: number };
+
+const refused = (text: string): AskRefusedError => new AskRefusedError(text, 'invalid');
+
+/** Closes the item `ref` for `by`; a ferret says why. Nothing is changed when it is closed already (by the owner too): that is no error. */
+export async function closeItem(
+  ctx: TopicsContext,
+  by: string,
+  ref: AskRef,
+  input: { readonly why?: string },
+): Promise<ItemClosed> {
+  const id = numberOf(ref);
+  await settled(ctx, id);
+  const { tell, ...result } = await committed<ItemClosed & Told>(ctx, 'close-item', async () => {
+    const side = await sideOf(ctx, id);
+    const { row } = side;
+    const item = refOf(id);
+    const ferret = await mayJoin(ctx, by, row);
+    if (row.state !== 'open' && row.state !== 'answered')
+      return {
+        statements: [],
+        touched: [],
+        result: { closed: false, item: idText(id), notes: [`${item} is closed already`], undoUntil: '' },
+      };
+    const why = input.why === undefined || input.why.trim() === '' ? undefined : input.why.trim();
+    if (ferret !== undefined && why === undefined)
+      throw refused(`say why: closing ${item} takes --note "<why>", the ferret and the owner read it`);
+    if (isRequest(side) || row.raised_by === 'daemon')
+      throw refused(
+        `${item} is ${isRequest(side) ? 'a Request' : 'a question of the program'}: only the owner closes it`,
+      );
+    if (((await ctx.deps.store.one<{ n: number }>(planOpenActs(id)))?.n ?? 0) > 0)
+      throw refused(`a question that waits for the owner stands on ${item}: only the owner closes it`);
+    // The one rule of who: its ferret, a lead above it or the owner (`mayJoin`); what the owner wrote or answered is held for a lead (`planOwnerSpoke`).
+    await refuseOwnersWords(ctx, by, row);
+    const at = ctx.deps.clock.now();
+    const byName = ferret === undefined ? 'the owner' : ((await ctx.deps.nameOf?.(ferret)) ?? 'a ferret');
+    const kept: Kept = {
+      was: row.state as Moved['was'],
+      closedAt: row.closed_at,
+      reason: row.close_reason,
+      lines: side.lines + (why === undefined ? 0 : 1),
+    };
+    const fact = tidyFact({
+      kind: 'closed',
+      what: 'item',
+      by: ferret ?? 'owner',
+      byName,
+      ...(why === undefined ? {} : { why }),
+      at,
+      v: row.version + 1,
+      moved: kept,
+    });
+    return {
+      statements: [
+        holds(side, true),
+        writeTidy(id, fact),
+        ...(why === undefined ? [] : [insertMessage(id, by, `${byName} closed it: ${why}`, at)]),
+        {
+          // An answered item ended when the owner answered: that time and word stay.
+          sql: `UPDATE asks SET state = 'archived'${row.state === 'open' ? ", closed_at = ?, close_reason = 'withdrawn'" : ''}, version = version + 1
+                WHERE id = ? AND kind = 'agenda' AND version = ?`,
+          params: [...(row.state === 'open' ? [at] : []), id, row.version],
+          expectChanges: 1,
+        },
+        markJoined(id, `joined:${at}`),
+      ],
+      touched: [id],
+      result: {
+        closed: true,
+        item: idText(id),
+        notes: [`take it back with: fy agenda merge --undo ${idText(id)} (until ${fact.until.slice(0, 10)})`],
+        undoUntil: fact.until,
+        tell: async () =>
+          await tellLeads(
+            ctx,
+            ferret,
+            [row],
+            `item-closed:${String(id)}:${at}`,
+            () =>
+              `${item} was closed by ${byName}${why === undefined ? '' : `: ${why}`}. The owner did not dismiss it.`,
+          ),
+      },
+    };
+  });
+  await tell?.();
+  return result;
+}
+
+/** What `unmerge` takes back: the close of an item, or the join of one. */
+export async function takeBack(ctx: TopicsContext, by: string, ref: AskRef): Promise<ItemUnjoinResult> {
+  const id = numberOf(ref);
+  const fact = await tidyFactOf(ctx, id);
+  if (fact?.kind !== 'closed' || fact.what !== 'item') return await unjoinItem(ctx, by, ref);
+  await settled(ctx, id);
+  const { tell, ...result } = await committed<ItemUnjoinResult & Told>(ctx, 'reopen-item', async () => {
+    const side = await sideOf(ctx, id);
+    const { row } = side;
+    const item = refOf(id);
+    const ferret = await mayJoin(ctx, by, row);
+    const now = ctx.deps.clock.now();
+    const closed = await tidyFactOf(ctx, id);
+    if (closed?.kind !== 'closed' || closed.until <= now)
+      throw refused(`there is no close of ${item} to take back: it was not closed so, or the 30 days have passed`);
+    if (ferret !== undefined && closed.by === 'owner')
+      throw new AskForbiddenError(`the close of ${item} was made by the owner: only the owner takes it back`);
+    // The ferret whose item it is does not take its lead's close back by itself: the two would go to and fro.
+    if (ferret !== undefined && ferret === row.from_ferret && closed.by !== ferret)
+      throw new AskForbiddenError(
+        `${item} was closed by ${closed.byName}: only ${closed.byName}, a lead above or the owner takes it back`,
+      );
+    // An open item on a closed topic is seen by nobody.
+    const topic = side.object.topic_id === null ? undefined : await ctx.deps.store.ask(side.object.topic_id);
+    if (topic !== undefined && topic.kind === 'topic' && topic.state !== 'open')
+      throw refused(
+        `the topic ${topicReference(idText(topic.id))} of ${item} is closed: open it again first, then take the close back`,
+      );
+    const kept = closed.moved as Kept;
+    if (side.lines !== kept.lines)
+      throw refused(`something was written on ${item} after it was closed: read it again, it stays closed`);
+    if (
+      row.raise_key !== null &&
+      (await ctx.deps.store.one({
+        sql: "SELECT 1 AS n FROM asks WHERE id <> ? AND from_ferret IS ? AND raise_key = ? AND state = 'open' LIMIT 1",
+        params: [id, row.from_ferret, row.raise_key],
+      })) !== undefined
+    )
+      throw refused(`its ferret asked the same again: ${item} stays closed`);
+    return {
+      statements: [
+        holds(side),
+        {
+          sql: `UPDATE ask_versions SET content_json = json_remove(content_json, '$.tidy')
+                WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)`,
+          params: [id, id],
+          expectChanges: 1,
+        },
+        {
+          sql: `UPDATE asks SET state = ?, closed_at = ?, close_reason = ?, version = version + 1
+                WHERE id = ? AND kind = 'agenda' AND version = ? AND state = 'archived'`,
+          params: [kept.was, kept.closedAt, kept.reason, id, row.version],
+          expectChanges: 1,
+        },
+        markJoined(id, null),
+      ],
+      touched: [id],
+      result: {
+        undone: true,
+        item: idText(id),
+        from: idText(id),
+        notes: [],
+        tell: async () =>
+          await tellLeads(
+            ctx,
+            ferret,
+            [row],
+            `item-reopened:${String(id)}:${now}`,
+            () => `${item} is open again: the close by ${closed.byName} was taken back.`,
+          ),
+      },
+    };
+  });
+  await tell?.();
+  return result;
+}
