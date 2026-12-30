@@ -329,6 +329,7 @@ describe('who may, over the roads a ferret has', () => {
     ] as const)
       for (const who of [LEAD, 'owner'])
         expect(refused(await w.send(who, `/${old}/${path}`, body, method))).toContain(`do this on &${into}`);
+    expect(changed(before, await dump(w))).toEqual([]);
     const other = await w.wish('Shed', 'A shed.');
     const now = await dump(w);
     for (const [path, body] of [
