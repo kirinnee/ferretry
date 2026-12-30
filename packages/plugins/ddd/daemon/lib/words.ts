@@ -162,10 +162,6 @@ export const reviewText = (mark: Mark, id: string, binary: string): string =>
     `A change in a folder of another context (\`${binary} ddd\` lists them) that is no named crossing is a finding of its own, never minor. A folder of no context (root files, docs, shared tools) is not one by itself.`,
   );
 
-/** What the page of a task says where the project has no file naming its parts: where the owner is, and the words to send. */
-export const noPartsYet = (file: string): string =>
-  `This project has no parts yet. Ask a ferret: Name the parts of this project in ${file}.`;
-
 /** After a verb: the task of a project with contexts names none yet. */
 export const askForMark = (
   known: readonly ProjectContext[],

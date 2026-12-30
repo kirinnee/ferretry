@@ -10,9 +10,7 @@ import { as, gateStanding } from '../support/callers.ts';
 import { SHOP } from '../support/shop.ts';
 
 const OWN = 'f-own' as FerretId;
-/** How the card reads when it is not as the fake makes it: done, or dropped. */
-type Reads = { readonly lane?: 'done'; readonly badges?: readonly ['dropped'] };
-const world = async (text: string | undefined = SHOP, reads: Reads = {}) => {
+const world = async (text: string | undefined = SHOP) => {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: OWN });
   ferrets.add({ id: 'f-other' as FerretId });
@@ -38,15 +36,7 @@ const world = async (text: string | undefined = SHOP, reads: Reads = {}) => {
     plugins: [daemon],
     gate: gateStanding,
     fakes: { asks: new StubAsksV2Store().view('ddd'), ferrets },
-    uses: {
-      board: {
-        ...board,
-        card: async (id: Parameters<typeof board.card>[0]) => {
-          const card = await board.card(id);
-          return card === undefined ? card : ({ ...card, ...reads } as typeof card);
-        },
-      },
-    },
+    uses: { board },
   });
   if (text !== undefined) host.putRoot('work', 'CONTEXTS.yaml', text);
   return { host, at: `/v1/ddd/marks/${made.value.id}`, id: made.value.id };
@@ -76,40 +66,16 @@ describe('ddd through the real host', () => {
     await host.stop();
   });
 
-  test('a task of a project with no file reads one line that says what to ask; with a file and no mark, none', async () => {
-    const none = await world(undefined);
-    none.host.putRoot('work', 'README.md', 'A shop without a CONTEXTS file.');
-    const said = (await none.host.request('GET', none.at, as('device/phone'))).json<MarkAnswer>();
-    expect(said).toEqual({
-      lines: ['This project has no parts yet. Ask a ferret: Name the parts of this project in CONTEXTS.yaml.'],
-      crosses: false,
-    });
-    await none.host.stop();
-    const some = await world();
-    expect((await some.host.request('GET', some.at, as('device/phone'))).json<MarkAnswer>()).toEqual({
-      lines: [],
-      crosses: false,
-    });
-    await some.host.stop();
-  });
-
-  test('that line is said only to a person, only for a task that goes on, and only where the folder is there', async () => {
-    const ferret = await world(undefined);
-    ferret.host.putRoot('work', 'README.md', 'A shop without a CONTEXTS file.');
-    const own = await ferret.host.request('GET', ferret.at, as(`ferret/${OWN}`));
-    expect(own.json<MarkAnswer>()).toEqual({ lines: [], crosses: false });
-    await ferret.host.stop();
-    // A task that is done, or dropped, gets no line: it helps nobody.
-    for (const reads of [{ lane: 'done' }, { badges: ['dropped'] }] as const) {
-      const ended = await world(undefined, reads);
-      ended.host.putRoot('work', 'README.md', 'A shop without a CONTEXTS file.');
-      expect((await ended.host.request('GET', ended.at, as('device/phone'))).json<MarkAnswer>().lines).toEqual([]);
-      await ended.host.stop();
+  test('a task with no mark says nothing on its page, with a file or without one', async () => {
+    for (const text of [undefined, SHOP]) {
+      const { host, at } = await world(text);
+      host.putRoot('work', 'README.md', 'A shop.');
+      expect((await host.request('GET', at, as('device/phone'))).json<MarkAnswer>()).toEqual({
+        lines: [],
+        crosses: false,
+      });
+      await host.stop();
     }
-    // The folder of the ferret is gone: nothing is known of the project.
-    const gone = await world(undefined);
-    expect((await gone.host.request('GET', gone.at, as('device/phone'))).json<MarkAnswer>().lines).toEqual([]);
-    await gone.host.stop();
   });
 
   test('another ferret, the owner and a thing that is not there set nothing', async () => {

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { bootShop, SHOP, steps } from './support/ddd-steps.ts';
 import type { RealDaemon } from './support/real-daemon.ts';
@@ -18,22 +18,6 @@ describe('ddd on', () => {
     daemon = await bootShop('plugins:\n  ddd: on\n');
   });
   afterAll(async () => await daemon?.dispose());
-
-  it('says to the owner that a project with no file has no parts yet, and nothing once the folder is gone', async () => {
-    const { wish } = steps(daemon);
-    const shop = join(dirname(daemon.home), 'shop');
-    writeFileSync(join(shop, 'README.md'), 'A shop with no CONTEXTS file.');
-    const id = await wish();
-    const lines = async () =>
-      (JSON.parse((await daemon.call('GET', `/v1/ddd/marks/${id}`)).text) as { lines: string[] }).lines;
-    expect(await lines()).toEqual([
-      'This project has no parts yet. Ask a ferret: Name the parts of this project in CONTEXTS.yaml.',
-    ]);
-    // Work folders are cleared away after the work: a folder that is gone says nothing of the project.
-    rmSync(shop, { recursive: true, force: true });
-    expect(await lines()).toEqual([]);
-    mkdirSync(shop, { recursive: true });
-  });
 
   it('asks for the context, puts it and its crossing into the plan and on the page, and keeps other ferrets off', async () => {
     const { ran, wish, triage, plan, markdown } = steps(daemon);

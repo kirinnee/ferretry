@@ -28,9 +28,6 @@ export class WorkFolderContexts implements ContextFiles {
         return { file, contexts: [], notes: [`${file} could not be opened, so no context is known here.`] };
       }
     }
-    // No file: but a folder that is gone (work folders are cleared away after the work) says nothing of the project.
-    const folder = root.resolve('.');
-    const here = folder.ok ? await root.stat(folder.value).catch(() => undefined) : undefined;
-    return { contexts: [], notes: [NO_FILE], ...(here?.kind === 'directory' ? {} : { folderGone: true as const }) };
+    return { contexts: [], notes: [NO_FILE] };
   }
 }

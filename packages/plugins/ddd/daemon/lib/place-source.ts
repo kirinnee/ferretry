@@ -6,8 +6,7 @@ import { agreedIn, askForMark, missingFrom, planLinesOf, reviewText, workText } 
 
 /** The contexts of the project a ferret works in. */
 export interface ContextFiles {
-  /** `folderGone`: there is no file because the ferret's folder itself is not there (so nothing is known of the project). */
-  read(ferret: FerretId): Promise<ContextsRead & { readonly file?: string; readonly folderGone?: true }>;
+  read(ferret: FerretId): Promise<ContextsRead & { readonly file?: string }>;
 }
 
 /** What ddd adds to a task's plan, to the start of its ferret and to the verbs. It says nothing of a thing nobody named a context for. */
