@@ -270,7 +270,7 @@ describe('the owner reads who closed it, and what was put off stays put off', ()
   test('an item the owner put off (Later) is closed, and the Undo gives it back put off with the same time', async () => {
     const mine = await item(await topic());
     tick += 1;
-    await rig.service().snooze('asks', mine as never, { until: '2027-01-05T00:00:00.000Z' }, meta('host'));
+    await rig.service().snooze('asks', mine as never, { until: '2027-01-05T00:00:00.000Z' as never }, meta('host'));
     const before = await row(mine);
     expect(before.snoozed_until).toBe('2027-01-05T00:00:00.000Z');
     await close('lead-up', mine);
