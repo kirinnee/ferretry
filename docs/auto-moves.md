@@ -81,7 +81,8 @@ is marked as ended, the owner is asked to sign in to it, and the ferret goes on 
 to its first login once that one has reset. The terminal's own sign-in is no such target.
 
 **GAP (declared).** That a renewal was refused is known from the login's file alone, which Claude empties then. A Claude that left its old tokens in the file would
-leave the login at "Refresh due", and the next ferret would be sent there too.
+leave the login at "Refresh due". So one ferret tries a rested login first, and the others follow when it is renewed. Is it not after five minutes, nobody else is sent
+there for an hour; that first ferret stays there until somebody moves it. A restart of the daemon forgets the hour.
 
 **Fail closed.** The Warden reads the answer from Logins' row for each login, and Logins publishes a yes only while that login's
 file is **in effect**. So these all read as not allowed, and the move is proposed: a file that does not check (the kernel keeps

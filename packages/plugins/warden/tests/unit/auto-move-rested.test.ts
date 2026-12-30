@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { EMPTY_AUTO_MOVE_MEMORY } from '../../daemon/lib/auto-move.ts';
+import { EMPTY_AUTO_MOVE_MEMORY, type AutoMoveMemory } from '../../daemon/lib/auto-move.ts';
 import { bestKnown, nothingToGoBy, restedLeft } from '../../daemon/lib/auto-move-rested.ts';
 import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
 import { workingNearSubjects } from '../../daemon/lib/auto-move-working.ts';
@@ -140,6 +140,13 @@ function world(logins: Readonly<Record<string, Login>>, brings: Readonly<Record<
     asked,
     numbers,
     questions,
+    movedBefore: (id: string, times: readonly number[]) => {
+      const known = (ledger ?? EMPTY_AUTO_MOVE_MEMORY) as AutoMoveMemory;
+      ledger = {
+        ...known,
+        sessions: { ...known.sessions, [id]: { ...known.sessions[id], moves: times.map(iso) } },
+      };
+    },
     holds: (words: string | undefined) => {
       hold = words;
     },
@@ -236,10 +243,41 @@ describe('moving a ferret to a rested login', () => {
     const w = world({ a: FULL, b: { used: 100 }, c: { used: 40, read: 60 } });
     await w.look([view('s1', 'at-limit')]);
     expect([w.moves, w.numbers.length]).toEqual([[], 1]);
-    const later = world({ a: FULL, b: rested({ used: 20 }) });
+    const later = world({ a: FULL, b: rested({ used: 20 }), c: rested({ used: 30 }) });
     await later.look([view('s1', 'at-limit')]);
     await later.look([view('s2', 'at-limit')], NOW + 10 * MINUTE);
-    expect([later.moves, later.asked, later.numbers.length]).toEqual([['b', 'b'], [], 1]);
+    expect([later.moves, later.asked, later.numbers.length]).toEqual([['b', 'c'], [], 1]);
+  });
+
+  it('should let one ferret try a rested login first, and send the others when it was renewed', async () => {
+    const w = world({ a: FULL, b: rested({ used: 20 }) });
+    await w.look([view('s1', 'at-limit'), view('s2', 'at-limit')]);
+    await w.look([view('s2', 'at-limit')], NOW + 2 * MINUTE);
+    expect([w.moves, w.asked]).toEqual([['b'], []]);
+    w.becomes({ b: { used: 21, read: -4 } });
+    await w.look([view('s2', 'at-limit')], NOW + 4 * MINUTE);
+    expect([w.moves, w.asked]).toEqual([['b', 'b'], []]);
+  });
+
+  it('should send nobody else for an hour to one the first ferret could not work on', async () => {
+    const w = world({ a: FULL, b: rested({ used: 20 }), c: rested({ used: 90 }) });
+    await w.look([view('s1', 'at-limit')]);
+    await w.look([view('s2', 'at-limit')], NOW + 10 * MINUTE);
+    expect([w.moves, w.asked]).toEqual([['b', 'c'], []]);
+    await w.look([view('s3', 'at-limit')], NOW + 30 * MINUTE);
+    expect([w.moves, w.asked]).toEqual([['b', 'c'], []]);
+    await w.look([view('s3', 'at-limit')], NOW + 61 * MINUTE);
+    expect([w.moves, w.asked]).toEqual([['b', 'c', 'b'], []]);
+  });
+
+  it('should let the others of a login that ended wait for that first one too', async () => {
+    const ended = { signIn: 1, reason: 'time_limit', since: iso(NOW - HOUR) };
+    const w = world({ a: { word: 'needs_sign_in', more: { ended, signInCounter: 1 } }, b: rested({ used: 10 }) });
+    await w.look([view('s1', 'resting'), view('s2', 'resting')]);
+    expect([w.moves, w.asked]).toEqual([['b'], []]);
+    w.becomes({ b: { used: 11, read: -4 } });
+    await w.look([view('s1', 'resting', 'b'), view('s2', 'resting')], NOW + 4 * MINUTE);
+    expect([w.moves, w.asked]).toEqual([['b', 'b'], []]);
   });
 
   it('should let one that is not cut yet, at rest or at work, go by a last number only', async () => {
@@ -331,6 +369,17 @@ describe('moving a ferret to a rested login', () => {
       expect([w.moves, w.questions.map(question => question.state)]).toEqual([[], ['open']]);
       w.holds(undefined);
       await w.look([view('s1', 'at-limit')], NOW + 2_000);
+      expect([w.moves, w.questions.map(question => question.state)]).toEqual([['b'], ['gone']]);
+    });
+
+    it('should let it stand while the moves of the hour are used up', async () => {
+      const w = await asksFirst();
+      w.movedBefore('s1', [NOW - 50 * MINUTE, NOW - 40 * MINUTE, NOW - 30 * MINUTE]);
+      w.becomes({ b: { used: 10 } });
+      await w.look([view('s1', 'at-limit')], NOW + 1_000);
+      expect([w.moves, w.questions.map(question => question.state)]).toEqual([[], ['open']]);
+      w.becomes({ b: { used: 10, read: -11 } });
+      await w.look([view('s1', 'at-limit')], NOW + 11 * MINUTE);
       expect([w.moves, w.questions.map(question => question.state)]).toEqual([['b'], ['gone']]);
     });
 

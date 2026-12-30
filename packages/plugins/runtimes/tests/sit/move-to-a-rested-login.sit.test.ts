@@ -27,51 +27,49 @@ describe('a ferret at its limit beside a login that has rested (SIT)', () => {
     await world?.stop();
   });
 
-  const cut = async (): Promise<string> => {
-    full.clear();
-    await world.uses('first', 10);
-    const id = await world.ferret('first', 'begin');
+  const cut = async (on: 'first' | 'second'): Promise<string> => {
+    const id = await world.ferret(on, 'begin');
     await world.state(id, 'idle');
-    full.add('first');
-    await world.uses('first', 100);
+    full.add(on);
+    await world.uses(on, 100);
     await world.send(id, 'Go on, please.');
     await world.met('it met its limit', () =>
       world.model.asked.some(asked => asked.ferret === id && asked.latest.includes('Go on, please.')),
     );
     return id;
   };
-  const goesTo = async (id: string): Promise<void> =>
-    await world.met('it is on the second login', async () => {
+  const goesTo = async (id: string, to: 'first' | 'second'): Promise<void> => {
+    await world.met(`it is on the ${to} login`, async () => {
       await world.look();
-      return (await world.loginOf(id)) === 'second';
+      return (await world.loginOf(id)) === to;
     });
+    await world.met('it was asked there', () =>
+      world.model.asked.some(asked => asked.ferret === id && asked.login === to),
+    );
+  };
   const asks = async (id: string) =>
     (await world.wardenSaid(id)).filter(said => said.detail.includes('waits for your approval'));
 
   it('moves it there by itself though no number was ever read, and then knows the true number', async () => {
     expect(await world.known('second')).toBeUndefined();
-    const id = await cut();
-    await goesTo(id);
+    const id = await cut('first');
+    await goesTo(id, 'second');
     expect(world.makerRefused).toContain('second');
-    await world.met('it works there', () =>
-      world.model.asked.some(asked => asked.ferret === id && asked.login === 'second'),
-    );
     await world.met('its true number is known', async () => (await world.known('second')) === 10);
     expect(await asks(id)).toEqual([]);
   });
 
   it('goes by the last number, and the first answer there brings the true one, also when it is far from it', async () => {
-    // The last number says 10; another computer has used the rest since.
-    await world.rests('second');
+    // The last number of the first login says 10; another computer has used the rest since. Now the second one is full.
+    await world.uses('first', 10);
+    await world.ok('POST', '/v1/logins/first/check', {});
+    await world.met('its last number is 10', async () => (await world.known('first')) === 10);
+    await world.rests('first');
     await Bun.sleep(FRESH_MS + 1_000);
-    const id = await cut();
-    full.add('second');
-    await world.uses('second', 100);
-    await goesTo(id);
-    await world.met('it met the limit there', () =>
-      world.model.asked.some(asked => asked.ferret === id && asked.login === 'second'),
-    );
-    await world.met('the true number is known', async () => (await world.known('second')) === 100);
+    await world.uses('first', 100);
+    const id = await cut('second');
+    await goesTo(id, 'first');
+    await world.met('the true number is known', async () => (await world.known('first')) === 100);
     expect(await asks(id)).toEqual([]);
   });
 });

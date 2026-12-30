@@ -10,7 +10,9 @@
  * The last number can be too low (the same account may be used on another computer). The first answer there brings the true one, and a ferret
  * that finds the login full goes on by the same rule, inside the moves one hour allows.
  *
- * Pure: no IO, no clock, no globals.
+ * One ferret goes there first ({@link RestedTries}): whether the sign-in can be renewed is known only when a ferret has started on it.
+ *
+ * No IO, no clock, no globals.
  */
 import { noFreshReading } from './auto-move.ts';
 import { quotaOf, type FleetRuntimeView, type PackFleetFacts } from './foreign-pack.ts';
@@ -36,4 +38,29 @@ export function bestKnown(runtimes: readonly FleetRuntimeView[], facts: PackFlee
   if (fresh.length > 0) return fresh;
   const rested = runtimes.filter(runtime => typeof restedLeft(runtime, facts) === 'number');
   return rested.length > 0 ? rested : runtimes.filter(runtime => restedLeft(runtime, facts) === 'never-read');
+}
+
+/** How long the first ferret on a rested login has it to itself: its start and first turn, minutes on a busy computer. */
+const FIRST_ALONE_MS = 5 * 60_000;
+/** Counted from its start: how long nobody else is sent to a login that was not renewed by it. */
+const KEPT_AWAY_MS = 60 * 60_000;
+
+/**
+ * The rested logins a ferret was sent to. The tool renews the sign-in when it starts, and the login is no rested one any more; one that still
+ * is could not be worked on. So nobody else is sent there before, and for an hour not at all. A restart of the daemon forgets it: one more
+ * ferret tries.
+ */
+export class RestedTries {
+  readonly #sent = new Map<string, number>();
+
+  sent(login: string, nowMs: number): void {
+    this.#sent.set(login, nowMs);
+  }
+
+  /** `trying`: the first ferret there may still renew it. `failed`: it did not. `undefined`: a ferret may go there. */
+  of(runtime: FleetRuntimeView, facts: PackFleetFacts, nowMs: number): 'trying' | 'failed' | undefined {
+    const at = this.#sent.get(runtime.credential.id);
+    if (at === undefined || nowMs - at >= KEPT_AWAY_MS || restedLeft(runtime, facts) === undefined) return undefined;
+    return nowMs - at < FIRST_ALONE_MS ? 'trying' : 'failed';
+  }
 }
