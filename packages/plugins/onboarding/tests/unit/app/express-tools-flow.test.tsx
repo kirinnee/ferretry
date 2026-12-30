@@ -52,6 +52,17 @@ const wait = async (ms = 60): Promise<void> => {
     });
   }
 };
+/**
+ * Moves the made-up clock on, a step at a time, until the page stands where the row says (at most `limit` made-up milliseconds). Between the steps it gives
+ * the machine a REAL millisecond: the page hashes its start with WebCrypto, which finishes on a thread of its own and answers when the machine has time, so
+ * a count of turns of this thread can run out before it does (7 of 48 runs at a load of 40 to 120). A place that is never reached still fails the row after it.
+ */
+const waitUntil = async (done: () => boolean, limit = 30_000): Promise<void> => {
+  for (let left = limit; left > 0 && !done(); left -= 100) {
+    await wait(100);
+    if (!done()) await Bun.sleep(1);
+  }
+};
 const press = async (selector: string): Promise<void> => {
   await interact(() => {
     const target = find(selector);
@@ -412,7 +423,7 @@ describe('the working page (E4) and one line for you (E6)', () => {
         { id: 'chrome', state: 'installing' },
       ]),
     });
-    await wait(5_000);
+    await waitUntil(() => machine.starts.length === 1 && find('[data-express-answer]') !== null);
     expect(machine.starts).toHaveLength(1);
     expect(find('[data-express-answer]')).not.toBeNull();
     expect(text()).toContain('Google Chrome is still installing.');
@@ -429,7 +440,7 @@ describe('the working page (E4) and one line for you (E6)', () => {
       }),
     );
     await draw(client);
-    await wait(5_000);
+    await waitUntil(() => find('[data-express-answer]') !== null);
     expect(find('[data-express-answer]')).not.toBeNull();
     expect(text()).toContain('Google Chrome did not install. Settings, Computer tools has the way to try again.');
   });
@@ -446,7 +457,7 @@ describe('the working page (E4) and one line for you (E6)', () => {
     expect(machine.starts).toHaveLength(0);
     state.view = viewOf([row('tmux', 'tmux', 'required', 'present')], { password: PASSWORD });
     await press('[data-express-check]');
-    await wait(5_000);
+    await waitUntil(() => machine.starts.length === 1 && find('[data-express-answer]') !== null);
     expect(machine.starts).toHaveLength(1);
     expect(find('[data-express-answer]')).not.toBeNull();
   });
@@ -465,7 +476,7 @@ describe('the working page (E4) and one line for you (E6)', () => {
     sessionStorage.setItem(PLACE, JSON.stringify(READY));
     const { client, state, machine } = machineWithTools(viewOf([row('tmux', 'tmux', 'required', 'present')]));
     await draw(client);
-    await wait(5_000);
+    await waitUntil(() => machine.starts.length === 1);
     expect(find('[data-express-tasks]')?.textContent ?? '').not.toContain('Installing');
     expect(state.presses).toEqual([]);
     expect(machine.starts).toHaveLength(1);
