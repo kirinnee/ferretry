@@ -208,6 +208,22 @@ test('another item was joined into it, or stands beside it: its question stays, 
   expect(await asks(id)).toBe('got-it');
 });
 
+test('the plan ends without a word of the owner: the item leaves their list and is its ferret’s again', async () => {
+  const id = await write();
+  const question = await plan();
+  const inbox = async () => (await rig.service().find('agenda', { in: 'me' })).rows.map(row => row.id);
+  expect(await inbox()).toEqual([id]);
+  await rig.service().close('board', question, { reason: 'superseded' }, meta());
+  expect([await inbox(), (await read(id)).waiting]).toEqual([[], 'ferret']);
+});
+
+test('the task went into another one: the plan of that one waits, the tab names the old number, so the question stays', async () => {
+  const id = await write({ links: { tasks: ['F1', 'F2'], artifacts: [] } });
+  await plan('F2');
+  expect((await read(id)).hung?.map(act => act.thing)).toEqual(['F2']);
+  expect([await asks(id), (await topics.onePress(id)).hint]).toEqual(['choice', expect.stringContaining('the plan of &F2')]);
+});
+
 test('a press on its way when the question goes is refused as old, says no yes to the plan, and its words are the owner’s still', async () => {
   const id = await write();
   const { etag } = await read(id);
