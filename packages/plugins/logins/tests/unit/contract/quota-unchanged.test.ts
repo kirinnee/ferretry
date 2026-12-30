@@ -50,11 +50,11 @@ describe('ONE login: whatever its plan word, its week and its five hours are wha
       expect([word, rows[0]?.week, kind.percent]).toEqual([word, 63, 63]);
     }
   });
-  it('the whole row is the same but for the plan it names; the "five hours stop" is the same', () => {
+  it('the whole row is the same but for the plan it names and its worth in credits; the "five hours stop" is the same', () => {
     const empty = { used: 100, back: FIVE_BACK };
     const seen = words.map(word => {
       const { kind, rows } = answer([login('cx', 37, word, 'codex', empty)], 'chatgpt');
-      return { row: { ...rows[0], size: undefined }, stop: kind.fiveStop, five: rows[0]?.five };
+      return { row: { ...rows[0], size: undefined, credits: undefined }, stop: kind.fiveStop, five: rows[0]?.five };
     });
     for (const each of seen) expect(each).toEqual(seen[0] as (typeof seen)[number]);
     expect(seen[0]?.five).toBe(0);
