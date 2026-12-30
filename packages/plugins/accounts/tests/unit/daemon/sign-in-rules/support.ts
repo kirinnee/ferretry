@@ -180,6 +180,7 @@ interface AuditLine {
 }
 
 export interface WorldOptions {
+  readonly mayDeclineProjectFill?: (by: string) => Promise<boolean>;
   readonly asks?: AsksApiV2;
   readonly projectName?: (id: string) => Promise<string | undefined>;
   readonly store?: MemoryRuleStore;
@@ -212,6 +213,7 @@ export async function world(options: WorldOptions = {}) {
   const state = { listing: options.listing ?? (listing() as RuleListing), listingBroken: false };
   let ids = 0;
   const service = new SignInRuleService({
+    mayDeclineProjectFill: options.mayDeclineProjectFill ?? (async () => true),
     ...{ asks: options.asks, projectName: options.projectName ?? (async () => 'Maple') },
     store,
     accounts: {

@@ -27,7 +27,7 @@ import { PhoneApprovalAuditAdapter } from './adapters/phone-approval/audit.ts';
 import { AsksPhoneApprovalNotifier } from './adapters/phone-approval/notifier.ts';
 import { AccessPhoneApprovalPush } from './adapters/phone-approval/push.ts';
 import { VaultPhoneLooks } from './adapters/phone-approval/vault-reach.ts';
-import { accountSecurity } from './adapters/access-security.ts';
+import { accountSecurity, projectRuleDeclineAllowed } from './adapters/access-security.ts';
 import { randomUUID } from 'node:crypto';
 import type { FerretId, StateFileDef } from '@ferretry/kernel/contract';
 import { milliseconds, seconds } from '@ferretry/std';
@@ -201,6 +201,8 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     return key.success ? key.data : undefined;
   };
   const rules = new SignInRuleService({
+    mayDeclineProjectFill: async by =>
+      await projectRuleDeclineAllowed(ctx.uses.access, ctx.needs.gate.policy(), clock.now(), by),
     asks: ctx.needs.asks,
     projectName: async id =>
       await ctx.uses.projects

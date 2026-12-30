@@ -23,7 +23,7 @@ type ProjectRules = Awaited<ReturnType<typeof world>>['service'] & {
   applyProjectFill(answer: ApplyingAnswer): Promise<'applied' | { refused: string }>;
 };
 
-async function rig(scope: SignInRuleDraft['scope'] = { kind: 'project', project: PROJECT }) {
+async function rig(scope: SignInRuleDraft['scope'] = { kind: 'project', project: PROJECT }, mayDecline = true) {
   const store = new StubAsksV2Store();
   const clock = { now: NOW };
   store.at = () => new Date(clock.now).toISOString() as ReturnType<typeof store.at>;
@@ -44,7 +44,7 @@ async function rig(scope: SignInRuleDraft['scope'] = { kind: 'project', project:
     );
     return { id: ref, etag: `${ref}.v1`, joined: false, covered: false };
   };
-  const w = await world({ asks, projectName: async () => 'Maple' });
+  const w = await world({ asks, projectName: async () => 'Maple', mayDeclineProjectFill: async () => mayDecline });
   const service = w.service as ProjectRules;
   asks.registerSource({ apply: answer => service.applyProjectFill(answer) });
   await approvedSwitch(w, { signIn: GITHUB, fields: ['username', 'password'], scope, uses: 8 });
@@ -90,6 +90,7 @@ async function rig(scope: SignInRuleDraft['scope'] = { kind: 'project', project:
     asks,
     raised,
     fill,
+    source,
     drain,
     record: w.store.document.rules[0]!,
     advance: (ms: number) => {
@@ -142,6 +143,7 @@ describe('project rules need their owner’s signed approval for stamped ferrets
       fields: before.body.fields,
       expiresAt: before.body.expiresAt,
       projectFill: true,
+      createdAt: before.body.createdAt,
     });
     expect(after.narrowed).toEqual(before.narrowed);
     expect(after.usage).toEqual(before.usage);
@@ -243,5 +245,66 @@ describe('project rules need their owner’s signed approval for stamped ferrets
     expect(result).toMatchObject({ status: 'refused' });
     await w.drain();
     expect(w.raised).toHaveLength(1);
+  });
+
+  test('codes turned off are not signed anew, even if the unsigned narrowing is removed afterwards', async () => {
+    const w = await rig();
+    const { totpKey } = await import('./support.ts');
+    w.state.listing = {
+      ...w.state.listing,
+      accounts: w.state.listing.accounts.map(account =>
+        account.id === 'GITHUB_WORK'
+          ? { ...account, factors: [totpKey('tf_000000000001', new Date(NOW).toISOString())] }
+          : account,
+      ),
+    } as never;
+    await w.service.revoke(deviceOwner(), w.record.body.id);
+    await approvedSwitch(w, {
+      signIn: GITHUB,
+      fields: ['password'],
+      totp: true,
+      totpAcknowledged: true,
+      scope: { kind: 'project', project: PROJECT },
+    });
+    const current = w.store.document!.rules[0]!;
+    await w.service.dropSwitchCodes(deviceOwner(), current.body.pins.account);
+    // Re-approve the older revision's body, preserving the durable codes-off decision.
+    await reapprove(w);
+    const made = w.store.document!.rules[0]!;
+    expect(made.body.fields).not.toContain('totp');
+    expect(made.body.codes).toBeUndefined();
+    const { narrowed: _narrowed, ...edited } = made;
+    w.store.document = { v: 1, rules: [edited] };
+    await w.service.load();
+    expect(w.source.of(FERRET)[0]!.fields.has('totp')).toBe(false);
+  });
+
+  test('Allow keeps a scripted page dirty, while the same approval without a script fills', async () => {
+    const w = await rig();
+    expect(w.fill()).toBe(false);
+    await w.drain();
+    // Hold the persisted taint behind the source's synchronous taint, as during the final write race.
+    w.service.scriptedOn = async () => undefined;
+    w.source.scriptedOn('github.com');
+    w.advance(5_000);
+    await reapprove(w);
+    expect(w.fill()).toBe(false);
+    const clean = await rig();
+    await reapprove(clean);
+    expect(clean.fill()).toBe(true);
+  });
+
+  test('a limited device’s generic No cannot write the durable decline', async () => {
+    const w = await rig(undefined, false);
+    w.fill();
+    await w.drain();
+    const ask = [...w.storeAsks.asks.keys()][0]!;
+    await expect(
+      w.storeAsks
+        .view('agenda')
+        .answer(ask, { effect: 'choose', choice: 'no' }, { requestId: 'limited-no', by: 'device:limited' }),
+    ).rejects.toThrow();
+    expect(w.store.document!.projectFillDeclined).toBeUndefined();
+    expect(w.storeAsks.asks.get(ask)!.full.state).toBe('open');
   });
 });

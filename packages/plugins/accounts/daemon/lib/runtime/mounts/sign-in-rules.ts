@@ -32,6 +32,7 @@ import { AccountSwitchIsNever } from '../../account-defaults.ts';
 import { SignInRuleError, SignInRuleProofMissing, type SignInRuleService } from '../../sign-in-rules/service.ts';
 import { ownerActorOf } from '../../http/grants.ts';
 import { refusedAccountNames, refusedPageInput } from '../../http/grants.ts';
+import { refusedSecretWrite } from '../../http/grants.ts';
 import {
   type StoredStepUpProof as GateStoredProof,
   STEP_UP_ACTS,
@@ -219,7 +220,7 @@ export function signInRuleRoutes(
       handle: async context => {
         const names = refusedAccountNames(context, 'read the standing sign-in rules');
         if (names !== undefined) return names;
-        const mayApprove = refusedLoosening(context);
+        const mayApprove = refusedLoosening(context) ?? refusedSecretWrite(context, 'approve project rule fills');
         if (context.request.query.get('projectFillRequests')?.[0] === 'true' && mayApprove !== undefined)
           return mayApprove;
         const signIn = signInQuery(context, false);

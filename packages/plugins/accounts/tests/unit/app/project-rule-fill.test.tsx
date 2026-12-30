@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ProjectRuleFill } from '../../../app/features/accounts/project-rule-fill.tsx';
 import { projectRuleKind } from '../../../app/features/sign-in-approval/project-rule-kind.tsx';
 import type { RuleClient } from '../../../app/lib/sign-in-rules.ts';
-import { pageRule } from '../../support/app/sign-in-rule-fixtures.ts';
+import { pageRule, stagedRule } from '../../support/app/sign-in-rule-fixtures.ts';
 import { click } from '../../support/app/dom-form.ts';
 import { mount, must } from '../../support/app/dom.ts';
 
@@ -46,5 +46,55 @@ describe('an older project rule in Accounts and Requests', () => {
     } as unknown as RuleClient;
     expect(await projectRuleKind(client, undefined).list()).toEqual([]);
     expect(calls).toEqual([['GET /v1/sign-in-rules', { query: { projectFillRequests: 'true' }, quiet: true }]]);
+  });
+
+  test('a dismissed passkey leaves the Request open and a second press can commit it', async () => {
+    const calls: string[] = [];
+    let confirmations = 0;
+    let done = 0;
+    const withRequest = pageRule({
+      ...rule(),
+      projectFill: {
+        project: 'Maple',
+        declined: false,
+        request: { ask: 'A1', version: 1, etag: 'A1.v1', raisedAt: rule().createdAt, expiresAt: rule().expiresAt },
+      },
+    });
+    const client = {
+      call: async (route: string) => {
+        calls.push(route);
+        if (route === 'POST /v1/sign-in-rules/stages') return stagedRule();
+        if (route === 'DELETE /v1/sign-in-rules/stages/:stage') return { stage: stagedRule().stage, dropped: true };
+        if (route === 'POST /v1/sign-in-rules/stages/:stage/commit') return pageRule();
+        throw new Error(`Unexpected route ${route}`);
+      },
+    } as RuleClient;
+    const mounted = await mount(
+      <ProjectRuleFill
+        rule={withRequest}
+        client={client}
+        askPasskey={async () => ++confirmations > 1}
+        onDone={() => done++}
+        request
+      />,
+    );
+    try {
+      const allow = () =>
+        must(
+          [...mounted.container.querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent === 'Allow it',
+          ),
+          'Allow it',
+        );
+      await click(allow());
+      expect(done).toBe(0);
+      expect(calls).not.toContain('POST /v1/agendas/:id/answer');
+      expect(mounted.container.textContent).toContain('passkey was dismissed');
+      await click(allow());
+      expect(done).toBe(1);
+      expect(calls).toContain('POST /v1/sign-in-rules/stages/:stage/commit');
+    } finally {
+      await mounted.unmount();
+    }
   });
 });

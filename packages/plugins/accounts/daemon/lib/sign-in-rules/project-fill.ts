@@ -2,6 +2,7 @@ import {
   type ApplyingAnswer,
   type AsksApiV2,
   type AskFull,
+  AskIdSchema,
   type RequestRaiseInput,
   isOwner,
   etagOf,
@@ -22,13 +23,14 @@ export interface ProjectFillRequest {
   readonly expiresAt: string;
 }
 
-type Requests = Pick<AsksApiV2, 'raiseRequest' | 'find' | 'show' | 'close' | 'readAgenda'>;
+type Requests = Pick<AsksApiV2, 'raiseRequest' | 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'>;
 interface ProjectFillDeps {
   readonly asks: Requests;
   readonly now: () => number;
   readonly name: (project: string) => Promise<string | undefined>;
   readonly current: (id: SignInRuleId, revision: number) => SignInRuleRecord | undefined;
   readonly decline: (id: SignInRuleId, revision: number) => Promise<void>;
+  readonly mayDecline: (by: string) => Promise<boolean>;
 }
 
 /** The Request remembers its own life on disk. Its Allow never grants authority: only a fresh rule passkey can. */
@@ -74,12 +76,25 @@ export class ProjectFillRequests {
     };
   }
 
+  /** The passkey already checked. Take this Request before entering the rule queue, the same ordering a No uses. */
+  async claim(request: ProjectFillRequest): Promise<boolean> {
+    if (this.deps.now() >= Date.parse(request.expiresAt)) return false;
+    const result = await this.deps.asks.closeIfRevision(
+      AskIdSchema.parse(request.ask),
+      request.version,
+      { reason: 'approved', note: 'The rule was confirmed with a passkey.' },
+      { requestId: `accounts.rule-project-fill:approve:${request.ask}:${request.version}` },
+    );
+    return result.consumed;
+  }
+
   async #ask(record: SignInRuleRecord, ferret: string): Promise<void> {
     const { body } = record;
     if (body.scope.kind !== 'project' || this.deps.asks.raiseRequest === undefined) return;
     const latest = await this.#latest(record);
     const now = this.deps.now();
     if (latest !== undefined) {
+      if (latest.closeReason !== undefined && latest.closeReason !== 'expired') return;
       // An explicit answer stands, including Allow when its passkey was dismissed. Settings can start that proof again.
       const agenda = await this.deps.asks.readAgenda?.(latest.id);
       if (latest.answer !== undefined && latest.closeReason !== 'expired' && agenda?.request?.expired === undefined)
@@ -141,10 +156,13 @@ export class ProjectFillRequests {
     const full = await this.deps.asks.show(answer.ask);
     if (full === undefined || this.deps.now() >= Date.parse(full.at) + LIFE_MS)
       return { refused: 'This request has ended. Nothing was approved.' };
-    if (answer.answer.effect === 'choose' && answer.answer.choice === 'allow') return 'applied';
+    if (answer.answer.effect === 'choose' && answer.answer.choice === 'allow')
+      return { refused: 'Use Allow it on the sign-in rule in Accounts, and confirm with your passkey first.' };
     if (!(answer.answer.effect === 'reject' || (answer.answer.effect === 'choose' && answer.answer.choice === 'no')))
       return { refused: 'Choose Allow or No on this request.' };
     try {
+      if (!(await this.deps.mayDecline(answer.by)))
+        return { refused: 'This device cannot change Accounts. Answer on another device.' };
       await this.deps.decline(record.body.id, record.body.revision);
       return 'applied';
     } catch {

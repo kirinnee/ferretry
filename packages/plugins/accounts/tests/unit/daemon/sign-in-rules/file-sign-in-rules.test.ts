@@ -122,7 +122,7 @@ describe('one future signed word and older readers', () => {
     should(file.asides.size).equal(0);
   });
 
-  it('shuts only the rule with an unknown word in its signed body and never strips it into a valid proof', async () => {
+  it('keeps the complete original untouched when a future signed word shuts the document', async () => {
     const w = await world();
     const { SUDO } = await import('./support.ts');
     await approved(w);
@@ -133,7 +133,20 @@ describe('one future signed word and older readers', () => {
       JSON.stringify({ v: 1, rules: [{ ...first, body: { ...first.body, futureWord: true } }, second] }),
     );
     const text = file.text;
-    should((await new FileSignInRuleStore(file).read())?.rules).eql([second]);
+    const store = new FileSignInRuleStore(file);
+    await should(store.read()).be.rejected();
+    const service = new SignInRuleService({
+      store,
+      accounts: { listing: async () => w.state.listing },
+      proofs: w.proofs,
+      passkeys: { any: async () => true, of: async () => true },
+      audit: { record: async () => undefined },
+      clock: { now: () => NOW },
+      warn: () => undefined,
+    });
+    await service.load();
+    await service.used(second.body.id, second.body.revision, 'maple-ferret');
+    should(service.fillable()).eql([]);
     should(file.text).equal(text);
   });
 });

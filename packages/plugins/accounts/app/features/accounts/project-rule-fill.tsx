@@ -26,7 +26,7 @@ export function ProjectRuleFill({
     setBusy(true);
     setFailure(undefined);
     try {
-      if (project.request !== undefined)
+      if (choice === 'no' && project.request !== undefined)
         await client.call('POST /v1/agendas/:id/answer', {
           params: { id: project.request.ask },
           body: { etag: project.request.etag, reply: { type: 'choice', choice } },
@@ -43,6 +43,9 @@ export function ProjectRuleFill({
           fields: ['password'],
           replaces: rule.id,
           projectFill: true,
+          ...(project.request === undefined
+            ? {}
+            : { projectFillRequest: { ask: project.request.ask, version: project.request.version } }),
         },
       );
       if (result.kind === 'settled') onDone();

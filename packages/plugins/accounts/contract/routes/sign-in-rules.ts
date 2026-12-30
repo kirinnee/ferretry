@@ -729,6 +729,8 @@ export const SignInRuleDraftSchema = z
     replaces: SignInRuleIdSchema.optional(),
     /** Re-approve exactly the existing project rule, preserving its end date and all its limits. */
     projectFill: z.literal(true).optional(),
+    /** The Request this press came from: a stale card cannot override another device’s No. */
+    projectFillRequest: z.strictObject({ ask: oneLine(32), version: z.number().int().positive() }).optional(),
   })
   .superRefine((draft, context) => {
     const totp = draft.totp === true;

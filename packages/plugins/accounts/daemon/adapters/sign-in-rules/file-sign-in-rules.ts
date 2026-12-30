@@ -17,27 +17,7 @@ export class FileSignInRuleStore implements SignInRuleStore {
   async read(): Promise<SignInRulesDocument | undefined> {
     const body = await this.document.read();
     if (body === undefined) return undefined;
-    const parsed = SignInRulesDocumentSchema.safeParse(body);
-    if (parsed.success) return parsed.data;
-    // A future signed word shuts only its rule. Never strip the word and then verify different signed bytes.
-    const unknown = new Set<number>();
-    for (const issue of parsed.error.issues) {
-      const [rules, index, signed] = issue.path;
-      if (
-        issue.code !== 'unrecognized_keys' ||
-        issue.path.length !== 3 ||
-        rules !== 'rules' ||
-        typeof index !== 'number' ||
-        signed !== 'body'
-      )
-        throw parsed.error;
-      unknown.add(index);
-    }
-    const document = body as { rules: unknown[] };
-    return SignInRulesDocumentSchema.parse({
-      ...document,
-      rules: document.rules.filter((_record, index) => !unknown.has(index)),
-    });
+    return SignInRulesDocumentSchema.parse(body);
   }
 
   async write(document: SignInRulesDocument): Promise<void> {

@@ -1900,3 +1900,8 @@ qualify; host admin tokens and ferret credentials are refused before a body read
 subject contains their SHA-256 digest and a random single-use nonce. The digest is metadata only;
 it never enters audit or notifications. An export proof cannot reveal a field or export another
 selection, and revocation ends both outstanding reveal and export stages.
+
+An older project sign-in rule’s durable No also needs `secrets.configure`, even when answered through the general
+Requests list. The Accounts modal hides this request from a device without that right. A device with general Asks
+rights may still see the site and project name in generic lists; those shared readers do not apply Accounts’ filter.
+Allow needs the rule’s own passkey confirmation and never grants a fill through a generic answer alone.
