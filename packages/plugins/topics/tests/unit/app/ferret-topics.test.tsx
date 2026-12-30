@@ -43,12 +43,36 @@ const machine = (open: readonly unknown[], archived: readonly unknown[] = []) =>
     refuseEarlier: false,
     pages: 1,
     cards: undefined as unknown,
+    /** Topics joined into another: the number joined, the number it leads to. */
+    joined: {} as Record<string, string>,
   };
   const client = {
     call: async (route: string, init?: { query?: Record<string, string>; params?: Record<string, string> }) => {
       const earlier = init?.query?.state === 'archived';
       world.asked.push(earlier ? `${route} archived` : route);
-      if (route === 'GET /v1/topics/:id') return topicRead({ id: init?.params?.id as never });
+      if (route === 'GET /v1/tidy')
+        return {
+          lines: Object.entries(world.joined).map(([id, into], at) => ({
+            id: at + 1,
+            ask: id,
+            title: `Topic ${id}`,
+            kind: 'joined',
+            what: 'topic',
+            into,
+            byName: 'Zeus',
+            at: '2026-01-02T09:00:00.000Z',
+            until: '2026-02-01T09:00:00.000Z',
+            live: true,
+          })),
+        };
+      if (route === 'GET /v1/topics/:id') {
+        const id = init?.params?.id as string;
+        const into = world.joined[id];
+        return topicRead({
+          id: id as never,
+          ...(into === undefined ? {} : { state: 'archived' as const, joinedInto: into as never }),
+        });
+      }
       if (route === 'POST /v1/topics/:id/close') {
         world.asked.push(`${route} ${init?.params?.id}`);
         return { closed: true };
@@ -161,6 +185,18 @@ describe('the tab', () => {
     // The tab says Topics already: nothing says it a second time.
     expect(root.querySelector('h1, h2')).toBeNull();
     expect(root.textContent).not.toContain('Topics of this ferret');
+  });
+
+  it('a topic joined into another leads there: the link on its page opens the other topic, in this tab', async () => {
+    const { client, world } = machine([row(1)], [row(9, { title: 'Joined work' })]);
+    world.joined['A9'] = 'A4';
+    const root = await draw(client);
+    await click(root, '[data-ferret-topics-list]');
+    await click(root, '[data-topic-row="A9"]');
+    expect(root.querySelector('[data-topic="A9"]')).not.toBeNull();
+    await click(root, '.fy-topic__tidyLink');
+    expect(root.querySelector('[data-topic="A4"]')).not.toBeNull();
+    expect(root.querySelector('[data-topic="A9"]')).toBeNull();
   });
 
   it('puts an archived one under Earlier', async () => {

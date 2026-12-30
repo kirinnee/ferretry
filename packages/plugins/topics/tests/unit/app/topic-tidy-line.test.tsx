@@ -49,14 +49,14 @@ const machine = (tidy: unknown, target: 'there' | 'broken' = 'there') => {
 const draw = async (
   client: ReturnType<typeof machine>['client'],
   topic: ReturnType<typeof topicRead>,
-  opened: string[] = [],
+  opened: string[] | null = [],
   changed: () => void = () => undefined,
 ) => {
   mounted = await mount(
     <TopicTidyLine
       id="A9"
       onChanged={changed}
-      onOpenTopic={next => opened.push(next)}
+      onOpenTopic={opened === null ? undefined : next => opened.push(next)}
       runtime={{ client, daemon: 'd' } as never}
       topic={topic}
     />,
@@ -113,8 +113,47 @@ describe('the line on a topic a ferret tidied away', () => {
     }
   });
 
-  it('an open topic, or an archived one nobody tidied, has no line', async () => {
+  it('where no way to another topic is handed in, the end of the chain is words and no button', async () => {
+    const { client } = machine(line({ kind: 'joined', into: 'A3' }));
+    const root = await draw(client, topicRead({ state: 'archived', joinedInto: 'A4' as never }), null);
+    expect(root.querySelector('[data-topic-tidy-line]')?.textContent).toContain('Joined into Orchard plans #T4');
+    expect(root.querySelector('.fy-topic__tidyLink')).toBeNull();
+  });
+
+  it('a refused Undo shows the machine’s own sentence, and the other press with no sentence says to try again', async () => {
+    const said = 'A11 was joined into later: take that back first';
+    for (const [failure, shown] of [
+      [new Error(said), said],
+      ['busy', 'It could not be taken back. Try again.'],
+    ] as const) {
+      const { client } = machine(line({ kind: 'joined', into: 'A3' }));
+      const call = client.call;
+      client.call = async (route: string, init?: { readonly params?: Record<string, string> }) => {
+        if (route === 'POST /v1/topics/:id/open') throw failure;
+        return call(route, init);
+      };
+      const root = await draw(client, topicRead({ state: 'archived', joinedInto: 'A4' as never }));
+      const undo = [...root.querySelectorAll<HTMLButtonElement>('button')].find(each => each.textContent === 'Undo');
+      await interact(() => undo?.click());
+      await interact(() => undefined);
+      expect(root.querySelector('[role="alert"]')?.textContent).toBe(shown);
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
+  it('an open topic asks nobody, and an archived one nobody tidied has no line', async () => {
     const { client } = machine(undefined);
+    const asked: string[] = [];
+    const call = client.call;
+    client.call = async (route: string, init?: { readonly params?: Record<string, string> }) => {
+      asked.push(route);
+      return call(route, init);
+    };
+    await draw(client, topicRead({ state: 'open' }));
+    expect(asked).toEqual([]);
+    await mounted?.unmount();
+    mounted = null;
     expect((await draw(client, topicRead({ state: 'open' }))).querySelector('[data-topic-tidy-line]')).toBeNull();
     await mounted?.unmount();
     const root = await draw(client, topicRead({ state: 'archived' }));
