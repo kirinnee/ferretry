@@ -5,7 +5,7 @@
  * THREE PACKS, ONE CARD. The maker ships one model file per group of languages (`tiny-packs.ts` names them); each
  * pack is its own catalog entry and its own download, because a device needs only the pack of the language it
  * speaks. Every bundle is that pack's gzipped model plus the small gzipped voice-activity model, both from the
- * maker's repository at one commit, pinned by size and SHA-256 like any other model file.
+ * maker's Hugging Face repository at one commit (like every other model), pinned by size and SHA-256.
  *
  * THE RUNTIME is the maker's source built to WebAssembly by this project's own build (one file, about 1 MB), never a
  * stranger's binary: it is emitted under `/assets/` beside the app and fetched only by an Install, and it is shared by
@@ -19,9 +19,13 @@
 import type { OnDeviceModelBase, SpeechRuntime } from './model-catalog.ts';
 import { TINY_PACKS, type TinyPack, type TinyPackId } from './tiny-packs.ts';
 
-/** The maker's repository and the one commit every file below is pinned at. */
-export const TINYASR_REPOSITORY = 'dkaraush/tinyasr';
-export const TINYASR_REVISION = 'c2e03f26442ab2e4b9e14c3919a85eede2f86d84';
+/** The maker's repository on Hugging Face and the one commit every model file below is pinned at, like every other model. */
+export const TINYASR_REPOSITORY = 'TelegramMessenger/TinyASR';
+export const TINYASR_REVISION = '0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239';
+
+/** The maker's source repository and the commit the WebAssembly is built from (`native/tinyasr/`). */
+export const TINYASR_SOURCE_REPOSITORY = 'dkaraush/tinyasr';
+export const TINYASR_SOURCE_REVISION = 'c2e03f26442ab2e4b9e14c3919a85eede2f86d84';
 
 /** A hash that is not known: 64 zeros. `validateModelCatalog` reports it unless told a suite may carry one. */
 export const PENDING_SHA256 = '0'.repeat(64);
@@ -55,7 +59,7 @@ const PACK_BYTES: Readonly<Record<TinyPackId, number>> = {
 };
 const VAD_BYTES = 1_936_861;
 
-export const TINYASR_RUNTIME_VERSION = TINYASR_REVISION.slice(0, 7);
+export const TINYASR_RUNTIME_VERSION = TINYASR_SOURCE_REVISION.slice(0, 7);
 
 /** The one WebAssembly file, built from the pinned source. */
 export const TINYASR_RUNTIME: SpeechRuntime = {
@@ -84,8 +88,8 @@ export interface TinyCatalogModel extends OnDeviceModelBase {
   readonly pack: TinyPack;
 }
 
-const raw = (path: string): string =>
-  `https://raw.githubusercontent.com/${TINYASR_REPOSITORY}/${TINYASR_REVISION}/${path}`;
+const pinned = (path: string): string =>
+  `https://huggingface.co/${TINYASR_REPOSITORY}/resolve/${TINYASR_REVISION}/${path}`;
 
 const modelOf = (pack: TinyPack): TinyCatalogModel => ({
   id: pack.id,
@@ -97,19 +101,19 @@ const modelOf = (pack: TinyPack): TinyCatalogModel => ({
   languages: pack.languages,
   runtime: 'tinyasr-wasm',
   streaming: false,
-  source: { repository: TINYASR_REPOSITORY, revision: TINYASR_REVISION, host: 'github' },
+  source: { repository: TINYASR_REPOSITORY, revision: TINYASR_REVISION },
   files: [
     {
       role: 'asr',
       label: 'Speech model',
-      url: raw(`models/${pack.file}.tzf.gz`),
+      url: pinned(`models/${pack.file}.tzf.gz`),
       bytes: PACK_BYTES[pack.id],
       sha256: TINYASR_PINS.packSha256[pack.id],
     },
     {
       role: 'vad',
       label: 'Voice finder',
-      url: raw('models/silero_vad.onnx.gz'),
+      url: pinned('models/silero_vad.onnx.gz'),
       bytes: VAD_BYTES,
       sha256: TINYASR_PINS.vadSha256,
     },

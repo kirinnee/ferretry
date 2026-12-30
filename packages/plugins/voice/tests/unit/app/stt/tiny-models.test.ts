@@ -1,8 +1,8 @@
 /**
- * Proves the TinyASR catalog entries: one per language pack, each pinned at the maker's one commit on GitHub with the pack
- * file and the voice-finder file, sizes as published, a cache of its own and the one shared program; that the validator reads a
- * GitHub pin by its own rule and reports a pin that is still the placeholder unless told it may be; and that EVERY open pin
- * is listed here, so none is forgotten.
+ * Proves the TinyASR catalog entries: one per language pack, each pinned at one commit of the maker's Hugging Face repository
+ * with the pack file and the voice-finder file, sizes as published, a cache of its own and the one shared program; that the
+ * validator reports a pin read from a branch, and a pin that is still the placeholder; and that EVERY pin is as its maker
+ * published it.
  */
 
 import { describe, it } from 'bun:test';
@@ -25,12 +25,13 @@ import {
   TINY_MODELS,
   TINYASR_REPOSITORY,
   TINYASR_REVISION,
+  TINYASR_SOURCE_REVISION,
   TINYASR_RUNTIME,
   TINYASR_RUNTIME_RELAXED,
   tinyRuntimeFor,
 } from '../../../../app/lib/stt/tiny-models.ts';
 
-const RAW = `https://raw.githubusercontent.com/${TINYASR_REPOSITORY}/${TINYASR_REVISION}/`;
+const PINNED = `https://huggingface.co/${TINYASR_REPOSITORY}/resolve/${TINYASR_REVISION}/`;
 
 const first = (): OnDeviceModel => {
   const [entry] = TINY_MODELS;
@@ -46,12 +47,13 @@ describe('the TinyASR entries', () => {
   });
 
   it('name one commit of the maker’s repository and read each file from it', () => {
-    should(TINYASR_REVISION).equal('c2e03f26442ab2e4b9e14c3919a85eede2f86d84');
+    should(TINYASR_REVISION).equal('0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239');
+    should(TINYASR_SOURCE_REVISION).equal('c2e03f26442ab2e4b9e14c3919a85eede2f86d84');
     for (const entry of TINY_MODELS) {
-      should(entry.source).eql({ repository: 'dkaraush/tinyasr', revision: TINYASR_REVISION, host: 'github' });
+      should(entry.source).eql({ repository: 'TelegramMessenger/TinyASR', revision: TINYASR_REVISION });
       should(entry.files.map(file => file.url)).eql([
-        `${RAW}models/${entry.pack.file}.tzf.gz`,
-        `${RAW}models/silero_vad.onnx.gz`,
+        `${PINNED}models/${entry.pack.file}.tzf.gz`,
+        `${PINNED}models/silero_vad.onnx.gz`,
       ]);
       should(entry.files.map(file => file.role)).eql(['asr', 'vad']);
     }
@@ -133,11 +135,8 @@ describe('the pins', () => {
   });
 });
 
-describe('where a GitHub pin is read', () => {
-  it('is the repository at the commit on raw.githubusercontent.com, and Hugging Face when no host is named', () => {
-    should(pinnedBaseOf({ repository: 'a/b', revision: 'c'.repeat(40), host: 'github' })).equal(
-      `https://raw.githubusercontent.com/a/b/${'c'.repeat(40)}/`,
-    );
+describe('where a pin is read', () => {
+  it('is the repository at the commit on Hugging Face', () => {
     should(pinnedBaseOf({ repository: 'a/b', revision: 'c'.repeat(40) })).equal(
       `https://huggingface.co/a/b/resolve/${'c'.repeat(40)}/`,
     );
@@ -152,7 +151,7 @@ describe('where a GitHub pin is read', () => {
       files: [
         {
           ...asr,
-          url: `https://raw.githubusercontent.com/${TINYASR_REPOSITORY}/main/models/${(entry as unknown as { readonly pack: { readonly file: string } }).pack.file}.tzf.gz`,
+          url: `https://huggingface.co/${TINYASR_REPOSITORY}/resolve/main/models/${(entry as unknown as { readonly pack: { readonly file: string } }).pack.file}.tzf.gz`,
         },
         ...rest,
       ],

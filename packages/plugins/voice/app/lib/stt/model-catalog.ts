@@ -85,12 +85,7 @@ export interface OnDeviceModelBase {
   readonly streaming: boolean;
   /** True when it can show Parakeet-style near-live words (`near-live.ts`) by re-reading a window. */
   /** Where the files come from: the repository and the one commit they are pinned at. */
-  readonly source: {
-    readonly repository: string;
-    readonly revision: string;
-    /** Where the repository lives: Hugging Face when absent, else GitHub (files at `raw.githubusercontent.com/<repository>/<commit>/`). */
-    readonly host?: 'github';
-  };
+  readonly source: { readonly repository: string; readonly revision: string };
   /** The model's own files. The runtime's binary is {@link SpeechRuntime.file}. */
   readonly files: readonly PinnedFile[];
   /** The model's Cache Storage bundle. */
@@ -142,11 +137,9 @@ const SHA256 = /^[0-9a-f]{64}$/u;
 const COMMIT = /^[0-9a-f]{40}$/u;
 const CACHE = /^fy:voice:[a-z][a-z0-9-]{0,63}$/u;
 
-/** Where an entry's files are pinned: the repository at one commit, on Hugging Face or (`host: 'github'`) GitHub. */
+/** Where an entry's files are pinned: the repository at one commit, on Hugging Face. */
 export const pinnedBaseOf = (source: OnDeviceModelBase['source']): string =>
-  source.host === 'github'
-    ? `https://raw.githubusercontent.com/${source.repository}/${source.revision}/`
-    : `https://huggingface.co/${source.repository}/resolve/${source.revision}/`;
+  `https://huggingface.co/${source.repository}/resolve/${source.revision}/`;
 
 export interface CatalogRules {
   /**
