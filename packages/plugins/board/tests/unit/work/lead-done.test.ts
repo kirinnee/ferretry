@@ -32,11 +32,11 @@ describe('it ends the task', () => {
   });
 
   it.each<[string, Task, string]>([
-    ['with no plan at all', at({ stage: 'triage' }), 'a plan the owner said yes to'],
+    ['with no plan at all', at({ stage: 'triage' }), 'a plan with a yes'],
     [
       'with a plan nobody said yes to',
       at({ stage: 'spec', spec: workSpecOf({ version: 1, markdown: '# Plan' }) }),
-      'the owner’s yes to its plan',
+      'a yes to its plan',
     ],
     ['a Discovery with no word on what it found', at({ kind: 'find-out', stage: 'work' }), 'a word on what it found'],
   ])('%s, and says so in its story', async (_name, task, lacked) => {

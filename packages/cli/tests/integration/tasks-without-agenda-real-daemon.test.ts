@@ -61,7 +61,7 @@ const waiting = async (task: string): Promise<OpenQuestions['questions']> => {
   return (JSON.parse(read.text) as OpenQuestions).questions;
 };
 
-/** A task of the owner's, planned by its ferret: its plan waits for the owner's yes. */
+/** A task of the owner's, planned by its ferret. The owner says yes when it is about money or deleting, its lead otherwise. */
 const planned = async (title: string): Promise<string> => {
   const made = await owner(
     `task new --kind feature --assignee f1 --ask-source https://example.test/chat/1 --json --ask`
@@ -92,7 +92,7 @@ describe('tasks and the agenda, each without the other, on a real daemon', () =>
   let later = '';
 
   it('agenda off: the plan waits on its task, which says that it needs the owner, and the yes is given there', async () => {
-    const id = await planned('Warm the porch lamp');
+    const id = await planned('Charge guests for the lamp');
     expect(await stageOf(id)).toBe('spec');
 
     expect(await badgesOf(id)).toContain('needs-you');
@@ -103,8 +103,18 @@ describe('tasks and the agenda, each without the other, on a real daemon', () =>
     expect(await badgesOf(id)).not.toContain('needs-you');
   });
 
+  it('agenda off: a plan that is its lead’s to say yes to asks nobody, and names no agenda', async () => {
+    const id = await planned('Oil the garden bench');
+    expect(await badgesOf(id)).not.toContain('needs-you');
+    const again = await f1(['task', 'spec', id, '--file', join(dir, `${id}.md`)]);
+    expect(again.out).toContain(`You decide who says yes: say yes yourself (fy task approve ${id})`);
+    expect(again.out).not.toContain('fy agenda');
+    await f1(['task', 'approve', id]);
+    expect(await stageOf(id)).toBe('work');
+  });
+
   it('the way back: a plan that waited while the agenda was off still waits on its task when it is on, and is answered there', async () => {
-    later = await planned('Oil the garden gate');
+    later = await planned('Delete the old photos');
     await owner(['plugin', 'on', 'agenda']);
     expect(await badgesOf(later)).toContain('needs-you');
     expect(await stageOf(later)).toBe('spec');

@@ -4007,8 +4007,7 @@ the dispatched command from the checked repository, PR number, method and full S
    - the lead holds each of those tasks (owner or assignee), or the task above it.
 
    Anything missing, unread or switched off is not a refusal: the owner is asked (5), and the ferret is told which part did not
-   hold. A task started from no topic of its own sits on its project's one standing approvals topic, so letting THAT topic run
-   on its own grants every lead task on it. Inside the grant there are no further rules: the lead decides when a change is risky enough to ask him anyway. The
+   hold. A task on no topic is under no grant. Inside the grant there are no further rules: the lead decides when a change is risky enough to ask him anyway. The
    merge goes out as the **same immediate, head-checked REST merge as the owner's yes**: never `--auto`, never a queue, and a
    head named with `--match-head-commit` is a precondition.
 

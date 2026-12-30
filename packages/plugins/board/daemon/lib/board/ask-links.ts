@@ -11,7 +11,7 @@
  * request: until Asks says something changed, a derivation does no Asks read at all.
  */
 import type { AskRef } from '../../../contract/index.ts';
-import type { Task, TaskId } from '../../../contract/index.ts';
+import { isOwnerBlock, openNonCardBlocks, type Task, type TaskId } from '../../../contract/index.ts';
 import type { TaskAskLinkSource, TaskAsks } from './ports.ts';
 
 /** The part of an open task ask the link reads. */
@@ -29,7 +29,8 @@ export interface OpenTaskAsk {
    * (the old read of the asks about a task says nothing). A HINT: the badge, the group and "not stale" hang on it, never a start, a move or a yes.
    */
   readonly mark?: 'owner' | 'owner-later' | 'lead' | undefined;
-  /** The program raised it (a plan to approve, a merge): it has no ferret, so it is no entry of a task's page list, but it still waits. */
+  /** The program raised it (a plan to approve, a merge): it has no ferret, so it is no entry of a task's page list, but it still waits, unless the yes is
+   * the lead's to give ({@link leadSaysYes}). */
   readonly program?: boolean | undefined;
 }
 
@@ -62,6 +63,16 @@ const tasksByAskOf = (items: readonly OpenTaskAsk[]): ReadonlyMap<string, readon
   return found;
 };
 
+/**
+ * Whether what the Board asks about this task now is its lead's to answer: it stands at its plan or its design, and nothing on it waits for the owner. The
+ * question is there so that the lead can show it on an item; that item then counts by itself.
+ */
+const leadSaysYes = (task: Task): boolean => {
+  const { kind, stage } = task.work;
+  const atItsPlan = stage === 'spec' || stage === 'discovery' || (kind === 'find-out' && stage === 'work');
+  return atItsPlan && !openNonCardBlocks(task).some(isOwnerBlock);
+};
+
 export class TaskAskLinks implements TaskAskLinkSource {
   /** Bumped by every Asks change, so a read that began before one is never kept as the answer after it. */
   private generation = 0;
@@ -81,6 +92,7 @@ export class TaskAskLinks implements TaskAskLinkSource {
   async asksFor(tasks: readonly Task[], signal?: AbortSignal): Promise<ReadonlyMap<TaskId, TaskAsks>> {
     signal?.throwIfAborted();
     const wanted = new Set<TaskId>(tasks.map(task => task.id));
+    const leads = new Set<TaskId>(tasks.filter(leadSaysYes).map(task => task.id));
     const found = new Map<TaskId, { open: AskRef[]; ownerWaits: boolean }>();
     const { mentions } = await this.reads();
     signal?.throwIfAborted();
@@ -89,7 +101,8 @@ export class TaskAskLinks implements TaskAskLinkSource {
       const entry = found.get(item.cardId) ?? { open: [], ownerWaits: false };
       found.set(item.cardId, entry);
       // The badge and the group: only what waits for the owner NOW. The page list: also what he put off; never a helper's to its lead.
-      if (item.mark === undefined || item.mark === 'owner') entry.ownerWaits = true;
+      if ((item.mark === undefined || item.mark === 'owner') && !(item.program === true && leads.has(item.cardId)))
+        entry.ownerWaits = true;
       if (item.mark === 'lead' || item.program === true) continue;
       if (entry.open.some(ref => ref.ferret === item.ferret && ref.id === item.id)) continue;
       entry.open.push({ ferret: item.ferret, id: item.id });

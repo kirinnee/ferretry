@@ -35,14 +35,17 @@ export class AsksDesignAsks implements DesignAsks {
     const rows = await this.rows(item.task.id, item.version, ['open', 'answered', 'dismissed', 'archived']);
     if (rows.some(row => row.state === 'open')) return;
     const last = rows.toSorted((one, other) => Number(other.id.slice(1)) - Number(one.id.slice(1)))[0];
-    if (last !== undefined && (await this.asks.show(last.id))?.closeReason !== 'superseded') return;
+    if (last !== undefined) {
+      const ended = (await this.asks.show(last.id))?.closeReason;
+      if (ended !== 'superseded' && !(item.again === true && ended === 'withdrawn')) return;
+    }
     const entry = designEntry(item.task.id, item.version);
     const { premise, context, whereWeAre, tabs } = designItemWords(item);
     const later = item.inForce !== undefined;
     const after =
       item.task.work.kind === 'find-out'
         ? 'The task is done: the design is its result.'
-        : 'Its ferret writes the spec from it, and shows you that before work starts.';
+        : 'Its ferret writes the spec from it.';
     await this.door.raise('design', {
       entry: last === undefined ? entry : `${entry}${AFTER}${last.id}`,
       ferret: item.task.owner,
