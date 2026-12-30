@@ -147,7 +147,7 @@ export const haveOf = (id: string): Have | undefined => HAVES.find(have => have.
  * the provider's own name. It is no row of the list: its name is only known where it was found.
  */
 const TAKEN = 'taken';
-export const takenHave = (name: string): Have => ({
+const takenHave = (name: string): Have => ({
   id: TAKEN,
   name,
   preset: '',
