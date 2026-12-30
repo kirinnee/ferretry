@@ -14,6 +14,7 @@ import {
   RoundRoles,
   WorkDispatch,
   type TaskRef,
+  type TaskResponse,
   TaskProgressToolInputSchema,
   type TaskView,
 } from '../contract/index.ts';
@@ -58,6 +59,7 @@ import { KickGate } from './lib/work/kick-gate.ts';
 import { LOOP_NOW_INTERVAL_MS, LoopNowFeed } from './lib/work/loop-now-feed.ts';
 import { FerretsNames } from './adapters/ferrets.ts';
 import { projectHistoryRoutes } from './routes/project-history.ts';
+import { taskMergeRoutes } from './routes/task-merge.ts';
 import { boardProjectRoutes } from './routes/projects.ts';
 import { projectNeeds } from './project-needs-wiring.ts';
 import { reraiseBoardError } from './routes/http.ts';
@@ -154,11 +156,22 @@ export default implementDaemon(manifest, {
       board: (query: Parameters<typeof service.board>[0]) => service.board(query),
       ids: () => service.ids(),
       mergeGate: (pr: string) => service.mergeGate(pr),
-      card: (id: Task['id']) => service.card(id),
+      // One task's own read says where it went, or what came to it.
+      card: async (id: Task['id']) => await world.merges.told(await service.card(id)),
       create: (request: Parameters<typeof service.create>[0], caller: BoardCaller, requestId?: string) =>
         service.create(request, caller, requestId),
-      act: async (id: Task['id'], request: TaskActionRequest, caller: BoardCaller, requestId?: string) =>
-        await service.act(id, request, caller, requestId),
+      act: async (
+        id: Task['id'],
+        request: TaskActionRequest,
+        caller: BoardCaller,
+        requestId?: string,
+      ): Promise<TaskResponse> => {
+        const act = async (on: Task['id']) =>
+          await world.merges.told(await service.act(on, request, caller, requestId));
+        // A number that was joined into another task leads there.
+        const elsewhere = await world.merges.acts(id, request, caller, requestId, { act, card: acting.card });
+        return elsewhere ?? (await act(id));
+      },
       skip: (request: Parameters<typeof service.skip>[0], caller: BoardCaller) => service.skip(request, caller),
       start: world.start,
       startState: world.startState,
@@ -393,6 +406,7 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         ...boardRoutes(acting),
+        ...taskMergeRoutes(world.merges),
         ...workModeRoutes(workMode, ctx.needs.ferrets, () => undefined),
         ...workRoutes(works),
         ...triageNewRoutes(newTask),

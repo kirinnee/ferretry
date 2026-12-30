@@ -272,6 +272,27 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* Tasks that were joined: the line over the page, and an entry for each that came. */
+.fy-board-detail__joined {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.fy-board-detail__joined-from {
+  display: grid;
+  justify-items: start;
+  gap: var(--gap-xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fy-board-detail__joined-from + .fy-board-detail__joined-from {
+  margin-top: var(--gap-md);
+}
+.fy-board-detail__joined-title {
+  margin: 0;
+  font-size: var(--text-base);
+}
 .fy-board-detail__detail {
   min-width: 0;
   color: var(--muted);

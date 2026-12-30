@@ -95,6 +95,10 @@ export interface GitHubWatcherPorts {
   readonly unfiled: Pick<UnfiledRefiler, 'run'>;
   /** Which boards are archived (read-only): their tasks are left out of the watch, so their repositories stop being polled. Absent: none is. */
   readonly archived?: ArchivedBoards;
+  /** Branches of tasks that were joined into this one: a pull request from one of them is this task's now. Absent: none. */
+  readonly joinedBranches?: () => Promise<
+    ReadonlyMap<string, readonly { readonly from: string; readonly branch: string }[]>
+  >;
 }
 
 /** What one tick did, for tests and for an operator who asks. */
@@ -321,6 +325,10 @@ export class GitHubWatcher {
       const session = effectiveAssignee(task);
       assigned.set(session, (assigned.get(session) ?? 0) + 1);
     }
+    const joined = await this.ports.joinedBranches?.().catch((error: unknown) => {
+      this.warnOnce('joined', `GitHub watcher: the branches of joined tasks could not be read: ${detail(error)}`);
+      return undefined;
+    });
     const found = new Map<string, TaskCandidates>();
     const looked = new Set<Task['id']>();
     for (const task of linkable) {
@@ -338,6 +346,14 @@ export class GitHubWatcher {
               branch: task.links.branch as string,
               because: `its head branch ${task.links.branch as string} is the task's branch`,
             }));
+      for (const { from, branch } of joined?.get(task.id) ?? [])
+        if (!SHARED_BRANCHES.has(branch))
+          for (const repo of repos)
+            branches.push({
+              repo,
+              branch,
+              because: `its head branch ${branch} is the branch of &${from}, which was joined into it`,
+            });
       // A task that already has its PR needs no guess at one: its ferret's folder and transcript are not looked at.
       const own = !isIssueCard(task) && assigned.get(session) === 1 && prHistory(task).length === 0;
       if (own) looked.add(task.id);

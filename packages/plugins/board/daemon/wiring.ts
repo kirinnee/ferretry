@@ -124,6 +124,9 @@ import { builtFirstWiring } from './built-first-wiring.ts';
 import { outgrownWiring } from './outgrown-wiring.ts';
 import { changeOf, unreviewedWiring } from './unreviewed-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
+import { followingAsks } from './lib/board/merge/follow-asks.ts';
+import type { TaskMerges } from './lib/board/merge/service.ts';
+import { mergeWiring } from './merge-wiring.ts';
 import {
   BoardSwitchService,
   FerretBoardResolver,
@@ -247,7 +250,9 @@ export interface BoardWorld {
   readonly drainAnswers: (signal?: AbortSignal) => Promise<void>;
   /** Once after a start: a task whose loop stands still (Loops is off), or goes on again, says so, and its holder is told. */
   readonly loopsStand: () => Promise<void>;
-  /** Once after a start: a question about a plan or a design whose task was dropped is taken back. */
+  /** Two tasks about one thing become one, and can be parted again (`lib/board/merge/`). */
+  readonly merges: TaskMerges;
+  /** Once after a start: a question about a plan or a design whose task was dropped is taken back, and the lines of a join that a stop kept back are said. */
   readonly droppedAsks: () => Promise<void>;
   readonly sweepTick: (signal?: AbortSignal) => Promise<void>;
   /** What the board offers retention for the `task` kind (`Archivable`): `build` offers it to the kernel, and CORE-20's runner takes it from there. */
@@ -393,7 +398,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   });
   // the stack keeper writes through the service, so the service reaches it late (the merge gate asks it before it answers).
   let stackKeeper: StackKeeper | undefined;
-  const askLinks = new TaskAskLinks(new AsksTaskAskReader(asks), diagnostics);
+  const askLinks = new TaskAskLinks(
+    followingAsks(new AsksTaskAskReader(asks), async () => await merges.ends()),
+    diagnostics,
+  );
   // Where each task's loop is (told by Loops, held in memory, asked again at a boot): the words of the line "now" on its card.
   const loopNow = new LoopNowBoard();
   const activity = new LivenessActivityDeriver({ sessions: liveness, clock, loop: loopNow });
@@ -444,6 +452,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     answered: async task => await answers.judgeAgain(task),
     dropped: async task => await droppedAsks.over(task),
     broughtBack: async task => await backAgain(task),
+    cameAlong: async (id, ferret) => await merges.cameAlong(id, ferret),
     rounds,
     changes: {
       changed: async (_ferret: string, event: BoardChangedEvent) => {
@@ -553,6 +562,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     effects: {
       hisPress: async (task, ferret) => await builtFirst.hisPress(task, ferret),
       designUnsettled: async task => await designs.service.specAsks(task),
+      joinedAsks: async task => await merges.asksAlong(task),
     },
     tell: leadLines.tell,
     lines: leadLines.lines,
@@ -601,6 +611,22 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const tellFerret = async (ferret: string, message: string, key: string, about?: AlertAbout): Promise<void> => {
     await tellOutcome(ferret, message, key, about);
   };
+  // Two tasks about one thing become one, and can be parted again.
+  const merges = mergeWiring({
+    ...{ db: cardsDb, service, store, ferrets, focus, clock, names, machineId, archived, parents, helpers },
+    conversation: needs.conversation,
+    nowMs: () => kernel.clock.nowMs(),
+    projectOf: async ferret => await projectBoards.projectOf(ferret),
+    ...(needs.moving === undefined ? {} : { moving: needs.moving }),
+    moved: move => builtFirst.moved(move, needs.moved),
+    specs: {
+      plansCome: async (task, beside) => await specs.service.plansCome(task, beside),
+      arrived: async id => await specs.service.arrived(id, { kind: 'owner' }),
+    },
+    designs: { back: async id => await designs.service.back(id, { kind: 'owner' }) },
+    changed: () => askLinks.invalidate(),
+    warn: diagnostics.warn,
+  });
   // A person brought a dropped task back: its open question is asked anew, and the ferret that has it hears where it stands.
   backAgain = async task => {
     try {
@@ -721,6 +747,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     watcher: {
       archived,
+      joinedBranches: async () => await merges.branches(),
       board: {
         snapshot: async scope => await service.snapshot(scope),
         recordPullRequests: async (...parameters) => await service.recordPullRequests(...parameters),
@@ -1060,7 +1087,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     applyAnswer,
     wordsWith: raiseKey => [specs, designs].flatMap(part => part.wordsWith(entryOfKey(raiseKey))),
     drainAnswers: async signal => await drainWithoutHalting(signal),
-    droppedAsks: async () => await droppedAsks.look(),
+    droppedAsks: async () => {
+      await droppedAsks.look();
+      await merges.look();
+    },
+    merges,
     loopsStand: async () =>
       await sayLoopsStand({
         ...{ decisions: loops, note, tell: tellFerret, warn: diagnostics.warn },

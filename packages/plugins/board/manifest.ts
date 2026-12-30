@@ -425,6 +425,25 @@ export default definePlugin({
         guard: taskText,
         naturallyIdempotent: KEYED,
       }),
+      // Tasks about one thing become one, and one of them stands by itself again. Who may is decided for every task it names.
+      route('POST /v1/board/tasks/:taskId/merge', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      route('POST /v1/board/tasks/:taskId/merge/undo', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
       // The owner's disposition of a stop the rounds made (more rounds, a new spec, drop it): his alone, so a ferret never reaches it.
       route('POST /v1/board/tasks/:taskId/hold', {
         minimum: 'operator',
@@ -905,6 +924,7 @@ export default definePlugin({
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--yaml', help: 'print the editable document `task patch` takes back, with its revision' },
+          { flag: '--itself', help: 'a task that was joined into another one: this one, not the one it leads to' },
         ],
       }),
       verb('task triage', {
@@ -1295,6 +1315,17 @@ export default definePlugin({
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--remove', help: 'release the claim instead of taking it' },
           { flag: '--reason <why>', help: 'optional context' },
+        ],
+      }),
+      verb('task merge', {
+        summary: 'join tasks about one thing into one, or take a join back',
+        args: [{ name: 'from', optional: true, variadic: true, help: 'the tasks that go: &F8 &F9 (or F8 F9)' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--into <id>', help: 'the task that goes on: &F2 (or F2)' },
+          { flag: '--why <reason>', help: 'why they are one; everybody who opens the old number reads it' },
+          { flag: '--undo <id>', help: 'take a join back, for 30 days: this task stands by itself again' },
         ],
       }),
       verb('task merge-gate', {

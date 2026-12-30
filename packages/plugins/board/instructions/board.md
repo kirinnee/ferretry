@@ -25,3 +25,4 @@
 - You move your tasks, forward and back, and nothing refuses it: `fy task stage <id> <stage> --reason "<why>"`. The answer names what was missing; a move is never the owner's yes.
 - The board stops nothing, this rule does: before deleting for good, going live, money or a sign-in, ask the owner yourself and wait for their yes. Only these four.
 - Waiting: `fy task depend`/`block`.
+- Two tasks about one thing: `fy task merge F8 --into F2 --why "<why>"`. The old number leads to &F2, a yes is not carried over, `--undo F8` takes it back.

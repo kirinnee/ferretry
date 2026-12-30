@@ -15,9 +15,13 @@ export interface TaskBringBackProps {
   readonly store: Pick<DaemonBoardStore, 'act'>;
   readonly machine: DaemonConnection;
   readonly task: Pick<TaskView, 'id'>;
+  /** What the press is called where it takes back a join (`task-joined.tsx`); absent: the way back from a drop. */
+  readonly words?: { readonly press: string; readonly going: string; readonly note: string };
 }
 
-export function TaskBringBack({ store, machine, task }: TaskBringBackProps): ReactNode {
+const BACK = { press: 'Bring back', going: 'Bringing it back…', note: 'It stands again where it was.' };
+
+export function TaskBringBack({ store, machine, task, words = BACK }: TaskBringBackProps): ReactNode {
   const place = useViewPlace();
   const [going, setGoing] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -49,9 +53,9 @@ export function TaskBringBack({ store, machine, task }: TaskBringBackProps): Rea
         onClick={() => void press()}
         type="button"
       >
-        <Undo2 aria-hidden="true" size={16} /> {going ? 'Bringing it back…' : 'Bring back'}
+        <Undo2 aria-hidden="true" size={16} /> {going ? words.going : words.press}
       </button>
-      <p className="fy-board-start__with">{control.note ?? 'It stands again where it was.'}</p>
+      <p className="fy-board-start__with">{control.note ?? words.note}</p>
       {refused === null ? null : (
         <div className="fy-board-start__refused">
           <p role="alert">{refused}</p>

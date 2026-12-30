@@ -32,7 +32,9 @@ describe('board manifest', () => {
       key =>
         key.includes('/v1/board/tasks') &&
         key !== 'GET /v1/board/tasks/:taskId/start' &&
-        !/\/(triage|answer|unknown|stage|spec|spec\/approve|supersede|hold|design|design\/.+)$/u.test(key),
+        !/\/(triage|answer|unknown|stage|spec|spec\/approve|supersede|hold|merge|merge\/undo|design|design\/.+)$/u.test(
+          key,
+        ),
     );
     expect(taskKeys).toHaveLength(6);
     for (const key of taskKeys) {
@@ -60,6 +62,9 @@ describe('board manifest', () => {
       ['POST /v1/board/tasks/:taskId/answer', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/unknown', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/stage', 'task.acted'],
+      // Tasks about one thing become one, and one of them stands by itself again.
+      ['POST /v1/board/tasks/:taskId/merge', 'task.acted'],
+      ['POST /v1/board/tasks/:taskId/merge/undo', 'task.acted'],
       // The owner's answer to a stop the rounds made: a person's act, audited as any other on a task.
       ['POST /v1/board/tasks/:taskId/hold', 'task.acted'],
       // Work (E3'): the yes to a spec and a change of mind (the spec's own write is a PUT).

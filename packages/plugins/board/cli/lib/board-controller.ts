@@ -52,6 +52,7 @@ import {
 import { taskPatchDocument, composeTaskPatch, parseTaskPatch } from './task-patch.ts';
 import { queuedLines } from './clash-notes.ts';
 import { refuse } from './errors.ts';
+import { leadsHere } from './joined-lines.ts';
 import { missingFacility } from './context.ts';
 import { resolveBoardProject } from './project-board.ts';
 import { patchYaml } from './patch-document.ts';
@@ -197,13 +198,21 @@ export class BoardController {
   }
 
   /** `fy task show <id>`: one task in full. */
-  async show(idText: string, options: BoardCommonOptions & { readonly yaml?: boolean }): Promise<void> {
+  /** A number that was joined into another task shows that one; `itself` reads the old task. */
+  async show(
+    idText: string,
+    options: BoardCommonOptions & { readonly yaml?: boolean; readonly itself?: boolean },
+  ): Promise<void> {
     const ref = requireTaskRef(idText);
-    const { card: task } = await this.gateway.card(ref.id);
+    const { card: named } = await this.gateway.card(ref.id);
+    const follows = named.joinedInto !== undefined && options.itself !== true && options.json !== true;
+    const task = follows ? (await this.gateway.card(named.joinedInto.id)).card : named;
+    const led = task === named ? [] : [leadsHere(named, task)];
     if (options.yaml === true) {
       const shown = formatTaskRef(task);
       return this.deps.output.success(
         patchYaml(taskPatchDocument(task), [
+          ...led,
           `${shown} — read every part, update what is out of date, then: ${this.deps.binary} task patch ${task.id} --file <this file>`,
           'a key present replaces the field, an absent key leaves it, null empties it',
         ]),
@@ -218,7 +227,9 @@ export class BoardController {
     if (options.json === true) return this.deps.output.success(asJson({ task: task, children }));
     const names = ferretNames(await this.directory());
     const design = await this.deps.designLine?.(task.id);
-    this.deps.output.success(`${renderTask(task, children, names)}${design === undefined ? '' : `\n${design}`}`);
+    this.deps.output.success(
+      [...led, renderTask(task, children, names), ...(design === undefined ? [] : [design])].join('\n'),
+    );
   }
 
   // ─── writing ─────────────────────────────────────────────────────────────────────────────────

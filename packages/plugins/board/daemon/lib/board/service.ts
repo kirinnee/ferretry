@@ -149,6 +149,8 @@ export interface BoardServiceDependencies {
   readonly broughtBack?: (task: Task) => Promise<unknown>;
   /** Which tasks have a round run now (`round-runs.ts`), so the views read them under Doing. Absent: none is known. */
   readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
+  /** Whether a ferret came to the task with another one that was joined into it (`merge/service.ts`): it notes and links there, and its done ends nothing. Absent: none did. */
+  readonly cameAlong?: (id: TaskId, ferret: string) => Promise<boolean>;
   readonly changes: BoardChangeSink;
   readonly clock: BoardClock;
   readonly diagnostics: BoardDiagnostics;
@@ -307,6 +309,22 @@ export class BoardService {
   /** Settles the queue inside the dependency section when a write there left it owed: a queue-dependent admission asks this first and is refused if it fails. */
   async settlePending(follow: FollowUps): Promise<void> {
     if (this.pending) await this.settleBoard(follow);
+  }
+
+  /**
+   * One write of several tasks (a merge and its undo) inside the dependency section, the clash queue settled after it in the same section. What was
+   * written stands whatever the settle does: one that fails is owed, and the next admission makes it first.
+   */
+  async together<T>(write: () => Promise<T>): Promise<T> {
+    return await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
+      await this.settlePending(follow);
+      const result = await write();
+      this.pending = true;
+      await this.settleBoard(follow).catch((error: unknown) =>
+        this.warn('the queue was not settled after a join', error),
+      );
+      return result;
+    });
   }
 
   /** The clash settler (`clash-settler.ts`) on this service's ports; call it inside the dependency section. */
@@ -737,6 +755,7 @@ export class BoardService {
         // Nothing holds a lead's own done: only a helper's is a report, where somebody still has to look.
         const reports = context.helper && context.standing === 'assignee';
         const unseen = reports && (await this.ports.unseen?.(noted)) === true;
+        const along = context.standing === 'reader' && (await this.ports.cameAlong?.(current.id, ferret)) === true;
         const answered = doneWithWords(noted, message, context.now, ferret);
         // A Discovery ends by the word of the ferret that holds it, with what it found.
         const silent =
@@ -745,7 +764,7 @@ export class BoardService {
           noted.work.origin?.kind !== 'part' &&
           (answered.work.answer === undefined || (noted.assignee ?? noted.owner) !== ferret);
         const finished =
-          (reports && asked) || unseen || silent
+          (reports && asked) || along || unseen || silent
             ? noted
             : doneSignalled(answered, context, this.ports.githubWatching?.() ?? true);
         return { task: requireValidTask(finished), result: { task: finished } };
@@ -1039,11 +1058,15 @@ export class BoardService {
       request.action === 'bring-back' ? [task.id] : namedByAction(request),
       readsOpenBoard(request),
     );
-    // A note of a ferret its owner or its holder started is taken: a reviewer on the side reports like any helper.
-    const context =
-      request.action === 'note' && known.standing === 'reader' && (await this.startedBy(caller, task))
-        ? { ...known, standing: 'assignee' as const }
-        : known;
+    // A note of a ferret its owner or its holder started is taken: a reviewer on the side reports like any helper. One that came with a task that
+    // was joined into this one notes and links here what it did there.
+    const reports =
+      (request.action === 'note' && known.standing === 'reader' && (await this.startedBy(caller, task))) ||
+      ((request.action === 'note' || request.action === 'link') &&
+        caller.kind === 'ferret' &&
+        !mayDo(request.action, known.standing) &&
+        (await this.ports.cameAlong?.(task.id, caller.ferret)) === true);
+    const context = reports ? { ...known, standing: 'assignee' as const } : known;
     const plans = request.action === 'drop' || (request.action === 'assign' && context.handsDown !== true);
     if (plans && !(await this.inSubtree(caller, task))) {
       await this.refuseSubFerret(
