@@ -12,8 +12,17 @@ import {
   closeRequest,
   openRequests,
 } from '@ferretry/core-asks/contract/v2';
-import type { NoticesState } from '../../../contract/index.ts';
-import { MOVES_AFTER_MS, MOVES_ALLOWED_MEMORY, MOVES_FRESH_MEMORY, movesAllowedWords } from './moves-allowed.ts';
+import type { JobsUnderMoves, NoticesState } from '../../../contract/index.ts';
+import {
+  JOBS_HOLD_MEMORY,
+  JOBS_STOP_MEMORY,
+  type JobsSaid,
+  jobsWords,
+  MOVES_AFTER_MS,
+  MOVES_ALLOWED_MEMORY,
+  MOVES_FRESH_MEMORY,
+  movesAllowedWords,
+} from './moves-allowed.ts';
 import type { LoginNoticeReader, LoginNoticeRow, NoticeMemoryStore } from './types.ts';
 import {
   ENDED_HOW_TO_RESOLVE,
@@ -45,6 +54,11 @@ const ENDED_PREFIX = `${KEY_NAMESPACE}login-ended:`;
 const SUBSCRIPTION_PREFIX = `${KEY_NAMESPACE}reminder.sub:`;
 const TOKEN_PREFIX = `${KEY_NAMESPACE}reminder.token:`;
 const MOVES_ALLOWED_KEY = `${KEY_NAMESPACE}moves-allowed`;
+/** What the settings say of background jobs, and the line that says it: its key, and the name it is remembered by. */
+const JOBS_LINES = {
+  no: { key: `${KEY_NAMESPACE}moves-jobs`, name: JOBS_HOLD_MEMORY },
+  unset: { key: `${KEY_NAMESPACE}moves-stop-jobs`, name: JOBS_STOP_MEMORY },
+} as const;
 /** A login that ended with a COUNTED zero ferrets waiting is quiet (`contract/ended-urgency.ts`); not counted is loud, for ferrets may stand still. */
 const endedUrgency = (row: Pick<LoginNoticeRow, 'waiting'>): number =>
   row.waiting === 0 ? ENDED_QUIET_URGENCY : ENDED_BLOCKING_URGENCY;
@@ -93,6 +107,11 @@ export interface LoginNoticesDeps {
   readonly warn: (message: string, fields: Readonly<Record<string, string>>) => void;
   /** Whether the Claude subscription reminder is said at all. OFF by default: its 27 days is a guess and nothing supplies a sign-in time yet. */
   readonly subscriptionReminders?: boolean;
+  /**
+   * What the settings say of background jobs in the way of an automatic move: the question to ask, or `undefined` while nobody has brought
+   * an answer (the plugin that moves ferrets starts after this one). Left out: nothing is ever said of jobs.
+   */
+  readonly aboutJobs?: () => (() => Promise<JobsUnderMoves | undefined>) | undefined;
 }
 
 interface NoticePassResult {
@@ -130,6 +149,8 @@ export class LoginNotices {
   readonly #warned = new Set<string>();
   /** Whether this run looked already if the computer is a fresh one: only its FIRST look can tell. */
   #lookedFresh = false;
+  /** The line about moves waited one pass for the answer about jobs, so it is one line and not two. */
+  #waitedForJobs = false;
   /** One queue per "ended" request key: its raise, its close and a sweep of it run one at a time (a sweep asks the login's own state when its turn comes). */
   readonly #line = new RequestLine();
 
@@ -150,7 +171,10 @@ export class LoginNotices {
     // A login gone from the read forgets its record, so a login added again under the same id starts its counter fresh.
     // An empty read says nothing (no logins, or none read), so it forgets nothing.
     if (all.length > 0) {
-      const present = new Set([...all.map(row => row.id), MOVES_ALLOWED_MEMORY, MOVES_FRESH_MEMORY]);
+      const present = new Set([
+        ...all.map(row => row.id),
+        ...[MOVES_ALLOWED_MEMORY, MOVES_FRESH_MEMORY, JOBS_HOLD_MEMORY, JOBS_STOP_MEMORY],
+      ]);
       for (const map of [memory.raised, memory.tokenReminded, memory.subscriptionReminded])
         for (const id of Object.keys(map)) if (!present.has(id)) delete map[id];
     }
@@ -210,29 +234,63 @@ export class LoginNotices {
 
   /**
    * Says once that ferrets move between the logins by themselves now (`moves-allowed.ts`), and never again, whatever became of the line. What is
-   * remembered is WHEN the line stood: the moves begin an hour after it, so a line that could not be written, or that no page would show, lets nothing move.
+   * remembered is WHEN the line stood: the moves begin an hour after it, so a line that could not be written, or that no page would show, lets nothing
+   * move. What becomes of the background jobs in the way is said too, in the same line, or once alone when the logins were told before: they are stopped
+   * by default, from an hour after that on, or the settings hold a "no" and they still hold a move.
    */
   async #movesAllowed(asks: AsksApiV2, memory: MutableMemory, rows: readonly LoginNoticeRow[]): Promise<boolean> {
-    if (memory.raised[MOVES_ALLOWED_MEMORY] !== undefined || this.deps.noticesShown?.() === false) return false;
-    const now = this.deps.nowMs();
-    const words = movesAllowedWords(
-      rows,
-      memory.raised[MOVES_FRESH_MEMORY] === undefined ? now + MOVES_AFTER_MS : undefined,
-    );
-    if (words === undefined) return false;
+    const { raised } = memory;
+    if (raised[MOVES_ALLOWED_MEMORY] !== undefined && raised[JOBS_STOP_MEMORY] !== undefined) return false;
+    if (this.deps.aboutJobs !== undefined && this.deps.aboutJobs() === undefined && !this.#waitedForJobs) {
+      this.#waitedForJobs = true;
+      return false;
+    }
+    if (this.deps.noticesShown?.() === false) return false;
     try {
-      const latest = await this.#latest(asks, MOVES_ALLOWED_KEY);
-      if (latest === undefined) {
-        await this.#standing(asks, MOVES_ALLOWED_KEY, latest, words, ENDED_QUIET_URGENCY, null);
+      const jobs = await this.#jobsToSay(memory);
+      const from = raised[MOVES_FRESH_MEMORY] === undefined ? this.deps.nowMs() + MOVES_AFTER_MS : undefined;
+      const words = raised[MOVES_ALLOWED_MEMORY] === undefined ? movesAllowedWords(rows, from, jobs) : undefined;
+      if (words !== undefined && (await this.#onceEver(asks, memory, MOVES_ALLOWED_MEMORY, MOVES_ALLOWED_KEY, words))) {
+        if (jobs !== undefined) raised[JOBS_LINES[jobs.says].name] = this.deps.nowMs();
+        return true;
       }
-      // A line that stood already, with only this record lost, counts from the time it says itself; one that says none counts from now.
-      const stood = latest === undefined ? now : Date.parse(latest.at);
-      memory.raised[MOVES_ALLOWED_MEMORY] = Number.isFinite(stood) ? Math.max(0, Math.round(stood)) : now;
-      return latest === undefined;
+      const alone = jobs === undefined ? undefined : jobsWords(rows, jobs);
+      if (jobs === undefined || alone === undefined) return false;
+      const { name, key } = JOBS_LINES[jobs.says];
+      return await this.#onceEver(asks, memory, name, key, alone);
     } catch (error) {
       this.#warnOnce('moves-allowed', 'the line about automatic moves could not be written', 'notices', error);
       return false;
     }
+  }
+
+  /** Raises a line that is said once ever, remembers when it stood, and answers whether it was said now: Asks may remember one that Logins forgot. */
+  async #onceEver(asks: AsksApiV2, memory: MutableMemory, name: string, key: string, words: Words): Promise<boolean> {
+    const now = this.deps.nowMs();
+    const latest = await this.#latest(asks, key);
+    if (latest === undefined) await this.#standing(asks, key, latest, words, ENDED_QUIET_URGENCY, null);
+    // A line that stood already, with only this record lost, counts from the time it says itself; one that says none counts from now.
+    const stood = latest === undefined ? now : Date.parse(latest.at);
+    memory.raised[name] = Number.isFinite(stood) ? Math.max(0, Math.round(stood)) : now;
+    return latest === undefined;
+  }
+
+  /**
+   * What the owner must still hear of background jobs. Nothing once it was said that they are stopped (a "no" written after it is the owner's own
+   * answer), nor on a computer set up fresh, where they never held a move. An answer that cannot be had says nothing; the next pass asks again.
+   */
+  async #jobsToSay({ raised }: MutableMemory): Promise<JobsSaid | undefined> {
+    const jobs = await this.deps
+      .aboutJobs?.()?.()
+      .catch(() => undefined);
+    if (
+      jobs === undefined ||
+      raised[JOBS_STOP_MEMORY] !== undefined ||
+      raised[JOBS_LINES[jobs.says].name] !== undefined
+    )
+      return undefined;
+    if (jobs.says === 'unset' && raised[MOVES_FRESH_MEMORY] !== undefined) return undefined;
+    return { ...jobs, from: this.deps.nowMs() + MOVES_AFTER_MS };
   }
 
   /**

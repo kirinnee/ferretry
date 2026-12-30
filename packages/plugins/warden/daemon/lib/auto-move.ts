@@ -483,6 +483,22 @@ export function triedLine(tried: readonly MoveTargetTried[]): string {
 
 // ── The ledger ───────────────────────────────────────────────────────────────────────────────────
 
+const STOPPED_JOBS_KEPT = 20;
+const STOPPED_COMMAND_KEPT = 2_000;
+/** The jobs a ferret must still hear of (masked, bounded): what it takes to name each and start it again. */
+const StoppedJobsSchema = z
+  .array(
+    z.object({
+      pid: z.number().int().positive(),
+      command: z.string().min(1).max(STOPPED_COMMAND_KEPT),
+      /** The command is not what was run: a secret in it was taken out. */
+      masked: z.literal(true).optional(),
+    }),
+  )
+  .max(STOPPED_JOBS_KEPT);
+
+export type StoppedJob = z.infer<typeof StoppedJobsSchema>[number];
+
 /** What the Warden remembers about one ferret it moved, asked or held. */
 export interface AutoMoveSessionMemory {
   /** When it was moved, within the last hour. */
@@ -493,6 +509,11 @@ export interface AutoMoveSessionMemory {
     readonly trigger: WardenAutoMoveTrigger;
     readonly from: string;
   };
+  /**
+   * Jobs the Warden stopped to move it, that it was NOT TOLD of yet: kept until the words that name them went out with a move or a
+   * resume, so a move that is refused after the stop, or a daemon that dies in between, never leaves the ferret waiting for a dead job.
+   */
+  readonly stoppedJobs?: z.infer<typeof StoppedJobsSchema>;
   /** The current live-confirmed stay; an approval must belong to it before it can authorize a move. */
   readonly stay?: { readonly from: string; readonly since: string };
   /** The limit episode whose permanent No was last explained in Activity. */
@@ -607,6 +628,31 @@ export function sessionMemory(memory: AutoMoveMemory, sessionId: string): AutoMo
   return memoryOf(memory, sessionId);
 }
 
+/** Jobs just stopped for a move: the ferret is owed the words that name them. The newest are kept when there are too many. */
+export function withStoppedJobs(
+  memory: AutoMoveMemory,
+  sessionId: string,
+  jobs: readonly StoppedJob[],
+): AutoMoveMemory {
+  if (jobs.length === 0) return memory;
+  return withSession(memory, sessionId, entry => ({
+    ...entry,
+    stoppedJobs: [
+      ...(entry.stoppedJobs ?? []),
+      ...jobs.map(job => ({ ...job, command: job.command.slice(0, STOPPED_COMMAND_KEPT) })),
+    ].slice(-STOPPED_JOBS_KEPT),
+  }));
+}
+
+export const owedJobs = (memory: AutoMoveMemory, sessionId: string): readonly StoppedJob[] =>
+  memoryOf(memory, sessionId).stoppedJobs ?? [];
+
+/** The ferret was told. */
+export function withoutStoppedJobs(memory: AutoMoveMemory, sessionId: string): AutoMoveMemory {
+  if (memoryOf(memory, sessionId).stoppedJobs === undefined) return memory;
+  return withSession(memory, sessionId, ({ stoppedJobs: _told, ...entry }) => entry);
+}
+
 /** The ferrets remembered as waiting for a limit to reset: the ones to look at again once Ferrets stops showing it. */
 export function waitingFerrets(memory: AutoMoveMemory): readonly string[] {
   return Object.entries(memory.sessions).flatMap(([id, session]) => (session.waiting === undefined ? [] : [id]));
@@ -636,6 +682,7 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
       moves.length === 0 &&
       session.stay === undefined &&
       session.asked === undefined &&
+      session.stoppedJobs === undefined &&
       session.held === undefined &&
       session.failedMoves === undefined &&
       session.proposed === undefined &&
@@ -694,6 +741,7 @@ const AutoMoveMemorySchema = z.object({
       stay: z.object({ from: z.string().min(1), since: Instant }).optional(),
       vetoTold: z.string().min(1).optional(),
       asked: z.object({ at: Instant, trigger: WardenAutoMoveTriggerSchema, from: z.string().min(1) }).optional(),
+      stoppedJobs: StoppedJobsSchema.optional(),
       held: z.string().min(1).optional(),
       retry: MoveRetrySchema.optional(),
       failedMoves: FailedMovesSchema.optional(),

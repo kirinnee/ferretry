@@ -3,6 +3,7 @@ import { fakeWarden, wardenConformance } from '../../contract/testing/index.ts';
 import {
   DEFAULT_WARDEN_CONFIG,
   effectiveWardenConfig,
+  jobsUnderMoves,
   MIN_WARDEN_STALE_AFTER_MS,
   WardenAnomalyKindSchema,
   WardenConfigSchema,
@@ -35,6 +36,7 @@ describe('warden wire schemas', () => {
     expect(wardenLoosens({}, { autoMove: { when: ['rate_limited'] } })).toEqual([]);
     expect(wardenLoosens({ autoMove: { enabled: false } }, {})).toEqual([
       'The Warden may move a ferret to another login: by itself between logins that have "Allow automatic moves" on, otherwise it asks you',
+      "The Warden may stop a ferret's background jobs to move it",
     ]);
   });
   test('budget_exceeded is not offered by default, still reads from a file, never holds an edit, and is called "not active yet"', () => {
@@ -48,18 +50,9 @@ describe('warden wire schemas', () => {
     expect(wardenNotes({ autoMove: { waitMinutes: 30 } })).toEqual([]);
     expect(wardenNotes({ autoMove: { waitMinutes: 10 } })).toEqual([]);
     expect(wardenNotes({ autoMove: { waitMinutes: 30, when: ['budget_exceeded'] } })).toHaveLength(1);
-    // forceStopBackground: true stops nothing (proved in auto-move-service.test.ts), and the warning says the wait still happens.
-    expect(wardenNotes({ autoMove: { forceStopBackground: true } })).toEqual([
-      expect.stringContaining(
-        'Not in effect yet: stopping background jobs (autoMove.forceStopBackground). This version does not use it; a later update may, with the value that stands here. The Warden waits',
-      ),
-    ]);
+    // Nor is forceStopBackground: it does what it says.
+    expect(wardenNotes({ autoMove: { forceStopBackground: true, waitMinutes: 30 } })).toEqual([]);
     expect(wardenNotes({ autoMove: { forceStopBackground: false } })).toEqual([]);
-    expect(wardenNotes({ autoMove: { forceStopBackground: true, waitMinutes: 30 } })).toEqual([
-      expect.stringContaining(
-        'Not in effect yet: stopping background jobs (autoMove.forceStopBackground). This version does not use it; a later update may, with the value that stands here. The Warden waits',
-      ),
-    ]);
     expect(wardenNotes({})).toEqual([]);
     expect(wardenNotes(undefined)).toEqual([]);
   });
@@ -144,9 +137,9 @@ describe('warden loosening (§7.2)', () => {
     ],
     [
       'switching force-stop on while moves are on',
-      moving({ enabled: true }),
+      moving({ enabled: true, forceStopBackground: false }),
       moving({ enabled: true, forceStopBackground: true }),
-      ["The Warden may stop a ferret's background jobs to move it (not built yet)"],
+      ["The Warden may stop a ferret's background jobs to move it"],
     ],
     [
       'adding a trigger',
@@ -188,11 +181,17 @@ describe('warden loosening (§7.2)', () => {
     ['raising the Jev price', {}, { guard: { usdPerMillionInputTokens: 0.1 } }],
     ['a longer sweep', {}, { intervalMinutes: 5 }],
     ['a longer spawn gap', {}, { minSpawnGapMinutes: 30 }],
-    ['switching force-stop off', moving({ enabled: true, forceStopBackground: true }), moving({ enabled: true })],
+    ['switching force-stop off', moving({ enabled: true }), moving({ enabled: true, forceStopBackground: false })],
+    // The default (on, 5 minutes) is what a file that names neither key says before and after the update: nothing is loosened by it.
+    [
+      'a file that never named the job keys, and one that writes the default out',
+      moving({ enabled: true }),
+      moving({ enabled: true, forceStopBackground: true, waitMinutes: 5 }),
+    ],
     // Force-stop acts only while moves are on: switching it on while they are off moves nothing (switching moves on later is held).
     [
       'switching force-stop on while moves are off',
-      moving({ enabled: false }),
+      moving({ enabled: false, forceStopBackground: false }),
       moving({ enabled: false, forceStopBackground: true }),
     ],
     ['dropping a trigger', moving({ enabled: true }), moving({ enabled: true, when: ['rate_limited'] })],
@@ -216,7 +215,7 @@ describe('warden loosening (§7.2)', () => {
       ),
     ).toEqual([
       'The Warden may move a ferret to another login: by itself between logins that have "Allow automatic moves" on, otherwise it asks you',
-      "The Warden may stop a ferret's background jobs to move it (not built yet)",
+      "The Warden may stop a ferret's background jobs to move it",
     ]);
   });
 
@@ -241,5 +240,30 @@ describe('warden loosening (§7.2)', () => {
     expect(wardenLoosens(undefined, { accounts: [{ agent: 'a' }] })).toEqual([
       'Investigations may also run on the login a',
     ]);
+  });
+});
+
+describe('what the owner has to hear of background jobs, from what the file says', () => {
+  /** The section as the app of version 4 wrote it whole, the day one key of it was changed. */
+  const whole: WardenFile['autoMove'] = {
+    ...{ enabled: true, when: ['rate_limited'], targets: [], forceStopBackground: false, waitMinutes: 10 },
+    ...{ maxMovesPerHour: 1, minHeadroomPercent: 20 },
+  };
+
+  test('a written "no" and a file that says nothing are told apart, each with how long is waited', () => {
+    expect(jobsUnderMoves({ autoMove: whole })).toEqual({ says: 'no', minutes: 10 });
+    expect(jobsUnderMoves({ autoMove: { forceStopBackground: false } })).toEqual({ says: 'no', minutes: 5 });
+    expect(jobsUnderMoves({})).toEqual({ says: 'unset', minutes: 5 });
+    expect(jobsUnderMoves({ autoMove: { waitMinutes: 20 } })).toEqual({ says: 'unset', minutes: 20 });
+  });
+
+  test('a yes in words, and a Warden that moves nothing, leave nothing to say', () => {
+    for (const file of [
+      { autoMove: { forceStopBackground: true } },
+      { autoMove: { ...whole, enabled: false } },
+      { enabled: false, autoMove: whole },
+      { enabled: false },
+    ] satisfies WardenFile[])
+      expect(jobsUnderMoves(file), JSON.stringify(file)).toBeUndefined();
   });
 });

@@ -715,10 +715,10 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
     // Assert
     expect(before).toBe(false);
     expect(last(changes).autoMove.enabled).toBe(true);
-    expect(text(renderer)).toContain('Stop its background jobs if they are in the way — not in effect yet');
+    expect(text(renderer)).toContain('Stop its background jobs if they are in the way');
     expect(text(renderer)).toContain('same chat, same task');
     expect(text(renderer)).toContain(
-      'are not stopped by the Warden yet. After the wait it names them and does not move the ferret while background jobs that block the move are running.',
+      'After the wait the Warden stops them, moves the ferret, and tells it how to start each one again.',
     );
     run(() => renderer.unmount());
   });
@@ -771,7 +771,7 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
     run(() => renderer.unmount());
   });
 
-  it('should keep the wait once the stop is ticked, and still say the Warden does not stop jobs yet', () => {
+  it('should keep the wait once the stop is unticked, and say what happens then', () => {
     // Arrange
     const changes: WardenConfig[] = [];
     const renderer = render(<Harness initial={moving()} changes={changes} />);
@@ -779,16 +779,17 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
 
     // Act
     run(() =>
-      option(renderer, 'Stop its background jobs if they are in the way — not in effect yet').props.onChange({
-        target: { checked: true },
+      option(renderer, 'Stop its background jobs if they are in the way').props.onChange({
+        target: { checked: false },
       }),
     );
 
     // Assert
-    expect(last(changes).autoMove.forceStopBackground).toBe(true);
+    expect(last(changes).autoMove.forceStopBackground).toBe(false);
     expect(text(renderer)).toContain('Wait for its background jobs to end on their own (min)');
-    expect(text(renderer)).toContain('are NOT stopped by the Warden yet');
-    expect(text(renderer)).not.toContain('never anything else');
+    expect(text(renderer)).toContain(
+      'After the wait the Warden names them and does not move the ferret while they run.',
+    );
     run(() => renderer.unmount());
   });
 });

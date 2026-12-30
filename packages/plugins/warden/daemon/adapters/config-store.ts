@@ -2,6 +2,7 @@ import type { ConfigPort, ConfigWriteOutcome } from '@ferretry/kernel/contract';
 import {
   WARDEN_CONFIG,
   WARDEN_JEV_KEY_REFERENCE,
+  jobsUnderMoves,
   wardenNamesJevKey,
   effectiveWardenConfig,
   type WardenFile,
@@ -91,6 +92,14 @@ export class ConfigWardenConfigStore implements WardenConfigStore {
   /** The sentence for a surface while the file cannot be read (see {@link unreadableWardenConfig}); `undefined` when it can, or is not there. */
   unread(): string | undefined {
     return this.unreadable() ? UNREADABLE_WARDEN_SENTENCE : undefined;
+  }
+
+  /**
+   * What the owner has to hear of the background jobs in the way of a move ({@link jobsUnderMoves}). Nothing while the file is there and cannot be
+   * read: it may hold a "no", and whoever asks will ask again.
+   */
+  jobsUnderMoves(): ReturnType<typeof jobsUnderMoves> {
+    return this.unreadable() ? undefined : jobsUnderMoves((this.config.file(WARDEN_CONFIG) ?? {}) as WardenFile);
   }
 
   /** Whether the version in effect names the Jev key. A fact about a reference; the value is never read. */

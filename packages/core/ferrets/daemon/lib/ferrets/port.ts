@@ -83,7 +83,7 @@ const NOT_A_MOVER = 'a move names who moved it as owner, session:<ferret id> or 
 
 const NO_ORIGIN = 'a launch must say who it is for: its origin is missing or not one of person, daemon or agent';
 const NOT_THE_WARDEN = 'only the Warden is recorded as the Warden';
-const NOT_THE_WARDEN_JOBS = 'only the Warden reads a ferret’s background jobs';
+const NOT_THE_WARDEN_JOBS = 'only the Warden reads or stops a ferret’s background jobs';
 const NOT_THE_WARDEN_REPLACE = 'only the Warden replaces a live pane';
 const NOT_THE_WARDEN_LABEL = 'only the Warden starts a ferret under its own label';
 /** A plugin's start never runs code on another computer: only an admitted person's own request (the route) holds the authority for that. */
@@ -359,6 +359,12 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
       const read = service.core.ports.agentJobs;
       if (read === undefined) throw new ApiError(503, 'the moves are not running', 'plugin_unavailable');
       return await read.blocking(ferret);
+    },
+    stopBackgroundJobs: async (ferret, stillMay) => {
+      if (!warden) throw new ApiError(403, NOT_THE_WARDEN_JOBS, 'forbidden');
+      const jobs = service.core.ports.agentJobs;
+      if (jobs === undefined) throw new ApiError(503, 'the moves are not running', 'plugin_unavailable');
+      return await jobs.stop(ferret, stillMay);
     },
     move: async (ferret, runtime, asked, caller): Promise<Result<FerretSummary, MoveFailure>> => {
       const options = { ...asked };

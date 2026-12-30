@@ -365,22 +365,22 @@ describe('moving a ferret that hit a limit', () => {
   it('should end the summary with when, where, how often and what happens to background jobs', () => {
     // Act
     const asked = wardenSummary(moving(), true);
-    const forced = autoMoveSummary(
-      moving({ forceStopBackground: true, targets: ['claude-b', 'glm-a'], maxMovesPerHour: 2 }),
-    );
+    const forced = autoMoveSummary(moving({ targets: ['claude-b', 'glm-a'], maxMovesPerHour: 2, waitMinutes: 12 }));
+    const left = autoMoveSummary(moving({ forceStopBackground: false }));
 
     // Assert
     expect(asked).toContain('No AI runs and nothing is spent.');
     expect(asked).toEndWith(
-      ' When its login hits a usage limit or its login ends, a ferret is moved to another ready login of the same kind and provider — same chat, same task — at most once an hour. Its background jobs are not stopped by the Warden yet: it waits 10 minutes for them to end by itself, then names them and does not move the ferret while background jobs that block the move are running.',
+      ' When its login hits a usage limit or its login ends, a ferret is moved to another ready login of the same kind and provider — same chat, same task — at most once an hour. It waits 5 minutes for its background jobs to end by itself, then stops them, moves it and tells it how to start them again.',
     );
     expect(forced).toContain('the first ready one of claude-b → glm-a');
     expect(forced).toContain('at most 2 times an hour');
-    expect(forced).toContain('are not stopped by the Warden yet');
-    expect(forced).not.toContain('stops its own');
+    expect(left).toEndWith(
+      'It waits 5 minutes for its background jobs to end by itself, then names them and does not move the ferret while they run.',
+    );
     expect(autoMoveSummary(moving({ maxMovesPerHour: 9, waitMinutes: 0 }))).toContain('(fix) times an hour');
-    expect(autoMoveSummary(moving({ waitMinutes: 0 }))).toContain('it waits (fix) minutes for them');
-    expect(forced).toContain('it waits 10 minutes for them to end by itself');
+    expect(autoMoveSummary(moving({ waitMinutes: 0 }))).toContain('It waits (fix) minutes for its background jobs');
+    expect(forced).toContain('It waits 12 minutes for its background jobs to end by itself');
   });
 
   it('should check its numbers whenever it is on, even with both layers off, and the wait with the stop ticked too', () => {
@@ -418,9 +418,9 @@ describe('moving a ferret that hit a limit', () => {
 
   it('should send only the changed keys of autoMove in a save', () => {
     // Act
-    const patch = wardenConfigPatchFrom(moving(), moving({ forceStopBackground: true }));
+    const patch = wardenConfigPatchFrom(moving(), moving({ forceStopBackground: false }));
 
     // Assert
-    expect(patch).toEqual({ autoMove: { forceStopBackground: true } });
+    expect(patch).toEqual({ autoMove: { forceStopBackground: false } });
   });
 });
