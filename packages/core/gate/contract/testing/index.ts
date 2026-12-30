@@ -29,6 +29,7 @@ import type {
   CredentialProvider,
   DeviceHolderStanding,
   FerretBearerDirectory,
+  PersonsTag,
   HolderPlatform,
   HolderStanding,
 } from '../credentials.ts';
@@ -97,6 +98,14 @@ export class FakeDeviceProvider implements CredentialProvider<DeviceHolderStandi
     });
     this.#moved();
   }
+  /** Holds a device to tags, or lets it go (no tags given). */
+  hold(id: HolderId, heldTo?: readonly string[], name = 'a guest’s phone'): void {
+    const current = this.#holders.get(id);
+    if (current === undefined || current === 'revoked') return;
+    const { heldTo: _, name: _name, ...rest } = current;
+    this.#holders.set(id, heldTo === undefined ? rest : { ...rest, heldTo, name });
+    this.#moved();
+  }
   revoke(id: HolderId): void {
     this.#holders.set(id, 'revoked');
     this.#moved();
@@ -141,6 +150,11 @@ export class FakeFerretBearers implements FerretBearerDirectory {
   }
   ferretFor(digest: BearerDigest): FerretId | undefined {
     return this.#byDigest.get(digest);
+  }
+  /** What each ferret carries, as a test sets it. */
+  readonly tags = new Map<string, readonly PersonsTag[]>();
+  tagsByPeople(ferret: string): readonly PersonsTag[] {
+    return this.tags.get(ferret) ?? [];
   }
   generation(): number {
     return this.#generation;

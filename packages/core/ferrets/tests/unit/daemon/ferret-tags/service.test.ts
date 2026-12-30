@@ -141,3 +141,54 @@ describe('the tags of a ferret', () => {
     expect(await read()).toBe(await read());
   });
 });
+
+describe('the tags people set, asked without waiting', () => {
+  const garden = (setter: Parameters<FerretTagService['change']>[2]) =>
+    ({ ferrets: { f1: [{ tag: 'garden', at: AT, ...setter }] } }) as FerretTagsDocument;
+
+  test('are none before the first read, then who set each, and never one an agent set', async () => {
+    const { service } = fixture(garden(HOST));
+    expect(service.byPeople('f1')).toEqual([]);
+    await service.marks();
+    expect(service.byPeople('f1')).toEqual([{ tag: 'garden' }]);
+    await service.change('f1', { add: ['night'] }, AGENT);
+    await service.change('f1', { add: ['kitchen'] }, PHONE);
+    expect(service.byPeople('f1')).toEqual([{ tag: 'garden' }, { tag: 'kitchen', device: 'phone' }]);
+    for (const other of ['f2', 'constructor', '__proto__']) expect(service.byPeople(other)).toEqual([]);
+  });
+
+  test('are gone the moment a tag is taken away, and none while the file cannot be read or a write failed', async () => {
+    const { service, repository } = fixture(garden(HOST));
+    await service.marks();
+    await service.change('f1', { remove: ['garden'] }, HOST);
+    expect(service.byPeople('f1')).toEqual([]);
+
+    await service.change('f1', { add: ['garden'] }, HOST);
+    repository.broken = true;
+    await service.marks();
+    expect(service.byPeople('f1')).toEqual([]);
+
+    repository.broken = false;
+    await service.marks();
+    repository.save = async () => {
+      throw new Error('disk full');
+    };
+    await service.change('f1', { add: ['night'] }, HOST).catch(() => undefined);
+    expect(service.byPeople('f1')).toEqual([]);
+  });
+
+  test('a read that a change overtook does not bring back the tag that was taken away', async () => {
+    const { service, repository } = fixture(garden(HOST));
+    await service.marks();
+    const old = repository.document;
+    const answer = Promise.withResolvers<FerretTagsDocument>();
+    const plain = repository.load.bind(repository);
+    repository.load = async () => await answer.promise;
+    const slow = service.marks();
+    repository.load = plain;
+    await service.change('f1', { remove: ['garden'] }, HOST);
+    answer.resolve(old);
+    await slow;
+    expect(service.byPeople('f1')).toEqual([]);
+  });
+});

@@ -10,6 +10,7 @@ import {
 } from '../../lib/wire.ts';
 import { DeviceKeySchema } from '../../lib/proof/device-proof.ts';
 import type { PairingDeviceRecord, PairingDeviceStore } from '../../lib/pairing/index.ts';
+import type { HeldDevices } from './state-held-devices.ts';
 
 export interface PairingState {
   readonly daemonId: DaemonId;
@@ -18,10 +19,10 @@ export interface PairingState {
 }
 
 /** A stored record, checked: the closed record schema, and a key that is an Ed25519 SPKI (today's `DeviceKeySchema`). */
-function parseRecord(record: PairingDeviceRecord): PairingDeviceRecord {
+function parseRecord({ heldTo, ...record }: PairingDeviceRecord): PairingDeviceRecord {
   const parsed = DeviceRecordSchema.parse(record);
   DeviceKeySchema.parse(parsed.publicKey);
-  return parsed;
+  return heldTo === undefined ? parsed : { ...parsed, heldTo };
 }
 
 /**
@@ -34,9 +35,17 @@ function parseRecord(record: PairingDeviceRecord): PairingDeviceRecord {
 export class StatePairingRepository implements PairingDeviceStore {
   private daemonId: DaemonId | undefined;
   private records: readonly PairingDeviceRecord[] | undefined;
+  /** The held devices cannot be told: none is known, and their file is never written over. */
+  private heldShut = false;
+  /** `devices.json` may still hold a copy of a device that is held: that file is written again before anything else. */
+  private stale = false;
   private writes: Promise<void> = Promise.resolve();
 
-  constructor(private readonly state: StatePort) {}
+  constructor(
+    private readonly state: StatePort,
+    /** Where held devices are kept. Without it this store knows none and takes none. */
+    private readonly held: HeldDevices = NO_HELD_DEVICES,
+  ) {}
 
   async open(identity: { readonly daemonId: string; readonly daemonName: string }): Promise<PairingState> {
     const daemonId = DaemonIdSchema.parse(identity.daemonId);
@@ -56,9 +65,25 @@ export class StatePairingRepository implements PairingDeviceStore {
       for (const device of document.devices) DeviceKeySchema.parse(device.publicKey);
       records = document.devices;
     }
+    const held = await this.held.read(daemonId);
+    this.heldShut = held === undefined;
+    // A device in both files is HELD: a move between them ended half way, and the narrower reading is the safe one.
+    const heldIds = new Set((held ?? []).map(device => device.id));
+    const free = records.filter(device => !heldIds.has(device.id));
+    this.stale = free.length !== records.length;
     this.daemonId = daemonId;
-    this.records = records;
-    return { daemonId, daemonName: name, devices: records };
+    this.records = [...free, ...(held ?? [])];
+    // The free copy goes at once, so it is never the only one that can be read; a write that fails is made at the next change.
+    if (this.stale) {
+      const written = this.state.write(DevicesFile, deviceDocument(daemonId, free));
+      await written.then(
+        () => {
+          this.stale = false;
+        },
+        () => undefined,
+      );
+    }
+    return { daemonId, daemonName: name, devices: this.records };
   }
 
   /**
@@ -138,7 +163,43 @@ export class StatePairingRepository implements PairingDeviceStore {
   }
 
   /**
-   * One serialised read-modify-write of the device document.
+   * Writes what moved, each device to the one file it belongs to. A device that goes from one file to the other is PUT FIRST
+   * AND TAKEN AFTER: whatever ends between the two leaves it in both, and there it is held.
+   */
+  private async store(
+    daemonId: DaemonId,
+    before: readonly PairingDeviceRecord[],
+    next: readonly PairingDeviceRecord[],
+  ): Promise<void> {
+    const free = next.filter(record => !isHeld(record));
+    const held = next.filter(isHeld);
+    const wasFree = before.filter(record => !isHeld(record));
+    const writeFree = async (): Promise<void> => {
+      await this.state.write(DevicesFile, deviceDocument(daemonId, free));
+      this.stale = false;
+    };
+    const freeMoved = !same(wasFree, free);
+    const heldMoved = !same(before.filter(isHeld), held);
+    if (heldMoved && this.heldShut)
+      throw new Error('the devices held to tags cannot be read now, so nothing was changed');
+    if (heldMoved && held.some(record => wasFree.some(each => each.id === record.id))) {
+      await this.held.write(daemonId, held);
+      // Held from here on, whatever happens to the other file: it is written again at the next change.
+      this.stale = true;
+      await writeFree().catch(() => undefined);
+      return;
+    }
+    if (freeMoved || this.stale) await writeFree();
+    if (!heldMoved) return;
+    // A device let go stands in both files now: should the next write be lost it is still held, and its free copy must go again.
+    const letGo = free.some(record => !wasFree.some(each => each.id === record.id));
+    this.stale = letGo;
+    await this.held.write(daemonId, held);
+    this.stale = false;
+  }
+
+  /**
+   * One serialised read-modify-write of the device documents.
    *
    * Every write joins the same `writes` chain for the reason that chain exists: two callers rewriting
    * `devices.json` from two snapshots taken at the same moment would each write a document missing the
@@ -156,7 +217,7 @@ export class StatePairingRepository implements PairingDeviceStore {
       if (daemonId === undefined || records === undefined) throw new Error('pairing state is not open');
       const next = change(records);
       if (next === undefined) return false;
-      await this.state.write(DevicesFile, deviceDocument(daemonId, next));
+      await this.store(daemonId, records, next);
       this.records = next;
       return true;
     });
@@ -167,6 +228,18 @@ export class StatePairingRepository implements PairingDeviceStore {
     return await operation;
   }
 }
+
+const NO_HELD_DEVICES: HeldDevices = {
+  read: async () => [],
+  write: async () => {
+    throw new Error('this store keeps no devices held to tags');
+  },
+};
+
+const isHeld = (record: PairingDeviceRecord): boolean => record.heldTo !== undefined;
+/** Whether two lists hold the very same records: a change makes a new record, everything else is handed on as it is. */
+const same = (left: readonly PairingDeviceRecord[], right: readonly PairingDeviceRecord[]): boolean =>
+  left.length === right.length && left.every((record, index) => record === right[index]);
 
 function deviceDocument(daemonId: DaemonId, devices: readonly PairingDeviceRecord[]): DevicesDocument {
   return { format: 1, daemonId, devices: devices.map(device => DeviceRecordSchema.parse(device)) };

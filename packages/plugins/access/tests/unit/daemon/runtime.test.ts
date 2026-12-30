@@ -33,6 +33,7 @@ import { instantFromEpochMs } from '@ferretry/std';
 import {
   DevicesChanged,
   DevicesFile,
+  HeldDevicesFile,
   GrantAuditFile,
   PairingCodeMintResponseSchema,
   PairingResponseSchema,
@@ -125,7 +126,7 @@ function world(
     clock,
     log,
     state: failingUnlockWrites(
-      folder.port([DevicesFile, PasskeysFile, UnlocksFile, PushFile, PushKeysFile, GrantAuditFile]),
+      folder.port([DevicesFile, HeldDevicesFile, PasskeysFile, UnlocksFile, PushFile, PushKeysFile, GrantAuditFile]),
       options.unlockWritesFail ?? (() => false),
     ),
     events: {
@@ -1425,4 +1426,28 @@ test('E-24 mounted browser-failure report records only the fixed reason and prov
   expect(journal).toContain(`device:${device.deviceId}`);
   const wired = await w.runtime.ready();
   expect(wired.stepUp.unlockRequired({ deviceId: device.deviceId, appSession: 'page' })).toBe(true);
+});
+
+test('a device kept in held-devices.json stands held to its tags, and shut out when that file is damaged', async () => {
+  const w = world();
+  const device = await paired(w);
+  const document = JSON.parse(w.folder.raw(DevicesFile) ?? '{}');
+  const folder = new MemoryStateFolder();
+  folder.plant(DevicesFile, JSON.stringify({ ...document, devices: [] }));
+  folder.plant(
+    HeldDevicesFile,
+    JSON.stringify({ ...document, devices: [{ ...document.devices[0], heldTo: ['garden'] }] }),
+  );
+  const held = world({ folder });
+  await held.runtime.handler('GET /v1/pair/devices')(call({ host: true }));
+  expect(held.runtime.credentials.standing(device.deviceId as HolderId, held.clock.now())).toMatchObject({
+    kind: 'device',
+    heldTo: ['garden'],
+    name: document.devices[0].name,
+  });
+
+  folder.plant(HeldDevicesFile, '{');
+  const damaged = world({ folder });
+  await damaged.runtime.handler('GET /v1/pair/devices')(call({ host: true }));
+  expect(damaged.runtime.credentials.standing(device.deviceId as HolderId, damaged.clock.now())).toBe('unknown');
 });
