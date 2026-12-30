@@ -124,15 +124,9 @@ const noYesNoun = ({ spec, kind }: WorkBlock): string => {
   return spec === undefined ? 'a plan the owner said yes to' : 'the owner’s yes to its plan';
 };
 
-/** What a drop allows: only one that is KNOWN to be a ferret's may be taken back. The owner's stands, and so does one nobody can read any more. */
-const droppedRefusal = (task: Task, drop?: string | null): string | undefined => {
-  if (task.dropped === null) return undefined;
-  if (drop !== undefined) return drop === null ? undefined : drop;
-  const by = task.history.findLast(event => event.type === 'dropped')?.actor.kind;
-  if (by !== 'ferret')
-    return `${by === 'owner' ? `the owner dropped &${task.id}` : `no ferret is known to have dropped &${task.id}`}. Only the owner brings it back, on its page or with fy task bring-back ${task.id} in their own terminal`;
-  return undefined;
-};
+/** What a drop allows: the sentence that refuses the caller (`drop`, asked of the one rule the bring back asks too); none was asked: nothing stands in the way. */
+const droppedRefusal = (task: Task, drop?: string | null): string | undefined =>
+  task.dropped === null || drop === undefined || drop === null ? undefined : drop;
 
 /** A stage that would say something false of this task. */
 const falseStage = (task: Task, to: CardPhase): string | undefined =>
