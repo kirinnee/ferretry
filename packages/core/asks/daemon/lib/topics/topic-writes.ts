@@ -25,7 +25,7 @@ import { numberOf, whoOf } from './service-parts.ts';
 import { fitsOrRefuse, objectOf, createdOf, replacedOf, replacedExistingOf } from './write-parts.ts';
 import type { TopicsContext } from './context.ts';
 import { maskedTexts, newestOfNeighbours, ofNeighbours, OTHERS_READ } from './neighbours.ts';
-import { standing } from './other-questions.ts';
+import { howItStands, standing } from './other-questions.ts';
 
 export async function createTopic(
   ctx: TopicsContext,
@@ -88,7 +88,10 @@ const readable = async (ctx: TopicsContext, verdicts: readonly NearVerdict[]): P
     if (at < 0) return verdict;
     const words = { title: masked[at * 2] ?? '', ask: masked[at * 2 + 1] ?? '' };
     const stand = stands[at];
-    const gone = stand?.state === 'ended-led' ? { above: stand.above } : stand?.state === 'ended' ? {} : undefined;
+    const gone =
+      stand === undefined || stand.state === 'living'
+        ? undefined
+        : { how: howItStands(stand), ...(stand.above === undefined ? {} : { above: stand.above }) };
     return { ...verdict, item: { ...verdict.item, ...words, ...(gone === undefined ? {} : { gone }) } };
   });
 };
