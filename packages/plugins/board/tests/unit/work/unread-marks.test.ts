@@ -123,4 +123,19 @@ describe('what the owner has not read on a task', () => {
     await marks.over(line => line === 'a plan waits', new Set(['F7']), 'it is over');
     should(acts).eql([['F8', { action: 'unblock', kind: UNREAD_KIND, reason: 'it is over' }]]);
   });
+
+  it('should take off every mark it can, and say that one could not be', async () => {
+    const ended: string[] = [];
+    const marks = unreadWiring({
+      found: { all: async () => ['F1', 'F2', 'F3'] as never },
+      get: async () => workTask({ stage: 'built' }, { worldBlocks: [{ kind: UNREAD_KIND, note: 'it waits' }] as never }),
+      act: async task => {
+        if (task === ('F1' as never)) throw new Error('its board is read-only');
+        ended.push(task);
+      },
+    });
+    const went = marks.over((_line, task) => task !== 'F3', new Set(), 'it is over');
+    await should(went).be.rejectedWith('its board is read-only');
+    should(ended).eql(['F2']);
+  });
 });

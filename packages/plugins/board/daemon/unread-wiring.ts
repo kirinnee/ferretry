@@ -53,10 +53,15 @@ export const unreadWiring = ({ found, get, act }: UnreadNeeds): UnreadMarks => {
     },
     end,
     over: async (mine, still, why) => {
-      for (const task of await found.all()) {
-        const line = still.has(task) ? undefined : unreadOf((await get(task)) ?? {})?.note;
-        if (line !== undefined && mine(line)) await end(task, why);
-      }
+      const failed: unknown[] = [];
+      for (const task of await found.all())
+        try {
+          const line = still.has(task) ? undefined : unreadOf((await get(task)) ?? {})?.note;
+          if (line !== undefined && mine(line, task)) await end(task, why);
+        } catch (error) {
+          failed.push(error);
+        }
+      if (failed.length > 0) throw failed[0];
     },
   };
 };

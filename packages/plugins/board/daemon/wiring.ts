@@ -634,7 +634,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     hand: async word => await door.hand('pull-notices', word),
     look: async words => await door.look('pull-notices', words),
     leave: unread.put,
-    over: unread.over,
+    over: async (mine, why) => await unread.over(mine, new Set(), why),
     takeWithin: () => kernel.config.file(defs.config)?.notices.takeWithin ?? DEFAULT_PULL_TIMES.takeWithin,
     conversation: needs.conversation,
   });
