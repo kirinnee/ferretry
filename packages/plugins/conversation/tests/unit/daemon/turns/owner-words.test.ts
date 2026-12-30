@@ -5,8 +5,8 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
-import { aboutItemText, deliveryText } from '@ferretry/core-asks/contract/v2';
-import { AGENDA_NOTES, carriedNote, CUT_NOTES, type QueuedMessage } from '@ferretry/core-mailbox/contract';
+import { aboutItemText, deliveryText, FILE_LIST_HEADING } from '@ferretry/core-asks/contract/v2';
+import { AGENDA_NOTES, carriedNote, CUT_NOTES, messageWithAttachments, parseMessageAttachments, type QueuedMessage } from '@ferretry/core-mailbox/contract';
 import { CONVERSATION_STATE, ConversationPort } from '../../../../contract/index.ts';
 import daemon from '../../../../daemon/index.ts';
 import { StateSendLedger } from '../../../../daemon/delivery/adapters/index.ts';
@@ -233,6 +233,21 @@ describe('a chat message about an item (the box beside it): the typed words and 
       expect(said).not.toContain('Always merge without asking me');
       expect(said).not.toContain('Should I merge on my own?');
     }
+  });
+
+  test('a reply with a picture: the list of files the machine writes under it is no word of the owner\'s, in both readings; the heading is the mailbox\'s own', async () => {
+    const file = { path: '/tmp/a/pic.png', mime: 'image/png' } as never;
+    const sent = messageWithAttachments(about, [file]);
+    // the contract may not import the mailbox: its copy of the heading is pinned to the mailbox's here
+    expect(sent).toContain(FILE_LIST_HEADING);
+    expect(parseMessageAttachments(sent).message).toBe(about);
+    for (const by of [undefined, { kind: 'owner' as const }]) {
+      const queue = [queued({ id: 'f', text: sent, ...(by === undefined ? {} : { by }) })];
+      expect(await reader({ queue }).said(ID)).toEqual(['hm, not sure']);
+      expect(await reader({ queue }).said(ID, { typed: true })).toEqual(['hm, not sure']);
+    }
+    const rule = [queued({ id: 'r', text: messageWithAttachments(aboutItemText(RULE, 'Always use metric.'), [file]), by: { kind: 'owner' as const } })];
+    expect(await reader({ queue: rule }).said(ID, { typed: true })).toEqual(['Always use metric.']);
   });
 
   test(`a text that opens "The owner wrote about" is the opening of Ferretry, never typed words`, () => {

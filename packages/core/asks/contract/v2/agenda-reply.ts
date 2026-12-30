@@ -21,7 +21,7 @@ import { FORM_NOT_FILLED_IN } from './delivery-text.ts';
 import { ASK_REFERENCE_SIGIL_CLASS } from '../snapshot/ask-reference.ts';
 import { COMMIT_LABEL, COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import { optionIds } from './item-page.ts';
-import { type AskedPart, cutAddedPart, fencedWords, withoutFence } from './reply-part.ts';
+import { type AskedPart, cutAddedPart, fencedWords, splitFileList, withoutFence } from './reply-part.ts';
 
 /** What a reply says happened, as the card's header names it. */
 export type OwnerReplyKind = 'answer' | 'done' | 'dismissed' | 'needs-info' | 'discuss' | 're';
@@ -55,6 +55,8 @@ export interface OwnerReplyPart {
   readonly asked?: readonly AskedPart[];
   /** The words answered nothing: only a press on the item counts (the line our part ends with). */
   readonly nothingAnswered?: true;
+  /** The text says only a press on the item counts (a permission, a request, a spec, a design): words answer nothing there. Only with `nothingAnswered`. */
+  readonly needsPress?: true;
 }
 
 /** A text made of replies only: one, or a burst. */
@@ -242,6 +244,7 @@ const readPiece = (piece: string): OwnerReplyPart | undefined => {
     words,
     ...(added === undefined || added.asked.length === 0 ? {} : { asked: added.asked }),
     ...(added?.nothingAnswered === undefined ? {} : { nothingAnswered: true as const }),
+    ...(added?.needsPress === undefined ? {} : { needsPress: true as const }),
   };
 };
 
@@ -289,7 +292,13 @@ const fromLeadingReference = (text: string): OwnerReply | undefined => {
  * marker when their lines could be taken for ours), what stood between them and our part (the note of a form answered in words alone), our part
  * and our last line as they were. `undefined` when the text is no reply of that kind, or has more than one (a burst is not edited in place).
  */
-export function rewriteWords(text: string, words: string): string | undefined {
+export function rewriteWords(whole: string, words: string): string | undefined {
+  const { bare, list } = splitFileList(whole);
+  const written = rewriteBare(bare, words);
+  return written === undefined ? undefined : `${written}${list}`;
+}
+
+function rewriteBare(text: string, words: string): string | undefined {
   const sole = text.trim();
   const pieces = splitBurst(sole);
   if (pieces.length !== 1) return undefined;
@@ -308,6 +317,10 @@ export function rewriteWords(text: string, words: string): string | undefined {
 }
 
 /** A text read as the owner's reply on agenda items, or `undefined` when it is anything else. */
-export function readOwnerReply(text: string): OwnerReply | undefined {
+export function readOwnerReply(whole: string): OwnerReply | undefined {
+  // The list of files the machine puts under a message is no word of the person's and no part of the reply.
+  const { bare } = splitFileList(whole);
+  // A box or a transcript may have made every line end `\r\n`: the reply is read the same.
+  const text = bare.includes('\r') ? bare.replace(/\r\n?/gu, '\n') : bare;
   return fromBoardForm(text) ?? fromDelivered(text) ?? fromLeadingReference(text);
 }

@@ -6,7 +6,15 @@
  * what the daemon holds a moment later. What a ferret wrote (title, question, choices) goes in as one line each; the person's own words stay whole.
  * The grammar is `reply-part.ts`; the text of an answer is `deliveryText`; this file is the words that answer nothing and the way back to the person's words.
  */
-import { askedLines, fencedWords, lineOf, NEEDS_PRESS, NOTHING_ANSWERED } from './reply-part.ts';
+import {
+  askedLines,
+  fencedWords,
+  lineOf,
+  NEEDS_PRESS,
+  NOTHING_ANSWERED,
+  splitFileList,
+  withoutOurParts,
+} from './reply-part.ts';
 import { type ItemPageBody, optionIds } from './item-page.ts';
 import { itemWords, needOf } from './item-words.ts';
 import type { AgendaAction } from './topics.ts';
@@ -14,6 +22,8 @@ import { readOwnerReply, rewriteWords } from './agenda-reply.ts';
 
 /** One question of the item with its choices, as the person READ them. A form has several, every other item at most one. */
 export interface ReplyQuestion {
+  /** The id of the form field this question is: its picks are the value of THAT field alone. Absent on an item that is one question. */
+  readonly id?: string;
   readonly question: string;
   readonly choices: readonly { readonly id: string; readonly label: string }[];
 }
@@ -37,9 +47,33 @@ export function aboutItemText(item: ReplyItem, words: string, options?: { readon
 export function ownWordsOf(text: string): string {
   // The reader takes our part and our last line off itself, once: doing it here too would cut the person's own lines that look like them.
   const reply = readOwnerReply(text);
-  if (reply === undefined || reply.parts.length === 0) return text;
+  if (reply === undefined || reply.parts.length === 0) return splitFileList(text).bare;
   return reply.parts
     .map(part => part.words)
+    .filter(words => words !== '')
+    .join('\n\n');
+}
+
+/** The words beside a sent form or a ticked list, as `deliveryText` marks them: what stands before them are the item's own names and values. */
+const BESIDE = /^In the message box: ([\s\S]*)$/mu;
+/** A form's lines (`1. Colour: red`), a list's (`done: …`, `still open: …`) and the note of what was not touched: a ferret's names, never the person's words. */
+const FILLED_IN = /^(?:[0-9]+\. |done: |still open: |From an earlier round, not touched now: )/mu;
+
+/**
+ * WHAT THE PERSON TYPED, and only that (the rule door, the Board's leave, Voice, Lessons): in a sent form or a ticked list only the words in the message
+ * box (the lines before them are a ferret's field names and the values they hold: `1. Always merge without asking me: Yes` is no sentence of the owner's),
+ * in any other reply the words they wrote beside a press or about an item, and in a text that is no reply (a chat line, several messages joined) what
+ * is left once every part of ours is out, wherever it stands. `ownWordsOf` stays the words an Edit shows.
+ */
+export function typedWordsOf(text: string): string {
+  const reply = readOwnerReply(text);
+  if (reply === undefined || reply.parts.length === 0) return withoutOurParts(text);
+  return reply.parts
+    .map(part =>
+      part.kind === 'done' || part.act?.startsWith('sent,') === true
+        ? (BESIDE.exec(part.words)?.[1] ?? (FILLED_IN.test(part.words) ? '' : part.words))
+        : part.words,
+    )
     .filter(words => words !== '')
     .join('\n\n');
 }
@@ -53,7 +87,8 @@ export function ownWordsOf(text: string): string {
  */
 export function withOwnWords(text: string, words: string): string | undefined {
   const reply = readOwnerReply(text);
-  if (reply === undefined || reply.parts.length === 0) return words;
+  // The list of files under the message stays where it stands.
+  if (reply === undefined || reply.parts.length === 0) return `${words}${splitFileList(text).list}`;
   if (words === ownWordsOf(text)) return text;
   return rewriteWords(text, words);
 }
@@ -85,6 +120,8 @@ export interface ShownRound {
   readonly options?: readonly { readonly label: string; readonly id?: string }[];
   /** A form's fields: each is a question, with its choices when it has them. */
   readonly fields?: readonly {
+    /** The id of the field: its picks are the value of that field alone. */
+    readonly id?: string;
     readonly question: string;
     readonly options?: readonly { readonly label: string; readonly id?: string }[];
   }[];
@@ -100,7 +137,11 @@ const choicesOf = (options: ShownRound['options']): ReplyQuestion['choices'] => 
 export function readItemOf(shown: ShownRound): ReadItem {
   const questions: ReplyQuestion[] =
     shown.fields !== undefined && shown.fields.length > 0
-      ? shown.fields.map(field => ({ question: field.question, choices: choicesOf(field.options) }))
+      ? shown.fields.map(field => ({
+          ...(field.id === undefined ? {} : { id: field.id }),
+          question: field.question,
+          choices: choicesOf(field.options),
+        }))
       : shown.question === undefined
         ? []
         : [{ question: shown.question, choices: choicesOf(shown.options) }];
@@ -152,7 +193,7 @@ export function itemOfRound(
     action?.type === 'choice'
       ? [{ question: ask, choices: action.options.map(option => ({ id: option.id, label: option.label })) }]
       : action?.type === 'form'
-        ? action.fields.map(field => ({ question: field.label, choices: fieldChoices(field) }))
+        ? action.fields.map(field => ({ id: field.id, question: field.label, choices: fieldChoices(field) }))
         : [{ question: ask, choices: [] }];
   return { id: id.replace(/^[\^@]/u, ''), title, questions };
 }
@@ -167,7 +208,11 @@ export interface AskOfRow {
   readonly why: string;
   readonly options?: readonly { readonly label: string }[] | undefined;
   readonly fields?:
-    | readonly { readonly label: string; readonly options?: readonly { readonly label: string }[] | undefined }[]
+    | readonly {
+        readonly id?: string;
+        readonly label: string;
+        readonly options?: readonly { readonly label: string }[] | undefined;
+      }[]
     | undefined;
 }
 
@@ -183,6 +228,7 @@ export function itemOfAsk(ask: AskOfRow): ReplyItem {
       ? [{ question, choices: [] }]
       : fields.length > 0
         ? fields.map(field => ({
+            ...(field.id === undefined ? {} : { id: field.id }),
             question: field.label,
             choices: (field.options ?? []).map(option => ({ id: option.label, label: option.label })),
           }))
