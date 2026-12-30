@@ -1869,7 +1869,7 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     scrolling; an item rewritten while the finger was down is not put off and says "This changed. Look again.". Words in the message box
     stay there for Skip and Later (the page keeps drafts on this device); they never travel with a Later.
   - **An answer is only pressed**, on the page, and goes out at once through the page's own path. The item
-    leaves on the press, the bar says "Answered: <the answer>" and the next item comes. Words sent from the message box pass the card in the same way. Refused: the deck says so, and the item comes
+    leaves on the press, the bar says "Answered: <the answer>" and the next item comes. Words sent from the message box move on in the same way. Refused: the deck says so, and the item comes
     again at the end with the reason and the owner's words. The page's own Skip is the same Skip as left; "Not needed" closes at the press, and its Undo brings the item again at the end.
   - **What a swipe does** comes from one small object (`features/deck/deck-actions.ts`: left, right, the default time), so a setting
     can replace it later. The times are one pure function each (`later-times.ts`).
