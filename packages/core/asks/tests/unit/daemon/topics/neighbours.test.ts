@@ -291,13 +291,19 @@ describe('the other ferrets of one project', () => {
     const shop = idOf(await topic('f-amber', 'Autumn market'));
     const otherProject =
       'is no topic of a ferret of your project, so your item cannot stand on it: name one of your project';
+    const noProject = "is another ferret's topic, and you work in no project this machine knows of";
     const refusedOn = async (who: string, on: string, why = 'is neither the owner nor the lead of'): Promise<void> => {
       const made = await item(who, on, `A thing of ${who} on ${on}`, 'fixture');
       expect([who, made.status, JSON.stringify(made.body)]).toEqual([who, 403, expect.stringContaining(why)]);
     };
-    // Of another project, of none, the Warden's, and one nobody can read: the sentence says so and names the way.
-    for (const who of ['f-cedar', 'f-nell', 'f-fern', 'f-gale']) {
-      await refusedOn(who, shop, `#T${shop.slice(1)} ${otherProject}`);
+    // Of another project; of none, the Warden's, and one nobody can read: the sentence says so and names the way.
+    for (const [who, why] of [
+      ['f-cedar', otherProject],
+      ['f-nell', noProject],
+      ['f-fern', noProject],
+      ['f-gale', noProject],
+    ] as const) {
+      await refusedOn(who, shop, `#T${shop.slice(1)} ${why}`);
       await refusedOn(who, shop, 'newTopic: ');
     }
     await refusedOn('f-hazel', shop);

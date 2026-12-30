@@ -34,6 +34,9 @@ const BORN: Record<string, Record_> = {
   rowan: { folder: '/work/shop', ended: true },
   sage: { folder: '/loose/three', ended: true },
   thyme: { folder: '/work/bakery', ended: true },
+  // The Warden started this one in the folder of a project, and it started one of its own.
+  watcher: { folder: '/work/shop', origin: 'warden' },
+  wren: { folder: '/work/shop', parent: 'watcher' },
   // Its folder is made a project later.
   umber: { folder: '/work/yard' },
   viola: { folder: '/work/yard' },
@@ -158,6 +161,8 @@ describe('the project of a ferret whose record names only its folder', () => {
     ['a chain that never ends: none', 'nettle', undefined],
     ['a record that names a project keeps it, whatever its folder is', 'pine', 'shop'],
     ['a record that says "in none" is looked up by its folder', 'quince', 'shop'],
+    ['a ferret the Warden started: none', 'watcher', undefined],
+    ['a helper of that one: none', 'wren', undefined],
     ['a ferret nobody knows: none', 'nobody', undefined],
   ])('%s', async (_what, ferret, project) => {
     expect(await known(ferret)).toEqual([project, project]);
@@ -178,7 +183,8 @@ describe('the project of a ferret whose record names only its folder', () => {
 });
 
 /** What a ferret reads when its item may not stand on a topic: either sentence. */
-const NOT_ITS_TOPIC = /neither the owner nor the lead of|is no topic of a ferret of your project/u;
+const NOT_ITS_TOPIC =
+  /neither the owner nor the lead of|is no topic of a ferret of your project|you work in no project this machine knows of/u;
 
 describe('what needs one project, for ferrets whose record names only a folder', () => {
   test('an item goes on the topic of a ferret of the same folder, and the line of others names that topic', async () => {
@@ -253,6 +259,8 @@ describe('what needs one project, for ferrets whose record names only a folder',
     expect(await close('cedar', left)).toContain('in another project');
     expect(await close('dune', left)).toContain('in another project');
     expect(await close('kale', left)).toContain('for a lead');
+    expect(await close('watcher', left)).toContain('in another project');
+    expect(await said(topics.deleteTopic('watcher', left, 'nobody leads it'))).toContain('in another project');
     expect(await close('birch', left)).toBe('done');
     const loose = await topicOf('sage', 'Loose sign');
     for (const ferret of ['elm', 'birch']) expect(await close(ferret, loose)).toContain('outside any project');

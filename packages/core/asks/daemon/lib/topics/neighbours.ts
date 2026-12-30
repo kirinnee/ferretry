@@ -107,10 +107,13 @@ export const noNeighbourSentence = async (
   topic.kind !== 'topic' ||
   topic.raised_by !== 'agent' ||
   topic.raise_key !== null ||
+  ctx.deps.ferretFacts === undefined ||
   (await ctx.deps.isHelper?.(by)) === true ||
   (await neighbours(ctx, by, topic.raiser))
     ? undefined
-    : `#T${String(topic.id)} is no topic of a ferret of your project, so your item cannot stand on it: name one of your project (\`topic:\`), or make your own (\`newTopic: "<its title>"\` instead of \`topic:\`)`;
+    : (await sharedProjectOf(ctx, by)) === undefined
+      ? `#T${String(topic.id)} is another ferret's topic, and you work in no project this machine knows of, so your item cannot stand on it: make your own (\`newTopic: "<its title>"\` instead of \`topic:\`)`
+      : `#T${String(topic.id)} is no topic of a ferret of your project, so your item cannot stand on it: name one of your project (\`topic:\`), or make your own (\`newTopic: "<its title>"\` instead of \`topic:\`)`;
 
 /** The open topics of the neighbours: how many, and the newest by title. Titles are another ferret's words: masked here, drawn on one line by the page. */
 export interface NeighbourTopics {

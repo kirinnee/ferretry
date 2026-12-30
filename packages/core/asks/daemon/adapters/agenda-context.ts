@@ -80,10 +80,11 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
     const found = await board()?.projectOf?.(session.id);
     return found === UNFILED ? undefined : found;
   };
-  /** The lead at the top of a ferret's chain, itself for a lead; `undefined` for a chain that cannot be read or never ends. */
+  /** The lead at the top of a ferret's chain, itself for a lead; `undefined` for a chain that cannot be read, never ends, or holds a ferret the Warden started. */
   const rootOf = async (session: AgendaContextSession): Promise<AgendaContextSession | undefined> => {
     let at = session;
     for (let depth = 0; depth < MAX_LINEAGE_DEPTH; depth += 1) {
+      if (at.origin === 'warden') return undefined;
       if (at.parent === undefined) return at;
       const above = await ferrets()?.get(at.parent);
       if (above === undefined) return undefined;
@@ -94,7 +95,8 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
   /**
    * WHICH PROJECT A FERRET WORKS IN: one answer for everything that asks whether two ferrets share one (whose topics and items a ferret is told
    * of, on whose topics its items stand, whose it may join or tidy). A HELPER answers its root lead's project, and only when its own is the same:
-   * the lead that starts it chooses its folder, and may name another project's. Work outside every project, a chain that cannot be read, a Board
+   * the lead that starts it chooses its folder, and may name another project's. A ferret the Warden started, and one below it, looks after ferrets of
+   * every project and is of none. Work outside every project, a chain that cannot be read, a Board
    * that is off and a read that fails are all NO project, so nobody is let in by an answer that is missing.
    */
   const projectKnown = async (session: AgendaContextSession): Promise<string | undefined> => {
