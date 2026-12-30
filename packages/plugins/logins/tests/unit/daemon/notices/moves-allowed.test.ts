@@ -120,12 +120,29 @@ describe('the one line about ferrets that move by themselves now', () => {
         ?.context?.split('\n')
         .filter(line => line.startsWith('- '));
     const work = { ...login('a1', 'unset'), label: 'The work login' };
-    expect(named([login('home', 'set'), work, login('out'), login('alone', 'unset', 'codex openai ')])).toEqual([
-      '- The work login',
-    ]);
+    expect(named([login('home', 'set'), work, login('out')])).toEqual(['- The work login']);
     const many = named(Array.from({ length: 23 }, (_, index) => login(`l${String(index)}`, 'unset')));
     expect(many).toHaveLength(21);
     expect(many?.at(-1)).toBe('- and 3 more');
+  });
+
+  it('names a login that has nobody to swap with yet too: a second one may come when the hour is long over, and nothing says it again', () => {
+    const words = (more: readonly LoginNoticeRow[]) =>
+      movesAllowedWords([...TWO, ...more], NOW)
+        ?.context?.split('\n')
+        .slice(3, -2);
+    expect(words([login('company', 'unset', 'codex openai ')])).toEqual([
+      'The same holds for these, once there is another login for them to swap with:',
+      '- company',
+    ]);
+    // One with a written answer, one that is out, and a key made by hand, which nobody can ever swap with, need no word.
+    expect(
+      words([
+        login('said', 'set', 'codex openai '),
+        login('out', undefined, 'codex openai '),
+        login('key', 'unset', 'claude-code login:key '),
+      ]),
+    ).toEqual([]);
   });
 
   it('lets nothing move while Asks cannot take it, however long that is, and is tried again at the next look', async () => {

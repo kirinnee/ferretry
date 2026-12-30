@@ -27,7 +27,8 @@ allowAutoMove: false # this login is kept out; omitted or true: allowed, the def
   switching a login off took the key out of its file, so a login that was switched off then is allowed now and stands among the named ones.
 - **A computer set up fresh has no hour:** the first look of the Logins plugin found no login, and that was PROVED (the files were read, none stood in the folder, a broken or held
   one counted, and none was ever in effect). In doubt the hour runs.
-- The notice names only logins a ferret could really go between: the same tool, the same maker and the same address.
+- The notice stands once two logins are there that a ferret could really go between: the same tool, the same maker and the same address. It names every login nobody ever set, those
+  that have no other one to swap with yet in a list of their own: the hour is one for the whole computer, and nothing is said again when a second one comes.
 - It is a plain key: edits change only that key and keep comments. In the app it is the **Allow automatic moves**
   switch on the login's page (the Sign-ins tab), which goes through the same reviewed change as every other edit of a login
   (`login.auto-move`), with the passkey step-up a login edit already asks off the machine. `fy config` writes it the same

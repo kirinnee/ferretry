@@ -2,8 +2,9 @@
  * ONE QUIET LINE, once on a computer: ferrets now move between its logins by themselves. Every login is allowed for automatic moves until the owner takes
  * it out (docs/auto-moves.md), and a login that must stay apart, for example one of a company, has to be easy to take out BEFORE anything moves: a login
  * nobody answered for may be moved to and from only ONE HOUR AFTER this line stands ({@link movesFrom}). Said when two logins a ferret could really go
- * between are allowed and at least one of them was never set by anybody; a machine whose logins all carry a written answer hears nothing. It names the logins
- * nobody answered for: until this was the default, switching a login off left nothing in its file, so one that was switched off then is among them.
+ * between are allowed and at least one of them was never set by anybody; a machine whose logins all carry a written answer hears nothing. It names EVERY login
+ * nobody answered for: until this was the default, switching a login off left nothing in its file, so one that was switched off then is among them. One that has
+ * no other login to swap with yet is named too, apart: the hour is one for all, so when a second one comes nothing says it again.
  */
 import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import { zonedWords } from '@ferretry/std';
@@ -43,6 +44,8 @@ export function autoMoveAnswers(
   };
 }
 
+/** A maker of its own: nobody can ever swap with it. */
+const ALONE = 'login:';
 /** Whose account a sign-in of the tool itself is, by the name a token of the same maker says. */
 const OWN_MAKER: Readonly<Record<string, string | undefined>> = { 'claude-code': 'anthropic', codex: 'openai' };
 
@@ -54,7 +57,7 @@ export const movePlace = (login: LoginView): string => {
   const signedInAt = OWN_MAKER[login.harness] ?? login.harness;
   const maker =
     login.provider ??
-    (login.store === 'environment' ? (login.environment?.preset?.id ?? `login:${login.id}`) : signedInAt);
+    (login.store === 'environment' ? (login.environment?.preset?.id ?? `${ALONE}${login.id}`) : signedInAt);
   return [login.harness, maker, login.goesTo?.address ?? ''].join(' ');
 };
 
@@ -71,12 +74,16 @@ export function movesAllowedWords(
   from?: number,
 ): LoginWords | undefined {
   const allowed = rows.filter(row => row.moves !== undefined && row.place !== undefined);
-  const unanswered = allowed.filter(
-    row => row.moves === 'unset' && allowed.some(other => other !== row && other.place === row.place),
-  );
-  if (unanswered.length === 0) return undefined;
-  const names = unanswered.slice(0, NAMED).map(row => `- ${clipAtWord(row.label ?? row.id, NAME_LENGTH)}`);
-  const more = unanswered.length - names.length;
+  const swaps = (row: (typeof allowed)[number]): boolean =>
+    allowed.some(other => other !== row && other.place === row.place);
+  const unanswered = allowed.filter(row => row.moves === 'unset' && row.place?.includes(` ${ALONE}`) !== true);
+  const now = unanswered.filter(swaps);
+  if (now.length === 0) return undefined;
+  const later = unanswered.filter(row => !swaps(row));
+  const named = (rows: typeof allowed): readonly string[] => [
+    ...rows.slice(0, NAMED).map(row => `- ${clipAtWord(row.label ?? row.id, NAME_LENGTH)}`),
+    ...(rows.length > NAMED ? [`- and ${String(rows.length - NAMED)} more`] : []),
+  ];
   const when = from === undefined ? 'When' : `From ${zonedWords(from, ZONE)} on, when`;
   return {
     subject: 'Ferrets may now move between your logins',
@@ -85,8 +92,10 @@ export function movesAllowedWords(
       from === undefined
         ? 'You never set this for these logins, so they are allowed:'
         : 'You never set this for these logins, so they are allowed from then on:',
-      ...names,
-      ...(more > 0 ? [`- and ${String(more)} more`] : []),
+      ...named(now),
+      ...(later.length === 0
+        ? []
+        : ['The same holds for these, once there is another login for them to swap with:', ...named(later)]),
       ...(from === undefined ? [] : ['If you had switched one off before, switch it off once more.']),
       'To keep a login out, for example one of a company, open it in Settings › Logins and turn off "Allow automatic moves".',
     ].join('\n'),
