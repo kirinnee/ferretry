@@ -148,7 +148,7 @@ afterAll(async () => {
   await world?.stop();
 });
 
-const ARROW = '[data-ask-page] [data-ask-reply] [data-composer-send]';
+const ARROW = '[data-composer-send]';
 const TALLER = { width: 390, height: 844 };
 
 /** Answer the form of `title` on its item page and press the one arrow; then go to the chat inside the same page and watch. */
@@ -169,7 +169,10 @@ const pressForm = async (id: string): Promise<void> => {
   await sleep(300);
   expect(await page.locator('[data-form-count]').innerText()).toContain('3 of 3');
   await page.evaluate('window.__lr.mark()');
-  await page.locator(ARROW).first().click();
+  console.log(
+    `ARROWS: ${await page.locator(ARROW).count()} visible ${await page.locator(ARROW).locator('visible=true').count()}`,
+  );
+  await page.locator(ARROW).locator('visible=true').first().click();
 };
 
 const toChat = async (): Promise<void> => {
