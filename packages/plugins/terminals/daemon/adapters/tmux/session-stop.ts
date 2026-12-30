@@ -1,6 +1,7 @@
 import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
 import { isTmuxServerAbsent } from '../../lib/tmux/server-absent.ts';
 import { killSessionArguments } from '../../lib/tmux/commands.ts';
+import { GUARD_REFUSED, guardedWriteArguments } from '../../lib/tmux/write-guard.ts';
 import {
   DEFAULT_TREE_END_TIMES,
   type DoomedProcess,
@@ -18,6 +19,20 @@ import {
   type PaneFacts,
   type TmuxRunnerOptions,
 } from './tmux-runner.ts';
+
+/** After a second press the harness gets this long to leave before it may be asked once more. */
+const AGAIN_MS = 400;
+/** A harness that still asks after so many more presses is ended by force, as one that never asks. */
+const AGAIN_PRESSES = 3;
+/** One pane of the session that is being stopped: whether its program ended, which one it is, and where its cursor stands. */
+const LEAVING_FACTS = '#{pane_dead}|#{pane_id}|#{pane_pid}|#{cursor_y}|#{pane_current_command}';
+
+interface LeavingPane {
+  readonly pane: string;
+  readonly pid: number;
+  readonly row: number;
+  readonly command: string;
+}
 
 /** The stop owns launch identities independently of the life of tmux's panes and sessions. */
 export class SessionStop {
@@ -120,13 +135,18 @@ export class SessionStop {
     );
   }
 
-  async stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: string): Promise<void> {
+  async stop(
+    handle: RunnerHandle,
+    how: 'polite' | 'now',
+    ferret?: string,
+    asksAgain: readonly string[] = [],
+  ): Promise<void> {
     const facts = await this.readFacts(handle);
     ferret ??= this.#byHandle.get(handle);
     // Nothing, or ANOTHER ferret's pane (or a person's shell), behind this handle: the pane id says nothing about this
     // ferret, so nothing is pressed or killed through it. Its own session is stopped by its exact name, as v4 did.
     if (facts === undefined || !(ferret === undefined || facts.session === ferretTmuxSession(ferret))) {
-      if (ferret !== undefined) await this.stopByName(ferret, how);
+      if (ferret !== undefined) await this.stopByName(ferret, how, asksAgain);
       return;
     }
     // Only a ferret's session is ever ended through a handle: a pane id of a person's shell is not ours to end.
@@ -137,13 +157,14 @@ export class SessionStop {
       // The harness's own interrupt first, then a bounded wait for the session to end by itself. A refusal is thrown:
       // a polite stop that reached nothing is never taken for one that did. A session still there after the grace is
       // ended as a `now` stop ends it: a stop is only reported once the ferret is really gone.
+      const asked = ours && asksAgain.length > 0 ? (await this.leaving(facts.session)).only : undefined;
       const pressed = await this.options.tmux.execute(['send-keys', '-t', handle, 'C-c']);
       if (pressed.code !== 0)
         throw new Error(
           `could not interrupt ${facts.session}: ${pressed.stderr.trim() || `tmux exited ${String(pressed.code)}`}`,
         );
       if (!ours) return;
-      doomed = await this.untilSessionEnds(facts.session, doomed, ferret);
+      doomed = await this.untilSessionEnds(facts.session, doomed, ferret, asked, asksAgain);
     }
     if (ours) {
       const killed = await this.options.tmux.execute(killSessionArguments(facts.session));
@@ -161,7 +182,7 @@ export class SessionStop {
    * ferret's), for a handle that does not lead to it. Polite sends the harness's interrupt to a session that still has a live
    * pane and otherwise (every pane dead, or `now`) kills the session. Its recorded scope is ended even without a session.
    */
-  private async stopByName(ferret: string, how: 'polite' | 'now'): Promise<void> {
+  private async stopByName(ferret: string, how: 'polite' | 'now', asksAgain: readonly string[]): Promise<void> {
     let session: string;
     try {
       session = ferretTmuxSession(ferret);
@@ -216,10 +237,11 @@ export class SessionStop {
         // `send-keys` wants a PANE target: `=fy-<id>` alone is parsed as a pane name and tmux answers "can't find pane",
         // while `=fy-<id>:` is the exact session's active pane. A refusal is thrown, so a polite stop that reached
         // nothing is never taken for one that did (the caller would settle the ferret `stopped` over a running session).
+        const asked = asksAgain.length > 0 ? (await this.leaving(session)).only : undefined;
         const pressed = await this.options.tmux.execute(['send-keys', '-t', `${exact}:`, 'C-c']);
         if (pressed.code !== 0)
           throw new Error(`could not interrupt ${session}: ${pressed.stderr.trim() || `tmux exited ${pressed.code}`}`);
-        doomed = await this.untilSessionEnds(session, doomed, ferret);
+        doomed = await this.untilSessionEnds(session, doomed, ferret, asked, asksAgain);
       }
     }
     const killed = await this.options.tmux.execute(['kill-session', '-t', exact]);
@@ -300,24 +322,70 @@ export class SessionStop {
   }
 
   /**
-   * After a polite stop's interrupt: waits up to the grace for the session to end by itself and answers what was named
+   * After a polite stop's interrupt: waits up to the grace for the harness to leave by itself and answers what was named
    * (the processes named again, so one that started meanwhile is not missed). A session that is still there is the
-   * caller's to end.
+   * caller's to end. A pane outlives its program (`remain-on-exit`), so a session whose every pane is DEAD has ended: waiting for the session itself
+   * to go would always spend the whole grace. A harness that asks for the key once more (`asksAgain`) is given it.
    */
   private async untilSessionEnds(
     session: string,
     named: readonly DoomedProcess[],
     ferret: string | undefined,
+    asked: LeavingPane | undefined,
+    asksAgain: readonly string[],
   ): Promise<readonly DoomedProcess[]> {
     const grace = this.options.politeGraceMs ?? 5_000;
     const poll = this.options.treeEnd?.pollMs ?? DEFAULT_TREE_END_TIMES.pollMs;
+    let presses = 0;
+    let rest = 0;
     for (let waited = 0; waited < grace; waited += poll) {
-      const present = await this.options.tmux.execute(['has-session', '-t', `=${session}`]).catch(() => undefined);
-      if (present !== undefined && present.code !== 0) break;
+      const { ended, only } = await this.leaving(session);
+      if (ended) break;
+      // Still the very program that got the first press: whatever runs in the pane after it is not asked anything.
+      const same =
+        only !== undefined && only.pane === asked?.pane && only.pid === asked.pid && only.command === asked.command;
+      if (same && rest <= 0 && presses < AGAIN_PRESSES && (await this.pressAgain(session, only, asksAgain))) {
+        presses += 1;
+        rest = AGAIN_MS;
+      }
+      rest -= poll;
       await this.sleepFor(poll);
     }
     const again = await this.nameSession(session, ferret);
     return withoutTwins([...named, ...again]);
+  }
+
+  /** Whether everything in the session has ended (it is gone, or its every pane is dead), and its pane when it is only one. A look that fails says neither. */
+  private async leaving(session: string): Promise<{ readonly ended: boolean; readonly only: LeavingPane | undefined }> {
+    const seen = await this.options.tmux
+      .execute(['list-panes', '-s', '-t', `=${session}`, '-F', LEAVING_FACTS])
+      .catch(() => undefined);
+    if (seen === undefined) return { ended: false, only: undefined };
+    const panes = seen.stdout.split('\n').filter(line => line.trim() !== '');
+    const [first, ...more] = panes;
+    if (seen.code !== 0 || (first !== undefined && panes.every(line => line.startsWith('1|'))))
+      return { ended: true, only: undefined };
+    if (first === undefined || more.length > 0) return { ended: false, only: undefined };
+    const [, pane = '', pid = '', row = '', command = ''] = first.split('|');
+    return { ended: false, only: { pane, pid: Number(pid), row: Number(row), command } };
+  }
+
+  /**
+   * The interrupt key once more, if a row that begins with the harness's own words for asking it stands on the screen NOW: tmux compares the row, the program and its
+   * number in the very command that presses, so a harness that left in between gets no key, and neither does a shell under it.
+   */
+  private async pressAgain(session: string, at: LeavingPane, asksAgain: readonly string[]): Promise<boolean> {
+    for (const row of asksAgain) {
+      const write = guardedWriteArguments(
+        at.pane,
+        { panePid: at.pid, command: at.command, cursorRow: at.row, session, onScreenRowStart: row },
+        `send-keys -t ${at.pane} C-c`,
+      );
+      if (write === undefined) return false;
+      const pressed = await this.options.tmux.execute(write).catch(() => undefined);
+      if (pressed?.code === 0 && !pressed.stdout.includes(GUARD_REFUSED)) return true;
+    }
+    return false;
   }
 
   /**

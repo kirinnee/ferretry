@@ -73,4 +73,6 @@ export interface ServiceResumeOptions extends Omit<ResumeOptions, 'actor' | 'que
    * documents here, so a refusal leaves them as they were, byte for byte. A throw refuses the resume with the pane unchanged.
    */
   readonly committed?: () => Promise<void>;
+  /** Called once the live pane is gone, before the relaunch: words that join its message. One that throws adds nothing. */
+  readonly afterPane?: () => Promise<string | undefined>;
 }

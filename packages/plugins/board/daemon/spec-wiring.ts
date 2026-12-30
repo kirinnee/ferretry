@@ -62,6 +62,7 @@ export interface SpecWiringPorts {
     | 'closeIfRevision'
     | 'readAgenda'
     | 'topicFields'
+    | 'readTopic'
     | 'topicEnd'
     | 'setTopicAutonomy'
     | 'standingTopic'
@@ -113,12 +114,16 @@ const fitsLine = (told: SpecTold): string => {
   return `${did}${left}`;
 };
 
-/** What the task's lead is told: the decision, then what the owner wrote with it. */
+/**
+ * What the task's lead is told: the decision, what other plugins say of it, then what the owner wrote with it: last, so nothing behind it is
+ * read as their words.
+ */
 const leadLine = (
   told: SpecTold,
+  said: readonly string[],
   ...how: readonly [boardStarts: boolean, rounds: boolean, noLoop: boolean]
 ): string => {
-  const line = decisionLine(told, ...how);
+  const line = [decisionLine(told, ...how), ...said].join(' ');
   if (told.verb === 'approve') return withYesNote(line, told.note, `version ${String(told.version)}`);
   return told.verb === 'park' ? withParkNote(line, told.note) : line;
 };
@@ -202,9 +207,8 @@ export function specWiring(wiring: SpecWiringPorts) {
             ferret: lead,
           })
         : undefined;
-    /** Board's own line, and after it what other plugins say of a task that was just approved. */
     const words = (of: SpecTold): string =>
-      [leadLine(of, boardStarts, wiring.rounds?.inUse() === true, noLoop), ...(said ?? [])].join(' ');
+      leadLine(of, said ?? [], boardStarts, wiring.rounds?.inUse() === true, noLoop);
     const line = words(event);
     const { tell } = wiring;
     // A task that still waits on another one is not started by the yes: its page says on what.

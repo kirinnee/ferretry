@@ -12,6 +12,7 @@ import {
   WARDEN_ONE_PRESS,
   WARDEN_STOPS,
   WARDEN_STOP_CHAINS,
+  WARDEN_SETUP_ANSWER,
 } from '../contract/index.ts';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { TidyPort } from '@ferretry/plugin-tidy/contract';
@@ -27,6 +28,7 @@ import { BudgetReached } from '@ferretry/plugin-usage/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
+import { VaultPort } from '@ferretry/core-vault/contract';
 import { AccountsPort, LoginChangesPort, LoginsPort, UsagePort } from '../contract/others.ts';
 
 /** What the Warden hears: MCP's ferrets that miss a server, and Usage's hard spend cap (it tells the stopped ferrets' leads). */
@@ -62,6 +64,8 @@ export const uses = {
   voice: VoicePort,
   mcp: McpPort,
   gate: GatePort,
+  // The setup page files the Jev key in the secret store (GET and POST /v1/secrets): Vault is core and always on.
+  vault: VaultPort,
   tidy: TidyPort,
 };
 
@@ -79,6 +83,7 @@ export const state = [
   WARDEN_ONE_PRESS,
   WARDEN_STOPS,
   WARDEN_STOP_CHAINS,
+  WARDEN_SETUP_ANSWER,
 ];
 
 export const network = ['api.typesafe.ai', ...PROVIDER_HOSTS] as const;

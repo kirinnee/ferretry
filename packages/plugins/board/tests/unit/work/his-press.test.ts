@@ -50,7 +50,16 @@ const found = (presses: readonly HisPress[], cards: readonly Task[] = [], its = 
   hisPressFor(its, presses, [its, ...cards], 'f1')?.item;
 
 describe('which words say "build it"', () => {
-  test.each(['Build it', 'build it.', 'Yes, build it', 'Please build it', 'Build this'])('%s', label => {
+  test.each([
+    'Build it',
+    'build it.',
+    'Yes, build it',
+    'Please build it',
+    'Build this',
+    'Yes build it',
+    'Build that',
+    'Build it!',
+  ])('%s', label => {
     expect(saysBuild(label)).toBe(true);
     expect(agreesToBuild(label)).toBe(true);
   });

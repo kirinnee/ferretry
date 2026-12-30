@@ -47,7 +47,7 @@ import {
 } from './protocol.ts';
 import { z } from 'zod';
 import type { NearLimit } from './auto-move-near.ts';
-import { FailedMovesSchema, LaunchReadHoldSchema, MoveRetrySchema } from './move-retry-state.ts';
+import { AtWorkSchema, FailedMovesSchema, LaunchReadHoldSchema, MoveRetrySchema } from './move-retry-state.ts';
 import { moveEffortRefusal } from './move-effort.ts';
 import { QUOTA_RANK, quotaOf } from './foreign.ts';
 import { type PackFleetFacts, runtimeRefusal } from './foreign.ts';
@@ -85,6 +85,8 @@ export interface AutoMoveSubject {
   readonly signIn?: number;
   /** `rate_limited` only, before the cut: its login is NEAR its limit (`auto-move-near.ts`). Absent: it sits on a limit. */
   readonly near?: NearLimit;
+  /** `near` only: it is in the middle of a turn, and is moved at a break between two steps (`auto-move-working.ts`). Absent: it rests. */
+  readonly working?: true;
 }
 
 /** A Warden, or anything a Warden started, is never moved: it is supervision, not work. */
@@ -205,7 +207,7 @@ export interface MoveTargets {
   readonly tried: readonly MoveTargetTried[];
 }
 
-export const runtimeNamed = (runtime: FleetRuntimeView, name: string): boolean =>
+export const runtimeNamed = (runtime: Pick<FleetRuntimeView, 'name' | 'wrapper'>, name: string): boolean =>
   runtime.name === name || runtime.wrapper === name;
 
 /**
@@ -396,7 +398,7 @@ function nearEndRefusal(runtime: FleetRuntimeView, facts: PackFleetFacts): strin
  * next ferret goes where `(placed + 1) / weight` is smallest), so equal logins share evenly and a roomier one takes more.
  * A login with no fresh reading (a token login with no usage read, or a reading older than `staleAfterMs`) is UNKNOWN and is
  * not guessed at: it takes a ferret only when no ready login has a measured reading, and then they share evenly.
- * `placed` counts what this wave already sent where.
+ * `placed` counts what this wave already sent to each login, by its credential's id: two runtimes of one login share its room.
  */
 export function pickSpread(
   ready: readonly FleetRuntimeView[],
@@ -408,7 +410,7 @@ export function pickSpread(
   const rows = ready.flatMap((runtime, index) => {
     const left = measuredLeft[index];
     if (anyMeasured && left === undefined) return [];
-    return [{ runtime, weight: Math.max(1, left ?? 1), count: placed.get(runtime.wrapper) ?? 0 }];
+    return [{ runtime, weight: Math.max(1, left ?? 1), count: placed.get(runtime.credential.id) ?? 0 }];
   });
   return rows.toSorted(
     (a, b) =>
@@ -508,6 +510,10 @@ export interface AutoMoveSessionMemory {
     readonly at: string;
     readonly trigger: WardenAutoMoveTrigger;
     readonly from: string;
+    /** When the limit it began at ends (epoch milliseconds), where that is known. */
+    readonly reset?: number;
+    /** Since when the looks find the ferret at work, and so at no limit: see `settle`. */
+    readonly away?: number;
   };
   /**
    * Jobs the Warden stopped to move it, that it was NOT TOLD of yet: kept until the words that name them went out with a move or a
@@ -523,6 +529,8 @@ export interface AutoMoveSessionMemory {
   readonly retry?: z.infer<typeof MoveRetrySchema>;
   readonly failedMoves?: z.infer<typeof FailedMovesSchema>;
   readonly launchReadHold?: z.infer<typeof LaunchReadHoldSchema>;
+  /** Its move was refused because a turn of its own was running: nobody was told, and the next look tries again. */
+  readonly atWork?: z.infer<typeof AtWorkSchema>;
   /**
    * The owner was asked to approve moving it off `from` (an open or rejected proposal): "respect the No". Its OWN field,
    * because `held` is overwritten by later holds. This cache follows the live source; Asks remains authoritative across stays and never expires a No.
@@ -665,6 +673,18 @@ export function movesInLastHour(memory: AutoMoveMemory, sessionId: string, nowMs
   return recent(memoryOf(memory, sessionId).moves, nowMs).length;
 }
 
+/** How long after a move a limit of the ferret is not yet believed. */
+const MOVED_JUST_NOW_MS = 5 * 60_000;
+
+/**
+ * Whether the ferret was moved so lately that a limit read of it can still be the OLD login's: its conversation goes along and ends on that
+ * limit until its first turn on the new login begins (seconds, minutes on a busy computer). Believed, it would send the ferret on to a third
+ * login, and count the login it has just reached as spent. A real limit of the new login is acted on when this is over.
+ */
+export function movedJustNow(memory: AutoMoveMemory, sessionId: string, nowMs: number): boolean {
+  return memoryOf(memory, sessionId).moves.some(at => Math.abs(nowMs - (instantMs(at) ?? 0)) < MOVED_JUST_NOW_MS);
+}
+
 /** A move made now: counted, and whatever it was waiting on or held for is over. */
 export function recordMove(memory: AutoMoveMemory, sessionId: string, nowMs: number): AutoMoveMemory {
   return withSession(memory, sessionId, session => ({
@@ -740,12 +760,21 @@ const AutoMoveMemorySchema = z.object({
       moves: z.array(Instant).default([]),
       stay: z.object({ from: z.string().min(1), since: Instant }).optional(),
       vetoTold: z.string().min(1).optional(),
-      asked: z.object({ at: Instant, trigger: WardenAutoMoveTriggerSchema, from: z.string().min(1) }).optional(),
+      asked: z
+        .object({
+          at: Instant,
+          trigger: WardenAutoMoveTriggerSchema,
+          from: z.string().min(1),
+          reset: z.number().optional(),
+          away: z.number().optional(),
+        })
+        .optional(),
       stoppedJobs: StoppedJobsSchema.optional(),
       held: z.string().min(1).optional(),
       retry: MoveRetrySchema.optional(),
       failedMoves: FailedMovesSchema.optional(),
       launchReadHold: LaunchReadHoldSchema.optional(),
+      atWork: AtWorkSchema.optional(),
       proposed: z
         .object({
           at: Instant,

@@ -92,6 +92,9 @@ const withoutQuote = (text: string): { readonly said: string; readonly quoted: s
   return { said: said.join('\n').trim(), quoted: quoted.join('\n').trim() };
 };
 
+/** The lines a person wrote in a text ("> ..."), without their marks; empty when there is none. */
+export const quotedIn = (text: string): string => withoutQuote(text).quoted;
+
 /** The box for a part, or nothing when it is too long for one: it then stands whole in "Now". A person's words stand under its "More". */
 export const cardOf = (label: string, part: string): OverviewLine | undefined => {
   const { said, quoted } = withoutQuote(part);

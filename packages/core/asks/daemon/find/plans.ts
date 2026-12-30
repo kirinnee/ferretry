@@ -134,7 +134,9 @@ const TAB_TASK = "json_extract(CASE WHEN linked.type = 'object' THEN linked.valu
  * Every (open question, task) pair an agent or the program raised, after the pair (`id`, `task`) the caller has read, in that order, `limit` rows: the
  * agendas that name a task in their links (the same `json_each` and guard as {@link NAMES_A_TASK}: a broken document is one with no links)
  * , the agendas that show a task's document in a tab, and the asks about a task (`about`), each pair once. Each part takes its own page by the same keyset, so a page costs its size.
- * Only ids and a state come out, never a word of the document. It takes ten values: the keyset and the limit for each part, and the limit.
+ * A question that is asked with another ferret's open one (`topics/standing-items.ts`) is not open itself and waits all the same: its tasks still have a
+ * question, with whom that one waits on. Only ids and a state come out, never a word of the document. It takes fourteen values: the keyset and the limit for
+ * each part, the marks of the standing ones before theirs, and the limit.
  */
 export const OPEN_TASK_LINKS_SQL = `SELECT * FROM (
   SELECT DISTINCT asks.id AS id, asks.from_ferret AS from_ferret, asks.waiting AS waiting, asks.snoozed_until AS snoozed_until, asks.raised_by AS raised_by, (asks.raised_by = 'agent' AND NOT EXISTS (SELECT 1 FROM ask_requests r WHERE r.ask_id = asks.id)) AS may_rest, linked.value AS task, ${TOLD_SQL} AS told
@@ -153,7 +155,19 @@ export const OPEN_TASK_LINKS_SQL = `SELECT * FROM (
     FROM asks JOIN ask_objects o ON o.ask_id = asks.id, json_each(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.page.tabs') linked
     WHERE asks.state = 'open' AND asks.kind = 'agenda' AND asks.raised_by IN ('agent', 'daemon') AND typeof(${TAB_TASK}) = 'text' AND (asks.id, ${TAB_TASK}) > (?, ?)
     ORDER BY asks.id, task LIMIT ?)
+  UNION
+  SELECT * FROM (
+  SELECT DISTINCT asks.id AS id, asks.from_ferret AS from_ferret, CASE t.state WHEN 'open' THEN t.waiting ELSE 'owner' END AS waiting, CASE t.state WHEN 'open' THEN t.snoozed_until END AS snoozed_until, asks.raised_by AS raised_by, 1 AS may_rest, linked.value AS task, ${TOLD_SQL} AS told
+    FROM ask_objects o INDEXED BY ask_objects_verify JOIN asks ON asks.id = o.ask_id
+      JOIN asks t ON t.id = CAST(substr((SELECT json_extract(v.content_json, '$.tidy.into') FROM ask_versions v WHERE v.ask_id = o.ask_id ORDER BY v.v DESC LIMIT 1), 2) AS INTEGER),
+      json_each(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.links.tasks') linked
+    WHERE o.verify_pending IS NOT NULL AND o.verify_pending LIKE ? AND asks.state = 'archived' AND linked.type = 'text' AND (asks.id, linked.value) > (?, ?)
+    ORDER BY asks.id, linked.value LIMIT ?)
   ORDER BY id, task LIMIT ?`;
+
+/** The questions of one ferret that are asked with another ferret's open one, the newest first: the marks, the ferret, the limit. */
+export const STANDING_OF_SQL = `SELECT asks.id AS id FROM ask_objects o INDEXED BY ask_objects_verify JOIN asks ON asks.id = o.ask_id
+  WHERE o.verify_pending IS NOT NULL AND o.verify_pending LIKE ? AND asks.state = 'archived' AND asks.from_ferret = ? ORDER BY asks.id DESC LIMIT ?`;
 
 /**
  * The filters of a query that name an index range: kind, scope and key. A page adds its state; a delta adds none and

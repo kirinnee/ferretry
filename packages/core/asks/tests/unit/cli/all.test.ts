@@ -72,7 +72,7 @@ const topicRead = (topic: Fake['topics'][number]) => ({
 function world(
   topics: Fake['topics'],
   board: Fake['board'] = snapshot([], { sessionId: ME }),
-  extra: { own?: Own[]; topicsOff?: boolean; agendaMode?: string; others?: object } = {},
+  extra: { own?: Own[]; topicsOff?: boolean; agendaMode?: string; others?: object; standing?: object } = {},
   /** What the owner was asked about this ferret's tasks (`GET /v1/questions?ferret=`); absent: the daemon has no such route. */
   questions?: { id: string; title: string; tasks: string[] }[],
   /** The machine's list of questions was cut at its hundred: the answer says there are more. */
@@ -92,6 +92,7 @@ function world(
         return {
           ...(extra.agendaMode === undefined ? {} : { agendaMode: extra.agendaMode }),
           ...(extra.others === undefined ? {} : { othersTopics: extra.others }),
+          ...(extra.standing === undefined ? {} : { standing: extra.standing }),
           ...(extra.topicsOff === true
             ? { topicsOff: true }
             : {
@@ -1416,6 +1417,15 @@ describe('what the other ferrets of its project have open', () => {
       'Other ferrets have 1 open topic here (titles only; your item may go on one that fits): T9 «Second shop» (all: fy topic ls)',
     );
     expect((await page({ count: 200, more: true, topics: five })).join('\n')).toContain('have 200+ open topics here');
+  });
+
+  test('a question of its own that is asked on another ferret’s item is named with it, so that it is not asked again', async () => {
+    const standing = [{ id: 'A23', title: 'Rent of\nthe cold room', with: 'A17', of: 'zoe' }];
+    const world23 = world([], undefined, { standing }).client;
+    const options = { ferret: ME, helper: false, nowMs: NOW, signal: new AbortController().signal };
+    const text = await agendaAll(world23, options);
+    expect(text).toContain('do not ask it again.\n  A23 «Rent of the cold room» stands with A17 of zoe');
+    expect((await page()).join('\n')).not.toContain('stands with');
   });
 
   test('nothing open with others, or an older daemon: no line at all', async () => {

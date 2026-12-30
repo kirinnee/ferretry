@@ -12,7 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { boardOf } from '../../lib/ask-answer.ts';
 import type { ChipCount } from '../../lib/chip-count.ts';
-import { oldestFirst } from '../../lib/first-item.ts';
+import { ferretOrder } from '../../lib/ferret-order.ts';
 import type { AskGroup } from '../../lib/group-asks.ts';
 import type { AskRow } from '../../../contract/index.ts';
 import { Button, useBackDismiss, useDialogFocus } from '../../shell.ts';
@@ -120,6 +120,8 @@ export function AgendaDrawer({
     document.addEventListener('pointerdown', outside, true);
     return () => document.removeEventListener('pointerdown', outside, true);
   }, []);
+  const daemon = runtime.connection.daemonId;
+  const refusals = runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon);
   const mine = count.parts.find(part => part.id === 'needs-you');
   return (
     <div className="fy-agenda-layer" ref={layer}>
@@ -161,7 +163,7 @@ export function AgendaDrawer({
                   <span className="fy-asks__count">{count.parts.find(part => part.id === group.id)?.number}</span>
                 </h3>
               )}
-              {draw(oldestFirst(group.rows))}
+              {draw(ferretOrder(group.rows, refusals))}
             </section>
           ))}
           {onAll === undefined ? null : (

@@ -5,6 +5,7 @@
  *
  * A turn file holds script lines (one per line, anything else is ignored):
  *   RUN: <shell command>          the model asks the program's shell tool to run it, once, in order
+ *   JOB: <shell command>          the same, as a job of the program's own in the background (Claude Code; for Codex it is a RUN)
  *   CALL: <tool> <json>           the model asks for a Ferretry tool (`terminal_list`, …) by the end of its name
  *   WAIT: <ms>                    the next answer of this turn is held that long
  *   SAY: <text>                   words in the final answer
@@ -93,23 +94,25 @@ const flatten = (value: unknown): string => {
   return [text(o.text), flatten(o.content), flatten(o.output)].filter(part => part !== '').join('\n');
 };
 
+type StepKind = 'RUN' | 'JOB' | 'CALL';
+
 interface Script {
-  readonly steps: readonly { readonly kind: 'RUN' | 'CALL'; readonly arg: string }[];
+  readonly steps: readonly { readonly kind: StepKind; readonly arg: string }[];
   readonly waitMs: number;
   readonly say: string;
 }
 
 export const parseScript = (body: string): Script => {
-  const steps: { kind: 'RUN' | 'CALL'; arg: string }[] = [];
+  const steps: { kind: StepKind; arg: string }[] = [];
   let waitMs = 0;
   const say: string[] = [];
   for (const raw of body.split('\n')) {
-    const match = /^\s*(RUN|CALL|WAIT|SAY):\s?(.*)$/u.exec(raw);
+    const match = /^\s*(RUN|JOB|CALL|WAIT|SAY):\s?(.*)$/u.exec(raw);
     if (match === null) continue;
     const arg = (match[2] ?? '').trim();
     if (match[1] === 'WAIT') waitMs += Number(arg) || 0;
     else if (match[1] === 'SAY') say.push(arg);
-    else steps.push({ kind: match[1] as 'RUN' | 'CALL', arg });
+    else steps.push({ kind: match[1] as StepKind, arg });
   }
   return { steps, waitMs, say: say.join(' ') };
 };
@@ -425,16 +428,20 @@ interface Call {
 /** The shell tool of each program, and a Ferretry tool found by the end of its name. Unknown tool: a shell echo says so. */
 const makeCall = (
   wire: Wire,
-  step: { kind: 'RUN' | 'CALL'; arg: string },
+  step: { kind: StepKind; arg: string },
   tools: readonly string[],
   position: number,
   split: ToolIndex['split'],
 ): Call | undefined => {
-  if (step.kind === 'RUN') {
+  if (step.kind !== 'CALL') {
     if (wire === 'messages')
       return {
         name: tools.includes('Bash') ? 'Bash' : (tools.find(t => /bash|shell/iu.test(t)) ?? 'Bash'),
-        input: { command: step.arg, description: `step ${String(position)}` },
+        input: {
+          command: step.arg,
+          description: `step ${String(position)}`,
+          ...(step.kind === 'JOB' ? { run_in_background: true } : {}),
+        },
       };
     const name = tools.includes('exec_command')
       ? 'exec_command'
