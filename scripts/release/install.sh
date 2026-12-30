@@ -1033,6 +1033,8 @@ keep_running() {
   # be read is no yes either.
   loginctl --no-ask-password enable-linger "${linger_user}" </dev/null 2>/dev/null || true
   linger_off || true
+  # The system said no to the call without a password: whatever happens next, the last lines name the call with sudo.
+  [ "${linger_state}" = "Linger=yes" ] || linger_refused=1
   if [ "${linger_state}" != "Linger=yes" ] && [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1; then
     echo "   This computer wants a password for it:"
     echo "   \$ sudo loginctl enable-linger \"${linger_user}\""
@@ -1046,11 +1048,22 @@ keep_running() {
   fi
 }
 
+# The command that turns lingering on, as it is said to a person: with sudo where the call without a password was refused (and sudo
+# is there for a person who is not root), plain everywhere else.
+linger_command() {
+  linger_user="${linger_user:-$(id -un 2>/dev/null || true)}"
+  if [ "${linger_refused:-0}" = 1 ] && [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1; then
+    echo "sudo loginctl enable-linger \"${linger_user}\""
+  else
+    echo "loginctl enable-linger \"${linger_user}\""
+  fi
+}
+
 # Said at the end when it is still known to be off.
 linger_hint() {
   linger_off || return 0
   echo "📝 On a server that you log out of, the daemon stops with your session. To keep it running:"
-  echo "     loginctl enable-linger \"${linger_user}\""
+  echo "     $(linger_command)"
 }
 
 # ---- a home of an older Ferretry ----------------------------------------------------------------------------
@@ -1426,7 +1439,7 @@ main() {
     echo "❌ the programs are installed, but the daemon service did not start." >&2
     if [ "${os}" = "linux" ] && [ -z "${XDG_RUNTIME_DIR:-}" ] && command -v loginctl >/dev/null 2>&1; then
       echo "   This shell is not a login of its own, so there is nothing to start a service with. Run these two, then the install line again:" >&2
-      echo "     loginctl enable-linger \"$(id -un)\"" >&2
+      echo "     $(linger_command)" >&2
       echo "     export XDG_RUNTIME_DIR=\"/run/user/$(id -u)\"" >&2
       exit 1
     fi

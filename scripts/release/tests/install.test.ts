@@ -627,6 +627,8 @@ describe('install.sh hints', () => {
 describe('install.sh offers to keep Ferretry running after a logout', () => {
   const ASKED = 'Keep Ferretry running after you log out? [Y/n]';
   const HINT = '     loginctl enable-linger "tester"';
+  /** Where the call without a password was refused: the last lines name the call with sudo. */
+  const SUDO_HINT = '     sudo loginctl enable-linger "tester"';
   const ON = '✅ Ferretry keeps running after you log out';
   const FREE = 'loginctl --no-ask-password enable-linger tester';
   /** Off until it is turned on; what it holds is a file, as systemd keeps it. */
@@ -735,9 +737,41 @@ describe('install.sh offers to keep Ferretry running after a logout', () => {
       expect(result.code).toBe(0);
       expect(result.out).toContain('That did not turn it on.');
       expect(result.out).not.toContain(ON);
-      expect(result.out).toContain(HINT);
+      expect(result.out).toContain(SUDO_HINT);
+      expect(result.out).not.toContain(HINT);
       expect(result.calls.some(call => call.startsWith('daemon install'))).toBe(true);
     }
+  });
+
+  test('refused without a password: the last lines name the command with sudo once, after the words that it did not turn on', async () => {
+    const result = await run({ stubs: { ...strict, sudo: SUDO_REFUSES }, env, answers: 'y\n' });
+    const last = result.out.slice(result.out.indexOf('That did not turn it on.'));
+    expect(last.split('sudo loginctl enable-linger "tester"')).toHaveLength(2);
+    expect(last).toContain(SUDO_HINT);
+  });
+
+  test('no sudo on the computer, or root: the last lines name the plain command, for sudo would be no help', async () => {
+    const none = await run({ stubs: { ...strict, sudo: null }, env, answers: 'y\n' });
+    expect(none.out).toContain(HINT);
+    expect(none.out).not.toContain('sudo');
+    const id = 'case "$1" in -un) echo root ;; *) echo 0 ;; esac';
+    const root = await run({ stubs: { ...strict, id }, env, answers: '\n' });
+    expect(root.out).toContain('     loginctl enable-linger "root"');
+    expect(root.out).not.toContain('sudo');
+  });
+
+  test('a shell that is no login of its own, the call refused: the red names the sudo command too', async () => {
+    const refusing = { ...stubs, loginctl: `echo "loginctl $*" >>"$LOG"; echo "not logged in" >&2; exit 1` };
+    const fy = 'echo "$*" >>"$LOG"; case "$*" in daemon*) exit 1 ;; esac';
+    const result = await run({
+      stubs: { ...refusing, sudo: SUDO_REFUSES },
+      prepareHome: noSession,
+      env: noSessionEnv,
+      fy,
+      answers: 'y\n',
+    });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('     sudo loginctl enable-linger "tester"');
   });
 
   test('Ctrl-C at the password: the install ends with nothing copied, and the programs from before are untouched', async () => {
