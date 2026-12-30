@@ -10,8 +10,9 @@ import { useBanner } from './banner-queue.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { routeDaemon } from './nav-targets.ts';
 import { reloadForNewest } from './newer-app.ts';
-import { useOverlayDaemon } from './overlay-layers.tsx';
+import { useOverlayDaemon, useOverlayRoute } from './overlay-layers.tsx';
 import { type RequestKind, useRegisterRequestKind } from './request-kinds.ts';
+import { frontIsClosedToOldApp, useTakesNewApp } from './takes-new-app.ts';
 import { useTellsOfUpdate } from './update-away.ts';
 import {
   sendsToTerminal,
@@ -118,7 +119,7 @@ function AppBehind({ why }: { readonly why: ReactNode }) {
   return (
     <Row
       act={
-        <ActionButton onAction={() => reloadForNewest()} variant="primary">
+        <ActionButton busyLabel="Getting it…" onAction={() => reloadForNewest()} variant="primary">
           Reload
         </ActionButton>
       }
@@ -140,9 +141,11 @@ export function BehindBar() {
   useRuntimeVersion(runtime);
   const route = useOptionalRouter()?.route;
   const over = useOverlayDaemon();
+  const front = useOverlayRoute() ?? route;
   const daemon = over ?? (route === undefined ? undefined : routeDaemon(route));
   const connection = daemon === undefined ? undefined : runtime.connection(daemon);
   const client = connection?.kind === 'connected' ? connection.client : undefined;
+  useTakesNewApp(client?.daemonVersion !== undefined && frontIsClosedToOldApp(runtime, daemon, front));
   // Until the computer has said its version nothing tells which side is older, and the wrong remedy would show for a moment. Settings ›
   // Updates has the same line in its own page.
   const said = client?.daemonVersion !== undefined && !(route?.kind === 'daemon-settings' && route.tab === 'updates');

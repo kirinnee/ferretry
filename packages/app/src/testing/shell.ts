@@ -7,3 +7,4 @@ export { WorkspaceInstancesProvider } from '../shell/workspace-instances-context
 export type { NewTabChoice, PhoneTab } from '../shell/ferret-workspace-model.ts';
 export { SideTabRow } from '../shell/side-tab-row.tsx';
 export { ShellContext } from '../shell/context.tsx';
+export { isPageInUse } from '../shell/page-in-use.ts';

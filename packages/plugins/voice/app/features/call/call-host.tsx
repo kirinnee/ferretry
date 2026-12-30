@@ -3,7 +3,7 @@
  * page, so what it runs is not ended by moving through the app. It runs the page's one call when that call is on its
  * machine. When the host goes (the machine unpaired, voice not allowed on it any more), its call ends.
  */
-import type { BackgroundViewProps } from '@ferretry/app';
+import { type BackgroundViewProps, useHoldsPage } from '@ferretry/app';
 import { useEffect } from 'react';
 import { LiveVoiceSettingsProvider } from '../../hooks/use-live-voice-settings.ts';
 import type { LiveVoiceSettingsStore } from '../../lib/voice-chat/live-settings.ts';
@@ -23,6 +23,8 @@ export function CallHost({ board, daemon, session }: CallHostProps) {
   useEffect(() => board.hold(daemon), [board, daemon]);
   const live = useCall(board, b => b?.live());
   const ended = useCall(board, b => b?.ended());
+  // A load would end the call, or take the words it left behind.
+  useHoldsPage((live ?? ended)?.daemon === daemon);
   if (live === undefined)
     return ended?.daemon === daemon ? <CallEndedBar board={board} call={ended} key={ended.ferretId} /> : null;
   if (live.daemon !== daemon) return null;
