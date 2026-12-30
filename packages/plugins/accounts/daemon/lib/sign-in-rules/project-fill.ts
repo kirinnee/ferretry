@@ -110,10 +110,11 @@ export class ProjectFillRequests {
     }
     const project = await this.deps.name(body.scope.project);
     if (project === undefined || this.deps.current(body.id, body.revision) !== record) return;
+    const madeOn = body.createdAt.split('T')[0] ?? body.createdAt;
     const key = `${keyOf(record)}${now}`;
     const request: RequestRaiseInput = {
       title: 'Allow this sign-in rule for its project?',
-      premise: `A sign-in rule you made on ${body.createdAt.slice(0, 10)} for ${body.pins.placeKeys.join(', ')} in ${project} would now fill this sign-in for a ferret without asking. Allow it to fill by itself for ferrets of ${project}?`,
+      premise: `A sign-in rule you made on ${madeOn} for ${body.pins.placeKeys.join(', ')} in ${project} would now fill this sign-in for a ferret without asking. Allow it to fill by itself for ferrets of ${project}?`,
       context: `Account: ${body.pins.account}. Your passkey approves the same rule again, with the same fields, limits and end date. If less than an hour remains, renew the rule in Accounts instead. No keeps asking each time.`,
       urgency: 2,
       round: {
