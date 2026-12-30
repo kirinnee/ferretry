@@ -1415,12 +1415,17 @@ export class TmuxRunner implements Runner {
     return ferret === undefined || facts.session === ferretTmuxSession(ferret);
   }
 
-  async stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId): Promise<void> {
+  async stop(
+    handle: RunnerHandle,
+    how: 'polite' | 'now',
+    ferret?: FerretId,
+    asksAgain: readonly string[] = [],
+  ): Promise<void> {
     if (!PANE_ID.test(handle)) return;
     this.#frames.delete(handle);
     this.#launches.delete(handle);
     try {
-      await this.#stopper.stop(handle, how, ferret);
+      await this.#stopper.stop(handle, how, ferret, asksAgain);
       if (ferret !== undefined) await this.#forgetEnded(ferret);
     } finally {
       this.#stopEpoch += 1;
