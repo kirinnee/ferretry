@@ -217,6 +217,7 @@ export function topicRoutes(
     'GET /v1/tidy': guarded(async call => {
       const ask = queryValue(call.request, 'ask');
       const limit = queryValue(call.request, 'limit');
+      const ferret = queryValue(call.request, 'ferret');
       const number = ask === undefined ? undefined : Number(ask.replace(/^[A-Za-z#]+/u, ''));
       if (number !== undefined && !Number.isSafeInteger(number))
         throw new ApiError(400, `ask must be the number of a topic, as A12: "${ask ?? ''}" is not`, 'invalid');
@@ -227,6 +228,7 @@ export function topicRoutes(
         await service.tidyLines({
           ...(number === undefined ? {} : { ask: number }),
           ...(count === undefined ? {} : { limit: count }),
+          ...(ferret === undefined ? {} : { ferret, by: actorId(call) }),
         }),
       );
     }),
