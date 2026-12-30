@@ -68,4 +68,11 @@ export const LOOP_CEILING_CONFIG = defineConfig({
   loosens: (before: MachineLoopCeiling | undefined, after: MachineLoopCeiling | undefined) =>
     settingsLoosens(MACHINE_CEILING_RULES, DEFAULT_MACHINE_LOOP_CEILING)(before, after),
   notes: machineCeilingNotes,
+  names: {
+    usdPerDay: 'Most all loops may spend in a day, in dollars',
+    runsPerDay: 'Most runs of all loops in a day',
+    concurrentRuns: 'Most runs at the same time',
+    startsPerMinute: 'Most ferrets loops may start in a minute',
+    queueMax: 'Most runs one loop may have waiting',
+  },
 });
