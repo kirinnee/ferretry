@@ -16,7 +16,12 @@ afterEach(async () => {
   mounted = null;
 });
 
-const MERGED = { kind: 'pull-merged', ref: 'F12 https://example.test/pull/41', words: 'pull request 41 is merged' };
+const MERGED = {
+  kind: 'pull-merged',
+  ref: 'F12 https://example.test/pull/41',
+  words: 'pull request 41 is merged',
+  short: 'its request is merged',
+};
 const PUT = 'PUT /v1/agenda/waits/:ask';
 const ACT = 'POST /v1/ferrets/:ferretId/agenda';
 const refusal = (status: number, message: string): Error =>
@@ -57,9 +62,9 @@ describe('Later until something happens', () => {
     const items = await menu(root);
     expect(items.slice(items.indexOf('Later: my own time…'), items.indexOf('Later: my own time…') + 2)).toEqual([
       'Later: my own time…',
-      'Later: when pull request 41 is merged',
+      'Later: when its request is merged',
     ]);
-    await click(document.body, { text: 'Later: when pull request 41 is merged' });
+    await click(document.body, { text: 'Later: when its request is merged' });
     const [wait, later] = sent(table);
     expect([wait?.route, later?.route]).toEqual([PUT, ACT]);
     const on = (wait?.body as { on?: unknown } | undefined)?.on;
@@ -77,7 +82,7 @@ describe('Later until something happens', () => {
     const table = setup();
     const root = await open(table);
     await menu(root);
-    await click(document.body, { text: 'Later: when pull request 41 is merged' });
+    await click(document.body, { text: 'Later: when its request is merged' });
     await click(root, '[data-ask-change]');
     await click(root, { text: '4 hours' });
     expect(sent(table).map(each => each.route)).toEqual([PUT, ACT, PUT, ACT]);
@@ -90,7 +95,7 @@ describe('Later until something happens', () => {
     const table = setup({}, { [PUT]: () => refusal(400, 'this item cannot wait for that any more') });
     const root = await open(table);
     await menu(root);
-    await click(document.body, { text: 'Later: when pull request 41 is merged' });
+    await click(document.body, { text: 'Later: when its request is merged' });
     expect(sent(table).map(each => each.route)).toEqual([PUT]);
     expect(root.querySelector('[data-ask-later-bar]')).toBeNull();
     expect(root.querySelector('[data-ask-later-note]')?.textContent).toContain('cannot wait for that any more');

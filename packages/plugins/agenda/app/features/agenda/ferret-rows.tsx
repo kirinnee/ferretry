@@ -53,7 +53,7 @@ export function useFerretRows({
           <InboxRow
             answer={offered(row)}
             waitsFor={
-              row.snoozedUntil === undefined ? undefined : waits.waits.find(each => each.ask === row.id)?.on.words
+              row.snoozedUntil === undefined ? undefined : waits.waits.find(each => each.ask === row.id)?.on.short
             }
             from={other(row)}
             held={held}

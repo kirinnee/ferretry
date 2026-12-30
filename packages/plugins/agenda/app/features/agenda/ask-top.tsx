@@ -65,7 +65,7 @@ export function AskTools({
             ? []
             : waits.map((on, index) => ({
                 key: `wait-${String(index)}`,
-                label: `Later: when ${on.words}`,
+                label: `Later: when ${on.short}`,
                 onSelect: () => onWait(on),
               }))),
         ]),

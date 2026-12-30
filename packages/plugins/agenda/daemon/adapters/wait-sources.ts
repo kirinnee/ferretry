@@ -9,7 +9,12 @@ export function ferretWaits(ferrets: Pick<FerretsApi, 'get' | 'purgeDone'>): Wai
       const found = ferret === undefined ? undefined : await ferrets.get(ferret as FerretId);
       if (found === undefined || found.state !== 'working') return [];
       return [
-        { kind: 'ferret-rests', ref: found.id, words: `${found.name ?? 'the ferret'} has finished or needs you` },
+        {
+          kind: 'ferret-rests',
+          ref: found.id,
+          words: `${found.name ?? 'the ferret'} has finished or needs you`,
+          short: 'its ferret has finished',
+        },
       ];
     },
     look: async (on, since) => {
@@ -44,13 +49,20 @@ export function boardWaits(board: () => BoardTasksApi | undefined): WaitSource {
   return {
     offers: async ({ tasks }) => {
       const offers: WaitOfferOf[] = [];
-      for (const id of tasks) {
-        const task = await taskOf(id);
-        if (task === undefined || isOver(task) || isDone(task)) continue;
-        offers.push({ kind: 'task-done', ref: task.id, words: `${taskWords(task)} is done` });
+      const found = await Promise.all(tasks.map(taskOf));
+      const open = found.filter(task => task !== undefined && !isOver(task) && !isDone(task)) as BoardTaskFacts[];
+      for (const task of open) {
+        // Only where there is more than one does a line need to say which.
+        const short = open.length === 1 ? 'its task is done' : `&${task.id} is done`;
+        offers.push({ kind: 'task-done', ref: task.id, words: `${taskWords(task)} is done`, short });
         for (const pull of task.links.prs)
           if (pull.state === 'open')
-            offers.push({ kind: 'pull-merged', ref: `${task.id} ${pull.url}`, words: `${pullWords(pull)} is merged` });
+            offers.push({
+              kind: 'pull-merged',
+              ref: `${task.id} ${pull.url}`,
+              words: `${pullWords(pull)} is merged`,
+              short: `${pullWords(pull)} is merged`,
+            });
       }
       return offers;
     },

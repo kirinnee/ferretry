@@ -135,7 +135,7 @@ export function InboxPlace({
   const { waits } = useItemWaits(runtime);
   const drawn = (row: AskRow) => (
     <InboxRow
-      waitsFor={row.snoozedUntil === undefined ? undefined : waits.waits.find(each => each.ask === row.id)?.on.words}
+      waitsFor={row.snoozedUntil === undefined ? undefined : waits.waits.find(each => each.ask === row.id)?.on.short}
       answer={filter === 'done' ? undefined : offered(row)}
       answeredBy={answeredWord(row, open.names)}
       from={ferretLabel(open.names, ferretOf(row))}

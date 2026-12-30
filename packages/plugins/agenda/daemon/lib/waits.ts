@@ -28,7 +28,7 @@ export interface WaitSource {
   /** `undefined`: not its kind, or it cannot say now. Silence is never read as "yes" or "never". */
   look(on: WaitFor, since: string): Promise<WaitSeen | undefined>;
 }
-export type WaitOfferOf = WaitFor & Pick<WaitOffer, 'words'>;
+export type WaitOfferOf = WaitFor & Pick<WaitOffer, 'words' | 'short'>;
 
 export interface WaitsStore {
   read(): Promise<WaitsFile>;
@@ -90,7 +90,12 @@ export class ItemWaits {
       const waits = current.waits.filter(row => row.ask !== ask || (row.slept === true && row.until !== until));
       full = waits.length >= WAITS_MAX;
       if (full) return current;
-      const row = { ask, on: { kind: offer.kind, ref: offer.ref, words: offer.words }, until, since } as StoredWait;
+      const row = {
+        ask,
+        on: { kind: offer.kind, ref: offer.ref, words: offer.words, short: offer.short },
+        until,
+        since,
+      } as StoredWait;
       return { waits: [...waits, row], backs: current.backs.filter(back => back.ask !== ask) };
     });
     if (full) throw new AskRefusedError(`${String(WAITS_MAX)} items wait for something already: pick a time`, 'full');

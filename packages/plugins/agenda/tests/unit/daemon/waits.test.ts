@@ -45,13 +45,13 @@ function world() {
       boardOn
         ? {
             card: async id =>
-              id === 'F12'
+              id === 'F12' || id === 'F13'
                 ? ({
                     id,
                     title: task.title,
                     dropped: task.dropped,
                     work: { stage: task.stage },
-                    links: { prs: [{ url: URL_41, number: 41, state: task.pull }] },
+                    links: { prs: id === 'F12' ? [{ url: URL_41, number: 41, state: task.pull }] : [] },
                   } as BoardTaskFacts)
                 : undefined,
           }
@@ -157,6 +157,27 @@ describe('what an item can wait for', () => {
     w.task.title = 'Water every bed of the garden before the sun is over the wall';
     const [first] = await w.waits.canWait('A1', ['F12']);
     expect(first?.words).toBe('“Water every bed of the garden before the sun is…” is done');
+  });
+
+  test('where there is little room the end of the line is what counts: "its task is done", and the number only where there are two', async () => {
+    const w = world();
+    w.item();
+    expect((await w.waits.canWait('A1', ['F12'])).map(each => each.short)).toEqual([
+      'its task is done',
+      'pull request 41 is merged',
+      'its ferret has finished',
+    ]);
+    expect((await w.waits.canWait('A1', ['F13', 'F12'])).map(each => each.short)).toEqual([
+      '&F13 is done',
+      '&F12 is done',
+      'pull request 41 is merged',
+    ]);
+    await w.waits.put('A1', DONE, LAST, ['F12']);
+    w.later('A1');
+    expect((await w.waits.list()).waits[0]?.on).toMatchObject({
+      short: 'its task is done',
+      words: '“Water the garden” is done',
+    });
   });
 
   test('the item’s own task is known without being named, and a task nobody knows offers nothing', async () => {
@@ -389,7 +410,11 @@ describe('trouble', () => {
   test('no more than the bound at once, said in words', async () => {
     const w = world();
     w.item();
-    const row = { ask: 'A1' as AskId, on: { ...PULL, words: 'pull request 41 is merged' }, since: START as never };
+    const row = {
+      ask: 'A1' as AskId,
+      on: { ...PULL, words: 'pull request 41 is merged', short: 'pull request 41 is merged' },
+      since: START as never,
+    };
     w.setFile({
       waits: Array.from({ length: WAITS_MAX }, (_, at) => ({
         ...row,
@@ -402,7 +427,12 @@ describe('trouble', () => {
   });
 
   test('a page reads a kind it does not know as words, never as a refused list', () => {
-    const wait = { ask: 'A1', on: { kind: 'moon-is-full', ref: 'x', words: 'the moon is full' }, until: LAST, more: 1 };
+    const wait = {
+      ask: 'A1',
+      on: { kind: 'moon-is-full', ref: 'x', words: 'the moon is full', short: 'the moon is full' },
+      until: LAST,
+      more: 1,
+    };
     expect(WaitsSchema.parse({ waits: [wait], backs: [] }).waits[0]?.on.words).toBe('the moon is full');
   });
 });

@@ -22,6 +22,8 @@ export const WaitOfferSchema = z.object({
   ref: z.string().max(400),
   /** Completes "When …" and "Waits until …": "pull request 41 is merged". */
   words: z.string().min(1).max(160),
+  /** The same where there is little room, a menu and a row on a phone: "its task is done". */
+  short: z.string().min(1).max(48),
 });
 export type WaitOffer = z.infer<typeof WaitOfferSchema>;
 
@@ -60,7 +62,7 @@ export const WaitsFileSchema = z.object({
   waits: z.array(
     z.object({
       ask: AskIdSchema,
-      on: WaitForSchema.extend({ words: z.string().max(160) }).strip(),
+      on: WaitForSchema.extend({ words: z.string().max(160), short: z.string().max(48) }).strip(),
       until: InstantSchema,
       /** From when on it counts: the instant BEFORE it was looked up whether this can still happen. */
       since: InstantSchema,
