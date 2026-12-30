@@ -160,7 +160,7 @@ export async function endOf(ctx: TopicsContext, start: number): Promise<number> 
 }
 
 /** The topics that were joined into `target` (directly) and still count: the numbers a board list of the target also holds. */
-export async function joinedInto(ctx: TopicsContext, target: number): Promise<readonly number[]> {
+async function joinedInto(ctx: TopicsContext, target: number): Promise<readonly number[]> {
   const found: number[] = [];
   for (const id of await joinedFromOf(ctx, target)) {
     const row = await ctx.deps.store.ask(id);
