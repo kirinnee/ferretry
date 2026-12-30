@@ -10,7 +10,11 @@ type FailedMoves = z.infer<typeof FailedMovesSchema>;
 
 /** Keep Ferrets' typed preflight result across the Warden's throwing move port. */
 export class MovePreflightRefusal extends Error {
-  constructor(readonly refusal: MoveFailure) {
+  constructor(
+    readonly refusal: MoveFailure,
+    /** The live pane had been let go when it was refused: the ferret may stand still, which somebody must hear of. */
+    readonly paneLetGo = false,
+  ) {
     super(refusal.reason);
   }
 }
@@ -192,9 +196,43 @@ export function recordEpisode(memory: AutoMoveMemory, subject: AutoMoveSubject, 
   }));
 }
 
-export function retryPending(memory: AutoMoveMemory, subject: AutoMoveSubject, nowMs: number): boolean {
+/** The pause of a refused move BEFORE the limit: its own key, so it never keeps the limit's rule (or an owner's Yes) waiting. */
+const NEAR_RETRY = 'near_retry';
+
+export function retryPending(
+  memory: AutoMoveMemory,
+  subject: AutoMoveSubject,
+  nowMs: number,
+  approved = false,
+): boolean {
   const retry = sessionMemory(memory, subject.id).retry;
-  return retry?.key === autoMoveHoldKey(subject, 'retry') && nowMs < retry.after;
+  if (retry === undefined || nowMs >= retry.after) return false;
+  return (
+    retry.key === autoMoveHoldKey(subject, 'retry') ||
+    (subject.near !== undefined && !approved && retry.key === autoMoveHoldKey(subject, NEAR_RETRY))
+  );
+}
+
+/**
+ * Whether a refused move before the limit is nobody's business: Ferrets refused it before it touched anything, and no other login
+ * would change that (a helper of the ferret's still runs, say). Nothing is wrong with the ferret, it works on where it is.
+ */
+export const refusedUntouched = (error: unknown): error is MovePreflightRefusal =>
+  error instanceof MovePreflightRefusal && !error.paneLetGo && !anotherLoginMayTakeIt(error);
+
+/** Its pause: a look, or an hour when the same move is refused for good. Nothing else is remembered, so the limit's rule finds no trace. */
+export function nearRetryLater(
+  memory: AutoMoveMemory,
+  subject: AutoMoveSubject,
+  nowMs: number,
+  config: WardenConfig,
+  error: unknown,
+): AutoMoveMemory {
+  const pause = moveNeverSucceeds(error) ? MAX_PAUSE_MS : sweepIntervalMs(config);
+  return withSession(memory, subject.id, entry => ({
+    ...entry,
+    retry: { key: autoMoveHoldKey(subject, NEAR_RETRY), after: nowMs + pause },
+  }));
 }
 
 export function retryLater(

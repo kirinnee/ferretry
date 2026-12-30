@@ -85,3 +85,40 @@ describe('autoMove.nearLimitPercent: what waits for the owner', () => {
     expect(wardenLoosens({}, {})).toEqual([]);
   });
 });
+
+describe('autoMove.nearLimitWorkingPercent: the same for a ferret at work', () => {
+  const working = (percent?: number) => ({
+    autoMove: percent === undefined ? {} : { nearLimitWorkingPercent: percent },
+  });
+
+  it('should be 98 where nobody named it, take 50 to 100, and refuse anything else', () => {
+    expect(effectiveWardenConfig({}).autoMove.nearLimitWorkingPercent).toBe(98);
+    for (const ok of [50, 98, 100]) expect(WardenFileSchema.safeParse(working(ok)).success, String(ok)).toBe(true);
+    for (const bad of [49, 101, 97.5])
+      expect(WardenFileSchema.safeParse(working(bad)).success, String(bad)).toBe(false);
+  });
+
+  it('should hold a lower number for the owner, and let a higher one, and off, through', () => {
+    expect(wardenLoosens(working(), working(90))).toEqual([
+      'A working ferret is moved off a login once it is 90% used (was 98%)',
+    ]);
+    expect(wardenLoosens(working(), working(100))).toEqual([]);
+    expect(wardenLoosens(working(90), working(98))).toEqual([]);
+  });
+
+  it('should never be written by a save of the form, and stand on the answer of a machine that knows only the other number', () => {
+    const base = effectiveWardenConfig({});
+    const next = { ...base, autoMove: { ...base.autoMove, nearLimitWorkingPercent: 80, waitMinutes: 7 } };
+    expect(wardenConfigPatchFrom(base, next)).toEqual({ autoMove: { waitMinutes: 7 } });
+    const { nearLimitWorkingPercent: _omitted, ...autoMove } = { ...base.autoMove, nearLimitPercent: 80 };
+    const view = WardenConfigViewSchema.parse({ config: { ...base, autoMove }, accounts: [], warnings: [] });
+    expect(view.config.autoMove).toMatchObject({ nearLimitPercent: 80, nearLimitWorkingPercent: 98 });
+  });
+});
+
+describe('autoMove.maxMovesPerHour: the default', () => {
+  it('should be three, and a written one stays one', () => {
+    expect(effectiveWardenConfig({}).autoMove.maxMovesPerHour).toBe(3);
+    expect(effectiveWardenConfig({ autoMove: { maxMovesPerHour: 1 } }).autoMove.maxMovesPerHour).toBe(1);
+  });
+});

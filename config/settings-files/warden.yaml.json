@@ -49,6 +49,11 @@
             "minimum": 50,
             "type": "integer"
           },
+          "nearLimitWorkingPercent": {
+            "maximum": 100,
+            "minimum": 50,
+            "type": "integer"
+          },
           "targets": {
             "items": {
               "minLength": 1,
