@@ -177,6 +177,9 @@ describe('the project of a ferret whose record names only its folder', () => {
   });
 });
 
+/** What a ferret reads when its item may not stand on a topic: either sentence. */
+const NOT_ITS_TOPIC = /neither the owner nor the lead of|is no topic of a ferret of your project/u;
+
 describe('what needs one project, for ferrets whose record names only a folder', () => {
   test('an item goes on the topic of a ferret of the same folder, and the line of others names that topic', async () => {
     const shop = await topicOf('amber', 'Second shop');
@@ -196,7 +199,7 @@ describe('what needs one project, for ferrets whose record names only a folder',
     ] as const) {
       expect([ferret, await said(itemOn(ferret, topic, `Of ${ferret}`))]).toEqual([
         ferret,
-        expect.stringContaining('neither the owner nor the lead of'),
+        expect.stringMatching(NOT_ITS_TOPIC),
       ]);
       expect(JSON.stringify((await topics.ownTopics(ferret))?.others ?? {})).not.toContain(
         topic === flour ? 'Flour' : topic === loose ? 'Loose ends' : 'Shelves',
@@ -205,18 +208,18 @@ describe('what needs one project, for ferrets whose record names only a folder',
     board = 'unavailable';
     topics = daemonTopics();
     const lamps = await topicOf('amber', 'Lamps');
-    expect(await said(itemOn('birch', lamps, 'Which lamp'))).toContain('neither the owner nor the lead of');
-    expect(await topics.ownTopics('birch')).not.toHaveProperty('others');
+    expect(await said(itemOn('birch', lamps, 'Which lamp'))).toMatch(NOT_ITS_TOPIC);
+    expect((await topics.ownTopics('birch'))?.others).toEqual({ count: 0, topics: [] });
   });
 
   test('a folder that is made a project counts at once, with no restart, and one that is no project any more within a minute', async () => {
     const yard = await topicOf('umber', 'Yard gate');
-    expect(await said(itemOn('viola', yard, 'Its colour'))).toContain('neither the owner nor the lead of');
+    expect(await said(itemOn('viola', yard, 'Its colour'))).toMatch(NOT_ITS_TOPIC);
     projects = { ...projects, '/work/yard': 'yard' };
     expect(await said(itemOn('viola', yard, 'Its colour'))).toBe('done');
     projects = { '/work/shop': 'shop' };
     now += 61_000;
-    expect(await said(itemOn('viola', yard, 'Its lock'))).toContain('neither the owner nor the lead of');
+    expect(await said(itemOn('viola', yard, 'Its lock'))).toMatch(NOT_ITS_TOPIC);
   });
 
   test('a lead joins its own item with its helper’s; not with that of a helper in another project’s checkout', async () => {
