@@ -206,8 +206,14 @@ const isWaitingFailure = (error: unknown): boolean => {
 
 /** A refusal about this DEVICE, not the message: the machine wants its passkey first, and the person did not give it. */
 const isLockRefusal = (error: unknown): boolean => {
-  const code = (error as { readonly code?: unknown } | null | undefined)?.code;
-  return code === 'unlock_required' || code === 'grant_step_up_required';
+  let current = error;
+  // An upload's failure may stand around the machine's own answer.
+  for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
+    const { code } = current as { readonly code?: unknown };
+    if (code === 'unlock_required' || code === 'grant_step_up_required') return true;
+    current = current.cause;
+  }
+  return false;
 };
 
 const reasonOf = (error: unknown): string =>
@@ -704,7 +710,6 @@ export class SendOutbox {
       await this.#backend.delete(current.id).catch(() => undefined);
       return true;
     } catch (error) {
-      if (isLockRefusal(error)) this.#locked.add(entry.daemonId);
       return await this.#hold(
         current,
         isWaitingFailure(error)
@@ -740,6 +745,8 @@ export class SendOutbox {
   /** Keeps an entry that could not leave, with the reason it says. Always `false`: the drain stops here. */
   async #hold(entry: OutboxEntry, outcome: Exclude<OutboxOutcome, { kind: 'sent' }>): Promise<false> {
     this.#outcomes.set(entry.id, outcome);
+    // Here, so that a file refused for want of the passkey counts as much as the message itself.
+    if (outcome.kind === 'refused' && isLockRefusal(outcome.error)) this.#locked.add(entry.daemonId);
     const live = this.#entries.get(entry.id);
     if (live === undefined) return false;
     const next: OutboxEntry = {

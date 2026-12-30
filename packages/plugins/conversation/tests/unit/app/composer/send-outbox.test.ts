@@ -368,6 +368,29 @@ describe('SendOutbox', () => {
     }
   });
 
+  test('files a locked machine will not take ask for the passkey once too, also when the upload wraps its answer', async () => {
+    const locked = new DaemonCallError(401, 'unlock_required', 'This machine wants its unlock first.');
+    for (const failure of [locked, new Error('the file could not go up', { cause: locked })]) {
+      let asked = 0;
+      let up = false;
+      const host = machine({
+        uploadFailWith: () => {
+          asked += 1;
+          return failure;
+        },
+      });
+      const outbox = outboxOver(new MemoryOutboxBackend(), host, { reachable: () => up });
+      for (const name of ['a.txt', 'b.txt', 'c.txt']) await outbox.submit({ ...input(name), files: [text(name)] });
+      up = true;
+      await outbox.drainAll();
+      await outbox.drainAll();
+      expect(asked).toBe(1);
+      host.state.uploadFailWith = undefined;
+      await outbox.drainDaemon('d1');
+      expect(host.received.map(call => call.message)).toEqual(['b.txt', 'c.txt']);
+    }
+  });
+
   test('the person sending again after a refused unlock takes the waiting ones along', async () => {
     let locked = true;
     const host = machine();
