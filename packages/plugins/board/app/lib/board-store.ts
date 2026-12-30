@@ -489,9 +489,16 @@ export class DaemonBoardStore {
     return ferrets.map(ferret => this.#agendas.get(agendaKey(daemonId, ferret))?.stamp ?? 0).join(',');
   }
 
-  /** `asks.v2.changed` (machine-wide): re-reads every agenda something watches on that machine, and no other. */
-  noteAsksChanged(daemonId: DaemonId): void {
+  /**
+   * `asks.v2.changed` (machine-wide): re-reads every agenda something watches on that machine, and no other. A task on screen that has `ask` among
+   * its open questions is read again too: whether it still waits is the task's own word, and an answer writes nothing to the task.
+   */
+  noteAsksChanged(daemonId: DaemonId, ask?: string): void {
     for (const watch of this.#agendas.values()) if (watch.daemonId === daemonId) void this.#readAgenda(watch);
+    if (ask === undefined) return;
+    for (const watch of this.#tasks.values())
+      if (watch.daemonId === daemonId && watch.state.task?.openAsks.some(open => open.id === ask) === true)
+        void this.#readTask(watch);
   }
 
   async #readAgenda(watch: AgendaWatch): Promise<void> {
