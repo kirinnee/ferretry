@@ -366,6 +366,27 @@ describe('the ferrets cli half', () => {
     ]);
   });
 
+  test('tag add, rm and ls: a change goes to the rename route alone and says what the ferret carries then', async () => {
+    const { verb, calls, out, err } = run({
+      [FERRET_ROUTES.rename]: { ...ferret, tags: ['garden', 'shop'] },
+      [FERRET_ROUTES.get]: { ...ferret, tags: ['garden'] },
+    });
+    expect(await verb('tag add <tag...>', ['garden', 'shop'], { session: 'wren' })).toBe(0);
+    expect(await verb('tag rm <tag...>', ['shop'], { s: 'wren' })).toBe(0);
+    expect(await verb('tag ls', [], { s: 'wren' })).toBe(0);
+    const change = (tags: object) => ({
+      route: 'POST /v1/ferrets/:ferretId/rename',
+      init: { params: { ferretId: 'wren' }, body: { tags } },
+    });
+    expect(calls).toEqual([
+      change({ add: ['garden', 'shop'] }),
+      change({ remove: ['shop'] }),
+      { route: 'GET /v1/ferrets/:ferretId', init: { params: { ferretId: 'wren' } } },
+    ]);
+    expect(out).toEqual(['Wren: garden, shop', 'Wren: garden, shop', 'Wren: garden']);
+    expect(err).toEqual([]);
+  });
+
   test('V-0437 signal names its ferret with --session and sends the wait facts', async () => {
     const { verb, calls, err } = run({ [FERRET_ROUTES.signal]: {} });
     expect(await verb('signal <kind> [message...]', ['done', 'all', 'green'], { session: 'wren' })).toBe(0);

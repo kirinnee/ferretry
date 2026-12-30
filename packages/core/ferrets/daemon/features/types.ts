@@ -21,6 +21,7 @@ import type { BuiltMoves } from '../moves.ts';
 import type { BuiltWorktrees } from '../modules/worktrees.ts';
 import type { SessionFiles } from '../modules/session-files.ts';
 import type { AgentPinService } from '../lib/agent-pins/index.ts';
+import type { FerretTagService } from '../lib/ferret-tags/index.ts';
 import type { OutdatedMark } from '../lib/fleet-list/outdated-mark.ts';
 import type { BootPassGate } from '../lib/session/auto-resume/boot-gate.ts';
 import type { FerretLaunchLeases } from '../lib/ferrets/launch-leases.ts';
@@ -144,6 +145,8 @@ export interface FerretsContext {
   readonly eventSource: HistoryEventSource;
   /** The owner's sidebar pins, and the clock their records and each ferret's notes share. */
   readonly agentPins: AgentPinService;
+  /** The tags of every ferret, and who set each. */
+  readonly ferretTags: FerretTagService;
   readonly pinClock: { readonly now: () => string };
   /** The transcript through the harness that wrote it (the turn fold and both stream sources read it). */
   readonly transcripts: HarnessTranscript;

@@ -22,6 +22,7 @@ describe('ferretSyncSources', () => {
       },
     },
     pinnedAt: async () => new Map(),
+    tags: async () => new Map(),
     warn: () => undefined,
     linkMark: summary => summary,
   });
