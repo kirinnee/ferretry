@@ -1,7 +1,7 @@
 /**
  * The number of a kind when plans differ in size (`contract/quota-together.ts`): Claude is weighed by plan size (Pro 1, Max 5,
- * Ultra 10) only when EVERY counted login names its plan; one unknown plan counts them all equal and names it; ChatGPT plans are
- * counted equal with OpenAI's reason. Every name and number here is invented.
+ * Ultra 10) only when EVERY counted login names its plan; one unknown plan counts them all equal and names it. Codex is weighed by
+ * price the same way (Plus 1, Pro 100 5, Pro 200 10, Pro 500 25). Every name and number here is invented.
  */
 import { describe, expect, it } from 'bun:test';
 import type { LoginView } from '../../../contract/index.ts';
@@ -68,17 +68,43 @@ describe('Claude, weighed by plan size', () => {
   });
 });
 
-describe('Codex, counted equal', () => {
-  it('different plans are counted equal and OpenAI’s reason is said, behind the (i)', () => {
+describe('Codex, weighed by price', () => {
+  it('Pro 200 20% left and Plus 80% left is 25%: weighed 10 to 1, and the sizes are said by price', () => {
     const kind = kindOf([login('a', 'a', 80, 'pro', 'codex'), login('b', 'b', 20, 'plus', 'codex')], 'chatgpt');
-    expect(kind.weighed).toBe(false);
-    expect(kind.percent).toBe(50);
-    expect(kind.how).toEqual({ words: 'Counted as equal: OpenAI does not say how big each plan is.', onPage: false });
+    expect(kind.weighed).toBe(true);
+    // (20 x 10 + 80 x 1) / 11 = 25.45
+    expect(kind.percent).toBe(25);
+    expect(kind.how).toEqual({
+      words: 'Weighed by plan size: Pro 200 10, Plus 1. Codex by price: OpenAI does not say how big each plan is.',
+      onPage: false,
+    });
   });
-  it('the same plan on every login needs no sentence', () => {
+  it('says the sizes of the plans that are there, the biggest first', () => {
+    const kind = kindOf(
+      [
+        login('a', 'a', 50, 'plus', 'codex'),
+        login('b', 'b', 50, 'prolite', 'codex'),
+        login('c', 'c', 50, 'promax', 'codex'),
+        login('d', 'd', 50, 'pro', 'codex'),
+      ],
+      'chatgpt',
+    );
+    expect(kind.how?.words).toStartWith('Weighed by plan size: Pro 500 25, Pro 200 10, Pro 100 5, Plus 1.');
+    expect(kind.percent).toBe(50);
+  });
+  it('one plan word that is not one of ours (team, business, free) counts everybody equal and names that login, on the page itself', () => {
+    for (const word of ['team', 'business', 'free']) {
+      const kind = kindOf([login('a', 'big', 80, 'pro', 'codex'), login('b', 'small', 20, word, 'codex')], 'chatgpt');
+      expect(kind.weighed).toBe(false);
+      expect(kind.percent).toBe(50);
+      expect(kind.how).toEqual({ words: 'Counted as equal: the plan of small is not known.', onPage: true });
+    }
+  });
+  it('the same plan on every login, or one login, needs no sentence', () => {
     expect(
       kindOf([login('a', 'a', 80, 'pro', 'codex'), login('b', 'b', 20, 'pro', 'codex')], 'chatgpt').how,
     ).toBeUndefined();
+    expect(kindOf([login('a', 'a', 80, 'promax', 'codex')], 'chatgpt').how).toBeUndefined();
   });
 });
 

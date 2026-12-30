@@ -4,8 +4,10 @@
  * and % of total credit"). A pure function of `GET /v1/logins`: it reads nothing, stores nothing, asks nobody.
  *
  * The rules:
- *   - A credit is ONE WEEK of the smallest plan a maker states: Claude, a week of Pro; Codex, a week of Plus (OpenAI's own unit; its pages name no
- *     multiple of Plus for the Pro plans, read 28 Dec 2026). A login is worth its plan's size in credits: Claude Pro 1, Max 5, Ultra 10; Codex Plus 1.
+ *   - A credit is ONE WEEK of a 20-dollar plan, the same unit at both makers (`CREDIT_UNIT`): Claude Pro, Codex Plus. A login is worth its plan's
+ *     size in credits: Claude Pro 1, Max 5, Ultra 10; Codex Plus 1, Pro 100 (`prolite`) 5, Pro 200 (`pro`) 10, Pro 500 (`promax`) 25. The Codex sizes
+ *     are BY PRICE (OpenAI states no multiple, read 28 Dec 2026) and the page says so (`CODEX_BY_PRICE`). One table (`creditSizeOf`) serves the
+ *     bars, Home, Status, the "comes back" line and the totals.
  *   - The size comes from the plan word the tool or maker says (`creditSizeOf`), never from a name. A login whose size is not known is
  *     counted APART ("size not known"): it is in no total, and it is never a 0.
  *   - A login's credits left are its size times the percent of its week left (whole percents are what is read, so no finer figure is
@@ -14,12 +16,17 @@
  *     decides who counts; this file asks it).
  *   - Only the kinds that have a login that counts are here: a kind with none draws nothing.
  */
-import { creditSizeOf, quotaTogether, quotaWhen } from './quota-together.ts';
+import { CODEX_BY_PRICE, creditSizeOf, quotaTogether, quotaWhen } from './quota-together.ts';
 import type { LoginView } from './wire.ts';
 
-/** What one credit is, said once for each kind. */
-export const CREDIT_UNITS = { claude: '1 credit = a week of Pro', chatgpt: '1 credit = a week of Plus' } as const;
+/** What one credit is: ONE definition, read the same at both makers ("Pro" would read as Codex's Pro 100 to 500 there, so the two plans are named). */
+export const CREDIT_UNIT = '1 credit = a week of a $20 plan (Claude Pro, Codex Plus)';
+/** The unit of each kind: the same words. */
+export const CREDIT_UNITS = { claude: CREDIT_UNIT, chatgpt: CREDIT_UNIT } as const;
 export type CreditKindId = keyof typeof CREDIT_UNITS;
+
+/** The quiet line that explains a maker's number, where it needs one: Codex's sizes are by price. */
+const CREDIT_NOTES: Readonly<Partial<Record<CreditKindId, string>>> = { chatgpt: CODEX_BY_PRICE };
 
 const isCreditKind = (id: string): id is CreditKindId => Object.hasOwn(CREDIT_UNITS, id);
 
@@ -38,8 +45,10 @@ export interface CreditsBack {
 export interface CreditsKind {
   readonly id: CreditKindId;
   readonly label: string;
-  /** "1 credit = a week of Pro". */
+  /** "1 credit = a week of a $20 plan (Claude Pro, Codex Plus)". */
   readonly unit: string;
+  /** The quiet line under the unit that says how the sizes were made ("Codex by price: ..."); absent where the sizes are the maker's own. Only where a login is counted in credits. */
+  readonly note?: string;
   /** What the logins of known size are worth together; absent when none has a known size. */
   readonly total?: number;
   readonly left?: number;
@@ -99,6 +108,7 @@ export function creditsOf(logins: readonly LoginView[], now: number, zone?: stri
       id,
       label: LABELS[id],
       unit: CREDIT_UNITS[id],
+      ...(sized.length === 0 || CREDIT_NOTES[id] === undefined ? {} : { note: CREDIT_NOTES[id] }),
       ...(total === 0 ? {} : { total, left: Math.round(left * 100) / 100, percent }),
       ...(total === 0
         ? {}
@@ -127,6 +137,7 @@ export interface CreditsPage {
   readonly becomes?: string;
   readonly back: readonly string[];
   readonly unit: string;
+  readonly note?: string;
   readonly notKnown?: string;
   readonly counted: number;
 }
@@ -142,6 +153,7 @@ export function creditViews(credits: readonly CreditsKind[]): ReadonlyMap<string
         ...(kind.becomes === undefined ? {} : { becomes: kind.becomes }),
         back: kind.back.map(each => each.words),
         unit: kind.unit,
+        ...(kind.note === undefined ? {} : { note: kind.note }),
         counted: kind.counted,
         ...(notKnown === undefined ? {} : { notKnown }),
       };

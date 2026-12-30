@@ -122,12 +122,29 @@ describe('Status: what is left, over all logins', () => {
     const weighed = await mount(async () => list(planned('big', 80, 'ultra'), planned('small', 20, 'pro')));
     // The credits are the one number: weighed by plan (Ultra 10, Pro 1) with the unit said, and no second percent beside it.
     expect(weighed).toContain('2.8 of 11 credits left');
-    expect(weighed).toContain('1 credit = a week of Pro');
+    expect(weighed).toContain('1 credit = a week of a $20 plan (Claude Pro, Codex Plus)');
     expect(weighed).not.toContain('Counted as equal');
     const equal = await mount(async () => list(planned('big', 80, 'ultra'), planned('small', 20, undefined)));
     // A login whose plan is not known stands apart, named, in no total.
     expect(equal).toContain('Size not known for Claude · small: counted apart');
     expect(equal).not.toContain('Weighed by plan size');
+  });
+
+  it('counts a Codex Pro and a Claude Pro login in ONE unit, Codex by price, with the same words at both makers', async () => {
+    const codexPro = (id: string, used: number, planType: string): LoginView => {
+      const base = claude(id, used, { harness: 'codex', harnesses: ['codex'] });
+      return { ...base, status: { ...base.status, planType } };
+    };
+    const claudePro = claude('cl', 50);
+    const withPlan: LoginView = { ...claudePro, status: { ...claudePro.status, planType: 'pro' } };
+    const text = await mount(async () => list(withPlan, codexPro('cx', 60, 'pro'), codexPro('cy', 20, 'team')));
+    // Claude Pro: 1 credit, half left. Codex pro (Pro 200) is 10 credits, 40% left = 4 of 10; the team login stands apart.
+    expect(text).toContain('0.5 of 1 credit left');
+    expect(text).toContain('4 of 10 credits left');
+    expect(text).toContain('Codex by price: OpenAI does not say how big each plan is.');
+    expect(text).toContain('Size not known for');
+    expect(text.match(/1 credit = a week of a \$20 plan \(Claude Pro, Codex Plus\)/gu)).toHaveLength(2);
+    expect(text).not.toContain('a week of Plus');
   });
 
   it('names a login by its short name where the daemon sent no email', async () => {

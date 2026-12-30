@@ -89,7 +89,7 @@ export interface StatusBurnView {
   readonly hours: readonly number[];
   /** The same for the last 14 days, the last bar being today. */
   readonly days: readonly number[];
-  /** What one credit is: "1 credit = a week of Pro". */
+  /** What one credit is: "1 credit = a week of a $20 plan (Claude Pro, Codex Plus)". */
   readonly unit: string;
   /** A used amount in words, made by the owner of the unit ("0.5 credits, 6%"): never finer than what was read. */
   readonly words: (credits: number) => string;
@@ -120,6 +120,8 @@ export interface StatusCreditsView {
   /** "Tue 9:00 AM +7.0 (9%)", in order of time. */
   readonly back: readonly string[];
   readonly unit: string;
+  /** The quiet line that says how the sizes were made ("Codex by price: ..."); absent where the maker's own sizes stand. */
+  readonly note?: string;
   /** "Size not known for cal, dan: counted apart": it stands once on the page. */
   readonly notKnown?: string;
   /** How many logins the credits are made of: where it is smaller than the maker's logins, the big number says "N of M logins", whatever the reason. */
@@ -345,6 +347,11 @@ function Credits({ credits }: { readonly credits: StatusCreditsView }) {
       <p className="fy-status__small" data-status-credits-unit="">
         {credits.unit}
       </p>
+      {credits.note === undefined ? null : (
+        <p className="fy-status__small" data-status-credits-note="">
+          {credits.note}
+        </p>
+      )}
       {credits.notKnown === undefined ? null : <p className="fy-status__small">{credits.notKnown}</p>}
     </div>
   );

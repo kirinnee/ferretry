@@ -225,7 +225,7 @@ const freshWords = (at: number, now: number, zone: string | undefined): string =
  *     Pro plan's usage every week." and https://claude.com/changelog/ultra-plan (title "The Max 20x plan is now called Ultra"):
  *     "Ultra ... includes 10 times the Pro plan's usage every week, and has no five-hour limit for verified accounts." So Ultra is 10, NOT 20.
  * No source for a number = no weighing by it: a plan we cannot place counts the logins as equal (`howMade`). When the maker changes a
- * size, change it here and the date above. Codex has no table: OpenAI gives only an order (help.openai.com/en/articles/9793128).
+ * size, change it here and the date above. Codex has its own table below, by PRICE (OpenAI gives only an order: help.openai.com/en/articles/9793128).
  * Source of the Max and Ultra sizes: support.claude.com pages above, read 28 Dec 2026: Max 5x and Ultra 10x of Pro every week.
  */
 export const CLAUDE_PLAN_SIZES: Readonly<Record<string, number>> = { pro: 1, max: 5, ultra: 10 };
@@ -240,19 +240,22 @@ const planNameOf = (kindId: string, planType: string): string => {
   const named = kindId === 'chatgpt' && Object.hasOwn(CODEX_PRO_NAMES, word) ? CODEX_PRO_NAMES[word] : undefined;
   return named ?? `${planType.charAt(0).toUpperCase()}${planType.slice(1)}`;
 };
-/** The size of a Claude plan word, or `undefined` for a word that is not one of ours (never a lookup through the prototype). */
-const planSizeOf = (planType: string | undefined): number | undefined =>
-  planType !== undefined && Object.hasOwn(CLAUDE_PLAN_SIZES, planType) ? CLAUDE_PLAN_SIZES[planType] : undefined;
 /**
- * How big a Codex plan is, in the unit OpenAI itself uses: 1 = one week of PLUS. SOURCE: https://learn.chatgpt.com/docs/pricing
- * names three Pro plans (100, 200 and 500 dollars) and NO multiple of Plus for any of them, so Pro (and every other word) has NO size
- * here and a Pro login is counted apart, in percent of its own week. Read 28 Dec 2026.
+ * How big a Codex plan is, in the SAME unit as Claude's: 1 = one week of a 20-dollar plan (Claude Pro, Codex Plus). The sizes are BY PRICE:
+ * Plus is 20 dollars (1), `prolite` (Pro 100) is 5, `pro` (Pro 200) is 10, `promax` (Pro 500) is 25. OpenAI states NO multiple of Plus for
+ * any plan (https://learn.chatgpt.com/docs/pricing names the dollars, read 28 Dec 2026), so no source is claimed for a multiple and the page says
+ * "by price" (`CODEX_BY_PRICE`). Any other word (team, business, free, an unknown one) has NO size here and is counted apart, named.
+ * This record and `CLAUDE_PLAN_SIZES` are the ONLY places a plan word becomes a size: the bars, Home, Status, the "comes back" line and the totals all read
+ * them through `creditSizeOf`.
  */
-export const CODEX_PLAN_SIZES: Readonly<Record<string, number>> = { plus: 1 };
+export const CODEX_PLAN_SIZES: Readonly<Record<string, number>> = { plus: 1, prolite: 5, pro: 10, promax: 25 };
+
+/** The quiet line that says how a Codex number is made: its sizes are by price, not by anything OpenAI says. */
+export const CODEX_BY_PRICE = 'Codex by price: OpenAI does not say how big each plan is.';
 
 /**
- * What one login is worth in CREDITS, the unit a kind is counted in (Claude: 1 credit = one week of Pro; Codex: 1 credit = one week
- * of Plus), from the plan word its own tool or maker states; `undefined` where there is none. A name is never turned into a size.
+ * What one login is worth in CREDITS, the unit both makers are counted in (1 credit = one week of a 20-dollar plan), from the plan word
+ * its own tool or maker states; `undefined` where there is none. A name is never turned into a size.
  */
 export function creditSizeOf(kindId: string, planWord: string | undefined): number | undefined {
   const word = planWord?.toLowerCase();
@@ -260,12 +263,20 @@ export function creditSizeOf(kindId: string, planWord: string | undefined): numb
   return table !== undefined && word !== undefined && Object.hasOwn(table, word) ? table[word] : undefined;
 }
 
-/** The plan sizes in the order they are said: the biggest first. */
-const PLAN_WORDS: readonly (readonly [string, string])[] = [
-  ['ultra', 'Ultra'],
-  ['max', 'Max'],
-  ['pro', 'Pro'],
-];
+/** The plan sizes in the order they are said: the biggest first, by kind. */
+const PLAN_WORDS: Readonly<Record<'claude' | 'chatgpt', readonly (readonly [string, string])[]>> = {
+  claude: [
+    ['ultra', 'Ultra'],
+    ['max', 'Max'],
+    ['pro', 'Pro'],
+  ],
+  chatgpt: [
+    ['promax', 'Pro 500'],
+    ['pro', 'Pro 200'],
+    ['prolite', 'Pro 100'],
+    ['plus', 'Plus'],
+  ],
+};
 /** The unit a plan size is counted in (a provider's own limit has its own unit, and the two are never mixed). */
 const PLAN_UNIT = 'plan size';
 
@@ -526,9 +537,9 @@ function refreshesOf(
 }
 
 /**
- * What to say about how a kind's number is made. Claude: weighed by plan size when every counted login names its plan, else
- * counted as equal, naming the login whose plan is not known. ChatGPT: logins on different plans are counted as equal, because OpenAI
- * does not say how big each is. One plan only, or one login: nothing to say.
+ * What to say about how a kind's number is made. Claude and Codex alike: weighed by plan size when every counted login names a plan
+ * whose size is known, else counted as equal, naming the login whose plan is not known. Codex adds that its sizes are by price
+ * (`CODEX_BY_PRICE`). One plan only, or one login: nothing to say.
  */
 function howMade(
   kindId: string,
@@ -537,23 +548,17 @@ function howMade(
   shorts: ReadonlyMap<string, string>,
 ): HowMade | undefined {
   if (counted.length < 2) return undefined;
-  const plans = counted.map(row => row.entry.login.status.planType);
-  if (kindId === 'claude') {
-    const unknown = counted.find(row => planSizeOf(row.entry.login.status.planType) === undefined);
-    if (unknown !== undefined) {
-      const name = shorts.get(unknown.entry.login.id) ?? unknown.entry.name;
-      return { words: `Counted as equal: the plan of ${name} is not known.`, onPage: true };
-    }
-    if (!weighed || new Set(plans).size < 2) return undefined;
-    const present = PLAN_WORDS.filter(([key]) => plans.includes(key));
-    return {
-      words: `Weighed by plan size: ${present.map(([key, word]) => `${word} ${String(CLAUDE_PLAN_SIZES[key])}`).join(', ')}.`,
-      onPage: false,
-    };
+  if (kindId !== 'claude' && kindId !== 'chatgpt') return undefined;
+  const plans = counted.map(row => row.entry.login.status.planType?.toLowerCase());
+  const unknown = counted.find(row => creditSizeOf(kindId, row.entry.login.status.planType) === undefined);
+  if (unknown !== undefined) {
+    const name = shorts.get(unknown.entry.login.id) ?? unknown.entry.name;
+    return { words: `Counted as equal: the plan of ${name} is not known.`, onPage: true };
   }
-  if (kindId === 'chatgpt' && new Set(plans).size > 1)
-    return { words: 'Counted as equal: OpenAI does not say how big each plan is.', onPage: false };
-  return undefined;
+  if (!weighed || new Set(plans).size < 2) return undefined;
+  const present = PLAN_WORDS[kindId].filter(([key]) => plans.includes(key));
+  const sizes = `Weighed by plan size: ${present.map(([key, word]) => `${word} ${String(creditSizeOf(kindId, key))}`).join(', ')}.`;
+  return { words: kindId === 'chatgpt' ? `${sizes} ${CODEX_BY_PRICE}` : sizes, onPage: false };
 }
 
 /**
@@ -623,8 +628,8 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
     const measured = weekFacts(login, now);
     const kind = kindOfLogin(login, measured.left !== undefined);
     if (kind === undefined) return;
-    // A Claude plan's size is its weight where the login reports no limit of its own (Claude does not).
-    const planSize = kind.id === 'claude' ? planSizeOf(login.status.planType) : undefined;
+    // A plan's size (the credit table, one for both makers) is its weight where the login reports no limit of its own (neither does).
+    const planSize = creditSizeOf(kind.id, login.status.planType);
     const facts: WeekFacts =
       planSize !== undefined && measured.limit === undefined
         ? { ...measured, limit: planSize, unit: PLAN_UNIT }
