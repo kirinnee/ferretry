@@ -10,7 +10,6 @@ import {
 } from '../../daemon/lib/rounds/snapshot.ts';
 import {
   NEEDS_TRIP,
-  TRIP,
   CHECKPOINT,
   ROLE,
   ROUND,

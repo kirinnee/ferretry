@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { loopsAskCardOf, watchAskKey } from '../../contract/index.ts';
-import { checkItemWords, checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
+import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { itemsRig, watchFacts } from '../support/items-rig.ts';
 // The raiser these words belong to: ../../daemon/lib/items/owner-items.ts
 

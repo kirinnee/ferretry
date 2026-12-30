@@ -19,7 +19,6 @@ const world = (stage: string, sentences: readonly string[]) => {
     unknown: did('unknown'),
     move: did('move'),
     onMerge: did('onMerge'),
-    hold: did('hold'),
     writeSpec: did('writeSpec'),
     approve: did('approve'),
     supersede: did('supersede'),

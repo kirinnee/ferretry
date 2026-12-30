@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
 import { RoundDetailService } from '../../daemon/lib/rounds/detail-service.ts';
-import { HEAD_A, HEAD_B, HEAD_C, facts } from '../support/rounds-facts.ts';
+import { HEAD_A, HEAD_B, HEAD_C } from '../support/rounds-facts.ts';
 import { NEED, type Rig, review, rig, toReviewing } from '../support/rounds-rig.ts';
 
 const detailOf = (r: Rig) =>

@@ -26,7 +26,6 @@ const subsystem: WorkSubsystem = {
   triage: record('triage'),
   move: record('move'),
   onMerge: record('onMerge'),
-  hold: record('hold'),
   answer: record('answer'),
   unknown: record('unknown'),
   writeSpec: record('writeSpec'),

@@ -175,3 +175,30 @@ describe('nothing but a ferret raises an item', () => {
     expect((await shown(plan)).work.spec?.approved).toBeDefined();
   });
 });
+
+describe('the Board moves nothing by itself', () => {
+  it('a piece another ferret holds stays where it is when the task above it is sorted: its lead begins it', async () => {
+    const own = [
+      '--kind',
+      'chore',
+      '--ask',
+      'Plan the feast.',
+      '--ask-source',
+      'the owner',
+      '--assignee',
+      'reed',
+      '--json',
+    ];
+    const above = ((await ran('owner', 'task', 'new', 'Plan the feast', ...own)).json as Shown).task.id;
+    const flags = ['--kind', 'chore', '--ask', 'Count the chairs.', '--parent', above, '--assignee', 'fern', '--json'];
+    const piece = ((await ran('reed', 'task', 'new', 'Count the chairs', ...flags)).json as Shown).task.id;
+    const before = (await shown(piece)).work.stage;
+
+    await ran('reed', 'task', 'triage', above, '--kind', 'act', '--size', 'small', '--risk', 'low');
+    await Bun.sleep(3_000);
+
+    expect((await shown(piece)).work.stage).toBe(before);
+    await ran('reed', 'task', 'stage', piece, 'work', '--reason', 'fern counts them now');
+    expect((await shown(piece)).work.stage).toBe('work');
+  });
+});

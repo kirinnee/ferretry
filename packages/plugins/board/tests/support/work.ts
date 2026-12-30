@@ -149,7 +149,7 @@ export const workWorld = (
   };
   const marked: { task: TaskId; runs: boolean }[] = [];
   Object.assign(workPorts, { markLoop: async (task: TaskId, runs: boolean) => void marked.push({ task, runs }) });
-  const prove = new ProveService(workPorts, board);
+  const prove = new ProveService(workPorts);
   const rounds = new RoundOutcomeService(workPorts, board);
   // The asks a spec raises are only recorded: what the owner answers is the wiring's, tested there.
   const raised: {
