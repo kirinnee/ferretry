@@ -133,6 +133,8 @@ export async function createPasskey(
   port: CredentialsPort,
   options: RegistrationOptionsWire,
   supported: boolean = typeof PublicKeyCredential !== 'undefined',
+  /** Ends the browser's sheet when it aborts (WebAuthn's own signal): the person left, nothing waits for this passkey. */
+  signal?: AbortSignal,
 ): Promise<RegistrationWire> {
   if (!supported) throw new PasskeyCeremonyError('unsupported');
   const publicKey: PublicKeyCredentialCreationOptions = {
@@ -145,7 +147,7 @@ export async function createPasskey(
     attestation: 'none',
     ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
   };
-  const fields = credentialFields(await ceremony(() => port.create({ publicKey })), [
+  const fields = credentialFields(await ceremony(() => port.create({ publicKey, ...(signal === undefined ? {} : { signal }) })), [
     'clientDataJSON',
     'attestationObject',
   ]);
@@ -162,6 +164,8 @@ export async function assertPasskey(
   port: CredentialsPort,
   options: AssertionOptionsWire,
   supported: boolean = typeof PublicKeyCredential !== 'undefined',
+  /** Ends the browser's sheet when it aborts (WebAuthn's own signal): the person left, nothing waits for this assertion. */
+  signal?: AbortSignal,
 ): Promise<AssertionWire> {
   // An empty list would let the browser offer ANY passkey for this origin, including one belonging
   // to another machine; the daemon would refuse it, after a prompt that could never have succeeded.
@@ -174,7 +178,7 @@ export async function assertPasskey(
     userVerification: 'required',
     ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
   };
-  const fields = credentialFields(await ceremony(() => port.get({ publicKey })), [
+  const fields = credentialFields(await ceremony(() => port.get({ publicKey, ...(signal === undefined ? {} : { signal }) })), [
     'clientDataJSON',
     'authenticatorData',
     'signature',
