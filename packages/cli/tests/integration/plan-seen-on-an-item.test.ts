@@ -117,12 +117,19 @@ it('its ferret has ended and another one took the task over: the plan leaves the
   expect(await hungOn(old)).toEqual([id]);
   const ended = await daemon.fy('f1', ['signal', 'done', 'It is written down.']);
   expect(ended.code === 0 ? 'ok' : ended.out + ended.err).toBe('ok');
-  const taken = await daemon.fy('f2', ['task', 'adopt', id, '--reason', 'its ferret has ended']);
+  // The end of a ferret is written down a moment after its word: until then its task is nobody else's to take.
+  const adopt = async () => await daemon.fy('f2', ['task', 'adopt', id, '--reason', 'its ferret has ended']);
+  let taken = await adopt();
+  const until = Date.now() + 60_000;
+  while (taken.err.includes('has not ended') && Date.now() < until) {
+    await Bun.sleep(250);
+    taken = await adopt();
+  }
   expect(taken.code === 0 ? 'ok' : taken.out + taken.err).toBe('ok');
   expect(await hungOn(old)).toEqual([]);
-  const said = await show('Tool shed, again', id, 'f2');
+  const said = await show('Rakes and spades', id, 'f2');
   expect(said.code === 0 ? 'ok' : said.out + said.err).toBe('ok');
-  expect(await hungOn(await itemOf('Tool shed, again'))).toEqual([id]);
+  expect(await hungOn(await itemOf('Rakes and spades'))).toEqual([id]);
   expect((await spec(id)).state).toBe('waiting-owner');
 });
 
