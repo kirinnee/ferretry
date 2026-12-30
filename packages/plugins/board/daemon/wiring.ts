@@ -646,7 +646,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // A plan or a design that no item of its ferret shows: the ferret hears it once more, then the owner has a plain notice.
   const notShown = notShownWiring({
     ...{ asks, above, ferrets, note, warn: diagnostics.warn },
-    get: async id => await store.get(id),
+    // That the ferret was told is a note of the story, and a plain read brings the newest five alone.
+    get: async id => await store.get(id, { tail: 100 }),
     tell: async (ferret, text, key, task) => await tellFerret(ferret, text, key, { task, start: false }),
     nowMs: () => kernel.clock.nowMs(),
   });
