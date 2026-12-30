@@ -4,6 +4,7 @@ import { nearItems, nearRefusal } from '../../../daemon/lib/near.ts';
 import { topicRoutes } from '../../../daemon/lib/routes/topic-routes.ts';
 import type { TopicsContext } from '../../../daemon/lib/topics/context.ts';
 import { neighbourTopics } from '../../../daemon/lib/topics/neighbours.ts';
+import { openBeside } from '../../../daemon/lib/topics/open-beside.ts';
 import { othersTopics } from '../../../daemon/lib/topics/topic-writes.ts';
 import { TopicsService } from '../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../support/daemon/asks-db-rig.ts';
@@ -48,6 +49,8 @@ const copies = async (table: string, key: string, id: number, from: number, over
   if (!done.ok) throw new Error(JSON.stringify(done.error));
 };
 
+let own = '';
+
 beforeAll(async () => {
   rig = await asksRig({ now: () => NOW });
   const deps: TopicsContext['deps'] = {
@@ -74,6 +77,7 @@ beforeAll(async () => {
   });
   const first = jsonBody(made) as { id: string; topic: string };
   topic = first.topic;
+  own = first.id;
   const words = `'Fence ' || (n.i % 97) || 'a garden ' || (n.i % 13) || 'b word' || n.i`;
   const over = {
     title: words,
@@ -99,6 +103,19 @@ const looks: readonly (readonly [string, () => Promise<number>])[] = [
   [
     'the line that names the others',
     async () => (await neighbourTopics(ctx, LEAD, await othersTopics(ctx, LEAD))).count,
+  ],
+  [
+    'the list of what else is open',
+    async () =>
+      (
+        await openBeside(ctx, LEAD, {
+          id: own,
+          title: 'New wood for the garden fence',
+          type: 'got-it',
+          overview: [{ text: 'The boards are rotten.' }],
+          now: '> Which wood do we buy for the fence, and what does it cost?\n\nI ask two shops.',
+        })
+      )?.count ?? 0,
   ],
 ];
 const refusal = (open: Awaited<ReturnType<TopicsService['nearOpen']>>, card: string | undefined): number => {

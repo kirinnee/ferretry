@@ -61,6 +61,12 @@ interface Delivered {
   readonly text: string;
   /** A notice that waits for the ferret to run (`hold: true` in the payload): never starts it, from the first try, and says nothing on an item. */
   readonly hold: boolean;
+  /**
+   * The line that starts a stopped ferret before this message can reach it (an answer to the item its question stands with: `topics/standing-items.ts`). The
+   * message itself is another ferret's, and only the owner's or Ferretry's own may start one, so this line goes by itself and says nothing the owner said.
+   * Only with `at`, the time of the owner's act: a stop that came after it stays a stop.
+   */
+  readonly wake?: string;
   /** The ferret whose own message it is (a refused item handed on to its lead); absent, Ferretry's words in the owner's name. */
   readonly from?: string;
   /** When a `tell` was told (the clock of the service, written into its payload): the time a stop after it is compared with. Rows made before it have none. */
@@ -76,6 +82,7 @@ const readable = (payload: string): Delivered | undefined => {
       hold?: unknown;
       at?: unknown;
       from?: unknown;
+      wake?: unknown;
     } | null;
     if (typeof parsed?.ferret !== 'string' || typeof parsed.text !== 'string') return undefined;
     // A time that cannot be read is no time: the row is then as a row from before it was written.
@@ -84,6 +91,7 @@ const readable = (payload: string): Delivered | undefined => {
       ferret: parsed.ferret,
       text: parsed.text,
       hold: parsed.hold === true,
+      ...(typeof parsed.wake === 'string' && at !== undefined ? { wake: parsed.wake } : {}),
       ...(at === undefined ? {} : { at }),
       ...(typeof parsed.from === 'string' ? { from: parsed.from } : {}),
     };
@@ -174,6 +182,7 @@ export class OutboxDrainer {
         this.#goneLooks.delete(effect.effectId);
       }
       if (error instanceof AskFerretStoppedError && !target.hold) await this.#waits(effect, target);
+      if (error instanceof AskFerretStoppedError) await this.#wake(delivery, effect, target);
       if (
         !(error instanceof AskNotTypedError) &&
         !(error instanceof AskFerretGoneError) &&
@@ -216,6 +225,15 @@ export class OutboxDrainer {
     const completed = await store.db.complete(effect.effectId, effect.attempts);
     // `lease-lost`: another holder owns it now and its send carries the same id, so nothing more to do here.
     return completed.ok;
+  }
+
+  /** Starts the stopped ferret of a message that may not start it itself, within the same tries as an answer. Refused: looked at again with the message. */
+  async #wake(delivery: AskDelivery, effect: LeasedEffect, target: Delivered): Promise<void> {
+    if (target.wake === undefined || target.at === undefined || effect.attempts > START_TRIES) return;
+    // `tell:` in front: Board never reads it as the owner's word. The same id at every try: it is typed once.
+    await delivery
+      .send(target.ferret, target.wake, `tell:asks:wake:${effect.effectId}`, { mayStart: true, answeredAt: target.at })
+      .catch((): undefined => undefined);
   }
 
   /** The answer was typed but not confirmed: the item says so (once; the service reads its own lines). False when it could not be told. */
