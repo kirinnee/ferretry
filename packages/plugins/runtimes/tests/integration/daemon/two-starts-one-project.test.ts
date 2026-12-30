@@ -6,7 +6,7 @@ import { type FreshDaemon, startFreshDaemon } from '../../support/fresh-daemon.t
 
 /**
  * TWO FERRETS THE DAEMON STARTED ITSELF, in one registered folder (a REAL `fyd` on an empty home, the repository's fake `claude`, the REAL `fy`
- * with the bearer each ferret was given). Their records name the folder and no project; nothing is written into them by hand. The second is
+ * with the bearer each ferret was given). Their records carry the project of the folder the daemon wrote at the start; nothing is written into them by hand. The second is
  * told of the first one's topic and of its like item, and its own item goes on that topic. A third works in another project.
  */
 setDefaultTimeout(240_000);
@@ -136,12 +136,14 @@ beforeAll(async () => {
 afterAll(async () => await daemon?.stop());
 
 describe('two ferrets started in one registered folder', () => {
-  it('share its topics and are told of a like item, with no project in their records; one of another project does not', async () => {
+  it('share its topics and are told of a like item, and carry one project in their records; one of another project does not', async () => {
     const [amber, birch, cedar] = [await start(daemon.project), await start(daemon.project), await start(bakery)];
-    for (const id of [amber, birch, cedar])
-      expect(
-        JSON.parse(await readFile(join(daemon.home, 'state/ferrets', id, 'ferret.json'), 'utf8')),
-      ).not.toHaveProperty('projectId');
+    const stamp = async (id: string): Promise<unknown> =>
+      JSON.parse(await readFile(join(daemon.home, 'state/ferrets', id, 'ferret.json'), 'utf8')).projectId;
+    expect(await stamp(amber)).toEqual(expect.any(String));
+    expect(await stamp(birch)).toBe(await stamp(amber));
+    expect(await stamp(cedar)).toEqual(expect.any(String));
+    expect(await stamp(cedar)).not.toBe(await stamp(amber));
 
     const shop = await topic(amber, 'Second shop');
     const needs = /\b(A\d+)\b/u.exec(
