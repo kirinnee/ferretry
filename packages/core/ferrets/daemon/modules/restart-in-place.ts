@@ -245,9 +245,12 @@ export async function relaunchInPlace(
   if (!decision.proceed) {
     // EVERY REFUSAL IS COUNTED: the one write a refused Restart makes (the session's config and record are untouched).
     await ctx.refused(report, decision);
-    throw new SessionMoveError('refused', `${decision.reason}\n${ctx.preflight.summarize(report)}`, {
-      inflight: ctx.preflight.describe(report),
-    });
+    throw new SessionMoveError(
+      'refused',
+      `${decision.reason}\n${ctx.preflight.summarize(report)}`,
+      { inflight: ctx.preflight.describe(report) },
+      report.working,
+    );
   }
   const at = ctx.clock.now() as string;
   if (decision.forced)

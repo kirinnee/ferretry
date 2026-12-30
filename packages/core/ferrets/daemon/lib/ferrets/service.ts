@@ -2664,7 +2664,12 @@ export class FerretsService
     try {
       await this.ports.move(ferret, runtime, options);
     } catch (error) {
-      if (error instanceof SessionMoveError) return err({ code: error.failure, reason: error.message });
+      if (error instanceof SessionMoveError)
+        return err({
+          code: error.failure,
+          reason: error.message,
+          ...(error.atWork ? { atWork: true as const } : {}),
+        });
       if (error instanceof ApiError && error.code === 'plugin_unavailable')
         return err({ code: 'plugin_unavailable', reason: error.message });
       throw error;
