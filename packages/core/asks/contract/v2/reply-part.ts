@@ -327,7 +327,7 @@ function fenceRegions(
  */
 export function withoutOurParts(whole: string): string {
   const bare = splitFileList(whole).bare;
-  const text = bare.includes('\r') ? bare.replace(/\r\n?/gu, '\n') : bare;
+  const text = bare.includes('\r') ? bare.replace(/\r\n/gu, '\n') : bare;
   const regions = fenceRegions(text);
   const inside = (at: number): boolean => regions.some(region => at >= region.at && at < region.to);
   const kept: string[] = [];

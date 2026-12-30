@@ -101,6 +101,16 @@ describe("the chat's own stylesheet", () => {
     expect(line).toContain('max-width: 100%;');
   });
 
+  it('puts a foot that holds a reason (a chip) under the answer card across its whole width, so the card is never squeezed beside it', () => {
+    const under = rule(
+      css,
+      '.fy-message-user:has(> .fy-agenda-msg):has(> .fy-receipt-line > .fy-receipt-chip) > .fy-receipt-line',
+    );
+    expect(under).toContain('grid-column: 1 / -1;');
+    expect(under).toContain('grid-row: 2;');
+    expect(under).toContain('justify-content: flex-end;');
+  });
+
   it('keeps a send’s actions button 28px to look at and 44px to hit', () => {
     expect(rule(css, '.fy-receipt-line .fy-ledger-more')).toContain('height: 28px;');
     const hit = rule(css, '.fy-receipt-line .fy-ledger-more::after');
