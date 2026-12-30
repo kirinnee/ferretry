@@ -34,15 +34,20 @@ describe('a watch its ferret started for itself', () => {
     ]);
   });
 
-  test('a store that cannot be read is one warning, and the next look goes on', async () => {
+  test('a store that cannot be read, or that takes no source, is a warning, and the next look goes on', async () => {
     const r = itemsRig();
     r.world.watches.set('F1', watchFacts({ task: 'F1' }));
-    const { find } = r.port;
-    r.port.find = async () => {
+    const { find, registerSource } = r.port;
+    const down = () => {
       throw new Error('the store was down');
     };
+    r.port.registerSource = down;
     await r.items.reconcile();
-    expect([r.raised.length, r.warnings]).toEqual([0, ['the owner items could not be reconciled']]);
+    expect(r.warnings).toEqual(['the owner items could not be reconciled']);
+    r.port.registerSource = registerSource;
+    r.port.find = down;
+    await r.items.reconcile();
+    expect([r.raised.length, r.warnings.length]).toEqual([0, 3]);
     r.port.find = find;
     await r.items.reconcile();
     expect(r.raised).toHaveLength(1);
