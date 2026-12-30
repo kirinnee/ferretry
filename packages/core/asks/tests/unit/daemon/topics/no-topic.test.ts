@@ -180,7 +180,7 @@ describe('a new item while topics are off', () => {
     const made = (first as PromiseFulfilledResult<Made>).value;
     expect(String((second as PromiseRejectedResult).reason)).toContain(`This looks like ^${made.id}`);
     expect((await make(LEAD, { newItem: { reason: 'the other shed' } })).id).not.toBe(made.id);
-    await expect(make('f-other')).rejects.toThrow(`fy send ${LEAD} `);
+    await expect(make('f-other')).rejects.toThrow(`--same-as ${made.id} --reason`);
     expect((await make('f-other', { newItem: { reason: 'the shed of the neighbour' } })).id).not.toBe(made.id);
     await expect(
       r.topics.createAgenda('asks', { agenda: plain(), urgency: 1 } as never, { requestId: rid(), by: LEAD }),

@@ -194,8 +194,10 @@ export default implementCli(manifest, {
           if (!namesFile(raw)) return gone(oldAddRefusal(raw, await openTopics()));
           const read = readVerb('add', invocation);
           if (!read.ok) return refused(read.message);
-          const { file, newItem, reason, json } = read.flags;
-          return await topics(c => c.addItem(text(file), newItem === true, text(reason), json === true))(invocation);
+          const { file, newItem, sameAs, reason, json } = read.flags;
+          return await topics(c => c.addItem(text(file), newItem === true, text(reason), json === true, text(sameAs)))(
+            invocation,
+          );
         },
         'agenda answer <id> <text...>': goneVerb(
           `\`fy agenda answer\` is gone: answer the owner by rewriting the item, ${ANSWER_ON_ITEM}: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f`,
