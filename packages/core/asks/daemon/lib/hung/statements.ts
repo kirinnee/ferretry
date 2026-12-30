@@ -369,6 +369,7 @@ export interface HeldDb {
   readonly raiser: string;
   readonly raise_key: string | null;
   readonly closed_at: string | null;
+  readonly close_reason: string | null;
   readonly answered_by: string | null;
   readonly answer_json: string | null;
   readonly rests: number;
@@ -378,7 +379,7 @@ export interface HeldDb {
 
 /** What stands on an item, the open ones first, each half in the order it was asked; one more than `limit` says that there are more. */
 export const planHeld = (item: number, limit: number): Plan => ({
-  sql: `SELECT q.id, q.state, q.title, q.version, q.raiser, q.raise_key, q.closed_at, q.answered_by, q.answer_json,
+  sql: `SELECT q.id, q.state, q.title, q.version, q.raiser, q.raise_key, q.closed_at, q.close_reason, q.answered_by, q.answer_json,
           EXISTS (SELECT 1 FROM raise_keys r WHERE r.raiser = '${RESTS}' AND r.raise_key = CAST(q.id AS TEXT)) AS rests,
           (SELECT json_extract(p.value, '$.label') FROM ask_objects o, json_each(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.rounds[#-1].action.options') p
             WHERE o.ask_id = q.id AND p.type = 'object' AND json_extract(CASE WHEN p.type = 'object' THEN p.value END, '$.id') = json_extract(CASE WHEN json_valid(q.answer_json) THEN q.answer_json END, '$.choice') LIMIT 1) AS label
@@ -400,6 +401,13 @@ export const planHomeless: Plan = {
   sql: `SELECT DISTINCT f.ask_id AS id FROM raise_keys f JOIN asks q ON q.id = f.ask_id AND q.state = 'open'
         WHERE f.raiser = '${OFFERED}' AND NOT EXISTS (SELECT 1 FROM raise_keys o WHERE o.raiser = '${ON}' AND o.raise_key = CAST(f.ask_id AS TEXT))
           AND EXISTS (SELECT 1 FROM asks i WHERE i.from_ferret = substr(f.raise_key, 1, instr(f.raise_key, '/') - 1) AND i.state = 'open' AND i.kind = 'agenda' AND i.raised_by = 'agent' AND f.raise_key IN (${shown('i.id')})) LIMIT 100`,
+  params: [],
+};
+/** The open items that ask something themselves and show, in a tab, a plan that waits on them (`topics/one-press.ts`). */
+export const ASK_BESIDE: Plan = {
+  sql: `SELECT DISTINCT i.id FROM raise_keys f JOIN raise_keys o ON o.raiser = '${ON}' AND o.raise_key = CAST(f.ask_id AS TEXT)
+        JOIN asks i ON i.id = o.ask_id JOIN ask_objects b ON b.ask_id = i.id
+        WHERE f.raiser = '${OFFERED}' AND i.state = 'open' AND b.action = 'choice' AND instr(b.body_json, '"fromWork":"spec"') > 0 ORDER BY i.id DESC LIMIT 50`,
   params: [],
 };
 /** The offers whose question is over: an older program answered it. */

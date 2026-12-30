@@ -57,8 +57,10 @@ export interface StepUpCeremonyDependencies {
 
 export const stepUpCeremony =
   (deps: StepUpCeremonyDependencies) =>
-  async (daemon: DaemonConnection, act?: StepUpAct, subject?: StepUpSubject): Promise<void> => {
+  async (daemon: DaemonConnection, act?: StepUpAct, subject?: StepUpSubject, signal?: AbortSignal): Promise<void> => {
     const client = await deps.client(daemon);
+    // The gate aborts this when every request waiting for it has gone: it ends at the next step, and the browser's own sheet with it.
+    signal?.throwIfAborted();
     // THE MINUTE: this ceremony runs only after the person pressed the dialog that shows the act and what it is bound to, so inside
     // the minute of a recent passkey that press is the yes and no passkey sheet is raised. The daemon decides (refused outside the
     // minute, and for every act that always asks), and a refusal falls through to the passkey below.
@@ -66,7 +68,7 @@ export const stepUpCeremony =
       act !== undefined &&
       subject !== undefined &&
       seenPasskey(daemon.daemonId, Date.now()) &&
-      (await minuteConfirm(client, deps.origin, act, subject).then(
+      (await minuteConfirm(client, deps.origin, act, subject, signal).then(
         () => true,
         () => false,
       ))
@@ -76,16 +78,21 @@ export const stepUpCeremony =
     // decides whether that is allowed (only inside an open window): a refusal is the sentence shown, never a bypass.
     const options = await stepUpOptions(client, deps.origin, act, subject).catch(async (reason: unknown) => {
       if (!refusalWith(reason, 'no-passkey')) throw reason;
-      await addPasskeyCeremony(deps.credentials, client, deps.origin, undefined, daemon.daemonId);
+      await addPasskeyCeremony(deps.credentials, client, deps.origin, undefined, daemon.daemonId, signal);
       return await stepUpOptions(client, deps.origin, act, subject);
     });
+    signal?.throwIfAborted();
     const assertion = await browserResult(
       client,
       'step-up',
-      () => assertPasskey(deps.credentials, options),
+      () => assertPasskey(deps.credentials, options, undefined, signal),
       daemon.daemonId,
+      signal,
     );
-    await submitStepUp(client, assertion);
+    // The yes may arrive in the very moment the last asker left: then it is NOT posted (the post itself also takes the signal, so an
+    // abort between this line and the send stops it too). A post already sent is a proof the machine holds; nothing here can undo it.
+    signal?.throwIfAborted();
+    await submitStepUp(client, assertion, signal);
     passkeySeenAt.set(daemon.daemonId, Date.now());
   };
 
@@ -156,19 +163,33 @@ export async function addPasskeyCeremony(
   origin: string,
   supported?: boolean,
   daemonId?: string,
+  /**
+   * The caller's: when it aborts, the browser's sheets end and nothing more is begun. A passkey the browser has ALREADY made is always
+   * registered: the post that follows it takes no signal, so the machine never lacks a passkey the browser holds.
+   */
+  signal?: AbortSignal,
 ): Promise<PasskeyView> {
   return await registrations.run(daemonId ?? 'unscoped-passkey', async () => {
+    signal?.throwIfAborted();
     const options = await passkeyRegistrationOptions(client, origin);
     const confirm = options.confirm;
     const confirmation =
       confirm === undefined
         ? undefined
-        : await browserResult(client, 'register', () => assertPasskey(credentials, confirm, supported), daemonId);
+        : await browserResult(
+            client,
+            'register',
+            () => assertPasskey(credentials, confirm, supported, signal),
+            daemonId,
+            signal,
+          );
+    signal?.throwIfAborted();
     const registration = await browserResult(
       client,
       'register',
-      () => createPasskey(credentials, options, supported),
+      () => createPasskey(credentials, options, supported, signal),
       daemonId,
+      signal,
     );
     return await registerPasskey(client, { ...registration, ...(confirmation === undefined ? {} : { confirmation }) });
   });
@@ -218,11 +239,14 @@ async function browserResult<T>(
   ceremony: 'register' | 'step-up' | 'unlock',
   run: () => Promise<T>,
   daemonId?: string,
+  /** The caller left: the sheet that ended with it is no failure of the browser's, and nothing is reported. */
+  signal?: AbortSignal,
 ): Promise<T> {
   try {
     return await browserCeremonies.run(daemonId ?? 'unscoped-passkey', run);
   } catch (reason) {
-    if (reason instanceof PasskeyCeremonyError) reportPasskeyFailure(client, { ceremony, reason: reason.kind });
+    if (reason instanceof PasskeyCeremonyError && signal?.aborted !== true)
+      reportPasskeyFailure(client, { ceremony, reason: reason.kind });
     throw reason;
   }
 }

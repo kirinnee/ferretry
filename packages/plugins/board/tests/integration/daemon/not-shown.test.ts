@@ -29,6 +29,8 @@ const MINUTE = 60_000;
 const world = async (owner = LEAD, agenda = true) => {
   /** On which item each question stands; what each was raised with. */
   const on = new Map<string, string>();
+  /** The item every question stands on, and what that item asks itself. */
+  const shown: { item?: string; answers: readonly string[] } = { answers: [] };
   /** The questions that rest; who leads the thing of each now, as Asks was told. */
   const rests = new Set<string>();
   const led = new Map<string, { readonly ferret: string; readonly alsoOn?: readonly string[] }>();
@@ -61,7 +63,10 @@ const world = async (owner = LEAD, agenda = true) => {
             return async (id: string) => ({
               id,
               ...(metas.get(id)?.onItemOnly === true ? { onItemOnly: true } : {}),
-              ...(on.has(id) ? { on: on.get(id) } : {}),
+              ...(on.has(id) || shown.item !== undefined ? { on: on.get(id) ?? shown.item } : {}),
+              ...(id === shown.item
+                ? { action: { type: 'choice', options: shown.answers.map(label => ({ id: label, label })) } }
+                : {}),
               ...(rests.has(id) ? { rests: true } : {}),
             });
           if (name === 'leadsNow')
@@ -134,7 +139,7 @@ const world = async (owner = LEAD, agenda = true) => {
   const [question] = of('spec');
   if (question === undefined) throw new Error('nothing was asked');
   return {
-    ...{ ...base, id, on, rests, led, metas, notes, talk, question, later, words, stage, note },
+    ...{ ...base, id, on, shown, rests, led, metas, notes, talk, question, later, words, stage, note },
     /** The stand-in Asks counts its own time: what is asked from here on was asked `minutes` after the start. */
     askedAfter: (minutes: number) => {
       store.clock = minutes * 60;
@@ -199,6 +204,14 @@ describe('a plan no item shows', () => {
     };
     expect(await write('said again')).toStartWith(
       `The owner does NOT see it yet: no open item of yours names &${w.id}.`,
+    );
+    Object.assign(w.shown, { item: 'A900', answers: ['A map', 'A list'] });
+    expect(await write('said a third time')).toBe(
+      'The owner sees it now, with Approve, on the item ^A900: raise no second question about it.',
+    );
+    Object.assign(w.shown, { answers: ['Build it', 'No'] });
+    expect(await write('said a last time')).toContain(
+      'on the item ^A900, and that item asks "Build it" of its own beside it',
     );
     await w.host.stop();
   });

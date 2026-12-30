@@ -93,10 +93,10 @@ describe('conversation.reference-proof.pull', () => {
     off();
   });
 
-  it('opens beside the chat at the file and lines, old side too, never under a page laid over the chat', async () => {
+  it('opens beside the chat at the file and lines, old side too, also from an item laid over the chat', async () => {
     const { proof, opened } = await read();
     const inChat = { closest: () => null } as unknown as HTMLElement;
-    const over = { closest: () => ({}) } as unknown as HTMLElement;
+    const inItem = { closest: () => ({}) } as unknown as HTMLElement;
     const pull = { kind: 'pull', project: PROJECT, owner: 'Octo', name: 'demo', number: 7 } as const;
     expect(proof.here?.('octo/demo#7', ZOE, inChat)).toBe(true);
     expect(proof.here?.('octo/demo#7:src/a.ts:10-12', ZOE, inChat)).toBe(true);
@@ -106,9 +106,10 @@ describe('conversation.reference-proof.pull', () => {
       { ...pull, tab: 'files', at: { path: 'src/a.ts', line: 10, endLine: 12 } },
       { ...pull, tab: 'files', at: { path: 'src/a.ts', line: 4, side: 'left' } },
     ]);
-    expect(proof.here?.('octo/demo#7', ZOE, over)).toBe(false);
+    expect(proof.here?.('octo/demo#7', ZOE, inItem)).toBe(true);
+    expect(opened[3]).toEqual(pull);
     expect(proof.here?.('someone/else#7', ZOE, inChat)).toBe(false);
-    expect(opened).toHaveLength(3);
+    expect(opened).toHaveLength(4);
   });
 
   it('takes the words quoted under it along, also where its whole page opens', async () => {

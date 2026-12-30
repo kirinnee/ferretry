@@ -22,6 +22,7 @@
 
 import {
   isCarrierOutage,
+  TERMINAL_STATUSES,
   useChatScrollSlot,
   useDaemonControls,
   useDeviceSync,
@@ -305,7 +306,11 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     () => outboxAll.filter(entry => entry.daemonId === daemonId && entry.ferretId === ferretId),
     [outboxAll, daemonId, ferretId],
   );
-  const machineSends = useMemo(() => joinQueue(sends, queue, takenBackIds()), [sends, queue]);
+  const ferretStopped = status !== undefined && TERMINAL_STATUSES.has(status);
+  const machineSends = useMemo(
+    () => joinQueue(sends, queue, takenBackIds(), ferretStopped),
+    [sends, queue, ferretStopped],
+  );
   // What the machine's rows alone would show: this device's row stays, under the send id, until then.
   const machineShown = useMemo(() => machineShownIds(entries, machineSends, Date.now()), [entries, machineSends]);
   const machineLanded = useMemo(() => machineLandedIds(entries, machineSends, Date.now()), [entries, machineSends]);
@@ -324,7 +329,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     tick: settledTick,
     dismiss: dismissSends,
     setExpanded: expandSend,
-  } = useSendView(joinedSends);
+  } = useSendView(joinedSends, undefined, entries);
   /**
    * THE GROWING REPLY: the transcript's rows with the reply draft as the last assistant row while the transcript does not
    * cover it, and the message that covered it stamped with the draft's row id (`reply-draft.ts`). One call decides both, so the

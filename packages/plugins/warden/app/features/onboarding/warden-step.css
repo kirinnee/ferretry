@@ -127,3 +127,100 @@
 [data-warden-key-row] .fy-vs-body {
   padding-inline: 0;
 }
+
+/* The Jev key and the LLM Warden's three choices, under the cards. */
+.wd-key,
+.wd-llm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 60ch;
+  min-width: 0;
+}
+.wd-key__lead {
+  color: var(--fg);
+  font-weight: 600;
+  margin: 0;
+}
+.wd-key__line,
+.wd-llm__line {
+  color: var(--muted);
+  font-size: var(--font-size-meta, 0.875em);
+  line-height: var(--leading-base);
+  margin: 0;
+}
+.wd-key__line[data-tone='warn'],
+.wd-llm__line[data-tone='warn'] {
+  color: var(--warn);
+}
+.wd-key__line a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.wd-key__saved {
+  align-items: center;
+  color: var(--ok);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+.wd-key__form {
+  align-items: stretch;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wd-key__input {
+  flex: 1 1 14rem;
+  min-height: 44px;
+  min-width: 0;
+}
+.wd-llm__field {
+  color: var(--fg);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-meta, 0.875em);
+  gap: 4px;
+}
+.wd-llm__field select,
+.wd-llm__field input {
+  min-height: 44px;
+  min-width: 0;
+}
+.wd-step [data-warden-actions] {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+/* "What is sent?" folds the long words away behind one line. */
+.wd-key__sends summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: var(--font-size-meta, 0.875em);
+  min-height: 44px;
+  padding: 12px 0;
+}
+/* The demo is a small picture, not a box that pushes the key off a phone. */
+@media (max-width: 600px) {
+  .wd-demo {
+    min-height: 72px;
+  }
+}
+
+/* A price is never cut off: the shared card keeps two lines, these cards let the sentence and its price wrap whole. */
+.wd-step .fy-cl__value {
+  -webkit-line-clamp: unset;
+  display: block;
+  line-clamp: unset;
+  overflow: visible;
+}
+
+/* The frame's footer, and after a refused press its note, stand over the end of the page: the last line and the last button must be
+   able to scroll clear of both. The room is always there (the passkey line sits behind the footer at 390); a refusal adds the note's height. */
+.wd-step__room {
+  min-height: 6rem;
+}
+.wd-step__room[data-refused] {
+  min-height: 12rem;
+}
