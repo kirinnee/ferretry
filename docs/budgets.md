@@ -290,7 +290,7 @@ The budget check runs on its **own timer**, not the Warden sweep, so it holds wi
 
 **The check never hangs.** One step a minute, and every wait inside it has a time limit on the kernel's clock, so one thing that never
 answers can never hold the next minute (a second call used to join the running one, so a stuck wait stopped every later minute until a
-restart). The limits are numbers with a reason: a polite stop takes at most about 12 s today (5 s of grace for the session to end by itself,
+restart). The limits are numbers with a reason: a polite stop takes at most about 12 s today (5 s of grace for the CLI to leave by itself, spent only by one that does not,
 then two steps of 2 s for what is left of its tree), so a stop gets 20 s; the configuration 5 s; the measure 15 s as a whole; the publish
 10 s; no new stop of a login starts after 20 s; every wait is cut to what is left of the step, which ends before 58 s whatever answers. The step runs in this order:
 

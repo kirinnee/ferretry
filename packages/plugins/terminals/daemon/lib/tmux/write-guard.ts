@@ -16,6 +16,11 @@ export interface WriteGuard {
    * not count. Unlike `onScreen`, a row may hold a comma or any other character the format language owns: they are escaped.
    */
   readonly onScreenRows?: readonly string[];
+  /**
+   * The words one row must BEGIN with when the write runs, for a row that carries something else at its far side (two blanks or more away): the row
+   * ends there, or a gap follows. A sentence that merely goes on after the words is not such a row.
+   */
+  readonly onScreenRowStart?: string;
 }
 
 /** A name tmux may safely compare in a format string. */
@@ -28,11 +33,13 @@ const SEARCHABLE_ROW = /^(?=.*\S)\P{Cc}{1,200}$/u;
 /** The edge of a dialog's row: blanks, and the box side a bordered dialog draws. */
 const ROW_EDGE = '[[:space:]│|]*';
 
-/** A row as one anchored regular expression for `#{C/r:...}`, its regex and format characters escaped. */
-function wholeRowSearch(row: string): string {
-  const pattern = `^${ROW_EDGE}${row.replace(/[\\^$.|?*+()[\]{}]/gu, '\\$&')}${ROW_EDGE}$`;
-  return `#{C/r:${pattern.replace(/[#,}]/gu, '#$&')}}`;
-}
+/** One anchored regular expression for `#{C/r:...}`: the row's regex characters escaped, then the format's. */
+const rowSearch = (row: string, end: string): string =>
+  `#{C/r:${`^${ROW_EDGE}${row.replace(/[\\^$.|?*+()[\]{}]/gu, '\\$&')}${end}$`.replace(/[#,}]/gu, '#$&')}}`;
+
+const wholeRowSearch = (row: string): string => rowSearch(row, ROW_EDGE);
+/** Two blanks at least, then anything; or nothing at all. */
+const rowStartSearch = (row: string): string => rowSearch(row, '([[:space:]]*|[[:space:]][[:space:]].*)');
 
 /** Compare and enqueue in the same tmux command; a refused predicate writes nothing. */
 export function guardedWriteArguments(paneId: string, guard: WriteGuard, write: string): readonly string[] | undefined {
@@ -45,6 +52,7 @@ export function guardedWriteArguments(paneId: string, guard: WriteGuard, write: 
     guard.cursorRow < 0 ||
     (guard.onScreen ?? []).some(text => !SEARCHABLE_TEXT.test(text)) ||
     (guard.onScreenRows ?? []).some(row => !SEARCHABLE_ROW.test(row)) ||
+    (guard.onScreenRowStart !== undefined && !SEARCHABLE_ROW.test(guard.onScreenRowStart)) ||
     (guard.session !== undefined && !PINNABLE_COMMAND.test(guard.session)) ||
     (guard.sessionCreated !== undefined && (!Number.isSafeInteger(guard.sessionCreated) || guard.sessionCreated <= 0))
   )
@@ -59,6 +67,7 @@ export function guardedWriteArguments(paneId: string, guard: WriteGuard, write: 
     ...(guard.sessionCreated === undefined ? [] : [`#{==:#{session_created},${guard.sessionCreated}}`]),
     ...(guard.onScreen ?? []).map(text => `#{C:${text}}`),
     ...(guard.onScreenRows ?? []).map(wholeRowSearch),
+    ...(guard.onScreenRowStart === undefined ? [] : [rowStartSearch(guard.onScreenRowStart)]),
   ].reduce((left, right) => `#{&&:${left},${right}}`);
   return ['if-shell', '-F', '-t', paneId, condition, write, `display-message -p ${GUARD_REFUSED}`];
 }
