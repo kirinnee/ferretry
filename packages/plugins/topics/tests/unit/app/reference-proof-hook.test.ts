@@ -69,17 +69,17 @@ describe('conversation.reference-proof.topic', () => {
     expect(proof.href?.('A3', { ferret: 'zoe' })).toBeUndefined();
   });
 
-  it('is shown beside the chat the words are in, never from a page laid over it, nor with no chat', async () => {
+  it('is shown beside the chat the words are in, also from an item over it; where the column is not in sight, or with no chat, it is not', async () => {
     const shown: unknown[] = [];
     const { proof } = await wanted(['A12'], at => shown.push(at) > 0);
-    const over = { closest: () => ({}) } as unknown as HTMLElement;
-    const inChat = { closest: () => null } as unknown as HTMLElement;
-    expect(proof.here?.('A12', { ferret: 'zoe' }, inChat)).toBe(true);
+    const inItem = { closest: () => ({}) } as unknown as HTMLElement;
+    expect(proof.here?.('A12', { ferret: 'zoe' }, inItem)).toBe(true);
     expect(shown).toEqual([{ daemon: 'd1', ferret: 'zoe', topic: 'A12' }]);
-    expect(proof.here?.('A12', { ferret: 'zoe' }, over)).toBe(false);
-    expect(proof.here?.('A12', {}, inChat)).toBe(false);
-    expect(proof.here?.('A3', { ferret: 'zoe' }, inChat)).toBe(false);
+    expect(proof.here?.('A12', {})).toBe(false);
+    expect(proof.here?.('A3', { ferret: 'zoe' })).toBe(false);
     expect(shown).toHaveLength(1);
+    const { proof: nowhere } = await wanted(['A12'], () => false);
+    expect(nowhere.here?.('A12', { ferret: 'zoe' })).toBe(false);
   });
 
   it('reads a topic again when the machine says it changed', async () => {

@@ -34,6 +34,7 @@ Servers only (it starts daemons, tmux servers and real programs): never run it o
 | 2    | the first message, N times quiet and N busy, and the daemon killed (`kill -9`) before the first task is typed |
 | 3    | messages 0 / 2 / 5 / 8 s after a helper starts                                                                |
 | 6    | stop and resume                                                                                               |
+| 6b   | a stop at its prompt, with words in its box, over a dialog, at work, with a job behind it, and while it hangs |
 | 9    | update the daemon's build in the middle of a turn: its tools and its queue still work                         |
 | 10   | the ferret's own `fy` with ANOTHER `fy` first in its shell                                                    |
 | 11   | the profile's rules, tool, skill and forbidden command reach the program                                      |

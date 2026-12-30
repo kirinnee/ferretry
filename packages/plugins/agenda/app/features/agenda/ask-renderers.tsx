@@ -25,6 +25,7 @@
 
 import type { ReactNode } from 'react';
 import type { AskFull, AskRow } from '../../../contract/index.ts';
+import { signInProblemKey } from '@ferretry/core-asks/contract/v2';
 import { ferretOf } from '../../lib/ask-answer.ts';
 import { type FerretName, ferretLabel } from '../../lib/ferret-names.ts';
 import { RendererView } from '../../shell.ts';
@@ -98,6 +99,37 @@ const slotFor = (
   if (raiser !== 'mcp') return slot;
   if (raiseKey.startsWith(MCP_REPO_FILES_PREFIX)) return 'plan';
   return raiseKey.startsWith(MCP_EVENING_PREFIX) ? slot : undefined;
+};
+
+/** The problem key of the Request Logins raises for the sign-ins that end soon (`ask-ahead.ts`). */
+const AHEAD_PROBLEM = signInProblemKey('renewals', 'machine');
+
+/** A page of Settings an item of the program can lead to. */
+export type WayPage = 'logins' | 'warden';
+
+/** The raise keys of Logins' quiet lines about automatic moves, and the pages each one speaks of (the moves line may carry the sentence about jobs too). */
+const MOVES_WAYS: Readonly<Record<string, readonly WayPage[]>> = {
+  'logins.moves-allowed': ['logins', 'warden'],
+  'logins.moves-jobs': ['warden'],
+  'logins.moves-stop-jobs': ['warden'],
+};
+
+/**
+ * THE PAGES OF SETTINGS THAT AN ITEM THE PROGRAM RAISED IS ABOUT, decided by who raised it and its key and by nothing in its words: a row's raiser is the
+ * plugin's own (a ferret cannot write it), and a ferret's item of the same words has none. Logins' lines about moves, by their exact key, and the sign-in
+ * it asks for ahead of time: it has no raise key, so the mark is the Request's own problem key ({@link AHEAD_PROBLEM}), read with the item; a keyless item
+ * of Logins of another sort has none. It names no single login anywhere but in its text, so its way is to the list.
+ */
+export const waysOf = (ask: {
+  readonly raiser?: string | undefined;
+  readonly raisedBy?: string | undefined;
+  readonly raiseKey?: string | null | undefined;
+  /** `request.problemKey` of the item's read, when it is a Request. */
+  readonly problemKey?: string | undefined;
+}): readonly WayPage[] => {
+  if (ask.raiser !== 'logins' || ask.raisedBy !== 'daemon') return [];
+  if (ask.raiseKey === undefined || ask.raiseKey === null) return ask.problemKey === AHEAD_PROBLEM ? ['logins'] : [];
+  return MOVES_WAYS[ask.raiseKey] ?? [];
 };
 
 /** An input request's id: 32 hex digits, the id the input form routes by. */
