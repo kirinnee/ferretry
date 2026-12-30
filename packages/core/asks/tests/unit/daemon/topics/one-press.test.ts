@@ -143,6 +143,20 @@ describe('the item shows the plan and asks nothing but "Build it" or a no', () =
   });
 });
 
+test.each(['Yes build it', 'Build that', 'Build it!', 'build this'])('the label "%s" is the same question', async label => {
+  await plan();
+  const id = await write({ options: [{ label }, { label: 'No, thanks' }], recommended: label });
+  await topics.onePressAll();
+  expect((await read(id)).action.type).toBe('got-it');
+});
+
+test('"Build later" is another question: it stays, and nothing is said', async () => {
+  await plan();
+  const id = await write({ options: [{ label: 'Build later' }, { label: 'No' }], recommended: 'Build later' });
+  expect(await topics.onePress(id)).toEqual({});
+  expect((await read(id)).action.type).toBe('choice');
+});
+
 describe('in doubt the question stays, and its ferret is told', () => {
   const kept: readonly (readonly [string, Record<string, unknown>])[] = [
     ['it only names the task', { tabs: 'not-needed', links: { tasks: ['F1'], artifacts: [] } }],
