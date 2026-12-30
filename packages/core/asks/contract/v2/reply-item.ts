@@ -147,7 +147,7 @@ export function itemOfRound(
   id: string,
   title: string,
   agenda: AgendaOfRound,
-  page?: Pick<ItemPageBody, 'overview' | 'need' | 'basis' | 'around' | 'idea' | 'leftOut'> | undefined,
+  page?: Pick<ItemPageBody, 'overview' | 'need' | 'basis' | 'around' | 'idea' | 'leftOut' | 'type'> | undefined,
 ): ReplyItem {
   const action = agenda.rounds.at(-1)?.action;
   const need = itemWords({
@@ -156,7 +156,7 @@ export function itemOfRound(
     context: agenda.context,
     page,
   }).need;
-  const ask = need ?? needOf(agenda.whereWeAre) ?? title;
+  const ask = need ?? needOf(agenda.whereWeAre, action?.type) ?? title;
   const questions: readonly ReplyQuestion[] =
     action?.type === 'choice'
       ? [{ question: ask, choices: action.options.map(option => ({ id: option.id, label: option.label })) }]

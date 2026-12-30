@@ -253,7 +253,7 @@ export interface AsksApiV2 {
     limit: number,
   ): Promise<OpenTaskLinks>;
   /**
-   * The items of a ferret that are asked with another ferret's open one (`fy agenda add --same-as`): none is open itself, and each waits for the owner until
+   * The items of a ferret that are asked with another ferret's open one (an older build joined them): none is open itself, and each waits for the owner until
    * they answer there. Whoever asks whether a ferret has something open asks this too. Absent on a build that knows no such join.
    */
   standingItems?(ferret: string): Promise<readonly AskId[]>;

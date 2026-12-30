@@ -164,7 +164,9 @@ export function topicRoutes(
       { requestId, by },
       { near: checks, ...(topicsOff ? { topicsOff: true as const } : {}) },
     );
-    return { ...made, ...(await pressed(by, made.id)) };
+    const press = await pressed(by, made.id);
+    const hint = [press.hint, made.hint].filter(each => each !== undefined).join('\n');
+    return { ...made, ...press, ...(hint === '' ? {} : { hint }) };
   };
 
   return {

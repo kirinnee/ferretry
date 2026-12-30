@@ -123,36 +123,17 @@ describe('a lead that stopped', () => {
     expect(await topics.unjoinTopic('nora', left)).toMatchObject({ undone: true });
   });
 
-  test('its open item is joined into one of the living lead: it stays open, both name each other', async () => {
-    const [theirs, mine] = [await itemOf('zeus', await topicOf('zeus')), await itemOf('nora', await topicOf('nora'))];
-    facts.zeus = stopped(71);
-    expect(await refusal(topics.joinItems('nora', mine, { from: [theirs], why: 'one garden' }))).toContain(
-      'is stopped',
-    );
-    facts.zeus = stopped(73);
-    await topics.joinItems('nora', mine, { from: [theirs], why: 'one garden' });
-    expect(await stateOf(theirs)).toBe('open');
-    expect(await stateOf(mine)).toBe('open');
-  });
-
-  test('its unanswered question is not closed by a join that says both ask the same; it, a ferret above it and the owner may', async () => {
+  test('its item stays its own, however long it is stopped or ended; its topic still closes, with the question gone by the owner', async () => {
     const left = await topicOf('zeus');
-    const noras = await topicOf('nora');
-    const mine = await itemOf('nora', noras);
+    const [question, mine] = [await itemOf('zeus', left), await itemOf('nora', await topicOf('nora'))];
     const joinSame = async (by: string, from: AskId) =>
       await topics.joinItems(by, mine, { from: [from], why: 'the same question', same: true });
-    const question = await itemOf('zeus', left);
-    facts.zeus = stopped(1_000);
-    const answer = await joinSame('nora', question);
-    expect(answer.joined).toEqual([]);
-    expect(JSON.stringify(answer)).toContain('is not answered yet and Name-zeus can be started again: it stays open');
-    expect(JSON.stringify(answer)).not.toContain('--same');
+    for (const facted of [stopped(71), stopped(73), stopped(1_000), { ended: true, project: 'garden' }]) {
+      facts.zeus = facted;
+      expect(await refusal(joinSame('nora', question))).toContain('an item belongs to its ferret');
+    }
     expect(await stateOf(question)).toBe('open');
-    expect((await rig.store().ask(Number(question.slice(1))))?.waiting).toBe('owner');
-    // It went along to the topic of the other, and keeps that one open now.
-    expect(await topics.closeTopic('nora', left, 'nothing stands on it')).toEqual({ closed: true });
-    expect(await refusal(topics.closeTopic('nora', noras, 'x'))).toContain('holds an open question of Name-zeus');
-    // The owner says it themselves: closed as ever.
+    // The owner says it themselves.
     expect(await joinSame('host', question)).toMatchObject({ joined: [question] });
     // A ferret above it, for its helper.
     facts.pip = living({ parent: 'nora' });
@@ -324,10 +305,10 @@ test('a question that an Undo opened again after its ferret had ended for good k
   const [question, mine] = [await itemOf('zeus', left), await itemOf('nora', await topicOf('nora'))];
   facts.zeus = { ended: true, project: 'garden' };
   const same = async () =>
-    await topics.joinItems('nora', mine, { from: [question], why: 'the same question', same: true });
+    await topics.joinItems('host', mine, { from: [question], why: 'the same question', same: true });
   expect(await same()).toMatchObject({ joined: [question] });
   expect(await stateOf(question)).not.toBe('open');
-  expect(await topics.unjoinItem('nora', question)).toMatchObject({ undone: true });
+  expect(await topics.unjoinItem('host', question)).toMatchObject({ undone: true });
   expect(await stateOf(question)).toBe('open');
   for (const act of [() => topics.closeTopic('nora', left, 'x'), () => topics.deleteTopic('nora', left, 'x')])
     expect(await refusal(act())).toContain(
@@ -347,18 +328,6 @@ test('a question that an Undo opened again after its ferret had ended for good k
   // Joined again and the topic closed: an Undo now opens the question on a closed topic, and it waits for the owner all the same.
   await same();
   expect(await topics.closeTopic('nora', left, 'nothing stands on it')).toEqual({ closed: true });
-  expect(await topics.unjoinItem('nora', question)).toMatchObject({ undone: true });
+  expect(await topics.unjoinItem('host', question)).toMatchObject({ undone: true });
   expect(await listed()).toContain(question);
-});
-
-test('a topic that looks like one of a stopped ferret: the words say so, and never to write to it', async () => {
-  const title = `Bench ${sign()} ${sign()}`;
-  const make = async (by: string) =>
-    await topics.createTopic('asks', { topic: { title, premise: title, tabs: [] } }, meta(by));
-  facts.zeus = living();
-  await make('zeus');
-  facts.zeus = stopped(1);
-  const said = await refusal(make('nora'));
-  expect(said).toContain("it is zeus's, who is stopped");
-  expect(said).not.toContain('fy send');
 });

@@ -1,7 +1,6 @@
 /**
- * A LEAD'S OWN QUESTION THAT STANDS WITH ANOTHER LEAD'S. Two leads of one project ask the owner the same thing; the second gives its question up in
- * favour of the first (`fy agenda merge A9 --into A7 --same`), so the owner is asked once. Its item closes like any joined one, and its `tidy` fact
- * says that it stands: `stands: { heard }`, no table and no column (an older build keeps the key and tells only the ferret of the other item).
+ * A QUESTION OF ONE FERRET THAT AN OLDER BUILD JOINED INTO ANOTHER FERRET'S. No new one is made: an item belongs to its ferret. What stands so is answered to both
+ * until it is over. Its item is closed like any joined one, and its `tidy` fact says that it stands: `stands: { heard }`.
  *
  *  - THE ANSWER REACHES BOTH. Whatever the owner says on an item is one `deliver` row of the outbox, and there are two commits that write one
  *    (`service.ts`). {@link besideTheAnswer} adds the message for each standing ferret to that same commit, whatever road the answer took.
@@ -12,17 +11,10 @@
  *    no answer to it ({@link standsWith}).
  *  - The first answer, or that the owner puts it away, ends the standing. A line they add to that answer is told too. What they ask back is told, and it goes on standing.
  *  - `heard` is the number of the newest act the standing ferret heard of (`ask_acts.seq`, which only grows). What it did not hear yet (an older build
- *    took the answer) is told by the pass (`standing-pass.ts`), which also opens the question again when the other is closed without an answer.
+ *    took the answer) is told by the pass (`reopen-pass.ts`), which also opens the question again when the other is closed without an answer.
  */
 import type { Statement } from '@ferretry/kernel/worker-db';
-import {
-  answeredInChat,
-  askReference,
-  isOwner,
-  saysHeavy,
-  titleSaysHeavy,
-  withoutQuestionBackLine,
-} from '../../../contract/v2/index.ts';
+import { answeredInChat, askReference, isOwner, withoutQuestionBackLine } from '../../../contract/v2/index.ts';
 import { planOpenActs } from '../hung/statements.ts';
 import type { AsksStorePort } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
@@ -34,15 +26,11 @@ import { type TidyFact, tidyFactsOf } from './tidy.ts';
 
 /** Behind the mark of a joined item (`joined:<instant>`) while its question stands: what the pass looks for. */
 const STANDS = '+stands';
-export const standsMark = (at: string): string => `joined:${at}${STANDS}`;
 /** Which marks the pass reads. */
 export const STANDS_MARKS = `joined:%${STANDS}`;
 
 /** The longest chain that is followed, as for every join. */
 const MAX_CHAIN = 16;
-/** The most questions that may stand with one item: each is a tab the owner reads. */
-export const MAX_STANDING = 3;
-
 export interface StandingItem {
   readonly id: number;
   readonly ferret: string;
@@ -108,7 +96,7 @@ async function stoodOn(store: AsksStorePort, end: number): Promise<readonly Stan
  * Whether an answer on an item gives no right, by the one rule for what may be answered in a chat: no Request, no question of the program, none a yes
  * hangs on.
  */
-export const givesNoRight = async (store: AsksStorePort, row: AskDb, object: ObjectDb): Promise<boolean> =>
+const givesNoRight = async (store: AsksStorePort, row: AskDb, object: ObjectDb): Promise<boolean> =>
   row.kind === 'agenda' &&
   answeredInChat({
     raisedBy: row.raised_by,
@@ -118,43 +106,19 @@ export const givesNoRight = async (store: AsksStorePort, row: AskDb, object: Obj
     acts: (await store.one<{ n: number }>(planOpenActs(row.id)))?.n ?? 0,
   });
 
-export type PlainKind = 'asks' | 'tells';
+type PlainKind = 'asks' | 'tells';
 
 /** The one rule for which goes with which. `theirs` is `undefined` when that one is no plain item (any more). */
-export const standsWith = (mine: PlainKind, theirs: PlainKind | undefined): boolean =>
+const standsWith = (mine: PlainKind, theirs: PlainKind | undefined): boolean =>
   theirs === 'asks' || (theirs === 'tells' && mine === 'tells');
 
 /** What a plain item of a ferret does: it asks something, or it only tells and waits for a Got it. `undefined`: an answer to it gives a right. */
-export async function plainKind(store: AsksStorePort, row: AskDb, object: ObjectDb): Promise<PlainKind | undefined> {
+async function plainKind(store: AsksStorePort, row: AskDb, object: ObjectDb): Promise<PlainKind | undefined> {
   const { rounds, page } = JSON.parse(object.body_json) as StoredAgenda;
   const last = rounds.at(-1);
   if (last === undefined || !(await givesNoRight(store, row, object))) return undefined;
   return asksTheOwner(last.action, page) ? 'asks' : 'tells';
 }
-
-/**
- * What follows a Got it, read by what it DOES: "Then I buy it" and "Then I pay the invoice" are a silent yes; "cost", "fee" and "bill" are only the subject
- * ("I can work out a cost per order").
- */
-const gotItDoes = (after: string): boolean => titleSaysHeavy(after) || /\b(?:pays?|charges?)\b/iu.test(after);
-
-/**
- * Whether an answer to it is about money, deleting something or going public: what follows and the options by the one rule of words
- * the chat has (`saysHeavy`), the title of a question by `titleSaysHeavy`. Of one that only tells what follows its Got it is read, by {@link gotItDoes}; its
- * title is not, beside another that tells.
- */
-export const isHeavy = (
-  row: Pick<AskDb, 'title'>,
-  { rounds, page }: Pick<StoredAgenda, 'rounds' | 'page'>,
-): boolean => {
-  const last = rounds.at(-1);
-  if (last === undefined) return false;
-  if (!asksTheOwner(last.action, page)) return gotItDoes(last.after);
-  const options = last.action.type === 'choice' ? last.action.options : [];
-  return (
-    saysHeavy([last.after, ...options.flatMap(option => [option.label, option.detail])]) || titleSaysHeavy(row.title)
-  );
-};
 
 /**
  * Moves the number of a standing question on: to this act, or to the newest of an item, and no act before it is told again. It names the number it read, so of two
@@ -190,7 +154,7 @@ export const heardUpTo = (
 /** What the owner did there: answered it, put it away, asked something back, or added a line to an answer. */
 export type SaidThere = 'answered' | 'away' | 'back' | 'more';
 
-export const NEWEST_ACT = 'SELECT coalesce(max(seq), 0) AS n FROM ask_acts WHERE ask_id = ? LIMIT 1';
+const NEWEST_ACT = 'SELECT coalesce(max(seq), 0) AS n FROM ask_acts WHERE ask_id = ? LIMIT 1';
 
 interface Outgoing {
   readonly effectId: string;

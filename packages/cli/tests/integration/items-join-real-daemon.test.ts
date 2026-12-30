@@ -86,8 +86,8 @@ describe('fy agenda merge, as two leads, a helper and the owner', () => {
     expect(answered.status, answered.text).toBe(200);
 
     for (const [who, args, said] of [
-      ['j2', [from, '--into', into, '--why', 'one garden'], 'belongs to another lead'],
-      ['j1', [theirs, '--into', into, '--why', 'one garden'], 'belongs to another lead'],
+      ['j2', [from, '--into', into, '--why', 'one garden'], 'belongs to its ferret'],
+      ['j1', [theirs, '--into', into, '--why', 'one garden'], 'belongs to its ferret'],
       ['j3', [from, '--into', into, '--why', 'one garden'], 'ask your lead'],
       ['j1', [from, '--into', into], 'say why'],
       ['j1', ['A999', '--into', into, '--why', 'one garden'], 'not found'],
