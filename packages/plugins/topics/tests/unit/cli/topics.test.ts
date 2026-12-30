@@ -320,6 +320,7 @@ describe('fy topic ls inside a ferret', () => {
               line({ kind: 'joined', into: 'A4', why: 'same work' }),
               line({ ask: 'A12', title: 'Pick a date', what: 'item', kind: 'joined', into: 'A13', byName: 'Hera' }),
               line({ ask: 'A5', title: 'Old plans', why: 'all done' }),
+              line({ ask: 'A6', title: 'Wrong start', kind: 'deleted' }),
             ],
             more: 4,
           },
@@ -333,6 +334,7 @@ describe('fy topic ls inside a ferret', () => {
           "#T9 'Shed roof' joined into #T4 by Zeus: same work",
           "^A12 'Pick a date' joined into ^A13 by Hera",
           "#T5 'Old plans' closed by Zeus: all done",
+          "#T6 'Wrong start' deleted by Zeus",
           'and 4 more',
         ].join('\n'),
       );

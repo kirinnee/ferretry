@@ -28,6 +28,7 @@ let topics: TopicsService;
 let now = START;
 let facts: Record<string, Facts> = {};
 let told: Told[] = [];
+let failTell = false;
 const clock = { now: () => new Date(now).toISOString() };
 const stopped = (hours: number, more: Partial<Facts> = {}): Facts => ({
   ended: false,
@@ -50,13 +51,17 @@ beforeAll(async () => {
     nameOf: async ferret => `Name-${ferret}`,
     ferretFacts: async ferret => facts[ferret],
     projectOf: async ferret => facts[ferret]?.project,
-    tell: async (ferret, text, sendId) => void told.push({ ferret, text, sendId }),
+    tell: async (ferret, text, sendId) => {
+      if (failTell) throw new Error('the outbox is down');
+      told.push({ ferret, text, sendId });
+    },
   });
 });
 beforeEach(() => {
   now = START;
   facts = { nora: living() };
   told = [];
+  failTell = false;
 });
 afterAll(async () => await rig.dispose());
 
@@ -145,20 +150,20 @@ describe('what the ferret reads when it runs again (GET /v1/tidy?ferret=)', () =
     };
 
   test('only what OTHER ferrets did to its own things, five newest, the rest counted; what was taken back is gone', async () => {
-    facts.zeus = stopped(73);
+    facts.hermes = stopped(73);
     facts.mara = stopped(73);
     const made: AskId[] = [];
     for (let each = 0; each < 12; each += 1) {
-      const left = await topicOf('zeus');
+      const left = await topicOf('hermes');
       made.push(left);
       now += 1000;
       await topics.closeTopic('nora', left, 'nobody leads it');
     }
     // The owner's own close of one of its topics has its own line: not in this block. A topic of another ferret is not its.
-    await topics.closeTopic('host', await topicOf('zeus'), undefined);
+    await topics.closeTopic('host', await topicOf('hermes'), undefined);
     now += 1000;
     await topics.closeTopic('nora', await topicOf('mara'), 'tidy');
-    const first = await read('zeus', 'zeus');
+    const first = await read('hermes', 'hermes');
     // The page's own reader takes an answer that carries the count.
     expect(TidyLinesSchema.safeParse(first).success).toBe(true);
     expect(first.lines).toHaveLength(5);
@@ -167,19 +172,30 @@ describe('what the ferret reads when it runs again (GET /v1/tidy?ferret=)', () =
     // Newest first, and an Undo takes a line away.
     expect(first.lines[0]?.ask).toBe(made[11]);
     await topics.openTopic('nora', made[11] as AskId);
-    expect((await read('zeus', 'zeus')).lines[0]?.ask).toBe(made[10]);
+    expect((await read('hermes', 'hermes')).lines[0]?.ask).toBe(made[10]);
   });
 
   test('a ferret asks for itself or those below it; another’s is answered with nothing; an act 20 days ago still stands, 31 days ago it is gone', async () => {
-    facts.zeus = stopped(73, { parent: 'nora' });
+    facts.iris = stopped(73, { parent: 'nora' });
     facts.mara = living();
-    await topics.closeTopic('nora', await topicOf('zeus'), 'x');
-    expect((await read('zeus', 'zeus')).lines).toHaveLength(1);
-    expect((await read('zeus', 'nora')).lines).toHaveLength(1);
-    expect(await read('zeus', 'mara')).toEqual({ lines: [], more: 0 });
+    await topics.closeTopic('nora', await topicOf('iris'), 'x');
+    expect((await read('iris', 'iris')).lines).toHaveLength(1);
+    expect((await read('iris', 'nora')).lines).toHaveLength(1);
+    expect(await read('iris', 'mara')).toEqual({ lines: [], more: 0 });
     now += 20 * 24 * HOUR;
-    expect((await read('zeus', 'zeus')).lines).toHaveLength(1);
+    expect((await read('iris', 'iris')).lines).toHaveLength(1);
     now += 11 * 24 * HOUR;
-    expect(await read('zeus', 'zeus')).toEqual({ lines: [], more: 0 });
+    expect(await read('iris', 'iris')).toEqual({ lines: [], more: 0 });
+  });
+});
+
+describe('a failure to tell', () => {
+  test('never undoes the close: the topic is closed all the same', async () => {
+    facts.zeus = stopped(73);
+    failTell = true;
+    const left = await topicOf('zeus');
+    expect(await topics.closeTopic('nora', left, 'nobody leads it')).toEqual({ closed: true });
+    expect(await stateOf(left)).toBe('archived');
+    expect(told).toEqual([]);
   });
 });
