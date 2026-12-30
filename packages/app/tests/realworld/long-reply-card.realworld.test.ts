@@ -38,12 +38,6 @@ const fields = [0, 1, 2].map(q => ({
   name: `Bed ${q + 1}`,
   options: LABELS(q).map(label => ({ label })),
 }));
-label
-  .toLowerCase()
-  .normalize('NFKD')
-  .replaceAll(/[^a-z0-9]+/gu, '-')
-  .replaceAll(/^-+|-+$/gu, '')
-  .slice(0, 36);
 const item: ReplyItem = {
   id: 'A21',
   title: 'Plan the watering for every bed of the garden',
