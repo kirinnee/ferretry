@@ -41,6 +41,7 @@ import {
   noticeRecipient,
   nudgeTarget,
 } from '../board/index.ts';
+import type { Task } from '../../../contract/index.ts';
 import { GitHubWatcher, type GitHubWatcherPorts, type WatchSleep } from './watcher.ts';
 import { UnfiledRefiler, type UnfiledRefilerPorts } from './unfiled.ts';
 
@@ -53,6 +54,8 @@ export interface GithubWatchNeeds {
   /** The live ferrets, so a nudge is routed to the task's assignee, else the nearest live lead, else the owner. */
   readonly roster: () => Promise<FerretRoster>;
   readonly helpers: HelperDirectory;
+  /** A line for the lead of a task, beside its next message: it wakes nobody. */
+  readonly news: (task: Task, key: string, line: string) => Promise<void>;
   readonly refiler: UnfiledRefilerPorts;
   readonly watcher: Omit<GitHubWatcherPorts, 'unfiled' | 'nudges' | 'diagnostics' | 'clock'>;
   readonly clock: GitHubWatcherPorts['clock'];
@@ -105,14 +108,10 @@ export const githubWatchJob = (needs: GithubWatchNeeds): GithubWatch => {
     // alert went to before routing, via nudgeTarget (a helper's lead).
     nudges: {
       send: async (task, message, reason) => {
+        if (reason === 'merged') return await needs.news(task, reason, message);
         const recipient = noticeRecipient(await needs.roster(), task);
         const ferret = recipient?.ferret ?? (await nudgeTarget(needs.helpers, alertFallback(task, reason)));
-        // A task still in Triage is told to whoever holds it, an interactive session too: nothing else will move it.
-        if (reason === 'merged-held') await needs.alerts.send(ferret, message, { task: task.id, start: true });
-        // It is told where it stands: a ferret that has ended is not started for that.
-        else if (reason === 'merged-at-work')
-          await alerts.send(ferret, message, task.id, { start: false, surface: false });
-        else await alerts.send(ferret, message, task.id);
+        await alerts.send(ferret, message, task.id);
       },
     },
   });

@@ -128,6 +128,10 @@ const world = async (owner = LEAD, agenda = true) => {
   if (question === undefined) throw new Error('nothing was asked');
   return {
     ...{ ...base, id, on, rests, led, metas, notes, talk, question, later, words, stage },
+    /** The stand-in Asks counts its own time: what is asked from here on was asked `minutes` after the start. */
+    askedAfter: (minutes: number) => {
+      store.clock = minutes * 60;
+    },
     plans: () => of('spec').map(ask => ask.state),
     notices: () => base.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.not-shown:') === true),
   };
@@ -342,4 +346,62 @@ describe('the plan of a task that was put aside', () => {
       await w.host.stop();
     },
   );
+});
+
+describe('the plan of a task that was joined into another one', () => {
+  /** The garden the task goes into, and what joins and parts them. */
+  const joining = async (w: Awaited<ReturnType<typeof world>>) => {
+    const into = (await makeTask(w.host, { title: 'Garden plan' })).id;
+    const send = async (path: string, body: object) => {
+      const sent = await w.host.request('POST', `/v1/board/tasks/${path}`, { body, headers: as('owner') });
+      expect(sent.status === 200 ? 'ok' : sent.body).toBe('ok');
+    };
+    return {
+      join: async () => await send(`${into}/merge`, { from: [w.id], why: 'the same garden' }),
+      undo: async () => await send(`${w.id}/merge/undo`, {}),
+    };
+  };
+  const open = (states: readonly string[]) => states.filter(state => state === 'open').length;
+
+  test('no word and no notice comes for it any more; after the join is taken back both may, counted anew', async () => {
+    const w = await world();
+    const { join, undo } = await joining(w);
+    await w.later(9);
+    await join();
+    for (const minutes of [1, 11, 70]) await w.later(minutes);
+    expect([await w.words(), w.notices().length, open(w.plans())]).toEqual([[], 0, 0]);
+
+    w.askedAfter(91);
+    await undo();
+    expect(open(w.plans())).toBe(1);
+    await w.later(9);
+    expect([await w.words(), w.notices().length]).toEqual([[], 0]);
+    await w.later(2);
+    expect(await w.words()).toEqual([expect.stringContaining(`The spec of &${w.id} (version 1) waits`)]);
+    await w.later(10);
+    expect(w.notices().map(each => each.state)).toEqual(['open']);
+    expect(open(w.plans())).toBe(1);
+    await w.host.stop();
+  });
+
+  test('a notice that stands goes with the join, and a new one may come after it is taken back', async () => {
+    const w = await world();
+    const { join, undo } = await joining(w);
+    await w.later(11);
+    await w.later(11);
+    expect([(await w.words()).length, w.notices().map(each => each.state)]).toEqual([1, ['open']]);
+
+    await join();
+    await w.later(1);
+    expect([open(w.plans()), w.notices().map(each => each.state)]).toEqual([0, ['dismissed']]);
+    await w.later(70);
+    expect([(await w.words()).length, w.notices().length]).toEqual([1, 1]);
+
+    w.askedAfter(93);
+    await undo();
+    await w.later(11);
+    await w.later(11);
+    expect([(await w.words()).length, w.notices().map(each => each.state)]).toEqual([2, ['dismissed', 'open']]);
+    await w.host.stop();
+  });
 });

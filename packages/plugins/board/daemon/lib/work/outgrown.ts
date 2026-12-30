@@ -3,19 +3,13 @@
  * it turns out larger there is a way back: its ferret triages it again and it stands at triage, on the way to its plan. What was changed stays. It is never a way to
  * something smaller, and it takes back no yes: a task with one is not here.
  *
- * AND ONE QUESTION, ONCE, before it counts as done: the Board counts what was really changed. Over the line, or in a file whose name speaks of the sign-in, money, going
- * live or stored data, or with a whole file deleted, its ferret is asked whether it is still the change it triaged. Done said again goes through: nothing is refused for its size, and the story keeps
+ * AND ONE QUESTION, ONCE, after a turn of its ferret: the Board counts what was really changed. Over the line, or in a file whose name speaks of the sign-in, money, going
+ * live or stored data, or with a whole file deleted, its lead is asked whether it is still the change it triaged. Nothing is refused for its size, and the story keeps
  * the numbers. It is a net with holes: a name need not say what a file does, and nothing here sees that a program deletes something kept.
  *
  * Pure and total: no store, no clock. The service is `outgrown-service.ts`.
  */
-import {
-  formatTaskRef,
-  MAX_TASK_NOTE_LENGTH,
-  type Task,
-  type TaskEvent,
-  type TriageRecord,
-} from '../../../contract/index.ts';
+import { formatTaskRef, MAX_TASK_NOTE_LENGTH, type Task, type TriageRecord } from '../../../contract/index.ts';
 import { isTestPath, type NeverTiny, pathTouches, type Touched } from './never-small.ts';
 import { type ChangedFile, named, plural, type RealChange } from './real-change.ts';
 
@@ -107,24 +101,15 @@ const inNumbers = ({ files, lines }: Size): string => `${plural(files.length, 'f
 const TOUCHES_IT = (what: Touches): string =>
   what === 'deleting something' ? 'it deletes whole files' : `it touches ${what}`;
 const ASKED = 'asked its ferret whether it is still tiny: ';
-const UNCOUNTED = 'whether it is still tiny was not asked, for its change was not counted: ';
-const isLine = (event: TaskEvent, begins: readonly string[]): boolean =>
-  event.type === 'note' && event.actor.kind === 'daemon' && begins.some(each => event.text.startsWith(each));
-const hasLine = ({ history }: Pick<Task, 'history'>, begins: readonly string[]): boolean =>
-  history.some(event => isLine(event, begins));
 /** The Board's question to its ferret, as it stands in the story. */
-export const isAskedLine = (event: TaskEvent): boolean => isLine(event, [ASKED]);
 export const askedNote = (size: Size): string =>
   `${ASKED}${inNumbers(size)} without tests (${named(size.files.map(file => file.path))})${size.touches === undefined ? '' : `; ${TOUCHES_IT(size.touches.what)}`}`.slice(
     0,
     MAX_TASK_NOTE_LENGTH,
   );
-/** Whether its ferret got the question. */
-export const wasAsked = (task: Pick<Task, 'history'>): boolean => hasLine(task, [ASKED]);
-export const uncountedNote = (why: string): string => `${UNCOUNTED}${why}`.slice(0, MAX_TASK_NOTE_LENGTH);
-
-/** Whether the question was asked already, or could not be: it is once a task, by the Board's own line in its story. */
-export const wasLookedAt = (task: Pick<Task, 'history'>): boolean => hasLine(task, [ASKED, UNCOUNTED]);
+/** Whether the question was asked already: it is once a task, by the Board's own line in its story. */
+export const wasAsked = ({ history }: Pick<Task, 'history'>): boolean =>
+  history.some(event => event.type === 'note' && event.actor.kind === 'daemon' && event.text.startsWith(ASKED));
 
 /** Whether the owner sized it himself: then nobody asks whether it is tiny. */
 export const sizedByOwner = (task: Pick<Task, 'history'>): boolean =>
@@ -138,32 +123,22 @@ const MEANS: Readonly<Partial<Record<Touches, string>>> = {
   'going live': 'Does it change what goes live, or how?',
 };
 
-/**
- * The question, with both commands. `ends`: it was about to end, so "done" once more is the answer; else it
- * still works, or the owner is still asked something about it, and "done" would end it too early.
- */
-export const stillTinyWords = (
-  task: Pick<Task, 'id' | 'work'>,
-  size: Size,
-  { ends }: { readonly ends: boolean },
-): string => {
+/** The question, with both commands. */
+export const stillTinyWords = (task: Pick<Task, 'id' | 'work'>, size: Size): string => {
   const { touches } = size;
   const means = touches === undefined ? undefined : MEANS[touches.what];
   const again = `\`fy task triage ${task.id} --kind ${task.work.kind} --size small --risk ${means === undefined ? 'low' : 'medium'}\``;
-  const say = ends ? 'say done again' : 'say so';
-  const answer = ends
-    ? `\`fy task stage ${task.id} done --reason "still the change I triaged"\`.`
-    : `\`fy task note ${task.id} "still the change I triaged"\`. That ends nothing yet.`;
+  const answer = `\`fy task note ${task.id} "still the change I triaged"\`. That ends nothing yet.`;
   return [
     `You called ${formatTaskRef(task)} tiny. Since then git counts ${inNumbers(size)} in your folder, without tests, edits of others there too (${named(size.files.map(file => file.path))}).`,
     ...(touches === undefined ? [] : [`${TOUCHES_IT(touches.what).replace('it', 'It')} (${named(touches.paths)}).`]),
     ...(means === undefined
       ? [
-          `Is it still the change you triaged? Then ${say}:`,
+          `Is it still the change you triaged? Then say so:`,
           answer,
           'Larger, or done another way than you meant? Triage',
         ]
-      : [means, `If not, ${say}:`, answer, 'If it does, or it is larger than you meant: triage']),
+      : [means, 'If not, say so:', answer, 'If it does, or it is larger than you meant: triage']),
     `it again and it gets its plan: ${again}. What you changed stays. You are asked this once.`,
   ].join(' ');
 };

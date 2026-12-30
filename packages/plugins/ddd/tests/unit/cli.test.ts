@@ -21,7 +21,7 @@ const rig = (answer: () => unknown) => {
     io: { out: (text: string) => out.push(text), err: (text: string) => err.push(text) },
   } as never);
   const run = async (verb: 'ddd' | 'ddd set' | 'ddd remove', args: string[], options: Record<string, unknown> = {}) =>
-    await half.verbs[verb]({ args, options } as never);
+    await half.verbs[verb === 'ddd' ? 'ddd [thing]' : verb]({ args, options } as never);
   return { run, calls, out, err };
 };
 

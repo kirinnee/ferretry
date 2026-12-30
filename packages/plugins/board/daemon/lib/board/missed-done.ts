@@ -5,7 +5,7 @@
  * - THE FINISH stands with Ferrets. A done the Board heard has a note of that ferret on the task, written in the same write: a finish with no such note is missed.
  * - A done an older Board only noted, for the task waited for a slot, is made up too ({@link isOnlyNoted}).
  * - In doubt the task stays as it is: whoever moved it since meant it, the daemon's own hand too.
- * - It STARTS NOBODY. It moves the task and leaves the word; an ended ferret reads it at its next turn.
+ * - It STARTS NOBODY. It ends the task of a lead, or leaves the word for one.
  */
 import {
   DONE_PREFIX,
@@ -16,7 +16,6 @@ import {
   type TaskRef,
 } from '../../../contract/index.ts';
 import type { SerialRun } from '../projects/serial.ts';
-import { isAskedLine } from '../work/outgrown.ts';
 import { endsByWord } from '../work/quick-path.ts';
 import { SLOT_WAIT_PREFIX, waitsForSlot } from '../work/slot-wait.ts';
 import { effectiveAssignee } from './authority.ts';
@@ -120,8 +119,8 @@ export const isMissed = (task: Task, asked: MissedQuestion): boolean => {
     if (isOwn(event, asked.ferret) && isDoneNote(event) && !onlyNoted) return false;
     // Also when it was given back to the same ferret: that is a new round, and the old done does not end it.
     if (GIVES.has(event.type)) return false;
-    // This very done was answered with a question: told again it would count as "done said again", and that goes through.
-    if (asked.judged === undefined && isAskedLine(event)) return false;
+    // A lead that goes on after its done moves its own task: that later word stands, not the done.
+    if (MOVES.has(event.type) && isOwn(event, asked.ferret) && Date.parse(event.at) > finished) return false;
     next = event.seq - 1;
   }
   if (next > judged) return false;
@@ -139,12 +138,6 @@ export const isMissed = (task: Task, asked: MissedQuestion): boolean => {
 /** What came of one look: `left`: nothing was missed, or it is not ours to move. */
 type MadeUp = 'made-up' | 'left' | 'unread' | { readonly unavailable: string };
 
-/** How a done that is made up is told ({@link MissedDones}): only while `still` says so, and it wakes nobody unless `wakes`. */
-export interface MakeUp {
-  readonly still: (task: Task) => boolean;
-  readonly wakes: boolean;
-}
-
 export interface MissedDonePorts {
   /** Every ferret of this machine that ended on its own word. */
   readonly finished: () => Promise<readonly Finish[]>;
@@ -161,7 +154,8 @@ export interface MissedDonePorts {
   readonly signalled: (
     ferret: string,
     words: string | undefined,
-    how: MakeUp,
+    /** It is written only while this says so of the task as it is stored then. */
+    still: (task: Task) => boolean,
   ) => Promise<object | null | { readonly unavailable: string }>;
   /** When the daemon last looked at its board; `null`: nobody knows. */
   readonly lastRan: () => Promise<string | null>;
@@ -294,10 +288,11 @@ export class MissedDones {
         if (answered) return 'left';
         const judged = task.history.at(-1)?.seq ?? 0;
         const onlyNoted = isOnlyNoted(task, ferret);
-        const heard = await this.ports.signalled(ferret, await this.ports.words(ferret), {
-          still: current => isOnlyNoted(current, ferret) === onlyNoted && isMissed(current, { ...asked, judged }),
-          wakes: live,
-        });
+        const heard = await this.ports.signalled(
+          ferret,
+          await this.ports.words(ferret),
+          current => isOnlyNoted(current, ferret) === onlyNoted && isMissed(current, { ...asked, judged }),
+        );
         if (isUnavailable(heard)) return heard;
         return heard === null ? 'left' : 'made-up';
       } catch (error) {

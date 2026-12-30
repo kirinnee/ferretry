@@ -9,6 +9,7 @@ import {
 import type { CapabilityDemand } from '@ferretry/kernel/contract';
 import should from 'should';
 import { startAuthorityRefusal } from '../../../daemon/lib/work/start-authority.ts';
+import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 import { workRoutes, workSubsystem, type WorkSubsystem } from '../../../daemon/routes/work.ts';
 
@@ -185,7 +186,12 @@ describe('what a paired device may do on the Board (the REAL grant rule)', () =>
     await routes['POST /v1/board/tasks/:taskId/stage'](device(as, { stage: 'work' }));
     const actor = calls[0]?.args[2];
     const history = [{ type: 'staged', to: 'work', actor }];
-    return startAuthorityRefusal({ id: 'F1', history } as never) === undefined;
+    return (
+      (await startAuthorityRefusal(
+        { ...workTask({ kind: 'find-out', triage: triage() }), history } as never,
+        async () => undefined,
+      )) === undefined
+    );
   };
 
   it('should refuse the yes and More rounds from a limited device with the words it can read, and write nothing', async () => {

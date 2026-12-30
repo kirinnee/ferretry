@@ -1195,12 +1195,13 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   then the newest. An item with no tab for it gets one when it is read, so the button never stands without its text; what the ferret wrote stays as it is. A new item that names no task while such
   a question stands alone goes back to its ferret once, with the one line to add. When no item of the leading ferret has it, one of a ferret above it may (`alsoOn`: the one the owner talks to). A question raised with `onItemOnly` is
   seen on an item and nowhere else. ONE such question: its
-  button is the bottom button of the item. SEVERAL, or an item that asks something itself: each has its own Approve in its own tab, and the tab "To do" lists them and
+  button is the bottom button of the item. SEVERAL, or an item that asks something itself: each has its own Approve in its own tab, and the tab "To do" lists them (the first line of "Now" leads there, or names the one yes that waits beside the item's own question) and
   ticks itself. "Got it" is not offered while one waits. A yes is taken only for the version that stood there whole, to its end, under what the Board says to look at
   first; it goes to the question itself (`POST /v1/agendas/:id/answer` with its version), waits for the machine and is never kept to be sent later.
   - **Let go:** the item is closed, is deleted, or shows the thing no longer: the item lets the question go in the same write, with its button, also when the ferret closes an item
     the owner has answered. It goes to another open item of that ferret that is about the same thing. With none it stands in the list by itself, or, raised with
-    `onItemOnly`, waits for the next item.
+    `onItemOnly`, waits for the next item. The
+    answer of a command that closes such an item says which yes no open item shows now, and how to show it again.
   - **Words press nothing:** an answer in words to the item makes its questions rest (the machine refuses a yes) until the ferret writes the item again, or the owner
     presses "Show the button now" (`POST /v1/agendas/:id/show-button`). After a day without a word from the ferret the question stands alone.
   - A read says `hung` (what stands on it), `on` (the item it stands on) and `rests`. Where a question stands is kept in the key ledger (`raise_keys`, names that begin with

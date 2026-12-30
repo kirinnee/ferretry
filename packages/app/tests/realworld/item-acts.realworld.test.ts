@@ -366,6 +366,43 @@ test('the item goes, the question stays: in no list, open for its task, and on t
   await writeSpec(id, 'Count the visits');
   await until('one act', async () => (await actsOn(item)).length === 1);
   expect((await waits()).filter(title => title.includes('Count the visits'))).toEqual([]);
+  // The item asks something itself: its first line names the plan that waits beside that question, and leads to it.
+  const { etag } = (await call('GET', `/v1/agendas/${item}`)) as { etag: string };
+  await call(
+    'PUT',
+    `/v1/agendas/${item}`,
+    {
+      etag,
+      stillTrue: ['overview'],
+      item: {
+        ...itemOf(
+          'How many people come',
+          [id],
+          'You asked how many people come to the shop page. Two ways to count are ready, and each takes a day to build. Nothing is changed on the page yet.\n\nSay which one you want, and read the spec.',
+        ),
+        type: 'choice',
+        options: [
+          { label: 'By the day', detail: 'One number each evening.' },
+          { label: 'By the hour', detail: 'You see when it is full.' },
+        ],
+        recommended: 'By the day',
+        why: 'It is enough to see a trend.',
+      },
+    },
+    TALK_FERRET,
+  );
+  for (const { page } of windows) {
+    await page.goto(itemUrl(item));
+    const line = page.locator('[data-acts-to-list]').filter({ hasText: 'Also waiting for your yes: Count the visits' });
+    await line.waitFor({ timeout: 90_000 });
+    // In sight before the answers, with nothing rolled.
+    const box = await line.boundingBox();
+    const answers = await page.locator('[data-answer]').filter({ hasText: 'By the day' }).first().boundingBox();
+    expect((box?.y ?? 9_999) + (box?.height ?? 0)).toBeLessThan(answers?.y ?? 0);
+    await shot(page, '11-beside-a-question');
+    await line.click();
+    await page.locator(`[data-act="${id}"]`).filter({ visible: true }).waitFor({ timeout: 60_000 });
+  }
   await call('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, { action: 'dismiss', id: item }, TALK_FERRET);
   await until('it is let go', async () => (await actsOn(item)).length === 0);
   const about = async () => (await waits()).filter(title => title.includes('Count the visits'));

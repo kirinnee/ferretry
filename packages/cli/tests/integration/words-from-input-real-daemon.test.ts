@@ -63,6 +63,9 @@ describe('words from standard input, with the real fy and the real fyd', () => {
     expect(empty.code).toBe(1);
     expect(empty.err).toContain('standard input is empty');
     expect(empty.err).toContain("fy agenda rule add - <<'EOF'");
+    const twice = await run([...NEW, '--title', 'x', '--ask', '-', '--brief-file', '-'], 'words');
+    expect(twice.code).toBe(1);
+    expect(twice.err).toContain('--ask and --brief-file both ask for standard input');
     const none = await run([...NEW, '--title', 'x', '--ask', '-'], '');
     expect(none.code).toBe(1);
     expect(none.err).toContain('standard input is empty');

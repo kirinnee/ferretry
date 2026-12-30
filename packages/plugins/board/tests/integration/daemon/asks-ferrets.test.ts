@@ -286,14 +286,14 @@ describe('the ferrets as the board’s one liveness read', () => {
     expect(await new FerretsNames(ferrets).nameOf('ghost')).toBe('ghost');
   });
 
-  test('a lookup that fails reads as an unknown ferret instead of failing the board', async () => {
+  test('a name that cannot be looked up is the id, and a lead that cannot be is an error, never "no lead"', async () => {
     const failing = {
       get: async () => {
         throw new Error('ferrets are down');
       },
     };
 
-    expect(await new FerretsHelpers(failing).leadOf('lead')).toBeUndefined();
+    await expect(new FerretsHelpers(failing).leadOf('lead')).rejects.toThrow('ferrets are down');
     expect(await new FerretsHelpers(failing).addressOf('lead')).toBe('lead');
     expect(await new FerretsNames(failing).nameOf('lead')).toBe('lead');
   });
