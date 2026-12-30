@@ -59,6 +59,7 @@ import {
   ShownTextProvider,
 } from '../shell.ts';
 import { TopicTabBody } from './topic-tab-body.tsx';
+import { TopicTidyLine } from './topic-tidy-line.tsx';
 import { TOPIC_TAB_PLACES, type TopicTabPlaceProps, useTopicTabs } from './topic-tab-places.tsx';
 
 export interface TopicPageProps {
@@ -69,6 +70,8 @@ export interface TopicPageProps {
   readonly onBack?: (() => void) | undefined;
   /** Leads to the list this topic stands in: an arrow before its title, no line of its own. */
   readonly onList?: (() => void) | undefined;
+  /** Opens another topic (the end of the chain a joined topic leads to). None: no link is drawn. */
+  readonly onOpenTopic?: ((topic: string) => void) | undefined;
   /** The tab to open on (the address's `?tab=`). */
   readonly tab?: string | null;
   /** Told when the owner picks a tab, so the address can carry it: the value `?tab=` holds (`log`, `page:status`). */
@@ -130,7 +133,16 @@ function TopicFrame({
   );
 }
 
-export function TopicPage({ runtime, topic: id, onBack, onList, tab: wanted = null, onTab, now }: TopicPageProps) {
+export function TopicPage({
+  runtime,
+  topic: id,
+  onBack,
+  onList,
+  onOpenTopic,
+  tab: wanted = null,
+  onTab,
+  now,
+}: TopicPageProps) {
   const { state, reload } = useTopic(runtime.client, id);
   // What the address says, as written: read against the topic's pages when it is drawn (a page that was since removed is Now).
   const [chosen, setChosen] = useState<string | null>(wanted);
@@ -165,6 +177,7 @@ export function TopicPage({ runtime, topic: id, onBack, onList, tab: wanted = nu
       now={now}
       onBack={onBack}
       onList={onList}
+      onOpenTopic={onOpenTopic}
       pick={pick}
       reload={reload}
       runtime={runtime}
@@ -183,8 +196,10 @@ function ReadyTopic({
   reload,
   onBack,
   onList,
+  onOpenTopic,
   now,
 }: {
+  readonly onOpenTopic: ((topic: string) => void) | undefined;
   readonly runtime: TopicRuntime;
   readonly id: string;
   readonly topic: TopicReadView;
@@ -278,6 +293,7 @@ function ReadyTopic({
             />
           </div>
         </TitleLine>
+        <TopicTidyLine id={id} onChanged={reload} onOpenTopic={onOpenTopic} runtime={runtime} topic={topic} />
         {topic.goal === undefined ? null : (
           <p className="fy-topic__goal" data-topic-goal="">
             <span className="fy-topic__goalWord">Goal:</span> {topic.goal}
