@@ -5,7 +5,8 @@
  * device. A browser that cannot open a tunnel's address is told only close code 1006 with an empty reason, whether the
  * name does not exist, the connection is refused or a filter drops it; a filter that stays silent gives no event at all
  * until the carrier's own deadline. So the words name the SIDE that fails (this device, not the machine) and the address
- * that could not be opened, and never claim a cause the browser cannot tell.
+ * that could not be opened, and never claim a cause the browser cannot tell: a sleeping computer behind Cloudflare never opens
+ * either, so the sentence holds for that case too.
  */
 
 /** The address's host, or the text itself when it is not an address. */
@@ -19,8 +20,8 @@ export const tunnelHost = (tunnelUrl: string): string => {
 
 /** Said for a tunnel leg that never opened (a refused, missing or silent address): which side fails, and where. */
 export const tunnelCannotOpen = (tunnelUrl: string): string =>
-  `the machine reported its tunnel up, but this device cannot open ${tunnelHost(tunnelUrl)}: ` +
-  'a network or filter on this device may block it';
+  `this device cannot open ${tunnelHost(tunnelUrl)}: the computer may be off or asleep, ` +
+  'or something on this device’s network may block the tunnel';
 
 /** What a check from this device found, before "Tunnel only" is kept. */
 export type TunnelCheck = { readonly ok: true } | { readonly ok: false; readonly reason: string };

@@ -115,8 +115,8 @@ describe('a tunnel this device cannot open is said to be this device, with the a
 
     const said = await t.failure();
 
-    expect(said).toContain(`the machine reported its tunnel up, but this device cannot open ${TUNNEL_HOST}`);
-    expect(said).toContain('a network or filter on this device may block it');
+    expect(said).toContain(`this device cannot open ${TUNNEL_HOST}: the computer may be off or asleep`);
+    expect(said).toContain('something on this device’s network may block the tunnel');
     expect(said).not.toContain('(1006)');
   });
 });

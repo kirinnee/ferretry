@@ -62,7 +62,7 @@ test('an address that is refused or has no such name fails at once, in the words
   expect(result).toEqual({
     ok: false,
     reason:
-      'the machine reported its tunnel up, but this device cannot open abc.tunnel.example: a network or filter on this device may block it',
+      'this device cannot open abc.tunnel.example: the computer may be off or asleep, or something on this device’s network may block the tunnel',
   });
   const errored = world(socket => {
     socket.onerror?.();
