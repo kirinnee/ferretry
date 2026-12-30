@@ -6530,7 +6530,7 @@ int	8.6	packages/cli/tests/integration/agenda-targets-real-daemon.test.ts
 int	1.1	packages/cli/tests/integration/agent-tools/session-credential-gateway.test.ts
 int	9.5	packages/cli/tests/integration/ask-buzz-real-daemon.test.ts
 int	0.0	packages/cli/tests/integration/ask.test.ts
-int	30.4	packages/cli/tests/integration/board-moves-real-daemon.test.ts
+int	24.6	packages/cli/tests/integration/board-moves-real-daemon.test.ts
 int	12.1	packages/cli/tests/integration/board-work-real-daemon.test.ts
 int	0.3	packages/cli/tests/integration/compile-autoload.test.ts
 int	0.0	packages/cli/tests/integration/daemon/adapters.test.ts

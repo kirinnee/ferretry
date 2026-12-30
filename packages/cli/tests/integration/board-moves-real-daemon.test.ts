@@ -34,6 +34,23 @@ const asked = async (ferret: string, title: string): Promise<string> => {
   const flags = ['--kind', 'chore', '--ask', `${title}.`, '--ask-source', 'the owner', '--assignee', ferret, '--json'];
   return ((await ran('owner', 'task', 'new', title, ...flags)).json as Shown).task.id;
 };
+/**
+ * The board has looked twice from now on (it does every second here): the second look saw all that was done before this call.
+ */
+const looked = async (): Promise<void> => {
+  const last = async (): Promise<unknown> => {
+    const file = Bun.file(join(daemon.home, 'state/board/sweep.json'));
+    return (await file.exists()) ? ((await file.json()) as { sweptAt: unknown }).sweptAt : undefined;
+  };
+  for (let look = 0; look < 2; look += 1) {
+    const before = await last();
+    const end = Date.now() + 20_000;
+    while ((await last()) === before) {
+      if (Date.now() > end) throw new Error('the board does not look');
+      await Bun.sleep(50);
+    }
+  }
+};
 const tiny = async (who: string, id: string) =>
   await ran(who, 'task', 'triage', id, '--kind', 'act', '--size', 'tiny', '--risk', 'low');
 
@@ -46,7 +63,7 @@ describe('the Board moves nothing by itself', () => {
     const before = (await shown(piece)).work.stage;
 
     await ran('reed', 'task', 'triage', above, '--kind', 'act', '--size', 'small', '--risk', 'low');
-    await Bun.sleep(3_000);
+    await looked();
 
     expect((await shown(piece)).work.stage).toBe(before);
     await ran('reed', 'task', 'stage', piece, 'work', '--reason', 'wren counts them now');
@@ -58,7 +75,7 @@ describe('the Board moves nothing by itself', () => {
     expect(await shown(alone)).toMatchObject({ assignee: 'wren', work: { stage: 'work' } });
     expect((await daemon.call('POST', '/v1/ferrets/wren/stop', {})).status).toBe(200);
     await Bun.write(join(daemon.home, '..', 'ahead'), '4');
-    await Bun.sleep(5_000);
+    await looked();
 
     for (const id of [piece, alone])
       expect(await shown(id)).toMatchObject({ assignee: 'wren', work: { stage: 'work' } });
@@ -70,8 +87,8 @@ describe('the Board moves nothing by itself', () => {
     for (const id of [waiting, first]) await tiny('sage', id);
     await ran('sage', 'task', 'depend', waiting, first);
     const { stage } = (await shown(waiting)).work;
-    // The board looks every second here: it has seen the task wait.
-    await Bun.sleep(3_000);
+    // It has seen the task wait.
+    await looked();
     // What was sent to it, as the daemon records every send: one line for each step of a send, so a send counts by its id.
     const record = join(daemon.home, 'state/conversation/sage/sends.jsonl');
     const heard = async (): Promise<number> => {
@@ -84,8 +101,8 @@ describe('the Board moves nothing by itself', () => {
 
     await ran('sage', 'task', 'stage', first, 'done', '--reason', 'it is dry');
 
-    for (const end = Date.now() + 40_000; Date.now() < end && (await heard()) === 0; ) await Bun.sleep(500);
-    await Bun.sleep(3_000);
+    for (const end = Date.now() + 40_000; Date.now() < end && (await heard()) === 0; ) await Bun.sleep(100);
+    await looked();
     expect(await heard(), await daemon.warnings()).toBe(1);
     expect((await shown(waiting)).work.stage).toBe(stage);
   });
