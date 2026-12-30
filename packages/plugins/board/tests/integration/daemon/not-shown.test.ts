@@ -128,7 +128,7 @@ const world = async (owner = LEAD) => {
   return {
     ...{ ...base, id, on, rests, led, metas, notes, talk, question, later, words, stage },
     plans: () => of('spec').map(ask => ask.state),
-    notices: () => of('not-shown'),
+    notices: () => base.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.not-shown:') === true),
   };
 };
 

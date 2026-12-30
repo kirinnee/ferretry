@@ -336,7 +336,12 @@ describe('one question for one plan: an item that is about the task has its yes,
     expect(await leads(JAY)).toBe(true);
     expect([await acts(old), (await acts(theirs)).map(act => [act.id, act.state])]).toEqual([[], [[question, 'open']]]);
     expect((await topics.readAgenda(question, { existing: false }))?.on).toBe(theirs);
-    // Said again it is nothing; and back, with the one above beside it: that item keeps it while the lead has none.
+    // Said again it is nothing, also when the clock that puts an item with its task names somebody else meanwhile.
+    await rig.db().mutate({
+      request: { caller: 'asks', requestId: 'whose-1', digest: 'x', result: '{}' },
+      statements: [{ sql: 'UPDATE asks SET about_ref = ? WHERE id = ?', params: ['f-owl', Number(question.slice(1))] }],
+    });
+    // And back, with the one above beside it: that item keeps it while the lead has none.
     expect(await leads(JAY)).toBe(false);
     expect(await leads('f-finch', [JAY])).toBe(true);
     expect((await acts(theirs)).map(act => act.id)).toEqual([question]);
@@ -350,6 +355,23 @@ describe('one question for one plan: an item that is about the task has its yes,
     expect(await leads(JAY)).toBe(false);
     expect(await rig.service().leadsNow('board', 'board.spec:F404:v1', { ferret: JAY })).toBe(false);
     expect(await states(next)).toEqual([['F1', 1, 'ended']]);
+  });
+  test('another ferret leads it in the very moment the owner answers: the answer stays on the item it was given on', async () => {
+    const host = await write([], linked('F1'));
+    const question = await ask('F1');
+    const store = rig.store();
+    const commit = store.commit.bind(store);
+    let answered = false;
+    store.commit = async mutation => {
+      if (!answered) {
+        answered = true;
+        await approve(question);
+      }
+      return await commit(mutation);
+    };
+    expect(await rig.service().leadsNow('board', 'board.spec:F1:v1', { ferret: 'f-jay' })).toBe(false);
+    expect(answered).toBe(true);
+    expect(await states(host)).toEqual([['F1', 1, 'ended']]);
   });
   test('seen on an item only stays so under another lead', async () => {
     const question = await ask('F1', 1, WREN, undefined, { onItemOnly: true });
