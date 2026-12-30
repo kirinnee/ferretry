@@ -53,11 +53,15 @@ export interface CorrectionFacts {
   readonly review?: ReviewStanding | undefined;
   /** The owner's own words let it begin without a plan, and they were found in what he wrote. */
   readonly leave?: boolean;
+  /** The task's lead asks: a yes, a look, a part or a hold that is missing is written down and holds nothing back. */
+  readonly leads?: boolean;
 }
 
 export interface Correction extends StageChange {
   /** What is still open, for the story and for the answer. Empty: nothing. */
   readonly notes: readonly string[];
+  /** What a lead moved it without, as nouns: `the owner’s yes to its plan`. Never a yes: the task's block says nothing of one. */
+  readonly without: readonly string[];
 }
 
 const refuse = (message: string, code: BoardErrorCode = 'invalid'): BoardResult<never, WorkRefusal> =>
@@ -70,12 +74,12 @@ const nearest = (id: string, stage: CardPhase): string =>
   `It is truly at ${stage}: fy task stage ${id} ${stage} --reason "…"`;
 
 /** The stages on the way to `to`, each a move with every check of its own: nothing is built that was never at work, nothing is done that was never built. */
-export const roadTo = (task: Task, to: CardStage): readonly CardStage[] => {
+export const roadTo = (task: Task, to: CardStage, leads = false): readonly CardStage[] => {
   const { stage, kind } = task.work;
-  if (!isPhase(to) || !isFinished(to) || task.work.ownerHold !== undefined) return [to];
+  if (!isPhase(to) || !isFinished(to) || (task.work.ownerHold !== undefined && !leads)) return [to];
   const stands = standsAt(task);
   // What it can never be is refused where it stands: it is not moved half the way first.
-  if (to === 'proven' && falseStage(task, to, specFactsOf(task.work).hasProvenCheck) !== undefined) return [to];
+  if (to === 'proven' && falseStage(task, to, specFactsOf(task.work).hasProvenCheck, leads) !== undefined) return [to];
   // A find-out that has its answer is done, whether it stood at work or not.
   if (kind === 'find-out' || (isFinished(stands) && stage !== 'dropped' && stage !== 'failed')) return [to];
   return [
@@ -107,26 +111,34 @@ const noYes = (task: Task, to: CardPhase, used: boolean): string => {
   return `&${task.id} has no approved spec: write it (fy task spec) and get its yes (fy task approve) before it moves to ${to}${task.work.stage === 'spec' ? '' : `. ${nearest(task.id, 'spec')}`}`;
 };
 
+/** The yes a lead moves on without. */
+const noYesNoun = ({ spec, kind }: WorkBlock): string => {
+  if (spec?.approved !== undefined) return 'a new yes from the owner';
+  if (kind === 'find-out') return 'an answer';
+  return spec === undefined ? 'a plan the owner said yes to' : 'the owner’s yes to its plan';
+};
+
 /** What a drop allows: only one that is KNOWN to be a ferret's may be taken back, as far as the plan. The owner's stands, and so does one nobody can read any more. */
-const droppedRefusal = (task: Task, to: CardStage): string | undefined => {
+const droppedRefusal = (task: Task, to: CardStage, leads: boolean): string | undefined => {
   if (task.dropped === null) return undefined;
   const by = task.history.findLast(event => event.type === 'dropped')?.actor.kind;
   if (by !== 'ferret')
     return `${by === 'owner' ? `the owner dropped &${task.id}` : `no ferret is known to have dropped &${task.id}`}. Only the owner brings it back, on its page or with fy task bring-back ${task.id} in their own terminal`;
   // Not parked either: from there it would go on as what it was before the drop, with nobody's yes.
-  return !isPhase(to) || rank(to) > rank('spec')
+  return !leads && (!isPhase(to) || rank(to) > rank('spec'))
     ? `&${task.id} was dropped, and what was agreed about it is over. ${nearest(task.id, 'spec')}`
     : undefined;
 };
 
 /** A stage that would say something false of this task. */
-const falseStage = (task: Task, to: CardPhase, hasProvenCheck: boolean): string | undefined => {
+const falseStage = (task: Task, to: CardPhase, hasProvenCheck: boolean, leads = false): string | undefined => {
   const { kind, milestones } = task.work;
   if ((to === 'built' || to === 'proven') && kind !== 'make')
     return `built and proven are milestones of a make task, not of ${kind}: when it is over, it is done`;
-  if (to === 'proven' && !hasProvenCheck)
+  if (!leads && to === 'proven' && !hasProvenCheck)
     return `the spec of &${task.id} has no proof check to pass, so nothing proved it: it is built, or done`;
   if (
+    !leads &&
     to === 'done' &&
     kind === 'make' &&
     hasProvenCheck &&
@@ -153,13 +165,15 @@ export const correctedWork = (
   if (forbidden !== undefined) return refuse(forbidden);
   if (from === 'superseded')
     return refuse(`&${task.id} was replaced by a newer task, and that one has the work now: this one does not move`);
-  const over = droppedRefusal(task, to);
+  const leads = facts.leads === true;
+  const over = droppedRefusal(task, to, leads);
   if (over !== undefined) return refuse(over);
 
   const known = specFactsOf(work);
-  const wrong = isPhase(to) ? falseStage(task, to, known.hasProvenCheck) : undefined;
+  const wrong = isPhase(to) ? falseStage(task, to, known.hasProvenCheck, facts.leads) : undefined;
   if (wrong !== undefined) return refuse(wrong);
   const notes: string[] = [];
+  const without: string[] = [];
   let discovery = discoveryOf(work);
   if (request.discovery !== undefined) {
     const recorded = from === 'discovery' ? recordedDiscovery(discovery, request.discovery) : undefined;
@@ -181,13 +195,16 @@ export const correctedWork = (
           discoveryOutcome: discovery.outcome,
         });
   const ordinary = context !== undefined && moveTo(from, to, context).ok && !(from === 'work' && to === 'spec');
-  if (!ordinary && facts.leave !== true && (reason ?? '').trim() === '')
-    return refuse(`say why &${task.id} is at ${to} and not at ${from}: fy task stage ${task.id} ${to} --reason "…"`);
+  if (!ordinary && facts.leave !== true && (reason ?? '').trim() === '') {
+    if (!leads)
+      return refuse(`say why &${task.id} is at ${to} and not at ${from}: fy task stage ${task.id} ${to} --reason "…"`);
+    without.push('a reason');
+  }
 
   const stands = standsAt(task);
   const back = isPhase(to) && rank(to) < rank(stands);
   // The rounds stopped it, and only the owner lets it go on. A step back does not end that: it is written down and waits with the task.
-  if (work.ownerHold !== undefined && isPhase(to)) {
+  if (work.ownerHold !== undefined && isPhase(to) && !leads) {
     if (!back)
       return refuse(
         `&${task.id} is held for the owner: the rounds stopped it (${work.ownerHold.words}). Only the owner's choice sends it back to ${to}`,
@@ -202,8 +219,14 @@ export const correctedWork = (
       notes: [
         `it is held for the owner (${work.ownerHold.words}), so it is parked: it goes on at ${to} after the owner's answer`,
       ],
+      without,
     });
   }
+
+  if (work.ownerHold !== undefined && isPhase(to))
+    without.push(`the owner’s answer to the stop of its loop (${work.ownerHold.words})`);
+  if (leads && isPhase(to) && falseStage(task, to, known.hasProvenCheck) !== undefined)
+    without.push('the proof its plan asks for');
 
   const undone = isPhase(to) && isFinished(stands) && !isFinished(to);
   const deed = isDeed(task);
@@ -212,29 +235,46 @@ export const correctedWork = (
       `stalled says that a task waits for a free place to work, and &${task.id} is at ${stands}: park it (fy task stage ${task.id} parked --reason "…")`,
     );
   // Parked, a failed task goes on where it was: with no yes that counts it would come to work past the question below.
-  if (!isPhase(to) && from === 'failed' && rank(stands) >= rank('work') && yesThatCounts(task, 'work') === undefined)
+  if (
+    !leads &&
+    !isPhase(to) &&
+    from === 'failed' &&
+    rank(stands) >= rank('work') &&
+    yesThatCounts(task, 'work') === undefined
+  )
     return refuse(noYes(task, 'work', work.spec?.approved !== undefined), 'blocked-by');
   if (isPhase(to)) {
     if (rank(to) >= rank('plans')) {
-      if (work.triage === undefined)
+      if (work.triage === undefined && !leads)
         return refuse(`&${task.id} has no triage record: write it first (fy task triage), then move it`);
+      if (work.triage === undefined && rank(stands) < rank('plans')) without.push('a triage');
       // A task that stands at work or later passed this gate when it began: there is no other way in, whatever it came from.
       const begins = rank(stands) < rank('work') || from === 'failed' || from === 'dropped';
-      const usedNow = deed && undone;
-      if (facts.leave !== true && (usedNow || (begins && yesThatCounts(task, to) === undefined)))
-        return refuse(noYes(task, to, usedNow || work.spec?.approved !== undefined), 'blocked-by');
+      // What was agreed before a drop is over, so its yes is too.
+      const usedNow = (deed && undone) || from === 'dropped';
+      if (facts.leave !== true && (usedNow || (begins && yesThatCounts(task, to) === undefined))) {
+        if (leads) without.push(noYesNoun(work));
+        else return refuse(noYes(task, to, usedNow || work.spec?.approved !== undefined), 'blocked-by');
+      }
     }
     const unreviewed = facts.review === undefined ? null : reviewRefusal(task, to, facts.review);
-    if (unreviewed !== null) return refuse(unreviewed, 'blocked-by');
+    if (unreviewed !== null) {
+      if (!leads) return refuse(unreviewed, 'blocked-by');
+      without.push(facts.review?.kind === 'merge-built' ? 'its merge' : 'a look by anybody else');
+    }
     const parts = facts.parts ?? [];
-    if (to === 'done' && parts.length > 0)
-      return refuse(
-        `&${task.id} is not done while its own part${parts.length === 1 ? '' : 's'} ${refs(parts)} ${parts.length === 1 ? 'is' : 'are'} open. ${nearest(task.id, stands)}`,
-        'blocked-by',
-      );
+    if (to === 'done' && parts.length > 0) {
+      if (leads) without.push(`the end of its own part${parts.length === 1 ? '' : 's'} ${refs(parts)}`);
+      else
+        return refuse(
+          `&${task.id} is not done while its own part${parts.length === 1 ? '' : 's'} ${refs(parts)} ${parts.length === 1 ? 'is' : 'are'} open. ${nearest(task.id, stands)}`,
+          'blocked-by',
+        );
+    }
     if (rank(to) >= rank('spec') && !back) {
-      if (context === undefined) notes.push('nobody triaged it yet: fy task triage says its size and risk');
-      else if (!context.discoveryCleared) {
+      if (context === undefined) {
+        if (!without.includes('a triage')) notes.push('nobody triaged it yet: fy task triage says its size and risk');
+      } else if (!context.discoveryCleared) {
         const open = discovery.assumptions.filter(each => each.blocking && each.status === 'open').length;
         notes.push(
           open === 0
@@ -284,5 +324,5 @@ export const correctedWork = (
     ...(side && stands !== 'done' ? { resumeTo: stands } : {}),
     ...(side && ownerHold !== undefined ? { ownerHold } : {}),
   };
-  return boardOk({ work: next, from, to, reason, notes });
+  return boardOk({ work: next, from, to, reason, notes, without });
 };
