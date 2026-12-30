@@ -20,7 +20,7 @@ export interface HeldBox {
 
 export const HeldBoxContext = createContext<HeldBox | null>(null);
 
-/** How often the box is read again while a message waits for it: it can be emptied, or changed, in the terminal. */
+/** How often the box is read again while a message waits for it and the page is in front: it can be emptied, or changed, in the terminal. */
 const LOOK_EVERY_MS = 4_000;
 
 const waitsForBox = (record: LedgerSendRecord): boolean =>
@@ -53,7 +53,9 @@ export function heldBoxOf(
   const params = { ferretId };
   return {
     under,
-    read: async () => FerretBoxSchema.parse(await client.call('GET /v1/ferrets/:ferretId/box', { params })).text,
+    // Quiet: the page reads it by itself, so it never raises a passkey question nobody asked for.
+    read: async () =>
+      FerretBoxSchema.parse(await client.call('GET /v1/ferrets/:ferretId/box', { params, quiet: true })).text,
     resolve: async (action, draft) => {
       try {
         const answer = await client.call('POST /v1/ferrets/:ferretId/composer', { params, body: { action, draft } });
@@ -91,7 +93,7 @@ function TextInTheWay({ box }: { readonly box: HeldBox }) {
   useEffect(() => {
     void look();
     const timer = setInterval(() => {
-      if (!held.current) void look();
+      if (!held.current && !document.hidden) void look();
     }, LOOK_EVERY_MS);
     return () => {
       looks.current += 1;
