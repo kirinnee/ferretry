@@ -12,7 +12,6 @@ import {
   MAX_OVERVIEW_TEXT,
   OVERVIEW_TOO_LONG,
   itemWords,
-  isAskedLine,
   needOf,
   paragraphs,
 } from './item-words.ts';
@@ -252,11 +251,6 @@ export function itemProblems(item: ItemBase): readonly (readonly [path: string, 
       problems.push([
         'now',
         'now has one paragraph: say first what this is and how it stands, then an empty line, then what they do',
-      ]);
-    else if (isAskedLine(parts.at(-1) ?? ''))
-      problems.push([
-        'now',
-        'the last line says what they do; the line "You asked: ..." belongs to a Got it that answers a question',
       ]);
     else if (needOf(item.now) === undefined)
       problems.push([
