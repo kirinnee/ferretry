@@ -9,7 +9,8 @@ import { UsagePort } from '@ferretry/plugin-usage/contract';
  * DORA: how long a wish took from the owner's words to the owner's yes, where that time went and what it cost (docs/dora.md). It measures
  * nothing and stores nothing: it adds up what Board, Asks and Usage already hold, when the task's page is. Off, a task's page is as before.
  *
- * Without Usage only the clock is known, and the answer says so.
+ * Without Usage only the clock is known, and the answer says so. Without Board there is no task and no page to stand on: it rests, and
+ * Board is switched off without a word about it.
  */
 export default definePlugin({
   id: 'dora',
@@ -19,8 +20,8 @@ export default definePlugin({
   core: false,
   kinds: ['view'],
 
-  needs: { board: BoardPort, ferrets: FerretsPort, asks: AsksPortV2 },
-  uses: { usage: UsagePort },
+  needs: { ferrets: FerretsPort, asks: AsksPortV2 },
+  uses: { board: BoardPort, usage: UsagePort },
 
   actions: {
     routes: [
