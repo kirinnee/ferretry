@@ -202,7 +202,11 @@ export const world = async (told?: Told, spawn: Spawn = NO_GIT) => {
     (await talk.sends(ferretId(ferret))).sends.map(sent => sent.message).join('\n');
   const view = async (id: string) =>
     (await base.host.request('GET', `/v1/board/tasks/${id}`, { headers: as('owner') })).json<{
-      task: { goesOn?: { open: number; total: number }; laneId: string };
+      task: {
+        goesOn?: { open: number; total: number };
+        laneId: string;
+        worldBlocks?: readonly { freedAt?: string; freedBy: string }[];
+      };
     }>().task;
   const done = async (ferret: string, message: string) => {
     await base.observe('ferret.done', { ferret, message });
