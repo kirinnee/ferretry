@@ -183,7 +183,7 @@ describe('an item that was made', () => {
     expect(said[0]).toContain(`item ${mine} created`);
     expect(said[1]).toMatch(/^Open with the owner from other ferrets of your project \(\d+\), the likeliest first:$/u);
     expect(said[2]).toBe(
-      `^${theirs} «Pay of the driver» (fx-amber): "What does a driver earn who brings fruit to customers?"`,
+      `${theirs} «Pay of the driver» (fx-amber): "What does a driver earn who brings fruit to customers?"`,
     );
     expect(said.at(-1)).toContain(`fy agenda merge ${mine} --into <its number> --same`);
 

@@ -17,17 +17,15 @@ export interface OpenBeside {
 /**
  * The list as a ferret reads it, under the line that says its item was made. One question a ferret can answer ("would one answer settle both?"),
  * and no is the safe reply: a wrong join takes a question off the owner's list, a double costs him one more.
- * @param tells the item asks nothing (a Got it), so the question is whether the owner is told twice
+ * @param tells the item asks nothing (a Got it), and so does each one in its list: the question is whether the owner is told twice
  */
 export function openBesideText(made: string, beside: OpenBeside, tells = false, binary = 'fy'): string {
   const rest = beside.count - beside.items.length;
-  const merge = `${binary} agenda merge ${made} --into <its number> --same`;
+  const merge = `${binary} agenda merge ${made} --into <its number> --same --why "<reason>"`;
   return [
     `Open with the owner from other ferrets of your project (${String(beside.count)}${beside.more === true ? ' or more' : ''}), the likeliest first:`,
-    ...beside.items.map(item => `^${item.id} «${item.title}» (${item.from}): "${item.words}"`),
+    ...beside.items.map(item => `${item.id} «${item.title}» (${item.from}): "${item.words}"`),
     ...(rest > 0 ? [`and ${String(rest)} more`] : []),
-    tells
-      ? `Does one of these already tell the owner this? Then: ${merge} (your words go along). Only the same subject, or not sure: leave yours as it is.`
-      : `Would ONE answer of the owner settle yours and one of these? Then: ${merge} (your words go along, the answer reaches you too). Only the same subject, or not sure: leave yours as it is.`,
+    `${tells ? 'Does one of these already tell the owner this?' : 'Would ONE answer of the owner settle yours and one of these?'} Then: ${merge} (your words go along, the answer reaches you too). Only the same subject, or not sure: leave yours as it is.`,
   ].join('\n');
 }

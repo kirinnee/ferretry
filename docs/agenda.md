@@ -1326,7 +1326,7 @@ The refusal names **three at most**, the best ones, the ferret's own first: numb
 
 **What else is open is told after an item is made.** Two questions that one answer settles are often in words no rule finds alike ("Pay of the driver", "Van and wheels"),
 so the maker is asked, and nothing is refused: the answer to an `add` carries `beside`, and `fy` prints it under its own line. It lists the open items of the OTHER ferrets of the
-maker's project that wait for the owner: how many, and fifteen at most, each on one line with its number, title, whose it is and the owner's words quoted in it (else its first
+maker's project that wait for the owner, a question beside questions and one that only tells (`got-it`) beside those that only tell: how many, and fifteen at most, each on one line with its number, title, whose it is and the owner's words quoted in it (else its first
 box), 60 characters of each, a saved secret masked. The likely ones stand first (the same words compared, the owner's quoted ones too), then the newest; that order is all the score
 does. A message that brought several wishes is quoted by several different items, so equal quotes alone say nothing. Nothing is told to the owner, to a ferret in no project, after
 `--new`, or with nothing open beside it; and a list that cannot be made leaves the item as it is.

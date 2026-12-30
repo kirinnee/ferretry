@@ -107,6 +107,7 @@ const looks: readonly (readonly [string, () => Promise<number>])[] = [
       (
         await openBeside(ctx, LEAD, {
           title: 'New wood for the garden fence',
+          type: 'got-it',
           overview: [{ text: 'The boards are rotten.' }],
           now: '> Which wood do we buy for the fence, and what does it cost?\n\nI ask two shops.',
         })

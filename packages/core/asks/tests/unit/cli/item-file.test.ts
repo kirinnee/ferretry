@@ -122,11 +122,11 @@ describe('fy agenda add --file (one door)', () => {
     expect(await printed({ ...made, beside })).toEqual([
       expect.stringContaining('item A13 created on #T12 (A13.v1)'),
       'Open with the owner from other ferrets of your project (3), the likeliest first:',
-      '^A8 «Driver pay» (amber): "What should we pay a driver?"',
-      '^A5 «Lamp in the cellar» (cedar): "It is dark there."',
+      'A8 «Driver pay» (amber): "What should we pay a driver?"',
+      'A5 «Lamp in the cellar» (cedar): "It is dark there."',
       'and 1 more',
       expect.stringMatching(
-        /^(?:Would ONE answer of the owner settle yours and one of these\?|Does one of these already tell the owner this\?) Then: fy agenda merge A13 --into <its number> --same \(/u,
+        /^Would ONE answer of the owner settle yours and one of these\? Then: fy agenda merge A13 --into <its number> --same --why "<reason>" \(/u,
       ),
     ]);
     expect(await printed({ ...made, beside: { count: 0, items: 'none' } })).toHaveLength(1);

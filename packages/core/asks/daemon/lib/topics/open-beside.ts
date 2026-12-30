@@ -17,7 +17,7 @@ const LINE_PART = 60;
 
 /** The open ones that wait for the owner, each with his words: the quoted lines of its "now", and what stands under "More" of its boxes. */
 export const OPEN_BESIDE_SQL = otherItemsSql(
-  "json_extract(o.body_json, '$.whereWeAre') AS now, (SELECT group_concat(json_extract(box.value, '$.more'), char(10)) FROM json_each(o.body_json, '$.page.overview') box) AS more",
+  "json_extract(o.body_json, '$.whereWeAre') AS now, (SELECT group_concat(json_extract(box.value, '$.more'), char(10)) FROM json_each(o.body_json, '$.page.overview') box) AS more, o.action IS 'got-it' AS tells",
   " AND a.waiting IS NOT 'ferret'",
 );
 
@@ -28,6 +28,7 @@ interface Row {
   readonly raiser: string;
   readonly now: string | null;
   readonly more: string | null;
+  readonly tells: number;
 }
 
 /** The owner's own words quoted in an item. */
@@ -38,18 +39,21 @@ const cut = (words: string): string => {
   return line.length <= LINE_PART ? line : `${line.slice(0, LINE_PART - 1).trimEnd()}…`;
 };
 
-/** `undefined`: no other ferret of its project has an open question. */
+/** `undefined`: no other ferret of its project has one of its kind open. */
 export async function openBeside(
   ctx: TopicsContext,
   by: string,
   made: {
     readonly title: string;
+    readonly type: string;
     readonly now: string;
     readonly overview?: readonly { readonly text: string; readonly more?: string | undefined }[] | undefined;
   },
 ): Promise<OpenBeside | undefined> {
   const read = await ctx.deps.store.rows<Row>({ sql: OPEN_BESIDE_SQL, params: [by] });
-  const rows = (await ofNeighbours(ctx, by, read)).map(row => ({
+  // One answer settles two questions, one press two things that are only told; a question and a telling one never go together.
+  const like = read.filter(row => (row.tells === 1) === (made.type === 'got-it'));
+  const rows = (await ofNeighbours(ctx, by, like)).map(row => ({
     row,
     text: { title: row.title, ask: row.why, said: saidIn(row.now ?? '', row.more ?? '') } satisfies Quoting,
   }));

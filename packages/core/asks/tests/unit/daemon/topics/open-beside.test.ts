@@ -41,6 +41,8 @@ interface Item {
   readonly said?: string;
   readonly more?: string;
   readonly on?: string;
+  /** It asks nothing: a Got it. */
+  readonly tells?: true;
 }
 /** A made-up word per topic, so that no topic looks like another. */
 let words = 0;
@@ -57,7 +59,7 @@ const add = async (who: object, item: Item, extra: object = {}, requestId = cryp
       item: {
         ...(item.on === undefined ? { newTopic: `Corner ${nextWord()}` } : { topic: item.on }),
         title: item.title,
-        type: 'choice',
+        type: item.tells === true ? 'got-it' : 'choice',
         overview: [
           {
             label: 'Context',
@@ -67,12 +69,16 @@ const add = async (who: object, item: Item, extra: object = {}, requestId = cryp
         ],
         now: `${item.said === undefined ? '' : `> ${item.said}\n\n`}The shop was cleaned this week, and this came up. Nothing is bought yet, and two ways are open.\n\nPick the one that suits you.`,
         tabs: 'not-needed',
-        options: [
-          { label: 'One', detail: 'The first way.' },
-          { label: 'Two', detail: 'The second way.' },
-        ],
-        recommended: 'One',
-        why: 'It is cheap.',
+        ...(item.tells === true
+          ? {}
+          : {
+              options: [
+                { label: 'One', detail: 'The first way.' },
+                { label: 'Two', detail: 'The second way.' },
+              ],
+              recommended: 'One',
+              why: 'It is cheap.',
+            }),
         after: 'I do it.',
       },
       ...extra,
@@ -127,6 +133,15 @@ describe('the answer to a new item', () => {
     expect((await add(agentIn('elm-attic'), { title: 'Boxes on the stairs' })).beside).toBeUndefined();
   });
 
+  test('a question stands beside questions, and one that only tells beside those that only tell', async () => {
+    const told = await add(agentIn('amber-forge'), { title: 'Stones were turned', tells: true });
+    const asked = await add(agentIn('birch-forge'), { title: 'Wheel in the brook' });
+    expect(asked.beside).toBeUndefined();
+    const ids = (made: { beside?: OpenBeside }) => made.beside?.items.map(each => each.id);
+    expect(ids(await add(agentIn('cedar-forge'), { title: 'Flour sacks' }))).toEqual([asked.id]);
+    expect(ids(await add(agentIn('cedar-forge'), { title: 'Sieve was mended', tells: true }))).toEqual([told.id]);
+  });
+
   test('leaves out what the owner answered', async () => {
     const asked = await add(agentIn('amber-hall'), { title: 'Colour of the hall' });
     const read = await topics.readAgenda(asked.id as never, { existing: false });
@@ -175,14 +190,12 @@ describe('the answer to a new item', () => {
     expect(mine.beside?.items).toHaveLength(BESIDE_NAMED);
     const printed = openBesideText(mine.id, mine.beside as OpenBeside);
     expect(printed).toContain('\nand 3 more\n');
-    expect(printed).toStartWith(
-      'Open with the owner from other ferrets of your project (18), the likeliest first:\n^A',
-    );
+    expect(printed).toStartWith('Open with the owner from other ferrets of your project (18), the likeliest first:\nA');
     expect(printed).toContain(
-      `Would ONE answer of the owner settle yours and one of these? Then: fy agenda merge ${mine.id} --into <its number> --same`,
+      `Would ONE answer of the owner settle yours and one of these? Then: fy agenda merge ${mine.id} --into <its number> --same --why "<reason>"`,
     );
     expect(openBesideText(mine.id, mine.beside as OpenBeside, true)).toContain(
-      'Does one of these already tell the owner this?',
+      `Does one of these already tell the owner this? Then: fy agenda merge ${mine.id} --into <its number> --same --why`,
     );
     expect(openBesideText('A9', { ...(mine.beside as OpenBeside), more: true })).toContain('(18 or more)');
     console.log('LETTERS', printed.length);
