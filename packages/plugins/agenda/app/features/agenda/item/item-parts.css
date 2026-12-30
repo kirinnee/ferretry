@@ -243,3 +243,7 @@
   margin-inline-start: auto;
   color: var(--muted);
 }
+/* The topic an item stands on is the least important thing on the page: the small quiet size of a note. */
+.fy-item__topic {
+  font-size: var(--text-sm);
+}
