@@ -10,6 +10,7 @@ export interface Notice {
   taken: boolean;
   takenAt?: string;
   onPurpose?: true;
+  wasTaken?: true;
   over: boolean;
 }
 
@@ -24,7 +25,7 @@ export class MemoryNotices implements PullNotices {
 
   async held(): Promise<readonly HeldPull[]> {
     const by = new Map<string, { of: PullOf; states: HeldPull['states'][number][] }>();
-    for (const { of, now, taken, takenAt, onPurpose, over } of this.rows) {
+    for (const { of, now, taken, takenAt, onPurpose, wasTaken, over } of this.rows) {
       if (over) continue;
       const key = `${of.pull} ${hears(of)}`;
       const group = by.get(key) ?? { of, states: [] };
@@ -35,6 +36,7 @@ export class MemoryNotices implements PullNotices {
         ...(now.once === true ? { once: true } : {}),
         ...(takenAt === undefined ? {} : { takenAt }),
         ...(onPurpose === undefined ? {} : { onPurpose }),
+        ...(wasTaken === undefined ? {} : { wasTaken }),
       });
       by.set(key, group);
     }
@@ -76,6 +78,12 @@ export class MemoryNotices implements PullNotices {
     for (const row of this.rows)
       if (!row.over && row.now.state === state)
         Object.assign(row, { taken: true, takenAt: at, ...(onPurpose === undefined ? {} : { onPurpose }) });
+  }
+  /** The time of every take and wait has run out. */
+  runOut(): void {
+    for (const row of this.rows)
+      if (!row.over && row.taken)
+        Object.assign(row, { taken: false, takenAt: undefined, onPurpose: undefined, wasTaken: true });
   }
 }
 

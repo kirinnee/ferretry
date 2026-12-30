@@ -273,6 +273,7 @@ describe('a take', () => {
     expect((await notices.held())[0]?.states[0]).toMatchObject({ taken: true, onPurpose: true });
     await pass(4);
     expect(world.said).toHaveLength(2);
+    expect((await notices.held())[0]?.states).toEqual([{ state: 'green', of: 'head-1', taken: false, wasTaken: true }]);
   });
 
   it('should be the end of news, which is held as taken until the look has seen it', async () => {

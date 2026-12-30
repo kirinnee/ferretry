@@ -75,6 +75,8 @@ export interface HeldPull {
     readonly takenAt?: string;
     /** Its ferret waits on purpose and said why. */
     readonly onPurpose?: true;
+    /** It was taken before, and the time of that take or wait has run out. */
+    readonly wasTaken?: true;
   }[];
 }
 

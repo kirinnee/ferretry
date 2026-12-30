@@ -29,13 +29,14 @@ const hearerOf = ({ task, follower }: PullNotice): PullHearer =>
 export const heldOf = (file: PullNoticesFile): readonly HeldPull[] => {
   const held = new Map<string, { readonly of: PullOf; readonly states: HeldPull['states'][number][] }>();
   for (const notice of file.open) {
-    const { pull, url, state, of, once, taken } = notice;
+    const { pull, url, state, of, once, taken, wasTaken } = notice;
     const each = held.get(placeOf(notice)) ?? { of: { pull, url, hearer: hearerOf(notice) }, states: [] };
     each.states.push({
       ...{ state, of, taken: taken !== undefined },
       ...(once === undefined ? {} : { once }),
       ...(taken === undefined ? {} : { takenAt: taken.at }),
       ...(taken?.why === undefined ? {} : { onPurpose: true }),
+      ...(wasTaken === undefined ? {} : { wasTaken }),
     });
     held.set(placeOf(notice), each);
   }
@@ -123,7 +124,7 @@ export const reopened = (file: PullNoticesFile, nowMs: number): PullNoticesFile 
     open: file.open.map(each => {
       if (!isBack(each)) return each;
       const { taken: _out, ...open } = each;
-      return { ...open, told: [] };
+      return { ...open, told: [], wasTaken: true as const };
     }),
   };
 };
