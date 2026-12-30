@@ -453,7 +453,7 @@ describe('Answer quickly', () => {
         expect(sent()).toEqual([answer('Green, please.')]);
         await settle();
         await key('ArrowLeft');
-        expect(root.querySelector('[data-deck-stay]')?.textContent).toBe('1 stays open.');
+        expect(root.querySelector('[data-deck-stay]')?.textContent).toBe('You skipped 1. Look at it again?');
       } finally {
         back();
       }
