@@ -33,6 +33,7 @@ import {
   type SecretSendNote,
   type ConfigReturnNote,
   type SessionPrincipal,
+  type HolderId,
 } from '@ferretry/kernel/contract';
 import { epochMs, type Instant } from '@ferretry/std';
 import { actCovers } from '../../../contract/claimed-standings.ts';
@@ -51,7 +52,9 @@ import {
   demandNeedsStepUp,
   type DeviceHolderStanding,
   type EveryCallerStepUpAct,
+  DEVICE_HELD_CODE,
   type FerretBearerDirectory,
+  LIMITED_DEVICE_GRANTS,
   type GateConfig,
   grantRefusalCode,
   type InventoryViewer,
@@ -97,6 +100,7 @@ import {
   type GateTokens,
 } from './authentication.ts';
 import { type CapabilityGuard, grantGuard, intersectGrants } from './capability.ts';
+import { ferretInPath, heldRoute } from './held-devices.ts';
 
 /** The pane's own ferret id, so an in-pane caller on the admin token is attributed to itself (today's header name). */
 export const SESSION_ID_HEADER = 'x-ferretry-session-id';
@@ -158,6 +162,16 @@ const workerNotAdmitted = (request: ApiRequest): AdmissionDecision<never> =>
 const workerOnly = (request: ApiRequest): AdmissionDecision<never> =>
   refused(
     errorResponse(403, `only a registered worker machine may use ${request.method} ${request.path}`, WORKER_ONLY_CODE),
+  );
+
+/** A device held to tags, off its list: the one answer, whatever else the route would ask. */
+const deviceHeld = (request: ApiRequest): AdmissionDecision<never> =>
+  refused(
+    errorResponse(
+      403,
+      `this device may only read the ferrets it was given, not ${request.method} ${request.path}`,
+      DEVICE_HELD_CODE,
+    ),
   );
 
 /** Today's `meetsMinimum`. */
@@ -484,7 +498,12 @@ export class GateAdmission implements Admission {
       case 'device': {
         const answer = this.#device(authentication.principal);
         const daemonWide = this.deps.policy()?.grants;
-        if (answer.kind !== 'device' || daemonWide === undefined || answer.standing.platform === 'worker')
+        if (
+          answer.kind !== 'device' ||
+          daemonWide === undefined ||
+          answer.standing.platform === 'worker' ||
+          answer.standing.heldTo !== undefined
+        )
           return { kind: 'none' };
         return { kind: 'device', grants: intersectGrants(daemonWide, answer.standing.grants) };
       }
@@ -504,10 +523,46 @@ export class GateAdmission implements Admission {
       const standing = provider.standing(principal.holder, this.deps.now());
       if (standing === 'revoked') return { kind: 'refused' };
       if (standing === 'unknown') return { kind: 'undetermined' };
+      // A device held to tags has the fleet to use and nothing else, whatever its record says.
+      if (standing.heldTo !== undefined && standing.grants !== undefined)
+        return { kind: 'device', standing: { ...standing, grants: LIMITED_DEVICE_GRANTS } };
       return { kind: 'device', standing };
     } catch {
       return { kind: 'refused' };
     }
+  }
+
+  /** The refusal of a device held to tags, or nothing when it is held to none or this very call is on its list. */
+  #heldOff(
+    { heldTo }: DeviceHolderStanding,
+    descriptor: ScopedRoute,
+    request: ApiRequest,
+  ): AdmissionDecision<never> | undefined {
+    if (heldTo === undefined) return undefined;
+    const row = heldRoute(descriptor.method, descriptor.path);
+    if (row === undefined || request.method !== descriptor.method) return deviceHeld(request);
+    for (const word of request.query.keys()) if (!Object.hasOwn(row.query ?? {}, word)) return deviceHeld(request);
+    if (row.kind === 'open') return undefined;
+    const ferret = ferretInPath(descriptor.path, request.path);
+    if (ferret !== undefined && this.#carries(ferret, heldTo)) return undefined;
+    // The words of a ferret that does not exist, so nothing tells the two apart.
+    return refused(errorResponse(404, `no ferret ${ferret ?? ''}`.trim(), 'not-found'));
+  }
+
+  /** Whether a PERSON gave this ferret one of these tags. A tag set by a device that is itself held, or no longer paired, opens nothing. */
+  #carries(ferret: string, tags: readonly string[]): boolean {
+    try {
+      return (this.deps.ferrets()?.tagsByPeople?.(ferret) ?? []).some(
+        each => tags.includes(each.tag) && (each.device === undefined || this.#mayOpen(each.device)),
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  #mayOpen(device: string): boolean {
+    const standing = this.deps.devices()?.standing(device as HolderId, this.deps.now());
+    return typeof standing === 'object' && standing.platform !== 'worker' && standing.heldTo === undefined;
   }
 
   /** A ferret bearer Ferrets has not loaded its tokens to judge yet: retryable, and never the 401 a pane's pump counts. */
@@ -574,6 +629,9 @@ export class GateAdmission implements Admission {
       if (request.principal?.kind === 'device') {
         const answer = this.#device(request.principal);
         if (answer.kind === 'device' && answer.standing.platform === 'worker') return workerNotAdmitted(request);
+        // A DEVICE HELD TO TAGS has its list here too: a public read is no way around it.
+        const held = answer.kind === 'device' ? this.#heldOff(answer.standing, descriptor, request) : undefined;
+        if (held !== undefined) return held;
       }
       if (descriptor.privilegedOnly === true && !(request.arrival.kind === 'local' && request.arrival.privileged))
         return forbidden(request);
@@ -670,6 +728,9 @@ export class GateAdmission implements Admission {
       const worker = device.platform === 'worker';
       if (worker !== (descriptor.principal === 'worker'))
         return worker ? workerNotAdmitted(request) : workerOnly(request);
+      // THE HELD GATE (fails closed), before the unlock, the grants and any handler.
+      const held = this.#heldOff(device, descriptor, request);
+      if (held !== undefined) return held;
     }
     const policy = this.deps.policy();
     const subject: StepUpSubject | undefined =
@@ -785,6 +846,7 @@ export class GateAdmission implements Admission {
     const standing: CallStanding = {
       actor,
       credential: authentication,
+      ...(device?.heldTo === undefined ? {} : { guest: { device: device.name ?? '' } }),
       ...(remedy.kind === 'granted' ? { wardenRemedy: remedy.grant } : {}),
       ...(governance === undefined ? {} : { governance }),
       presentation,

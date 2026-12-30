@@ -12,7 +12,7 @@ import {
   promotedToUrgent,
 } from '../../../contract/index.ts';
 import { defaultQueueCoalesceSettings, type QueueCoalesceSettings } from '../../../contract/index.ts';
-import { type SendTarget } from '../../../contract/index.ts';
+import { guestAuthor, type PlanView, type SendPaneObservation, type SendTarget } from '../../../contract/index.ts';
 import { parseSessionId } from '../../../contract/index.ts';
 
 const at = (seconds: number): Instant =>
@@ -215,6 +215,27 @@ describe('what to deliver next, and when', () => {
 
   it('should deliver a lone ferret message as a plain single, not a batch of one', () => {
     should(plan([ferret('a', 0, 'action')], 70)).have.property('kind', 'single');
+  });
+
+  it('should never put a guest’s message into a turn with another’s, idle or in a flurry to a busy pane', () => {
+    const guest = { ...message('guest', 'daemon', 1), by: guestAuthor('Anna’s phone') };
+    const others = [message('peer', 'agent', 0), message('peer-2', 'agent', 2), message('owner', 'human', 3)];
+    const busy = { alive: true, dead: false, promptReady: false, activeWork: true } as SendPaneObservation;
+    const views: PlanView[] = [{ target: TARGET }, { target: TARGET, pane: busy, sendsNow: true }];
+    let batches = 0;
+    for (const view of views)
+      for (const waiting of [[guest], [guest, ...others], [others[0], guest, others[1]]] as QueuedMessage[][])
+        for (const seconds of [4, 60, 600]) {
+          const plan = planDelivery(waiting, view, at(seconds), defaultQueueCoalesceSettings);
+          if (plan?.kind !== 'batch') continue;
+          batches += 1;
+          should(plan.members.map(member => member.id)).not.containEql('guest');
+        }
+    should(batches).be.above(0);
+    should(planDelivery([guest], { target: TARGET }, at(4), defaultQueueCoalesceSettings)).eql({
+      kind: 'single',
+      message: guest,
+    });
   });
 
   it('should deliver every ferret message at once, one turn each, with the kill switch off', () => {

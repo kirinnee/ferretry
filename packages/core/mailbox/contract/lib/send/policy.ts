@@ -4,10 +4,11 @@ import {
   type PeerMessageLabel,
   peerEnvelopePreamble,
 } from '../../peer-messages.ts';
+import { isGuestMessage } from '@ferretry/core-ferrets/contract';
 import { queuedMessageInstruction, turnFileInstruction } from '../../turn-handoff.ts';
 import { STRUCTURED_ANSWER_RELEASED_AGENDA_KIND } from '../../answer-release.ts';
 import type { SessionSendSettings } from './settings.ts';
-import { type SendRecord } from '../../stores.ts';
+import type { SendRecord } from '../../stores.ts';
 import {
   IDLE_SEND_STATUSES,
   type SendPaneObservation,
@@ -256,6 +257,8 @@ const PASTE_SAFE_HARNESS = 'claude';
  * in its composer and being submitted; its fixtures show typed text only.
  */
 export function isDirectSend(target: SendTarget, payload: string, settings: SessionSendSettings): boolean {
+  // A guest's words are never typed, however short and whatever the harness.
+  if (isGuestMessage(payload)) return false;
   if (isDirectPayload(payload, directLimitFor(target, settings))) return true;
   if (target.harness !== PASTE_SAFE_HARNESS) return false;
   return isDirectPaste(payload, Math.min(pasteCeilingFor(target, settings), settings.directPasteMaxChars));
@@ -272,13 +275,13 @@ function pasteCeilingFor(target: SendTarget, settings: SessionSendSettings): num
 }
 
 /** What is typed into a pane so the agent picks up a tracked turn. The wording is the protocol's, because the app reads it back out of the transcript (`turn-handoff.ts`). */
-export function turnInstruction(turnFile: string): string {
-  return turnFileInstruction(turnFile);
+export function turnInstruction(turnFile: string, payload?: string): string {
+  return turnFileInstruction(turnFile, payload);
 }
 
 /** What is typed into a BUSY pane when the payload was too long to type. */
-export function queuedPayloadInstruction(payloadFile: string): string {
-  return queuedMessageInstruction(payloadFile);
+export function queuedPayloadInstruction(payloadFile: string, payload?: string): string {
+  return queuedMessageInstruction(payloadFile, payload);
 }
 
 /**
@@ -293,9 +296,13 @@ export function queueLinesOf(payload: string): number {
   return payload.replaceAll('\r\n', '\n').replace(/\n+$/u, '').split('\n').length;
 }
 
-/** Whether a native-queue ride must go through a file rather than the composer: too many characters, or too many lines. */
+/** Whether a native-queue ride must go through a file rather than the composer: too many characters, too many lines, or a guest's words. */
 export function isFileBackedQueue(payload: string, settings: SessionSendSettings): boolean {
-  return payload.length > settings.nativeQueueInlineMaxChars || queueLinesOf(payload) > NATIVE_QUEUE_INLINE_MAX_LINES;
+  return (
+    isGuestMessage(payload) ||
+    payload.length > settings.nativeQueueInlineMaxChars ||
+    queueLinesOf(payload) > NATIVE_QUEUE_INLINE_MAX_LINES
+  );
 }
 
 /**

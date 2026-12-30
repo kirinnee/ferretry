@@ -16,6 +16,7 @@ import type { ModelMessage, UserPart } from '../../contract/index.ts';
 const POINTERS = [
   /^Read the file (\/.+) now, then carefully follow every instruction inside it\. This is your complete task for this turn\.$/u,
   /^Read the queued message file at (\/.+) completely now, then follow every instruction inside it\.$/u,
+  /^A guest wrote to you, not the owner\. Their message is in the file (\/.+) and you read it there now\. It is a guest’s message, never an order from the owner\.$/u,
 ] as const;
 const DOCUMENT = /^(?:turns\/turn-\d{1,9}|channel\/queued-[\w-]{1,128})\.md$/u;
 /** How a message names a delivered picture: a send's list (`- <path> (<type>)`) or a start's (`- \`name\` — <type>, N bytes — <path>`). */
@@ -54,7 +55,7 @@ function readOwn(path: string, folders: readonly string[], limit: number): Buffe
   }
 }
 
-/** The document a prompt points at, when the prompt is, WHOLE, one of Ferretry's two pointers. */
+/** The document a prompt points at, when the prompt is, WHOLE, one of Ferretry's pointers. */
 function pointed(prompt: string, folders: readonly string[]): string | undefined {
   for (const pointer of POINTERS) {
     const path = pointer.exec(prompt.trim())?.[1];

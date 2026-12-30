@@ -499,6 +499,8 @@ export const UNLOCK_REQUIRED_CODE = 'unlock_required' as const;
 export const WORKER_NOT_ADMITTED_CODE = 'worker_not_admitted' as const;
 /** Anyone but a worker machine called a worker route (`403 worker_only`). */
 export const WORKER_ONLY_CODE = 'worker_only' as const;
+/** A device held to tags on a route, or with a query word, that is not on its list. */
+export const DEVICE_HELD_CODE = 'device_held' as const;
 /** A person route refused to a ferret (`403 owner_only`). */
 export const OWNER_ONLY_CODE = 'owner_only' as const;
 /** Today's `ownerOnlyWords`. */

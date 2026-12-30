@@ -14,6 +14,7 @@ import {
   AUDIT,
   DevicesChanged,
   DevicesFile,
+  HeldDevicesFile,
   GrantAuditFile,
   PairingRedirectsFile,
   PasskeysFile,
@@ -367,11 +368,20 @@ export default definePlugin({
 
   /** Never reached by a ferret, through any root: passkeys, device records, unlocks, push keys and the live pairing redirect (`PrivacyDecl`). */
   privacy: {
-    private: ['passkeys.json', 'push-keys.json', 'devices.json', 'unlocks.json', 'push.json', 'pairing-redirects'],
+    private: [
+      'passkeys.json',
+      'push-keys.json',
+      'devices.json',
+      'held-devices.json',
+      'unlocks.json',
+      'push.json',
+      'pairing-redirects',
+    ],
   },
   data: {
     state: [
       DevicesFile,
+      HeldDevicesFile,
       PasskeysFile,
       UnlocksFile,
       PushFile,
