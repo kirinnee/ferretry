@@ -228,6 +228,8 @@ export interface OwnItem {
   readonly tasks: readonly string[];
   readonly at: string;
   readonly open: boolean;
+  /** When it was last rewritten, for one that names the task it is read for; absent: it stands as it was raised. */
+  readonly written?: string;
   /** Whether it only wants to be read. */
   readonly gotIt: boolean;
   /** The ferret that raised it; absent: the one whose items were asked for. */
@@ -238,5 +240,5 @@ export interface OwnItem {
 export const tellsResult = (id: TaskId, finish: Finish, item: OwnItem): boolean => {
   if (item.tasks.includes(id) && (item.gotIt || item.offersCommit)) return true;
   if (item.tasks.length > 0 && !item.tasks.includes(id)) return false;
-  return Date.parse(item.at) >= Date.parse(finish.begunAt) && (item.gotIt || item.open || item.offersCommit);
+  return Date.parse(item.written ?? item.at) >= Date.parse(finish.begunAt) && (item.gotIt || item.open || item.offersCommit);
 };

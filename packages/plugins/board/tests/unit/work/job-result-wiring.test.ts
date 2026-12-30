@@ -175,7 +175,7 @@ describe('the result of a tiny job', () => {
 });
 
 describe('the items of others that name a task', () => {
-  it('should be read only when one of these ferrets raised them since then', async () => {
+  it('should be the ones of these ferrets that were written since then, also one that was made before', async () => {
     const rows = [
       { id: 'A2', raiser: 'nova', at: T(2), state: 'open' },
       { id: 'A3', raiser: 'lumen', at: T(9), state: 'open' },
@@ -183,15 +183,24 @@ describe('the items of others that name a task', () => {
       { id: 'A5', at: T(9), state: 'open' },
       { id: 'A6', raiser: 'lumen', at: T(9), state: 'open' },
       { id: 'A7', raiser: 'lumen', at: T(9), state: 'open' },
+      { id: 'A8', raiser: 'lumen', at: T(1), state: 'open' },
+      { id: 'A9', raiser: 'lumen', at: T(1), state: 'open' },
     ];
     const asked: string[] = [];
+    const scopes: string[] = [];
     const find = {
-      find: async () => ({ rows, nextCursor: null }),
+      // As Asks answers: under a ferret what it raised and what stands in its chat, and under a task nothing at all.
+      find: async (query: { in: string }) => {
+        scopes.push(query.in);
+        return { rows: query.in.startsWith('ferret:') ? rows : [], nextCursor: null };
+      },
+      versions: async (id: string) => [{ at: T(1) }, { at: id === 'A8' ? T(7) : T(4) }],
       readAgenda: async (id: string) => {
         asked.push(id);
         return id === 'A7'
           ? undefined
           : {
+              ...(['A8', 'A9'].includes(id) ? { previous: { etag: 'x', at: T(1) } } : {}),
               agenda: {
                 ...{ title: 'Done', premise: '', whereWeAre: '', context: '' },
                 links: { tasks: id === 'A6' ? ['F9'] : [ID] },
@@ -201,8 +210,12 @@ describe('the items of others that name a task', () => {
       },
     } as never;
     const items = await itemsNaming(find)(ID, ['nova', 'lumen'], T(5));
-    should(items.map(item => [item.id, item.by, item.gotIt])).eql([['A3', 'lumen', true]]);
-    should(asked).eql(['A3', 'A6', 'A7']);
+    should(items.map(item => [item.id, item.by, item.gotIt, item.written]).toSorted()).eql([
+      ['A3', 'lumen', true, undefined],
+      ['A8', 'lumen', true, T(7)],
+    ]);
+    should(asked.toSorted()).eql(['A2', 'A3', 'A6', 'A7', 'A8', 'A9']);
+    should([...new Set(scopes)]).eql(['ferret:nova', 'ferret:lumen']);
   });
 });
 
