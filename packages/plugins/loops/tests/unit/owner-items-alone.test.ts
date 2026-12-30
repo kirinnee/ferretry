@@ -7,13 +7,15 @@ describe('a watch its ferret started for itself', () => {
     const r = itemsRig();
     r.world.watches.set('F1', watchFacts({ task: 'F1', alone: true, approval: 'approved' }));
     r.world.watches.set('F2', watchFacts({ task: 'F2', approval: 'approved' }));
-    r.world.watches.set('F3', watchFacts({ task: 'F3', approval: 'pending' }));
-    r.world.startAlone = async task => {
-      r.world.watches.set(task, watchFacts({ task, alone: true, approval: 'approved' }));
-      return true;
-    };
     await r.items.reconcile();
     expect(r.raised).toEqual([]);
+  });
+
+  test('an older waiting watch is left alone: its question is raised as it was, and nothing about it starts by itself', async () => {
+    const r = itemsRig();
+    r.world.watches.set('F12', watchFacts({ approval: 'pending' }));
+    await r.items.reconcile();
+    expect(r.raised.map(item => item.key.split(':')[0])).toEqual(['loops.watch']);
   });
 
   test('what an older program raised for one, or for a lead that had ended, is closed; the other items stay', async () => {

@@ -20,6 +20,7 @@ flag	agenda add --premise	fy agenda add --file -
 flag	agenda add --question	fy agenda add --file -
 flag	agenda add --recommend	fy agenda add --file -
 flag	agenda add --resolve	fy agenda add --file -
+flag	agenda add --same-as	fy agenda add --file -
 flag	agenda add --session	fy agenda add --file -
 flag	agenda add --stage	fy agenda add --file -
 flag	agenda add --step	fy agenda add --file -

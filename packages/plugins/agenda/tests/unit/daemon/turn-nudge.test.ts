@@ -4,7 +4,7 @@ import {
   turnFileInstruction,
   type TranscriptEvent,
 } from '@ferretry/plugin-conversation/contract';
-import { aboutItemText, type AgendaFormField, deliveryText } from '@ferretry/core-asks/contract/v2';
+import { aboutItemText, aboutWaitingText, type AgendaFormField, deliveryText } from '@ferretry/core-asks/contract/v2';
 import {
   AGENDA_NUDGE_MARK,
   AGENDA_NUDGE_SETTLE_MS,
@@ -200,6 +200,15 @@ describe('the last finished turn of a transcript tail', () => {
       ]);
       expect(turn).toMatchObject({ discussed: ['A5'], handled: ['A5'] });
     }
+  });
+
+  test('words that name every waiting item are about none for certain: the ferret is held to no single one', () => {
+    const item = (id: string) => ({ item: { id, title: 'Which bed first', questions: [] } });
+    const turn = finishedTurn([
+      said('user', aboutWaitingText([item('A5'), item('A6')], 'the ferns')),
+      said('assistant', 'Noted.'),
+    ]);
+    expect(turn?.discussed).toEqual([]);
   });
 
   test('a command that names no discussed item, or only mentions one, handles none', () => {

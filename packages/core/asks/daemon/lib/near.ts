@@ -1,8 +1,8 @@
 /**
- * NEAR ITEMS (pure): is a new ask the same thing as one that is already open, or one the owner just answered?
+ * NEAR ITEMS (pure): is a new ask the same thing as one that this ferret has open already, or one the owner just answered?
  *
- * The caller (`add`, `topic new`) reads the open items it may compare with (the caller's own, and any ferret's on the same card or
- * topic; for a topic every ferret's newest) and asks {@link nearItems}. Nothing here reads a store, a clock or a network.
+ * The caller (`add`, `topic new`) reads the open ones of the ferret that writes and asks {@link nearItems}. ONLY ITS OWN: an item belongs to its ferret, and
+ * two ferrets that ask the same are two questions. Nothing here reads a store, a clock or a network.
  *
  * TWO BANDS, one way on. A REPEAT is a word overlap (Jaccard) of the TITLES, stop words, ids and numbers left out, and of title + the
  * first words of the ask ({@link nearItem}). What only LOOKS ALIKE is the same thing in other words, judged by `alikeTo` of
@@ -24,36 +24,22 @@ export interface NearText {
 /** An open item the new one is compared with. */
 export interface NearCandidate extends NearText {
   readonly id: string;
-  /** The ferret that raised it. */
-  readonly from: string | undefined;
   /** The card it is about (`F12`), when it is about one. */
   readonly card: string | undefined;
   /** An agenda written as an item (it has a page): its sentences name the `fy agenda` verbs, not `fy agenda doc`. */
   readonly page?: boolean;
   /** The owner answered it (it sleeps, with or without a result on it): near only when the new one is the very same question ({@link sameQuestion}). */
   readonly answered?: boolean;
-  /** The ferret that raised it does not run (`how`: it is stopped, or has ended): a message does not start it, so the sentences name the living ferret `above` it, or nobody. */
-  readonly gone?: { readonly how: string; readonly above?: string };
-  /**
-   * By the join's own rules the new one could stand with it: both a question (`asks`), both only telling (`tells`), or the new one brings what it found to
-   * a question (`found`). Only then is the command for it named.
-   */
-  readonly joins?: Joins;
 }
-
-export type Joins = 'asks' | 'tells' | 'found';
 
 /** The new item. */
 export interface NearNew extends NearText {
-  readonly from: string;
   readonly card: string | undefined;
 }
 
 export interface NearVerdict {
   readonly item: NearCandidate;
   readonly score: number;
-  /** Whose it is: the caller can rewrite it only when it is its own. */
-  readonly own: boolean;
   /** It only looks alike (the lower band): the same thing in other words, perhaps. */
   readonly alike?: true;
 }
@@ -136,7 +122,7 @@ export function nearItem(created: NearNew, open: readonly NearCandidate[]): Near
       : score >= NEAR_SCORE && !differByOneWord(mine, theirs);
     const near = item.answered === true ? sameQuestion(created, item) : likely;
     if (!near) continue;
-    if (best === undefined || score > best.score) best = { item, score, own: item.from === created.from };
+    if (best === undefined || score > best.score) best = { item, score };
   }
   return best;
 }
@@ -171,12 +157,10 @@ export function likenessTo(created: Quoting): (other: Quoting) => number {
 
 /** The most open ones one refusal names. */
 const NEAR_NAMED = 3;
-const ownFirst = (one: NearVerdict, other: NearVerdict): number => Number(other.own) - Number(one.own);
 
 /**
  * The open ones a new one may be: what {@link nearItem} calls a repeat, and what only looks alike. The likely three at most, a repeat
- * before one that looks alike and then the best score; of those three the writer's own stand first, for those it can write on. One the
- * owner answered is never told for its likeness alone.
+ * before one that looks alike and then the best score. One the owner answered is never told for its likeness alone.
  */
 export function nearItems(created: NearNew, open: readonly NearCandidate[]): readonly NearVerdict[] {
   const found: NearVerdict[] = [];
@@ -186,15 +170,11 @@ export function nearItems(created: NearNew, open: readonly NearCandidate[]): rea
     if (repeat !== undefined) found.push(repeat);
     if (repeat !== undefined || item.answered === true) continue;
     const score = scoreOf(item);
-    if (score >= ALIKE_SCORE) found.push({ item, score, own: item.from === created.from, alike: true });
+    if (score >= ALIKE_SCORE) found.push({ item, score, alike: true });
   }
   return found
-    .sort(
-      (one, other) =>
-        Number(one.alike === true) - Number(other.alike === true) || other.score - one.score || ownFirst(one, other),
-    )
-    .slice(0, NEAR_NAMED)
-    .sort(ownFirst);
+    .sort((one, other) => Number(one.alike === true) - Number(other.alike === true) || other.score - one.score)
+    .slice(0, NEAR_NAMED);
 }
 
 export type NearNoun = 'item' | 'topic' | 'agenda';
@@ -207,7 +187,7 @@ export interface NearWords {
   readonly binary?: string;
 }
 
-/** Words of a title or an ask on one line: another ferret wrote them, so no line break or control sign of theirs stands in the sentence. */
+/** Words of a title or an ask on one line: no line break or control sign of theirs stands in the sentence. */
 export const oneLine = (words: string): string =>
   words.replaceAll(/[\p{Cc}\s\u2028-\u202E\u2066-\u2069]+/gu, ' ').trim();
 
@@ -237,36 +217,7 @@ const verbsOf = (noun: NearNoun): { readonly read: string; readonly write: strin
 
 /** `^A12` as a command takes it is `A12`, a topic's `#T12` is `T12`. */
 const bare = (ref: string): string => ref.replace(/^[\^#]/u, '');
-const upper = (text: string): string => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`;
-
-/** The way to another ferret's topic: the writer's own item stands on it. */
-const onTheirs = (id: string, door: 'item' | 'old'): string =>
-  door === 'item'
-    ? `put the item on it: \`topic: ${id}\` instead of \`newTopic:\``
-    : `your items may stand on it: \`topic: ${id}\``;
-
-/** What a ferret asks itself before it joins, what it hears then, and how one of its own is called. A finding of other work must not lie buried in a tab. */
-const JOIN_WORDS: Readonly<Record<Joins, { readonly ask: string; readonly hears: string; readonly other: string }>> = {
-  asks: { ask: 'The same question?', hears: 'the answer', other: 'Another question?' },
-  tells: { ask: 'The same thing?', hears: 'what the owner says', other: 'Another thing?' },
-  found: {
-    ask: 'Does what you found belong to that question, so that the owner needs it to answer there?',
-    hears: 'what the owner says',
-    other: 'Another thing?',
-  },
-};
-
-/**
- * The way to one answer for two ferrets: ONE command, whole. Added first and joined after, the second step was left out and the owner had two; told
- * only to write to the other ferret, it did that and made nothing.
- */
-const sameAs = (ref: string, joins: Joins, binary: string): string =>
-  `${JOIN_WORDS[joins].ask} ${binary} agenda add --file <the same file> --same-as ${bare(ref)} --reason "<why>": your words stand on ${ref} whole, and ${JOIN_WORDS[joins].hears} reaches you too`;
-
-/**
- * The refusal sentence for one. Own item: the command that rewrites it. Another ferret's: whose it is, the way to join it and to tell that
- * ferret, never a command the daemon would refuse; on its topic the writer's own item may stand.
- */
+/** The refusal sentence for one: the command that rewrites it. */
 export function nearSentence(verdict: NearVerdict, ref: string, words: NearWords): string {
   const { noun, door = 'old', binary = 'fy' } = words;
   const id = bare(ref);
@@ -276,34 +227,18 @@ export function nearSentence(verdict: NearVerdict, ref: string, words: NearWords
   const { read, write } = verbsOf(noun);
   const again = againWith(noun, door);
   const ontoIt =
-    door === 'item' && noun === 'topic' && verdict.own
+    door === 'item' && noun === 'topic'
       ? ` (or put the item on that topic: \`topic: ${id}\` instead of \`newTopic:\`)`
       : '';
   const rewrite = `${binary} ${read} ${id} --yaml > f; edit f; ${binary} ${write} ${id} --file f`;
-  if (verdict.own && answered)
+  if (answered)
     return `This looks like ${what}. What came of it goes on it: ${binary} agenda done ${id} --result "<what came out>". Something NEW you need goes on it too, never beside it (${rewrite}). If it is a different question: ${again} with --new --reason "<why>".`;
-  if (verdict.own)
-    return `This looks like ${what}: rewrite it instead (${rewrite}). If it is a different ${noun === 'topic' ? 'topic' : 'question'}: ${again} with --new --reason "<why>"${ontoIt}.`;
-  const whose = `${verdict.item.from ?? 'another ferret'}'s`;
-  const { gone } = verdict.item;
-  // Whom a word about it reaches: its ferret, or the living one above a ferret that does not run. Nobody, when none lives.
-  const reach = gone === undefined ? (verdict.item.from ?? '<ferret>') : gone.above;
-  const who = gone === undefined ? 'them' : `${String(reach)}, who is above it`;
-  const tell = reach === undefined ? '' : `ell ${who} (${binary} send ${reach} "…")`;
-  const theirs = gone === undefined ? whose : `${whose}, who ${gone.how}`;
-  if (noun === 'topic')
-    return `This looks like ${what}, and it is ${theirs}: ${onTheirs(id, door)}.${tell === '' ? '' : ` Its own text is theirs: to change it, t${tell}.`} If yours is different: ${again} with --new --reason "<why>".`;
-  if (tell === '')
-    return `This looks like ${what}, and it is ${theirs}: you cannot rewrite it. If yours is needed all the same: ${again} with --new --reason "<why>".`;
-  const { joins } = verdict.item;
-  if (joins !== undefined)
-    return `This looks like ${what}, and it is ${theirs}: you cannot rewrite it. ${sameAs(ref, joins, binary)}. ${JOIN_WORDS[joins].other} ${upper(again)} with --new --reason "<why>".`;
-  return `This looks like ${what}, and it is ${theirs}: you cannot rewrite it. T${tell}. If yours is different: ${again} with --new --reason "<why>".`;
+  return `This looks like ${what}: rewrite it instead (${rewrite}). If it is a different ${noun === 'topic' ? 'topic' : 'question'}: ${again} with --new --reason "<why>"${ontoIt}.`;
 }
 
 /**
  * The refusal of a write that looks like open ones: {@link nearSentence} for one, a short list for two or three, each with its title, its
- * first line, whose it is and the one command that puts the words there. The same write goes through with `--new --reason`.
+ * first line and the one command that puts the words there. The same write goes through with `--new --reason`.
  */
 export function nearRefusal(
   verdicts: readonly NearVerdict[],
@@ -315,22 +250,15 @@ export function nearRefusal(
   const [first] = verdicts;
   if (first === undefined) return undefined;
   if (verdicts.length === 1) return nearSentence(first, refOf(first.item), { noun: nounOf(first.item), door, binary });
-  const rows = verdicts.map(({ item, own }, at) => {
+  const rows = verdicts.map(({ item }, at) => {
     const ref = refOf(item);
     const id = bare(ref);
     const noun = nounOf(item);
     const { read, write } = verbsOf(noun);
     const line = lineOf(item);
-    const whose = `${own ? 'yours' : `${item.from ?? 'another ferret'}'s`}, ${item.answered === true ? 'answered by the owner' : 'open'}`;
-    const way = !own
-      ? noun === 'topic'
-        ? onTheirs(id, door)
-        : item.joins !== undefined
-          ? sameAs(ref, item.joins, binary)
-          : item.gone !== undefined
-            ? `you cannot rewrite it, and its ferret ${item.gone.how}${item.gone.above === undefined ? '' : `, tell ${item.gone.above}, who is above it: ${binary} send ${item.gone.above} "…"`}`
-            : `you cannot rewrite it, tell them: ${binary} send ${item.from ?? '<ferret>'} "…"`
-      : item.answered === true
+    const whose = `yours, ${item.answered === true ? 'answered by the owner' : 'open'}`;
+    const way =
+      item.answered === true
         ? `what came of it goes on it: ${binary} agenda done ${id} --result "<what came out>"`
         : door === 'item' && noun === 'topic'
           ? `put the item on it: \`topic: ${id}\` instead of \`newTopic:\``
