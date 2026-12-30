@@ -167,6 +167,12 @@ describe('r2 probe 1: the gate is asked for each PR, never for the group', () =>
   });
 });
 
+/** Its lead said done while its pull request was open: the merge ends it. */
+const saidDone = (held: Task): Task => ({
+  ...held,
+  work: { ...held.work, doneSignalledAt: '2026-11-06T09:00:00.000Z' },
+});
+
 describe('r2 probe 2: what a merge frees comes from the Work transition rules', () => {
   const waiting = (spec: string): Task[] => [
     ready('F1', 1, { dependsOn: [waitOn('F2', 'build-after')] }),
@@ -179,8 +185,10 @@ describe('r2 probe 2: what a merge frees comes from the Work transition rules', 
     expect(heldWhy(report).map(([, why]) => why.kind)).toEqual(['waits']);
   });
 
-  test('a build-after on a task whose spec asks for merged green is freed by that merge: it rides after, on the same train', async () => {
-    expect(prsOn(await read(waiting(BUILT_CHECK_ASKS)))).toEqual([['o/r#2', 'o/r#1']]);
+  test('a merge builds nothing by itself, whatever the spec asks: the wait holds until its lead says so, and a done said before frees it', async () => {
+    const [after, before] = waiting(BUILT_CHECK_ASKS) as [Task, Task];
+    expect(prsOn(await read([after, before]))).toEqual([['o/r#2']]);
+    expect(prsOn(await read([after, saidDone(before)]))).toEqual([['o/r#2', 'o/r#1']]);
   });
 });
 
@@ -514,11 +522,11 @@ describe('W3f: the ONE freshest state per canonical PR is written onto the copy 
     expect(report.held).toEqual([]);
   });
 
-  test('a build-after is freed only when the merge the fresh states make builds the task', async () => {
+  test('a build-after is freed only when the merge the fresh states make ends the task', async () => {
     const report = await read([
       ready('F1', 1, { dependsOn: [waitOn('F2', 'build-after')] }),
       specOf(
-        task('F2', 'work', { links: links(null, link(2), link(3, { state: 'closed', polledAt: OLD })) }),
+        saidDone(task('F2', 'work', { links: links(null, link(2), link(3, { state: 'closed', polledAt: OLD })) })),
         BUILT_CHECK_ASKS,
       ),
       task('F3', 'triage', { links: links(null, spelled(3, { checks: 'failing', polledAt: NEW })) }),
@@ -615,7 +623,7 @@ describe('W3f round 1: contradicting observations of one moment resolve by their
 
   const buildAfter = (rows: readonly PrLink[]): Task[] => [
     ready('F1', 1, { dependsOn: [waitOn('F2', 'build-after')] }),
-    specOf(task('F2', 'work', { links: links(null, rows[0] as PrLink) }), BUILT_CHECK_ASKS),
+    specOf(saidDone(task('F2', 'work', { links: links(null, rows[0] as PrLink) })), BUILT_CHECK_ASKS),
     task('F3', 'triage', { links: links(null, rows[1] as PrLink) }),
   ];
 

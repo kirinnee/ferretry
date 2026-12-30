@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { BoardConfigSchema, type TaskCourse, type Task, type WorkBlock } from '../../../contract/index.ts';
 import { boardTell, workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
 import { MemoryBoardStore, MACHINE } from '../../support/board.ts';
-import { TOPIC, workTask } from '../../support/work.ts';
+import { APPROVED_SPEC, TOPIC, workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
 const LATER = '2026-10-30T10:01:00.000Z';
@@ -207,7 +207,9 @@ test('the takers are read afresh from the hook each time, and a make task nobody
 test('a lead that is not running is resumed (an agent’s resume) to be given its parent task', async () => {
   const r = world(
     tree().map(task =>
-      task.id === 'F1' ? ({ ...task, work: { ...task.work, stage: 'work' as const } } as Task) : task,
+      task.id === 'F1'
+        ? ({ ...task, work: { ...task.work, stage: 'work' as const, spec: APPROVED_SPEC } } as Task)
+        : task,
     ),
     { live: [] },
   );
@@ -221,7 +223,9 @@ test('a lead that is not running is resumed (an agent’s resume) to be given it
 test('a lead is told through the board’s own words, and a helper’s stop goes out as a polite stop', async () => {
   const r = world([
     ...tree().map(task =>
-      task.id === 'F1' ? ({ ...task, work: { ...task.work, stage: 'work' as const } } as Task) : task,
+      task.id === 'F1'
+        ? ({ ...task, work: { ...task.work, stage: 'work' as const, spec: APPROVED_SPEC } } as Task)
+        : task,
     ),
   ]);
   await r.job.tick();

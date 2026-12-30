@@ -3,6 +3,7 @@ import { ModePatchResultSchema, ModeReadingSchema } from '@ferretry/plugin-conve
 import manifest from '../manifest.ts';
 import { BoardController } from './lib/board-controller.ts';
 import { checkMergeGate } from './lib/merge-gate.ts';
+import { mergeTasks } from './lib/task-merge.ts';
 import { boardPlan } from './lib/plan-command.ts';
 import { boardUnits } from './lib/units-command.ts';
 import { boardTrains } from './lib/trains-command.ts';
@@ -217,10 +218,14 @@ export default implementCli(manifest, {
               json: json(invocation),
             });
           },
-          { verb: 'task new', options: ['ask'] },
+          { verb: 'task new', options: ['ask'], files: ['briefFile', 'howToTestFile'] },
         ),
         'task show': verb(async invocation => {
-          await board.show(first(invocation), { json: json(invocation), yaml: on(invocation, 'yaml') });
+          await board.show(first(invocation), {
+            json: json(invocation),
+            yaml: on(invocation, 'yaml'),
+            itself: on(invocation, 'itself'),
+          });
         }),
         'task triage': verb(
           async invocation => {
@@ -449,6 +454,14 @@ export default implementCli(manifest, {
             json: json(invocation),
             replaces: text(invocation, 'replaces'),
             reason: text(invocation, 'reason'),
+          });
+        }),
+        'task merge': verb(async invocation => {
+          await mergeTasks(gateway, output, invocation.args, {
+            json: json(invocation),
+            into: text(invocation, 'into'),
+            why: text(invocation, 'why'),
+            undo: text(invocation, 'undo'),
           });
         }),
         'task merge-gate': verb(

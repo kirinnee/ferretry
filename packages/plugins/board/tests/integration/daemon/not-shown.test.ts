@@ -124,10 +124,21 @@ const world = async (owner = LEAD, agenda = true) => {
     });
     expect(moved.status === 200 ? 'ok' : moved.body).toBe('ok');
   };
+  const note = async (text: string) => {
+    const sent = await base.host.request('POST', `/v1/board/tasks/${id}`, {
+      body: { action: 'note', text },
+      headers: as('owner'),
+    });
+    expect(sent.status === 200 ? 'ok' : sent.body).toBe('ok');
+  };
   const [question] = of('spec');
   if (question === undefined) throw new Error('nothing was asked');
   return {
-    ...{ ...base, id, on, rests, led, metas, notes, talk, question, later, words, stage },
+    ...{ ...base, id, on, rests, led, metas, notes, talk, question, later, words, stage, note },
+    /** The stand-in Asks counts its own time: what is asked from here on was asked `minutes` after the start. */
+    askedAfter: (minutes: number) => {
+      store.clock = minutes * 60;
+    },
     plans: () => of('spec').map(ask => ask.state),
     notices: () => base.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.not-shown:') === true),
   };
@@ -149,15 +160,16 @@ describe('a plan no item shows', () => {
     await w.host.stop();
   });
 
-  test('its ferret hears it once more after ten minutes, and after ten more the owner has ONE notice; Got it moves nothing', async () => {
+  test('its ferret hears it once more a minute after its turn, and after ten more the owner has ONE notice; Got it moves nothing', async () => {
     const w = await world();
-    await w.later(9);
+    await w.later(0.5);
     expect([await w.words(), w.notices().length]).toEqual([[], 0]);
-    await w.later(2);
-    expect(await w.words()).toEqual([expect.stringContaining(`The spec of &${w.id} (version 1) waits`)]);
     await w.later(1);
+    expect(await w.words()).toEqual([expect.stringContaining(`The spec of &${w.id} (version 1) waits`)]);
+    await w.later(9);
     expect(w.notices()).toHaveLength(0);
-    await w.later(10);
+    await w.later(1);
+    expect(w.notices()).toHaveLength(1);
     await w.later(30);
     expect(await w.words()).toHaveLength(1);
     const [notice, ...more] = w.notices();
@@ -173,6 +185,33 @@ describe('a plan no item shows', () => {
     expect(w.notices()).toHaveLength(1);
     expect(w.plans()).toEqual(['open']);
     expect((await w.store.get(w.id as never))?.work.spec?.approved).toBeUndefined();
+    await w.host.stop();
+  });
+
+  test('the answer to the ferret that writes a new version says whether the owner sees it', async () => {
+    const w = await world();
+    const write = async (from: string) => {
+      const sent = await w.host.request('PUT', `/v1/board/tasks/${w.id}/spec`, {
+        body: { markdown: SPEC.replace('said', from) },
+        headers: as(`ferret:${LEAD}`),
+      });
+      return sent.status === 200 ? sent.json<{ readonly next?: string }>().next : sent.body;
+    };
+    expect(await write('said again')).toStartWith(
+      `The owner does NOT see it yet: no open item of yours names &${w.id}.`,
+    );
+    await w.host.stop();
+  });
+
+  test('seven more notes come into the story after the word: it goes out once, and the notice comes', async () => {
+    const w = await world();
+    await w.later(2);
+    expect(await w.words()).toHaveLength(1);
+    for (const n of [1, 2, 3, 4, 5, 6, 7]) await w.note(`the bed number ${String(n)} is measured`);
+    await w.later(9);
+    expect(w.notices()).toHaveLength(0);
+    await w.later(1);
+    expect([(await w.words()).length, w.notices().map(each => each.state)]).toEqual([1, ['open']]);
     await w.host.stop();
   });
 
@@ -213,14 +252,14 @@ describe('a plan no item shows', () => {
     await w.host.stop();
   });
 
-  test('the owner answered its item with words and the ferret says nothing on it: the word after ten minutes, the notice after ten more', async () => {
+  test('the owner answered its item with words and the ferret says nothing on it: the word after a minute, the notice after ten more', async () => {
     const w = await world();
     w.on.set(w.question.id, 'A90');
     await w.later(30);
     w.rests.add(w.question.id);
-    await w.later(9);
+    await w.later(0.5);
     expect([await w.words(), w.notices().length]).toEqual([[], 0]);
-    await w.later(2);
+    await w.later(1);
     expect(await w.words()).toEqual([expect.stringContaining('Approve is away until you write that item again')]);
     await w.later(10);
     expect(w.notices()).toHaveLength(1);
@@ -231,7 +270,25 @@ describe('a plan no item shows', () => {
     await w.host.stop();
   });
 
-  test('the owner answered its item: a ferret that works on is left alone; once it stopped, the notice comes after ten minutes, with no word before it', async () => {
+  test('the owner answered its item: a ferret that works on hears it after ten minutes, and thirty after his words the notice comes all the same', async () => {
+    const w = await world();
+    w.on.set(w.question.id, 'A90');
+    await w.later(1);
+    w.ferrets.add({ id: ferretId(LEAD), parent: ferretId('f0'), state: 'working' });
+    w.rests.add(w.question.id);
+    await w.later(9);
+    expect(await w.words()).toEqual([]);
+    await w.later(1);
+    expect(await w.words()).toHaveLength(1);
+    await w.later(19);
+    expect(w.notices()).toHaveLength(0);
+    await w.later(1);
+    expect([(await w.words()).length, w.notices().map(each => each.state)]).toEqual([1, ['open']]);
+    expect(w.notices()[0]?.why).toContain('since you answered its item');
+    await w.host.stop();
+  });
+
+  test('the owner answered its item, and its ferret stopped at once: the notice comes after ten minutes, with no word before it', async () => {
     const w = await world();
     const stands = (state: 'working' | 'stopped', stateAt: string) =>
       w.ferrets.add({ id: ferretId(LEAD), parent: ferretId('f0'), state, stateAt: stateAt as never });
@@ -239,9 +296,9 @@ describe('a plan no item shows', () => {
     await w.later(1);
     stands('working', '2026-12-08T12:01:00.000Z');
     w.rests.add(w.question.id);
-    await w.later(30);
+    await w.later(5);
     expect([await w.words(), w.notices().length]).toEqual([[], 0]);
-    stands('stopped', '2026-12-08T12:31:00.000Z');
+    stands('stopped', '2026-12-08T12:06:00.000Z');
     await w.later(9);
     expect(w.notices()).toHaveLength(0);
     await w.later(1);
@@ -342,4 +399,62 @@ describe('the plan of a task that was put aside', () => {
       await w.host.stop();
     },
   );
+});
+
+describe('the plan of a task that was joined into another one', () => {
+  /** The garden the task goes into, and what joins and parts them. */
+  const joining = async (w: Awaited<ReturnType<typeof world>>) => {
+    const into = (await makeTask(w.host, { title: 'Garden plan' })).id;
+    const send = async (path: string, body: object) => {
+      const sent = await w.host.request('POST', `/v1/board/tasks/${path}`, { body, headers: as('owner') });
+      expect(sent.status === 200 ? 'ok' : sent.body).toBe('ok');
+    };
+    return {
+      join: async () => await send(`${into}/merge`, { from: [w.id], why: 'the same garden' }),
+      undo: async () => await send(`${w.id}/merge/undo`, {}),
+    };
+  };
+  const open = (states: readonly string[]) => states.filter(state => state === 'open').length;
+
+  test('no word and no notice comes for it any more; after the join is taken back both may, counted anew', async () => {
+    const w = await world();
+    const { join, undo } = await joining(w);
+    await w.later(0.5);
+    await join();
+    for (const minutes of [1, 11, 70]) await w.later(minutes);
+    expect([await w.words(), w.notices().length, open(w.plans())]).toEqual([[], 0, 0]);
+
+    w.askedAfter(82.5);
+    await undo();
+    expect(open(w.plans())).toBe(1);
+    await w.later(0.5);
+    expect([await w.words(), w.notices().length]).toEqual([[], 0]);
+    await w.later(1);
+    expect(await w.words()).toEqual([expect.stringContaining(`The spec of &${w.id} (version 1) waits`)]);
+    await w.later(10);
+    expect(w.notices().map(each => each.state)).toEqual(['open']);
+    expect(open(w.plans())).toBe(1);
+    await w.host.stop();
+  });
+
+  test('a notice that stands goes with the join, and a new one may come after it is taken back', async () => {
+    const w = await world();
+    const { join, undo } = await joining(w);
+    await w.later(11);
+    await w.later(11);
+    expect([(await w.words()).length, w.notices().map(each => each.state)]).toEqual([1, ['open']]);
+
+    await join();
+    await w.later(1);
+    expect([open(w.plans()), w.notices().map(each => each.state)]).toEqual([0, ['dismissed']]);
+    await w.later(70);
+    expect([(await w.words()).length, w.notices().length]).toEqual([1, 1]);
+
+    w.askedAfter(93);
+    await undo();
+    await w.later(11);
+    await w.later(11);
+    expect([(await w.words()).length, w.notices().map(each => each.state)]).toEqual([2, ['dismissed', 'open']]);
+    await w.host.stop();
+  });
 });

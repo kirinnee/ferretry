@@ -14,6 +14,7 @@ import {
   RoundRoles,
   WorkDispatch,
   type TaskRef,
+  type TaskResponse,
   TaskProgressToolInputSchema,
   type TaskView,
 } from '../contract/index.ts';
@@ -35,6 +36,7 @@ import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
 import { triageNewRoutes } from './routes/triage-new.ts';
+import { waitsLine } from './lib/lead-news/words.ts';
 import { StartingTasks } from './lib/work/borders.ts';
 import { boardPlaces } from './places.ts';
 import { withPlaces, workRoutes, workSubsystem } from './routes/work.ts';
@@ -58,6 +60,7 @@ import { KickGate } from './lib/work/kick-gate.ts';
 import { LOOP_NOW_INTERVAL_MS, LoopNowFeed } from './lib/work/loop-now-feed.ts';
 import { FerretsNames } from './adapters/ferrets.ts';
 import { projectHistoryRoutes } from './routes/project-history.ts';
+import { onItself, taskMergeRoutes } from './routes/task-merge.ts';
 import { boardProjectRoutes } from './routes/projects.ts';
 import { projectNeeds } from './project-needs-wiring.ts';
 import { reraiseBoardError } from './routes/http.ts';
@@ -102,6 +105,7 @@ export default implementDaemon(manifest, {
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       answers: stateOf('answers') as BoardDefs['answers'],
       heldLines: stateOf('held-lines') as BoardDefs['heldLines'],
+      leadNews: stateOf('lead-news') as BoardDefs['leadNews'],
       reviews: stateOf('reviews') as BoardDefs['reviews'],
       loops: stateOf('loops') as BoardDefs['loops'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
@@ -154,11 +158,31 @@ export default implementDaemon(manifest, {
       board: (query: Parameters<typeof service.board>[0]) => service.board(query),
       ids: () => service.ids(),
       mergeGate: (pr: string) => service.mergeGate(pr),
-      card: (id: Task['id']) => service.card(id),
-      create: (request: Parameters<typeof service.create>[0], caller: BoardCaller, requestId?: string) =>
-        service.create(request, caller, requestId),
-      act: async (id: Task['id'], request: TaskActionRequest, caller: BoardCaller, requestId?: string) =>
-        await service.act(id, request, caller, requestId),
+      // One task's own read says where it went, or what came to it.
+      card: async (id: Task['id']) => await world.merges.told(await service.card(id)),
+      create: async (request: Parameters<typeof service.create>[0], caller: BoardCaller, requestId?: string) => {
+        await world.merges.requireNamed([request.parent?.id, ...request.dependsOn.map(wait => wait.task.id)]);
+        return await service.create(request, caller, requestId);
+      },
+      act: async (
+        id: Task['id'],
+        request: TaskActionRequest,
+        caller: BoardCaller,
+        requestId?: string,
+      ): Promise<TaskResponse> => {
+        const act = async (on: Task['id']) =>
+          await world.merges.told(await service.act(on, request, caller, requestId));
+        await world.merges.requireNamed([
+          request.action === 'depend'
+            ? request.task.id
+            : request.action === 'reparent'
+              ? request.parent?.id
+              : undefined,
+        ]);
+        // A number that was joined into another task leads there.
+        const elsewhere = await world.merges.acts(id, request, caller, requestId, { act, card: acting.card });
+        return elsewhere ?? (await act(id));
+      },
       skip: (request: Parameters<typeof service.skip>[0], caller: BoardCaller) => service.skip(request, caller),
       start: world.start,
       startState: world.startState,
@@ -228,6 +252,8 @@ export default implementDaemon(manifest, {
             },
           ),
         ),
+        waits: async (task, why) =>
+          await world.leadNews.tell(task, 'waits', waitsLine(task, why), task.assignee === null),
         // A unit's next step goes straight to its agent as one durable send, read back from the Mailbox's own ledger (E6h item 7).
         handOver: new HandOverSender(() => ctx.uses.conversation.current(), {
           warn: message => kernel.log.warn(message),
@@ -393,11 +419,12 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         ...boardRoutes(acting),
+        ...taskMergeRoutes(world.merges),
         ...workModeRoutes(workMode, ctx.needs.ferrets, () => undefined),
-        ...workRoutes(works),
+        ...onItself(workRoutes(works), world.merges),
         ...triageNewRoutes(newTask),
-        ...designRoutes(world.designs),
-        ...designCommentRoutes(world.designComments),
+        ...onItself(designRoutes(world.designs), world.merges),
+        ...onItself(designCommentRoutes(world.designComments), world.merges),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),
@@ -437,8 +464,15 @@ export default implementDaemon(manifest, {
         // The session archive (Ferrets): every task's owner, assignee, drop and lane category, read afresh each pass.
         // Off until the owner names an age; a read that fails keeps every ferret live.
         'session.archive-keeps': () => [{ id: 'board', item: boardArchiveKeeps(service) }],
-        // Beside a message that goes in, and before a commit, a push or a pull request: the wish gets its task first.
-        'ferret.work-rule': () => [{ id: 'board', item: world.askFirst.rule }],
+        // Beside a message that goes in, and before a commit, a push or a pull request: the wish gets its task first. What happened to its tasks
+        // since its last turn is a word of its own, so one that is late takes the other one not along.
+        'ferret.work-rule': () => [
+          { id: 'board', item: world.askFirst.rule },
+          {
+            id: 'board-news',
+            item: { note: async ferret => await world.leadNews.take(ferret), handOver: async () => undefined },
+          },
+        ],
         // What a launch's compaction texts say of the ferret's task (core's frame, Board's words), only while Board is on.
         'launch.parts': () =>
           boardLaunchParts(kernel, stateOf('planning-skill'), {
@@ -454,12 +488,20 @@ export default implementDaemon(manifest, {
         // Ferrets: a ferret was archived (its steps go with it), started (its task) or said done (noted on that task).
         'ferret.changed': async payload => {
           // An archived or removed ferret keeps no work switch; a revived one is on again.
-          const { ferret, change } = payload as { readonly ferret: string; readonly change?: string };
+          const { ferret, change, previous } = payload as {
+            readonly ferret: string;
+            readonly change?: string;
+            readonly previous?: string;
+          };
           if (change === 'archived' || change === 'removed')
             await workModes
               .forget(ferret)
               .catch(error => kernel.log.warn(`board could not forget the work switch of ${ferret}: ${String(error)}`));
           if (change === 'stopped') await world.ferretStopped(ferret);
+          if (change === 'state' && previous === 'stopped')
+            await world.merges
+              .runsAgain(ferret)
+              .catch(error => kernel.log.warn(`board could not look for joined tasks of ${ferret}: ${String(error)}`));
           await world.ferretArchived(payload);
           kickPlanner();
         },

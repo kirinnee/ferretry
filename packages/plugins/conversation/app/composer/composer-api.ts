@@ -112,7 +112,8 @@ export function composerApi(
   const wait = options.wait ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
   const readSend = async (ferretId: string, sendId: string): Promise<SendRecord | undefined> => {
     const answer = await client
-      .call('GET /v1/ferrets/:ferretId/sends/:sendId', { params: { ferretId, sendId } })
+      // Quiet: a read made again and again behind the person's back never asks them to unlock the machine.
+      .call('GET /v1/ferrets/:ferretId/sends/:sendId', { params: { ferretId, sendId }, quiet: true })
       .catch((error: unknown) => {
         // No row at all: nothing was typed. Any other failure proves nothing.
         if ((error as { readonly status?: unknown } | null)?.status === 404) return undefined;

@@ -217,7 +217,7 @@ describe('an attachment must RUN the fy executable, not merely say so (the execu
     await should(service.registerAttachment('ferret-a', { jobId: job.id, pid: 2002 })).be.rejectedWith(/executable/u);
   });
 
-  it('should stop listing an attachment whose process now runs another file, or whose file is no longer trusted', async () => {
+  it('should stop listing an attachment whose process now runs another file, and keep one an update left on the file from before', async () => {
     // Arrange — a real `fy job attach` registers, then the process execs something else (same pid, same start).
     const { service, starts, executables, trusted } = memoryService();
     const job = await service.start('ferret-a', { command: 'sleep 99' }, person);
@@ -228,10 +228,10 @@ describe('an attachment must RUN the fy executable, not merely say so (the execu
     // Act + Assert — it runs another file now
     executables.set(2003, 'file:perl');
     should(await service.keptAttachments('ferret-a')).deepEqual([]);
-    // the same file, but the daemon no longer knows it as fy
+    // the file it registered with, after an update put another fy in its place
     executables.delete(2003);
-    trusted.splice(0);
-    should(await service.keptAttachments('ferret-a')).deepEqual([]);
+    trusted.splice(0, trusted.length, 'file:fy-of-the-update');
+    should((await service.keptAttachments('ferret-a')).map(entry => entry.pid)).deepEqual([2003]);
   });
 
   it('should not list an entry an earlier daemon wrote without an executable (it was never proved)', async () => {

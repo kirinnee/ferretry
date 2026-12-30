@@ -137,6 +137,7 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
    **Back to it**: over the next item for as long as that page is open, over the list or the ferret's message box for eight seconds. It opens the answered item again; every line sent there goes to the same ferret as a line about this item, on the
    answer's own road (`{more}` at `POST /v1/agendas/:id/answer`), so it arrives after the answer; it answers nothing and moves nothing, and one press leads on ("Next: <title>"). When the ferret asks anew on the item, Send answers that. A typed reply
    does not finish the item: it rests until the ferret has answered. The item a press led to also takes no Send for half a second.
+   **In Answer quickly** typed words pass the item like a press, and the deck keeps no page of its own for them: the bar says "Sent to <ferret>." and holds one quiet **Back to it**. It shows that item again before anything else, with the round that was answered, and what is sent there is a further line (`{more}`), never a second answer; a question the ferret asked anew on it is answered instead. It works in a review pass too. The page leaves again with the way on, and the mark ends when that page closes. An item skipped on the way keeps its count for the end of the deck.
    **What the machine refuses comes back**: the item is first in its list again with the reason ("Your answer did not count: this changed in the meantime. Look at it again."), and its page has the owner's words and picks in it. That refusal is kept on
    this device until its page was opened. An item that is in no list any more says so in one line over the list. **Where the machine
    cannot say whether an answer landed** (it went down in the middle of it) the item comes back the same way, with every word and pick, and says "Not sure this arrived"; it is not sent again by itself. An answer that has waited
@@ -1195,14 +1196,16 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   then the newest. An item with no tab for it gets one when it is read, so the button never stands without its text; what the ferret wrote stays as it is. A new item that names no task while such
   a question stands alone goes back to its ferret once, with the one line to add. When no item of the leading ferret has it, one of a ferret above it may (`alsoOn`: the one the owner talks to). A question raised with `onItemOnly` is
   seen on an item and nowhere else. ONE such question: its
-  button is the bottom button of the item. SEVERAL, or an item that asks something itself: each has its own Approve in its own tab, and the tab "To do" lists them and
+  button is the bottom button of the item. SEVERAL, or an item that asks something itself: each has its own Approve in its own tab, and the tab "To do" lists them (the first line of "Now" leads there, or names the one yes that waits beside the item's own question) and
   ticks itself. "Got it" is not offered while one waits. A yes is taken only for the version that stood there whole, to its end, under what the Board says to look at
   first; it goes to the question itself (`POST /v1/agendas/:id/answer` with its version), waits for the machine and is never kept to be sent later.
   - **Let go:** the item is closed, is deleted, or shows the thing no longer: the item lets the question go in the same write, with its button, also when the ferret closes an item
     the owner has answered. It goes to another open item of that ferret that is about the same thing. With none it stands in the list by itself, or, raised with
-    `onItemOnly`, waits for the next item.
+    `onItemOnly`, waits for the next item. The
+    answer of a command that closes such an item says which yes no open item shows now, and how to show it again.
   - **Words press nothing:** an answer in words to the item makes its questions rest (the machine refuses a yes) until the ferret writes the item again, or the owner
-    presses "Show the button now" (`POST /v1/agendas/:id/show-button`). After a day without a word from the ferret the question stands alone.
+    presses "Show the button now" (`POST /v1/agendas/:id/show-button`). After a day without a word from the ferret the question stands alone; for one raised with
+    `onItemOnly` the plugin that raised it says it sooner (the Board: [board.md](board.md)).
   - A read says `hung` (what stands on it), `on` (the item it stands on) and `rests`. Where a question stands is kept in the key ledger (`raise_keys`, names that begin with
     `#`, which no caller can use), so an older program shows each question alone, as it always did.
 - **A yes has one place.** A spec or a design that waits for the owner is only read in every item but the one that asks: there it says "Version 4

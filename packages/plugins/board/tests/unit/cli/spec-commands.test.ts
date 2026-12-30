@@ -102,10 +102,6 @@ describe('SpecController.spec', () => {
 
     should(gateway.calls[0]).eql({ verb: 'write', id: 'F7', request: { markdown: '## Goal\n\nx\n' } });
     should(output.lines[0]).containEql('spec version 3 written: waiting for the owner');
-    // The owner is asked once: the question stands on the ferret's own item, and no second one is raised about it.
-    should(output.lines[0]).containEql('it stands ON your own item as soon as one of yours names the task');
-    should(output.lines[0]).containEql('`links: {tasks: [F7]}`');
-    should(output.lines[0]).containEql('raise no second question about it');
     // The Board does not try a failed question again: then the ferret asks, or nobody ever does.
     should(output.lines[0]).containEql(
       'Only if the history in `fy task show F7` says that this question could not be raised',
@@ -168,13 +164,14 @@ describe('SpecController.approve and supersede', () => {
     gateway.answer = answerOf('waiting-owner', { retriage: [{ id: 'F8' }, { id: 'F9' }] });
 
     await spec.supersede('F7', { words: 'sqlite', file: 'new.md' });
-    gateway.answer = answerOf('waiting-owner');
+    const next = 'The owner does NOT see it yet: no open item of yours names &F7.';
+    gateway.answer = answerOf('waiting-owner', { next });
     await spec.supersede('F7', { words: 'again' });
 
     should(gateway.calls[0]?.request).eql({ words: 'sqlite', markdown: 'new text' });
     should(gateway.calls[1]?.request).eql({ words: 'again' });
     should(output.lines[0]).containEql('re-triage &F8, &F9');
-    should(output.lines[1]).containEql('no unfinished child');
+    should(output.lines[1]).containEql(`no unfinished child to re-triage\n${next}`);
     should(await refusal(spec.supersede('F7', {}))).containEql('--words');
     should(await refusal(spec.supersede('F7', { words: '  ' }))).containEql('--words');
   });

@@ -34,7 +34,12 @@ export function useExpectedNeeds(daemon: string): {
   const version = useRuntimeVersion(runtime);
   const panels = useSlotPanels(HOME_SLOTS.needs, daemon);
   const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
-  const onPanelFailed = useCallback((panel: string) => setBroken(held => new Set([...held, panel])), []);
+  // The slot tells it again at every drawing. A name that is held already changes nothing: a new set each time drew the page without end, and the
+  // browser then stopped whichever view asked next ("Ferrets stopped working on this screen", with a neighbour closed).
+  const onPanelFailed = useCallback(
+    (panel: string) => setBroken(held => (held.has(panel) ? held : new Set([...held, panel]))),
+    [],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` moves when the runtime's own answers do.
   const expected = useMemo(() => {
     const said = new Map<string, NeedsAnswer>();

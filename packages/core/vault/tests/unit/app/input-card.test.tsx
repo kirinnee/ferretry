@@ -150,9 +150,11 @@ describe('the input card holds a typed value only in its field', () => {
     try {
       await typeInto(field(mounted.container), FAKE_VALUE);
       const send = q<HTMLButtonElement>(mounted.container, '[data-input-send]');
+      // A value never stands in a message box, so its button is no Send: it enters what was typed.
+      expect(send.textContent).toBe('Enter it');
       await click(send);
       expect(send.getAttribute('aria-busy')).toBe('true');
-      expect(send.textContent).toBe('Sending…');
+      expect(send.textContent).toBe('Entering…');
       expect(send.disabled).toBe(true);
       expect(calls).toHaveLength(1);
       hold.release();
@@ -180,7 +182,7 @@ describe('the input card holds a typed value only in its field', () => {
       await typeInto(field(mounted.container), FAKE_VALUE);
       await click(q(mounted.container, '[data-input-send]'));
       await interact(() => tell({ ...terminalRequest(), state: 'delivering' }));
-      expect([says(), q(mounted.container, '[data-input-send]').textContent]).toEqual([undefined, 'Sending…']);
+      expect([says(), q(mounted.container, '[data-input-send]').textContent]).toEqual([undefined, 'Entering…']);
       hold.release();
       await settle();
       expect(mounted.container.textContent).toContain('Sent to %terminal:dev.');

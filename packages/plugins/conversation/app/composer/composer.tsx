@@ -153,7 +153,9 @@ const UNCONNECTED: PluginClient = {
 
 /** How often (and for how long) the notice of a send the daemon was not sure of reads that send again: it may still land. */
 const LATE_LOOK_MS = 2_000;
-const LATE_GIVE_UP_MS = 120_000;
+const LATE_FAST_FOR_MS = 120_000;
+/** A message sent into a ferret at work may stay unaccounted until its turn ends: after the fast reading the notice is read this slowly. */
+const LATE_SLOW_LOOK_MS = 15_000;
 
 /** What a finished send tells its host: the owner's words, the queue id it went under, and what the transport did. */
 export interface ComposerSent {
@@ -205,8 +207,11 @@ export interface ComposerProps {
   readonly answering?: string;
   /** Told when a send went: what the owner wrote and what the transport made of it (see {@link ComposerSent}). */
   readonly onSent?: (sent: ComposerSent) => void;
-  /** How often a notice that a send is not sure is read again for the send's late landing (milliseconds; two minutes at most). */
+  /** How often a notice that a send is not sure is read again for the send's late landing, for the first `lateFastForMs`. */
   readonly lateLookMs?: number;
+  /** How long that fast reading goes on (two minutes); after it the notice is read every `lateSlowLookMs` for as long as it stands. */
+  readonly lateFastForMs?: number;
+  readonly lateSlowLookMs?: number;
   /** Told at the press, as soon as the message stands in the chat (this device's outbox holds it); without an outbox, once the machine took it. */
   readonly onInChat?: () => void;
   /**
@@ -498,6 +503,8 @@ export function Composer({
   disabled = false,
   onFormSend,
   lateLookMs = LATE_LOOK_MS,
+  lateFastForMs = LATE_FAST_FOR_MS,
+  lateSlowLookMs = LATE_SLOW_LOOK_MS,
   formLeaves,
   formFields,
   clearErrorOn,
@@ -1214,7 +1221,17 @@ export function Composer({
     let stopped = false;
     let waited = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const again = (): void => {
+      const step = waited < lateFastForMs ? lateLookMs : lateSlowLookMs;
+      waited += step;
+      timer = setTimeout(() => void look(), step);
+    };
     const look = async (): Promise<void> => {
+      // A page nobody is looking at does not ask: it looks again when its turn comes.
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        again();
+        return;
+      }
       let landed = false;
       try {
         const record = await lateRead.current?.(ferretId, pendingNotice);
@@ -1224,8 +1241,7 @@ export function Composer({
       }
       if (stopped) return;
       if (!landed) {
-        waited += lateLookMs;
-        if (waited < LATE_GIVE_UP_MS) timer = setTimeout(() => void look(), lateLookMs);
+        again();
         return;
       }
       const back = givenBack.current;
@@ -1247,12 +1263,12 @@ export function Composer({
       }
       lateSent.current?.({ words: back?.text ?? '', sendId: pendingNotice, disposition: 'delivered' });
     };
-    timer = setTimeout(() => void look(), lateLookMs);
+    again();
     return () => {
       stopped = true;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [pendingNotice, canReadLate, ferretId, lateLookMs, draftStore, scope, setDraft]);
+  }, [pendingNotice, canReadLate, ferretId, lateLookMs, lateFastForMs, lateSlowLookMs, draftStore, scope, setDraft]);
   /**
    * "Send it", "Clear it" or "Retry" on the send the agent never showed as typed — each on that send's
    * own id, so the daemon acts only on that message. Send it and a retry that went through finish the

@@ -12,6 +12,7 @@ import type {
 } from '../../../contract/index.ts';
 import type { StoredDesign } from '../../../contract/designs-db.ts';
 import type { BoardCaller } from '../board/authority.ts';
+import type { SeenNow } from './seen-words.ts';
 
 /** One version as every look at a task reads it: without its pages. */
 export interface DesignRow {
@@ -124,6 +125,8 @@ export interface DesignAsks {
   raise(item: DesignItem): Promise<void>;
   /** The open item about one version. */
   open(task: TaskId, version: number): Promise<string | undefined>;
+  /** Where the owner sees that item now; `undefined`: it stands alone, or there is none. */
+  seen(task: TaskId, version: number): Promise<SeenNow | undefined>;
   /** Ends the item about a version, or says how the one the owner answered came out. */
   close(task: TaskId, version: number, reason: DesignClose): Promise<void>;
   /** Takes the open item back, so that no yes can be given to it any more. `busy`: the owner is answering it. */

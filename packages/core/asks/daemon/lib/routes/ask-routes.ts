@@ -54,6 +54,7 @@ import {
   requestAnswerId,
   type AskKind,
   type RaiseInput,
+  shownNoMore,
 } from '../../../contract/v2/index.ts';
 import { lintAgendaWriting } from '../agenda/writing-lint.ts';
 import type { AsksService } from '../service.ts';
@@ -521,6 +522,9 @@ function ownTabsOf(request: Extract<AgendaActionRequest, { action: 'add' }>): { 
   ];
 }
 
+/** How many yeses the answer of a close names: a ferret with more reads its tasks. */
+const MOST_SAID = 5;
+
 /**
  * The per-ferret agenda routes, answered from `asks.sqlite` (A1b-1): `/v1/ferrets/:ferretId/agenda…`. They are the projection of
  * the machine's one agenda onto the v4 snapshot the app and `fy agenda` still read (until G1). Every call that names an ask
@@ -752,6 +756,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const own = ferretOf(call) !== undefined && target.from_ferret === by;
     /** The send a ferret is told of this answer by: made of who gives it, so only this side knows it for sure. */
     let send: { readonly send?: string } = {};
+    const waited = own ? await service.waitsOn(ref) : [];
     if (request.action === 'resolve') {
       if (target.kind === 'input')
         throw new NoEffectError(
@@ -817,7 +822,12 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       // (a whole body of each, on a put-off item, is pinned by a row in ask-routes.test.ts).
       await asks.snooze(ref, { until: null }, meta);
     }
-    return jsonResponse({ ...(await snapshotFor(call, ferret)), ...send });
+    const notes = (await service.onNoItem(waited)).slice(0, MOST_SAID).map(shownNoMore);
+    return jsonResponse({
+      ...(await snapshotFor(call, ferret)),
+      ...send,
+      ...(notes.length === 0 ? {} : { notes }),
+    });
   });
 
   async function add(

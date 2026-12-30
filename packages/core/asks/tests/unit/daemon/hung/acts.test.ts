@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
-import { type AskId, hungThingOf } from '../../../../contract/v2/index.ts';
+import { type AskId, type HungAct, hungThingOf, shownNoMore } from '../../../../contract/v2/index.ts';
 import { settleHung } from '../../../../daemon/lib/hung/statements.ts';
 import { AsksSummaryDb } from '../../../../daemon/adapters/store/summary-db.ts';
 import { AsksRetentionDb } from '../../../../daemon/adapters/store/retention-db.ts';
@@ -476,6 +476,33 @@ describe('three specs on one item', () => {
     expect((await topics.readAgenda(question, { existing: false }))?.rests).toBeUndefined();
     await approve(question);
     expect(await inbox()).toEqual([]);
+  });
+  test('its ferret says what came out: a pressed yes is an answer, an item nobody pressed on was not answered', async () => {
+    const finish = async (host: AskId) => {
+      await topics.finishAgenda(host, 'The footer is dark now.', meta(WREN) as never);
+      return (await topics.readAgenda(host, { existing: false }))?.agenda.whereWeAre;
+    };
+    const pressed = await write(['F1']);
+    await approve(await ask('F1'));
+    expect(await finish(pressed)).toBe('Finished: The footer is dark now.');
+    const silent = await write(['F2']);
+    await ask('F2');
+    expect(await finish(silent)).toStartWith('You did not answer this: ');
+  });
+  test('its ferret closes an item: which yeses nobody sees now, and which another item shows', async () => {
+    const host = await write(['F1', 'F2', 'F3']);
+    await ask('F1');
+    await ask('F2');
+    await approve(await ask('F3'));
+    const waited = await rig.service().waitsOn(host);
+    expect(waited.map(act => act.thing)).toEqual(['F1', 'F2']);
+    expect(await rig.service().onNoItem(waited)).toEqual([]);
+    await write(['F2']);
+    await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
+    const [lost, ...more] = await rig.service().onNoItem(waited);
+    expect([lost?.thing, more]).toEqual(['F1', []]);
+    expect(shownNoMore(lost as HungAct)).toStartWith("the spec of &F1 still waits for the owner's yes");
+    expect(await rig.service().waitsOn('A999' as AskId)).toEqual([]);
   });
   test('an item with its own question goes on waiting for the person when the last act is over', async () => {
     const host = await write(['F1'], {
