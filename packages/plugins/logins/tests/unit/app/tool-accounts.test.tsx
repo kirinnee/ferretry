@@ -60,7 +60,7 @@ const text = () => view?.container.textContent ?? '';
 /** A machine whose accounts the case moves, and every change it was asked for. */
 function machine(accounts: ToolLoginView[], tools = KIRO, logins = [login()]) {
   const calls: Call[] = [];
-  const now = { accounts, refuse: undefined as Error | undefined, folderStays: false };
+  const now = { accounts, refuse: undefined as Error | undefined, folderStays: false, unreadable: false };
   const changed = (change: string) => (call: Call) => {
     if (now.refuse !== undefined) throw now.refuse;
     const id = call.params?.loginId ?? (call.body as { id: string }).id;
@@ -75,7 +75,10 @@ function machine(accounts: ToolLoginView[], tools = KIRO, logins = [login()]) {
         presets: REAL_PROVIDER_PRESET_CATALOG.presets,
         tools: [{ key: 'kiro', label: 'Kiro', ownSignIn: true, machine: true, accepts: ['api-key'] }],
       },
-      [LIST]: () => ({ toolLogins: now.accounts, tools }),
+      [LIST]: () => {
+        if (now.unreadable) throw new Error('no answer');
+        return { toolLogins: now.accounts, tools };
+      },
       'POST /v1/logins/tool': changed('added'),
       [EDIT]: changed('edited'),
       [REMOVE]: changed('removed'),
@@ -173,6 +176,20 @@ describe('the rows on the Logins page', () => {
     await page(m);
     expect(view?.container.querySelector('[data-logins-empty]')).toBeNull();
     expect(view?.container.querySelector('[data-logins-heading]')?.textContent).toContain('1 login on');
+  });
+
+  it('a list that cannot be read says so; one that is on screen stays when a later read fails', async () => {
+    const m = machine([account()]);
+    m.now.unreadable = true;
+    await page(m);
+    expect(find('s-failed')?.textContent).toContain('sign in by themselves could not be read');
+    await view?.unmount();
+    m.now.unreadable = false;
+    await page(m);
+    m.now.unreadable = true;
+    await press(find('-switch="kiro-work"')?.querySelector<HTMLElement>('button') ?? null, 'the switch');
+    expect(find('s-failed')).toBeNull();
+    expect(find('="kiro-work"')?.textContent).toContain('Kiro · Signed in');
   });
 
   it('none of them: no group and no heading', async () => {

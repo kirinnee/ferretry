@@ -174,11 +174,11 @@ export async function fixture(
     noMcp?: boolean;
     session?: string | undefined;
     permissionMode?: 'auto' | 'skip';
-    /** Logins' half of the own accounts, and the kernel's REAL roots in place of the flat world's (its links are real links). */
+    /** Logins' half of the own accounts, and the kernel's REAL roots in place of the flat world's (its links are real links), or a change of the flat ones. */
     logins?: Partial<LoginsApi>;
     /** What a ferret's own record says of it now; left out, no Ferrets is there to ask. */
     stateOf?: (ferret: string) => string | undefined;
-    roots?: RootsPort;
+    roots?: RootsPort | ((flat: RootsPort) => RootsPort);
     /** Another system than Linux. */
     platform?: string;
     /** Answers the one long-lived child of the sign-in (`script`). */
@@ -206,7 +206,8 @@ export async function fixture(
     ...daemon,
     build: (ctx: never) => {
       const { kernel, ...rest } = ctx as { kernel: KernelPorts };
-      const given = options.roots === undefined ? ctx : { ...rest, kernel: { ...kernel, roots: options.roots } };
+      const roots = typeof options.roots === 'function' ? options.roots(kernel.roots) : options.roots;
+      const given = roots === undefined ? ctx : { ...rest, kernel: { ...kernel, roots } };
       const half = (daemon.build as (ctx: never) => unknown)(given as never);
       taken.half = half as never;
       return half;

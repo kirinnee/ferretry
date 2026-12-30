@@ -30,6 +30,7 @@ const NEVER_FILES = [
   'registries.yaml',
   'shells',
   'tool-installs',
+  'tool-logins',
   'updates.yaml',
   'vault-limits',
   'vault.yaml',

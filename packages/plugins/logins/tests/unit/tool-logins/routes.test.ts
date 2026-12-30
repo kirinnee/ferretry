@@ -16,7 +16,7 @@ const LIST: ToolLoginList = {
   tools: [],
 };
 
-function world(refusal?: ToolLoginRefusal) {
+function world(refusal?: Error) {
   const done: string[] = [];
   const routes = toolLoginRoutes({
     list: async () => LIST,
@@ -116,6 +116,9 @@ describe('a refusal', () => {
     await expect(gone.ask(REMOVE, ownerStanding())).rejects.toMatchObject({ status: 404 });
     await expect(world().ask(REMOVE, ownerStanding(), {}, '../x')).rejects.toMatchObject({ status: 400 });
     expect((await world().ask(add, ownerStanding(), { id: 'x', harness: 'kiro', label: 'X' })).status).toBe(200);
+    // Anything else that breaks is no refusal: it goes on as it is.
+    const broken = new Error('the disk is full');
+    await expect(world(broken).ask(REMOVE, ownerStanding())).rejects.toBe(broken);
   });
 });
 

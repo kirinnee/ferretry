@@ -2589,6 +2589,14 @@ describe('a runtime on an OWN ACCOUNT of a tool that signs in by itself (Kiro)',
       launch: { available: true },
     });
     expect(rows.find(row => row.name === 'host')?.credential).toMatchObject({ id: 'kiro', store: 'host' });
+    // Asked for another tool, it says which one it runs.
+    const sentence = 'runtime own runs the kiro harness, not codex';
+    expect(await f.source?.resolve('own', 'codex')).toMatchObject({ ok: false, sentence });
+    expect(await f.api.resolve('own' as never, 'codex' as never)).toMatchObject({
+      ok: false,
+      refusal: 'not_signed_in',
+      sentence,
+    });
     // An own account is no login of the list: nobody looked for it there.
     expect(f.asked).not.toContain('work');
   });

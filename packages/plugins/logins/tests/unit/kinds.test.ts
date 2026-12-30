@@ -88,6 +88,7 @@ describe('an own account of a tool that signs in by itself', () => {
   test('a key login beside it stays what it was: no file, its own words', async () => {
     const kind = own['api-key'];
     expect(await kind.credential?.('ds', 'claude-code')).toEqual({ kind: 'none' });
+    await expect(kind.signIn('ds')).rejects.toThrow('there is no api-key login named ds');
     expect(await own.endpoint.env('ds', 'claude-code')).toMatchObject({
       ANTHROPIC_AUTH_TOKEN: '${secret:DEEPSEEK_API_KEY}',
     });

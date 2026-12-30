@@ -1,14 +1,16 @@
 /** The own accounts of a tool that signs in by itself: who may start on one, who is lent its sign-in, and what a change asks first. */
 import { describe, expect, test } from 'bun:test';
-import type { ConfigWriteOutcome } from '@ferretry/kernel/contract';
+import type { ConfigPort, ConfigWriteOutcome } from '@ferretry/kernel/contract';
 import {
   type LentSignIn,
   LoginIdSchema,
+  TOOL_LOGINS_CONFIG,
   type ToolLoginFile,
   ToolLoginListSchema,
   toolLoginLoosens,
   type ToolSignIn,
 } from '../../../contract/index.ts';
+import { toolLoginFiles } from '../../../daemon/lib/config.ts';
 import { ToolLoginService } from '../../../daemon/lib/tool-logins/service.ts';
 
 const id = (name: string) => LoginIdSchema.parse(name);
@@ -90,6 +92,17 @@ function world(
   });
   return { service, log, files };
 }
+
+describe('which accounts are here', () => {
+  test('the files of the own accounts and of nothing else; one that is not here is nobody', () => {
+    const files = new Map([['kiro-work', { harness: 'kiro' }]]);
+    const config = { collection: (def: unknown) => (def === TOOL_LOGINS_CONFIG ? files : new Map()) };
+    expect(toolLoginFiles(config as unknown as ConfigPort)).toBe(files as never);
+    const { service } = world();
+    expect(service.get('kiro-work')).toEqual({ id: 'kiro-work', harness: 'kiro', label: 'Work' });
+    expect(service.get('gone')).toBeUndefined();
+  });
+});
 
 describe('who may start on an own account', () => {
   test('one that is there and on: yes, and nothing of the tool is run for the answer', () => {

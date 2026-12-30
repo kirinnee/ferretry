@@ -492,6 +492,7 @@ const OWN_RULE: readonly string[] = [
   'terminals.yaml',
   'tidy.yaml',
   'tool-installs',
+  'tool-logins',
   'updates.yaml',
   'usage.yaml',
   'vault-limits',
