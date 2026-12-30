@@ -139,15 +139,15 @@ test('a move its safety check refused says whether a turn of the ferret was runn
     inflight: { status, turn: 4, blockedBy: 'unknown' as const, items: [], restartsWithCli: 0 },
   });
 
-  expect(await refusedWith(new SessionMoveError('refused', 'a command runs', inflight('running')))).toEqual({
+  expect(await refusedWith(new SessionMoveError('refused', 'a command runs', inflight('running'), true))).toEqual({
     code: 'refused',
     reason: 'a command runs',
     atWork: true,
   });
   const resting = { code: 'refused', reason: 'a job runs' };
-  expect(await refusedWith(new SessionMoveError('refused', 'a job runs', inflight('rate_limited')))).toEqual(resting);
+  expect(await refusedWith(new SessionMoveError('refused', 'a job runs', inflight('running')))).toEqual(resting);
   expect(await refusedWith(new SessionMoveError('refused', 'a job runs'))).toEqual(resting);
-  expect(await refusedWith(new SessionMoveError('unavailable', 'no', inflight('running')))).toEqual({
+  expect(await refusedWith(new SessionMoveError('unavailable', 'no'))).toEqual({
     code: 'unavailable',
     reason: 'no',
   });

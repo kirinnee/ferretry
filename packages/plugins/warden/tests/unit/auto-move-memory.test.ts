@@ -16,7 +16,7 @@ const EVERYTHING: Required<AutoMoveSessionMemory> = {
   held: 'rate_limited|a|owner',
   retry: { key: 'rate_limited|a|retry', after: NOW - 1 },
   failedMoves: { key: 'rate_limited|a|1', logins: ['b'], count: 1 },
-  atWork: { key: 'rate_limited|a|at_work', since: NOW },
+  atWork: { key: 'rate_limited|a|at_work', since: NOW, last: NOW },
   launchReadHold: { key: 'rate_limited|a|launch_unread', looks: 1, since: NOW, told: false },
   proposed: { at: THEN, trigger: 'rate_limited', from: 'a' },
   resumed: THEN,

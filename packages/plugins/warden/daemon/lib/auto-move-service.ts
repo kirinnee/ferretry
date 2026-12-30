@@ -387,7 +387,7 @@ export class WardenAutoMoveService {
       // asked about may have stopped since, and its own memory goes with it.
       const known = await this.rememberNo(read, opened.wave, nowMs);
       let memory = pruneAutoMoveMemory(
-        settle(known, subjects, opened.unread, loginOf, nowMs, config.autoMove.waitMinutes * 60_000),
+        settle(known, subjects, opened.unread, loginOf, nowMs),
         live,
         nowMs,
       );
@@ -2668,7 +2668,12 @@ export class WardenAutoMoveService {
           refused: detail,
           memory: withSession(memory, subject.id, entry => ({
             ...entry,
-            asked: { at: isoFromMs(nowMs), trigger: subject.trigger, from: subject.agent },
+            asked: {
+              at: isoFromMs(nowMs),
+              trigger: subject.trigger,
+              from: subject.agent,
+              ...(subject.resetAt === undefined ? {} : { reset: subject.resetAt }),
+            },
           })),
           action: {
             at: isoFromMs(nowMs),

@@ -4044,20 +4044,51 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
     should(recorded.moves).have.length(1);
   });
 
-  it('should go on with the wait when a look finds the ferret at work and at no limit, and end it when that lasts', async () => {
-    const { recorded, ledger, sweep } = atWork();
-    const working = [limited('s1', 'running')];
-    await sweep(NOW, config());
+  /** The same limit, by its reset, and a ferret found at work and at no limit. */
+  const RESET = at(120);
+  const full = (reset: number = RESET) => [limited('s1', 'rate_limited', 'claude-a-wrapper', reset)];
+  const working = [limited('s1', 'running')];
+
+  it('should go on with the wait when one look finds the ferret at work, and the same limit is back', async () => {
+    const { recorded, sweep } = atWork();
+    await sweep(NOW, config(), full());
 
     await sweep(at(3), config(), working);
-    await sweep(at(5), config());
-    should(recorded.moves).have.length(1);
+    await sweep(at(5), config(), full(RESET + 400));
 
-    const other = atWork();
-    await other.sweep(NOW, config());
-    await other.sweep(at(15), config(), working);
-    should(other.ledger().sessions.s1?.asked).equal(undefined);
-    should(ledger().sessions.s1?.asked).equal(undefined);
+    should(recorded.stoppedFor).deepEqual(['s1']);
+    should(recorded.moves).have.length(1);
+  });
+
+  for (const [name, began, looks, back, first, second] of [
+    ['it worked on for a while, though the reset is the same (credit was added)', 0, [2, 4, 6, 12], 13, RESET, RESET],
+    ['it was found at work once, a while ago', 0, [2], 13, RESET, RESET],
+    ['another limit came right after', 8, [9], 10, RESET, at(300)],
+    ['nobody knows when the limit ends', 8, [9], 10, undefined, undefined],
+  ] as const)
+    it(`should give a job its whole five minutes when ${name}`, async () => {
+      // A job started after the first limit was over must not be ended by the wait that began under it.
+      const { recorded, ledger, sweep } = atWork();
+      await sweep(at(began), config(), first === undefined ? [limited('s1')] : full(first));
+      for (const look of looks) await sweep(at(look), config(), working);
+
+      const again = await sweep(at(back), config(), second === undefined ? [limited('s1')] : full(second));
+
+      should(recorded.stoppedFor).deepEqual([]);
+      should(recorded.moves).deepEqual([]);
+      should(again.actions[0]?.detail).containEql('waits up to 5 minutes');
+      should(ledger().sessions.s1?.asked?.at).equal(new Date(at(back)).toISOString());
+    });
+
+  it('should count the ten minutes anew for a turn long after the one before', async () => {
+    const { recorded, sweep, now } = atWork();
+    now.turn = true;
+    await sweep(NOW, config(), full());
+
+    const late = await sweep(at(60), config(), full());
+
+    should(late.actions).deepEqual([]);
+    should(recorded.leads).deepEqual([]);
   });
 
   it('should speak of it as of any refused move once the turn has run for ten minutes', async () => {
