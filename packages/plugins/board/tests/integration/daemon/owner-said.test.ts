@@ -88,7 +88,9 @@ describe('a turn of several messages joined in one ledger row (by Several): his 
       expect(await ledger.wroteSince('f1', SINCE)).toBe(false);
       const [row] = await ledger.all('f1');
       expect([row?.message, row?.byOwner, row?.byPerson]).toEqual(['', false, false]);
-      expect(await ledger.ownerOn('f1', task)).toEqual([]);
+      // what he wrote cannot be told when the queue cannot be read: that is thrown, never taken for "he said nothing"
+      if (words instanceof Error) await expect(ledger.ownerOn('f1', task)).rejects.toThrow('cannot read');
+      else expect(await ledger.ownerOn('f1', task)).toEqual([]);
     }
   });
 
