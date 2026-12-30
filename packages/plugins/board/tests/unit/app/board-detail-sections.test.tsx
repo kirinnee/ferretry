@@ -334,6 +334,14 @@ describe('LinksSection of a card across several repos', () => {
     ]);
   });
 
+  it('says what its lead said for the merge, also before a pull request is there', async () => {
+    const onMerge = { from: 'work', to: 'built', at: '2026-08-01T10:00:00.000Z' } as const;
+    const root = await show(
+      <LinksSection runningOn={[]} task={boardTask('F1', { links: links({ prs: [], onMerge }) })} />,
+    );
+    expect(text(root, '[data-kind="on-merge"]')).toBe('From work to built when its last pull request is merged');
+  });
+
   it('tells repos apart by name when no order is known, and says nothing extra for one repo', async () => {
     const root = await show(<LinksSection runningOn={[]} task={task()} />);
     expect(root.querySelector('[data-kind="pr-set"]')).not.toBeNull();

@@ -44,6 +44,7 @@ describe('the Board instruction', () => {
       'Look first: `fy board --all --query "<word>"`. Each wish gets its own, also one in the middle of other work. What goes on with an open task stays on it.',
       'Two tasks for one wish: `fy task merge F12 --into F8 --why "<reason>"`, into the older one.',
       'Only you move your tasks, forward and back, and nothing refuses it: `fy task stage <id> <stage> --reason "<why>"`. A move is no yes. Your `fy signal done` ends the task you stand on.',
+      'A merged PR wakes you; `fy task on-merge F12 built` moves it. `fy notice follow <PR>`.',
       '**No fixed road:** choose it for this wish, and again when something new turns up.',
       'Cause or way unknown: a **Discovery** first. It changes nothing, and ends with an answer',
       'a design the owner approves, and the next tasks, or none.',

@@ -7,6 +7,7 @@
  * A done that is not kept and moved nothing says so ({@link doneStays}).
  */
 import { livePrs, type Task, workLaneOfTask } from '../../../contract/index.ts';
+import { DONE_REASON } from '../../../contract/work/merge-story.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { withAnswer } from './answer-rules.ts';
 import type { Waiting } from './dependencies.ts';
@@ -16,8 +17,6 @@ import type { ReviewStanding } from './review-gate.ts';
 import { backAtWork } from './slot-wait.ts';
 import { correctedWork, openNote, roadTo } from './stage-correction.ts';
 import { isPhase } from './step-back.ts';
-
-const REASON = 'its lead said done';
 
 type DoneContext = Pick<TaskContext, 'now' | 'actor'>;
 
@@ -64,7 +63,7 @@ const endedByLead = (
   ]);
   let ended = task;
   for (const stage of roadTo(task, 'done')) {
-    const decided = correctedWork(ended, { stage, reason: REASON }, context.now, { review });
+    const decided = correctedWork(ended, { stage, reason: DONE_REASON }, context.now, { review });
     if (!decided.ok) return task;
     const { work, from, to, reason } = decided.value;
     for (const each of decided.value.notes) notes.add(each);
