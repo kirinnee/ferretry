@@ -38,6 +38,11 @@ export function ferretsAgendaContext(
     updatedAt: record.stateAt,
     live: record.state !== 'stopped',
   });
+  /** A record read from the archive and stopped has ended for good; one the registry holds, however it rests, has not. */
+  const fromArchive = (record: Parameters<typeof sessionOf>[0]): AgendaContextSession => ({
+    ...sessionOf(record),
+    ...(record.state === 'stopped' ? { ended: true as const } : {}),
+  });
   return {
     has: async ferret => {
       await ready();
@@ -54,8 +59,10 @@ export function ferretsAgendaContext(
     },
     get: async ferret => {
       await ready();
-      const record = registry.get(ferret as never) ?? (await archived(ferret as never));
-      return record === undefined ? undefined : sessionOf(record as never);
+      const held = registry.get(ferret as never);
+      if (held !== undefined) return sessionOf(held as never);
+      const record = await archived(ferret as never);
+      return record === undefined ? undefined : fromArchive(record as never);
     },
     all: async () => {
       await ready();

@@ -74,6 +74,7 @@ export default implementCli(manifest, {
         'topic pin <id> <text>': run((c, v) => c.changeTopic(id(v), 'pin', v.args[1] as string)),
         'topic close <id>': run((c, v) => c.closeTopic(id(v), word(v, 'why'))),
         'topic open <id>': run((c, v) => c.openTopic(id(v))),
+        'topic delete <id>': run((c, v) => c.deleteTopic(id(v), word(v, 'why'))),
         'topic unpin <id> <pin-id>': run((c, v) => c.changeTopic(id(v), 'unpin', v.args[1] as string)),
       },
     };

@@ -1181,8 +1181,12 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   its window: the item only counts it, takes no "Got it" while one waits, and stays with him until he read it: a press on the item itself is its "Got it" too, one in the window (or a Request that ran out) is not. A ferret can show only its own Requests and its helpers';
   any other number is refused with one sentence that does not say whether it exists. `GET /v1/agendas/:id` gives `requests: [{id, state, ended?: {said, at, by}}]`:
   numbers and how each ended, never its words. `contract/v2/request-end.ts` owns how an end is read from the record.
-- **An item holds the yes to what it shows.** The Board's question about a spec or a design (raise key `board.spec:F12:v4`, `board.design:F12:v2`) stands on the newest
-  open item of that task's ferret that names it in a tab (`from-work: spec` or `design`), and is then no row of its own in any list or count. ONE such question: its
+- **An item holds the yes to what it shows.** The Board's question about a spec or a design (raise key `board.spec:F12:v4`, `board.design:F12:v2`) stands on the open
+  item of that task's ferret that is about the task, whichever of the two came first, and is then no row of its own in any list or count. An item is about a task when it shows its spec or design
+  in a tab (`from-work: spec`), links it (`links: {tasks: [F12]}`), or links none and names that ONE task in its words as `&F12`; of several the one with the tab has it, then the one about the fewest tasks,
+  then the newest. An item with no tab for it gets one when it is read, so the button never stands without its text; what the ferret wrote stays as it is. A new item that names no task while such
+  a question stands alone goes back to its ferret once, with the one line to add. When no item of the leading ferret has it, one of a ferret above it may (`alsoOn`: the one the owner talks to). A question raised with `onItemOnly` is
+  seen on an item and nowhere else. ONE such question: its
   button is the bottom button of the item. SEVERAL, or an item that asks something itself: each has its own Approve in its own tab, and the tab "To do" lists them and
   ticks itself. "Got it" is not offered while one waits. A yes is taken only for the version that stood there whole, to its end, under what the Board says to look at
   first; it goes to the question itself (`POST /v1/agendas/:id/answer` with its version), waits for the machine and is never kept to be sent later.

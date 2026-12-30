@@ -55,6 +55,7 @@ import { pointerProblem } from './pointer-step.ts';
 import { idNumber, idText } from '../store/rows.ts';
 import { storableText, UNSTORABLE_TEXT_MESSAGE } from '../../../contract/v2/text.ts';
 import { COUNTS_AS_OPEN, MAX_OPEN_PER_FERRET } from '../store/statements.ts';
+import { planLone } from '../hung/statements.ts';
 import { type ObjectDb, type ObjectWrite, planObject, tickPage, wordingOfObject } from './statements.ts';
 import {
   reused,
@@ -713,4 +714,16 @@ export async function addFact(
   const item = itemWithFact(read, fact);
   if (item === undefined) return false;
   return (await replaceItem(ctx, 'asks', ref, { etag: read.etag, item } as never, meta, { ferret: false })).changed;
+}
+
+/** What waits for the owner's yes, belongs to this ferret and stands on none of its items. */
+export async function loneYes(
+  ctx: TopicsContext,
+  ferret: string,
+): Promise<{ readonly kind: string; readonly thing: string } | undefined> {
+  const [row] = ((await ctx.deps.store.rows<{ readonly thing: string }>(planLone(ferret))) ?? []) as readonly {
+    readonly thing: string;
+  }[];
+  const [kind, thing] = row?.thing.split('/') ?? [];
+  return kind === undefined || thing === undefined ? undefined : { kind, thing };
 }
