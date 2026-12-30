@@ -32,6 +32,9 @@ export const BOARD_KINDS = {
   'pull-notices': 'road',
   /** Whether the ferrets of a topic ask the owner each time. */
   autonomy: 'road',
+  /** What Loops has to say (`others-words.ts`). */
+  'loop-result': 'road',
+  'loop-stuck': 'road',
 } as const satisfies Record<string, 'money' | 'yes' | 'road'>;
 
 type Kinds = typeof BOARD_KINDS;

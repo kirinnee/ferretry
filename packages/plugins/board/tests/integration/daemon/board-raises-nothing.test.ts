@@ -501,3 +501,25 @@ describe('an item the Board raised before', () => {
     await w.host.stop();
   });
 });
+
+describe('a task nobody works on, as the Warden asks for them', () => {
+  const named = async (w: World) => (await w.board().orphanedCards()).cards.map(card => card.id as string);
+
+  test('one at work whose ferret ended is named; one whose plan waits for a yes is not, for there is nothing to work on yet', async () => {
+    const atWork = await world();
+    await atWork.put({ kind: 'make', stage: 'work', triage: triage() });
+    stopped(atWork, FERRET, 'nova', undefined);
+    expect(await named(atWork)).toEqual([atWork.id]);
+    await atWork.host.stop();
+    for (const sends of [sendsPlan, sendsDesign]) {
+      const w = await world();
+      await sends(w);
+      stopped(w, FERRET, 'nova', undefined);
+      expect(await named(w)).toEqual([]);
+      okay(await w.send('owner', sends === sendsPlan ? '/spec/approve' : '/design/approve', sends === sendsPlan ? {} : { version: 1 }));
+      stopped(w, FERRET, 'nova', undefined);
+      expect(await named(w)).toEqual([w.id]);
+      await w.host.stop();
+    }
+  });
+});

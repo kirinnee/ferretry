@@ -20,14 +20,14 @@ const loopFile = (extra: Record<string, unknown> = {}) =>
   });
 
 describe('effectiveLimits', () => {
-  test('a loop with no budget or stop still has a value for every limit, from the project and machine', () => {
+  test('a loop with no budget or stop still has a value for every limit but the money, from the project and machine', () => {
     const limits = effectiveLimits(loopFile(), DEFAULT_PROJECT_LOOP_SETTINGS, DEFAULT_MACHINE_LOOP_CEILING);
     should(limits.runMinutes).eql({ value: 30, setBy: 'project' });
-    should(limits.runUsd).eql({ value: 3, setBy: 'project' });
+    for (const money of [limits.runUsd, limits.loopUsdPerDay, limits.projectUsdPerDay, limits.machineUsdPerDay])
+      should(money).equal(undefined);
     should(limits.maxRuns).eql({ value: 5, setBy: 'project' });
     should(limits.haltAfter).eql({ value: 2, setBy: 'project' });
     should(limits.loopConcurrent).eql({ value: 1, setBy: 'project' });
-    should(limits.loopUsdPerDay).eql({ value: 5, setBy: 'project' });
     should(limits.loopRunsPerDay).eql({ value: 8, setBy: 'project' });
     should(limits.selfHalt).eql({ value: 3, setBy: 'project' });
     should(limits.startsPerMinute).eql({ value: 2, setBy: 'machine' });
@@ -50,7 +50,7 @@ describe('effectiveLimits', () => {
   test('the loop file never loosens: a larger value is ignored, and a tie names the outer level', () => {
     const limits = effectiveLimits(
       loopFile({ budget: { minutes: 120, usdPerDay: 5 }, stop: { maxRuns: 40, haltAfter: 9 } }),
-      DEFAULT_PROJECT_LOOP_SETTINGS,
+      ProjectLoopSettingsSchema.parse({ perLoop: { usdPerDay: 5 } }),
       DEFAULT_MACHINE_LOOP_CEILING,
     );
     should(limits.runMinutes).eql({ value: 30, setBy: 'project' });
@@ -61,7 +61,7 @@ describe('effectiveLimits', () => {
 
   test('the machine ceiling caps a project that asks for more, and a project without a whole-project cap takes the ceiling', () => {
     const project = ProjectLoopSettingsSchema.parse({ concurrentRuns: 20, usdPerDay: 100 });
-    const machine = MachineLoopCeilingSchema.parse({ concurrentRuns: 6 });
+    const machine = MachineLoopCeilingSchema.parse({ concurrentRuns: 6, usdPerDay: 40 });
     const limits = effectiveLimits(loopFile(), project, machine);
     should(limits.projectConcurrentRuns).eql({ value: 6, setBy: 'machine' });
     should(limits.projectUsdPerDay).eql({ value: 40, setBy: 'machine' });
@@ -84,7 +84,6 @@ describe('effectiveLimits', () => {
     should(a?.projectConcurrentRuns.value).equal(4);
     should(b?.projectConcurrentRuns.value).equal(4);
     should(a?.machineConcurrentRuns).eql({ value: 8, setBy: 'machine' });
-    should(a?.machineUsdPerDay).eql({ value: 40, setBy: 'machine' });
     should(a?.machineRunsPerDay).eql({ value: 150, setBy: 'machine' });
     should(a?.machineConcurrentRuns).eql(b?.machineConcurrentRuns);
   });

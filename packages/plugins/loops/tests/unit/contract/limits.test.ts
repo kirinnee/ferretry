@@ -9,10 +9,9 @@ import {
 } from '../../../contract/index.ts';
 
 describe('machine loop ceiling (config/loops.yaml)', () => {
-  test('an empty file is the study defaults', () => {
+  test('an empty file is the study defaults, and money has no limit', () => {
     should(MachineLoopCeilingSchema.parse({})).eql(DEFAULT_MACHINE_LOOP_CEILING);
     should(DEFAULT_MACHINE_LOOP_CEILING).eql({
-      usdPerDay: 40,
       runsPerDay: 150,
       concurrentRuns: 8,
       startsPerMinute: 2,
@@ -34,13 +33,13 @@ describe('project loop settings (config/loop-projects/<project>.yaml)', () => {
   test('an empty file is what a new project starts with', () => {
     should(ProjectLoopSettingsSchema.parse({})).eql(DEFAULT_PROJECT_LOOP_SETTINGS);
     should(DEFAULT_PROJECT_LOOP_SETTINGS).eql({
-      run: { usd: 3 },
-      perLoop: { usdPerDay: 5, runsPerDay: 8, maxRuns: 5, concurrent: 1 },
+      run: {},
+      perLoop: { runsPerDay: 8, maxRuns: 5, concurrent: 1 },
       concurrentRuns: 4,
       haltAfter: 2,
       selfHalt: 3,
     });
-    // The whole-project caps are absent until set: only the machine ceiling holds.
+    // Money has no limit until a person sets one, and the whole-project runs have only the machine ceiling.
     should(DEFAULT_PROJECT_LOOP_SETTINGS.usdPerDay).equal(undefined);
     should(DEFAULT_PROJECT_LOOP_SETTINGS.runsPerDay).equal(undefined);
     // `run.minutes` is absent too: a file that does not name it bounds no round role (a repeating loop reads 30: `DEFAULT_RUN_MINUTES`).
@@ -50,7 +49,7 @@ describe('project loop settings (config/loop-projects/<project>.yaml)', () => {
 
   test('a partial file keeps the other defaults', () => {
     const parsed = ProjectLoopSettingsSchema.parse({ run: { minutes: 15 }, usdPerDay: 12 });
-    should(parsed.run).eql({ minutes: 15, usd: 3 });
+    should(parsed.run).eql({ minutes: 15 });
     should(parsed.usdPerDay).equal(12);
     should(parsed.haltAfter).equal(2);
   });
