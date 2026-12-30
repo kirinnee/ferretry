@@ -209,7 +209,11 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
         .current()
         ?.find(id as ProjectId)
         .then(project => project?.name),
-    store: new FileSignInRuleStore(kernelStateDocument(kernel.state, stateFile(ctx, 'sign-in-rules'))),
+    store: new FileSignInRuleStore(
+      kernelStateDocument(kernel.state, stateFile(ctx, 'sign-in-rules')),
+      kernelStateDocument(kernel.state, stateFile(ctx, 'project-sign-in-rules')),
+      message => kernel.log.warn(`sign-in rules: ${message}`),
+    ),
     accounts: { listing: async () => await accounts.keyedList() },
     proofs: security.proofs,
     passkeys: security.passkeys,

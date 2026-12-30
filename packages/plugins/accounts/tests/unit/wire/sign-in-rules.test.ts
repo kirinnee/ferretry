@@ -220,6 +220,19 @@ const cases: SchemaCase[] = [
   { name: 'usage', schema: rules.SignInRuleUsageSchema, value: { count: 3, lastUsedAt: CREATED } },
   { name: 'narrowed', schema: rules.SignInRuleNarrowedSchema, value: { expiresAt: CREATED, uses: 2 } },
   { name: 'record', schema: SignInRuleRecordSchema, value: record() },
+  {
+    name: 'the original rules file',
+    schema: rules.LegacySignInRulesDocumentSchema,
+    value: { v: 1, rules: [record()] },
+  },
+  {
+    name: 'the project rules file',
+    schema: rules.ProjectSignInRulesDocumentSchema,
+    value: {
+      v: 1,
+      rules: [record({ body: body({ scope: { kind: 'project', project: PROJECT }, projectFill: true }) })],
+    },
+  },
   { name: 'a terminal record', schema: SignInRuleRecordSchema, value: record({ body: sudoBody() }) },
   {
     name: 'record suspended and narrowed',

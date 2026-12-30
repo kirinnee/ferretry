@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
-import { type ApplyingAnswer, type AsksApiV2, RequestRaiseSchema } from '@ferretry/core-asks/contract/v2';
+import { type ApplyingAnswer, AskIdSchema, RequestRaiseSchema } from '@ferretry/core-asks/contract/v2';
 import {
   type AccountKey,
   SignInRuleBodySchema,
@@ -156,7 +156,7 @@ describe('project rules need their owner’s signed approval for stamped ferrets
     const w = await rig();
     w.fill();
     await w.drain();
-    const ask = [...w.storeAsks.asks.keys()][0]!;
+    const ask = AskIdSchema.parse([...w.storeAsks.asks.keys()][0]);
     await w.storeAsks
       .view('agenda')
       .answer(ask, { effect: 'choose', choice: 'no' }, { requestId: 'owner-no', by: `device:${DEVICE}` });
@@ -222,7 +222,7 @@ describe('project rules need their owner’s signed approval for stamped ferrets
     const w = await rig();
     w.fill();
     await w.drain();
-    const ask = [...w.storeAsks.asks.keys()][0]!;
+    const ask = AskIdSchema.parse([...w.storeAsks.asks.keys()][0]);
     const owner = w.storeAsks.view('agenda');
     const stage = await w.service.stage(deviceOwner(), {
       signIn: GITHUB,
@@ -310,7 +310,7 @@ describe('project rules need their owner’s signed approval for stamped ferrets
     const w = await rig(undefined, false);
     w.fill();
     await w.drain();
-    const ask = [...w.storeAsks.asks.keys()][0]!;
+    const ask = AskIdSchema.parse([...w.storeAsks.asks.keys()][0]);
     await expect(
       w.storeAsks
         .view('agenda')
@@ -324,7 +324,7 @@ describe('project rules need their owner’s signed approval for stamped ferrets
     const w = await rig();
     w.fill();
     await w.drain();
-    const ask = [...w.storeAsks.asks.keys()][0]!;
+    const ask = AskIdSchema.parse([...w.storeAsks.asks.keys()][0]);
     await reapprove(w);
     expect(w.storeAsks.asks.get(ask)!.full.closeReason).toBe('approved');
     expect(w.fill()).toBe(true);
@@ -340,7 +340,7 @@ describe('project rules need their owner’s signed approval for stamped ferrets
     const w = await rig();
     w.fill();
     await w.drain();
-    const ask = [...w.storeAsks.asks.keys()][0]!;
+    const ask = AskIdSchema.parse([...w.storeAsks.asks.keys()][0]);
     await w.storeAsks
       .view('agenda')
       .answer(ask, { effect: 'choose', choice: 'no' }, { requestId: 'no-before-stage', by: 'device:other' });

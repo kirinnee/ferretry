@@ -110,7 +110,7 @@ describe('one future signed word and older readers', () => {
     const document = w.store.document!;
     const file = new MemoryDocument(JSON.stringify(document));
     const text = file.text;
-    await new FileSignInRuleStore(file).read();
+    await new FileSignInRuleStore(new MemoryDocument(), file).read();
     should(file.text).equal(text);
     const { projectFill: _newWord, ...oldBodyShape } = SignInRuleBodySchema.shape;
     const { projectFillDeclined: _newNo, ...oldDocumentShape } = SignInRulesDocumentSchema.shape;

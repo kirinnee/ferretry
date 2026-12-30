@@ -233,7 +233,11 @@ export const LINE_SCHEMAS: Readonly<Record<string, NamedSchema>> = {
   },
   'accounts:sign-in-rules.json': {
     file: 'packages/plugins/accounts/contract/routes/sign-in-rules.ts',
-    name: 'SignInRulesDocumentSchema',
+    name: 'LegacySignInRulesDocumentSchema',
+  },
+  'accounts:project-sign-in-rules.json': {
+    file: 'packages/plugins/accounts/contract/routes/sign-in-rules.ts',
+    name: 'ProjectSignInRulesDocumentSchema',
   },
   'accounts:sign-in-ways.json': {
     file: 'packages/plugins/accounts/daemon/lib/ways/document.ts',

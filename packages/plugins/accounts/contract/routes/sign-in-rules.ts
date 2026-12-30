@@ -526,6 +526,41 @@ export const SignInRulesDocumentSchema = z
   });
 export type SignInRulesDocument = z.infer<typeof SignInRulesDocumentSchema>;
 
+// The original file keeps its exact input schema: an older build can still read every rule left in it.
+const { projectFill: _projectFill, ...legacyBodyShape } = SignInRuleBodySchema.shape;
+const LegacyRuleBodySchema = z.strictObject(legacyBodyShape).superRefine((body, context) => {
+  for (const message of signInRuleBodyProblems(body)) context.addIssue({ code: 'custom', message });
+});
+const LegacyRuleRecordSchema = SignInRuleRecordSchema.safeExtend({ body: LegacyRuleBodySchema });
+const ProjectRuleRecordSchema = SignInRuleRecordSchema.safeExtend({
+  body: SignInRuleBodySchema.safeExtend({ projectFill: z.literal(true), scope: SignInRuleScopeSchema.options[1] }),
+});
+export const LegacySignInRulesDocumentSchema = z
+  .strictObject({
+    v: z.literal(1),
+    rules: z.array(LegacyRuleRecordSchema).max(SIGN_IN_RULE_MAX),
+    codesOff: SignInRulesDocumentSchema.shape.codesOff,
+  })
+  .superRefine((document, context) => {
+    if (!unique(document.rules.map(rule => rule.body.id)))
+      context.addIssue({ code: 'custom', message: 'each rule id is used once', path: ['rules'] });
+    if (!unique(document.rules.map(rule => rule.body.signIn)))
+      context.addIssue({ code: 'custom', message: 'one rule per sign-in', path: ['rules'] });
+  });
+export const ProjectSignInRulesDocumentSchema = z
+  .strictObject({
+    v: z.literal(1),
+    rules: z.array(ProjectRuleRecordSchema).max(SIGN_IN_RULE_MAX),
+    codesOff: SignInRulesDocumentSchema.shape.codesOff,
+    projectFillDeclined: SignInRulesDocumentSchema.shape.projectFillDeclined,
+  })
+  .superRefine((document, context) => {
+    if (!unique(document.rules.map(rule => rule.body.id)))
+      context.addIssue({ code: 'custom', message: 'each rule id is used once', path: ['rules'] });
+    if (!unique(document.rules.map(rule => rule.body.signIn)))
+      context.addIssue({ code: 'custom', message: 'one rule per sign-in', path: ['rules'] });
+  });
+
 // ── What is in force: the body, narrowed ────────────────────────────────────────────────────────────
 
 export const SignInRuleStatusSchema = z.enum(['active', 'suspended', 'used-up', 'expired']);

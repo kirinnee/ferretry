@@ -1517,6 +1517,7 @@ export default definePlugin({
         mode: 0o600,
       }),
       defineState({ name: 'sign-in-rules', path: 'sign-in-rules.json', store: 'json', format: 1 }),
+      defineState({ name: 'project-sign-in-rules', path: 'project-sign-in-rules.json', store: 'json', format: 1 }),
       defineState({ name: 'copy-rules', path: 'copy-rules.json', store: 'json', format: 1 }),
     ],
     config: [
