@@ -285,14 +285,6 @@ describe("a question that stood with another ferret's opens again at its own fer
 });
 
 describe('what the owner said on the end', () => {
-  const unheard = async (mine: string) =>
-    await write(
-      `UPDATE ask_versions SET content_json = json_set(json_remove(content_json, '$.tidy.stands.done'), '$.tidy.stands.heard', 0)
-        WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)`,
-      num(mine),
-      num(mine),
-    );
-
   test('an answer there that its ferret did not hear is handed over once and the item stays closed with it', async () => {
     const { mine, theirs } = await pair();
     await answer(theirs, { type: 'choice', choice: 'south', text: 'the lock is hunter2-secret' });

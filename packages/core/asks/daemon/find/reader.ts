@@ -26,7 +26,7 @@ import {
 import { readTabs } from './tabs.ts';
 import { AskUnavailableError, type AsksStorePort, unwrap } from '../lib/store/ports.ts';
 import { isWordSearch, SEARCH_WINDOW } from '../lib/store/queries.ts';
-import { type AskListDb, idText, plainLine, summaryOf, toRow, waitingOf } from '../lib/store/rows.ts';
+import { type AskListDb, plainLine, summaryOf, toRow, waitingOf } from '../lib/store/rows.ts';
 import {
   cursorKey,
   findsByKey,
