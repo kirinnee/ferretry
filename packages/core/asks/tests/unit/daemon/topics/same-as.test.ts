@@ -188,9 +188,11 @@ describe('the item is made standing with the other', () => {
     expect(told.map(each => each.ferret)).toEqual(['theo']);
     expect(told[0]?.text).toContain(`^${made.id} was joined into your ^${theirs} by Name-mara`);
     await answer(theirs);
-    const sent = (await rows("SELECT payload FROM outbox WHERE kind = 'deliver'")).map(each => String(each.payload));
+    const sent = (await rows("SELECT payload FROM outbox WHERE kind = 'deliver'")).map(
+      each => JSON.parse(String(each.payload)) as { readonly ferret: string; readonly text: string },
+    );
     for (const ferret of ['theo', 'mara'])
-      expect(sent.filter(each => each.includes(`"${ferret}"`) && each.includes(`^${theirs}`))).toHaveLength(1);
+      expect(sent.filter(each => each.ferret === ferret && each.text.includes(`^${theirs}`))).toHaveLength(1);
   });
 
   test('two that only tell stand together too, and one that has no page of its own subject', async () => {
@@ -316,7 +318,7 @@ describe('where the join refuses, nothing is made', () => {
     await refused(async () => await same('mara', theirs, made), 'where your items may not stand', 'topic: T12');
     await write('UPDATE asks SET raise_key = NULL WHERE id = ?', num(await topicOf('theo')));
     const closed = await newTopic('mara');
-    await topics.closeTopic('device:phone', closed);
+    await topics.closeTopic('device:phone', closed, undefined);
     await refused(async () => await same('mara', theirs, file({ topic: closed })), 'closed');
   });
 
