@@ -1,4 +1,5 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { RuntimeCatalogSchema } from '@ferretry/plugin-runtimes/contract';
 import { z } from 'zod';
 import { type ChannelPort, ChannelRefusal, parseChannelMessages } from './channel.ts';
 import type { McpToolResult, McpToolsPort } from './server.ts';
@@ -99,9 +100,68 @@ export function clientToolsPort(client: PluginClient): McpToolsPort {
         return await once(name, sleep);
       }
       if (name === 'search_work') return await once(name, withWorkKind(args));
+      // One tool for a ferret without a shell: the same ask `fy project link` makes, named by words and turned into the settings ask here.
+      if (name === 'project_link') return await linkAsk(client, args, once);
       return await once(name, args);
     },
   };
+}
+
+const ProjectRowSchema = z.looseObject({
+  id: z.string().min(1),
+  name: z.string(),
+  handle: z.string().optional(),
+  path: z.string(),
+  accounts: z.array(z.string()).optional(),
+  archivedAt: z.string().optional(),
+});
+const ProjectLinkArgsSchema = z.looseObject({
+  project: z.string().min(1),
+  runtime: z.string().min(1).optional(),
+  git: z.array(z.string().min(1)).max(32).optional(),
+  why: z.string().min(1),
+});
+const refused = (text: string): McpToolResult => ({ text, isError: true });
+
+/**
+ * `project_link`: a project named by its +handle, name or id, a runtime that exists, and Git accounts by name become ONE `config_ask`
+ * (the project's settings file and the list of accounts it links); Git accounts says each name, and refuses one nobody has. An unknown
+ * project, an unknown runtime and nothing to change are each one sentence.
+ */
+async function linkAsk(
+  client: PluginClient,
+  args: Readonly<Record<string, unknown>>,
+  ask: (name: string, args: Readonly<Record<string, unknown>>) => Promise<McpToolResult>,
+): Promise<McpToolResult> {
+  const parsed = ProjectLinkArgsSchema.safeParse(args);
+  if (!parsed.success)
+    return refused('project_link needs a project and a reason; a runtime and/or Git accounts to link.');
+  const { project: typed, runtime, git = [], why } = parsed.data;
+  if (runtime === undefined && git.length === 0)
+    return refused('nothing to change: name a runtime and/or Git accounts to link.');
+  const wanted = typed.trim().toLowerCase().replace(/^\+/u, '');
+  const projects = z.array(ProjectRowSchema).parse(await client.call<unknown>('GET /v1/projects'));
+  const found = projects.filter(
+    row => row.id === typed.trim() || row.name.toLowerCase() === wanted || row.handle?.toLowerCase() === wanted,
+  );
+  if (found.length > 1) return refused(`more than one project is called "${typed}"; say which by its id`);
+  const [one] = found;
+  if (one === undefined) return refused(`no project "${typed}"`);
+  if (runtime !== undefined) {
+    const names = RuntimeCatalogSchema.parse(await client.call<unknown>('GET /v1/runtimes')).runtimes.map(
+      each => each.name,
+    );
+    if (!names.includes(runtime))
+      return refused(`no runtime "${runtime}"; the runtimes are: ${names.join(', ') || 'none'}`);
+  }
+  const file = `projects/${one.id}.yaml`;
+  return await ask('config_ask', {
+    changes: [
+      ...(runtime === undefined ? [] : [{ path: file, key: ['defaults', 'runtime'], value: runtime }]),
+      ...(git.length === 0 ? [] : [{ path: file, key: ['accounts'], value: git }]),
+    ],
+    why,
+  });
 }
 
 /** A refusal the daemon gave (an error carrying its HTTP `status`) as a {@link ChannelRefusal}; anything else as it was. */

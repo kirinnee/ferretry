@@ -931,6 +931,28 @@ const ASK_THE_OWNER_TOOLS: readonly McpToolDefinition[] = [
     ),
   },
   {
+    name: 'project_link',
+    description:
+      'Ask the owner to link a project to an AI login (runtime) and/or Git accounts, in ONE request with one yes. Nothing changes until they say yes; you are told their answer, so go on meanwhile. Only a lead asks; one open ask at a time; after a no, do not ask again.',
+    inputSchema: object(
+      {
+        project: { type: 'string', description: 'The project by +handle, name or id, as the project list shows it.' },
+        runtime: { type: 'string', description: 'The runtime its ferrets start on when a start names nothing.' },
+        git: {
+          type: 'array',
+          items: { type: 'string' },
+          maxItems: 32,
+          description: 'The Git accounts it uses, by name; the first is the default.',
+        },
+        why: {
+          type: 'string',
+          description: 'Why you need it, in plain words the owner reads: at most 280 characters, no links.',
+        },
+      },
+      ['project', 'why'],
+    ),
+  },
+  {
     name: 'config_ask',
     description:
       'Ask the owner to change settings of this machine. Nothing changes until they say yes; you are told their answer, so go on meanwhile. One open ask at a time; after a no, do not ask again.',

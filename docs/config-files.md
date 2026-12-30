@@ -585,15 +585,38 @@ setting by its names from the outside in, and the value; no value takes it away)
   terminals, Board's limits, Tidy, web search, creative tools, the writing text, when things are archived, and
   layouts and themes. That is a list of what **may** be asked: a file or a setting nobody put there is never askable, and a test fails until it
   is sorted. Left out on purpose are the switch and the file of a single loop, the environment of terminals, shells, when things are deleted, the
-  price above which a creative tool asks first, the board starting ferrets by itself, and every setting of a single project (Board's limits of one,
-  pull request notices), because the Request can only show the project's number. What goes for good, costs money or reaches every
+  price above which a creative tool asks first, the board starting ferrets by itself, and every setting of a single project but one: Board's limits of one
+  and the pull request notices stay out because the Request could only show the project's number. The one that may be asked is the
+  runtime a project's ferrets start on (see "A project's runtime and Git accounts" below), where the Request shows the project by its name. What goes for good, costs money or reaches every
   ferret is said above the lines, and the writing text is shown whole, as it is and as it would be (at most 4,000 characters each).
+- **Only a lead asks.** A helper (a ferret another ferret started) is refused `plugin_ask`, `config_ask` and `fy project link` with "Only a lead
+  asks the owner: ask your lead." (`lead_only`, `AgentControlReader.roleOf`).
 - **No nagging.** One open ask per ferret (up to five plugins, or twenty settings), ten on the machine, and after a No no ferret may ask
   for the same plugin or setting for 24 hours; the refusal says until when. The person's own change is not touched by that.
 - **It leaves by itself,** and says why: the person made the change by hand, its ferret ended or is gone, it would now take another plugin
   along, the setting itself moved, or another change waits in the same file. Put away in the agenda, it counts as a No.
 - **A daemon that stops between the yes and the write** reads the files when it is back: the ask is open again, or allowed, or it says that
   a part may be done. A word to the ferret that could not be sent is sent later, once.
+
+#### A project's runtime and Git accounts: one request
+
+`fy project link <project> --runtime <name> --git <account>... --why "<reason>"` (or the `project_link` tool, for a ferret without a shell) says
+which AI login a project's ferrets start on and which Git accounts they may use. At the machine, by a person, it is done at once by the routes
+the app uses. In a ferret's pane it is **one** `config_ask` for both: `projects/<id>.yaml` `defaults.runtime`, and the pseudo-setting
+`accounts` of the same file, a list of account names kept in the registry and never in the file.
+
+- **The card names the project** (name and +handle, never its number) and shows each line now and after. More accounts say that ferrets of
+  the project can then push and sign as them, and that the project gets them as well as the projects that already have them. Nothing is shown
+  of an account but its name.
+- **Two hooks give the names** (`config.ask-title`, taken by Projects; `config.ask-list`, taken by Git accounts). The runtime alone needs only the
+  first, so it works with Git accounts off. An ask with accounts and no Git accounts is refused in one sentence, and nothing is raised.
+- **One yes, two rights, two writes.** The yes asks the settings file's right and, for accounts, `filesystem.configure`, both before the first write; a
+  device without one is refused and nothing is written. The file goes in first and the list last (more rights go in only after the file did). The
+  list is written only if it still holds what was shown: the compare and the write are one step inside the registry's own update. When the second
+  does not go in the card and the ferret say what each half stands as.
+- **No Undo for an ask that carries Git accounts**; the card says so. Such a change goes back only by the person's own hand.
+- A start that names nothing follows the project's runtime ahead of the machine's default; a runtime that is gone, off, signed out or full refuses
+  by the project's and the runtime's name and never falls to another ([launch-settings.md](launch-settings.md)).
 
 #### Undo, for ten seconds after the yes
 

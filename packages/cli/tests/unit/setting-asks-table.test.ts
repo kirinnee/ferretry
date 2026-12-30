@@ -24,7 +24,6 @@ const NEVER_FILES = [
   'mcp-trust.yaml',
   'mcp-wrappers.yaml',
   'plugins.yaml',
-  'projects',
   'proxies.yaml',
   'pulls.yaml',
   'registries.yaml',
@@ -45,6 +44,8 @@ const NEVER_KEYS: Readonly<Record<string, readonly string[]>> = {
     'work.dispatch',
   ],
   'create.yaml': ['limits.askAboveUsd'],
+  // One project: its runtime may be asked for (the card shows the project by its name); merging, browsing and the rest never.
+  projects: ['browser.homeProfile', 'browser.secure', 'consent.merge', 'repos.order', 'setup.completedAt'],
   'retention.yaml': ['format', 'kinds.*.deleteAfter'],
 };
 /** Their keys are read as they are; the rest have plain names. */
