@@ -466,7 +466,7 @@ describe('who may join, and what', () => {
     const other = await item(await topic(), gotIt());
     await answer(other, { type: 'got-it' });
     expect(await refusal(join('helper-1', one, other))).toContain('ask your lead');
-    expect(await refusal(join('ferret-b', one, other))).toContain('belongs to another lead: write to Name-');
+    expect(await refusal(join('ferret-b', one, other))).toContain('an item belongs to its ferret');
     expect(await stateOf(other)).toBe('answered');
     const theirs = await item(await topic('ferret-b'), gotIt(), 'ferret-b');
     told.length = 0;
