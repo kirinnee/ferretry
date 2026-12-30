@@ -354,7 +354,7 @@ export async function giveBack(ctx: TopicsContext, ref: AskRef, seen: string, wh
     const { store, clock } = ctx.deps;
     if ((await store.seen('asks', requestId)) !== undefined) return false;
     const row = await store.ask(numberOf(ref));
-    if (row === undefined || row.kind !== 'agenda' || row.state !== 'open' || row.waiting === 'snoozed') return false;
+    if (row === undefined || row.kind !== 'agenda' || row.state !== 'open') return false;
     const stand = await standOf(ctx, row.id);
     if (stand === undefined) return false;
     const settled = settle(stand, row);
