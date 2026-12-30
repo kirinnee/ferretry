@@ -465,6 +465,8 @@ export interface TopicRead {
   readonly previous?: PreviousVersion;
   readonly state: 'open' | 'archived';
   readonly lead?: string;
+  /** Set on a topic that was joined into another and still counts: the topic its number now leads to (the END of the chain). Its own words stay whole here. */
+  readonly joinedInto?: AskId;
   /** What the topic is for. It stands BESIDE `topic`: an app of before reads `topic` strictly and would refuse the whole read for a key it does not know. */
   readonly goal?: string;
   readonly topic: Omit<TopicBody, 'goal'>;

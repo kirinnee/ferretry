@@ -25,6 +25,9 @@ const ANSWER_DOORS = [
   'POST /v1/topics/:id/open',
   // Taking a topic out of every list (it comes back for 30 days): the same word, so a limited device may not give it either.
   'POST /v1/topics/:id/delete',
+  // Joining topics and taking a join back: the same word, so a limited device may not give it either.
+  'POST /v1/topics/:id/merge',
+  'POST /v1/topics/:id/unmerge',
   // Writing, ticking and ending: a word given in the owner's name, too.
   'POST /v1/agendas',
   'PUT /v1/agendas/:id',

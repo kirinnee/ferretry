@@ -110,7 +110,7 @@ import {
 } from './spec-rules.ts';
 import { withBeside, type WorkHost, type WorkPorts } from './stage-service.ts';
 import { stagedWork } from './stage-rules.ts';
-import { isStandingTopic, STANDING_TOPIC_NOTE, topicWordDue } from './topic-word-rule.ts';
+import { isStandingTopic, JOINED_TOPIC_NOTE, STANDING_TOPIC_NOTE, topicWordDue } from './topic-word-rule.ts';
 import { wholeOfTheFour } from './unseen.ts';
 
 export { specEntry } from './spec-rules.ts';
@@ -122,6 +122,8 @@ export interface SpecTopics {
   /** The topic's fields; `undefined` for an id that is no live topic (or a build with no topics): read as no word and no pins. */
   /** `ferrets`: who holds the part and the task above it; while the Topics of any of them are off a stored "own" reads as "ask". */
   fieldsOf(topic: AskRef, ferrets?: readonly string[]): Promise<TopicFields | undefined>;
+  /** The topic a topic leads to through joins (the END of the chain), the topic itself when it was never joined: where its word is asked and kept. */
+  endOf(topic: AskRef): Promise<AskRef>;
   /**
    * The project's ONE standing topic for approvals, made once and reused (never one per task); `undefined` when there are no topics.
    * A task that was not started from a topic of its own is put on it, so the owner's yes reaches his inbox.
@@ -1570,12 +1572,17 @@ export class SpecService {
         await this.asks.withdraw(autonomyEntry(topic), 'withdrawn', STANDING_TOPIC_NOTE).catch(() => undefined);
         return;
       }
-      const fields = await this.topics.fieldsOf(topic);
+      // A topic that was joined into another speaks with the word of the end of the chain, and the owner is asked about THAT topic: what he was
+      // asked about the joined one was asked about it alone, so that question ends (the join already withdrew it; this is the safe side).
+      const placed = await this.topics.endOf(topic).catch(() => topic);
+      if (placed.id !== topic.id)
+        await this.asks.withdraw(autonomyEntry(topic), 'withdrawn', JOINED_TOPIC_NOTE).catch(() => undefined);
+      const fields = await this.topics.fieldsOf(placed);
       // Nothing read (topics are off, the topic is gone, Asks is down) is not "no word yet": nothing could apply the answer.
       if (fields === undefined || fields.autonomy !== undefined) return;
       // Asked once: the agenda of the topic's word, in whatever state it stands (open, answered, closed without a pick), is never raised again,
       // and the whole board is not read for it.
-      if (await this.asks.raised(autonomyEntry(topic))) return;
+      if (await this.asks.raised(autonomyEntry(placed))) return;
       const cards = (await this.ports.store.read('all')).cards;
       const byId = new Map(cards.map(card => [card.id as string, card]));
       const topOf = (card: Task): Task => {
@@ -1592,7 +1599,7 @@ export class SpecService {
         .map(card => ({ task: card.id as string, ownerSaidYes: card.work?.spec?.approved?.via === 'owner' }));
       if (!topicWordDue({ wordKnown: false, standing: false, needsYes: true, task: task.id as string, onTopic }))
         return;
-      await this.asks.autonomy({ topic, title: fields.title, ...this.loopsOff() });
+      await this.asks.autonomy({ topic: placed, title: fields.title, ...this.loopsOff() });
     } catch (error) {
       await this.noteFailure(
         task.id,

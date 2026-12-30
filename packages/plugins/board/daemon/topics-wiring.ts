@@ -57,7 +57,7 @@ export const namedTopics = (
     asks,
     ...needs
   }: Pick<NamedTopicsPorts, 'ownerFor' | 'projectOf'> & {
-    readonly asks: Pick<AsksApiV2, 'find' | 'readTopic'>;
+    readonly asks: Pick<AsksApiV2, 'find' | 'readTopic' | 'topicsJoinedAll'>;
   },
 ): NamedTopicsService => {
   const rows = new TopicTreeRows(db);
@@ -68,7 +68,13 @@ export const namedTopics = (
       (await allRows(asks, { type: ['topic'], state: ['open'] })).filter(row => row.raisedBy !== 'daemon'),
     leadOf: async topic => (await asks.readTopic?.(AskIdSchema.parse(topic)))?.lead ?? undefined,
     projectsOn: async topic =>
-      new Set((await store.many(await rows.idsOn(topic, MAX_TOPIC_TASKS))).map(task => task.projectId)),
+      new Set(
+        (
+          await store.many(
+            await rows.idsOn((await asks.topicsJoinedAll?.(AskIdSchema.parse(topic))) ?? [topic], MAX_TOPIC_TASKS),
+          )
+        ).map(task => task.projectId),
+      ),
   });
 };
 
