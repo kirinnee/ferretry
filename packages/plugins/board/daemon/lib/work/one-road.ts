@@ -144,7 +144,7 @@ export const oneRoad = (ports: RoadPorts): Road['look'] => {
       to === word.ferret ? word.line : await word.leadLine(await ports.nameOf(word.ferret));
     if (told === 'never' && word.notItself !== true && !(await ports.deaf(ferret)))
       return { to: ferret, due: { word, line: await lineFor(ferret), story: storyOf(name, word) } };
-    const above = await ports.above(ferret);
+    const above = await ports.above(ferret); console.log('TRACE', word.key, ferret, JSON.stringify(above), told, await Promise.all(above.map(async x => [x, await ports.deaf(x), await toldTo(word, x, storyOf(x, word)), unread.has(mark(word, x))])));
     // The line is found by the name, so one above with the very name of the ferret is another one by its id.
     const leadStory = async (lead: string): Promise<string> => {
       const own = await ports.nameOf(lead);
