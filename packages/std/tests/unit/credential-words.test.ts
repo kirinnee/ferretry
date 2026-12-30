@@ -241,6 +241,8 @@ describe('the name of a cloud sign-in', () => {
       random,
       `aws-profile:acme ${random}`.replace(' ', '/'),
       `aws-profile:${'AKIA'}ABCDEFGHIJKLMNOP`,
+      // An AWS secret key is 40 such signs, and has no shape of its own.
+      `aws-profile:${random}${'Aa1Bb2Cc3Dd4Ee5F'}`,
       `gcloud-adc:${random}`,
       `aws-profile:${random.repeat(3)}`,
     ])

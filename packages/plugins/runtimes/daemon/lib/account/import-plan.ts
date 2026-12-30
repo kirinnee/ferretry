@@ -82,8 +82,9 @@ const importedHarnesses = (scans: readonly HostHarnessScan[], include?: readonly
   );
 
 /** Where the harness runs and what an import makes of it, in one note. */
-const runsOnNote = (harness: HarnessKind, { name, lacksKey }: KitFoundProvider): string => {
-  const where = `${displayNameOf(harness)} runs on ${name}, so it needs no sign-in of its own.`;
+const runsOnNote = (harness: HarnessKind, { preset, name, lacksKey }: KitFoundProvider): string => {
+  // A note is read by ferrets too: the host of a gateway of the person's own is not said in it.
+  const where = `${displayNameOf(harness)} runs on ${preset === undefined ? 'your own gateway' : name}, so it needs no sign-in of its own.`;
   if (lacksKey === undefined) return where;
   return `${where} ${
     lacksKey === 'command'

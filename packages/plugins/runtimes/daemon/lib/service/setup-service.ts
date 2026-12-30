@@ -639,7 +639,7 @@ export class FleetSetupService {
     setup: {
       describe: async (change, caller) => {
         const composed = await this.#composeImport(change);
-        assertMayFileSecrets(composed.secrets, caller, 'describe');
+        assertMayFileSecrets(composed, caller, 'describe');
         return await this.#describe(change, composed);
       },
       execute: async (change, caller) => await this.#execute(change, await this.#composeImport(change), caller),

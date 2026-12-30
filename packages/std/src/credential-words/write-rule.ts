@@ -105,6 +105,9 @@ const CLOUD_REFERENCE_KEY = 'cloudCredential';
  */
 const CLOUD_REFERENCE = /^(?:aws-profile:[A-Za-z0-9_.+=,@-]{1,64}|gcloud-adc:~?\/[^\s$`"'\\]{1,480})$/u;
 
+/** An AWS secret key put where a profile's name belongs: 40 signs of letters, digits, plus and slash, large and small mixed. */
+const AWS_SECRET_KEY = /^aws-profile:(?=[^a-z]*[a-z])(?=[^A-Z]*[A-Z])(?=[^0-9]*[0-9])[A-Za-z0-9+/]{40}$/u;
+
 /** One whitespace character. Linear: a single class, tested one window at a time. */
 const WHITESPACE = /\s/u;
 
@@ -173,7 +176,8 @@ function holdsWhitespace(text: string): boolean {
 export function looksLikeRawSecret(key: string | number | undefined, value: string): boolean {
   if (holdsKnownShape(value)) return true;
   if (typeof key !== 'string' || !endsInCredentialWord(key)) return false;
-  if (key === CLOUD_REFERENCE_KEY && value.length <= SCAN_WINDOW && CLOUD_REFERENCE.test(value)) return false;
+  if (key === CLOUD_REFERENCE_KEY && value.length <= SCAN_WINDOW && CLOUD_REFERENCE.test(value))
+    return AWS_SECRET_KEY.test(value);
   const whole = value.trim();
   // A shell reference is read for what it holds (shell-reference.ts): a pointer or an error message holds nothing, and a
   // default (`${X:-lit}`) holds its LITERAL, which is judged ALONE — a long plain NAME must not dilute it, and an empty

@@ -19,7 +19,7 @@ export async function writeVaultAndLogins(
   notes?: WriteNotes,
 ): Promise<void> {
   // The Vault is written first: the caller's right to write it is settled before the first write.
-  assertMayFileSecrets(composed.secrets, caller, 'apply');
+  assertMayFileSecrets(composed, caller, 'apply');
   caller?.live?.();
   await fileSecrets(
     deps.put,

@@ -3,8 +3,10 @@
  * answer when a later create fails. The Vault write itself is create-only (`putNewOver`); this is the caller's side of it.
  */
 import { cap, type CallerGovernance } from '@ferretry/core-gate/contract';
+import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { inSecretFamily } from '../account/secret-names.ts';
 import { type ExecutorCaller, FleetCatalogRefusal } from './catalog-service.ts';
+import type { LoginEnvPlan } from './setup-login-env.ts';
 
 /** One key to file: its NAME and the value the daemon re-read from the host file. The value never leaves this path. */
 export interface FiledSecret {
@@ -28,13 +30,20 @@ function secretsRefusal(governance: CallerGovernance | undefined, stage: 'descri
   return 'this device may not add secrets to the secret store, so the keys found in your Claude Code or Codex settings cannot be imported from it';
 }
 
-/** Throws, before anything is written, when there are keys to file and this caller may not file them. */
+/**
+ * Throws, before anything is written, when this caller may not use the secret store for this plan: it has keys to file, or a login to make
+ * that is bound to a key. The second counts for a key an earlier import filed as well: nothing is filed then, and the login would still
+ * spend it.
+ */
 export function assertMayFileSecrets(
-  secrets: readonly FiledSecret[],
+  { secrets, newLogins = [] }: Pick<LoginEnvPlan, 'secrets' | 'newLogins'>,
   caller: ExecutorCaller | undefined,
   stage: 'describe' | 'apply',
 ): void {
-  if (secrets.length === 0) return;
+  const binds = newLogins.some(({ env = {} }) =>
+    Object.values(env).some(value => secretReferencesIn(value).length > 0),
+  );
+  if (secrets.length === 0 && !binds) return;
   const why = secretsRefusal(caller?.governance, stage);
   if (why !== undefined) throw new FleetCatalogRefusal('fleet_change_refused', `${why}; nothing was changed`);
 }

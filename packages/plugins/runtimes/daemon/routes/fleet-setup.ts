@@ -55,9 +55,15 @@ const scanAtTheDoor = (call: Parameters<typeof mayReadEmail>[0], scan: z.infer<t
     : {
         ...scan,
         harnesses: scan.harnesses.map(({ account: { email: _email, ...account }, runsOn, ...rest }) => {
-          // A profile's name can be a person's or a customer's, like an email; that it runs on Bedrock is not.
-          const { detail: _detail, ...where } = runsOn ?? { name: '' };
-          return { ...rest, account, ...(runsOn === undefined ? {} : { runsOn: where }) };
+          if (runsOn === undefined) return { ...rest, account };
+          // A profile's name, or the host of a gateway of one's own, can be a person's or a customer's, like an email; that it runs on
+          // Bedrock is not.
+          const { detail: _detail, ...where } = runsOn;
+          return {
+            ...rest,
+            account,
+            runsOn: where.preset === undefined ? { ...where, name: 'your own gateway' } : where,
+          };
         }),
       };
 /** The scan as a page of an older version reads it: such a page refuses a whole answer for one field it does not know. */

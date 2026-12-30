@@ -5050,6 +5050,50 @@ describe('a retried import reuses what it filed', () => {
   });
 });
 
+it('makes no login that is bound to a key for a device that may not touch secrets, though the key is there already', async () => {
+  const changes = fakeLoginChanges();
+  const w = world({ catalog: { loginChanges: changes } });
+  w.state.emails = async () => [];
+  w.state.scans = [
+    claudeScan({
+      settings: {
+        kind: 'text',
+        source: '/person/.claude/settings.json',
+        text: JSON.stringify({ env: { ANTHROPIC_API_KEY: SECRET_VALUE } }),
+        bytes: 80,
+      },
+    }),
+    codexScan(),
+  ];
+  // The owner's own import filed the key; the login it made is gone again.
+  const apply = w.state.apply;
+  w.state.apply = async () => {
+    throw new Error('the manifest could not be written');
+  };
+  const change = IMPORT();
+  await w.service.executors.setup.describe(change, MACHINE);
+  await catalogRefusal(w.service.executors.setup.execute(change, MACHINE), 'fleet_change_failed');
+  w.state.apply = apply;
+  should([...w.secrets.keys()]).eql(['ANTHROPIC_API_KEY']);
+  const made = changes.staged.length;
+  should(changes.staged.at(-1)).match({ env: { ANTHROPIC_API_KEY: '${secret:ANTHROPIC_API_KEY}' } });
+
+  const looked = await catalogRefusal(
+    w.service.executors.setup.describe(change, remoteWith('not-granted')),
+    'fleet_change_refused',
+  );
+  should(looked.message).containEql('may not add secrets');
+  await w.service.executors.setup.describe(change, MACHINE);
+  for (const standing of ['not-granted', 'step-up-required'] as const)
+    await catalogRefusal(w.service.executors.setup.execute(change, remoteWith(standing)), 'fleet_change_refused');
+  should(changes.staged).have.length(made);
+  should(w.applied).have.length(0);
+
+  // The owner may.
+  should((await importOnce(w.service, change)).summary).containEql('Reused from an earlier import: ANTHROPIC_API_KEY.');
+  should(changes.staged).have.length(made + 1);
+});
+
 it('binds a reused Vault key to the login on retry', async () => {
   type LoginEnvImport = NonNullable<FleetSetupServiceDeps['loginEnvImport']>;
   const requests: Parameters<LoginEnvImport['import']>[0][] = [];

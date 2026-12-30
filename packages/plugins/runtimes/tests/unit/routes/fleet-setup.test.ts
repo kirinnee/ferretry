@@ -369,8 +369,12 @@ describe('the email in the scan and the export (dominik 2026-12-26: the owner an
     ...BUNDLE,
     credentials: [{ id: 'claude-ada', harness: 'claude-code', label: 'work', email: ADDRESS }] as never,
   };
-  const ask = async (standing?: Parameters<Hosted['as']>[0], query: Record<string, string> = { runsOn: '1' }) => {
-    const { assembly } = stub({ scan: async () => WITH_EMAIL_SCAN, exportBundle: async () => WITH_EMAIL_BUNDLE });
+  const ask = async (
+    standing?: Parameters<Hosted['as']>[0],
+    query: Record<string, string> = { runsOn: '1' },
+    seen: SetupScan = WITH_EMAIL_SCAN,
+  ) => {
+    const { assembly } = stub({ scan: async () => seen, exportBundle: async () => WITH_EMAIL_BUNDLE });
     const hosted = await hostRuntimes(assembly);
     if (standing !== undefined) hosted.as(standing);
     const scan = await hosted.host.request('GET', '/v1/runtimes/setup/scan', { query });
@@ -390,6 +394,15 @@ describe('the email in the scan and the export (dominik 2026-12-26: the owner an
     should(scan).containEql(ADDRESS);
     should(scan).not.containEql('runsOn');
     should(scan).not.containEql('Amazon Bedrock');
+  });
+
+  it('names no gateway of the person’s own to a ferret: its host can be a customer’s', async () => {
+    const runsOn = { name: 'llm.customer.example', detail: 'your own gateway' };
+    const own = { ...WITH_EMAIL_SCAN, harnesses: WITH_EMAIL_SCAN.harnesses.map(harness => ({ ...harness, runsOn })) };
+    should((await ask(undefined, undefined, own)).scan).containEql('llm.customer.example');
+    const { scan } = await ask(ferretStanding('ferret-one' as never), undefined, own);
+    should(scan).not.containEql('customer');
+    should(scan).containEql('your own gateway');
   });
 
   it('leaves it out for a ferret, and says nothing else different', async () => {
