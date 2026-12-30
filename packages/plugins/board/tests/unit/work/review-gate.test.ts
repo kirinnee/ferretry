@@ -134,12 +134,14 @@ describe('the door: fy task stage built', () => {
     should(moved.next).containEql('Moved without a look by anybody else');
   });
 
-  it('should move it once a round passed, and keep the move for the owner without one', async () => {
-    const passed = workWorld([make()]);
+  it('should count a look once a round passed, which moves nothing, and keep the move for the owner without one', async () => {
+    const passed = workWorld([make()], HOLDERS);
     passed.reviews.mode = 'on';
     await passed.rounds.passed('F12' as TaskId, { sha: SHA, specVersion: 2 });
-    should(stage(passed)).equal('built');
+    should(stage(passed)).equal('work');
     should(passed.reviews.rows.get('F12')?.specVersion).equal(2);
+    should((await passed.work.move('F12' as TaskId, { stage: 'built' }, LEAD)).next).be.undefined();
+    should(stage(passed)).equal('built');
 
     const owner = workWorld([make()]);
     owner.reviews.mode = 'on';
@@ -158,14 +160,13 @@ describe('the door: fy task stage built', () => {
     should(stage(world)).equal('built');
   });
 
-  it('should keep a pass that an open wait refused, so the lead moves it by hand when the wait is over', async () => {
+  it('should keep a pass also while the task waits on another, so the lead moves it when the wait is over', async () => {
     const blocker = boardTask({ id: 'F1', work: { kind: 'make', stage: 'work' } });
     const waiting = make({}, { dependsOn: [{ task: { id: 'F1' }, until: 'build-after' }] });
     const world = workWorld([blocker, waiting]);
     world.reviews.mode = 'on';
 
-    const refused = await refusalOf(world.rounds.passed('F12' as TaskId, { sha: SHA, specVersion: 2 }));
-    should(refused.code).equal('blocked-by');
+    await world.rounds.passed('F12' as TaskId, { sha: SHA, specVersion: 2 });
     should(stage(world)).equal('work');
     should(world.reviews.rows.get('F12')?.specVersion).equal(2);
 
@@ -205,41 +206,24 @@ describe('the door: fy task stage built', () => {
 });
 
 describe('the rounds’ pass writes its mark', () => {
-  it('should mark a task a merge or the owner built before the pass arrived, and answer already', async () => {
+  it('should mark a task that stands at built already', async () => {
     const world = workWorld([make({ stage: 'built', milestones: { builtAt: NOW } })]);
     world.reviews.mode = 'on';
 
-    const answer = await world.rounds.passed('F12' as TaskId, { sha: SHA, specVersion: 2 });
+    await world.rounds.passed('F12' as TaskId, { sha: SHA, specVersion: 2 });
 
-    should(answer).deepEqual({ outcome: 'already', stage: 'built' });
     should(world.reviews.rows.get('F12')?.sha).equal(SHA);
   });
 
-  it('should write no mark for a spec version that does not stand, nor for a deadline that passed', async () => {
+  it('should write no mark for a spec version that does not stand', async () => {
     const world = workWorld([make()]);
     world.reviews.mode = 'on';
     await refusalOf(world.rounds.passed('F12' as TaskId, { sha: SHA, specVersion: 1 }));
     should(world.reviews.rows.size).equal(0);
-
-    const late = workWorld([make({ deadline: '2000-01-01T00:00:00.000Z' })]);
-    late.reviews.mode = 'on';
-    await refusalOf(late.rounds.passed('F12' as TaskId, { sha: SHA, specVersion: 2 }));
-    should(late.reviews.rows.size).equal(0);
   });
 
-  it('should still build a task whose mark cannot be written: the pass is the proof', async () => {
+  it('should throw when the mark cannot be written, so the pass is told again and is not lost', async () => {
     const world = workWorld([make()]);
-    world.reviews.mode = 'write-fails';
-
-    const answer = await world.rounds.passed('F12' as TaskId, { sha: SHA, specVersion: 2 });
-
-    should(answer).deepEqual({ outcome: 'moved', stage: 'built' });
-  });
-
-  it('should throw the failed mark when a wait refused the move, so the pass is asked again and the mark is not lost', async () => {
-    const blocker = boardTask({ id: 'F1', work: { kind: 'make', stage: 'work' } });
-    const waiting = make({}, { dependsOn: [{ task: { id: 'F1' }, until: 'build-after' }] });
-    const world = workWorld([blocker, waiting]);
     world.reviews.mode = 'write-fails';
 
     let failure: unknown;

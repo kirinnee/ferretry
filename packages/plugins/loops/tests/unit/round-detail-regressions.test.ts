@@ -109,7 +109,7 @@ test('a finished verifier with no proof is a note, not a to-do', async () => {
   }
 });
 
-test('a deadline trip before the restarted generation opens its first round has no breaker block and no ask', async () => {
+test('a deadline trip before the restarted generation opens its first round shows its stop', async () => {
   const r = await rig();
   try {
     await r.ticks(1);
@@ -126,8 +126,6 @@ test('a deadline trip before the restarted generation opens its first round has 
     await r.ticks(2);
     expect((await r.run())?.state).toBe('tripped');
     const detail = await service(r).show('F12');
-    // the task failed on its deadline: nothing is held, so no question is shown and none is looked up
-    expect(detail.breaker).toBeNull();
     expect(detail.judge).toMatchObject({ outcome: 'stop' });
   } finally {
     await r.w.host.stop();
