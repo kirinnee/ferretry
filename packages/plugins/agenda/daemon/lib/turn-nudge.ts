@@ -428,14 +428,20 @@ export const silentNudgeMessage = (binary: string): string =>
  */
 const DELIVERED_ANSWER = /^\s*The owner answered \^([A-Za-z][0-9]+) \(.*\): [^\n]*([\s\S]*)$/u;
 
+/** Where Ferretry's own rules begin in a sub-ferret's first prompt: a line of three dashes, then its first line. The owner writes such lines too. */
+const FERRETRY_RULES_BEGIN = '\n---\nYou are a sub-ferret, started by ferret ';
+
 /**
  * The owner's words in a turn's document. The first one opens with Ferretry's heading ("# Assigned task") and a sub-ferret's carries
- * Ferretry's own rules after a line of three dashes: neither is the owner speaking, so "Wait for work, please" is read as that, not as
- * an order with a heading in front of it. Any other document is its text.
+ * Ferretry's own rules at its end: neither is the owner speaking, so "Wait for work, please" is read as that, not as an order with a
+ * heading in front of it. Only the LAST place where those rules begin is cut, so a line of dashes the owner wrote, and the words behind
+ * it, stay. Any other document is its text.
  */
 function ownersWordsIn(document: string): string {
   const prompt = promptOfAssignedTask(document);
-  return prompt === undefined ? document : (prompt.split(/\n---\n/u)[0] ?? prompt);
+  if (prompt === undefined) return document;
+  const rules = prompt.lastIndexOf(FERRETRY_RULES_BEGIN);
+  return rules < 0 ? prompt : prompt.slice(0, rules);
 }
 
 /**

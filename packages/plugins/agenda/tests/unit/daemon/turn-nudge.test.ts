@@ -1198,6 +1198,17 @@ describe('an answer that stands only in the chat', () => {
       const documents: NudgeTurnDocument[] = [{ turn: 1, text: assignedTaskDocument(prompt), author: 'unrecorded' }];
       expect((await run({ events, sends: [], documents })).sent, prompt).toEqual([]);
     }
+    // A line of dashes the owner wrote is no start of Ferretry's rules: the order behind it still counts, with the rules after it or without.
+    for (const rules of ['', RULES]) {
+      const behind: NudgeTurnDocument[] = [
+        {
+          turn: 1,
+          text: assignedTaskDocument(`Wait for work, please.\n\n---\nAlso check why the first page is slow.${rules}`),
+          author: 'unrecorded',
+        },
+      ];
+      expect((await run({ events, sends: [], documents: behind })).sent, rules).toHaveLength(1);
+    }
     // The same file with an order in it still asks.
     const ordered: NudgeTurnDocument[] = [
       {
