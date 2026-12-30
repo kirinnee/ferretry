@@ -83,7 +83,7 @@ describe.each([
       const read = await daemon.call('GET', `/v1/questions?task=${id}`);
       expect((JSON.parse(read.text) as OpenQuestions).questions, read.text).toHaveLength(rings);
       const plan = await daemon.call('GET', `/v1/board/tasks/${id}/spec`);
-      expect(JSON.parse(plan.text), plan.text).toMatchObject({ state: 'waiting-owner' });
+      expect(JSON.parse(plan.text), plan.text).toMatchObject({ state: 'waiting-lead' });
     };
     await waits();
     expect(await settled(before + rings)).toBe(before + rings);

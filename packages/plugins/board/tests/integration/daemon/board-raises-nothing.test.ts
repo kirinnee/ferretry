@@ -65,6 +65,9 @@ const started = async (kept: Kept) => {
               metas.set(String(id), { ...args[1], agenda: args[0].agenda });
               return id;
             };
+          // The owner said "Ask me first" on the topic: every plan of it is theirs.
+          if (name === 'readTopic') return async () => ({ state: 'open', topic: { autonomy: 'ask' } });
+          if (name === 'topicFields') return async () => ({ autonomy: 'ask', pinned: [], title: 'Garden' });
           if (name === 'readAgenda')
             return async (id: string) => {
               const meta = metas.get(id);
@@ -72,8 +75,6 @@ const started = async (kept: Kept) => {
               const seen = meta.onItemOnly === true ? { onItemOnly: true } : {};
               return { id, agenda: meta.agenda, ...seen, ...(wroteOn.has(id) ? { talk: 1 } : {}) };
             };
-          if (name === 'topicFields')
-            return async () => ({ autonomy: 'ask', pinned: [], title: 'Garden' });
           if (name === 'tell')
             return async (ferret: string, line: string, sendId: string) => {
               if (told.has(sendId)) return 'known';
