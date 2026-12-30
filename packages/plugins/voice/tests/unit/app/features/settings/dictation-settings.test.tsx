@@ -152,7 +152,7 @@ describe('<DictationSettings>', () => {
     expect(section.querySelector('[data-engine="browser"]')?.textContent).toContain('Not on device');
     // Nobody has chosen yet: Parakeet 110M reads as selected, and the screen names what this device dictates with meanwhile.
     expect(radio(view.container, 'browser').checked).toBe(false);
-    expect(section.textContent).toContain(defaultEngineNote('computer'));
+    expect(section.textContent).toContain(defaultEngineNote({ language: 'en', held: { classic: true, light: false } }));
     await view.unmount();
   });
 

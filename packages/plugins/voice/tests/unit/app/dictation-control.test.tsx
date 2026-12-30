@@ -709,10 +709,25 @@ describe('<DictationControl> names the engine that will listen', () => {
 });
 
 /** A store holding a voice for every on-device engine, each able to run here. */
+/**
+ * A voice as far as the screens read it: its model, whether it can run, and an install they can watch. A device that
+ * "holds today's model" (Parakeet 110M installed) keeps it as its default until TinyASR is installed.
+ */
+const fakeVoice = (model: (typeof ON_DEVICE_MODELS)[number], available: boolean): OnDeviceVoice =>
+  ({
+    model,
+    support: { available },
+    getSnapshot: () => ({
+      phase: !available ? 'unsupported' : model.id === 'parakeet-tdt-110m' ? 'installed' : 'absent',
+      totalBytes: 1,
+      downloadedBytes: 0,
+    }),
+    subscribe: () => () => undefined,
+    refresh: async () => undefined,
+  }) as unknown as OnDeviceVoice;
+
 const voicesStore = (): AppStore => {
-  const voices = new OnDeviceVoices(
-    ON_DEVICE_MODELS.map(model => ({ model, support: { available: true } }) as unknown as OnDeviceVoice),
-  );
+  const voices = new OnDeviceVoices(ON_DEVICE_MODELS.map(model => fakeVoice(model, true)));
   return {
     voices,
     carrier: { fetch: async () => new Response() },
@@ -799,9 +814,7 @@ describe('<DictationControl> where no engine fits this device', () => {
       </VoiceClientProvider>
     );
     const appStore = {
-      voices: new OnDeviceVoices(
-        ON_DEVICE_MODELS.map(model => ({ model, support: { available: false } }) as unknown as OnDeviceVoice),
-      ),
+      voices: new OnDeviceVoices(ON_DEVICE_MODELS.map(model => fakeVoice(model, false))),
       stt: store,
       carrier: { fetch: async () => new Response() },
     } as unknown as AppStore;

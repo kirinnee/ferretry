@@ -57,7 +57,7 @@ const core = new TinyWorkerCore({
       if (asr === undefined || vad === undefined) throw new Error('the TinyASR files are not all installed');
       const tiny = await TinyAsr.start(runtime as BufferSource);
       tiny.load(await unpacked(asr), await unpacked(vad));
-      return { transcribe: (samples, language) => tiny.whole(samples, language) };
+      return { transcribe: (samples, language) => tiny.heard(samples, language) };
     },
   },
   relaxedSimd: () => supportsRelaxedSimd(bytes => WebAssembly.validate(bytes as BufferSource)),

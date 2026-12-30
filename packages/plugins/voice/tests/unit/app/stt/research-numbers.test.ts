@@ -11,7 +11,8 @@ import { RESEARCH } from '../../../../app/lib/stt/research-numbers.ts';
 
 describe('the research numbers', () => {
   it('are on every on-device engine, from the one benchmark', () => {
-    for (const model of ON_DEVICE_MODELS) {
+    // TinyASR was measured by another yardstick and carries no research row.
+    for (const model of ON_DEVICE_MODELS.filter(entry => entry.family !== 'tinyasr')) {
       should(Object.values(RESEARCH)).containEql(model.measured);
       // The Google live transcriber was measured later, with its own where and its own sentences (below).
       if (model.id === 'google-audio-transcriber') continue;

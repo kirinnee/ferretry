@@ -6,13 +6,14 @@
  * The exports take and give memory by address: every string and every sample buffer is copied into the program's own
  * memory, used, and given back before the call returns, so nothing of one take is left for the next.
  *
- * SEARCH. {@link TINY_BEAM} is the one place the width of the search is chosen. The maker's own default (0, a wide search)
- * writes NOTHING for some single short words ("yes", "stop") and for some accented or distant recordings; the narrow search
- * (1, greedy) does not. Changing the search is changing that one constant.
+ * SEARCH. {@link TINY_SEARCHES} is the one place the searches are chosen, in the order they are tried. The maker's default
+ * (0, a wide search) loses the fewest words but can write NOTHING for some single short words ("yes", "stop") and for some
+ * accented or distant recordings; the narrow search (1, greedy) writes where it is empty. So a take is heard wide first, and
+ * narrow only where wide wrote nothing (measured 2026-12-30: fewest empty takes, a tenth to a quarter more time).
  */
 
-/** 1: the narrow (greedy) search; 0: the maker's default, a wider one that can write nothing for a short word. */
-export const TINY_BEAM = 1;
+/** The searches in the order they are tried: 0 is the maker's default (wide), 1 is the narrow (greedy) one. */
+export const TINY_SEARCHES: readonly number[] = [0, 1];
 
 /** The 16 kHz mono samples are fed in pieces of 5 s, as the program's own file reader is. */
 const PIECE_SAMPLES = 80_000;
@@ -73,8 +74,20 @@ export class TinyAsr {
     }
   }
 
-  /** The whole recording at once, as after Stop. `language` is a two-letter code the loaded pack speaks. */
-  whole(samples: Float32Array, language: string, beam: number = TINY_BEAM): string {
+  /**
+   * The text of a take: heard with each search of {@link TINY_SEARCHES} in turn, the first that writes anything. Empty only
+   * when every search wrote nothing.
+   */
+  heard(samples: Float32Array, language: string): string {
+    for (const beam of TINY_SEARCHES) {
+      const text = this.whole(samples, language, beam);
+      if (text !== '') return text;
+    }
+    return '';
+  }
+
+  /** The whole recording at once, as after Stop, with one search. `language` is a two-letter code the loaded pack speaks. */
+  whole(samples: Float32Array, language: string, beam: number): string {
     const word = this.#word(language);
     let file: number;
     try {

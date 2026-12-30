@@ -8,7 +8,7 @@
 
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import { TINY_BEAM, TinyAsr } from '../../../../app/lib/stt/tiny-asr.ts';
+import { TINY_SEARCHES, TinyAsr } from '../../../../app/lib/stt/tiny-asr.ts';
 
 interface Recorded {
   loaded: { asr: number[]; vad: number[] } | null;
@@ -140,15 +140,15 @@ describe('TinyAsr', () => {
     should(recorded.allocated.size).equal(0);
   });
 
-  it('reads a take in 5-second pieces, in the language it was told, with the narrow search', async () => {
+  it('reads a take in 5-second pieces, in the language it was told, with the wide search first', async () => {
     const { tiny, recorded } = await loaded({
       afterPush: ['[{"text":"hello"}]', '[{"text":"there"}]', '[]'],
       afterFinish: '[{"text":"friend"}]',
     });
-    const text = tiny.whole(new Float32Array(200_000), 'de');
+    const text = tiny.heard(new Float32Array(200_000), 'de');
     should(recorded.pushes).eql([80_000, 80_000, 40_000]);
-    should(recorded.files).eql([{ language: 'de', beam: TINY_BEAM }]);
-    should(TINY_BEAM).equal(1);
+    should(recorded.files).eql([{ language: 'de', beam: 0 }]);
+    should([...TINY_SEARCHES]).eql([0, 1]);
     should(text).equal('hello there friend');
     should(recorded.finished).equal(1);
     should(recorded.freed).equal(1);
@@ -157,8 +157,20 @@ describe('TinyAsr', () => {
 
   it('takes the search from the caller when it is given one', async () => {
     const { tiny, recorded } = await loaded();
-    tiny.whole(new Float32Array(10), 'en', 0);
-    should(recorded.files).eql([{ language: 'en', beam: 0 }]);
+    tiny.whole(new Float32Array(10), 'en', 1);
+    should(recorded.files).eql([{ language: 'en', beam: 1 }]);
+  });
+
+  it('tries the narrow search only where the wide one wrote nothing, and says nothing only when both did', async () => {
+    const wideWrites = await loaded({ afterFinish: '[{"text":"yes"}]' });
+    should(wideWrites.tiny.heard(new Float32Array(10), 'en')).equal('yes');
+    should(wideWrites.recorded.files).eql([{ language: 'en', beam: 0 }]);
+    const neither = await loaded();
+    should(neither.tiny.heard(new Float32Array(10), 'en')).equal('');
+    should(neither.recorded.files).eql([
+      { language: 'en', beam: 0 },
+      { language: 'en', beam: 1 },
+    ]);
   });
 
   it('joins a piece that belongs to the word before it without a space', async () => {

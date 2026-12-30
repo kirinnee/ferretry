@@ -32,13 +32,15 @@ const modelOf = (id: string) => {
 
 describe('the engine measures', () => {
   it('has a measure and a one-line description for every engine in the catalog, and no others', () => {
-    expect(Object.keys(ENGINE_MEASURES).sort()).toEqual([...ON_DEVICE_MODEL_IDS].sort());
+    // TinyASR's three packs have a line and no measure: it was measured by another yardstick (single words and sentences).
+    expect(Object.keys(ENGINE_MEASURES).sort()).toEqual(['google-audio-transcriber', 'parakeet-tdt-110m']);
     expect(Object.keys(ENGINE_LINES).sort()).toEqual([...ON_DEVICE_MODEL_IDS].sort());
   });
 
   it('matches the sentences research-numbers.ts ships: seconds from Stop to text, and key terms of 33', () => {
-    for (const model of ON_DEVICE_MODELS) {
+    for (const model of ON_DEVICE_MODELS.filter(entry => entry.family !== 'tinyasr')) {
       const measure = ENGINE_MEASURES[model.id];
+      if (measure === undefined) throw new Error(`no measure for ${model.id}`);
       const speed = model.measured?.speed ?? '';
       const accuracy = model.measured?.accuracy ?? '';
       expect(speed).toContain(`${measure.stopToTextSeconds.toFixed(1)} s`);
@@ -70,11 +72,16 @@ describe('the bar lengths', () => {
     expect(sizeValue(86_000_000)).toBeLessThan(sizeValue(683_000_000));
   });
 
-  it('draws three bars per on-device engine (two where the 33 key terms were not run), in range, with the real download size in words', () => {
+  it('draws three bars per on-device engine (two where the 33 key terms were not run, one where nothing was measured), in range, with the real download size in words', () => {
     for (const model of ON_DEVICE_MODELS) {
       const bars = engineBars(model);
+      const measure = ENGINE_MEASURES[model.id];
       expect(bars.map(bar => bar.label)).toEqual(
-        ENGINE_MEASURES[model.id].keyTerms === undefined ? ['Speed', 'Size'] : ['Speed', 'Accuracy', 'Size'],
+        measure === undefined
+          ? ['Size']
+          : measure.keyTerms === undefined
+            ? ['Speed', 'Size']
+            : ['Speed', 'Accuracy', 'Size'],
       );
       for (const bar of bars) {
         expect(bar.value).toBeGreaterThan(0);

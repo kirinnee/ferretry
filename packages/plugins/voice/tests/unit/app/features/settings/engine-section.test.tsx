@@ -297,7 +297,9 @@ describe('the engine sentences', () => {
       'This engine does not fit this device. Dictation here goes to Studio only, encrypted, and is never stored.';
     const unchosen =
       'No speech engine fits this device. Your voice goes to Studio only, encrypted, and is never stored.';
-    expect(activeEngineNote('parakeet-tdt-110m', 'phone', 'Studio')).toBe(chosen);
+    expect(
+      activeEngineNote('parakeet-tdt-110m', { language: 'en', held: { classic: true, light: false } }, 'Studio'),
+    ).toBe(chosen);
     const view = await mount(<EngineSection {...props({ value: 'parakeet-tdt-110m', computer: 'Studio' })} />);
     const note = (): HTMLElement => must(view.container.querySelector<HTMLElement>('p[role="status"]'), 'the note');
     expect([note().textContent, note().dataset.tone]).toEqual([chosen, 'warn']);

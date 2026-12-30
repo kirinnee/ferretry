@@ -132,11 +132,6 @@ function VoiceBody() {
         persisted
         recognitionSupport={AVAILABLE}
         voices={voices}
-        defaults={{ language: 'en', held: { classic: true, light: false } }}
-        language={null}
-        onLanguage={() => undefined}
-        lighterNotNow={false}
-        onLighterNotNow={() => undefined}
         {...(machine === null ? {} : { daemon: THIS_DAEMON })}
       />
       <SpeedupKeysSettings keys={deviceKeys} />

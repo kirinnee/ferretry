@@ -152,7 +152,7 @@ describe('where a GitHub pin is read', () => {
       files: [
         {
           ...asr,
-          url: `https://raw.githubusercontent.com/${TINYASR_REPOSITORY}/main/models/${entry.pack.file}.tzf.gz`,
+          url: `https://raw.githubusercontent.com/${TINYASR_REPOSITORY}/main/models/${(entry as unknown as { readonly pack: { readonly file: string } }).pack.file}.tzf.gz`,
         },
         ...rest,
       ],
