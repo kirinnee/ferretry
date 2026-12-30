@@ -1,0 +1,147 @@
+{
+  "format": 1,
+  "v": 1,
+  "rules": [
+    {
+      "body": {
+        "v": 1,
+        "id": "sr_000000000000000000000001",
+        "revision": 1,
+        "signIn": "si_00000000000000a1",
+        "surface": "page",
+        "fields": [
+          "username",
+          "password"
+        ],
+        "pins": {
+          "accountKey": "LAAAAAAAAAAAAAAAAAAAAAAAA",
+          "account": "GITHUB_WORK",
+          "username": "maple-user",
+          "placeKeys": [
+            "accounts.maple.test"
+          ],
+          "identities": [
+            "0123456789abcdef"
+          ],
+          "factors": "89003ab82ae03ddb44eca786347427aa2cb161f23be8f03857942004187d4ada"
+        },
+        "scope": {
+          "kind": "any"
+        },
+        "createdAt": "2026-11-01T12:00:00.000Z",
+        "expiresAt": "2036-10-29T12:00:00.000Z",
+        "approvedBy": {
+          "deviceId": "fy_device_id_aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "proof": {
+        "deviceId": "fy_device_id_aaaaaaaaaaaaaaaaaaaaaa",
+        "credentialId": "Y3JlZGVudGlhbC0x",
+        "clientDataJSON": "Y2xpZW50LWRhdGE",
+        "authenticatorData": "AAAA",
+        "signature": "NTYXKzi3Pdh0URCTKCUvVlE03kdnYVM9pF0aYi7N-DU",
+        "stage": "srs_000000000000000000000002",
+        "nonce": "A5zTtXXVhKcVE_8ZSC39kGUItW6SPNblG6P2DgQchUI"
+      },
+      "usage": {
+        "count": 0
+      }
+    },
+    {
+      "body": {
+        "v": 1,
+        "id": "sr_000000000000000000000003",
+        "revision": 1,
+        "signIn": "si_00000000000000a2",
+        "surface": "terminal",
+        "fields": [
+          "password"
+        ],
+        "pins": {
+          "accountKey": "LBBBBBBBBBBBBBBBBBBBBBBBB",
+          "account": "SUDO",
+          "username": "maple-user",
+          "placeKeys": [
+            "sudo@cedar-box"
+          ],
+          "identities": [
+            "0123456789abcdef"
+          ],
+          "factors": "d54785496e4b15e0dfce5008fcec3dfc144ba00c81ede10d4d27792cde985741"
+        },
+        "scope": {
+          "kind": "project",
+          "project": "3f6f2a8e-0000-4000-8000-000000000001"
+        },
+        "createdAt": "2026-11-01T12:00:00.000Z",
+        "expiresAt": "2026-11-02T12:00:00.000Z",
+        "approvedBy": {
+          "deviceId": "fy_device_id_aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "proof": {
+        "deviceId": "fy_device_id_aaaaaaaaaaaaaaaaaaaaaa",
+        "credentialId": "Y3JlZGVudGlhbC0x",
+        "clientDataJSON": "Y2xpZW50LWRhdGE",
+        "authenticatorData": "AAAA",
+        "signature": "Ls2lucF6q5COHskYXIYaTjfyFMfi70yFNruC4TSqLJ0",
+        "stage": "srs_000000000000000000000004",
+        "nonce": "BhHJlJmkYYSWAVBryq_TphMv3WDbmTadgHuJGV2VlzM"
+      },
+      "usage": {
+        "count": 0
+      }
+    },
+    {
+      "body": {
+        "v": 1,
+        "id": "sr_000000000000000000000005",
+        "revision": 1,
+        "signIn": "si_00000000000000a4",
+        "surface": "page",
+        "fields": [
+          "password",
+          "totp"
+        ],
+        "pins": {
+          "accountKey": "LAAAAAAAAAAAAAAAAAAAAAAAA",
+          "account": "GITHUB_WORK",
+          "username": "maple-user",
+          "placeKeys": [
+            "code.cedar.test"
+          ],
+          "identities": [
+            "0123456789abcdef"
+          ],
+          "factors": "89003ab82ae03ddb44eca786347427aa2cb161f23be8f03857942004187d4ada",
+          "factor": "tf_000000000001"
+        },
+        "scope": {
+          "kind": "any"
+        },
+        "createdAt": "2026-11-01T12:00:00.000Z",
+        "expiresAt": "2036-10-29T12:00:00.000Z",
+        "uses": 8,
+        "codes": true,
+        "approvedBy": {
+          "deviceId": "fy_device_id_aaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "proof": {
+        "deviceId": "fy_device_id_aaaaaaaaaaaaaaaaaaaaaa",
+        "credentialId": "Y3JlZGVudGlhbC0x",
+        "clientDataJSON": "Y2xpZW50LWRhdGE",
+        "authenticatorData": "AAAA",
+        "signature": "UC_YNbjpaFgmWqGYhZqaYy-avTzySJSZIw3L61dDYEY",
+        "stage": "srs_000000000000000000000006",
+        "nonce": "GLC19OquwxsT_0FYYr_unhFz3_VjS1P8CwoYdM57uWw"
+      },
+      "narrowed": {
+        "uses": 4
+      },
+      "usage": {
+        "count": 0
+      }
+    }
+  ]
+}

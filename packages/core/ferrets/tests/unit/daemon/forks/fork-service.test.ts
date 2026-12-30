@@ -159,7 +159,7 @@ describe('the fork service', () => {
     expect(start?.request.parent).toBeUndefined();
     expect(start?.origin).toEqual(PERSON);
     // The conversation is already in the history: the start must not try to stage it from the owner's host.
-    expect(start?.admission).toEqual({ conversationInPool: true });
+    expect(start?.admission).toEqual({ conversationInPool: true, stampFrom: SOURCE });
     expect(calls.checkouts).toEqual([]);
     expect(calls.discards).toEqual([]);
   });
@@ -169,7 +169,7 @@ describe('the fork service', () => {
       harness: { fork: async () => ({ from: SOURCE, harnessConversation: 'conv-new', spendFromOffset: 4_321 }) },
     });
     await service.fork(SOURCE, AT, { worktree: 'same' }, PERSON);
-    expect(calls.starts[0]?.admission).toEqual({ conversationInPool: true, spendFromOffset: 4_321 });
+    expect(calls.starts[0]?.admission).toEqual({ conversationInPool: true, stampFrom: SOURCE, spendFromOffset: 4_321 });
     expect(calls.starts[0]?.request).not.toHaveProperty('spendFromOffset');
   });
 

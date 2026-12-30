@@ -164,7 +164,7 @@ const rowCommonDirectories = (project: OwningProject, repo: ProjectRepo): readon
 ];
 
 /** Whether the project's folder is the owner's home folder, or above it. */
-const isHomeProject = (project: OwningProject, home: string | undefined): boolean =>
+export const isHomeProject = (project: OwningProject, home: string | undefined): boolean =>
   home !== undefined && atOrUnder(plain(home), plain(project.path));
 
 /** The line (1-6, higher wins; 0 when it does not name C) a project names C on, with the rows that do. */
