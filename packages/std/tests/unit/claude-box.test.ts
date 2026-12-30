@@ -4,12 +4,12 @@ import { isMenuRow, withEmptyBox } from '../../src/claude-box.ts';
 const RULE = '─'.repeat(40);
 const FOOT = '  ⏵⏵ bypass permissions on (shift+tab to cycle)';
 /** Claude's screen at rest with these lines in its message box. */
-const box = (draft: readonly string[], upper = RULE): string[] => [
+const box = (draft: readonly string[], upper = RULE, lower = RULE): string[] => [
   '● Done.',
   '',
   upper,
   ...draft.map((line, at) => (at === 0 ? `❯\u00a0${line}` : line === '' ? '' : `  ${line}`)),
-  RULE,
+  lower,
   FOOT,
 ];
 const FIRST = 3;
@@ -24,7 +24,18 @@ describe('a numbered row after a prompt sign', () => {
       ['1. Elm', '', 'and more'],
     ])
       expect([draft, isMenuRow(box(draft), FIRST)]).toEqual([draft, false]);
-    expect(isMenuRow(box(['1. Elm'], ' [2 messages, oldest first] ─────'), FIRST)).toBe(false);
+  });
+
+  it('should be the person’s own under a rule that carries the session’s name, on a wide screen and a narrow one', () => {
+    for (const width of [80, 45]) {
+      const lower = '─'.repeat(width);
+      const fills = `${' [2 messages, oldest first] The garden gate and its colour before spring comes'.slice(0, width - 3)}… ─`;
+      for (const upper of [`${'─'.repeat(width - 9)} [Gate] ─`, fills.padStart(width)]) {
+        expect([upper.length, isMenuRow(box(['1. Elm', '2. Pear'], upper, lower), FIRST)]).toEqual([width, false]);
+      }
+      // A row of words that only happens to end so is not as wide as the rule.
+      expect(isMenuRow(box(['1. Yes', '2. No'], ' which wood shall it be ─', lower), FIRST)).toBe(true);
+    }
   });
 
   it('should be a menu’s row as soon as one part of that is missing', () => {

@@ -9,7 +9,8 @@
  *
  * The proof is how Claude draws the box, all of it together:
  *   1. the sign stands in the first column;
- *   2. the row straight above is the box's upper rule (a session's name may stand in it);
+ *   2. the row straight above is the box's upper rule. A session's name may stand in it; a long one fills it from the left, and then
+ *      the row counts only when it ends as a rule and is exactly as wide as the rule below;
  *   3. a rule closes the box below;
  *   4. between the two stand only rows indented under the sign, and blank ones.
  *
@@ -24,18 +25,21 @@ const NUMBERED = /^\s*[│|]?\s*[>›❯»]\s*\d+[.)]/u;
 const SIGN = /^[❯>](?:[\s\u00a0]|$)/u;
 /** A rule drawn from the first column. */
 const RULE = /^[─━]{3,}/u;
-/** The upper rule when the session's name fills it from the left: it still ends as a rule. */
-const NAMED_RULE = /[─━]{3,}\s*$/u;
+/** The upper rule when the session's name fills it from the left (` [2 messages, oldest first … ─`): it still ends as a rule. */
+const NAMED_RULE = /\s[─━]+$/u;
 /** A later row of the draft. */
 const INDENTED = /^\s{2,}\S/u;
 
+/** Whether `above` is the upper rule of a box that the rule `below` closes. */
+const isUpperRule = (above: string, below: string): boolean =>
+  RULE.test(above) || (NAMED_RULE.test(above) && [...above].length === [...below].length);
+
 /** The row of the rule that closes the box whose first row is `at`, or `undefined` when `at` is not proved to open one. */
 function closingRule(lines: readonly string[], at: number): number | undefined {
-  const above = lines[at - 1] ?? '';
-  if (!SIGN.test(lines[at] ?? '') || !(RULE.test(above) || NAMED_RULE.test(above))) return undefined;
+  if (!SIGN.test(lines[at] ?? '')) return undefined;
   for (let index = at + 1; index < lines.length; index += 1) {
     const line = lines[index] as string;
-    if (RULE.test(line)) return index;
+    if (RULE.test(line)) return isUpperRule((lines[at - 1] ?? '').trimEnd(), line.trimEnd()) ? index : undefined;
     if (line.trim() !== '' && !INDENTED.test(line)) return undefined;
   }
   return undefined;

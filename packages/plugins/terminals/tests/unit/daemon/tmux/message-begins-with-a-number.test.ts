@@ -38,6 +38,7 @@ const LISTS: readonly (readonly string[])[] = [
   ['1. Elm', '2. Pear'],
   ['1. Elm', '2. Pear', '', 'and tell me why'],
   ['do you want to know my picks?', '1. Elm', '2. Pear'],
+  ['ask her this:', 'do you want to go on?', '1. Yes', '2. No'],
 ];
 
 describe('a message that begins with a number', () => {
