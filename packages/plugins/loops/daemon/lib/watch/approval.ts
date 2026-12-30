@@ -91,7 +91,7 @@ export const approvedWatch = (row: ApprovalFacts): ApprovedWatch | undefined =>
  * with its own question), so it asks the owner once. Lexical on purpose and only a first line: the check also runs with a closed GitHub configuration, so a `gh` hidden
  * from this test finds no login. A `github` probe is a read through Ferretry's linked account: see `githubReader`.
  */
-export const mayStartAlone = (spec: WatchSpec): boolean =>
+const mayStartAlone = (spec: WatchSpec): boolean =>
   !(spec.probe.kind === 'command' && /(^|[^\w.-])gh(?![\w-])/u.test(spec.probe.target));
 
 /** The one sentence a lead is given when its command names `gh` and so waits for the owner. */

@@ -23,7 +23,7 @@ export const wakeMessage = (task: string, line: string): string => `Watch ${task
 export const wakeSendId = (task: string, tick: Instant): string => `watch:${task}:${String(epochMs(tick))}`;
 
 /** A word for the shell: single quotes, a quote inside it closed, escaped and opened again. A dollar sign, a backtick and a double quote stay what they are. */
-export const shellWord = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
+const shellWord = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 
 /** One rule of a spec as the `--rule` word the CLI reads (the other way of `parseRuleFlag`). */
 const ruleWord = (rule: WatchSpec['rules'][number]): string => {
