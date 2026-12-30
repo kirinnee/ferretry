@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { FerretWorkspace } from '@ferretry/app';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
+import { OverlayOwnChatProvider } from '@ferretry/app/testing/router';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { FunctionComponent } from 'react';
 import { createItemTopicPage } from '../../../app/views/item-topic-page.tsx';
@@ -63,5 +64,84 @@ describe('a topic’s page in an item', () => {
     await click(mounted.container, '[data-open-topic]');
     expect(new Set(asked)).toEqual(new Set(['A12/status']));
     expect(here()).toBe(`/d/${DAEMON}/ferrets/zoe/chat`);
+  });
+
+  describe('over its own ferret’s chat, as a sheet (an item)', () => {
+    const asking = () => {
+      const asked: string[] = [];
+      const Topics = ({ intent }: Record<string, unknown>) => {
+        const got = intent as PanelProps['intent'];
+        if (got?.action === 'show-topic') asked.push(got.target ?? '');
+        return null;
+      };
+      return { asked, Topics };
+    };
+    const withWidth = async (width: number, run: () => Promise<void>): Promise<void> => {
+      const before = window.innerWidth;
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      try {
+        await run();
+      } finally {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: before });
+      }
+    };
+
+    it('opens the topic as a tab beside the item on a window with room for the side column: the item and its address stay', async () => {
+      const { client } = topicWorld();
+      const Page = createItemTopicPage(client) as FunctionComponent<PanelProps>;
+      const { asked, Topics } = asking();
+      const item = `/d/${DAEMON}/agenda/zoe/A3`;
+      goTo(item);
+      const steps = window.history.length;
+      await withWidth(1280, async () => {
+        mounted = await mountShell(
+          <TopicShell panels={{ 'ferret.side': [{ plugin: 'topics', id: 'topic', view: Topics }] }}>
+            <FerretWorkspace
+              chat={
+                <OverlayOwnChatProvider value={`${DAEMON}/zoe`}>
+                  <Page {...props()} />
+                </OverlayOwnChatProvider>
+              }
+              daemon={DAEMON}
+              subject="zoe"
+            />
+          </TopicShell>,
+        );
+        await click(mounted.container, '[data-open-topic]');
+      });
+      expect(new Set(asked)).toEqual(new Set(['A12/status']));
+      expect(here()).toBe(item);
+      expect(window.history.length).toBe(steps);
+    });
+
+    it('goes to the chat with the topic open, one step on, on a phone (one place there), and so Back is the item', async () => {
+      const Page = createItemTopicPage(topicWorld().client) as FunctionComponent<PanelProps>;
+      goTo(`/d/${DAEMON}/agenda/zoe/A3`);
+      const steps = window.history.length;
+      await withWidth(390, async () => {
+        mounted = await mountShell(
+          <OverlayOwnChatProvider value={`${DAEMON}/zoe`}>
+            <Page {...props()} />
+          </OverlayOwnChatProvider>,
+        );
+        await click(mounted.container, '[data-open-topic]');
+      });
+      expect(here()).toBe(`/d/${DAEMON}/ferrets/zoe/chat?topic=A12&page=status`);
+      expect(window.history.length).toBe(steps + 1);
+    });
+
+    it('goes to the topic’s ferret’s chat, not beside the item, when the item stands over another ferret’s chat', async () => {
+      const Page = createItemTopicPage(topicWorld().client) as FunctionComponent<PanelProps>;
+      goTo(`/d/${DAEMON}/agenda/zoe/A3`);
+      await withWidth(1280, async () => {
+        mounted = await mountShell(
+          <OverlayOwnChatProvider value={`${DAEMON}/other`}>
+            <Page {...props()} />
+          </OverlayOwnChatProvider>,
+        );
+        await click(mounted.container, '[data-open-topic]');
+      });
+      expect(here()).toBe(`/d/${DAEMON}/ferrets/zoe/chat?topic=A12&page=status`);
+    });
   });
 });

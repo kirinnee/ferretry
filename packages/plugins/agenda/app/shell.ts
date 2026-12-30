@@ -99,6 +99,7 @@ export {
   useCloseOverlay,
   usePageCovered,
   useOverlayOwnChat,
+  useSheetBesideOwnChat,
   useOwnOverlayHead,
   useOptionalRouter,
   usePluginOff,

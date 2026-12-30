@@ -37,6 +37,25 @@ export const chatAddress = (daemon: string, ferret: string): string =>
 
 export type BesideWay = 'ask-only' | 'go-then-ask';
 
+/**
+ * Pure: an item sheet stands over THIS ferret's own chat on a window with room for the side column, so the column is in sight beside the item
+ * and what is shown there leaves the item where it is. `own` is `useOverlayOwnChat()`.
+ */
+export const sheetBesideOwnChat = (input: {
+  readonly own: string | null | undefined;
+  readonly roomBeside: boolean;
+  readonly daemon: string | undefined;
+  readonly ferret: string | undefined;
+}): boolean =>
+  input.daemon !== undefined &&
+  input.ferret !== undefined &&
+  input.own === `${input.daemon}/${input.ferret}` &&
+  input.roomBeside;
+
+/** For a button inside an item: whether the item stands beside the side column of its own ferret's chat now ({@link sheetBesideOwnChat}). */
+export const useSheetBesideOwnChat = (daemon: string | undefined, ferret: string | undefined): boolean =>
+  sheetBesideOwnChat({ own: useOverlayOwnChat(), roomBeside: useLayoutMode() !== 'drawer', daemon, ferret });
+
 /** Pure: which way a press takes. `own` is `useOverlayOwnChat()`: `computer/ferret` of the chat under a sheet, null over another page, undefined outside a sheet. */
 export const besideWay = (input: {
   readonly inSheet: boolean;
@@ -51,7 +70,7 @@ export const besideWay = (input: {
   input.daemon === undefined || input.ferret === undefined
     ? 'ask-only'
     : input.inSheet
-      ? input.own === `${input.daemon}/${input.ferret}` && input.roomBeside
+      ? sheetBesideOwnChat(input)
         ? 'ask-only'
         : 'go-then-ask'
       : input.workspaceHere
