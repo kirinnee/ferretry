@@ -139,7 +139,7 @@ export const MAX_WATCH_LOG = 500;
 export const MAX_WATCHES = 200;
 /**
  * A WATCH A FERRET STARTS FOR ITSELF BEGINS AT ONCE (owner, 28 Dec 2026, point 176), and only under these rules: the starter is the ferret it wakes,
- * its own mode runs any command unasked, the watch ends within {@link SELF_START_DAYS} days, and the ferret holds fewer than
+ * its own mode runs any command unasked or the check is only a look at a file or a public page, the watch ends within {@link SELF_START_DAYS} days, and the ferret holds fewer than
  * {@link SELF_START_LIMIT} such watches. Anything else asks the owner once, as before.
  */
 export const SELF_START_DAYS = 30;
