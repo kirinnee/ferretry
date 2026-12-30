@@ -11,8 +11,9 @@ import { AdmissionPort } from '../../../contract/bound.ts';
 import { defineConfig } from '../../../contract/index.ts';
 import type { ConfigPort } from '../../../contract/ports.ts';
 import { bootHost, type HostConfig, type RunningHost } from '../../../host/host.ts';
-import type { LogRecord } from '../../../host/log.ts';
-import { realAdapters } from '../../../host/wiring.ts';
+import { type LogRecord, scopedLog } from '../../../host/log.ts';
+import { createNodeHostFs } from '../../../host/state/host-fs.ts';
+import { configService, realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { recordingAdmission } from './fixtures.ts';
@@ -92,16 +93,25 @@ export async function boot(at: string) {
   let service: HostConfig | undefined;
   let port: ConfigPort | undefined;
   const real = realAdapters(at, record => logs.push(record), { binary: 'fy' });
+  // The config service on the made-up clock too: the one `real.config` holds runs its watch (a debounce of 300 ms) on the real one, which a full machine outlives.
+  const clock = fixedClock();
+  const config = configService(
+    at,
+    createNodeHostFs(),
+    clock,
+    scopedLog(record => logs.push(record), 'kernel').child('config'),
+    'fy',
+  );
   const outcome = await bootHost({
     home: at,
     version: '5.0.0',
     adapters: {
       ...real,
       workers: noWorkers,
-      clock: fixedClock(),
+      clock,
       homeLock: async () => ({ release: async () => {} }),
       config: (declarations, judge) => {
-        service = real.config(declarations, judge);
+        service = config(declarations, judge);
         return service;
       },
     },
@@ -118,16 +128,16 @@ export async function boot(at: string) {
   if (outcome.kind !== 'running') throw new Error(outcome.sentence);
   hosts.push(outcome.host);
   if (service === undefined || port === undefined) throw new Error('the fixture was not built');
-  const config = service;
+  const running = service;
   const reader = port;
   return {
     home: at,
     host: outcome.host,
     logs,
-    reload: () => config.reload(),
+    reload: () => running.reload(),
     limit: () => reader.file(voiceDef)?.limit,
-    voiceIssues: () => (config.status?.().issues ?? []).filter(issue => issue.path === 'voice.yaml'),
-    voiceState: () => config.status?.().files.find(file => file.path === 'voice.yaml')?.state,
+    voiceIssues: () => (running.status?.().issues ?? []).filter(issue => issue.path === 'voice.yaml'),
+    voiceState: () => running.status?.().files.find(file => file.path === 'voice.yaml')?.state,
   };
 }
 

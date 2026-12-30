@@ -182,6 +182,7 @@ export default implementDaemon(manifest, {
       recorded: draft => {
         void record(draft);
       },
+      recordedOnce: async draft => await audit.recordOnce(draft),
       configKind,
       clientName: CLIENT_NAME,
     });

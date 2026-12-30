@@ -159,7 +159,9 @@ describe('what other ferrets of the project have open', () => {
     const like = await file('like.yaml', itemFile(mine, 'Which till does the second shop get?', 'We need one.'));
     const said = await refused('fx-birch', 'agenda', 'add', '--file', like);
     expect(said).toContain(`^${first} «Till for the second shop»`);
-    expect(said).toContain('fy send fx-amber');
+    // Both only tell, so the one act is offered, and no letter to its ferret.
+    expect(said).toContain(`fy agenda add --file <the same file> --same-as ${first} --reason`);
+    expect(said).not.toContain('fy send');
     await ran('fx-birch', 'agenda', 'add', '--file', like, '--new', '--reason', 'this is about its price');
   });
 });

@@ -181,9 +181,14 @@ describe('a ferret asks for a setting', () => {
     const taking = (await asks()).find(each => each.id === open?.id);
     expect(taking?.undo, JSON.stringify(taking)).toMatchObject({ kind: 'return' });
     // Nobody presses: the daemon puts it back at ten seconds, and says so in the security log.
-    for (let waited = 0; look().includes('night') && waited < 14_000; waited += 250) await Bun.sleep(250);
+    // The line comes after the file, so it is the line that is waited for.
+    const line = async () => (await lines()).find(each => each.detail?.action === 'ferret-ask-return');
+    let returned = await line();
+    for (let waited = 0; returned === undefined && waited < 14_000; waited += 250) {
+      await Bun.sleep(250);
+      returned = await line();
+    }
     expect(look()).not.toContain('night');
-    const returned = (await lines()).find(line => line.detail?.action === 'ferret-ask-return');
     expect(returned, JSON.stringify(await lines())).toMatchObject({
       actor: { kind: 'host' },
       subject: open?.id,

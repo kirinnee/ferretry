@@ -99,3 +99,83 @@ describe('an item that was joined with another', () => {
     expect((await open({}, 'open')).line()).toBeNull();
   });
 });
+
+describe('what another ferret brought, over the answers', () => {
+  const LONG = 'Which chairs do we put round the long table under the old apple trees at the garden party?';
+  const tab = (id: string, title: string, body = 'Its words.') => ({ id, title, body });
+  const TABS = [
+    tab('prices', 'Prices'),
+    tab('from-a5', '^A5 · Which light for the pond?'),
+    // The computer cuts a tab's name at 80 letters, and then says the whole title in the first line of its text.
+    tab(
+      'from-a12',
+      `^A12 · ${LONG.slice(0, 72)}…`,
+      `From ^A12 «${LONG}», joined here on Dec 30, 2026, 8:00 AM by nova: the same. It stays whole under ^A12.`,
+    ),
+  ];
+  const CHOICE = {
+    type: 'choice',
+    options: [
+      { id: 'o1', label: 'Lanterns' },
+      { id: 'o2', label: 'Bulbs' },
+    ],
+    recommended: 'o1',
+    why: 'They need no cable.',
+  };
+  const FORM = { type: 'form', fields: [{ id: 'many', label: 'How many?', type: 'text' }] };
+  const item = (type: string, action: Record<string, unknown>, tabs: readonly object[] = TABS) => ({
+    agenda: {
+      title: 'Which bed first?',
+      premise: 'Two beds are dry.',
+      context: '',
+      whereWeAre: 'Nothing is watered.',
+      links: { tasks: [], artifacts: [] },
+      rounds: [{ action, after: 'Then.' }],
+    },
+    action,
+    page: { v: 1, type, overview: [], leftOut: [], tabs, ticks: { round: 1, done: {} } },
+  });
+  const lines = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[data-also-here]')];
+  const words = (root: HTMLElement) => lines(root).map(line => line.textContent);
+  // The number of the others is drawn on a low screen alone (also-here.css).
+  const SAID = ['Also here: Which light for the pond? and 1 more', `Also here: ${LONG}`];
+
+  for (const [name, over, answer] of [
+    ['a choice', item('choice', CHOICE), '[data-answer]'],
+    ['a Got it', item('got-it', { type: 'got-it' }), '[data-answer]'],
+    ['a form', item('form', FORM), 'textarea, input'],
+  ] as const)
+    it(`${name}: one line each, its title whole, before the answers; a tab of its own ferret has none`, async () => {
+      const { root } = await open(over, 'open');
+      expect(words(root)).toEqual(SAID);
+      const first = root.querySelector(answer);
+      expect(first).not.toBeNull();
+      for (const line of lines(root))
+        expect(line.compareDocumentPosition(first as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+  it('a press opens that tab, and the next one the other', async () => {
+    const { root } = await open(item('choice', CHOICE), 'open');
+    const stands = () => root.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+    expect(stands()).toBe('Now');
+    await click(root, '[data-also-here="from-a5"]');
+    expect(stands()).toContain('Which light for the pond?');
+    expect(root.querySelector('[role="tabpanel"]')?.textContent).toContain('Its words.');
+    await click(root, '[data-also-here="from-a12"]');
+    expect(stands()).toContain('^A12');
+    expect(words(root)).toEqual(SAID);
+  });
+
+  it('says nothing on an item that is answered, and nothing where nobody brought anything', async () => {
+    const answered = item('got-it', { type: 'got-it' });
+    expect(words((await open(answered)).root)).toEqual([]);
+    await mounted?.unmount();
+    mounted = null;
+    expect(words((await open(item('choice', CHOICE, TABS.slice(0, 1)), 'open')).root)).toEqual([]);
+    await mounted?.unmount();
+    mounted = null;
+    // One alone counts nothing.
+    const one = await open(item('choice', CHOICE, TABS.slice(0, 2)), 'open');
+    expect(words(one.root)).toEqual(['Also here: Which light for the pond?']);
+  });
+});
