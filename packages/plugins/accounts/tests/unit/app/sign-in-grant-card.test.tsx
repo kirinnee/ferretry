@@ -109,7 +109,7 @@ describe('the grant card’s list', () => {
       ['A7', 'Sign-in request', true, AT],
       ['A8', 'Sign-in request', true, AT],
     ]);
-    expect(cards.every(each => each.rank > 0 && each.rank < 1 && each.key === each.ask)).toBe(true);
+    expect(cards.every(each => each.runsOutAt === undefined && each.key === each.ask)).toBe(true);
     expect(world.calls.every(each => each.quiet)).toBe(true);
   });
 

@@ -290,8 +290,8 @@ describe('Requests', () => {
     expect(titles(root, 'requests')).toEqual([
       'Enter the code',
       'Server is down',
-      'Approve on your phone',
       'Sign in Work again',
+      'Approve on your phone',
     ]);
     // Never mixed into the items, and each once: the small agenda an older build made beside one is not a second row.
     expect(titles(root, 'inbox')).toEqual(['Approve the spec', 'Pick a colour']);

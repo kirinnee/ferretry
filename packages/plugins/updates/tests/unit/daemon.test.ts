@@ -547,15 +547,15 @@ describe('restarting the daemon (POST /v1/daemon/restart)', () => {
   test('when its own restart cannot be started the daemon is left running and the sentence says how to restart by hand', async () => {
     const answer = await restartRoute({ kind: 'failed', reason: 'no fy beside it' })(call(undefined, ownerStanding()));
     expect([answer.status, json(answer).code]).toEqual([409, UPDATE_HOST_CODES.restartUnavailable]);
-    expect(json(answer).error).toContain('no fy beside it');
-    expect(json(answer).error).toContain('`fy daemon restart`');
+    expect(json(answer).error).toBe(
+      'Ferretry could not restart itself, so it goes on running. Run `fy daemon restart` in a terminal on this machine.',
+    );
   });
 
   test('a daemon built without the means answers the same refusal, naming the default client', async () => {
     const route = updateRoutes(serviceWith([]), undefined)['POST /v1/daemon/restart'];
     const answer = await route(call(undefined, ownerStanding()));
     expect([answer.status, json(answer).code]).toEqual([409, UPDATE_HOST_CODES.restartUnavailable]);
-    expect(json(answer).error).toContain('it was not given the means');
     expect(json(answer).error).toContain('`fy daemon restart`');
   });
 

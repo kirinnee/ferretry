@@ -38,6 +38,8 @@ function rig(fail?: Error) {
       'apart',
       'lookAlike',
       'hint',
+      'ways',
+      'waysForget',
       'defaultSet',
       'defaultRemove',
       'importFile',
@@ -269,5 +271,17 @@ describe('fy account verbs', () => {
       .map(verb => verb.verb as string)
       .filter(verb => verb.startsWith('account ') && !['account run'].includes(verb));
     should([...declared].sort()).eql(Object.keys(verbs).sort());
+  });
+});
+
+describe('the ways verbs', () => {
+  it('should reach the controller for `account ways ls` and `account ways forget`', async () => {
+    const { verbs, reached } = rig();
+    await run(verbs, 'account ways ls', [], { json: true });
+    await run(verbs, 'account ways forget', ['https://login.example.com'], {});
+    should(reached).eql([
+      ['accounts.ways', { json: true }],
+      ['accounts.waysForget', 'https://login.example.com', {}],
+    ]);
   });
 });

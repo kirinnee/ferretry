@@ -383,6 +383,16 @@
   max-width: 36ch;
 }
 
+/* THE "SWIPE THE TABLE" LINE STAYS UNDER ITS TABLE. Durian draws that line out of the flow and moves it with a transform that its script sets
+   when the table scrolls or changes size. When something else moves the place where the line would stand (a message arriving, the window made
+   narrower again, the text of an item changing) the transform stays old, and the line lay over the next heading or list. In the flow, with
+   the transform off, it can only be where its table ends (it costs the line's own height). TAKE THIS RULE OUT when Durian places the line itself. */
+:is(.fy-hm, .fy-dh12) .dh-doc .table-more {
+  position: static;
+  transform: none !important;
+  margin: 4px 0 12px;
+}
+
 .fy-hm .dh-doc li::marker {
   color: var(--md-list-marker-color);
 }

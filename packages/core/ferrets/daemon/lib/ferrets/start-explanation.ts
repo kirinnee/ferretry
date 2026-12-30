@@ -7,6 +7,7 @@
  * stands in its place that says where the reason can be read: a Resume answers it again, to the one who presses. Pure.
  */
 import { START_EXPLAINED_MAX, type StartFailure } from '../../../contract/index.ts';
+import type { FirstMessage } from './unsent-first.ts';
 
 export const START_REASON_NOT_KEPT =
   'the reason names a file, a secret or a setting of this computer, so it is not kept here. Resume tries again and shows it';
@@ -14,15 +15,23 @@ export const START_REASON_NOT_KEPT =
 /** Stands beneath a kept first message whose files could not be taken any more: whoever reads it is told, so none is missing unsaid. */
 export const FILES_NOT_KEPT = 'The files that came with it could not be kept: ask for them.';
 
-/** What the page of a failed start may promise: its first message is kept, and whether the files that came with it are gone. Empty: nothing. */
+/**
+ * What a ferret's page says of its first message: it was never sent (`messageNotSent`: it was stopped first, its start failed, or a resume went
+ * past it), or its sending began and nothing proved that it arrived (`messageUnsure`); and whether the files that came with it are gone.
+ * Empty: there is nothing to say, the message was sent or there was none.
+ */
 export interface FirstMessageKept {
-  readonly messageKept?: true;
+  readonly messageNotSent?: true;
+  readonly messageUnsure?: true;
   readonly filesLost?: true;
 }
 
-export const firstMessageKept = (words: string | undefined): FirstMessageKept => {
-  if (words === undefined) return {};
-  return { messageKept: true, ...(words.trimEnd().endsWith(FILES_NOT_KEPT) ? { filesLost: true as const } : {}) };
+export const firstMessageKept = (first: Pick<FirstMessage, 'prompt' | 'standing'> | undefined): FirstMessageKept => {
+  if (first === undefined) return {};
+  return {
+    ...(first.standing === 'unclaimed' ? { messageNotSent: true as const } : { messageUnsure: true as const }),
+    ...(first.prompt.trimEnd().endsWith(FILES_NOT_KEPT) ? { filesLost: true as const } : {}),
+  };
 };
 
 /** A path from the root, the home or a relative start, at the beginning of a word (an address on the web is held for one as well). */

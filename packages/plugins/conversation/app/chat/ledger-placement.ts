@@ -6,6 +6,7 @@ import {
 } from '@ferretry/core-mailbox/contract';
 import { readVoiceMessage } from '../../contract/voice-markers.ts';
 import { ferretryFeatureOf } from '../composer/ferretry-sender.ts';
+import { isNotSent } from '../queue/not-sent.ts';
 import { markReplies } from './peer-delivery.ts';
 import { type PeerFrom, peerFrom } from './peer-message.ts';
 import { EMPTY_SEND_VIEW, type SendViewState } from './send-dismissals.ts';
@@ -114,6 +115,8 @@ export const settledForm = (
   expanded: ReadonlySet<string> = new Set(),
 ): SettledForm => {
   if (expanded.has(record.sendId)) return 'expanded';
+  // Never sent: it waits for a press, so it stands whole until it is sent again or put away.
+  if (isNotSent(record)) return 'fresh';
   const since = settledSince(record);
   return since !== undefined && nowMs - since < SETTLED_FRESH_MS ? 'fresh' : 'slim';
 };

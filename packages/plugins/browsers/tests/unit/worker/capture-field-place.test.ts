@@ -217,6 +217,26 @@ describe('a card field', () => {
     expect(await t.hides({ document: 'B', type: 'text', value: '12 / 2028' })).toEqual([]);
   });
 
+  it('is known by what stands in it, also when that is short, until the second look after it went', async () => {
+    for (const [autocomplete, value, name] of [
+      ['cc-csc', '739', '739'],
+      ['cc-exp', ' 12  / 31', '12 / 31'],
+    ] as const) {
+      const t = tab();
+      await t.scan({ ...CARD, autocomplete, value });
+      expect([t.fields.standsInField(name), t.values.text(value)]).toEqual([true, value]);
+      await t.scan({ ...CARD, autocomplete, value: '' });
+      expect([t.fields.standsInField(name), t.fields.standsInField('')]).toEqual([true, false]);
+      await t.scan({ ...CARD, autocomplete, value: '' });
+      expect(t.fields.standsInField(name)).toBe(false);
+    }
+    const t = tab();
+    await t.scan({ document: 'B', type: 'text', value: '739' });
+    expect(t.fields.standsInField('739')).toBe(false);
+    await t.scan({ document: 'B', type: 'password', value: '7391' });
+    expect(t.fields.standsInField('7391')).toBe(true);
+  });
+
   it('is a password as soon as it says so, and stays one', async () => {
     const t = tab();
     await t.scan({ ...CARD, value: '' });

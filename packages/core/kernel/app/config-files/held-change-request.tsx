@@ -419,7 +419,6 @@ export function heldChangeCard(
     ...(pending.ferret === undefined ? {} : { from: pending.ferret }),
     // The key already holds the version (path and etag): a new text under a finger is a new card.
     version: pending.etag,
-    rank: 1,
     raisedAt,
     title: questionOf(pending),
     leaveAfterMs: DECIDED_STAYS_MS,

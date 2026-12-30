@@ -722,6 +722,12 @@ export const InputDeliverBodySchema = z
      * carry it (an older app) can never end a card with an empty row. It is tied to what the owner saw like every press.
      */
     finish: z.boolean().optional(),
+    /**
+     * Only on a sign-in asked with every field at once: "Save for next time, if the sign-in works". The daemon saves the account at
+     * the end without a second question, when the site followed exactly the steps that stood on the request; else it asks. It
+     * needs `secrets.configure`, as the answer "Save" does. Anywhere else a deliver that carries it is refused.
+     */
+    keepIfWorked: z.literal(true).optional(),
     /** A saved login, by its handle: the daemon types the fields the request needs from it. */
     entry: LoginEntryIdSchema.optional(),
     /**

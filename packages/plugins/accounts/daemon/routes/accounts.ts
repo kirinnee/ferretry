@@ -6,6 +6,7 @@
  *
  * EVERY WRITE IS THE OWNER'S: a ferret is refused before the body is read (S77, I176).
  */
+import { SignInOriginSchema } from '@ferretry/core-vault/contract';
 import type { AccountsHealth } from '../../contract/routes/health.ts';
 import {
   CAPABILITIES,
@@ -37,6 +38,8 @@ import {
   type IdentityLink,
   type IdentityLinksView,
   type SignInTreesView,
+  type ForgottenSignInWay,
+  type SignInWaysView,
   IdentityKeySchema,
   LinkAgainRequestSchema,
   type AccountId,
@@ -97,6 +100,7 @@ import { parseBody } from '../lib/body.ts';
 import { resolveIdentity, signInTrees } from '../lib/identity-graph.ts';
 import { IdentityLinkError, identityLinkRows } from '../lib/identity-links.ts';
 import { SecretStoreError } from '../lib/seal.ts';
+import type { SignInWays } from '../lib/ways/service.ts';
 import type { SignInChoicePort } from '../lib/sign-in-context.ts';
 import {
   DEVICE_OWNER,
@@ -150,6 +154,8 @@ export interface AccountRoutesDeps {
   readonly choice?: SignInChoicePort;
   /** Staged 2FA seeds, waiting for the passkey bound to each. It never answers a seed. */
   readonly seeds?: TwoFactorSeedStages;
+  /** The steps kept for each site: to see, and to forget one by its exact address. Absent: both routes answer 503. */
+  readonly ways?: Pick<SignInWays, 'list' | 'remove'>;
   /** The graph's edges, for the browser identity a hint names. Unreadable edges leave the hint without one. */
   readonly links?: {
     links(): Promise<readonly IdentityLink[]>;
@@ -478,6 +484,19 @@ function ownedFailure(error: unknown): unknown {
   }
 }
 
+/**
+ * The steps file cannot be used: ONE sentence that says so (never an empty list), and nothing was written. No part of the
+ * file, and none of the store's own words, reaches the answer.
+ */
+function waysUnreadable(error: unknown): unknown {
+  if (!(error instanceof SecretStoreError)) return error;
+  return new ApiError(
+    500,
+    'The steps Ferretry keeps for sites cannot be read right now, so nothing was shown or changed.',
+    'sign_in_ways_unreadable',
+  );
+}
+
 /** A route this daemon cannot answer because a part it needs is not built (`503 unavailable`). */
 const unavailable =
   (what: string): Handler =>
@@ -526,6 +545,35 @@ export function accountRoutes(deps: AccountRoutesDeps) {
       if (links === undefined) throw new ApiError(503, 'this daemon does not keep the identity graph', 'unavailable');
       const list = await servedAccounts(accounts, deps.recipes);
       return { v: 1, trees: signInTrees(await links.links(), list) } satisfies SignInTreesView;
+    }),
+    // THE STEPS KEPT FOR EACH SITE: the exact start address, its steps as addresses and kinds, and when a sign-in along
+    // them last worked, the newest first. The owner's view. It holds no name and no password, so there is none to answer.
+    'GET /v1/accounts/sign-in-ways': owned('see the steps kept for sites', async () => {
+      const ways = deps.ways;
+      if (ways === undefined) throw new ApiError(503, 'this daemon does not keep the steps of sites', 'unavailable');
+      try {
+        const rows = await ways.list();
+        return {
+          v: 1,
+          ways: rows.map(way => ({ start: way.start, steps: way.steps, workedAt: way.workedAt })),
+        } satisfies SignInWaysView;
+      } catch (error) {
+        throw waysUnreadable(error);
+      }
+    }),
+    // FORGET THE STEPS OF ONE SITE: one exact start address in `?start=`, never a path, a pattern or a sibling subdomain. It
+    // takes the steps and nothing else (no account, no saved login). A site with none answers calmly, with nothing changed.
+    'DELETE /v1/accounts/sign-in-ways': owned('forget the steps kept for a site', async call => {
+      const ways = deps.ways;
+      if (ways === undefined) throw new ApiError(503, 'this daemon does not keep the steps of sites', 'unavailable');
+      const start = SignInOriginSchema.safeParse(call.request.query.get('start')?.[0] ?? '');
+      if (!start.success)
+        throw new ApiError(400, 'Name the exact web address, like https://example.com, in start.', 'bad_request');
+      try {
+        return { start: start.data, forgotten: await ways.remove(start.data) } satisfies ForgottenSignInWay;
+      } catch (error) {
+        throw waysUnreadable(error);
+      }
     }),
     // "FORGET THIS LINK": takes the edge and ONLY the edge. The account, its sign-in and the login inside the browser
     // identity stay. A later sign-in there asks; only Link again below can restore this edge.

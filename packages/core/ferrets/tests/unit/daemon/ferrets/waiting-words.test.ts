@@ -74,7 +74,7 @@ describe('the words of a start that waited in line', () => {
     expect(files.size).toBe(0);
     expect(await task(w)).toContain('water the shed');
     expect(await task(w)).not.toContain(FILES_NOT_KEPT);
-    expect(await w.service.firstMessageKept(KID)).toEqual({ messageKept: true });
+    expect(await w.service.firstMessageKept(KID)).toEqual({ messageNotSent: true });
     expect(each.typed()).toEqual([]);
 
     ports.folder = folder;
@@ -91,7 +91,7 @@ describe('the words of a start that waited in line', () => {
     });
     expect((await each.w.service.start(ASK, AGENT_ORIGIN)).ok).toBe(false);
     expect(await task(each.w)).toContain('water the shed');
-    expect(await each.w.service.firstMessageKept(KID)).toEqual({ messageKept: true });
+    expect(await each.w.service.firstMessageKept(KID)).toEqual({ messageNotSent: true });
   });
 
   test('a start that could not be put in line is refused with its reason, also when its end cannot be written', async () => {
@@ -132,7 +132,7 @@ describe('the words of a start that waited in line', () => {
       expect(words.includes('One file came along.')).toBe(still);
       expect(words.includes(FILES_NOT_KEPT)).toBe(!still);
       expect(await each.w.service.firstMessageKept(KID)).toEqual(
-        still ? { messageKept: true } : { messageKept: true, filesLost: true },
+        still ? { messageNotSent: true } : { messageNotSent: true, filesLost: true },
       );
       expect(
         await access(`${each.w.folderOf(KID)}/attachments/a.txt`).then(

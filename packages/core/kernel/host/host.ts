@@ -53,6 +53,8 @@ import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
 import type { heldMakersStore } from './config/held-makers.ts';
+import { ferretAsks } from './config/ferret-asks.ts';
+import { memoryFerretAsks, type FerretAsksStore } from './config/ferret-asks-state.ts';
 import { HeldRequestAsksPort, heldRequests } from './config/held-requests.ts';
 import { SET_MAX_WAIT_MS, SET_QUIET_MS } from './config/held-sets.ts';
 import { claimedOwnSaves, configWriteJudge } from './config/own-save.ts';
@@ -66,6 +68,8 @@ import {
   type DoctorCheck,
   type DoctorFinding,
   DoctorChecks,
+  MemoryBudgets,
+  FerretAsksChanged,
   PluginsChanged,
 } from '../contract/kernel.ts';
 import { KERNEL_REFUSALS } from '../contract/refusals.ts';
@@ -250,6 +254,8 @@ export interface HostConfig {
   credentialRecordReferences?(plugin: string): ReadonlySet<string>;
   /** Who made each held file, kept across a restart (`state/kernel/held-makers.json`). Absent: kept nowhere, each file is asked about alone after a restart. */
   heldMakers?(): ReturnType<typeof heldMakersStore>;
+  /** What ferrets asked the owner for, kept across a restart (`state/kernel/ferret-asks.json`). Absent: kept in memory only. */
+  ferretAsks?(): FerretAsksStore;
 }
 
 /**
@@ -924,6 +930,28 @@ async function bootLocked(
     ...(config.heldMakers === undefined ? {} : { makers: config.heldMakers() }),
     log,
   });
+  // What a ferret asks for (a plugin, a setting) waits beside the files, for a person's yes on the request.
+  const switching = {
+    manifests: () => manifests,
+    running: (id: string) => inventory().find(entry => entry.id === id)?.on,
+  };
+  const asksOfFerrets = ferretAsks({
+    ...switching,
+    writer: () => configWriter,
+    admission: () => bound.admission,
+    home,
+    binary: options.binaries?.client ?? PRODUCT_BINARIES.client,
+    held,
+    store: config.ferretAsks?.() ?? memoryFerretAsks(),
+    asks: () => boundValue(HeldRequestAsksPort),
+    ferrets: () => boundValue(AgentControlPort),
+    memoryBytes: async () => await hooks.contributions(MemoryBudgets)[0]?.item.bytes(),
+    nowMs: () => clock.nowMs(),
+    after: (ms, fn) => clock.after(milliseconds(ms), fn),
+    changed: open => events.publish(FerretAsksChanged, { open }),
+    onFile: listener => config.onStateChange?.((_plugin, move) => listener(move.path)) ?? (() => undefined),
+    log,
+  });
   // A renamed machine: every open app re-reads the inventory, which carries the name.
   own(config.port('kernel').watch(HostConfigFile, () => events.publish(PluginsChanged, { generation: 1 })));
   const jobs = new JobRunner(clock, log, plugin => records.get(plugin)?.status === 'serving', {
@@ -1555,10 +1583,8 @@ async function bootLocked(
     },
     sync: { hooks },
     snapshot: () => frozen as PostBuildSnapshot,
-    switching: {
-      manifests: () => manifests,
-      running: id => inventory().find(entry => entry.id === id)?.on,
-    },
+    switching,
+    ferretAsks: asksOfFerrets,
     config: {
       writer: () => configWriter,
       admission: () => bound.admission,
@@ -1933,6 +1959,7 @@ async function bootLocked(
   hosted.start();
   phase = 'started';
   own(held.start());
+  own(asksOfFerrets.start());
   serving = true;
   events.publish(PluginsChanged, { generation: 1 });
   // 9. Stop in reverse.

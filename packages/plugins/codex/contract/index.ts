@@ -292,6 +292,12 @@ const harnessConfigHeld: Loosens<HarnessConfig> = (before, after) => [
 export const CODEX_CONFIG = configDef(
   defineConfig({
     file: 'harness-codex.yaml',
+    names: {
+      permissionMode: 'How Codex asks before it acts',
+      binary: 'Where Codex is',
+      searchPaths: 'Folders to look for Codex in',
+      hostHistory: 'Ferrets may read your own Codex talks',
+    },
     schema: HarnessConfigSchema,
     axis: 'configure',
     loosens: harnessConfigHeld,

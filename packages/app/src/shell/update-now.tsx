@@ -2,6 +2,7 @@ import { RESTART_AND_FERRETS } from '@ferretry/std';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Button } from '../ui/primitives.tsx';
 import { UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
+import { browserFeedAwarePollEnvironment } from '../poll/feed-aware-poll.ts';
 import { UpdateDoorStore, type UpdateDoorView } from './update-door.ts';
 import './update-now.css';
 
@@ -36,9 +37,12 @@ export function useUpdateDoor(calls: UpdateDoorCalls | undefined): UpdateDoorHol
           return () => clearTimeout(timer);
         },
         now: () => Date.now(),
+        hidden: browserFeedAwarePollEnvironment.hidden,
+        onVisible: browserFeedAwarePollEnvironment.onVisible,
       }),
   );
-  useEffect(() => store.start(), [store]);
+  const asks = calls !== undefined;
+  useEffect(() => (asks ? store.start() : undefined), [store, asks]);
   const view = useSyncExternalStore(store.subscribe, store.view, store.view);
   return { view, press: () => void store.press() };
 }

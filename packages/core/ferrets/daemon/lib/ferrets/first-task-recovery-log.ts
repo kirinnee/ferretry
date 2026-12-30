@@ -63,7 +63,7 @@ const OWED_WORDS: Readonly<Record<OwedFirstTask, readonly ['info' | 'warn', stri
   ],
   'stopped-by-hand': [
     'info',
-    'a resume did not type the first task: the owner stopped this ferret before it ever ran, so it is not told what it was asked',
+    'a resume did not type the first task: a person stopped this ferret before it ever ran, or resumed it in the app; its page shows the words as not sent',
   ],
 };
 

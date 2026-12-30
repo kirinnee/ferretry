@@ -19,6 +19,7 @@ import { InputOnScreenSchema } from '../../lib/input-on-screen.ts';
 import type { InputRequest } from '../../../contract/index.ts';
 import type { VaultClient } from '../../shell.tsx';
 import { InputCard } from './input-card.tsx';
+import { sayUnsure } from './unsure-line.tsx';
 
 const INPUT_REFRESH_MS = 3_000;
 
@@ -151,6 +152,11 @@ export function InputCardHost({ client, value, agentName, onDone, onHold }: Inpu
         }}
         onRefresh={() => void refresh()}
         {...(onHold === undefined ? {} : { onHold })}
+        {...(viewPlace === null
+          ? {}
+          : {
+              onUnsure: words => sayUnsure({ daemon: viewPlace.daemon, request: read.request.id, words }),
+            })}
         request={read.request}
         {...(name === undefined ? {} : { agentName: name })}
       />

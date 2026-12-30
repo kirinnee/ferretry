@@ -90,11 +90,11 @@ export const headingOf = (item: Pick<AgendaItem, 'title' | 'subject'>): string =
 export const waitingOn = (ferret: WaitingAsk['ferret'], items: readonly AgendaItem[]): readonly WaitingAsk[] =>
   items.filter(item => agendaTurn(item) === 'owner').map(item => ({ ferret, item }));
 
-/** Newest first: the ask that began waiting last is on top. Ties break on the ferret and id so the order is stable. */
-export const newestFirst = (asks: readonly WaitingAsk[]): readonly WaitingAsk[] =>
+/** Oldest first, one queue: the ask that began waiting last is at the end. Ties break on the ferret and id so the order is stable. */
+export const oldestFirst = (asks: readonly WaitingAsk[]): readonly WaitingAsk[] =>
   [...asks].sort(
     (left, right) =>
-      right.item.waitingSince.localeCompare(left.item.waitingSince) ||
+      left.item.waitingSince.localeCompare(right.item.waitingSince) ||
       left.ferret.id.localeCompare(right.ferret.id) ||
       left.item.id.localeCompare(right.item.id),
   );

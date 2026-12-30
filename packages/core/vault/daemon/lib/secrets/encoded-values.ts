@@ -1,4 +1,4 @@
-import { jsonSpellingsOf } from './keyed-matcher.ts';
+import { contentOf, jsonSpellingsOf } from './keyed-matcher.ts';
 
 /** File verdicts scan encoded needles, never allocate decoded copies of a potentially 32 MiB file. */
 export function encodedValuesIn(
@@ -24,7 +24,7 @@ export function encodedValuesIn(
       if (jsonSpellingsOf(value).some(spelled => buffer.indexOf(encode(spelled)) !== -1)) return true;
       if (value.includes('\n') && mixedBreaksIn(buffer, value, encode)) return true;
       // The line projection supplies a final line break even at EOF; preserve its trailing-CR/LF coverage.
-      const content = value.replace(/\r?\n$|\r$/u, '');
+      const content = contentOf(value);
       if (
         content !== '' &&
         content !== value &&
@@ -40,7 +40,7 @@ export function encodedValuesIn(
         for (const offset of encoding === 'utf8' ? [0] : [0, 1]) {
           const decoded = decoder.decode(bytes.subarray(offset));
           if (
-            [decoded, decoded.replace(/\r\n/g, '\n'), decoded.replace(/\r?\n/g, '\r\n')].some(
+            [decoded, lfOf(decoded), lfOf(decoded).split('\n').join('\r\n')].some(
               text => text.includes(value) || (content !== value && text.includes(content)),
             )
           )
@@ -52,10 +52,16 @@ export function encodedValuesIn(
   return false;
 }
 
+/** The text with every CRLF as an LF. */
+const lfOf = (text: string): string => text.split('\r\n').join('\n');
+
 /** Accept mixed LF/CRLF without exponentially many spellings or decoding the whole file. */
 function mixedBreaksIn(bytes: Buffer, value: string, encode: (text: string) => Buffer): boolean {
-  const parts = value.split(/\r?\n/).map(encode);
-  const breaks = value.match(/\r?\n/g) ?? [];
+  // Each line but the last ends in LF, with a CR before it or not.
+  const lines = value.split('\n');
+  const last = lines.length - 1;
+  const parts = lines.map((line, index) => encode(index < last && line.endsWith('\r') ? line.slice(0, -1) : line));
+  const breaks = lines.slice(0, last).map(line => (line.endsWith('\r') ? '\r\n' : '\n'));
   const lf = encode('\n');
   const crlf = encode('\r\n');
   const doubled = encode('\r\r\n');
