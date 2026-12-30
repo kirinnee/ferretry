@@ -25,6 +25,7 @@ const world = 'tests/support/daemon/identity-recovery-world.ts';
 test('only the named identity journeys and their world reach the real Browsers', () => {
   for (const file of [
     world,
+    'tests/support/daemon/whole-way-world.ts',
     'tests/integration/daemon/identity-edges-chrome.test.ts',
     'tests/integration/daemon/password-limits-chrome.test.ts',
   ])

@@ -776,3 +776,39 @@ it('binds a registry yes and its lease to the exact host shown, never another de
   should(other.kind).equal('asked');
   should(w.grants.lease('f1', second)()).equal(false);
 });
+
+describe('whether the owner answers a sign-in with one press (askedFirst)', () => {
+  const ACCOUNT = 'ACC_01';
+
+  it('should say yes for an Ask first account at the app strength with no grant covering it', async () => {
+    const w = world('app');
+
+    should(await w.grants.askedFirst('f1', 'work', GOOGLE, ACCOUNT)).equal(true);
+  });
+
+  const no: ReadonlyArray<readonly [string, SignInApprovalStrength, AccountSwitch]> = [
+    ['an account that is Never for ferrets', 'app', 'never'],
+    ['an account that is Use automatically', 'app', 'auto'],
+    ['the passkey strength', 'passkey', 'ask-first'],
+    ['the strength turned off', 'off', 'ask-first'],
+  ];
+  for (const [name, strength, setting] of no)
+    it(`should say no for ${name}`, async () => {
+      const w = world(strength);
+      w.state.switches[ACCOUNT] = setting;
+
+      should(await w.grants.askedFirst('f1', 'work', GOOGLE, ACCOUNT)).equal(false);
+    });
+
+  it('should say no while a live grant of THIS ferret in THIS profile covers the sign-in, and yes for another ferret, another profile or after it ends', async () => {
+    const w = world('app');
+    const card = asked(await w.grants.need('f1', chain('work', GOOGLE)));
+    await w.grants.answer(who(GOOGLE, 'f1', 'work'), card, true, false);
+
+    should(await w.grants.askedFirst('f1', 'work', GOOGLE, ACCOUNT)).equal(false);
+    should(await w.grants.askedFirst('f2', 'work', GOOGLE, ACCOUNT)).equal(true);
+    should(await w.grants.askedFirst('f1', 'home', GOOGLE, ACCOUNT)).equal(true);
+    w.state.now += GRANT_CAP_MS + 1;
+    should(await w.grants.askedFirst('f1', 'work', GOOGLE, ACCOUNT)).equal(true);
+  });
+});

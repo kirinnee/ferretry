@@ -735,7 +735,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       // Only a field that takes text holds words (a tick box always has a value).
       const words = [
         ...(modal?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea') ?? []),
-      ].some(field => takesText(field) && field.value.trim() !== '');
+      ].some(field => takesText(field) && field.value.trim() !== '' && !field.hasAttribute('data-request-prefilled'));
       const another = document.querySelectorAll('[role="dialog"]').length > 1;
       if (words || another) {
         timer = setTimeout(fire, ANSWERED_ELSEWHERE_MS);

@@ -1,4 +1,4 @@
-import type { VaultApi } from '@ferretry/core-vault/contract';
+import { SIGN_IN_SAVED_HERE, type VaultApi } from '@ferretry/core-vault/contract';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { BrowserIdentityGuide, BrowserMachineSignInAnswer } from '../../contract/port.ts';
 import type { MachineWindowPorts } from './machine-window.ts';
@@ -14,7 +14,7 @@ import {
 import { sameSite } from './same-site.ts';
 
 /**
- * THE TWO DOORS INTO A SIGN-IN RUN (docs/input-requests.md, "A sign-in is one request"). Both end in the same drive
+ * THE THREE DOORS INTO A SIGN-IN RUN (docs/input-requests.md, "A sign-in is one request"). All end in the same drive
  * ({@link driveSignIn}); neither ever lets a ferret decide that a page is a sign-in.
  *
  * 1. {@link SignInDoors.offer}: `browser_request_input` on a ferret's own page. It is asked AFTER the page is resolved and BEFORE
@@ -26,6 +26,10 @@ import { sameSite } from './same-site.ts';
  * 2. {@link SignInDoors.fresh}: `sign_in` with no saved account. The machine opens its OWN window at the address the ferret gave,
  *    reads it, and runs the drive there; a page with no sign-in step is `stopped`. The window closes at the end and the profile
  *    stays signed in.
+ *
+ * 3. {@link SignInDoors.whole}: a recovery of a saved account whose session ran out. Its own page shows the site's login, the account
+ *    is Ask first, and the recovery already holds the profile's turn: it lends it, and the run is the ONE request the owner answers with
+ *    one press on the saved account. Any refusal answers nothing and the recovery raises what it always raised.
  *
  * The drive runs in the background and answers to the Vault's run: the profile's turn is released and, for a window, the window is
  * closed, in the one `finally` that ends it.
@@ -189,9 +193,15 @@ const FRESH_LOOK_MS = 15_000;
 export const OFFER_WORDS =
   'The machine takes this sign-in to its end: the owner answers one request, step by step. Wait with input_wait; this tab is closed to you until it ends.';
 
+/** What the ferret is told when its recovery opened the owner's one request for the saved account. */
+export const WHOLE_WORDS =
+  'The owner answers one request with one press on the saved account. Wait with input_wait; this tab is closed to you until it ends.';
+
 /** What a sign-in with no saved account says when the page it opened shows no sign-in step. */
 export const FRESH_NO_STEP =
   "No sign-in step was showing at that address. Call sign_in again with the address of the site's login page itself, or ask the owner.";
+export const FRESH_UNREAD =
+  'The page at that address could not be read, so nothing is known about its sign-in. Open it with browser_open and look.';
 const FRESH_OFF = 'The machine could not open a window to sign in. Open the site with browser_open or ask the owner.';
 const FRESH_BUSY = 'A sign-in is already under way on this browser profile. Wait for it, then call sign_in again.';
 
@@ -288,13 +298,97 @@ export class SignInDoors {
   }
 
   /**
+   * Door 3. A recovery that holds the profile's turn opens the Vault's run for the saved account `signIn` on the ferret's own page.
+   * The turn is LENT (never begun again) and the recovery releases it once, when the run is over. `settled` is `answered` only when
+   * the run ended `worked`; every other end (Stop, the time, the ferret, a page that moved) is `refused`. Nothing: no run opened, and
+   * the recovery goes on exactly as it did.
+   */
+  async whole(ask: {
+    readonly ferret: string;
+    readonly page: string;
+    readonly signIn: string;
+    /** The profile (the identity that holds the site) and the site's own origin the page must be at. */
+    readonly identity: string;
+    readonly origin: string;
+    /** Whether the turn the recovery holds is still ours (`BrowserSignInLease.live`). */
+    readonly live?: () => boolean;
+  }): Promise<
+    | { readonly request: string; readonly sentence: string; readonly settled: Promise<'answered' | 'refused'> }
+    | undefined
+  > {
+    const { ferret, page, identity } = ask;
+    const no = (word: NoRunWord): undefined => {
+      try {
+        this.deps.why(word);
+      } catch {
+        // A log that fails never changes the answer.
+      }
+      return undefined;
+    };
+    try {
+      const vault = this.deps.vault();
+      if (vault.openSignIn === undefined) return no('no-vault');
+      if ((await this.deps.secure(ferret).catch(() => true)) !== false) return no('secure-ferret');
+      if ((await this.deps.profileOf(ferret, page).catch(() => undefined)) !== identity) return no('no-profile');
+      if (this.tabs.has(page)) return no('turn-taken');
+      const steady = await this.steady(ferret, page, identity);
+      if (steady === undefined) return no('no-look');
+      const { first, read } = steady;
+      if (read.origin !== ask.origin) return no('no-step');
+      if (this.spent.get(page) === first.look.document) return no('spent');
+      const opened = await vault
+        .openSignIn(ferret as FerretId, { page, start: read.origin, first: read.step, signIn: ask.signIn })
+        .catch(() => undefined);
+      if (opened === undefined || !opened.ok)
+        return no(opened === undefined ? 'failed' : `vault: ${opened.error.slice(0, 200)}`);
+      const run = opened.value;
+      // How the drive ended the run: only `worked` is an answer.
+      let how: string | undefined;
+      const tracked: SignInDrivePorts['run'] = {
+        request: run.request,
+        step: async at => await run.step(at),
+        withdraw: async () => await run.withdraw(),
+        person: async at => await run.person(at),
+        yours: async why => await run.yours(why),
+        end: async (end, detail) => {
+          how ??= end;
+          await run.end(end, detail);
+        },
+        over: run.over,
+      };
+      this.tabs.hold(page);
+      const settled = this.drive({
+        ferret,
+        page,
+        tab: first.tab,
+        run: tracked,
+        document: first.look.document,
+        origin: read.origin,
+        ferretTab: true,
+        turn: () => ask.live?.() !== false,
+        // The recovery's turn is not ours to give back: it releases it once, when its own work is done.
+        done: () => this.tabs.release(page),
+      }).then((): 'answered' | 'refused' => (how === 'worked' ? 'answered' : 'refused'));
+      return { request: String(run.request), sentence: WHOLE_WORDS, settled };
+    } catch {
+      return no('failed');
+    }
+  }
+
+  /**
    * Door 2. The machine's own window at `url` (https; a URL keeps its path), the drive in it, and the answer for the ferret:
    * `waiting` on the one request, or `stopped` with a sentence. Never a value.
+   *
+   * `signIn` is the ONE saved, Ask first sign-in Accounts chose for this call: it goes to the Vault as it is, and the owner's one
+   * press on the request signs in with it. Only this door ever sets it, and only on Accounts' word: a ferret can never name one.
+   * Two fixed facts let Accounts tell why nothing was opened, never the words: `noStep` (the page shows no sign-in step) and
+   * `savedAt` (the Vault refused because a saved account signs in at the page the address led to: the host of that page).
    */
   async fresh(ask: {
     readonly ferret: string;
     readonly profile: string;
     readonly url: string;
+    readonly signIn?: string;
   }): Promise<BrowserMachineSignInAnswer> {
     const stopped = (why: string): BrowserMachineSignInAnswer => ({ status: 'stopped', why });
     let url: URL;
@@ -321,8 +415,10 @@ export class SignInDoors {
     try {
       const steady = await this.steady(ferret, pageId, profile);
       if (steady === undefined) {
+        // "No step" is said of a page that was READ. One that never loaded, or cannot be read, says nothing about the sign-in.
+        const read = (await this.look(ferret, pageId, profile)) !== undefined;
         await close();
-        return stopped(FRESH_NO_STEP);
+        return read ? { status: 'stopped', why: FRESH_NO_STEP, noStep: true } : stopped(FRESH_UNREAD);
       }
       const { first, read } = steady;
       const lease = await guide.beginSignIn({ ferret, page: pageId }).catch(() => undefined);
@@ -331,11 +427,19 @@ export class SignInDoors {
         return stopped(lease === undefined ? FRESH_OFF : lease.refused || FRESH_BUSY);
       }
       const opened = await vault
-        .openSignIn(ferret as FerretId, { page: pageId, start: read.origin, first: read.step })
+        .openSignIn(ferret as FerretId, {
+          page: pageId,
+          start: read.origin,
+          first: read.step,
+          ...(ask.signIn === undefined ? {} : { signIn: ask.signIn }),
+        })
         .catch(() => undefined);
       if (opened === undefined || !opened.ok) {
         lease.release();
         await close();
+        // A saved account signs in at the page the address led to: nothing was asked, nothing typed. Accounts goes on with that host.
+        if (opened !== undefined && !opened.ok && opened.error === SIGN_IN_SAVED_HERE)
+          return { status: 'stopped', why: opened.error, savedAt: new URL(read.origin).host };
         return stopped(opened === undefined ? FRESH_OFF : opened.error);
       }
       void this.drive({

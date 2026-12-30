@@ -14,6 +14,9 @@ const NOT_AN_AGENT = 'Only an agent calls sign_in: a person signs in on the page
 export function signInWords(result: SignInResult): string {
   switch (result.status) {
     case 'signed-in':
+      // A front page is open to anybody: no step there is no proof, so the ferret reads what was seen and what to do next.
+      if (result.noStep === true)
+        return `No sign-in step shows at that address, and ${result.account.label} signed in there before in browser profile ${result.profile}. Open the site as usual. If it still asks to sign in, call sign_in again with the address of its login page.`;
       return `Signed in as ${result.account.label} in browser profile ${result.profile}. Open the site as usual; its page is signed in.`;
     case 'waiting':
       // The machine's own window ends with the page signed in: a second sign_in would open another window and find no step.

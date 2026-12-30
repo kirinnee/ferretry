@@ -20,24 +20,35 @@ import { cancelInput, deliverInput, saveSignIn } from '../../lib/input-api.ts';
 import { inputFailure } from '../../lib/input-card.ts';
 import {
   addressView,
+  askedAlready,
   CODE_ASKED_EACH_TIME,
   CODE_FROM_CHOICES,
   CODE_FROM_QUESTION,
+  CODE_LAST_WORDS,
+  coversKey,
   DONE_WORDS,
+  KEEP_WORDS,
   landedWords,
   neverSeesWords,
   NOT_ENCRYPTED,
   nowRow,
+  openSteps,
+  originFor,
   PERSON_WORDS,
   PHONE_NO_NUMBER,
   PHONE_PICK,
   PHONE_TITLE,
   pressedWords,
   SAVE_QUIET_WORDS,
+  SAVE_FAILED_WORDS,
   SAVE_TITLE,
   SAVE_USES_WORDS,
+  SAVED_CODE_ASKED,
+  SAVED_CODE_MADE,
+  SAVED_ONLY_WORDS,
   savingTimeOver,
   SEND_WORDS,
+  SIGN_IN_WORDS,
   sleepWords,
   stepWords,
   STOP_WORDS,
@@ -45,6 +56,7 @@ import {
   TOO_LATE_WORDS,
   TYPED_WAITING_WORDS,
   twoSentences,
+  TYPE_INSTEAD_WORDS,
   wrongWords,
 } from '../../lib/sign-in-card.ts';
 import { pressSend } from '../../lib/press-send.ts';
@@ -175,6 +187,45 @@ function AsleepRow({ row }: { readonly row: Step }) {
   );
 }
 
+/** The saved account and every step one press covers, each with ITS address: what is not here is asked again. */
+function SavedAccount({ card }: { readonly card: SignInCardData }) {
+  const { saved } = card;
+  if (saved === undefined) return null;
+  return (
+    <div className="flex min-w-0 flex-col gap-3" data-sign-in-saved="">
+      <p className="m-0 flex min-w-0 flex-col gap-1 text-ui text-fg">
+        <strong className="font-semibold [overflow-wrap:anywhere]">{saved.label}</strong>
+        {saved.username === undefined ? null : (
+          <span className="break-all text-muted" data-sign-in-saved-username="">
+            {saved.username}
+          </span>
+        )}
+      </p>
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {openSteps(card).map((row, at) => (
+          <li
+            className="flex min-w-0 flex-col gap-1 text-ui text-fg"
+            data-sign-in-covers={row.kind}
+            // biome-ignore lint/suspicious/noArrayIndexKey: the steps of a sign-in are told apart by their place in it
+            key={at}
+          >
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+              <span className="font-semibold">{ROW_NAME[row.kind]}</span>
+              {row.kind === 'code' ? (
+                <span className="text-meta text-muted">{saved.makesCode ? SAVED_CODE_MADE : SAVED_CODE_ASKED}</span>
+              ) : null}
+            </span>
+            <Address origin={row.origin} />
+          </li>
+        ))}
+      </ul>
+      <p className="m-0 text-meta text-muted" data-sign-in-saved-only="">
+        {SAVED_ONLY_WORDS}
+      </p>
+    </div>
+  );
+}
+
 /** Two buttons: each half the width on a phone, Send at the right; at a desk they sit at the right, as wide as their words. */
 // In the Requests window the pair stands in the foot, under what scrolls. On a page it is STICKY: when the card is higher than the screen, the question
 // scrolls above it and Stop and Send (Not now and Save) stand at the lower edge, on the card's own ground.
@@ -211,7 +262,13 @@ export function SignInCard({
   // so it is read at the question, never once when the card opens.
   const [typedName, setTypedName] = useState<string | undefined>(undefined);
   const name = typedName ?? card?.save?.name ?? '';
+  // The answer to the Save question, once the machine took it: the question and both buttons are gone at that moment, only these words stay.
+  const [savedWords, setSavedWords] = useState<string | null>(null);
   const [codeFrom, setCodeFrom] = useState<CodeSource | undefined>(undefined);
+  /** "Save for next time, if the sign-in works": off until the owner ticks it, for this sign-in alone. */
+  const [keep, setKeep] = useState(false);
+  /** A saved account is offered and the owner would rather type. */
+  const [typeInstead, setTypeInstead] = useState(false);
   const pending = useRef<string | null>(null);
   /** The owner has been in THIS card (a box or a button of it had the focus): only then may a box that wakes up take the focus. */
   const mine = useRef(false);
@@ -237,7 +294,9 @@ export function SignInCard({
     };
   }, [clear]);
 
-  const askedIds = card?.phase === 'ask' ? request.fields.map(field => field.id) : [];
+  /** The saved account one press signs in with: then no box is drawn, until the owner says they would rather type. */
+  const saved = card?.phase === 'ask' && !typeInstead ? card.saved : undefined;
+  const askedIds = card?.phase === 'ask' && saved === undefined ? request.fields.map(field => field.id) : [];
   const askedKey = askedIds.join(',');
   const nowAt = card?.steps.findIndex(each => each.state === 'now') ?? -1;
   /** Which step of which sign-in the card is at: what belongs to one step is dropped when it changes. */
@@ -247,7 +306,10 @@ export function SignInCard({
   // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the request is another one
   useEffect(() => {
     setTypedName(undefined);
+    setSavedWords(null);
     setCodeFrom(undefined);
+    setKeep(false);
+    setTypeInstead(false);
     pending.current = null;
     mine.current = false;
   }, [request.id]);
@@ -319,6 +381,8 @@ export function SignInCard({
   const wrong = card.phase === 'ask' ? wrongWords(card) : undefined;
   const save = card.save;
   const over = save !== undefined && savingTimeOver(save.until, now);
+  // The mark is offered only with every field at once, and only when a password stands among them.
+  const keepOffered = asking && card.mode === 'all' && askedIds.includes('password');
   const hasCode = card.steps.some(row => row.kind === 'code');
   const here = nowRow(card);
 
@@ -342,9 +406,22 @@ export function SignInCard({
     // A box that stands empty (the step changed under the press) sends nothing.
     if ([...values.values()].some(value => value === '')) return;
     const fields = [...values].map(([field, value]) => ({ field, padded: padInputValue(value) }));
+    await deliver({ fields, ...(keepOffered && keep ? { keepIfWorked: true } : {}) }, values);
+  };
+
+  /** THE PRESS ON A SAVED ACCOUNT: its handle and nothing else. The daemon types it at the steps this card shows. */
+  const signInWithSaved = async (): Promise<void> => {
+    if (off || saved === undefined) return;
+    await deliver({ entry: saved.entry }, new Map());
+  };
+
+  const deliver = async (
+    answer: Readonly<Record<string, unknown>>,
+    values: ReadonlyMap<string, string>,
+  ): Promise<void> => {
     // The address of the step these values were typed for: they go back into the boxes only while the card still stands there.
     const sentAt = stepOrigin.current;
-    // The boxes are emptied NOW: the values are in `fields` only, for the length of this call.
+    // The boxes are emptied NOW: the values are in `answer` and `values` only, for the length of this call.
     clear();
     setSending(true);
     setFailure(null);
@@ -357,7 +434,7 @@ export function SignInCard({
         deliveryId: press,
         observedDigest: request.observedDigest,
         submit: false,
-        fields,
+        ...answer,
       } as Parameters<typeof deliverInput>[2]);
       pending.current = null;
       if (result.state === 'pending') {
@@ -407,6 +484,7 @@ export function SignInCard({
         ...(codeFrom !== undefined ? { codeFrom } : {}),
       });
       onHold?.(false, result.sentence);
+      setSavedWords(result.sentence);
       onDone();
     } catch (cause) {
       setFailure(inputFailure(cause, 'sign-in').text);
@@ -429,7 +507,7 @@ export function SignInCard({
               <label className="m-0 text-ui font-semibold text-fg" htmlFor={id}>
                 {field.label}
               </label>
-              <Address origin={here?.origin ?? card.start} />
+              <Address origin={originFor(card, role)} />
             </div>
             <div className="flex min-w-0 items-stretch gap-2">
               <input
@@ -482,9 +560,26 @@ export function SignInCard({
                 {sees}
               </p>
             )}
+            {role === 'code' && card.mode === 'all' && askedIds.length > 1 ? (
+              <p className="m-0 text-meta text-muted" data-sign-in-code-last="">
+                {CODE_LAST_WORDS}
+              </p>
+            ) : null}
           </div>
         );
       })}
+      {keepOffered ? (
+        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-ui text-fg" data-sign-in-keep="">
+          <input
+            checked={keep}
+            className="h-[18px] w-[18px] shrink-0"
+            disabled={sending}
+            onChange={event => setKeep(event.currentTarget.checked)}
+            type="checkbox"
+          />
+          {KEEP_WORDS}
+        </label>
+      ) : null}
     </li>
   ) : null;
 
@@ -503,7 +598,8 @@ export function SignInCard({
           placed = true;
           rows.push(fieldsBlock);
         } else if (card.phase === 'typing') rows.push(<RowLine key={key} row={row} running />);
-      } else sleeping.push(<AsleepRow key={key} row={row} />);
+      } else if (saved === undefined && !(asking && askedAlready(row, askedIds)))
+        sleeping.push(<AsleepRow key={key} row={row} />);
     });
   // A card that asks for a box with no row to stand in (the daemon moved on first) still shows the box.
   if (asking && !placed) rows.push(fieldsBlock);
@@ -573,6 +669,22 @@ export function SignInCard({
         </div>
       )}
 
+      {saved === undefined ? null : (
+        <div className="relative flex min-w-0 flex-col gap-1">
+          <SavedAccount card={card} />
+          <Button
+            className="min-h-[44px] self-start"
+            data-sign-in-type-instead=""
+            disabled={sending}
+            onClick={() => setTypeInstead(true)}
+            type="button"
+          >
+            {TYPE_INSTEAD_WORDS}
+          </Button>
+          <RequestEnd />
+        </div>
+      )}
+
       {phone ? (
         <div className="flex min-w-0 flex-col gap-1" data-sign-in-phone="">
           <p className="m-0 text-ui font-semibold text-fg">{PHONE_TITLE}</p>
@@ -601,7 +713,33 @@ export function SignInCard({
       ) : null}
       {failure === null || !(over || (save === undefined && card.phase === 'save')) ? null : refused}
 
-      {save !== undefined ? (
+      {savedWords !== null ? (
+        <p className="m-0 text-ui text-fg" data-sign-in-save-answered="" role="status">
+          {savedWords}
+        </p>
+      ) : save?.failed === true ? (
+        <div className="flex min-w-0 flex-col gap-3" data-sign-in-save-failed="">
+          <p className="m-0 text-ui text-fg" role="alert">
+            {SAVE_FAILED_WORDS}
+          </p>
+          <RequestButtons says={refused}>
+            {() => (
+              <div className={ACTIONS} ref={actionsRef}>
+                <Button
+                  className="min-h-[44px] w-full sm:w-auto"
+                  data-request-at-once=""
+                  data-sign-in-not-now=""
+                  disabled={sending}
+                  onClick={() => void answerSave('not_now')}
+                  type="button"
+                >
+                  Close
+                </Button>
+              </div>
+            )}
+          </RequestButtons>
+        </div>
+      ) : save !== undefined ? (
         <div className="flex min-w-0 flex-col gap-3" data-sign-in-save="">
           <p className="m-0 text-ui font-semibold text-fg">{SAVE_TITLE}</p>
           <label className="flex min-w-0 flex-col gap-1 text-meta text-muted">
@@ -609,6 +747,8 @@ export function SignInCard({
             <input
               className="min-h-[48px] w-full min-w-0 rounded-panel border border-border-strong bg-surface px-2 text-ui text-fg"
               data-sign-in-save-name=""
+              // Untouched, it is the card's own words and not the owner's: the window may give way to an answer given elsewhere.
+              data-request-prefilled={typedName === undefined ? '' : undefined}
               disabled={sending || over}
               maxLength={120}
               onChange={event => setTypedName(event.currentTarget.value)}
@@ -732,7 +872,25 @@ export function SignInCard({
               >
                 {STOP_WORDS}
               </Button>
-              {!asking ? null : allFilled && look !== undefined ? (
+              {saved !== undefined ? (
+                (look ?? (
+                  <Button
+                    busy={sending}
+                    busyLabel="Signing in…"
+                    className="min-h-[44px] w-full justify-center sm:w-auto"
+                    // The card keeps one version while its steps change. THIS button says yes to the steps it covers: other steps make it
+                    // another button, so it takes no press until it has stood still anew (`use-stood-still.ts`).
+                    data-press-version={coversKey(card)}
+                    data-sign-in-with-saved=""
+                    disabled={off}
+                    onClick={() => void signInWithSaved()}
+                    type="button"
+                    variant="primary"
+                  >
+                    {SIGN_IN_WORDS}
+                  </Button>
+                ))
+              ) : !asking ? null : allFilled && look !== undefined ? (
                 look
               ) : (
                 <Button
