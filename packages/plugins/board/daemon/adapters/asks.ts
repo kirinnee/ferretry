@@ -6,6 +6,7 @@ import {
   type AskRow,
   type AsksApiV2,
   isOwner,
+  type RaiseMeta,
 } from '@ferretry/core-asks/contract/v2';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { Task, TaskId } from '../../contract/index.ts';
@@ -17,6 +18,7 @@ import type {
   OpenTaskAsk,
   TaskAskReader,
 } from '../lib/board/index.ts';
+import type { SeenNow } from '../lib/work/seen-words.ts';
 
 /** Every raise key the board makes starts with its plugin id; the board reads and closes only keys in its own namespace. */
 const BOARD_KEY_NAMESPACE = 'board.';
@@ -26,6 +28,29 @@ export const boardKeyOf = (entry: string): string => `${BOARD_KEY_NAMESPACE}${en
 /** The ferret that leads a task: whose chat has the board's question about it. Nobody, where a person or a device holds it. */
 export const leadOf = ({ owner }: Partial<Pick<Task, 'owner'>>): string | undefined =>
   FerretIdSchema.safeParse(owner).success ? owner : undefined;
+/** The leads above a ferret, nearest first. */
+export type LeadsAbove = (ferret: string) => Promise<readonly string[]>;
+/** The most leads above one that are named. */
+const MAX_ABOVE = 8;
+/**
+ * Where a question for a yes is seen: on an open item of the ferret that leads the task, or of a lead above it, whom the person may be talking to. A task
+ * that no ferret leads has nobody to show it, and with the Agenda off no ferret has an item (`items` says no): there the question stands alone. Leads that cannot be read are left out: the ferret's own item is enough.
+ */
+export const seenOnItemOf = async (
+  ferret: string | undefined,
+  above: LeadsAbove | undefined,
+  items: () => boolean = () => true,
+): Promise<Pick<RaiseMeta, 'onItemOnly' | 'alsoOn'>> => {
+  if (ferret === undefined || !items()) return {};
+  const leads = ((await above?.(ferret).catch(() => [])) ?? []).slice(0, MAX_ABOVE);
+  return { onItemOnly: true, ...(leads.length === 0 ? {} : { alsoOn: [...leads] }) };
+};
+/** Where the owner sees an open question for a yes now; `undefined`: it stands alone, in sight. One that rests is seen by nobody. */
+export const seenNow = async (asks: Pick<AsksApiV2, 'readAgenda'>, question: string): Promise<SeenNow | undefined> => {
+  const read = await asks.readAgenda?.(AskIdSchema.parse(question));
+  if (read?.on !== undefined && read.rests !== true) return { item: read.on };
+  return read?.onItemOnly === true ? 'nowhere' : undefined;
+};
 /** The entry a raise key names; empty for a key that is not the board's. */
 export const entryOfKey = (key: string): string => (isBoardKey(key) ? key.slice(BOARD_KEY_NAMESPACE.length) : '');
 

@@ -48,14 +48,14 @@ import {
   whichRequest,
 } from '../../../contract/v2/index.ts';
 import { planWaitingRequests } from '../hung/statements.ts';
-import { nearItem, nearSentence } from '../near.ts';
+import { nearItems } from '../near.ts';
 import { askedAgain, changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import { itemTopicRequestId } from './item.ts';
 import { idText } from '../store/rows.ts';
 import { type ObjectDb, type ObjectWrite, planObject, wordingOfObject } from './statements.ts';
 import { type CreateOptions, numberOf, whoOf, type StoredAgenda } from './service-parts.ts';
 import { topicRowOf, fitsOrRefuse, requestOfStored, objectOf, createdOf, replacedOf } from './write-parts.ts';
-import { createTopic, nearOpen, replaceTopic } from './topic-writes.ts';
+import { createTopic, itemRefusal, nearOpen, replaceTopic } from './topic-writes.ts';
 import { asksTheOwner, lastAnswered, turnAfter, waitsForThem } from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
 import {
@@ -159,15 +159,14 @@ export async function createAgenda(
             near: {
               reason: parsed.newItem?.reason,
               ...(named === undefined ? {} : { scope: named }),
-              sentence: async () => {
-                const verdict = nearItem(
-                  { title: agenda.title, ask: agenda.premise, from: by, card: named },
-                  await nearOpen(ctx, by, 'agenda', named),
-                );
-                return verdict === undefined
-                  ? undefined
-                  : nearSentence(verdict, `^${verdict.item.id}`, 'fy', verdict.item.page === true ? 'item' : 'agenda');
-              },
+              sentence: async () =>
+                await itemRefusal(
+                  ctx,
+                  nearItems(
+                    { title: agenda.title, ask: agenda.premise, from: by, card: named },
+                    await nearOpen(ctx, by, named),
+                  ),
+                ),
             },
           }
         : {}),
@@ -219,7 +218,12 @@ export async function raiseAgenda(
           tabs,
           about: ferret,
           offer:
-            thing === undefined || ferret === undefined ? undefined : { ferret, kind: thing.kind, thing: thing.thing },
+            thing === undefined || ferret === undefined
+              ? undefined
+              : {
+                  ...{ ferret, also: parsed.alsoOn ?? [], kind: thing.kind, thing: thing.thing },
+                  inner: parsed.onItemOnly === true,
+                },
         },
       )
     ).id;

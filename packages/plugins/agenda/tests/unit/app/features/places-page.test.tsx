@@ -11,7 +11,7 @@ import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import { NOT_SURE } from '../../../../app/lib/answer-words.ts';
 import { click, here, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { calledOn, placesWorld, type PlacesLists } from '../../../support/app/places-world.ts';
-import { page, row } from '../../../support/app/ask-world.ts';
+import { full, page, row } from '../../../support/app/ask-world.ts';
 
 ensureDom();
 
@@ -152,6 +152,72 @@ describe('the one list', () => {
     await click(root, '[data-answer-quickly="head"]');
     expect(frame()?.classList.contains('fy-page-fill')).toBe(true);
     expect(frame()?.querySelector(':scope > .fy-deck')).not.toBeNull();
+  });
+
+  /** Opens the deck over the one question, waits out the half second a card is inert, and skips it: the end of the deck. */
+  const skipTheOnlyCard = async (root: ParentNode): Promise<void> => {
+    await click(root, '[data-answer-quickly="head"]');
+    await spin();
+    await interact(() => clock.advance(520));
+    await click(root, '[data-ask-more]');
+    await click(document.body, { text: 'Skip' });
+  };
+  const QUESTION = row(1, { type: 'choice', title: 'Pick a colour' });
+  const deckWorld = (rows: readonly AskRow[]) => {
+    const world = placesWorld({ open: rows });
+    world.daemon.asks.A1 = full(1, { type: 'choice', options: [{ label: 'Blue' }, { label: 'Red' }] });
+    return world;
+  };
+
+  it('the end of its deck says what is open outside the deck, and a Request that was put off is not open', async () => {
+    const world = deckWorld([
+      QUESTION,
+      row(2, { title: 'Enter the code', type: 'input', urgency: 3, request: 'own' }),
+      row(3, { title: 'Release went out', type: 'notice', urgency: 0 }),
+      row(4, {
+        title: 'Put-off code',
+        type: 'input',
+        request: 'own',
+        waiting: 'snoozed',
+        snoozedUntil: '2026-12-20T10:00:00.000Z',
+      }),
+    ]);
+    const { root } = await draw({}, () => undefined, world);
+    await skipTheOnlyCard(root);
+    expect(root.querySelector('[data-deck-done] h2')?.textContent).toBe('You skipped 1. Look at it again?');
+    expect(root.querySelector('[data-deck-elsewhere]')?.textContent).toBe('Still open: 1 request and 1 update.');
+  });
+
+  it('with nothing open outside the deck and a whole read the end says nothing about other lists', async () => {
+    const { root } = await draw({}, () => undefined, deckWorld([QUESTION]));
+    await skipTheOnlyCard(root);
+    expect(root.querySelector('[data-deck-elsewhere]')).toBeNull();
+  });
+
+  it('a cut read of the Requests says there may be more in the list', async () => {
+    const world = deckWorld([QUESTION]);
+    world.daemon.pagesFor = query => {
+      if (query.type === 'topic' || query.state === 'answered,dismissed') return page([]) as never;
+      if (query.requests !== 'only') return page([QUESTION]) as never;
+      const n = Number(query.cursor?.slice(1) ?? 0);
+      return page([row(300 + n, { urgency: 3, request: 'own' })], n < 4 ? `c${n + 1}` : null) as never;
+    };
+    const { root } = await draw({}, () => undefined, world);
+    await skipTheOnlyCard(root);
+    expect(root.querySelector('[data-deck-elsewhere]')?.textContent).toMatch(/There may be more in the list\.$/u);
+  });
+
+  it('a read of the Requests that failed says there may be more, and never that the inbox is empty', async () => {
+    const world = deckWorld([QUESTION]);
+    const served = world.daemon.pagesFor;
+    world.daemon.pagesFor = query => {
+      if (query.requests === 'only') throw new Error('down');
+      return served?.(query);
+    };
+    const { root } = await draw({}, () => undefined, world);
+    await skipTheOnlyCard(root);
+    expect(root.querySelector('[data-deck-elsewhere]')?.textContent).toBe('There may be more in the list.');
+    expect(root.textContent).not.toContain('inbox is empty');
   });
 
   it('is fed by one read of the items and one of the Requests, never mixed (the topics read is the only other list)', async () => {

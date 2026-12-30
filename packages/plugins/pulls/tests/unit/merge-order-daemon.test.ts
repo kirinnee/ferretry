@@ -230,8 +230,7 @@ describe('readMergeOrder', () => {
       ...gateWaiting(),
       waits: [{ card: { id: 'F2' }, on: { id: 'F1' }, until: 'stack-after' }],
     } as never;
-    const read = await readMergeOrder({ mergeGate: async () => stacked }, repo, 7, { refuseUnreadable: true });
-    expect(read?.kind).toBe('held');
+    const read = await readMergeOrder({ mergeGate: async () => stacked }, repo, 7);
     expect(read?.words).toContain('&F2 waits on &F1 (stack-after)');
     expect(read?.waitsOn).toEqual(['F1']);
     // Both kinds of wait, said together: the task by its id, the earlier repo's PR by its address.
@@ -251,19 +250,7 @@ describe('readMergeOrder', () => {
     expect(await readMergeOrder({}, repo, 7)).toBeUndefined();
   });
 
-  test('tasks the board could not read leave a ferret’s merge waiting only when no readable task names the PR', async () => {
-    const ferret = { refuseUnreadable: true };
-    const none = await readMergeOrder({ mergeGate: async () => gateUnreadable([], ['F9']) }, repo, 7, ferret);
-    expect(none?.kind).toBe('unknown');
-    expect(none?.waitsOn).toEqual([]);
-    expect(none?.words).toContain('could not read 1 task,');
-    const some = await readMergeOrder({ mergeGate: async () => gateUnreadable([], ['F9', 'F10']) }, repo, 7, ferret);
-    expect(some?.words).toContain('could not read 2 tasks,');
-    // The PR is known (a readable task ships it), nothing was set aside, or this is the owner's read: nothing holds it.
-    expect(
-      await readMergeOrder({ mergeGate: async () => gateUnreadable([{ id: 'F1' }], ['F9']) }, repo, 7, ferret),
-    ).toBeUndefined();
-    expect(await readMergeOrder({ mergeGate: async () => gateUnreadable([], []) }, repo, 7, ferret)).toBeUndefined();
+  test('tasks the board could not read say nothing to the owner', async () => {
     expect(await readMergeOrder({ mergeGate: async () => gateUnreadable([], ['F9']) }, repo, 7)).toBeUndefined();
   });
 
@@ -303,11 +290,15 @@ describe('the port a ferret’s gh asks (PullsApi.mergeOrder)', () => {
     expect(await down.host.provided(PullsPort).mergeOrder(repo, 7)).toEqual({ kind: 'unknown' });
   });
 
-  test('a ferret’s merge waits when the board has unreadable tasks and none readable names the PR; the person’s does not', async () => {
+  test('a ferret reads that its place is not known when the board has unreadable tasks and none readable names the PR', async () => {
     const unsure = await boot({ gate: async () => gateUnreadable([], ['F9']) });
     expect(await unsure.host.provided(PullsPort).mergeOrder(repo, 7)).toMatchObject({
       kind: 'unknown',
-      words: expect.stringContaining('could not read 1 task'),
+      words: expect.stringContaining('could not read 1 task, and none'),
+    });
+    const two = await boot({ gate: async () => gateUnreadable([], ['F9', 'F10']) });
+    expect(await two.host.provided(PullsPort).mergeOrder(repo, 7)).toMatchObject({
+      words: expect.stringContaining('could not read 2 tasks, and none'),
     });
     const known = await boot({ gate: async () => gateUnreadable([{ id: 'F1' }], ['F9']) });
     expect(await known.host.provided(PullsPort).mergeOrder(repo, 7)).toEqual({ kind: 'free' });
@@ -335,7 +326,7 @@ describe('the port a ferret’s gh asks (PullsApi.mergeOrder)', () => {
     ).toEqual({ kind: 'unknown' });
   });
 
-  test('32 task waits: both answers stay inside their limits, name 10 and say how many more, and the refusal still stands', async () => {
+  test('32 task waits: both answers stay inside their limits, name 10 and say how many more, and the owner is still asked', async () => {
     const many = {
       ...gateWaiting(),
       waits: Array.from({ length: 32 }, (_, index) => ({
@@ -344,8 +335,7 @@ describe('the port a ferret’s gh asks (PullsApi.mergeOrder)', () => {
         until: 'build-after',
       })),
     } as never;
-    const read = await readMergeOrder({ mergeGate: async () => many }, repo, 7, { refuseUnreadable: true });
-    expect(read?.kind).toBe('held');
+    const read = await readMergeOrder({ mergeGate: async () => many }, repo, 7);
     expect(read?.waitsOn).toHaveLength(10);
     expect(read?.words.length).toBeLessThanOrEqual(1000);
     expect(read?.words).toContain('and 22 more');

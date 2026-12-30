@@ -1,5 +1,6 @@
 import { type AgendaRaise, InMemoryReceipts, type RaiseMeta } from '../../../contract/v2/index.ts';
 import { KeyedQueue } from '../keyed-queue.ts';
+import type { Told } from '../service.ts';
 import * as agendaWrites from './agenda-writes.ts';
 import * as answers from './answers.ts';
 import { type Rest, type TopicsContext, type TopicsServiceDeps, topicsOff } from './context.ts';
@@ -8,6 +9,8 @@ import * as lifecycle from './lifecycle.ts';
 import * as ownAgendaParts from './own-agendas.ts';
 import * as cards from './cards.ts';
 import * as closing from './closing.ts';
+import * as deleting from './deleting.ts';
+import * as tidy from './tidy.ts';
 import * as reads from './reads.ts';
 import { readTalk } from './talk.ts';
 import * as topicWrites from './topic-writes.ts';
@@ -94,6 +97,11 @@ export class TopicsService {
     return agendaWrites.hasAgendas(this.#ctx, ...args);
   }
 
+  /** What waits for the owner's yes, belongs to this ferret and stands on none of its items: `{ kind: 'spec', thing: 'F12' }`. */
+  loneYes(ferret: string) {
+    return itemWrites.loneYes(this.#ctx, ferret);
+  }
+
   createItem(...args: Rest<typeof itemWrites.createItem>) {
     return itemWrites.createItem(this.#ctx, ...args);
   }
@@ -119,8 +127,8 @@ export class TopicsService {
   }
 
   /** One more line of the owner on an item they answered (`AsksService.addWords`). */
-  async addWords(...args: Parameters<TopicsContext['deps']['asks']['addWords']>): Promise<void> {
-    await this.#ctx.deps.asks.addWords(...args);
+  async addWords(...args: Parameters<TopicsContext['deps']['asks']['addWords']>): Promise<Told> {
+    return await this.#ctx.deps.asks.addWords(...args);
   }
 
   readTopic(...args: Rest<typeof reads.readTopic>) {
@@ -158,6 +166,14 @@ export class TopicsService {
 
   closeTopic(...args: Rest<typeof closing.closeTopic>) {
     return closing.closeTopic(this.#ctx, ...args);
+  }
+
+  tidyLines(...args: Rest<typeof tidy.readLines>) {
+    return tidy.readLines(this.#ctx, ...args);
+  }
+
+  deleteTopic(...args: Rest<typeof deleting.deleteTopic>) {
+    return deleting.deleteTopic(this.#ctx, ...args);
   }
 
   openTopic(...args: Rest<typeof closing.openTopic>) {

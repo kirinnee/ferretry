@@ -648,7 +648,7 @@ test('A held change offers only Decide, and a press on that answers nothing', as
   expect((await askOnMachine(title))?.state, 'a held change stays open').toBe('open');
 });
 
-test('Two lines sent within 300 ms are both of the first item, in that order; the item stays and one line leads on', async () => {
+test('A line sent from an item leads on at once; what is typed right behind it never lands in the next item', async () => {
   const PICK = {
     type: 'choice',
     options: [
@@ -670,35 +670,22 @@ test('Two lines sent within 300 ms are both of the first item, in that order; th
   await sleep(1_500);
   await words.click();
   await page.keyboard.insertText('Green, please.');
-  const arrow = page.locator(ARROW).first();
-  await arrow.click();
-  const sent = Date.now();
+  await page.locator(ARROW).first().click();
   await page.keyboard.insertText('And the frame too.');
-  await arrow.click();
-  const gap = Date.now() - sent;
-  await page.locator('[data-ask-onward]').waitFor({ timeout: 15_000 });
-  await sleep(1_500);
-  if (shots !== undefined) await page.screenshot({ path: shots + '/two-lines-390.jpg', type: 'jpeg', quality: 80 });
-  const left = await words.evaluate(el => (el as HTMLTextAreaElement).value ?? el.textContent ?? '');
-  expect(left.trim(), `both lines left the box (${String(gap)} ms apart)`).toBe('');
-  expect(await page.locator('[data-ask-page]').innerText()).toContain('Colour of the garden door');
-  // The first is the item's answer, the second a line of its own on the same item: whole, and with nothing of the first in it.
-  const answered = (await world.adminCall('GET', `/v1/agendas/${ids.q1}`)).text;
-  expect(answered, answered.slice(-900)).toContain('Green, please.');
-  expect(answered).not.toContain('Green, please.\\n\\nAnd the frame too.');
-  const lines = JSON.parse((await world.adminCall('GET', `/v1/agenda/asks/${ids.q1}/messages`)).text) as {
-    readonly rows: readonly { readonly text: string }[];
-  };
-  expect(
-    lines.rows.map(each => each.text).filter(text => text.includes('And the frame')),
-    JSON.stringify(lines).slice(0, 900),
-  ).toEqual(['And the frame too.']);
-  expect((await askOnMachine('Oil for the old gate'))?.state, 'the other item was not answered').toBe('open');
-  await page.locator('[data-ask-onward]').click();
+  // The way back to it stands on the page of the next item.
+  await page.locator('[data-ask-page]').getByText('Back to it').first().waitFor({ timeout: 15_000 });
   await sleep(1_500);
   expect(await page.locator('.fy-ask-head__words').first().innerText(), 'the line led on').not.toBe(
     'Colour of the garden door',
   );
+  if (shots !== undefined) await page.screenshot({ path: shots + '/line-leads-on-390.jpg', type: 'jpeg', quality: 80 });
+  const left = await words.evaluate(el => (el as HTMLTextAreaElement).value ?? el.textContent ?? '');
+  expect(left.trim(), 'nothing of it stands in the box of the next item').toBe('');
+  // The first is the item's answer, whole, and with nothing of the second in it.
+  const answered = (await world.adminCall('GET', `/v1/agendas/${ids.q1}`)).text;
+  expect(answered, answered.slice(-900)).toContain('Green, please.');
+  expect(answered).not.toContain('And the frame');
+  expect((await askOnMachine('Oil for the old gate'))?.state, 'the other item was not answered').toBe('open');
 });
 
 const formAction = {

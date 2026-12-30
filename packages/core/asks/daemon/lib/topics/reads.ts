@@ -21,8 +21,17 @@ import {
   StoredRequestSchema,
 } from '../../../contract/v2/index.ts';
 import { readDocument } from '../document.ts';
-import { actsRead, shownRead } from '../hung/reads.ts';
-import { type HeldDb, planHeld, planItemOf, planRests, planShown, type ShownDb } from '../hung/statements.ts';
+import { withoutDeleted } from './deleting.ts';
+import { actsRead, shownRead, withActTabs } from '../hung/reads.ts';
+import {
+  type HeldDb,
+  planHeld,
+  planInner,
+  planItemOf,
+  planRests,
+  planShown,
+  type ShownDb,
+} from '../hung/statements.ts';
 import { planAskRow } from '../store/queries.ts';
 import { type AskDb, idText, waitingOf } from '../store/rows.ts';
 import {
@@ -186,7 +195,7 @@ export async function readAgenda(
       links: stored.links,
     },
     // Beside `agenda`, never inside it: a reader that knows no page drops the neighbour, and the plain `agenda` above is all it reads.
-    ...(stored.page === undefined ? {} : { page: stored.page }),
+    ...(stored.page === undefined ? {} : { page: withActTabs(stored.page, snapshot.acts.hung ?? []) }),
     action: (rounds.at(-1) as AgendaRound).action,
     ...(talk === 0 ? {} : { talk }),
     ...(wordsWith.length === 0 ? {} : { wordsWith }),
@@ -318,18 +327,20 @@ function listedAgendas(
 }
 
 /** The topics, as Find rows (one page): the same summary rows every ask list is. One an older build made beside a Request is no topic of his. */
-export function topics(
+export async function topics(
   ctx: TopicsContext,
   caller: string,
   query: { readonly state?: ('open' | 'archived')[]; readonly limit?: number; readonly cursor?: string },
 ) {
-  return ctx.deps.asks.find(caller, {
+  const found = await ctx.deps.asks.find(caller, {
     type: ['topic'],
     requests: 'none',
     state: query.state ?? ['open'],
     ...(query.limit === undefined ? {} : { limit: query.limit }),
     ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
   });
+  // A topic a ferret or the owner deleted is out of every list at once (it stays readable by its number, for its Undo).
+  return await withoutDeleted(ctx, found);
 }
 
 /**
@@ -355,13 +366,14 @@ async function snapshotOf(
   | undefined
 > {
   // The row, its document and (a topic read) the pages of its agendas are ONE read transaction on the worker: one moment.
-  const [rows, objects, stamps, held, on, rests, shown, ...pages] = (await ctx.deps.store.together([
+  const [rows, objects, stamps, held, on, rests, inner, shown, ...pages] = (await ctx.deps.store.together([
     planAskRow(id),
     planObject(id),
     planPreviousStamp(id),
     planHeld(id, HUNG_ACTS_READ + 1),
     planItemOf(id),
     planRests(id),
+    planInner(id),
     planShown(id),
     ...(listing ? listPlans(id) : []),
   ])) as [
@@ -370,6 +382,7 @@ async function snapshotOf(
     readonly unknown[],
     readonly HeldDb[],
     readonly { id: number }[],
+    readonly unknown[],
     readonly unknown[],
     readonly ShownDb[],
     ...(readonly unknown[])[],
@@ -382,7 +395,7 @@ async function snapshotOf(
     row,
     object,
     previous: previousOf(idText(id), stamps),
-    acts: actsRead(held, on, rests.length > 0),
+    acts: { ...actsRead(held, on, rests.length > 0), ...(inner.length > 0 ? { onItemOnly: true as const } : {}) },
     shown: shownRead(shown),
     listing: listing ? pages : undefined,
   };

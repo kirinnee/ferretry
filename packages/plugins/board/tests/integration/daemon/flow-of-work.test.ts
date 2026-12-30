@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { TriageRecord } from '../../../contract/index.ts';
+import { onHisLeave } from '../../../daemon/lib/work/his-yes.ts';
 import { clarity, triage } from '../../unit/work/fixtures.ts';
 import {
   closeHome,
@@ -23,39 +24,50 @@ beforeAll(openHome);
 afterAll(closeHome);
 
 describe('1. work starts with triage', () => {
-  test('the move to work and a hand-over of a task nobody triaged are refused with the command, and nothing is written', async () => {
+  test('a lead’s hand-over of a task nobody triaged goes through, and so does its move to work, which says what is missing', async () => {
     const w = await world();
-    const handed = async (id: string): Promise<string> => {
-      const said = await w.admits({ by: 'ferret', parent: 'f1', card: id });
-      return said.allow ? 'it was admitted' : (said.reason ?? '');
-    };
     const wish = await w.wish('Garden water', 'Why is the water late?');
     const own = await w.own('Gate paint', 'The gate is grey');
-    for (const [what, id, attempt] of [
-      ['his wish to work', wish, async () => refused(await w.stage(wish, 'work'))],
-      ['his wish handed over', wish, async () => await handed(wish)],
-      ['its own task to work', own, async () => refused(await w.stage(own, 'work'))],
-      ['its own task handed over', own, async () => await handed(own)],
+    for (const [what, id] of [
+      ['his wish', wish],
+      ['its own task', own],
     ] as const) {
       const before = await w.get(id);
-      const said = await attempt();
-      expect(`${what}: ${said}`).toStartWith(
-        `${what}: &${id} is not triaged yet, and work starts with triage: run \`${TRIAGE_COMMAND(id)}\`, then go on`,
-      );
+      expect([what, await w.admits({ by: 'ferret', parent: 'f1', card: id })]).toEqual([what, { allow: true }]);
       expect(await w.get(id)).toEqual(before as Stored);
+      const moved = await w.stage(id, 'work');
+      expect([what, moved.status]).toEqual([what, 200]);
+      expect(moved.body).toContain('Moved without a triage, and without a plan the owner said yes to');
+      expect(await w.flow(id)).toMatchObject({ stage: 'work' });
+      expect(flowOf(await w.get(id)).spec?.approved).toBeUndefined();
+      expect(JSON.stringify((await w.get(id))?.history)).toContain('moved without a triage');
     }
     await w.host.stop();
   });
 
-  test('the printed command, typed as it is printed, triages the task, and the same move then goes', async () => {
+  test('the printed command after a hand-over, typed as it is printed, triages the task, and it is at work', async () => {
     const w = await world();
+    const rules = w.contribution('ferret.work-rule') as readonly {
+      readonly item: { note(ferret: string): Promise<string | undefined> };
+    }[];
+    let starts = 0;
+    const said = async (card: string): Promise<string> => {
+      starts += 1;
+      await w.started(`n${String(starts)}`, { by: 'ferret', parent: 'f1', card, brief: 'Go on with it' });
+      const words = await Promise.all(rules.map(async rule => await rule.item.note('f1')));
+      const line = words.find(each => each?.includes('started on') === true) ?? '';
+      expect(line).toContain(
+        `is not triaged yet, and work starts with triage: run \`${TRIAGE_COMMAND(card)}\`, then go on`,
+      );
+      return line;
+    };
     const id = await w.wish('Garden water', 'Why is the water late?');
-    await typed(w, commandIn(refused(await w.stage(id, 'work')), DISCOVERY));
+    await typed(w, commandIn(await said(id), DISCOVERY));
     expect(await w.flow(id)).toMatchObject({ kind: 'find-out', stage: 'work' });
     const next = await w.own('Paint the gate', 'The gate is grey');
     await typed(
       w,
-      commandIn(refused(await w.stage(next, 'work')), {
+      commandIn(await said(next), {
         ...DISCOVERY,
         kind: 'make',
         size: 'tiny',
@@ -67,30 +79,28 @@ describe('1. work starts with triage', () => {
     await w.host.stop();
   });
 
-  test('put aside before anybody triaged it: the commands of the sentence, typed one after the other, lead out', async () => {
+  test('put aside before anybody triaged it: its lead’s move to work goes through and says that nobody triaged it', async () => {
     const w = await world();
     for (const aside of ['parked', 'stalled']) {
       const id = await w.own('Garden water', 'The water is late');
       await w.change(id, { stage: aside, resumeTo: 'triage' });
-      const said = refused(await w.stage(id, 'work'));
-      const lines = [...said.matchAll(/`fy [^`]+`/gu)].map(([line]) => commandIn(line, { ...DISCOVERY, reason: 'on' }));
-      await typed(w, lines.join(' && '));
-      expect({ aside, ...(await w.flow(id)) }).toMatchObject({ aside, kind: 'find-out', stage: 'work' });
+      const moved = await w.stage(id, 'work');
+      expect([aside, moved.status]).toEqual([aside, 200]);
+      expect(moved.body).toContain('Moved without a triage');
+      expect({ aside, ...(await w.flow(id)) }).toMatchObject({ aside, stage: 'work' });
+      expect(flowOf(await w.get(id)).spec?.approved).toBeUndefined();
     }
     await w.host.stop();
   });
 
-  test('the claim or move of a helper is refused too: it reads that its lead triages, and no command it may not run', async () => {
+  test('the claim of a helper is refused too: it reads that its lead triages, and no command it may not run; a move of it is its lead’s', async () => {
     const w = await world();
     const top = await w.own('Garden water', 'The water is late');
     const id = await w.own('Read the clock', 'Read the clock', { parent: { id: top }, assignee: 'h1' });
-    for (const attempt of [
-      await w.stage(id, 'work', 'ferret:h1'),
-      await w.send('ferret:h1', `/${top}`, { action: 'claim' }),
-    ])
-      expect(refused(attempt)).toMatch(
-        /^&F\d+ is not triaged yet: ask your lead to triage it\. Your own work goes on\.$/u,
-      );
+    expect(refused(await w.send('ferret:h1', `/${top}`, { action: 'claim' }))).toMatch(
+      /^&F\d+ is not triaged yet: ask your lead to triage it\. Your own work goes on\.$/u,
+    );
+    expect(refused(await w.stage(id, 'work', 'ferret:h1'))).toContain('tell your lead');
     refused(await w.triages(id, {}, 'ferret:h1'));
     expect((await w.flow(id)).triage).toBeUndefined();
     await w.host.stop();
@@ -238,12 +248,22 @@ describe('a plain question makes no task anybody sees', () => {
     const board = await w.host.request('GET', '/v1/board', { headers: as('owner') });
     expect(board.json<{ tasks: { id: string }[] }>().tasks.map(each => each.id)).toContain(id);
 
+    const standing = (await w.flow(id)).stage;
+    expect(standing).not.toBe('work');
     const begun = await w.stage(id, 'work', 'ferret:n1', { reason: 'the owner said: "just do it"' });
-    expect(begun.status).toBe(409);
-    expect((await w.flow(id)).stage).not.toBe('work');
+    expect(begun.status).toBe(200);
+    expect(begun.body).toContain('what the reason quotes was not found');
+    expect(flowOf(await w.get(id)).spec?.approved).toBeUndefined();
+    expect(onHisLeave((await w.get(id)) as never)).toBe(false);
+    await w.change(id, { stage: standing });
     // Said about the work itself it is his leave.
     await writes('Just do it, no plan.');
-    okay(await w.stage(id, 'work', 'ferret:n1', { reason: 'the owner said: "just do it, no plan"' }));
+    const leave = await w.stage(id, 'work', 'ferret:n1', { reason: 'the owner said: "just do it, no plan"' });
+    expect(leave.status).toBe(200);
+    expect((JSON.parse(leave.body) as { next?: string }).next ?? '').not.toContain(
+      'what the reason quotes was not found',
+    );
+    expect(onHisLeave((await w.get(id)) as never)).toBe(true);
     await w.host.stop();
   });
 });
@@ -331,8 +351,12 @@ describe('3. a helper works on a part', () => {
       for (const kind of ['make', 'act'] as const) {
         const step = await w.own('Step one', 'The first step', { parent: { id } });
         await w.triages(step, { kind, size: 'tiny' });
-        await w.stage(step, 'work');
         expect({ state, kind, atWork: (await w.flow(step)).stage === 'work' }).toEqual({ state, kind, atWork: false });
+        // Its lead may move it all the same, and the answer names the wish above it.
+        const moved = await w.stage(step, 'work');
+        expect([state, kind, moved.status]).toEqual([state, kind, 200]);
+        expect(moved.body).toContain(`&${id}`);
+        expect(flowOf(await w.get(step)).spec?.approved).toBeUndefined();
       }
     }
     await w.host.stop();
@@ -354,7 +378,7 @@ describe('3. a helper works on a part', () => {
     await w.host.stop();
   });
 
-  test('a wish the owner drops takes its pieces with it: none of them starts', async () => {
+  test('a wish the owner drops takes its pieces with it: none of them starts by itself, and a move of one says that the wish above is not at work', async () => {
     const w = await world();
     for (const triaged of [true, false]) {
       const id = await w.wish('Garden list', 'Make the garden list faster');
@@ -362,23 +386,28 @@ describe('3. a helper works on a part', () => {
       const step = await w.own('Step one', 'The first step', { parent: { id } });
       await w.triages(step, { size: 'tiny' });
       okay(await w.send('owner', `/${id}`, { action: 'drop', reason: 'we do not want it' }));
-      const said = refused(await w.stage(step, 'work'));
-      expect({ triaged, names: said.includes(`&${id}`), stage: (await w.flow(step)).stage }).toEqual({
-        ...{ triaged, names: true, stage: 'triage' },
+      expect({ triaged, stage: (await w.flow(step)).stage }).toEqual({ triaged, stage: 'triage' });
+      const moved = await w.stage(step, 'work');
+      expect({ triaged, status: moved.status, names: moved.body.includes(`&${id}`) }).toEqual({
+        ...{ triaged, status: 200, names: true },
       });
+      expect(flowOf(await w.get(step)).spec?.approved).toBeUndefined();
     }
     await w.host.stop();
   });
 
-  test('a wish that failed before its yes holds its pieces too', async () => {
+  test('a wish that failed before its yes holds its pieces too: none starts by itself, and a move of one says so', async () => {
     const w = await world();
     const id = await w.wish('Garden list', 'Make the garden list faster');
     okay(await w.triages(id, { size: 'large' }));
     const step = await w.own('Step one', 'The first step', { parent: { id } });
     await w.triages(step, { size: 'tiny' });
     await w.change(id, { stage: 'failed' }, { laneId: 'done' });
-    refused(await w.stage(step, 'work'));
     expect((await w.flow(step)).stage).toBe('triage');
+    const moved = await w.stage(step, 'work');
+    expect(moved.status).toBe(200);
+    expect(moved.body).toContain(`&${id}`);
+    expect(flowOf(await w.get(step)).spec?.approved).toBeUndefined();
     await w.host.stop();
   });
 
@@ -425,8 +454,12 @@ describe('4. tiny goes to work, and never when it is one of the four', () => {
     ]) {
       const id = await w.own('Tidy up', 'Tidy up', extra);
       await w.triages(id, { size: 'tiny' });
-      await w.stage(id, 'work');
       expect({ extra, atWork: (await w.flow(id)).stage === 'work' }).toEqual({ extra, atWork: false });
+      // Its lead may move it all the same: the answer says that no plan was agreed, and nothing is approved.
+      const moved = await w.stage(id, 'work');
+      expect({ extra, status: moved.status }).toEqual({ extra, status: 200 });
+      expect(moved.body).toContain('Moved without');
+      expect(flowOf(await w.get(id)).spec?.approved).toBeUndefined();
     }
     await w.host.stop();
   });
@@ -439,7 +472,11 @@ describe('4. tiny goes to work, and never when it is one of the four', () => {
     const [id = ''] = (await w.flow(wish)).next ?? [];
     await w.triages(id, { size: 'tiny' });
     expect((await w.flow(id)).stage).not.toBe('work');
-    refused(await w.stage(id, 'work'));
+    const moved = await w.stage(id, 'work');
+    expect(moved.status).toBe(200);
+    // No triage stands for it, and the move says so.
+    expect(moved.body).toContain('Moved without a triage');
+    expect(flowOf(await w.get(id)).spec?.approved).toBeUndefined();
     await w.host.stop();
   });
 
@@ -448,8 +485,13 @@ describe('4. tiny goes to work, and never when it is one of the four', () => {
     const id = await w.own('Letter to members', 'Send the letter to all members');
     okay(await w.triages(id, { size: 'tiny', kind: 'make', clarity: clarity({ easyToUndo: false }) }));
     expect((await w.flow(id)).stage).not.toBe('work');
-    refused(await w.stage(id, 'work'));
     okay(await w.stage(id, 'spec'));
+    expect((await w.flow(id)).stage).toBe('spec');
+    // Its lead may move it on to work all the same: the answer says that no plan was agreed, and nothing is approved.
+    const moved = await w.stage(id, 'work');
+    expect(moved.status).toBe(200);
+    expect(moved.body).toContain('Moved without');
+    expect(flowOf(await w.get(id)).spec?.approved).toBeUndefined();
     await w.host.stop();
   });
 });

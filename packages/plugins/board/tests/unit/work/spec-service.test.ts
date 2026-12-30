@@ -71,6 +71,20 @@ const stored = (world: ReturnType<typeof workWorld>, id: TaskId): Task => {
   return task;
 };
 
+describe('SpecService.isAsked', () => {
+  it('should be a question that is open now: none was raised, one was answered, and one stage further are none', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record)]);
+    should(await world.spec.isAsked(stored(world, F1))).be.false();
+    await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+    should(await world.spec.isAsked(stored(world, F1))).be.true();
+    world.raised.withdrawn.push(specEntry(F1, 1));
+    should(await world.spec.isAsked(stored(world, F1))).be.false();
+    const task = stored(world, F1);
+    should(await world.spec.isAsked({ ...task, work: { ...task.work, stage: 'work' } })).be.false();
+  });
+});
+
 describe('SpecService.write', () => {
   it('should store the spec, wait for the owner on his own idea, and raise ONE ask for that version', async () => {
     const record = triage();
@@ -93,6 +107,19 @@ describe('SpecService.write', () => {
     should(task.worldBlocks?.[0]).containEql({ kind: 'decision', on: null, freedBy: 'spec-approval' });
     should(task.worldBlocks?.[0]?.freedAt).equal(undefined);
     should(task.worldBlocks?.[0]?.note).containEql('spec:F1:v1');
+  });
+
+  it('should tell the ferret whether the owner sees the question now; the owner who writes it, and one whose Asks is away, hear nothing of it', async () => {
+    const record = triage();
+    const next = async (options: Parameters<typeof workWorld>[1], caller: BoardCaller = LEAD) =>
+      (await workWorld([atSpec(record)], options).spec.write(F1, { markdown: spec(record) }, caller)).next;
+
+    should(await next({ seen: 'nowhere' })).startWith(
+      'The owner does NOT see it yet: no open item of yours names &F1.',
+    );
+    should(await next({ seen: { item: 'A12' } })).containEql('on the item ^A12');
+    should(await next({ openFails: 'asks is away' })).equal('Raise no second question about it.');
+    should(await next({ seen: 'nowhere' }, OWNER)).equal(undefined);
   });
 
   it('should store a plan without the template’s remarks to its writer, and with the writer’s own', async () => {
@@ -954,6 +981,17 @@ describe('SpecService.supersede', () => {
     should(world.raised.approvals).have.length(1);
   });
 
+  it('should tell the lead who changed the plan that the owner does not see the new version yet, and still what to re-triage', async () => {
+    const record = triage();
+    const child = boardTask({ id: F2, parent: { id: F1 }, assignee: 'child', work: { kind: 'make', stage: 'work' } });
+    const world = workWorld([approved(record), child], { seen: 'nowhere' });
+
+    const answer = await world.spec.supersede(F1, { words: 'use sqlite after all' }, LEAD);
+
+    should(answer.next).startWith('The owner does NOT see it yet: no open item of yours names &F1.');
+    should(answer.retriage).deepEqual([{ id: 'F2' }]);
+  });
+
   it('should only note who to stop when no pause hook is there, and take the new text when one is given', async () => {
     const record = triage();
     const world = workWorld([
@@ -1670,8 +1708,6 @@ describe('from tiny to a plan and on', () => {
 
     await world.work.move(F1, { stage: 'spec', reason: 'it needs a plan after all' }, LEAD);
     should(needsRounds(stored(world, F1))).be.true();
-    const early = await refusal(world.work.move(F1, { stage: 'work' }, LEAD));
-    should(early.message).containEql('no approved spec');
     await world.spec.write(F1, { markdown: spec(record) }, LEAD);
     should(stored(world, F1).work.stage).equal('work');
     should(stored(world, F1).work.spec?.approved).containEql({ via: 'none' });

@@ -1,14 +1,21 @@
 /**
  * THE LANE REPLAY AGAINST THE BOARD'S OWN WRITERS. Sequences of real writes through EVERY writer that can touch a task: a ferret's
  * quick start, assign and unassign, every stage move, a drop, a refile, the scheduler's park (a note only), stall and lift, the
- * watcher's PR observations (a merge moves the task a minute later), a second PR, and a ferret's triage. It runs on both kinds of task: one
+ * watcher's PR observations (a merge moves nothing), a second PR, and a ferret's triage. It runs on both kinds of task: one
  * a ferret thought of, and one that is the owner's own ask (which a ferret's start does not move: only its triage does). After EVERY write the replayed lane is the
  * lane Board stores (or the stretch is "Not known"), every earlier stretch still says what Board stored then, no row is Done, and a
- * task whose only PR merged with nobody working after it ends at that merge, unless it stands at its spec with the plan still to write:
- * no merge moves that one, so it is open.
+ * task whose only PR merged with nobody working after it ends at that merge, unless it stands in a lane where somebody works: its lead has not said
+ * yet that it is over, so it is open.
  */
 import { describe, expect, test } from 'bun:test';
-import { assignedSpans, isPlanOwed, replayLanes, type Task, type TaskEvent } from '@ferretry/plugin-board/contract';
+import {
+  assignedSpans,
+  isPlanOwed,
+  replayLanes,
+  type Task,
+  type TaskEvent,
+  workLaneCategory,
+} from '@ferretry/plugin-board/contract';
 import { AGENT_ASK, boardTask, OTHER_PROJECT, PROJECT } from '../../../board/tests/support/board.ts';
 import { triage } from '../../../board/tests/unit/work/fixtures.ts';
 import { handBackWrite, resumeWrite, stallWrite } from '../../../board/daemon/lib/work/plan-writes.ts';
@@ -75,7 +82,7 @@ describe('the replay against what the Board stores', () => {
               checks: 'passing',
               checksSha: 'a'.repeat(40),
               createdAt: new Date(run.now()).toISOString(),
-              // GitHub merged it a minute before the watcher saw it, as it does: the watcher's own move comes AFTER the merge.
+              // GitHub merged it a minute before the watcher saw it, as it does.
               mergedAt: state === 'merged' ? new Date(Math.max(T0, run.now() - 60_000)).toISOString() : null,
               mergeSha: state === 'merged' ? 'c'.repeat(40) : null,
             },
@@ -181,14 +188,15 @@ describe('the replay against what the Board stores', () => {
           here,
         ).toBe(ended.end - T0);
         expect(view.rows.reduce((sum, row) => sum + row.share, 0)).toBe(view.rows.length === 0 ? 0 : 100);
-        // A task whose only PR merged, and that nobody but the daemon touched after, ended at that merge. One whose plan is still owed
-        // stands at its spec from its triage on, and a merge does not write the plan: it is open until now.
+        // A task whose only PR merged, and that nobody but the daemon touched after, ended at that merge. One that still stands where somebody
+        // works (at work, or at its spec with the plan owed) is open until now: a merge moves nothing.
         const only = prs.length === 1 ? prs[0] : undefined;
         if (only?.mergedAt != null) {
           const merged = only.mergedAt;
           const quiet = events.every(event => Date.parse(event.at) <= merged || event.actor.kind === 'daemon');
-          if (quiet && isPlanOwed(task)) {
-            planOwed += 1;
+          const working = last !== undefined && last !== null && workLaneCategory(last) === 'active';
+          if (quiet && working) {
+            if (isPlanOwed(task)) planOwed += 1;
             expect(ended, here).toEqual({ end, kind: 'open' });
           } else if (quiet) expect(ended, here).toEqual({ end: merged, kind: 'merged' });
         }

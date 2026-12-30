@@ -209,6 +209,18 @@ describe('the ask buzz, with the Agenda plugin off', () => {
     expect(pushes).toHaveLength(1);
   });
 
+  test('a line of the program that was raised to ring does so once; a Request that weighs as much, or more, does not', async () => {
+    const tells = async () => undefined;
+    const line = await withItem(LATER, tells, { urgency: 2, gotIt: 'first' })();
+    await announce(line.host, 'A1', 3);
+    expect(line.pushes).toHaveLength(1);
+    for (const urgency of [2, 3] as const) {
+      const request = await withItem(LATER, tells, { urgency, request: 'own' })();
+      await announce(request.host, 'A1', 2);
+      expect(request.pushes).toHaveLength(0);
+    }
+  });
+
   test('an item that already waited when the daemon started buzzes nothing: an update says nothing of old ones', async () => {
     const { host, pushes } = await withItem('2001-01-01T00:00:00.000Z', async () => ({ ferret: 'f1' }))();
     await announce(host, 'A1', 2);

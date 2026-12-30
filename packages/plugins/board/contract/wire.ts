@@ -38,6 +38,7 @@ import {
   SUPERSEDED_EVENT_FIELDS,
   TRIAGED_EVENT_FIELDS,
 } from './work-events.ts';
+import { JoinedFromSchema, JoinedIntoSchema } from './task-merge.ts';
 import { WorkBlockSchema } from './work-wire.ts';
 import {
   BlockExtrasShape,
@@ -697,6 +698,10 @@ const TaskViewShape = {
   goesOn: z.object({ open: NonNegativeIntegerSchema, total: NonNegativeIntegerSchema }).optional(),
   /** The agenda item the task belongs to: its top task's `work.topic`; `null` when it has none. */
   effectiveTopic: AskRefSchema.nullable().optional(),
+  /** One task's own read only: it was merged into another one, and this says into which (`task-merge.ts`). Absent on every other task. */
+  joinedInto: JoinedIntoSchema.optional(),
+  /** One task's own read only: the tasks that were merged into it, the earliest first. Absent when there is none. */
+  joinedFrom: z.array(JoinedFromSchema).optional(),
 };
 
 const askKey = (ref: AskRef): string => `${ref.ferret}/${ref.id}`;

@@ -9,7 +9,16 @@ import {
 import should from 'should';
 import { quickStart } from '../../../daemon/lib/work/quick-path.ts';
 import { BoardError, BoardService, BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
-import { boardTask, FakeFocus, MemoryBoardStore, NOW, PROJECT, type ServiceWorld, world } from './support.ts';
+import {
+  boardTask,
+  DIRECTORY,
+  FakeFocus,
+  MemoryBoardStore,
+  NOW,
+  PROJECT,
+  type ServiceWorld,
+  world,
+} from './support.ts';
 
 /** What the untriaged tasks here are a part of: a triaged task at work. */
 const PART = { of: 'F9' as TaskId, reads: false };
@@ -110,13 +119,14 @@ describe('signal done on the card', () => {
     // Arrange
     const { ports, service } = serviceWith(
       [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', laneId: 'doing' })],
-      { focus: focused('child', 'F2') },
+      { focus: focused('child', 'F2'), helpers: DIRECTORY },
     );
 
     // Act
     const done = await service.signalDone('child', 'built and tested');
 
     // Assert
+    should(done).have.property('reportOf', 'child');
     should(done?.task.id).equal('F2');
     should(stored(ports, 'F2').history.slice(1)).match([
       { type: 'note', text: 'done: built and tested', actor: { kind: 'ferret', name: 'child', ferret: 'child' } },
@@ -125,17 +135,18 @@ describe('signal done on the card', () => {
     should(ports.changes.events.map(each => each.ferret)).deepEqual(['child']);
   });
 
-  it('should end a helper’s card in Done with no spec: started, its PR merged, signalled done', async () => {
+  it('should end the card in Done with no spec when its lead says done: started, its PR merged', async () => {
     // Arrange: a card nobody triaged, started on the quick path (Doing), its green PR merged (Built)
     const quick = quickStart(boardTask({ id: 'F2', owner: 'lead', assignee: 'child' }), NOW, [], PART);
     const built = {
       ...boardTask({ id: 'F2', owner: 'lead', assignee: 'child' }),
       work: { ...(quick?.work as Task['work']), stage: 'built' as const, milestones: { builtAt: NOW } },
     };
-    const { ports, service } = serviceWith([built], { focus: focused('child', 'F2') });
+    const { ports, service } = serviceWith([built], { focus: focused('lead', 'F2'), helpers: DIRECTORY });
 
     // Act
-    const done = await service.signalDone('child', 'built and tested');
+    const done = await service.signalDone('lead', 'built and tested');
+    should(done).not.have.property('reportOf');
 
     // Assert
     should(done?.task.work.stage).equal('done');
@@ -176,10 +187,10 @@ describe('signal done on the card', () => {
     };
   };
 
-  it('should record a helper’s done while its PR is still open, and not lose it', async () => {
-    const { ports, service } = serviceWith([quickWithPr('open')], { focus: focused('child', 'F2') });
+  it('should keep a lead’s done while its PR is still open, and not lose it', async () => {
+    const { ports, service } = serviceWith([quickWithPr('open')], { focus: focused('lead', 'F2') });
 
-    const done = await service.signalDone('child', 'PR is up');
+    const done = await service.signalDone('lead', 'PR is up');
 
     // Assert: still at work (the PR holds it back) but the done is on the task
     should(done?.task.work.stage).equal('work');
@@ -187,9 +198,9 @@ describe('signal done on the card', () => {
   });
 
   it('should hold the done for a PR just linked that GitHub has not answered for yet', async () => {
-    const { ports, service } = serviceWith([quickWithPr('unknown')], { focus: focused('child', 'F2') });
+    const { ports, service } = serviceWith([quickWithPr('unknown')], { focus: focused('lead', 'F2') });
 
-    const done = await service.signalDone('child', 'PR is up');
+    const done = await service.signalDone('lead', 'PR is up');
 
     should(done?.task.work.stage).equal('work');
     should(stored(ports, 'F2').work.doneSignalledAt).equal(NOW);
@@ -197,22 +208,23 @@ describe('signal done on the card', () => {
 
   it('should finish at once when the GitHub watch is off: nothing would ever resolve the just-linked PR', async () => {
     const { ports, service } = serviceWith([quickWithPr('unknown')], {
-      focus: focused('child', 'F2'),
+      focus: focused('lead', 'F2'),
       githubWatching: () => false,
     });
 
-    const done = await service.signalDone('child', 'PR is up');
+    const done = await service.signalDone('lead', 'PR is up');
 
     should(done?.task.work.stage).equal('done');
     should(stored(ports, 'F2').work.doneSignalledAt).be.undefined();
   });
 
-  it('should leave a triaged card where it is when its helper signals done: the spec path finishes it', async () => {
+  it('should leave a card where it is when a helper signals done, whatever it is: its lead moves it', async () => {
     // Arrange
-    const { ports, service } = serviceWith(
-      [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', laneId: 'doing' })],
-      { focus: focused('child', 'F2') },
-    );
+    const { ports, service } = serviceWith([quickWithPr('unknown')], {
+      focus: focused('child', 'F2'),
+      helpers: DIRECTORY,
+      githubWatching: () => false,
+    });
 
     // Act
     const done = await service.signalDone('child', 'built and tested');
@@ -220,6 +232,7 @@ describe('signal done on the card', () => {
     // Assert
     should(done?.task.work.stage).equal('work');
     should(stored(ports, 'F2').work.stage).equal('work');
+    should(stored(ports, 'F2').work.doneSignalledAt).be.undefined();
   });
 
   it('should note a bare done on the card as signalled', async () => {
@@ -230,7 +243,7 @@ describe('signal done on the card', () => {
     await quiet.service.signalDone('lead', undefined);
 
     // Assert
-    should(stored(quiet.ports, 'F1').history.at(-1)).match({ type: 'note', text: 'signalled done' });
+    should(stored(quiet.ports, 'F1').history[1]).match({ type: 'note', text: 'signalled done' });
   });
 
   it('should do nothing for a session with no focus card here', async () => {

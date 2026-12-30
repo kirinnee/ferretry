@@ -1493,6 +1493,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
             }
           },
           finishOwnDraft: async id => await sendActs.finishOwnDraft(id),
+          mayStop: async (id, request) => (await rightsOf(request, id)).stop,
         },
         ledger,
         tracker,

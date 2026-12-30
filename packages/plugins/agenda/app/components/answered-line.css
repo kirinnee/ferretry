@@ -1,0 +1,20 @@
+/* What was pressed or sent a moment ago, with its way back beside it: one row, so what stands under it begins as high as it can. */
+[data-agenda-answered] {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+[data-agenda-answered] > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+[data-agenda-answered] > button {
+  flex: none;
+}
+/* Over a chat's message box. */
+.fy-chat-answers__sent {
+  padding: var(--gap-xs) 4px 0;
+}

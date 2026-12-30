@@ -1300,7 +1300,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
       expect(root.textContent?.split('I delete the old branch for good.')).toHaveLength(2);
     });
 
-    it('stands before what is pressed where the answers stand in the item: four of them to pick from, and one that ALLOWS, whatever it says', async () => {
+    it('stands before what is pressed where the answers stand in the item: four of them, and one that ALLOWS, whatever it says', async () => {
       const four = [...DELETE, { id: 'half', label: 'Delete half' }, { id: 'ask', label: 'Ask me later' }];
       const allows = {
         ...asking(DELETE, 'The tidy-up goes on.'),
@@ -1312,10 +1312,8 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
       };
       for (const round of [asking(four, 'I delete the old branch for good.'), allows]) {
         const root = await open(setup(round as never), 'A9');
-        const button = root.querySelector(
-          round === allows ? '[data-answer]' : '[data-form-field] input',
-        ) as HTMLElement;
-        if (round === allows) expect(button.closest('[data-ask-answers]')).not.toBeNull();
+        const button = root.querySelector('[data-answer]') as HTMLElement;
+        expect(button.closest('[data-ask-answers]')).not.toBeNull();
         expect(button.compareDocumentPosition(root.querySelector('[data-agenda-after]') as HTMLElement)).toBe(
           Node.DOCUMENT_POSITION_PRECEDING,
         );

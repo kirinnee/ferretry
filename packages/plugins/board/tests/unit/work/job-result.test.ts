@@ -328,8 +328,16 @@ const rig = (task: Task | undefined = job()) => {
     withoutLoop: false,
     reviewed: false,
     own: [] as OwnItem[],
+    /** The items of one ferret, when they differ from `own`: a lead's and its helper's. */
+    ownOf: {} as Record<string, OwnItem[]>,
+    /** Whether a ferret can have an item (the Agenda is on). */
+    itemsOn: true,
     raised: [] as { entry: string; record: ResultRecord }[],
     told: [] as string[],
+    /** What the ferret was told before the owner was: no item of its own tells him. */
+    heardFirst: [] as string[],
+    /** `stopped`: the ferret cannot be told; `undefined`: it was told and may answer. */
+    reach: 'stopped' as 'stopped' | undefined,
     warned: [] as string[],
     fails: false,
     scans: 0,
@@ -338,6 +346,8 @@ const rig = (task: Task | undefined = job()) => {
     notCommitted: false as boolean | undefined,
     builtBefore: false,
     facts: [] as { item: string; line: string | undefined; offer: boolean }[],
+    /** In whose name each fact was put on an item. */
+    factBy: [] as string[],
   };
   const make = () =>
     new ResultService({
@@ -354,20 +364,26 @@ const rig = (task: Task | undefined = job()) => {
       builtBefore: async () => world.builtBefore,
       nameOf: async () => 'Nova',
       working: async () => world.working,
+      itemsOn: () => world.itemsOn,
       lastWords: async () => 'The word is right now.',
       items: {
-        own: async () => {
+        own: async ferret => {
           if (world.fails) throw new Error('asks is down');
-          return world.own;
+          return world.ownOf[ferret] ?? world.own;
         },
         raise: async (entry, record) => void world.raised.push({ entry, record }),
         known: async entry => world.raised.some(each => each.entry === entry),
-        addFact: async (_ferret, item, fact) => {
+        addFact: async (ferret, item, fact) => {
+          world.factBy.push(ferret);
           world.facts.push({ item, line: fact.line, offer: fact.offer !== undefined });
           return true;
         },
       },
       tell: async (_task, text) => {
+        if (text.includes('no item of yours tells the owner')) {
+          world.heardFirst.push(text);
+          return world.reach;
+        }
         world.told.push(text);
         return undefined;
       },
@@ -386,6 +402,160 @@ const ended = async (world: { working: boolean; now: number }, service: ResultSe
   world.now += QUIET + 1_000;
   await service.tidy();
 };
+
+describe('the ferret hears it first, and the owner gets one plain notice only after that', () => {
+  const FERRET_FIRST = 10 * 60_000;
+  const reachable = () => {
+    const it = rig();
+    it.world.reach = undefined;
+    it.service.moved(ID);
+    return it;
+  };
+  it('should tell a ferret that can be told once, raise nothing, and say what to do', async () => {
+    const { world, service } = reachable();
+    await ended(world, service);
+    should(world.raised).eql([]);
+    should(world.heardFirst).have.length(1);
+    should(world.heardFirst[0]).containEql('no item of yours tells the owner');
+    should(world.heardFirst[0]).containEql('If none does in 10 minutes, the Board sends the owner one plain notice.');
+    await service.tidy();
+    await service.tidy();
+    should(world.heardFirst).have.length(1);
+    should(world.raised).eql([]);
+  });
+  it('should raise the plain notice once ten minutes have passed with no item of the ferret that names the task', async () => {
+    const { world, service } = reachable();
+    await ended(world, service);
+    world.now += FERRET_FIRST - 1_000;
+    await service.tidy();
+    should(world.raised).eql([]);
+    world.now += 2_000;
+    await service.tidy();
+    should(world.raised).have.length(1);
+    should(world.heardFirst).have.length(1);
+  });
+  it('should settle on an item of its own raised in those ten minutes, and raise nothing at all', async () => {
+    const { world, service } = reachable();
+    await ended(world, service);
+    world.own = [
+      { ...{ id: 'A23', words: 'Done.', offersCommit: false }, tasks: ['F1'], at: T(3), open: true, gotIt: true },
+    ];
+    world.now += FERRET_FIRST + 1_000;
+    await service.tidy();
+    world.own = [];
+    world.now += FERRET_FIRST;
+    await service.tidy();
+    should(world.raised).eql([]);
+  });
+  it('should raise at once when the ferret cannot be told: stopped, or the tell fails', async () => {
+    const stopped = rig();
+    stopped.service.moved(ID);
+    await ended(stopped.world, stopped.service);
+    should(stopped.world.raised).have.length(1);
+    const fails = rig();
+    fails.world.reach = undefined;
+    const sent = fails.world.heardFirst;
+    const broken = new ResultService({
+      get: async () => fails.world.task,
+      finished: async () => fails.world.finished,
+      now: () => fails.world.now,
+      withoutLoop: async () => false,
+      reviewed: async () => false,
+      notCommitted: async () => false,
+      builtBefore: async () => false,
+      nameOf: async () => 'Nova',
+      working: async () => false,
+      lastWords: async () => 'Right now.',
+      items: {
+        own: async () => [],
+        raise: async (entry, record) => void fails.world.raised.push({ entry, record }),
+        known: async entry => fails.world.raised.some(each => each.entry === entry),
+        addFact: async () => true,
+      },
+      tell: async () => {
+        sent.push('tried');
+        throw new Error('the outbox is not taking writes');
+      },
+      unheard: async () => undefined,
+      warn: () => undefined,
+    });
+    broken.moved(ID);
+    await ended(fails.world, broken);
+    should(fails.world.raised).have.length(1);
+  });
+});
+
+describe('a task a helper holds: only its lead may raise an item', () => {
+  const held = (): Task => ({ ...job(), assignee: 'helper' }) as Task;
+  const mine = (over: Partial<OwnItem> = {}): OwnItem => ({
+    ...{ id: 'A23', words: 'Done.', offersCommit: false, tasks: ['F1'], at: T(3), open: true, gotIt: true },
+    ...over,
+  });
+  it('should settle on the lead’s item that names the task: no word to anybody, no notice', async () => {
+    const { world, service } = rig(held());
+    world.reach = undefined;
+    world.ownOf = { nova: [mine()] };
+    service.moved(ID);
+    await ended(world, service);
+    world.now += 11 * 60_000;
+    await service.tidy();
+    should(world.heardFirst).eql([]);
+    should(world.raised).eql([]);
+  });
+  it('should not take an item of the lead that names no task as the result of this one', async () => {
+    const { world, service } = rig(held());
+    world.reach = undefined;
+    world.ownOf = { nova: [mine({ tasks: [], at: T(4) })] };
+    service.moved(ID);
+    await ended(world, service);
+    should(world.heardFirst).have.length(1);
+    world.now += 10 * 60_000 + 1_000;
+    await service.tidy();
+    should(world.raised).have.length(1);
+  });
+  it('should say that the change is not committed on the lead’s item, in the lead’s name', async () => {
+    const { world, service } = rig(held());
+    world.notCommitted = true;
+    world.ownOf = { nova: [mine({ by: 'nova' })] };
+    service.moved(ID);
+    await ended(world, service);
+    should(world.facts).eql([{ item: 'A23', line: 'The change lies in the folder, not committed.', offer: true }]);
+    should(world.factBy).eql(['nova']);
+    should(world.raised).eql([]);
+  });
+  it('should not take an item of the helper that names a different task', async () => {
+    const { world, service } = rig(held());
+    world.reach = undefined;
+    world.ownOf = { nova: [mine({ tasks: ['F2'], at: T(3) })] };
+    service.moved(ID);
+    await ended(world, service);
+    should(world.heardFirst).have.length(1);
+    should(world.raised).eql([]);
+  });
+  it('should tell the lead once when no item names it, and give the owner the notice after ten minutes', async () => {
+    const { world, service } = rig(held());
+    world.reach = undefined;
+    service.moved(ID);
+    await ended(world, service);
+    should(world.heardFirst).have.length(1);
+    world.now += 10 * 60_000 + 1_000;
+    await service.tidy();
+    should(world.raised).have.length(1);
+    should(world.heardFirst).have.length(1);
+  });
+});
+
+describe('with the Agenda off no ferret can raise an item', () => {
+  it('should give the owner the plain notice at once, and tell the ferret nothing', async () => {
+    const { world, service } = rig();
+    world.reach = undefined;
+    world.itemsOn = false;
+    service.moved(ID);
+    await ended(world, service);
+    should(world.heardFirst).eql([]);
+    should(world.raised).have.length(1);
+  });
+});
 
 describe('a result whose change is not committed', () => {
   const LINE = 'The change lies in the folder, not committed.';

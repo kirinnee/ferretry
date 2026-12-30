@@ -24,6 +24,10 @@ export const NO_HELPERS: HelperDirectory = {
   addressOf: async ferret => ferret,
 };
 
+/** Whether another ferret started this one. One whose lead cannot be read is taken for a helper: a lead is told apart, never guessed. */
+export const isHelper = async (directory: HelperDirectory, ferret: string): Promise<boolean> =>
+  (await directory.leadOf(ferret).catch(() => 'unread')) !== undefined;
+
 /** What a helper may still do on the board: its own card, and every card in its own subtree. */
 const HELPER_MAY_ON_BOARD =
   'note on, set the progress and How to test of, and link a PR or branch to your own task, and drop or reassign tasks in your own subtree';

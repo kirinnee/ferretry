@@ -90,6 +90,7 @@ import {
   type WaitablePage,
 } from './adapters/page-lifecycle.ts';
 import { runPageScript } from './adapters/page-script.ts';
+import { askChromeToClose } from './ask-chrome-to-close.ts';
 import { disablePasskeys } from './passkeys.ts';
 import { type PointerPosition, pointerAfter, pointerSequence } from '../pages/pointer.ts';
 import { type PointerPage, performPointerAct, pointerActParam } from '../pages/pointer-acts.ts';
@@ -1450,11 +1451,33 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       return {};
     case 'close':
       await casts.close();
+      await askConnectedChromeToClose();
       await browser?.close().catch(() => undefined);
       return {};
     default:
       throw new Error(`unknown browser worker method: ${request.method}`);
   }
+}
+
+/** The connected Chrome is asked to close itself and given a moment to end, so what it holds is written; the daemon ends it after, as before. */
+async function askConnectedChromeToClose(): Promise<void> {
+  const connected = browser;
+  const session = browserSession;
+  if (connected === undefined || session === undefined) return;
+  await askChromeToClose(
+    {
+      isConnected: () => connected.isConnected(),
+      send: async () => await session.send('Browser.close'),
+      onGone: done => {
+        connected.once('disconnected', done);
+        return () => connected.off('disconnected', done);
+      },
+    },
+    (ms, run) => {
+      const timer = setTimeout(run, ms);
+      return () => clearTimeout(timer);
+    },
+  );
 }
 
 function requiredTarget(params: Readonly<Record<string, unknown>>): BrowserTarget {

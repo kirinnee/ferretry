@@ -1,4 +1,5 @@
 import {
+  ApiError,
   type ApiResponse,
   type CallContext,
   NoEffectError,
@@ -36,7 +37,8 @@ import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
 import { refuseTopicWhileOff, type TopicsOn } from '../topics-off.ts';
 import { type RefuseRaise, raiseRefusal, wordsOfAgenda, wordsOfItem } from '../background-raise.ts';
 import { NO_SUB_FERRETS, type SubFerretDirectory } from '../sub-ferret/index.ts';
-import { contextTooPoor, SentBack } from '../topics/context-cold.ts';
+import { contextTooPoor, neverHeld, SentBack } from '../topics/context-cold.ts';
+import { loneSentence, namesTask } from '../topics/lone-yes.ts';
 import { firstTabProblem } from '../topics/first-tab-words.ts';
 import { APPEND_HINT, onlyAppended } from '../topics/append-only.ts';
 import { headerProblem } from '../topics/header-limit.ts';
@@ -49,6 +51,10 @@ type Call = CallContext;
 const notThere = (): never => {
   throw new NoEffectError(404, 'not found', 'not-found');
 };
+
+/** Whom the words of a reply go to, for the device that gave it: it stands them in that ferret's chat before they arrive there. */
+const whom = (told: string | null | undefined): { readonly told?: string | null } =>
+  told === undefined ? {} : { told };
 
 const pathId = (call: Call): string => {
   const parsed = AskIdSchema.safeParse(decodeParameter(call.params.get('id') ?? ''));
@@ -108,13 +114,18 @@ export function topicRoutes(
   const sentBack = new SentBack();
   const hinted = new SentBack();
   /** The first tab of every item is short, and one that asks can be read by somebody with no clue: held for a FERRET's own write as the headers are. */
-  const contextHeld = (by: string, item: ItemCreate['item']): void => {
+  const contextHeld = async (by: string, item: ItemCreate['item'], isNew = false): Promise<void> => {
     if (!checks || isOwner(by)) return;
     const long = firstTabProblem(item);
     if (long !== undefined) throw new NoEffectError(400, long, 'invalid');
     // A poor one goes back ONCE, with the sentence of what is missing; the same item again goes through (never held: urgent, a sign-in, a password).
-    const poor = contextTooPoor(item);
-    if (poor !== undefined && sentBack.first(`${by}|${item.title}`)) throw new NoEffectError(400, poor, 'invalid');
+    // So does a new one that names no task while a plan of this ferret waits on no item: beside it the owner would be asked the same thing twice.
+    const alone = isNew && !neverHeld(item) && !namesTask(item) ? await service.loneYes(by) : undefined;
+    const why = [contextTooPoor(item), alone === undefined ? undefined : loneSentence(alone)].filter(
+      each => each !== undefined,
+    );
+    if (why.length > 0 && sentBack.first(`${by}|${item.title}`))
+      throw new NoEffectError(400, why.join('. '), 'invalid');
   };
 
   /**
@@ -127,7 +138,7 @@ export function topicRoutes(
       await refuseRaise(by, () => wordsOfItem(body.item));
       await refuseWhileOff(agendaOn, by);
     }
-    contextHeld(by, body.item);
+    await contextHeld(by, body.item, true);
     // Topics off for this ferret: no topic is made, `newTopic` is left out and the item stands on none, as when the whole plugin is off.
     const topicsOff = !isOwner(by) && topicsOn !== undefined && !(await topicsOn(by).catch(() => true));
     return await service.createItem(
@@ -181,6 +192,28 @@ export function topicRoutes(
     'POST /v1/topics/:id/open': guarded(async call =>
       jsonResponse(await service.openTopic(actorId(call), pathId(call) as never)),
     ),
+    // What ferrets tidied up by themselves, newest first, each with whether Undo can still take it back.
+    'GET /v1/tidy': guarded(async call => {
+      const ask = queryValue(call.request, 'ask');
+      const limit = queryValue(call.request, 'limit');
+      const number = ask === undefined ? undefined : Number(ask.replace(/^[A-Za-z#]+/u, ''));
+      if (number !== undefined && !Number.isSafeInteger(number))
+        throw new ApiError(400, `ask must be the number of a topic, as A12: "${ask ?? ''}" is not`, 'invalid');
+      const count = limit === undefined ? undefined : Number(limit);
+      if (count !== undefined && !(Number.isSafeInteger(count) && count > 0))
+        throw new ApiError(400, `limit must be a whole number above 0: "${limit ?? ''}" is not`, 'invalid');
+      return jsonResponse(
+        await service.tidyLines({
+          ...(number === undefined ? {} : { ask: number }),
+          ...(count === undefined ? {} : { limit: count }),
+        }),
+      );
+    }),
+    // A lead ferret deletes a topic of its own (or of a ferret below it), the owner any: out of every list at once, back for 30 days.
+    'POST /v1/topics/:id/delete': guarded(async call => {
+      const body = await parseBody(call.request, TopicCloseSchema);
+      return jsonResponse(await service.deleteTopic(actorId(call), pathId(call) as never, body.why));
+    }),
     'PUT /v1/topics/:id': guarded(async call => {
       const body = await parseBody(call.request, TopicReplaceSchema);
       headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });
@@ -238,6 +271,7 @@ export function topicRoutes(
                 topics: own.topics,
                 ...(own.unread.length === 0 ? {} : { topicsUnread: own.unread }),
                 ...(own.more ? { topicsMore: true } : {}),
+                ...(own.others === undefined ? {} : { othersTopics: own.others }),
               }),
         });
       }
@@ -288,7 +322,7 @@ export function topicRoutes(
       const either = await parseBody(call.request, eitherBody(AgendaReplaceSchema, ItemReplaceSchema));
       const meta = { requestId: requestIdOf(call), by: actorId(call) };
       if (either.door === 'item') {
-        contextHeld(meta.by, either.body.item);
+        await contextHeld(meta.by, either.body.item);
         return jsonResponse(
           await service.replaceItem('asks', pathId(call) as never, either.body, meta, {
             ferret: checks && !isOwner(meta.by),
@@ -321,20 +355,20 @@ export function topicRoutes(
       if ('more' in body) {
         // A line, not an answer. A chat outside the app sends its own messages, so it has no use for this door.
         if (inChat(call)) throw new AskForbiddenError(ANSWER_IN_APP);
-        await service.addWords('asks', pathId(call) as never, body.more, {
+        const { told } = await service.addWords('asks', pathId(call) as never, body.more, {
           requestId: requestIdOf(call),
           by: actorId(call),
         });
-        return jsonResponse({ added: true });
+        return jsonResponse({ added: true, ...whom(told) });
       }
-      const { until } = await service.answerAgenda(
+      const { until, told } = await service.answerAgenda(
         'asks',
         pathId(call) as never,
         body,
         { requestId: requestIdOf(call), by: actorId(call) },
         { inChat: inChat(call) },
       );
-      return jsonResponse({ answered: true, ...(until === undefined ? {} : { until }) });
+      return jsonResponse({ answered: true, ...(until === undefined ? {} : { until }), ...whom(told) });
     }),
   } as const;
 }

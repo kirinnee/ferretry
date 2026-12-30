@@ -41,6 +41,8 @@ export interface ResultNeeds {
   readonly withoutLoop?: (task: Task) => Promise<boolean>;
   /** Whether Loops is off; absent: it is on. */
   readonly loopsOff?: () => boolean;
+  /** Whether a ferret can have an item of its own (the Agenda is on); absent: it can. */
+  readonly itemsOn?: () => boolean;
   /** Whether the OWNER's own word on this task is "loop: yes"; absent: nobody decides that here. */
   readonly ownerAskedLoop?: (task: Task) => Promise<boolean>;
   /** Why no review can run for a task, read now from the folder and the runtimes (never from what the gate remembered while it was at work); `undefined`: one can, or nobody can say. */
@@ -55,13 +57,14 @@ export interface ResultNeeds {
   /** The open tasks a ferret holds, and the move to done of one whose result he has; absent: no task ends by itself here. */
   readonly tinyDone?: {
     readonly heldBy: (ferret: string) => Promise<readonly Pick<Task, 'id' | 'owner' | 'assignee'>[]>;
-    readonly finish: (id: TaskId) => Promise<void>;
-    readonly outgrown: (id: TaskId, atDone: boolean) => Promise<boolean>;
+    readonly told: (task: Task, round: number) => Promise<void>;
+    readonly outgrown: (id: TaskId) => Promise<boolean>;
     /** The tasks a watch runs on; `undefined`: nobody can say. */
     readonly watched: () => Promise<readonly string[]>;
   };
   /** `'stopped'`: its ferret does not run and was not started, so nobody read it. */
-  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<'stopped' | undefined>;
+  /** `about` is left out for words that must not wake an ended ferret nor leave a note on its task: the ferret is then only passed. */
+  readonly tell: (ferret: string, text: string, key: string, about?: AlertAbout) => Promise<'stopped' | undefined>;
   /** The ferret that would not hear a word now, because it is stopped and the Board may not start it; `undefined`: it is heard. */
   readonly deaf?: (ferret: string) => Promise<{ readonly ferret: string; readonly byOwner: boolean } | undefined>;
   readonly warn: (message: string) => void;
@@ -100,6 +103,7 @@ export const ownItems =
           ),
         ),
         tasks: read.agenda.links.tasks,
+        by: row.raiser,
         at: row.at,
         open: row.state === 'open',
         gotIt: read.agenda.rounds.at(-1)?.action.type === GOT_IT,
@@ -156,6 +160,7 @@ export function resultWiring(needs: ResultNeeds) {
     now: needs.now,
     withoutLoop: async task => (await needs.withoutLoop?.(task)) ?? false,
     ...(needs.loopsOff === undefined ? {} : { loopsOff: needs.loopsOff }),
+    ...(needs.itemsOn === undefined ? {} : { itemsOn: needs.itemsOn }),
     // He asked for a loop and none can run (one runtime, no git): the item says that, not only "Finished without a loop.".
     askedLoopNone: async task => {
       if (!((await needs.ownerAskedLoop?.(task)) ?? false)) return undefined;
@@ -206,7 +211,8 @@ export function resultWiring(needs: ResultNeeds) {
       addFact: async (by, item, fact, key) =>
         (await needs.find.addFact?.(item as never, fact, { by, requestId: `board.fact.${key}` })) ?? false,
     },
-    tell: async (task, text, key) => await needs.tell(holderOf(task), text, key, { task: task.id, start: true }),
+    tell: async (task, text, key, start) =>
+      await needs.tell(holderOf(task), text, key, start ? { task: task.id, start: true } : undefined),
     unheard: async (task, entry, said) => {
       const holder = holderOf(task);
       const name = await nameOf((await needs.deaf?.(holder))?.ferret ?? holder);
@@ -237,7 +243,7 @@ export function resultWiring(needs: ResultNeeds) {
     tinyDone === undefined || change === undefined
       ? undefined
       : new TinyDoneService({
-          ...{ now: needs.now, own, change, warn: needs.warn, finish: tinyDone.finish, watched: tinyDone.watched },
+          ...{ now: needs.now, own, change, warn: needs.warn, told: tinyDone.told, watched: tinyDone.watched },
           outgrown: tinyDone.outgrown,
           get: async id => await needs.store.get(id, { tail: HISTORY }),
           atWork: async () => await needs.store.workAt(['work', 'stalled']),

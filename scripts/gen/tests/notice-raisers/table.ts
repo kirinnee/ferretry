@@ -50,6 +50,10 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   [`${P}plugins/board/daemon/adapters/line-asks.ts`]: {
     tests: [`${P}plugins/board/tests/unit/work/line-asks.test.ts`],
   },
+  [`${P}plugins/board/daemon/adapters/not-shown-asks.ts`]: {
+    tests: [`${P}plugins/board/tests/integration/daemon/not-shown.test.ts`],
+    via: 'board.not-shown:',
+  },
   [`${P}plugins/board/daemon/adapters/spec-asks.ts`]: {
     tests: [`${P}plugins/board/tests/integration/board/spec-adapters.test.ts`],
   },
@@ -60,10 +64,6 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   [`${P}plugins/board/daemon/job-result-wiring.ts`]: {
     tests: [`${P}plugins/board/tests/integration/daemon/job-result.test.ts`],
     via: 'board.result:',
-  },
-  [`${P}plugins/board/daemon/unreviewed-wiring.ts`]: {
-    tests: [`${P}plugins/board/tests/integration/daemon/no-review.test.ts`],
-    via: 'board.no-review:',
   },
   [`${P}plugins/conversation/daemon/prompts/adapters/prompt-asks.ts`]: {
     tests: [`${P}plugins/conversation/tests/unit/daemon/prompts/notice-words.test.ts`],
@@ -222,8 +222,8 @@ export const DELEGATES: Readonly<Record<string, Delegates>> = {
       'puts on the agenda the words its callers make: merge-consent/resolver.ts for a merge, gh-ask/ask.ts for a gh command at Ask me',
   },
   [`${P}plugins/board/daemon/adapters/unreviewed-asks.ts`]: {
-    to: `${P}plugins/board/daemon/unreviewed-wiring.ts`,
-    reason: 'puts on the agenda the words unreviewed-wiring.ts makes',
+    to: `${P}plugins/board/daemon/built-first-wiring.ts`,
+    reason: 'puts on the agenda the words built-first-wiring.ts makes',
   },
   [`${P}plugins/board/daemon/lib/work/built-first-service.ts`]: {
     to: `${P}plugins/board/daemon/built-first-wiring.ts`,
@@ -240,10 +240,6 @@ export const DELEGATES: Readonly<Record<string, Delegates>> = {
   [`${P}plugins/board/daemon/lib/work/job-result-service.ts`]: {
     to: `${P}plugins/board/daemon/job-result-wiring.ts`,
     reason: 'hands the case to its items port; the words are made in job-result-wiring.ts',
-  },
-  [`${P}plugins/board/daemon/lib/work/no-review-service.ts`]: {
-    to: `${P}plugins/board/daemon/unreviewed-wiring.ts`,
-    reason: 'hands the case to its items port; the words are made in unreviewed-wiring.ts',
   },
   'packages/plugins/warden/daemon/lib/agenda.ts': {
     to: 'packages/plugins/warden/daemon/asks.ts',

@@ -98,6 +98,41 @@ describe('a plugin that is off on one computer, in a place nobody asked for', ()
   });
 });
 
+describe('a plugin that is CLOSED on one computer because the app and the computer are different builds', () => {
+  const open = async () => {
+    const app = await bootApp({
+      surfaces: [pulls],
+      machines: ['d1', 'd2'],
+      path: '/d/d2/chat',
+      closed: { d1: ['pulls'] },
+    });
+    view = app.view;
+    await settle();
+    return app;
+  };
+
+  test('a place nobody asked for says nothing: the one line at the top of the page says it for every closed part', async () => {
+    const app = await open();
+    expect(app.runtime.partsClosed('d1')).toEqual(['pulls']);
+    expect(app.runtime.partsClosed('d2')).toEqual([]);
+    expect(within('chat-d1')).toBe('');
+    expect(slotDrawn('chat-d1')).toBe(false);
+    expect(within('chat-d2')).toContain('PR line');
+  });
+
+  test('a page opened by name still says why it is empty', async () => {
+    await open();
+    expect(within('named-d1')).toContain('pulls is closed until this computer is updated');
+  });
+
+  test('once both are the same build the panel stands there, with no load of the page', async () => {
+    const app = await open();
+    app.machine('d1').closed.clear();
+    await app.reread('d1');
+    expect(within('chat-d1')).toContain('PR line');
+  });
+});
+
 describe('only a POSITIVE off leaves a panel out', () => {
   test('a computer that has not answered yet is not off: nothing is left out for it (the rule PanelSlot asks)', async () => {
     let answer: (value?: unknown) => void = () => undefined;

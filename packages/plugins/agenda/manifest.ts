@@ -1,8 +1,18 @@
 import { definePlugin } from '@ferretry/kernel/manifest';
-import { AGENDA_CONFIG, AgendaPort, BUZZES, MODES, NOTICES, NUDGES, REST_NUDGES, SEEN } from './contract/index.ts';
+import {
+  AGENDA_CONFIG,
+  AgendaPort,
+  BUZZES,
+  MODES,
+  NOTICES,
+  NUDGES,
+  REST_NUDGES,
+  SEEN,
+  WAITS,
+} from './contract/index.ts';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
-import { AccessPort } from './contract/others.ts';
+import { AccessPort, BoardTasksPort } from './contract/others.ts';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import actions, { data, hooks, ui } from './manifest/generated/actions.ts';
@@ -42,14 +52,15 @@ export default definePlugin({
   needs: { asks: AsksPortV2, ferrets: FerretsPort },
   // Conversation (optional; lead ruling 2026-11-07): Off, nothing asks Agenda for the composer's `!` menu.
   // Connections (optional): the Inbox reads the device's link mode (`linkModePort`) to read the roll-up only on a slow link.
-  uses: { access: AccessPort, conversation: ConversationPort, connections: ConnectionsPort },
+  // Board (optional): whether the task or the pull request an item waits for has come; Off, nothing of either is offered.
+  uses: { access: AccessPort, board: BoardTasksPort, conversation: ConversationPort, connections: ConnectionsPort },
   provides: { agenda: AgendaPort },
 
   actions,
   ui,
 
   data: {
-    state: [SEEN, BUZZES, MODES, NUDGES, REST_NUDGES, NOTICES],
+    state: [SEEN, BUZZES, MODES, NUDGES, REST_NUDGES, NOTICES, WAITS],
     config: [AGENDA_CONFIG],
     readModels: ['open', 'daemon-agenda', 'mode'],
     ...data,

@@ -1,13 +1,14 @@
 /**
  * THE BOARD'S DATABASE THREAD GOES SILENT, on the real thread and the real file: a write whose answer never came is sent again until the thread is
- * well, is made once, and is told as made. The clock runs ten times as fast, so the 10 s until a silent thread is replaced take one.
+ * well, is made once, and is told as made. The clock is the rows' own and waits for the thread (`thread-time.ts`): the 10 s until a silent thread is
+ * replaced take no time, and a computer that is slow takes none of them away.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Clock, StateFileDef, WorkerHandle, WorkersPort } from '@ferretry/kernel/contract';
+import type { StateFileDef, WorkerHandle, WorkersPort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { bunWorkers, state, workersFor } from '@ferretry/kernel/host';
 import type { DbFailure, Mutation } from '@ferretry/kernel/worker-db';
@@ -19,16 +20,7 @@ import { refusalOf, SqliteTaskStore, writeRefusalOf } from '../../../daemon/adap
 import { BOARD_UNAVAILABLE_MESSAGE } from '../../../daemon/lib/board/errors.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import { boardTask, MACHINE } from '../../support/board.ts';
-
-const FAST = 10;
-const fastClock = (): Pick<Clock, 'nowMs' | 'after' | 'sleep'> => ({
-  nowMs: () => performance.now() * FAST,
-  after: (delay, fn) => {
-    const timer = setTimeout(fn, delay / FAST);
-    return () => clearTimeout(timer);
-  },
-  sleep: delay => new Promise(resolve => setTimeout(resolve, delay / FAST)),
-});
+import { type ThreadTime, threadTime } from '../../support/thread-time.ts';
 
 /**
  * `before`: the thread never hears the next write, nor anything after it. `after`: it makes the next write and its answer is lost, as is every later
@@ -38,12 +30,40 @@ type Silence = 'before' | 'after' | 'read' | 'for good';
 
 const open: LazyBoardDb[] = [];
 const homes: string[] = [];
+const times: ThreadTime[] = [];
 afterEach(async () => {
   for (const db of open.splice(0)) await db.close();
+  for (const time of times.splice(0)) time.end();
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
 });
 
-const rig = () => {
+/** The same threads on a slow computer: whatever they say is heard this much later. */
+const slowed = (ms: number, workers: WorkersPort): WorkersPort =>
+  ms === 0
+    ? workers
+    : {
+        ...workers,
+        start: (url, options) => {
+          const handle = workers.start(url, options);
+          // One wait for all who listen, so they still hear it in one go and in their order.
+          const listeners = new Set<(message: unknown) => void>();
+          handle.onMessage(message => {
+            setTimeout(() => {
+              for (const listener of listeners) listener(message);
+            }, ms);
+          });
+          return {
+            ...handle,
+            onMessage: listener => {
+              listeners.add(listener);
+              return () => void listeners.delete(listener);
+            },
+          };
+        },
+      };
+
+/** `slowMs`: how long the computer (not the thread) keeps every message of the thread, in real time. */
+const rig = (slowMs = 0) => {
   const home = mkdtempSync(join(tmpdir(), 'fy-silent-'));
   homes.push(home);
   const port = state.createStatePort({
@@ -52,9 +72,17 @@ const rig = () => {
     fs: state.createMemoryHostFs(),
     files: [BoardDbFile] as unknown as StateFileDef[],
   });
-  const real = workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name));
+  const time = threadTime();
+  times.push(time);
+  const { clock } = time;
+  const real = time.over(
+    slowed(
+      slowMs,
+      workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name)),
+    ),
+  );
   let next: Silence | undefined;
-  /** Until when (on the fast clock) the thread stands still: what it is sent meanwhile is heard after that, in the order it came. */
+  /** Until when (on the rows' clock) the thread stands still: what it is sent meanwhile is heard after that, in the order it came. */
   let frozenUntil = 0;
   let held: Promise<void> = Promise.resolve();
   const workers: WorkersPort = {
@@ -87,7 +115,6 @@ const rig = () => {
       };
     },
   };
-  const clock = fastClock();
   const over = (through: WorkersPort) => {
     const db = lazyBoardDb({ workers: through, clock });
     open.push(db);
@@ -125,7 +152,7 @@ const rig = () => {
   };
   /** A thread of its own on the same file: what the one that was stuck still makes, late. */
   const late = () => over(real);
-  /** Lets this much time pass on the fast clock. */
+  /** Lets this much time pass on the rows' clock. */
   const wait = async (ms: number): Promise<void> => await clock.sleep(milliseconds(ms));
   return { db, store, mark, marks, timed, silence, freeze, wait, late };
 };
@@ -136,6 +163,13 @@ const create = async (store: SqliteTaskStore): Promise<string> =>
       made => made.id,
       (error: Error) => error.message,
     );
+
+test('a slow computer takes no time from the rows: the thread is waited for, and the clock stands meanwhile', async () => {
+  const world = rig(400);
+  const wrote = await world.timed(async () => await world.db.mutate(world.mark('one')));
+  expect(wrote.got.ok && wrote.got.value.replayed).toBe(false);
+  expect(wrote.ms).toBe(0);
+});
 
 describe('a write whose answer never came', () => {
   for (const silence of ['before', 'after'] as const)
@@ -235,9 +269,12 @@ describe('a save while many reads wait, and after a long quiet', () => {
       { length: 40 },
       async () => await world.db.read('SELECT name FROM retention_marks LIMIT 5', []),
     );
-    await world.wait(4_000);
-    const saved = await world.db.mutate(world.mark('meanwhile'));
-    expect(saved.ok).toBe(true);
+    await world.wait(4_200);
+    const saved = await world.timed(async () => await world.db.mutate(world.mark('meanwhile')));
+    expect(saved.got.ok).toBe(true);
+    // Made in the very moment the thread is back: it had a place. One that found the queue full would come only at its next rest, 200 ms later (so the
+    // save is asked off the beat of those rests).
+    expect(saved.ms).toBe(7_000 - 4_200);
     expect((await Promise.all(reads)).every(each => each.ok)).toBe(true);
     expect(await world.marks()).toEqual(['meanwhile']);
   });

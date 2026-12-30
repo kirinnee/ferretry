@@ -191,21 +191,40 @@ describe('claiming a card', () => {
     should(byDaemon.code).equal('forbidden');
   });
 
-  it('should say a card is already yours, and that an owner takes its own card with assign', async () => {
+  it('should say a card is already yours', async () => {
     // Arrange
-    const { service } = treeWith(
-      { owner: 'lead', assignee: 'child' },
-      { id: 'F2', owner: 'child', assignee: 'grandchild' },
-    );
+    const { service } = treeWith({ owner: 'lead', assignee: 'child' });
 
     // Act
     const mine = await refusal(service.act('F1', claim, ferret('child')));
-    const owned = await refusal(service.act('F2', claim, ferret('child')));
 
     // Assert
     should(mine.message).equal('&F1 is already yours');
-    should(owned.message).equal('you own &F2: take it with `fy task assign F2 child`');
   });
+
+  it.each([
+    ['its own card', { owner: 'child', assignee: 'grandchild' }],
+    ['a card its helper’s helper owns', { owner: 'grandchild', assignee: null }],
+    ['a card of another ferret that its helper holds', { owner: 'stranger', assignee: 'grandchild' }],
+  ] as const)(
+    'should let a lead take back %s from the helper that holds it, and journal from whom',
+    async (_what, held) => {
+      // Arrange
+      const { ports, service } = treeWith(held);
+
+      // Act
+      await service.act('F1', claim, ferret('child'));
+
+      // Assert
+      const stored = ports.store.cards.get('F1');
+      should(stored?.assignee).equal('child');
+      should(
+        stored?.history.some(
+          each => each.type === 'assigned' && each.to === 'child' && each.claimedFrom === 'grandchild',
+        ),
+      ).be.true();
+    },
+  );
 
   it('should let the claimer write to the card it now holds, and journal it as the ferret’s', async () => {
     // Arrange
@@ -238,21 +257,23 @@ describe('claiming a card', () => {
     should(ports.focus.focused.get('child')).deepEqual({ id: 'F1' });
   });
 
-  it('should keep the claimer to its own card: other holders stay refused for a note, a focus and a link', async () => {
+  it('should keep the claimer to its own card: other holders stay refused for a focus and a link, and a note of a ferret its lead started is taken', async () => {
     // Arrange — the sibling holds F1, the lead holds F2, and the claimer holds nothing it did not take.
     const { ports, service } = treeWith({ owner: 'lead', assignee: 'sibling' }, { id: 'F2', owner: 'lead' });
     await service.act('F2', claim, ferret('child'));
 
     // Act
     const refused = [
-      await refusal(service.act('F1', action({ action: 'note', text: 'x' }), ferret('child'))),
       await refusal(service.act('F1', action({ action: 'focus' }), ferret('child'))),
       await refusal(service.act('F1', action({ action: 'link', commit: 'abc1234' }), ferret('child'))),
     ];
+    // A note is a report: a ferret that the card's owner started (`lead`) may write one, whoever holds the card.
+    await service.act('F1', action({ action: 'note', text: 'x' }), ferret('child'));
 
     // Assert
     for (const error of refused) should(error.code).equal('forbidden');
     should(ports.store.cards.get('F1')?.laneId).equal('new');
+    should(ports.store.cards.get('F1')?.history.some(event => event.type === 'note' && event.text === 'x')).be.true();
   });
 
   it('should not let a claim widen a helper beyond focus and link', async () => {
@@ -288,13 +309,12 @@ describe('what a refused helper is told about a card its lead holds', () => {
     }
   });
 
-  it('should say to claim it first when a note or a PR link on a lead’s card is refused', async () => {
+  it('should say to claim it first when a PR link on a lead’s card is refused, and take a note of a ferret its lead started', async () => {
     // Arrange
-    const { service } = treeWith({ owner: 'lead' });
+    const { ports, service } = treeWith({ owner: 'lead' });
 
     // Act
     const refused = [
-      await refusal(service.act('F1', action({ action: 'note', text: 'progress' }), ferret('child'))),
       await refusal(
         service.act(
           'F1',
@@ -303,9 +323,13 @@ describe('what a refused helper is told about a card its lead holds', () => {
         ),
       ),
     ];
+    await service.act('F1', action({ action: 'note', text: 'progress' }), ferret('child'));
 
     // Assert
     for (const error of refused) should(error.message).endWith('your lead holds it: claim it first: fy task claim F1');
+    should(
+      ports.store.cards.get('F1')?.history.some(event => event.type === 'note' && event.text === 'progress'),
+    ).be.true();
   });
 
   describe('a refused assign', () => {

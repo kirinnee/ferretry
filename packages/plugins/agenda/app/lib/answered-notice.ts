@@ -15,12 +15,26 @@ type Listener = () => void;
 /** Takes a line back: what is true instead. */
 export type Correct = (words: string) => void;
 
+/** The item an answer went to, for the way back to it: a further line is one press away. */
+export interface AnsweredItem {
+  readonly daemon: string;
+  readonly ferret: string | undefined;
+  readonly ask: string;
+  /** The address it stood under. */
+  readonly href: string;
+  /** The round that was answered; none for an item that is no agenda. */
+  readonly etag: string | undefined;
+}
+
 /** Which line it is: one is taken back by the press that said it, never by an older one. */
 let nth = 0;
 /** What was said wrongly last, for the item page that still shows it. */
 let wrong: { readonly nth: number; readonly words: string } | undefined;
 let line: string | null = null;
 let takeBack: (() => Promise<unknown>) | undefined;
+let item: AnsweredItem | undefined;
+/** The answered item he came back to: what he types there follows his answer. */
+let cameBack: AnsweredItem | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<Listener>();
 
@@ -29,11 +43,13 @@ const changed = (): void => {
 };
 
 /** Says one line for a few seconds; the next one takes its place. */
-const say = (words: string, undo?: () => Promise<unknown>): Correct => {
+const say = (words: string, undo?: () => Promise<unknown>, answered?: AnsweredItem): Correct => {
   nth += 1;
   const mine = nth;
   line = words;
   takeBack = undo;
+  item = answered;
+  cameBack = undefined;
   if (timer !== undefined) clearTimeout(timer);
   timer = setTimeout(clearAnswered, NOTICE_MS);
   changed();
@@ -45,7 +61,8 @@ const say = (words: string, undo?: () => Promise<unknown>): Correct => {
 };
 
 /** Says what was pressed; what it returns takes it back when the machine did not take the answer. */
-export const noteAnswered = (title: string, sent: Sent | undefined): Correct => say(answeredLine(title, sent));
+export const noteAnswered = (title: string, sent: Sent | undefined, answered?: AnsweredItem): Correct =>
+  say(answeredLine(title, sent), undefined, answered);
 
 /** Says that an item was put off, and until when: the page left it at once, so this line is where the owner reads the time. */
 export const noteLater = (title: string, at: string, undo: () => Promise<unknown>): void =>
@@ -76,4 +93,18 @@ export const answeredNotice = {
   clear: clearAnswered,
   /** Takes back what the line says (a Later); absent for an answer. Read together with the line. */
   undo: (): (() => Promise<unknown>) | undefined => takeBack,
+  /** The item the line is about, when there is a way back to it. Read together with the line. */
+  item: (): AnsweredItem | undefined => item,
+  /** "Back to it" was pressed: the item opens as one that was answered, and the line is gone. */
+  comeBack: (to: AnsweredItem): void => {
+    cameBack = to;
+    clearAnswered();
+  },
+  /** The answer he came back to on this item, if he did. */
+  cameBackTo: (daemon: string, ask: string): AnsweredItem | undefined =>
+    cameBack?.daemon === daemon && cameBack.ask === ask ? cameBack : undefined,
+  /** That page closed: opened again it is an item like any other, for the answer may have been refused or the question asked anew. */
+  leftIt: (): void => {
+    cameBack = undefined;
+  },
 };

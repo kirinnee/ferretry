@@ -61,6 +61,44 @@ describe('restartNotice', () => {
       );
   });
 
+  describe('a call to a tool server, which nobody can see', () => {
+    const serverOf = (kind: 'tool-server' | 'configured-server'): ProcessInfo => ({
+      pid: 8,
+      argv: 'node /opt/tickets-mcp/index.js',
+      verdict: 'safe_to_kill',
+      known: { kind, label: 'A tool server the agent keeps' },
+    });
+    const CUT = 'A call to a tool server (MCP) may have been cut: look whether it was done before you make it again.';
+
+    for (const kind of ['tool-server', 'configured-server'] as const)
+      it(`should be named as perhaps cut when the turn was at work with a ${kind} below it`, () => {
+        const busy = report({ processes: { kind: 'observed', processes: [serverOf(kind)] } });
+        should(busy.midTurn).be.true();
+        for (const mode of ['interactive', 'auto'] as const)
+          should(restartNotice(busy, REPORT, mode)).equal(
+            `Ferretry restarted you mid-turn. ${CUT} Your previous turn was interrupted mid-way: re-read the end of the conversation to see where it stopped, then continue from there.`,
+          );
+      });
+
+    it('should be named beside a command that was stopped', () => {
+      const waiting: ProcessInfo = { pid: 901, argv: 'fy wait mwxq1234-abcd', verdict: 'safe_to_kill' };
+      const busy = report({ processes: { kind: 'observed', processes: [serverOf('tool-server'), waiting] } });
+      const notice = restartNotice(busy, REPORT, 'auto') ?? '';
+      should(notice).containEql('fy wait mwxq1234-abcd');
+      should(notice).containEql(CUT);
+    });
+
+    it('should not be named at the prompt', () => {
+      const idle = report({
+        status: 'running',
+        turnState: 'your-turn',
+        processes: { kind: 'observed', processes: [serverOf('tool-server')] },
+      });
+      should(restartNotice(idle, REPORT, 'interactive')).be.undefined();
+      should(restartNotice(idle, REPORT, 'auto')).startWith('Ferretry restarted you, and nothing was interrupted.');
+    });
+  });
+
   it('should never call the restart quiet when a read-only command the agent had started was stopped', () => {
     // Arrange — a lead blocked in `fy wait <child>` and a search: both safe_to_kill, both gone with the pane.
     const waiting: ProcessInfo = { pid: 901, argv: 'fy wait mwxq1234-abcd', verdict: 'safe_to_kill' };
