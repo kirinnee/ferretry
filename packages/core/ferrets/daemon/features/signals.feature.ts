@@ -79,10 +79,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         await service.stop(ferret, 'now', reason, { kind: end }, { kind: 'ferret', id: ferret });
         return true;
       }
-      // A done whose turn is over: the look and the stop in ONE hold of the queue every message is typed on.
+      // A done whose turn is over: the look and the stop in ONE hold of the queue every message is typed on. At once, as every done: a
+      // polite stop waits out its grace in that hold, and what the owner answers to the last words meanwhile would be refused.
       return await service.exclusive(ferret, async () => {
         if (!(await stands())) return false;
-        await service.stopHeld(ferret, 'polite', reason, { kind: end }, { kind: 'ferret', id: ferret });
+        await service.stopHeld(ferret, 'now', reason, { kind: end }, { kind: 'ferret', id: ferret });
         return true;
       });
     },
@@ -109,9 +110,14 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       const ferret = resolveFerret(reference);
       if (ferret !== undefined && request.kind === 'done' && (await f.late.doneSaid?.keep(ferret, request.message)))
         return await ferretSignals.view(reference);
+      const takeBack = async (): Promise<boolean> =>
+        ferret !== undefined &&
+        request.kind !== 'done' &&
+        (await f.late.doneSaid?.takeBack(ferret, `it said ${request.kind} after it`)) === true;
+      // A call for help writes nothing over what the row says of the done, so that goes first; a wait and long work do.
+      if (request.kind === 'help' && ferret !== undefined && (await takeBack())) await f.late.showDone?.(ferret, false);
       const said = await ferretSignals.signal(reference, request);
-      if (ferret !== undefined && request.kind !== 'done')
-        await f.late.doneSaid?.takeBack(ferret, `it said ${request.kind} after it`);
+      await takeBack();
       return said;
     },
   });

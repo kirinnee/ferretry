@@ -49,6 +49,19 @@ describe('what the owner wrote to this ferret', () => {
     });
   });
 
+  it('should count one that waited in the queue from the moment it was typed', async () => {
+    const typed = { acceptedAt: '2026-12-24T23:00:00.000Z', attemptAt: '2026-12-24T23:00:07.000Z' };
+    for (const fate of ['delivered', 'unaccounted'])
+      should((await pendingFor(parts([], [row({ ...typed, fate })]), FERRET)).owner).eql({
+        waits: false,
+        lastAt: typed.attemptAt,
+      });
+    // An attempt that typed nothing for good is no moment it reached the ferret.
+    should((await pendingFor(parts([], [row({ ...typed, fate: 'timed_out' })]), FERRET)).owner?.lastAt).equal(
+      typed.acceptedAt,
+    );
+  });
+
   it('should say that one of theirs waits, in the queue or typed and not sent', async () => {
     should((await pendingFor(parts([queued({ sender: 'human' })], []), FERRET)).owner?.waits).be.true();
     should((await pendingFor(parts([], [row({ fate: 'accepted' })]), FERRET)).owner?.waits).be.true();

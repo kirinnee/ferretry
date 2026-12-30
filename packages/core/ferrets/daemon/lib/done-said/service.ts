@@ -68,7 +68,8 @@ const after = (instant: string | undefined, ms: number): boolean => instant !== 
  *
  * It counts for the launch it was said in. THE OWNER'S OWN WORDS after it take it back (a message of theirs that waits in the
  * queue does not start a stopped ferret, so it is looked at before the stop); a ferret's letter never does, or a ferret in a
- * busy pack would never end. Declaring a wait, long work or a question takes it back too. A stop by anybody wins as always.
+ * busy pack would never end; only the last limit leaves a ferret alone that is still at work it was handed about then or later. Declaring
+ * a wait, long work or a question takes it back too. A stop by anybody wins as always.
  */
 export class DoneSaidService {
   readonly #kept = new Map<string, DoneSaid>();
@@ -109,12 +110,13 @@ export class DoneSaidService {
     return true;
   }
 
-  /** The ferret said something else about itself after its done. */
-  async takeBack(ferret: string, why: string): Promise<void> {
+  /** The ferret said something else about itself after its done. Whether there was one to take back. */
+  async takeBack(ferret: string, why: string): Promise<boolean> {
     await this.#load();
-    if (!this.#kept.has(ferret)) return;
+    if (!this.#kept.has(ferret)) return false;
     await this.#forget(ferret);
     await this.#tell(ferret, 'session.done_taken_back', { reason: why });
+    return true;
   }
 
   /** Its harness reported that a turn ended. */
@@ -131,7 +133,12 @@ export class DoneSaidService {
         const now = this.ports.nowMs();
         if (now < (this.#notBefore.get(ferret) ?? 0)) return;
         const live = this.ports.live(ferret);
-        if (live?.launch !== said.launch) return await this.#forget(ferret);
+        if (live?.launch !== said.launch) {
+          await this.#forget(ferret);
+          // The launch that runs now said nothing since (any word of its own takes the done back), so what stands on its row is this done's.
+          if (live !== undefined) await this.#show(ferret, false);
+          return;
+        }
         if (live.idle && now - Date.parse(said.at) >= DONE_IDLE_MS) return await this.#try(ferret, 'at-rest');
         if (now - Date.parse(said.since) >= DONE_LIMIT_MS) await this.#try(ferret, 'limit');
       }),
@@ -194,6 +201,17 @@ export class DoneSaidService {
     // An old one that another build let go on with new work is no done of this turn.
     if (why === 'at-rest' && this.ports.nowMs() - saidAt >= DONE_LIMIT_MS && after(mail.lastHandedAt, saidAt)) {
       await this.#forget(ferret);
+      return false;
+    }
+    // The limit ends a turn that will not end, never work the done said nothing of: handed over after it, or shortly before, for what
+    // is typed into a busy pane is read only once the command that said done has come back.
+    if (
+      why === 'limit' &&
+      after(mail.lastWorkAt, saidAt - DONE_LIMIT_MS) &&
+      (await this.ports.screen(ferret)) !== 'clear'
+    ) {
+      await this.#forget(ferret);
+      await this.#tell(ferret, 'session.done_taken_back', { reason: 'it was handed more work and is still at it' });
       return false;
     }
     // Not known whether the owner wrote: it waits, and the last limit bounds that.

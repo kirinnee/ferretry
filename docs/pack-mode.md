@@ -471,13 +471,17 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
   - **The turn's end** is the harness's own report (Claude's `Stop`, Codex's), believed once the pane stands at its prompt; for a harness
     with no report, or a report that got lost, the ferret seen at rest (looked at every 5 s). The look and the stop share the queue every message
     is typed on, so nobody types in between.
-  - **The last limit is ten minutes** from the first done. Then it ends at work too, and its history says why.
-  - **The owner's own words take it back** (typed to the ferret, or an answer on the agenda), also ones that still wait in the queue; so does another signal of the
-    ferret about itself. A ferret's letter does not, or a ferret in a busy pack would never end. It says done again when it is through.
+  - **The last limit is ten minutes** from the first done. Then a turn that goes on is ended too, and its history says why. Only work that was
+    handed to it after the done or in the ten minutes before, and that it is still at, is not cut: that done is put away, and it says done again when it is through.
+  - **The owner's own words take it back** (typed to the ferret, or an answer on the agenda), also ones that still wait in the queue
+    or that were written before the done and typed after it; so does another signal of the ferret about itself. A ferret's letter does not,
+    or a ferret in a busy pack would never end. It says done again when it is through.
   - Until then its row reads as declared work with the reason "it said done and ends when this turn is over", so nobody asks or nudges it.
   - It is kept in `state/ferrets/<ferret>/done-said.json`, counts for the launch it was said in, and outlives a restart of the daemon.
   - A ferret with no pane to look at has no turn's end to wait for: its done ends it at once.
   - A done said for it by its lead or the owner, and any other stop, ends it at once, as ever.
+  - **Known.** A letter it gets through before the ten minutes are over does not change its result: unless it says done anew, the words of its done stand.
+    A move or a Restart CLI in between drops the done. What the owner writes in the moment of the stop itself is refused, with its text kept to send again.
 - **A helper whose turn ended without done.** An idle helper is between turns, not finished, so a wait goes on. But a helper
   that forgot `fy signal done` would hold its lead until the deadline, so the wait itself tells the daemon that somebody
   waits (`POST /v1/ferrets/:ferretId/waited` with `{"forSeconds": 20}` on every poll: a lease that lives in memory and just

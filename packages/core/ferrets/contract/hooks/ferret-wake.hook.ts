@@ -37,7 +37,7 @@ export interface PendingFacts {
   readonly lastWorkAt?: Instant;
   /**
    * The owner's own messages alone: whether one is still to be typed, and when they last wrote one (accepted, whatever became
-   * of it). Absent: not known (the queue or the ledger could not be read in full), never "none".
+   * of it) or one of theirs was last typed, whichever is later. Absent: not known (the queue or the ledger could not be read in full), never "none".
    */
   readonly owner?: { readonly waits: boolean; readonly lastAt?: Instant };
 }

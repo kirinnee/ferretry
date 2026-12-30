@@ -185,6 +185,28 @@ describe('what takes a done back', () => {
     expect(w.finished.length).toBe(1);
   });
 
+  test('work handed to it after the done or shortly before, once the last limit comes and it is still at it', async () => {
+    const at10 = async (mail: PendingFacts, screen: ScreenFact) => {
+      const { w, start } = world();
+      const service = start();
+      await service.keep('kid', 'old words');
+      Object.assign(w, { mail, screen, now: DONE_LIMIT_MS });
+      await service.tick();
+      return [w.finished.length, w.file !== undefined, w.told.at(-1), w.shown.at(-1)];
+    };
+    const more: PendingFacts = { ...QUIET, lastHandedAt: at(4_000), lastWorkAt: at(4_000) };
+    const lives = [0, false, 'session.done_taken_back', false];
+    expect(await at10(more, 'busy')).toEqual(lives);
+    expect(await at10(more, 'unknown')).toEqual(lives);
+    // Typed while the command that said done still ran: it is read after that.
+    expect(await at10({ ...QUIET, lastWorkAt: at(-3_000) }, 'busy')).toEqual(lives);
+    // Through with it and its report lost; nothing new, only a question of Ferretry's; work from long before: each ends.
+    const ends = [1, false, 'session.done_said', true];
+    expect(await at10(more, 'clear')).toEqual(ends);
+    expect(await at10({ ...QUIET, lastHandedAt: at(4_000) }, 'busy')).toEqual(ends);
+    expect(await at10({ ...QUIET, lastWorkAt: at(-DONE_LIMIT_MS) }, 'busy')).toEqual(ends);
+  });
+
   test('a mailbox that cannot say whether the owner wrote keeps the ferret, until the last limit', async () => {
     const { w, start } = world();
     const service = start();
@@ -201,8 +223,8 @@ describe('what takes a done back', () => {
     const { w, start } = world();
     const service = start();
     await service.keep('kid', undefined);
-    await service.takeBack('kid', 'it said waiting after it');
-    await service.takeBack('kid', 'said twice');
+    expect(await service.takeBack('kid', 'it said waiting after it')).toBe(true);
+    expect(await service.takeBack('kid', 'said twice')).toBe(false);
     await service.turnEnded('kid');
     expect(w.finished.length).toBe(0);
     expect(w.told).toEqual(['session.done_said', 'session.done_taken_back']);
@@ -231,6 +253,8 @@ describe('what takes a done back', () => {
       w.live = { launch: 2, idle: true };
       await service[look]('kid');
       expect([w.finished.length, w.file]).toEqual([0, undefined]);
+      // Its row no longer says that it ends when this turn is over.
+      expect(w.shown).toEqual([true, false]);
     }
   });
 });

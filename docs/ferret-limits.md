@@ -671,7 +671,7 @@ nixpkgs-built Claude, `nix develop` shells, a subagent or ACP agent, the Codex T
   it there. Without that group a Stop ends what stands below the ferret's agent, and what that starts while the Stop is on. A program that had
   detached itself before (`setsid`, and its parent ended), or one started during the Stop whose parent ended at once, stands nowhere a Stop can look.
   A ferret without a window meets this more often: the shell of each of its commands ends with the command. A ferret's own done is the
-  exception: what stands below it at that moment is noted and ended with it, unless the daemon was restarted in between.
+  exception: what stands below it at that moment is noted and ended with it, unless the daemon was restarted in between; when the done is taken back, a later stop ends it.
 - **One Stop for every kind.** A ferret in a terminal window (Claude Code, Codex) and one whose agent speaks over a pipe (Antigravity, Copilot, Kiro,
   OpenCode, dsh, the built-in agent and every other ACP agent) end by the same rule, the same guards and the same words when something still runs.
 - **A done ends the turn's programs with it.** A ferret's own `fy signal done` is taken at once and carried out as a Stop when its turn is over

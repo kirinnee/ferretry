@@ -88,6 +88,8 @@ export async function pendingFor(parts: () => MailboxParts, ferret: FerretId): P
     const ownQueued = queued.filter(({ from, by, sender }) => isOwners({ from, by, senderKind: sender }));
     const lastAt = newest([
       ...ownSends.map(row => Date.parse(row.acceptedAt)),
+      // One that waited in the queue reached the ferret when it was typed, long after it was written.
+      ...ownSends.filter(wasTyped).map(typedAt),
       ...ownQueued.map(message => Date.parse(message.enqueuedAt)),
     ]);
     return {

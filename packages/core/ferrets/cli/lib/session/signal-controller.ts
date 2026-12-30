@@ -80,7 +80,8 @@ export class SignalSessionController {
 /** A ferret's own done: it goes on until its turn is over, so it can still read what its commands answered. */
 const DONE_TAKEN =
   'done taken: you are stopped when this turn is over, with whatever you still run. Read first what your commands answered: ' +
-  'what was refused there is not done. Put it right and say done again. A message from the owner takes the done back.';
+  'what was refused there is not done. Put it right and say done again. A message from the owner takes the done back; ' +
+  'when you are handed more work first, say done again once it is through. A turn that goes on is ended after ten minutes.';
 
 function optionalText(value: string | undefined): string | undefined {
   const trimmed = value?.trim();

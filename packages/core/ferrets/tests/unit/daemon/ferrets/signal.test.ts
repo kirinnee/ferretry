@@ -69,6 +69,23 @@ describe('signal done', () => {
     await h.stop();
   });
 
+  test('its stop waits out no grace: an answer to its last words is not kept behind the stop', async () => {
+    const asked: string[] = [];
+    class Harness extends FakeHarness {
+      override async stop(...[ferret, handle, runner, how]: Parameters<FakeHarness['stop']>) {
+        asked.push(how);
+        await super.stop(ferret, handle, runner, how);
+      }
+    }
+    const h = await host([], { harness: new Harness(), runner: new FakeRunner() });
+    const id = await started(h);
+    await say(h, id, { kind: 'done' }, id);
+    expect(asked).toEqual([]);
+    await turnEnds(h, id);
+    expect(asked).toEqual(['now']);
+    await h.stop();
+  });
+
   test('R-0371 a ferret that said done is finished; one the owner stopped, or that resumed, is not', async () => {
     const h = await running();
     const finished = await started(h, { name: 'aniya' });
@@ -200,6 +217,17 @@ describe('signal help', () => {
       ['interaction.question', 'which database?'],
       ['interaction.help', 'which database?'],
     ]);
+    await h.stop();
+  });
+
+  test('a call for help after a done takes it back, and the row no longer says that it ends', async () => {
+    const h = await running();
+    const id = await started(h, { mode: 'interactive' });
+    await say(h, id, { kind: 'done' }, id);
+    expect(JSON.stringify(await summary(h, id))).toContain('it said done');
+    expect((await say(h, id, { kind: 'help', message: 'which database?' }, id)).status).toBe(200);
+    expect(JSON.stringify(await summary(h, id))).not.toContain('it said done');
+    expect(history(h, id).map(event => event.type)).toContain('session.done_taken_back');
     await h.stop();
   });
 
