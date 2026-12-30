@@ -10,7 +10,6 @@ import {
   PageCoveredProvider,
   publishRequestFeed,
   REQUEST_WAITS,
-  RequestBody,
   RequestButtons,
   type RequestCard,
   RequestHere,
@@ -571,45 +570,6 @@ describe('the row of answers', () => {
     const yes = page.find('[data-yes]') as HTMLElement;
     expect(yes.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING).toBeGreaterThan(0);
   });
-
-  /** A kind with a yes and a No. */
-  const twoAnswers = () =>
-    cardOf({
-      render: ({ onDone }) => (
-        <RequestButtons>
-          <>
-            <button data-yes="" onClick={() => answered.push('yes')} type="button">
-              Allow
-            </button>
-            <button
-              data-no=""
-              onClick={() => {
-                answered.push('no');
-                onDone();
-              }}
-              type="button"
-            >
-              No
-            </button>
-          </>
-        </RequestButtons>
-      ),
-    });
-  const docked = () =>
-    here({}, () => <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>);
-
-  /** The window's card; `next` puts another version in its place. */
-  const inWindow = async () => {
-    let next = (_card: RequestCard): void => undefined;
-    const Shown = ({ at }: { readonly at: HTMLElement | null }) => {
-      const [card, setCard] = useState<RequestCard>(twoAnswers());
-      next = setCard;
-      const nothing = () => undefined;
-      return <RequestBody buttonsAt={at} card={card} live onDone={nothing} onRefresh={nothing} surface="window" />;
-    };
-    const page = await here({}, () => <Dock>{place => <Shown at={place} />}</Dock>);
-    return { ...page, next: (card: RequestCard) => next(card) };
-  };
 
   it('is nowhere while that place is not on the page yet', async () => {
     list([cardOf()]);
