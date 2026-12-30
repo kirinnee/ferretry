@@ -6,8 +6,9 @@
  *   one to three plain answers (`plainAnswers`, the rule of the item's own page).
  * - A press goes out the item page's own way (`use-give-answer.ts`), under the version that was drawn. A question that changed meanwhile is refused by
  *   the machine and stands here anew; nothing is sent a second time by itself.
- * - THE BOX IS NOT PART OF IT: words, files and a place in it are a message to the ferret. They never go with an answer, and stay where they are.
- *   The buttons take neither the focus nor the caret from it, and there is no key and no swipe that answers.
+ * - WHAT STANDS IN THE BOX GOES WITH THE ANSWER (the owner, 2026-12-29: "pressing any options should include the composer text"), files too, and a
+ *   line says so before the press. An answer that is not taken puts the words back. The buttons take neither the focus nor the caret from the box,
+ *   and there is no key and no swipe that answers.
  * - THE BOX COMES FIRST: where the box and the answers do not both fit (a low screen, long answers, a file in the box), the answers fold away until
  *   they do (`useFootFull`), and the question's line leads to them.
  */
@@ -21,11 +22,14 @@ import { useFootFull } from '../../hooks/use-foot-room.ts';
 import { useAskedAnew } from '../../hooks/use-asked-anew.ts';
 import { useFresh } from '../../hooks/use-fresh.ts';
 import { useGiveAnswer } from '../../hooks/use-give-answer.ts';
+import { forgetKept, peekKept } from '../../hooks/use-kept.ts';
 import { useMayAnswer } from '../../hooks/use-may-answer.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { choiceSent, NOT_SURE, refusedLine } from '../../lib/answer-words.ts';
 import { askAnswers } from '../../lib/ask-answer.ts';
+import { answerWordsKey } from '../../lib/ask-answers.ts';
 import { plainTitle, recommendedOf } from '../../lib/ask-view.ts';
+import { boxHolds, boxWords, emptyBoxOf, tooLong, withWords } from '../../lib/box-words.ts';
 import { actsWait, itemActsOf } from '../../lib/item-acts.ts';
 import { toneOf } from '../../lib/item-cards.ts';
 import { askedOf, itemPageOf } from '../../lib/item-page.ts';
@@ -91,9 +95,9 @@ function Rested({ children }: { readonly children: ReactNode }) {
   );
 }
 
-const STAYS: Readonly<Record<Exclude<InBox, undefined>, string>> = {
-  words: 'What you typed stays in the box.',
-  more: 'What is in the box stays there.',
+const GOES: Readonly<Record<Exclude<InBox, undefined>, string>> = {
+  words: 'Your words go with your answer.',
+  more: 'What is in the box goes with your answer.',
 };
 
 function Answers({
@@ -119,6 +123,9 @@ function Answers({
   const round = useAgendaRound(runtime, row.id, agenda, `${turn}:${shown?.version ?? 0}`);
   useEffect(() => runtime.onBack?.(() => setTurn(last => last + 1)), [runtime]);
   const ready = agenda && round.kind === 'ready' ? round.round : undefined;
+  const daemon = runtime.connection.daemonId;
+  const wordsKey = answerWordsKey(daemon, row.id);
+  const chatBox = () => composerQuoteTarget(daemonFerretScope({ daemonId: daemon }, ferret));
   const { phase, pressed, sending, away, giving, act, reply } = useGiveAnswer({
     runtime,
     id: row.id,
@@ -131,6 +138,19 @@ function Answers({
       setTurn(last => last + 1);
     },
     inSight: !usePageCovered(),
+    words: {
+      went: said => emptyBoxOf(chatBox(), true, said),
+      landed: () => undefined,
+      back: () => {
+        const kept = peekKept(runtime.store, wordsKey);
+        const box = chatBox();
+        // With no box to put them in they stay kept with the item, whose page shows them.
+        if (kept === '' || box === null) return;
+        const now = box.draft().trim();
+        if (now !== kept) box.replaceDraft(now === '' ? kept : `${kept}\n\n${now}`, { focus: false });
+        forgetKept(runtime.store, wordsKey);
+      },
+    },
   });
   const wrong = phase.kind === 'refused' ? phase.message : phase.kind === 'sent' && phase.maybe ? NOT_SURE : undefined;
   const title = plainTitle(shown?.title ?? row.title);
@@ -154,15 +174,16 @@ function Answers({
       (ready !== undefined && !roundIsOpen(ready)),
     sending: phase.kind === 'sending',
   });
-  const press = (send: () => Promise<void>): void => {
+  const press = (send: (said: string) => Promise<void>): void => {
     if (giving.current) return;
-    const held = anew.holds();
+    const said = boxWords(chatBox(), true);
+    const held = anew.holds() ?? boxHolds(chatBox(), true) ?? tooLong(said, true);
     if (held !== undefined) {
       onRefused({ title, message: held });
       return;
     }
     onBusy(true);
-    void send().finally(() => onBusy(false));
+    void send(said).finally(() => onBusy(false));
   };
   const answers = shown === undefined || agenda ? [] : askAnswers(shown);
   const details = new Map((shown?.options ?? []).map(option => [option.label, option.description]));
@@ -177,9 +198,9 @@ function Answers({
           label: answer.label,
           detail: details.get(answer.label),
           recommended: answer.label === recommended.label,
-          onPress: () => press(() => act(answer.key, answer.body(''), {}, choiceSent(answer.label))),
+          onPress: () => press(said => act(answer.key, answer.body(said), { said }, choiceSent(answer.label))),
         }))
-      : roundChoices(ready, picked => press(() => reply(ready, picked, {})));
+      : roundChoices(ready, picked => press(said => reply(ready, withWords(picked, said), { said })));
   const mayAnswer = useMayAnswer();
   const hidden =
     !mayAnswer ||
@@ -238,7 +259,7 @@ function Answers({
       </button>
       <div className="fy-chat-answers__part" data-folded={full ? '' : undefined}>
         <div className="fy-chat-answers__content" ref={content}>
-          <Stays at={at} daemon={runtime.connection.daemonId} ferret={ferret} />
+          <Goes at={at} daemon={daemon} ferret={ferret} />
           {/* Back from being folded they are new again: the finger that made the room is still on the screen. */}
           <Rested key={`${shown.version}:${ready?.etag ?? ''}:${full}`}>
             <DockAnswers choices={choices} disabled={sending} pressed={sending ? pressed : null} />
@@ -249,7 +270,7 @@ function Answers({
   );
 }
 
-function Stays({
+function Goes({
   at,
   daemon,
   ferret,
@@ -260,8 +281,8 @@ function Stays({
 }) {
   const inBox = useInBox(at, daemon, ferret);
   return inBox === undefined ? null : (
-    <p className="fy-chat-answers__stays" data-box-stays={inBox}>
-      {STAYS[inBox]}
+    <p className="fy-chat-answers__goes" data-box-goes={inBox}>
+      {GOES[inBox]}
     </p>
   );
 }
