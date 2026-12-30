@@ -69,6 +69,7 @@ import {
   cap,
   formerPath,
   GithubFileSchema,
+  PullsFileSchema,
   AnswersFileSchema,
   SweepFileSchema,
   TOPIC_TASKS_SLOT,
@@ -119,6 +120,19 @@ const ANSWERS = defineState({
   store: 'json',
   format: 1,
   schema: AnswersFileSchema,
+});
+/** What the look at the pull requests keeps between two looks: since when something is so, and who follows what. */
+const PULLS = defineState({
+  name: 'pulls',
+  path: 'pulls.json',
+  store: 'json',
+  onDamaged: {
+    narrower:
+      'what is true of a pull request is found again at the next look; nobody follows one until it says so again',
+  },
+  maxBytes: 3 * 1024 * 1024,
+  format: 1,
+  schema: PullsFileSchema,
 });
 const GITHUB = defineState({ name: 'github', path: 'github.json', store: 'json', format: 1, schema: GithubFileSchema });
 /** Each ferret's own recorded work mode (`state/board/modes.json`); a recorded value always wins over "on". */
@@ -435,6 +449,40 @@ export default definePlugin({
         audit: { record: TASK_ACTED_AUDIT },
         guard: taskText,
         naturallyIdempotent: KEYED,
+      }),
+      // What its lead says is to happen once its pull requests are merged (`fy task on-merge`): the lead's own word, as a stage move is.
+      route('POST /v1/board/tasks/:taskId/on-merge', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      // Which pull requests a ferret follows: its own list, for itself alone.
+      route('GET /v1/board/follows', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: read,
+        guard: { none: 'addresses of pull requests the calling ferret named itself' },
+      }),
+      route('POST /v1/board/follows', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        audit: read,
+        guard: { none: 'addresses of pull requests the calling ferret named itself' },
+        naturallyIdempotent: 'one row for each ferret and pull request: the same again changes nothing',
+      }),
+      route('POST /v1/board/follows/end', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        audit: read,
+        guard: { none: 'addresses of pull requests the calling ferret named itself' },
+        naturallyIdempotent: 'one that is ended is not there to end again',
       }),
       // The owner's disposition of a stop the rounds made (more rounds, a new spec, drop it): his alone, so a ferret never reaches it.
       route('POST /v1/board/tasks/:taskId/hold', {
@@ -1178,6 +1226,39 @@ export default definePlugin({
           { flag: '--override <why>', help: 'owner only: let it advance although the dependency is not done' },
         ],
       }),
+      verb('task on-merge', {
+        summary: 'say before where a task goes once its pull requests are merged (its lead alone)',
+        args: [
+          { name: 'id', help: 'the task id: &F21 (or F21)' },
+          { name: 'to', help: 'the stage it goes to: built, proven, done …', optional: true },
+        ],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--from <stage>', help: 'only when it stands there then (default: where it stands now)' },
+          { flag: '--pr <url>', help: 'when this one is merged, whatever the others do (default: the last open one)' },
+          { flag: '--off', help: 'take it back' },
+        ],
+      }),
+      verb('notice follow', {
+        summary: 'hear of a pull request, also of one on no task; with no address: what you follow',
+        args: [
+          { name: 'pr-url', help: 'the pull request, https://github.com/<owner>/<repo>/pull/<n>', optional: true },
+        ],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--on <events>', help: 'merged,closed,checks,review,comment (default: the first three)' },
+        ],
+      }),
+      verb('notice unfollow', {
+        summary: 'follow a pull request no more',
+        args: [{ name: 'pr-url', help: 'the pull request, https://github.com/<owner>/<repo>/pull/<n>' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+        ],
+      }),
       verb('task undepend', {
         summary: 'remove a dependency',
         args: [
@@ -1428,6 +1509,7 @@ export default definePlugin({
       REVIEWS,
       LOOPS,
       GITHUB,
+      PULLS,
       PLANNING_SKILL,
       MODES,
       DesignsDbFile,

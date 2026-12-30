@@ -14,6 +14,7 @@ import {
   WORK_LANES,
   workLaneName,
   writtenProgressParts,
+  onMergeWords,
 } from '../../contract/index.ts';
 import { livePrs, prHistory } from '../../contract/pr-selection.ts';
 
@@ -275,6 +276,7 @@ export function renderTask(task: TaskView, children: readonly TaskView[], names:
     ...(task.links.branch === null ? [] : [`branch  ${task.links.branch}`]),
     ...task.links.commits.map(commit => `commit  ${commit}`),
     ...task.links.docs.map(doc => `doc     ${doc}`),
+    ...(task.links.onMerge === undefined ? [] : [`merge   ${onMergeWords(task.links.onMerge)}`]),
   ];
   if (linkRows.length > 0) lines.push(...section('Links', linkRows.join('\n')));
   if (task.files.length > 0) lines.push(...section('Files', task.files.join('\n')));

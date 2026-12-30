@@ -4,7 +4,7 @@
  * renderer (`taskProse`), so references and code read the same everywhere on a task.
  */
 
-import { type TaskView, formatTaskRef } from '../../../contract/index.ts';
+import { type TaskView, formatTaskRef, onMergeWords } from '../../../contract/index.ts';
 import { taskNumberFacts } from '../../lib/number-facts.ts';
 import { prHistory } from '../../../contract/pr-selection.ts';
 import { type ProseTerm, WorkProse } from '@ferretry/app';
@@ -337,10 +337,11 @@ export function LinksSection({
   /** The project's repo order (`owner/name`, first merges first), so a many-repo card lists its PRs the way they merge. */
   readonly repoOrder?: readonly string[];
 }) {
-  const { branch, docs } = task.links;
+  const { branch, docs, onMerge } = task.links;
   const prs = prsInMergeOrder(prHistory(task), repoOrder);
   const setLine = prSetLine(prs);
-  const empty = prs.length === 0 && branch === null && docs.length === 0 && task.shippedIn === null;
+  const empty =
+    prs.length === 0 && branch === null && docs.length === 0 && onMerge === undefined && task.shippedIn === null;
   if (empty) return <p className="fy-board-detail__quiet">No PR, branch or doc linked yet.</p>;
   return (
     <ul className="fy-board-detail__list" data-kind="links">
@@ -367,6 +368,7 @@ export function LinksSection({
           </li>
         );
       })}
+      {onMerge === undefined ? null : <li data-kind="on-merge">{onMergeWords(onMerge)}</li>}
       {task.shippedIn === null ? null : (
         <li data-kind="shipped">
           Shipped in <strong>{task.shippedIn.version}</strong>
