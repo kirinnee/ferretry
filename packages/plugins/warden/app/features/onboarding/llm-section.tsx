@@ -33,7 +33,7 @@ export const startingDraft = (accounts: readonly PickerAccount[], dailyUsd: numb
 };
 
 /** Moves to another account: its suggested small model comes with it. */
-export const withAccount = (draft: LlmDraft, accounts: readonly PickerAccount[], agent: string): LlmDraft => {
+const withAccount = (draft: LlmDraft, accounts: readonly PickerAccount[], agent: string): LlmDraft => {
   const account = accounts.find(candidate => candidate.wrapper === agent);
   return { ...draft, agent, model: account === undefined ? '' : (suggestSmallModel(account.models) ?? '') };
 };

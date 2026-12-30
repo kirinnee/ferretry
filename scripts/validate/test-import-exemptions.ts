@@ -315,8 +315,17 @@ const ROWS: readonly Row[] = [
       '@ferretry/plugin-lessons',
       '@ferretry/plugin-shells',
       '@ferretry/plugin-voice',
-      '@ferretry/plugin-warden',
     ].includes(toPkg.name) &&
+    (to === 'app' || to === 'tests'),
+
+  // The Warden's page picture: the page is drawn inside Onboarding's own frame (its footer, its scroll box) over fixed fake data, because
+  // a field that is "in sight" only means something above the real footer. One named scene file of Onboarding may reach the Warden's page
+  // and the fakes its own tests stand on.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-onboarding' &&
+    inside(edge) === 'tests/integration/app/fixtures/warden-step-scene.tsx' &&
+    toPkg.name === '@ferretry/plugin-warden' &&
     (to === 'app' || to === 'tests'),
 
   // THIRD EXEMPTION: Gate's loosening judge decides what a remote device's import may put into effect, and the proof that one

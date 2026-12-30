@@ -43,12 +43,12 @@ A plugin that is off leaves its place empty and the page closes over it.
 ## The Warden offer
 
 A machine with no ANSWER of a person on record for the Warden's first-run page gets ONE quiet line in "Needs you": "Want the Warden to work
-harder?", with a Look button that opens the same page the setup rail draws (three cards, a masked Jev key row, an LLM account and daily limit),
+harder?", with a Look button that opens the same page the setup rail draws (three choices, a masked Jev key row, an LLM account and daily limit),
 as a window with two ways out: Save and No thanks. The record is `state/warden/setup-answer.json` (`saved`, `skipped` or `declined`; no file,
 or a file the machine could not read, is "not answered" and an unreadable one shows nothing, never a loop of offers). It outlives restarts and
 updates, so No is remembered. `warden.yaml` is NOT the answer: the setup's own default writes it too, so machines set up before this page was
 asked, and machines whose file a default wrote, get the offer once. Warden's panel (`warden.warden-needs`) counts the line in what it says to
-the page and says `reading` while the record is being read. The setup's closing page carries the same offer as one card (subject
+the page and says `reading` while the record is being read. The setup's closing page carries the same offer as one box (subject
 `warden.offer` of the `onboarding.step` slot) so Express keeps its one press: nothing that costs money is chosen for anyone.
 
 ## The tools line

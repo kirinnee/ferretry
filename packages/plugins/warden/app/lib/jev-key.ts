@@ -10,7 +10,7 @@ import { WARDEN_JEV_KEY_REFERENCE } from '../../contract/jev-key.ts';
 import type { WardenConfigView } from '../wire.ts';
 
 /** The name the Jev key is filed under: the one `warden.yaml` names as `${secret:JEV_API_KEY}`. */
-export const JEV_SECRET_NAME = WARDEN_JEV_KEY_REFERENCE.slice('${secret:'.length, -1);
+const JEV_SECRET_NAME = WARDEN_JEV_KEY_REFERENCE.slice('${secret:'.length, -1);
 
 /** Where the key stands. `not_named`: stored, but `warden.yaml` does not name it, so nothing is spent. `unknown`: it could not be read. */
 export type JevStored = 'set' | 'missing' | 'not_named' | 'unknown';

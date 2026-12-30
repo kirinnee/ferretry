@@ -13,11 +13,11 @@ import type { JevStored } from '../../lib/jev-key.ts';
 import { ActionButton } from '../../ui.ts';
 
 /** What leaves the machine when Jev is on: the words of the settings page, which are true (see `wardenPrivacyNote`). */
-export const JEV_SENDS =
+const JEV_SENDS =
   'Only for a ferret that looks stuck: the last lines of its screen and a short note from the Warden go to TypeSafe AI (Jev), with every stored secret masked. Nothing else goes.';
 
 /** Where a key comes from, in one line. */
-export const JEV_WHERE = 'Get a Jev key from TypeSafe AI.';
+const JEV_WHERE = 'Get a Jev key from TypeSafe AI.';
 
 export interface JevKeyFieldProps {
   readonly stored: JevStored;
