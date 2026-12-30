@@ -86,19 +86,8 @@ const NAME_LENGTH = 60;
 
 /** The box's own words on the Warden's page. */
 const THE_BOX = '"Stop its background jobs if they are in the way"';
-
-/**
- * A page of Settings named in a line, as the way to it: a link of this app to that page of THIS computer (`/d/<id>/settings/…`, the same address
- * form the sign-in request uses), or the plain words where the computer's id is not known.
- */
-const settingsWay = (page: 'Logins' | 'Warden', machine: string | undefined): string =>
-  machine === undefined
-    ? `Settings › ${page}`
-    : `[Settings › ${page}](/d/${encodeURIComponent(machine)}/settings/${page.toLowerCase()}${page === 'Logins' ? '/logins' : ''})`;
-const jobsHoldWay = (machine: string | undefined): string =>
-  `To change that, open ${settingsWay('Warden', machine)} and tick ${THE_BOX}.`;
-const jobsStopWay = (machine: string | undefined): string =>
-  `To let them hold a move, open ${settingsWay('Warden', machine)} and untick ${THE_BOX}.`;
+const JOBS_HOLD_WAY = `To change that, open Settings › Warden and tick ${THE_BOX}.`;
+const JOBS_STOP_WAY = `To let them hold a move, open Settings › Warden and untick ${THE_BOX}.`;
 const SMALL = ['no', 'one', 'two', 'three', 'four', 'five'];
 const jobsStopped = (minutes: number): string =>
   `Background jobs that hold a move are stopped after ${SMALL[minutes] ?? String(minutes)} minute${minutes === 1 ? '' : 's'}`;
@@ -121,15 +110,9 @@ function allowedLogins(rows: readonly MovesRow[]) {
 /**
  * What the line says, or `undefined` where there is nothing to say: no login that nobody answered for has another allowed one to swap with. `from` is when
  * the moves begin; absent on a computer set up fresh, where nothing was switched off before either. `jobs` adds what
- * becomes of the background jobs in the way: they still hold a move, or they are stopped. `machine` is this computer's id: with it the pages of
- * Settings that the line names are links to them.
+ * becomes of the background jobs in the way: they still hold a move, or they are stopped.
  */
-export function movesAllowedWords(
-  rows: readonly MovesRow[],
-  from?: number,
-  jobs?: JobsSaid,
-  machine?: string,
-): LoginWords | undefined {
+export function movesAllowedWords(rows: readonly MovesRow[], from?: number, jobs?: JobsSaid): LoginWords | undefined {
   const { allowed, swaps } = allowedLogins(rows);
   const unanswered = allowed.filter(row => row.moves === 'unset' && row.place?.includes(` ${ALONE}`) !== true);
   const now = unanswered.filter(swaps);
@@ -152,12 +135,12 @@ export function movesAllowedWords(
         ? []
         : ['The same holds for these, once there is another login for them to swap with:', ...named(later)]),
       ...(from === undefined ? [] : ['If you had switched one off before, switch it off once more.']),
-      `To keep a login out, for example one of a company, open it in ${settingsWay('Logins', machine)} and turn off "Allow automatic moves".`,
+      'To keep a login out, for example one of a company, open it in Settings › Logins and turn off "Allow automatic moves".',
       ...(jobs === undefined
         ? []
         : jobs.says === 'no'
-          ? [`Background jobs still hold a move on this computer. ${jobsHoldWay(machine)}`]
-          : [`${jobsStopped(jobs.minutes)}, also from then on. ${TOLD_HOW} ${jobsStopWay(machine)}`]),
+          ? [`Background jobs still hold a move on this computer. ${JOBS_HOLD_WAY}`]
+          : [`${jobsStopped(jobs.minutes)}, also from then on. ${TOLD_HOW} ${JOBS_STOP_WAY}`]),
     ].join('\n'),
   };
 }
@@ -166,18 +149,18 @@ export function movesAllowedWords(
  * The same quiet line with the jobs alone: every login was answered for, or the logins were named before. Nothing where no ferret can move
  * by itself: the jobs then hold nothing.
  */
-export function jobsWords(rows: readonly MovesRow[], jobs: JobsSaid, machine?: string): LoginWords | undefined {
+export function jobsWords(rows: readonly MovesRow[], jobs: JobsSaid): LoginWords | undefined {
   const { allowed, swaps } = allowedLogins(rows);
   if (!allowed.some(swaps)) return undefined;
   if (jobs.says === 'unset')
     return {
       subject: 'Background jobs no longer hold a move',
       why: `Nothing to do. ${jobsStopped(jobs.minutes)}. ${TOLD_HOW}`,
-      context: `This begins ${zonedWords(jobs.from, ZONE)}. ${jobsStopWay(machine)}`,
+      context: `This begins ${zonedWords(jobs.from, ZONE)}. ${JOBS_STOP_WAY}`,
     };
   return {
     subject: 'Background jobs still hold a move',
     why: 'Nothing to do. The Warden may move a ferret to another login, but not stop its background jobs: your settings say no, so the ferret waits.',
-    context: jobsHoldWay(machine),
+    context: JOBS_HOLD_WAY,
   };
 }
