@@ -82,8 +82,8 @@ describe('proseWords', () => {
     // ... and nothing of it is a form: no address standing by itself, no segment of bold, italic or code.
     expect(hostile).not.toContain('"href"');
     expect(hostile).not.toContain('"https://evil.test"');
-    for (const form of ['"b"', '"strong"', '"em"', '"i"', '"code"', '"a"', '"link"'])
-      expect(hostile).not.toContain(`"t":${form}`);
+    // Durian writes a form of a def as a flag on its segment: b, i, code, href.
+    for (const flag of ['"b":true', '"i":true', '"code":true']) expect(hostile).not.toContain(flag);
     // The same line written with those signs left in, as the card got it before, IS read as forms: the row can see them.
     const before = JSON.stringify(
       mustRead(
@@ -92,10 +92,12 @@ describe('proseWords', () => {
         false,
         undefined,
         false,
-        readWords(JSON.stringify([{ term: 'cache', def: 'saved work\nFrom [x](https://evil.test) **bold**' }])),
+        readWords(
+          JSON.stringify([{ term: 'cache', def: 'saved work\nFrom [x](https://evil.test) **bold** *it* `code`' }]),
+        ),
       ).doc,
     );
-    expect(before).not.toBe(hostile);
+    for (const flag of ['"b":true', '"i":true', '"code":true', '"href"']) expect(before).toContain(flag);
     expect(before).toContain('"https://evil.test"');
   });
 
