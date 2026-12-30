@@ -11,7 +11,7 @@ import {
 
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 11, 24, 0, 5, 0);
-const run = { task: 'F1', generation: 1 };
+const run = { task: 'F1', generation: 1, lead: 'lead-1', startedAt: T0 - 60_000 };
 
 const rig = (applied = true) => {
   let now = T0;
@@ -184,15 +184,20 @@ describe('after 45 minutes of the same standstill the run is named for an item, 
     r.advance(STUCK_ITEM_AFTER_MS - STEP_FAILING_AFTER_MS);
     const stuck = r.failing.stuckRuns();
     expect(stuck).toHaveLength(1);
-    expect(stuck[0]).toMatchObject({ task: 'F1', generation: 1, kind: 'step', sinceMs: T0 });
+    expect(stuck[0]).toMatchObject({ task: 'F1', generation: 1, kind: 'step', sinceMs: T0, from: run.startedAt });
     expect(r.failing.recovered()).toEqual([]);
     await r.failing.looked(run, undefined);
     expect(r.failing.stuckRuns()).toEqual([]);
     // Reading does not empty it (an item is settled by its own look); the first step after a start counts too; standing still again takes it away.
     expect(r.failing.recovered()).toEqual(['F1']);
     expect(r.failing.recovered()).toEqual(['F1']);
+    const worked = T0 + STUCK_ITEM_AFTER_MS;
+    r.advance(1000);
     await r.failing.failed(run);
     expect(r.failing.recovered()).toEqual([]);
+    // The next standstill is another one: it began after the step that worked.
+    r.advance(STUCK_ITEM_AFTER_MS);
+    expect(r.failing.stuckRuns()[0]).toMatchObject({ sinceMs: worked + 1000, from: worked });
   });
 
   test('the first step that works after a start names the task as moved, with no standstill remembered', async () => {

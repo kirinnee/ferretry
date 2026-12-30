@@ -105,6 +105,11 @@ describe('what Loops has to say about a ferret’s work', () => {
     // The other kind has nothing to say, and takes away only its own.
     await w.looks('loop-result', [], 1);
     expect((await w.stands()).toRead).toHaveLength(1);
+    // After a restart Loops has not seen it long enough to know: nothing is over by that.
+    await w.base.board().say?.('loop-stuck', [], () => true);
+    expect((await w.stands()).toRead).toHaveLength(1);
+    await w.looks('loop-stuck', [], 1);
+    expect((await w.stands()).toRead).toEqual([]);
     await w.base.host.stop();
   });
 });
