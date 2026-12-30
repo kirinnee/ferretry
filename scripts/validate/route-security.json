@@ -1694,6 +1694,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/board/follows",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/board/history",
       "minimum": "operator",
       "caller": "any",
@@ -7792,6 +7800,36 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/board/follows",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/board/follows/end",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/board/skip",
       "minimum": "operator",
       "caller": "any",
@@ -8019,6 +8057,22 @@
       "key": "POST /v1/board/tasks/:taskId/hold",
       "minimum": "operator",
       "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/board/tasks/:taskId/on-merge",
+      "minimum": "operator",
+      "caller": "any",
       "capability": {
         "capability": "fleet",
         "axis": "use"
