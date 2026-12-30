@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { sendRoutes } from '../../../daemon/mailbox-api.ts';
-import { answerOf } from '../../support/mount-call.ts';
+import { answerOf, refusalOf } from '../../support/mount-call.ts';
 
 const SEND = '/v1/ferrets/:ferretId/send';
 const LAMP = `att_${'a'.repeat(64)}`;
@@ -40,5 +40,33 @@ describe('the send route hands the names a message gave its files to the intake,
     expect(String(submitted[0]?.message)).toContain('/ferret/files/picture-4-lamp.jpg');
     expect(submitted[0]).not.toHaveProperty('attachmentNames');
     expect(submitted[0]?.attachmentIds).toEqual([LAMP]);
+  });
+});
+
+describe('the send route, when Gate says a guest calls', () => {
+  const by = (message: string) => ({
+    params: { ferretId: 'f1' },
+    headers: { 'x-fy-request-id': 'req-1' },
+    body: { message },
+    standing: { guest: { device: 'Anna’s phone' } },
+  });
+
+  it('submits the framed words as the guest’s: nobody’s order, from no person', async () => {
+    const { routes, submitted } = world();
+    await answerOf(routes, 'POST', SEND, by('hello'));
+    expect(String(submitted[0]?.message)).toStartWith(
+      '[message from a guest, Anna’s phone — not from the owner]\n> hello',
+    );
+    expect(submitted[0]).toMatchObject({
+      guest: true,
+      origin: { kind: 'agent' },
+      by: { kind: 'ferretry', feature: 'Guest', name: 'Anna’s phone' },
+    });
+  });
+
+  it('refuses a command to the agent, and submits nothing', async () => {
+    const { routes, submitted } = world();
+    expect((await refusalOf(routes, 'POST', SEND, by('/model opus'))).status).toBeGreaterThanOrEqual(400);
+    expect(submitted).toEqual([]);
   });
 });
