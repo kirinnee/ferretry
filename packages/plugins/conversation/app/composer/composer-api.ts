@@ -36,6 +36,8 @@ const FAILED_SEND_MEMORY_LIMIT = 32;
 const UNSURE_FIRST_LOOK_MS = 400;
 const UNSURE_LOOK_EVERY_MS = 700;
 const UNSURE_GIVE_UP_MS = 8_000;
+/** The longest either read that asks whether the chat keeps a refused message as not sent may take. */
+const KEPT_LOOK_MS = 3_000;
 
 /** The composer's body for one send: the request minus the id, which {@link ComposerApi.send} owns. */
 type ComposerSendInput = Omit<SendRequest, 'sendId'>;
@@ -109,24 +111,33 @@ export function composerApi(
     readonly wait?: (ms: number) => Promise<void>;
     /** The longest one look at an unsure send may take; by default what is left of the eight seconds. */
     readonly readLimitMs?: number;
+    /** Runs `action` after `ms` and gives back how to cancel it: a test holds the clock by hand. */
+    readonly after?: (ms: number, action: () => void) => () => void;
   } = {},
 ): Required<ComposerApi> {
+  const now = options.nowMs ?? Date.now;
+  const after =
+    options.after ??
+    ((ms: number, action: () => void) => {
+      const timer = setTimeout(action, ms);
+      return () => clearTimeout(timer);
+    });
   const wait = options.wait ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
   /** `work`, or a failure when it has not answered in `ms`: a read that hangs must not hold the row "sending" for good. */
   const within = <T>(work: Promise<T>, ms: number, abort: () => void): Promise<T> =>
     new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const cancel = after(ms, () => {
         // The request itself is let go too: a read left open would cost the session for as long as the machine is slow.
         abort();
         reject(new Error('the read of the send took too long'));
-      }, ms);
+      });
       work.then(
         value => {
-          clearTimeout(timer);
+          cancel();
           resolve(value);
         },
         (error: unknown) => {
-          clearTimeout(timer);
+          cancel();
           reject(error);
         },
       );
@@ -151,18 +162,21 @@ export function composerApi(
    * cancelled or timed out, or the time is over, or the read itself fails (`undefined`: the first no stands).
    */
   const landing = async (ferretId: string, sendId: string): Promise<SendResult | undefined> => {
-    let waited = 0;
+    // The eight seconds are counted on the clock from the first no, pauses and looks together: a look that is slow
+    // takes its share, and the last one is cut to what is left.
+    const startedAt = now();
+    const left = (): number => UNSURE_GIVE_UP_MS - (now() - startedAt);
     let next = UNSURE_FIRST_LOOK_MS;
-    while (waited < UNSURE_GIVE_UP_MS) {
-      await wait(next);
-      waited += next;
+    while (left() > 0) {
+      await wait(Math.min(next, left()));
       next = UNSURE_LOOK_EVERY_MS;
+      if (left() <= 0) return undefined;
       let record: SendRecord | undefined;
       try {
         const stop = new AbortController();
         record = await within(
           readSend(ferretId, sendId, stop.signal),
-          options.readLimitMs ?? Math.max(1, UNSURE_GIVE_UP_MS - waited),
+          Math.max(1, Math.min(options.readLimitMs ?? left(), left())),
           () => stop.abort(),
         );
       } catch {
@@ -221,9 +235,13 @@ export function composerApi(
     },
     readSend,
     async keptNotSent(ferretId, sendId) {
-      const message = (await readFerretQueue(client, ferretId)).find(each => each.id === sendId);
+      // Each of the two reads has a limit: while one hangs the person's words would stay out of the box.
+      const message = (await within(readFerretQueue(client, ferretId), KEPT_LOOK_MS, () => undefined)).find(
+        each => each.id === sendId,
+      );
       if (message?.state !== 'failed') return false;
-      const record = await readSend(ferretId, sendId);
+      const stop = new AbortController();
+      const record = await within(readSend(ferretId, sendId, stop.signal), KEPT_LOOK_MS, () => stop.abort());
       const rows = record === undefined ? [] : [record];
       return joinQueue(rows as never, [message]).some(isNotSent);
     },

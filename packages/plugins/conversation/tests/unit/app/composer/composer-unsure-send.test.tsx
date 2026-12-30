@@ -79,6 +79,7 @@ const apiOver = (
   readLimitMs?: number,
 ) => {
   const signals: AbortSignal[] = [];
+  let clockMs = 0;
   const calls: { readonly route: string; readonly body?: unknown; readonly quiet?: unknown }[] = [];
   const waits: number[] = [];
   const client = {
@@ -99,9 +100,11 @@ const apiOver = (
   };
   const api = composerApi(client as never, {
     requestId: ids,
+    nowMs: () => clockMs,
     ...(readLimitMs === undefined ? {} : { readLimitMs }),
     wait: async ms => {
       waits.push(ms);
+      clockMs += ms;
     },
   });
   return { api, calls, waits, signals, posts: () => calls.filter(call => call.route.startsWith('POST')) };
@@ -160,6 +163,70 @@ describe('the plain send, when the daemon is not sure', () => {
     // The hung read itself was let go, not only waited out.
     expect(signals).toHaveLength(1);
     expect(signals[0]?.aborted).toBe(true);
+  });
+
+  test('looks that each take three seconds: the first no stands by eight seconds, the last look cut to what is left', async () => {
+    // A clock the row moves by hand: every pause, every answer and every limit is an event on it, and nothing really waits.
+    let now = 0;
+    const events: { at: number; run: () => void; live: boolean }[] = [];
+    const at = (ms: number, run: () => void): (() => void) => {
+      const event = { at: now + ms, run, live: true };
+      events.push(event);
+      return () => {
+        event.live = false;
+      };
+    };
+    let looks = 0;
+    const client = {
+      call: async (route: string, input?: { readonly signal?: AbortSignal }) => {
+        if (route.startsWith('POST')) throw unconfirmed();
+        looks += 1;
+        return await new Promise((resolve, reject) => {
+          const cancel = at(3_000, () => resolve(record('unaccounted', { unaccountedReason: 'landing_unconfirmed' })));
+          input?.signal?.addEventListener('abort', () => {
+            cancel();
+            reject(new Error('aborted'));
+          });
+        });
+      },
+    };
+    const api = composerApi(client as never, {
+      requestId: () => SEND_ID,
+      nowMs: () => now,
+      wait: async ms => await new Promise<void>(resolve => at(ms, resolve)),
+      after: at,
+    });
+    let outcome: unknown = 'pending';
+    void api.send('s1', { message: 'go on' }).then(
+      () => {
+        outcome = 'sent';
+      },
+      (error: unknown) => {
+        outcome = error;
+      },
+    );
+    while (outcome === 'pending') {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const next = events.filter(event => event.live).sort((a, b) => a.at - b.at)[0];
+      if (next === undefined) break;
+      next.live = false;
+      now = Math.max(now, next.at);
+      next.run();
+    }
+    expect(outcome).toMatchObject({ code: SEND_UNCONFIRMED_CODE });
+    expect(now).toBeLessThanOrEqual(8_000);
+    expect(looks).toBe(3);
+  });
+
+  test('the reads after a refusal each have a limit: a queue that does not answer does not keep the words out of the box', async () => {
+    const api = composerApi({ call: () => new Promise(() => undefined) } as never, { requestId: () => SEND_ID });
+    const outcome = api.keptNotSent('s1', SEND_ID).then(
+      () => 'answered',
+      (error: unknown) => error,
+    );
+    await new Promise<void>(resolve => setImmediate(resolve));
+    await advance(3_500);
+    expect(await outcome).toBeInstanceOf(Error);
   });
 
   test('no, and it never lands: the first no stands after eight seconds, nothing was sent twice', async () => {
