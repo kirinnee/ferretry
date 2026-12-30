@@ -408,21 +408,22 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
 
   const asked = [...sends.map(row => row.acceptedAt), ...queue.map(row => row.enqueuedAt)].sort().at(0);
   const fresh = useFreshFerret(asked ?? view?.createdAt);
-  // There is no log before a ferret has written anything, and then nothing is wrong: it only just started, nobody has sent it a message, or
-  // the first one went out moments ago. A message was sent and there is still no log after that: it is said as what it is.
+  // There is no log before a ferret has written anything, and then nothing is wrong: it is starting, the first message went out moments ago,
+  // or nobody is known to have sent it one. A ferret another one started always got a message, so its missing log is said as what it is.
   const unwritten =
     log.available &&
     log.error === null &&
     log.status === 'gone' &&
     log.rows.length === 0 &&
     (ferretStatus === 'starting' || ferretStatus === 'running');
-  const calm = !unwritten
-    ? null
-    : fresh
-      ? `${asked === undefined ? 'Starting. ' : ''}The first answer will stand here.`
-      : asked === undefined && view?.state.turnState !== 'working'
-        ? 'No messages yet. The Console tab shows this ferret’s screen.'
-        : null;
+  const calm = ((): string | null => {
+    if (!unwritten) return null;
+    if (ferretStatus === 'starting' || (fresh && asked === undefined))
+      return 'Starting. The first answer will stand here.';
+    if (fresh) return 'The first answer will stand here.';
+    const untold = asked === undefined && view?.helper !== true && view?.state.turnState !== 'working';
+    return untold ? 'Nothing to read here yet. The Console tab shows this ferret’s screen.' : null;
+  })();
   // Its reads wait for the unlock and never fail, so nothing else would say why nothing comes.
   const locked = useLockedDaemons().includes(daemonId) && view === null;
   const chatState: ChatState =

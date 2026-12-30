@@ -382,9 +382,9 @@ describe('the chat screen', () => {
     expect(text()).not.toContain('no replies can be read');
 
     await runAsync(async () => await clock.wait(FRESH_FERRET_MS));
-    await waitFor(() => text().includes('No messages yet.'), 'the calm words', text);
+    await waitFor(() => text().includes('Nothing to read here yet.'), 'the calm words', text);
     expect(text()).not.toContain('Starting.');
-    expect(view.container.querySelector('[data-session-error]')).toBeNull();
+    expect(view.container.querySelector('[data-session-error]')?.textContent).toBe('');
 
     sends.push({
       sendId: 's1',
@@ -398,6 +398,25 @@ describe('the chat screen', () => {
 
     await runAsync(async () => await clock.wait(FRESH_FERRET_MS));
     await waitFor(() => text().includes('no replies can be read for this ferret right now'), 'the notice', text);
+  });
+
+  test('a ferret another one started was sent a message, so its missing log is said also when it rests', async () => {
+    const client = daemon(() => '', true);
+    client.on(VIEW, () => ferretSummary('shared', { state: 'idle', role: 'helper', parent: 'lead' }));
+    const view = await open(client, 'shared');
+    const text = () => view.container.textContent ?? '';
+    await waitFor(() => text().includes('no replies can be read for this ferret right now'), 'the notice', text);
+    expect(text()).not.toContain('Nothing to read here yet.');
+  });
+
+  test('a ferret that is slow to start is starting: its first task is neither lost nor unreadable', async () => {
+    const client = daemon(() => '', true);
+    client.on(VIEW, () => ferretSummary('shared', { state: 'starting' }));
+    const view = await open(client, 'shared');
+    const text = () => view.container.textContent ?? '';
+    await waitFor(() => text().includes('Starting. The first answer will stand here.'), 'the starting words', text);
+    expect(text()).not.toContain('Nothing to read here yet.');
+    expect(text()).not.toContain('no replies can be read');
   });
 
   test('a chat opened on a stopped ferret shows the answers after a resume, with no reload', async () => {
@@ -474,7 +493,7 @@ describe('the chat screen', () => {
       const reads = client.callsTo(SENDS).length;
       emit(QueueChanged.name, { ferret: 'shared', message: 'm1', change: 'moved' });
       await waitFor(() => client.callsTo(SENDS).length > reads, 'the ledger read again', shown);
-      await flush();
+      await runAsync(async () => undefined);
       expect(asks).toHaveLength(0);
 
       sends.push({ sendId: 's1', acceptedAt: '2026-12-20T10:11:12.000Z', message: 'Hello', fate: 'delivered' });
