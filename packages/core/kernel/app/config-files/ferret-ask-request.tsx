@@ -119,7 +119,7 @@ function useSecondsLeft(leftMs: number, onOut: () => void): number {
     const timer = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(timer);
   }, []);
-  const left = Math.max(0, endsAt - now);
+  const left = Math.min(leftMs, Math.max(0, endsAt - now));
   const over = left === 0;
   useEffect(() => {
     // Out on this page: the daemon is asked what became of it (it may need a moment more, so it is asked again).

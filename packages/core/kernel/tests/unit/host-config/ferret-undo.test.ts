@@ -54,7 +54,7 @@ const card = async (w: World) => {
   if (found === undefined) throw new Error('no Undo line');
   return found;
 };
-const press = async (w: World, answer: 'undo' | 'keep' = 'undo') => {
+const press = async (w: World, answer: 'undo' | 'keep' = 'undo'): Promise<Record<string, unknown>> => {
   const { id, undo } = await card(w);
   const response = await w.undo({ id, etag: undo?.etag ?? '', answer });
   return { status: response.status, ...(JSON.parse(response.body) as Record<string, unknown>) };

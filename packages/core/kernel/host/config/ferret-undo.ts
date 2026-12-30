@@ -62,7 +62,7 @@ export interface FerretUndoSources {
 }
 
 /** What the yes touched: one entry per yes. */
-export interface UndoBegin {
+interface UndoBegin {
   readonly id: string;
   readonly wish: UndoEntry['wish'];
   /** Titles of what changed (settings files, or plugins in the order of `ids`). */
@@ -81,7 +81,7 @@ export interface UndoBegin {
 }
 
 /** One entry as the app draws it. */
-export interface UndoRow {
+interface UndoRow {
   readonly entry: UndoEntry;
   readonly etag: string;
   readonly undo: FerretUndoView;
@@ -383,7 +383,7 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
           done.push(file.path);
         }
       } finally {
-        opened?.end();
+        if (opened?.allowed) opened.end();
       }
       endTimer(entry.id);
       await save(state.entries.filter(each => each.id !== entry.id));
