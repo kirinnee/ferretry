@@ -240,40 +240,43 @@ describe('joinQueue', () => {
       expect(joinQueue([typed], [message()], new Set(['m1']))[0]?.withdrawn).toBe(true);
     });
 
-    test('of a turn of several: while they wait each stands with its own words, files and author, at every try, and none twice', () => {
-      const by = { kind: 'owner' } as const;
-      const whole = {
-        message: 'first words\n\nfrom rhett: a letter\n\nsecond words',
-        attachmentIds: ['att_1', 'att_2'],
-      };
-      const turn = (over: Partial<LedgerSendRecord> = {}) =>
-        row({ ...whole, by: { kind: 'owner', feature: 'Several' }, senderKind: 'human', ...over });
-      const waiting = (state: 'queued' | 'typing') => [
-        message({ state, by, text: 'first words', attachmentIds: ['att_1'] }),
-        message({ id: 'm2', state, sender: 'agent', from: 'abc', fromName: 'rhett', text: 'a letter' }),
-        message({ id: 'm3', state, by, text: 'second words', attachmentIds: ['att_2'] }),
-      ];
-      const own = (rows: readonly LedgerSendRecord[]) =>
-        rows.filter(each => each.senderKind === 'human').map(each => [each.sendId, each.message, each.attachmentIds]);
-      const each = [
-        ['m1', 'first words', ['att_1']],
-        ['m3', 'second words', ['att_2']],
-      ];
-      expect(own(joinQueue([turn()], waiting('typing')))).toEqual(each);
-      expect(own(joinQueue([turn({ withdrawn: true })], waiting('queued')))).toEqual(each);
-      expect(joinQueue([turn({ withdrawn: true })], waiting('queued')).map(at => [at.fate, at.withdrawn])).toEqual([
-        ['accepted', undefined],
-        ['accepted', undefined],
-        ['accepted', undefined],
-      ]);
-      // One the owner took back meanwhile, and the turn that goes at last: the row is the whole turn again, and the page cuts it.
-      expect(joinQueue([turn({ withdrawn: true })], waiting('queued'), new Set(['m1']))[0]?.withdrawn).toBe(true);
-      const at = '2026-10-30T10:00:05.000Z';
-      const gone = waiting('typing').map(
-        part => ({ ...part, state: 'delivered', stateAt: at, deliveredAs: 'm1' }) as never,
-      );
-      expect(joinQueue([turn({ fate: 'delivered', fateAt: at })], gone)[0]?.message).toBe(whole.message);
-    });
+    // The first is a typed message, or an answer on an item, which names a part of Ferretry itself.
+    for (const first of [{ kind: 'owner' }, { kind: 'owner', feature: 'Asks' }] as const)
+      test(`of a turn of several, ${'feature' in first ? 'an answer' : 'a message'} first: while they wait each stands with its own words, files and author, at every try, and none twice`, () => {
+        const by = { kind: 'owner' } as const;
+        const whole = {
+          message: 'first words\n\nfrom rhett: a letter\n\nsecond words',
+          attachmentIds: ['att_1', 'att_2'],
+        };
+        const turn = (over: Partial<LedgerSendRecord> = {}) =>
+          row({ ...whole, by: { kind: 'owner', feature: 'Several' }, senderKind: 'human', ...over });
+        const waiting = (state: 'queued' | 'typing') => [
+          message({ state, by: first, text: 'first words', attachmentIds: ['att_1'] }),
+          message({ id: 'm2', state, sender: 'agent', from: 'abc', fromName: 'rhett', text: 'a letter' }),
+          message({ id: 'm3', state, by, text: 'second words', attachmentIds: ['att_2'] }),
+        ];
+        const own = (rows: readonly LedgerSendRecord[]) =>
+          rows.filter(each => each.senderKind === 'human').map(each => [each.sendId, each.message, each.attachmentIds]);
+        const each = [
+          ['m1', 'first words', ['att_1']],
+          ['m3', 'second words', ['att_2']],
+        ];
+        expect(own(joinQueue([turn()], waiting('typing')))).toEqual(each);
+        expect(own(joinQueue([turn({ withdrawn: true })], waiting('queued')))).toEqual(each);
+        expect(joinQueue([turn({ withdrawn: true })], waiting('queued')).map(at => [at.fate, at.withdrawn])).toEqual([
+          ['accepted', undefined],
+          ['accepted', undefined],
+          ['accepted', undefined],
+        ]);
+        expect(joinQueue([turn({ withdrawn: true })], waiting('queued'))[0]?.queue?.by).toEqual(first);
+        // One the owner took back meanwhile, and the turn that goes at last: the row is the whole turn again, and the page cuts it.
+        expect(joinQueue([turn({ withdrawn: true })], waiting('queued'), new Set(['m1']))[0]?.withdrawn).toBe(true);
+        const at = '2026-10-30T10:00:05.000Z';
+        const gone = waiting('typing').map(
+          part => ({ ...part, state: 'delivered', stateAt: at, deliveredAs: 'm1' }) as never,
+        );
+        expect(joinQueue([turn({ fate: 'delivered', fateAt: at })], gone)[0]?.message).toBe(whole.message);
+      });
 
     test('is left as it is for a message of Ferretry and a message of another ferret', () => {
       const notice = joinQueue(

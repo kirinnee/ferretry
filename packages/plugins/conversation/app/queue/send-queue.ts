@@ -263,12 +263,12 @@ const joinedRow = (
       queue: view,
     };
   }
-  // NEVER SENT, OR STILL WAITING, and the row is a TURN OF SEVERAL (it names a part of Ferretry where the message names none): the queue
+  // NEVER SENT, OR STILL WAITING, and the row is a TURN OF SEVERAL (it names another part of Ferretry than the message does): the queue
   // gives each of them back alone, so each stands with its own words, files and author. The row's text is the whole turn, other people's words too.
   if (
     (fate === 'timed_out' || (isQueueWaiting(message.state) && row.withdrawn !== true)) &&
     row.by?.feature !== undefined &&
-    view.by?.feature === undefined
+    row.by.feature !== view.by?.feature
   )
     return {
       ...synthesize(message),
