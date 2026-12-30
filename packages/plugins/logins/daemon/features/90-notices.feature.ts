@@ -27,8 +27,12 @@ export default {
         movesSet: id => files().get(id)?.allowAutoMove !== undefined,
         ferrets: () => uses.ferrets.current(),
       }),
-      // No file of a login stands on the disk (a broken or a held one is one), and none was ever in effect. Not read is not none.
-      async () => !(await hadLogin) && noLoginFile(kernel.config),
+      {
+        // No file of a login stands on the disk (a broken or a held one is one), and none was ever in effect. Not read is not none.
+        noLoginEver: async () => !(await hadLogin) && noLoginFile(kernel.config),
+        // Asked at each pass: it can be switched on and off while this runs, and may come up after it.
+        noticesShown: () => kernel.plugins.inventory().some(plugin => plugin.id === 'agenda' && plugin.on),
+      },
     );
     const memory = new StateNoticeMemory(kernel.state);
     return {

@@ -89,13 +89,15 @@ function parseEntry(value: string, prefix: string): { readonly loginId: string; 
   return cut > 0 && Number.isInteger(number) && number >= 0 ? { loginId: rest.slice(0, cut), number } : undefined;
 }
 
-interface LoginNoticesDeps {
+export interface LoginNoticesDeps {
   readonly asks: () => AsksApiV2 | undefined;
   readonly reader: LoginNoticeReader;
   readonly memory: NoticeMemoryStore;
   readonly nowMs: () => number;
   /** Whether it is PROVED that this computer has, and had, no login: every read answered and none was there. In doubt it says no. */
   readonly noLoginEver?: () => Promise<boolean>;
+  /** Whether a page shows a notice now: the Agenda is on. Without it the Inbox has the Requests alone, and a line nobody can see must begin no hour. Absent: it does. */
+  readonly noticesShown?: () => boolean;
   readonly warn: (message: string, fields: Readonly<Record<string, string>>) => void;
   /** Whether the Claude subscription reminder is said at all. OFF by default: its 27 days is a guess and nothing supplies a sign-in time yet. */
   readonly subscriptionReminders?: boolean;
@@ -226,8 +228,8 @@ export class LoginNotices {
 
   /**
    * Says once that ferrets move between the logins by themselves now (`moves-allowed.ts`), and never again, whatever became of the line. What is
-   * remembered is WHEN the line stood: the moves begin an hour after it, so a line that could not be written lets nothing move. Where the
-   * settings still keep background jobs in the way it says that too, in the same line, or once alone when the logins were told before.
+   * remembered is WHEN the line stood: the moves begin an hour after it, so a line that could not be written, or that no page would show, lets nothing
+   * move. Where the settings still keep background jobs in the way it says that too, in the same line, or once alone when the logins were told before.
    */
   async #movesAllowed(asks: AsksApiV2, memory: MutableMemory, rows: readonly LoginNoticeRow[]): Promise<boolean> {
     const { raised } = memory;
@@ -236,6 +238,7 @@ export class LoginNotices {
       this.#waitedForJobs = true;
       return false;
     }
+    if (this.deps.noticesShown?.() === false) return false;
     try {
       const jobs = raised[JOBS_HOLD_MEMORY] === undefined && (await this.#jobsHold());
       const from = raised[MOVES_FRESH_MEMORY] === undefined ? this.deps.nowMs() + MOVES_AFTER_MS : undefined;

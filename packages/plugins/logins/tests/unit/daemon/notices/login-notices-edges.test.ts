@@ -179,7 +179,11 @@ describe('registerNotices', () => {
       },
       uses: { asks: { current: () => asks } },
     } as unknown as LoginsDaemonContext;
-    registerNotices(context, { rows: async () => [dead] }, async () => false);
+    registerNotices(
+      context,
+      { rows: async () => [dead] },
+      { noLoginEver: async () => false, noticesShown: () => true },
+    );
     expect(jobs.map(job => job.id)).toEqual(['logins.notices']);
     await jobs[0]?.run(new AbortController().signal);
     expect((await asks.find({ in: 'machine-own', type: ['notice'], state: ['open'] })).rows).toHaveLength(1);
@@ -192,7 +196,7 @@ describe('registerNotices', () => {
     const jobs: { run: (signal: AbortSignal) => Promise<void> }[] = [];
     const kicked: string[] = [];
     const late: (() => void)[] = [];
-    const held: { state: NoticesState } = { state: EMPTY };
+    const held: { state: NoticesState; agenda: boolean } = { state: EMPTY, agenda: true };
     const context = {
       kernel: {
         clock: {
@@ -215,7 +219,11 @@ describe('registerNotices', () => {
       uses: { asks: { current: () => asks } },
     } as unknown as LoginsDaemonContext;
     const rows = ['home', 'work'].map(id => ({ id, place: 'codex openai ', moves: 'unset' as const }));
-    const { movesHeldByJobs } = registerNotices(context, { rows: async () => rows }, async () => false);
+    const { movesHeldByJobs } = registerNotices(
+      context,
+      { rows: async () => rows },
+      { noLoginEver: async () => false, noticesShown: () => held.agenda },
+    );
     return {
       ...{ held, kicked, late, movesHeldByJobs },
       look: async () => await jobs[0]?.run(new AbortController().signal),
@@ -228,6 +236,18 @@ describe('registerNotices', () => {
     expect(w.held.state.raised).toEqual({});
     w.movesHeldByJobs(async () => true);
     expect(w.kicked).toEqual(['logins.notices']);
+    await w.look();
+    expect(w.held.state.raised).toEqual({ 'moves:allowed': T0, 'moves:jobs': T0 });
+  });
+
+  it('says nothing of background jobs either while no page shows a notice, and all of it once one does', async () => {
+    const w = twoLogins();
+    w.held.agenda = false;
+    w.movesHeldByJobs(async () => true);
+    await w.look();
+    await w.look();
+    expect(w.held.state.raised).toEqual({});
+    w.held.agenda = true;
     await w.look();
     expect(w.held.state.raised).toEqual({ 'moves:allowed': T0, 'moves:jobs': T0 });
   });
