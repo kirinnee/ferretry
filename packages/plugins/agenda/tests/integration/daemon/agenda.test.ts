@@ -177,6 +177,13 @@ describe('POST /v1/push/seen', () => {
     };
     expect((await seen('f1')).json<{ tags: string[] }>().tags).toEqual(['agenda-:A1']);
     expect(acc?.cleared).toHaveLength(2);
+    // A Request weighs as much and did not ring by its weight.
+    overrides.show = async id => {
+      const ask = await board.show(id);
+      return ask && { ...ask, type: 'agenda', gotIt: 'first', urgency: 3, request: 'own' };
+    };
+    expect((await seen('f1')).json<{ tags: string[] }>().tags).toEqual([]);
+    expect(acc?.cleared).toHaveLength(2);
   });
 
   test('G167 refuses a body that names more than the ask, before anything is cleared', async () => {

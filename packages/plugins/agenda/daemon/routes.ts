@@ -67,7 +67,7 @@ const OWNER_ONLY = 'only the owner answers the machine agenda';
  * Whether an ask made a buzz of its own: a task's ask (an item that only wants a Got it makes none), or one that was raised to ring ({@link ringsAsNotice},
  * the rule Access rings by).
  */
-const askBuzzes = (ask: Pick<AskFull, 'about' | 'gotIt' | 'raisedBy' | 'type' | 'urgency'>): boolean =>
+const askBuzzes = (ask: Pick<AskFull, 'about' | 'gotIt' | 'raisedBy' | 'request' | 'type' | 'urgency'>): boolean =>
   (isCardAsk(ask) && ask.gotIt === undefined) || ringsAsNotice(ask);
 
 /** What the routes are built from. */
