@@ -26,7 +26,7 @@ export interface TopicsServiceDeps {
     | 'document'
     | 'closeIfRevision'
   > &
-    Partial<Pick<AsksService, 'wordsWith'>>;
+    Partial<Pick<AsksService, 'wordsWith' | 'lateAnswer'>>;
   readonly clock: { now(): string };
   readonly publish: { changed(payload: { readonly ask: AskId }): void };
   /** What still runs on a topic, from each owner (`topic.activity`); a key nobody provides is `'unavailable'`. */

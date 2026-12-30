@@ -153,7 +153,7 @@ describe('a make plan and the open work', () => {
       topics: { A7: { autonomy: 'own', pinned: [] } },
     });
     const said = await refusalOf(free.spec.write(F1, { markdown: plan(record, ['- replaces &F4: older']) }, LEAD));
-    should(said).containEql("needs the owner's yes and this plan has none");
+    should(said).containEql("needs a yes to the plan, yours or the owner's, and this plan has none");
     should(said).containEql('waits for &F4');
   });
 });
