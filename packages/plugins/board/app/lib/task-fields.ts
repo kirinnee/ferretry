@@ -3,7 +3,7 @@
  * the task has nothing in is left out. Pure.
  */
 import { absoluteTime } from '@ferretry/app';
-import { formatTaskRef, isNonCardOpen, kindWord, type TaskView } from '../../contract/index.ts';
+import { formatTaskRef, isNonCardOpen, kindWord, type TaskView, UNREAD_KIND } from '../../contract/index.ts';
 import { kindLabel, laneNameOf } from './board-detail.ts';
 import type { FerretNames } from './board-present.ts';
 import { WORK_KIND_HINT } from './board-work-lanes.ts';
@@ -16,7 +16,7 @@ export const taskFields = (
   projectName: (projectId: string) => string,
 ): readonly FactRow[] => {
   const { work } = task;
-  const waits = (task.worldBlocks ?? []).filter(isNonCardOpen);
+  const waits = (task.worldBlocks ?? []).filter(block => isNonCardOpen(block) && block.kind !== UNREAD_KIND);
   const rows: readonly (readonly [string, string | null | undefined])[] = [
     ['Number', formatTaskRef({ id: task.id })],
     ['Project', projectName(task.projectId)],

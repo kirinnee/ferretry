@@ -92,6 +92,10 @@ export interface BuiltFirstNeeds {
   /** Whether the ferret was stopped, so the words were not delivered: `'stopped'`. */
   readonly tell: (ferret: string, text: string, key: string, about?: AlertAbout) => Promise<'stopped' | undefined>;
   readonly deaf?: ResultNeeds['deaf'];
+  /** The one road of what the Board has to say, the leads it goes to, and what the owner has not read. */
+  readonly road: ResultNeeds['road'];
+  readonly above: ResultNeeds['above'];
+  readonly unread: ResultNeeds['unread'];
   /** Whether a ferret can have an item of its own (the Agenda is on); absent: it can. */
   readonly itemsOn?: () => boolean;
   readonly warn: (message: string) => void;
@@ -292,10 +296,10 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     warn: needs.warn,
   });
 
-  /** The other end of a job: the one item that tells the owner it is finished. */
+  /** The other end of a job: the owner hears that it is finished. */
   const results = resultWiring({
     ...{ store: needs.store, ferrets: needs.ferrets, tail: needs.tail, warn: needs.warn },
-    tell: needs.tell,
+    ...{ road: needs.road, above: needs.above, unread: needs.unread },
     ...(needs.deaf === undefined ? {} : { deaf: needs.deaf }),
     now: () => needs.kernel.clock.nowMs(),
     standing: needs.standing,
@@ -309,7 +313,6 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       watched: needs.openOn,
     },
     asks: needs.unreviewed.asks,
-    topicOf: needs.unreviewed.topicOf,
     ...(needs.withoutLoop === undefined ? {} : { withoutLoop: needs.withoutLoop }),
     loopsOff: () => true,
     ...(needs.itemsOn === undefined ? {} : { itemsOn: needs.itemsOn }),
