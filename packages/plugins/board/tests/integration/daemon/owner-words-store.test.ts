@@ -140,8 +140,13 @@ describe('the made-up store', () => {
       source.close();
       const grown = new Database(copy);
       // abs() of the smallest integer overflows, so reading this row fails: a copy cut short reads the same way.
-      grown.run('CREATE TABLE broken_words (a INTEGER, b INTEGER AS (abs(a)))');
+      grown.run('CREATE TABLE broken_words (a INTEGER)');
       grown.run('INSERT INTO broken_words (a) VALUES (-9223372036854775808)');
+      // The column is added to the stored definition after the row stands, so only a READ of the row fails.
+      grown.run('PRAGMA writable_schema = ON');
+      grown.run(
+        "UPDATE sqlite_master SET sql = 'CREATE TABLE broken_words (a INTEGER, b INTEGER AS (abs(a)))' WHERE name = 'broken_words'",
+      );
       grown.close();
       expect(() => dumpDatabase(copy)).toThrow('the table broken_words could not be read');
       // A virtual table of a module nobody knows is derived: it stays in the dump, marked.
