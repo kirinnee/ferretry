@@ -131,6 +131,35 @@ describe('the made-up store', () => {
     }
   });
 
+  test('a table that cannot be read stops the dump, by name; a derived one stays in it, marked', async () => {
+    const home = await mkdtemp(`${tmpdir()}/fy-dump-broken-`);
+    try {
+      const copy = `${home}/copy.sqlite`;
+      const source = new Database(world.asks.rig.path, { readonly: true });
+      source.run('VACUUM INTO ?', [copy]);
+      source.close();
+      const grown = new Database(copy);
+      // abs() of the smallest integer overflows, so reading this row fails: a copy cut short reads the same way.
+      grown.run('CREATE TABLE broken_words (a INTEGER, b INTEGER AS (abs(a)))');
+      grown.run('INSERT INTO broken_words (a) VALUES (-9223372036854775808)');
+      grown.close();
+      expect(() => dumpDatabase(copy)).toThrow('the table broken_words could not be read');
+      // A virtual table of a module nobody knows is derived: it stays in the dump, marked.
+      const cleaned = new Database(copy);
+      cleaned.run('DROP TABLE broken_words');
+      cleaned.run('PRAGMA writable_schema = ON');
+      cleaned.run(
+        "INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql) VALUES ('table', 'unknown_index', 'unknown_index', 0, 'CREATE VIRTUAL TABLE unknown_index USING nosuchmodule(words)')",
+      );
+      cleaned.close();
+      const dumped = dumpDatabase(copy);
+      expect(dumped.unknown_index?.derived).toBe(true);
+      expect(dumped.unknown_index?.unreadable).toContain('nosuchmodule');
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   test("the owner's words, answers, links, tabs and pinned words are all found in it", () => {
     const found = new Map(ownersWords(dump).map(word => [word.text, word.kind]));
     expect(found.get(ANSWER)).toBe('answer');

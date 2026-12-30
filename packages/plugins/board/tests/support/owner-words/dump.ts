@@ -5,6 +5,8 @@
  * is in the dump by itself. The file is opened a second time, read only, straight from disk: the kernel's own reads are
  * capped at 1 MiB an answer, and a dump must hold a 400,000-character text whole.
  *
+ * A table that cannot be read stops the dump with its name and the reason, unless it is derived (then it stays in the dump, marked `unreadable`).
+ *
  * A virtual table (the full-text index) and its shadow tables are marked `derived`: they are in the dump, but they hold only
  * copies of words kept elsewhere, so the owner-words check never counts them (a stale copy could hide a lost word).
  */
@@ -91,11 +93,14 @@ export function dumpDatabase(path: string): StoreDump {
           rows: Object.fromEntries(named.sort((left, right) => byText(left[0], right[0]))),
         };
       } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        // A table that holds words and cannot be read would make a proof green because it saw nothing, before and after alike: it stops the dump.
+        if (!derived) throw new Error(`the table ${name} could not be read: ${reason}`);
         tables[name] = {
           derived,
           columns: [],
           key: [],
-          unreadable: error instanceof Error ? error.message : String(error),
+          unreadable: reason,
           rows: {},
         };
       }
