@@ -47,7 +47,7 @@ const TOKEN_PREFIX = `${KEY_NAMESPACE}reminder.token:`;
  * The three items an older build raised once about automatic moves (the line about the moves, and the two about background jobs). Nothing raises
  * them now; every pass closes the ones still open, so an item that stands on a computer from before goes by itself.
  */
-const RETIRED_MOVES_KEYS = [
+const GONE_MOVES_KEYS = [
   `${KEY_NAMESPACE}moves-allowed`,
   `${KEY_NAMESPACE}moves-jobs`,
   `${KEY_NAMESPACE}moves-stop-jobs`,
@@ -131,8 +131,8 @@ export class LoginNotices {
   readonly #toldWaiters = new Map<string, ReadonlySet<string>>();
   /** Keys a failure was already warned about: one line per key, not one per pass. Cleared for a key when it works. */
   readonly #warned = new Set<string>();
-  /** The retired items about moves were looked for and none was left open: they are not looked for again in this run. */
-  #retiredMoves = false;
+  /** The old items about moves were looked for and none was left open: they are not looked for again in this run. */
+  #goneMoves = false;
   /** One queue per "ended" request key: its raise, its close and a sweep of it run one at a time (a sweep asks the login's own state when its turn comes). */
   readonly #line = new RequestLine();
 
@@ -173,7 +173,7 @@ export class LoginNotices {
       }
     }
 
-    if (signal?.aborted !== true) closed += await this.#retireMovesItems(asks);
+    if (signal?.aborted !== true) closed += await this.#closeGoneMovesItems(asks);
 
     // Close what no longer holds: an ended item whose (login, sign-in) is not ended now, and a reminder whose cause is gone
     // (a new sign-in or token, or the login has since ended). Level, not edge. A login not read keeps its items (absence is not a restore).
@@ -200,19 +200,19 @@ export class LoginNotices {
    * Closes what an older build raised once about automatic moves: the owner sees nothing of it any more. Level, not edge: whatever is open
    * under those keys goes, and a later pass finds nothing. A failure warns once and is tried again by the next pass.
    */
-  async #retireMovesItems(asks: AsksApiV2): Promise<number> {
-    if (this.#retiredMoves) return 0;
+  async #closeGoneMovesItems(asks: AsksApiV2): Promise<number> {
+    if (this.#goneMoves) return 0;
     let closed = 0;
     try {
-      for (const key of RETIRED_MOVES_KEYS) {
+      for (const key of GONE_MOVES_KEYS) {
         const latest = await this.#latest(asks, key);
         if (latest === undefined || latest.state !== 'open') continue;
         await asks.close(latest.id, { reason: 'withdrawn' }, { requestId: `logins.close:${latest.id}` });
         closed += 1;
       }
-      this.#retiredMoves = true;
+      this.#goneMoves = true;
     } catch (error) {
-      this.#warnOnce('moves-retired', 'the old line about automatic moves could not be closed', 'notices', error);
+      this.#warnOnce('moves-gone', 'the old line about automatic moves could not be closed', 'notices', error);
     }
     return closed;
   }

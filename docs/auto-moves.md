@@ -23,8 +23,7 @@ allowAutoMove: false # this login is kept out; omitted or true: allowed, the def
   stays in effect meanwhile. Deleting the whole file is held as every removal is, so nobody lets a login in by making its file anew.
 - **A login nobody answered for is allowed at once.** There is no notice and no hour: Logins tells the Warden `from: 0` and `jobsFrom: 0`
   (`daemon/lib/notices/moves-allowed.ts`), so a login with no written answer moves like one with a written `true`. The owner is told in plain words where he
-  turns it off: on the login's page ("Allow automatic moves"), in Settings › Warden ("Logins ferrets may move between by themselves") and, where a login is taken over or added in the
-  setup, in one line beside it. An older build raised one quiet notice (and two about background jobs) once; every pass closes what is still open under
+  turns it off: on the login's page ("Allow automatic moves"), in Settings › Warden ("Logins ferrets may move between by themselves") and in one plain line on the setup's last page (text only, with a link to the login's page). An older build raised one quiet notice (and two about background jobs) once; every pass closes what is still open under
   `logins.moves-allowed`, `logins.moves-jobs` and `logins.moves-stop-jobs`, and the old memory of it falls away with the next read of the logins.
 - **Background jobs in the way of a move follow `warden.yaml`.** Where it says nothing of them they are stopped (the ferret is told how to start them again); where it holds
   `forceStopBackground: false` they still hold a move, and that "no" is never turned for the owner.
