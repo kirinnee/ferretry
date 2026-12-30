@@ -23,7 +23,7 @@ import { itemPageOf } from './item-page.ts';
 /** The round a reply names, with as much of it as the screen that sends it has read (a topic's decisions read no rounds). */
 export type RoundAsRead = Pick<AgendaRound, 'etag'> & {
   readonly agenda?: Partial<Pick<AgendaRound['agenda'], 'premise' | 'whereWeAre' | 'context' | 'rounds'>>;
-  readonly request?: { readonly expired?: unknown } | undefined;
+  readonly request?: object | undefined;
 };
 
 type Page = Parameters<typeof itemOfRound>[3];
@@ -63,7 +63,7 @@ export const toldOfAnswer = (item: Item, round: RoundAsRead, reply: AgendaRoundR
       whereWeAre: round.agenda?.whereWeAre,
       context: round.agenda?.context,
       page: pageOf(round),
-      expired: round.request?.expired !== undefined,
+      expired: (round.request as { readonly expired?: unknown } | undefined)?.expired !== undefined,
       steps: page?.steps,
       ticked: [...(page?.done ?? [])],
     },
