@@ -24,10 +24,8 @@ import type { SessionMoveNeeds } from './modules/session-move.ts';
  *
  * GAPS, each to be bound by its owner (name — owner):
  *   move:     askAgent — Ferrets' queue; transcripts — Conversation; signals — the kernel has no signal capability for a pid
- *             (the Terminals runner's `signalDescendant`); host.procWorkingDirectory — no cwd read.
- *             Nothing binds `signals` yet. Whoever does must reach a pid only through
- *             `runner.signalDescendant(handle, pid, start, signal, record.id)` (the ferret named, so a stale handle can never
- *             signal another ferret's tree), never through a raw pid signal.
+ *             (a ferret's jobs are ended through its own runner's `endDescendants`, the ferret named, never through a raw pid
+ *             signal); host.procWorkingDirectory — no cwd read.
  *             A Restart and a move onto another login are bound (`restart`, `login`, `pane`, `paneIdentity`, `sessions`).
  *             Converting onto another harness is not built: it waits for the harnesses' `exportConversation`/`adoptConversation`.
  */
@@ -100,6 +98,7 @@ export function movesDeps(ctx: DaemonContext<typeof manifest>, own: MovesOwn): M
     procTaskChildren: async (pid, task) => await hostFacts.procTaskChildren(pid, task),
     procFds: async pid => await hostFacts.procFds(pid),
     procFdLink: async (pid, fd) => await hostFacts.procFdLink(pid, fd),
+    procHasVariable: async (pid, name) => await hostFacts.procHasVariable(pid, name),
     // The kernel offers no read of where a process is working, so a pane's cwd is not answered.
     procWorkingDirectory: async () => {
       throw unavailable('Reading where a process is working');
@@ -114,7 +113,8 @@ export function movesDeps(ctx: DaemonContext<typeof manifest>, own: MovesOwn): M
       sessions: unbound('The session directory'),
       launch: own.launch ?? unbound('Launching a ferret'),
       // The gate: the pane's process tree below the root its runner names, over the kernel's own host facts. The project's
-      // configured servers are not read (no cwd read yet), so a server it cannot explain stays unclassified, never assumed.
+      // configured servers are not read (no cwd read yet): a tool server is known by the two lines it holds to the harness, and one
+      // that is not stays unclassified, never assumed.
       preflight: new MovePreflight(
         new PaneProcessInventory(new KernelProcessProbe(kernel.spawn, host, kernel.clock), {
           binaryName: own.clientName,

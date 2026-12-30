@@ -128,6 +128,8 @@ interface Rig {
   /** The approvals the Warden asked for, as the moves they would make. */
   readonly proposed: { sessionId: string; agent: string; proposal: MoveProposal }[];
   readonly resumed: string[];
+  /** The words each was resumed with. */
+  readonly resumeWords: string[];
   readonly notices: { sessionId: string; trigger: string; title: string }[];
   readonly leads: { causeKey: string; leadOnly?: true }[];
   readonly agents: Map<string, string>;
@@ -172,6 +174,7 @@ function rig(
     moves: [],
     proposed: [],
     resumed: [],
+    resumeWords: [],
     notices: [],
     leads: [],
     agents: new Map(Object.entries(agents)),
@@ -250,8 +253,9 @@ function rig(
       });
       return options.propose?.() ?? 'raised';
     },
-    resume: async sessionId => {
+    resume: async (sessionId, message) => {
       await options.resume?.(sessionId);
+      state.resumeWords.push(message);
       state.resumed.push(sessionId);
     },
     withdraw: async (sessionId, from) => {
@@ -1104,6 +1108,25 @@ describe('a login that is signed in again', () => {
     should([...result.resumed]).deepEqual(names);
     should(r.moves).deepEqual([]);
     should(ends(r)).deepEqual({});
+  });
+
+  it('should tell one whose jobs were stopped for a move that was then refused, also when its other marks end in the same look', async () => {
+    // Arrange: the login is alive again, so what held the ferret for its end is over before it is resumed.
+    const ledger = parkedLedger(ENDED.signIn, ['f0']) as AutoMoveMemory;
+    const f0 = {
+      moves: [],
+      held: 'login_ended|claude-4-wrapper|retry',
+      stoppedJobs: [{ pid: 7, command: 'make watch' }],
+    };
+    const r = rig(world({ dead: { ended: undefined } }), onDead(['f0']), { ledger: { ...ledger, sessions: { f0 } } });
+
+    // Act
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: config(), nowMs: NOW });
+
+    // Assert
+    should(r.resumeWords).have.length(1);
+    should(r.resumeWords[0]).containEql("- fy job run --name make -- 'make watch'");
+    should((r.ledger as AutoMoveMemory).sessions.f0?.stoppedJobs).be.undefined();
   });
 
   it('should keep them parked while the login is still ended', async () => {

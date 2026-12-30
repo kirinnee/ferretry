@@ -40,7 +40,11 @@ async function kernelStart(pid: number): Promise<string> {
     .at(19) as string;
 }
 
-async function pane(signal?: (pid: number, signal: 'SIGTERM' | 'SIGKILL') => void) {
+async function pane(
+  signal?: (pid: number, signal: 'SIGTERM' | 'SIGKILL') => void,
+  command: readonly string[] = ['sh', '-c', 'sleep 300 & sleep 301 & wait'],
+  change: (host: ReturnType<typeof paneProcessHost>) => Partial<ReturnType<typeof paneProcessHost>> = () => ({}),
+) {
   if (TMUX === null) throw new Error('tmux is required for this test and was not found');
   const root = await mkdtemp(join(tmpdir(), 'fy-identify-'));
   const socket = join(root, 's');
@@ -60,11 +64,17 @@ async function pane(signal?: (pid: number, signal: 'SIGTERM' | 'SIGKILL') => voi
     socketPath: socket,
     instantOf: () => 'then' as never,
     now: () => 'now' as never,
-    processes: signal === undefined ? paneProcessHost(spawn) : { ...paneProcessHost(spawn), signal },
+    processes: {
+      ...paneProcessHost(spawn),
+      ...(signal === undefined ? {} : { signal }),
+      ...change(paneProcessHost(spawn)),
+    },
+    sleep: async ms => await Bun.sleep(ms),
+    treeEnd: { stepMs: 500, pollMs: 25 },
   });
   const started = await runner.start({
     ferret: FERRET,
-    command: ['sh', '-c', 'sleep 300 & sleep 301 & wait'],
+    command,
     cwd: fenced(root),
     env: handle,
   });
@@ -166,5 +176,192 @@ describe('TmuxRunner.identify and signalDescendant over a real tmux server', () 
     await waitFor(async () => !(await running(second.pid)), 'the SIGKILLed process to end');
     // A pid that has ended is no descendant any more.
     should(await runner.signalDescendant(handle, first.pid, first.start, 'SIGTERM', FERRET)).equal(false);
+  });
+});
+
+describe('TmuxRunner.endDescendants over a real tmux server', () => {
+  /** A job that ignores SIGTERM and starts a helper that does too, beside one plain job; each writes its number down. */
+  const STUBBORN = 'trap "" TERM; sh -c \'trap "" TERM; while :; do sleep 0.2; done\' & while :; do sleep 0.2; done';
+
+  it.skipIf(!linux)(
+    'should end a job with all it started, also one that will not hear it, and nothing beside it',
+    async () => {
+      // Arrange
+      const { runner, handle, host, rootPid } = await pane(undefined, [
+        'sh',
+        '-c',
+        `sh -c '${STUBBORN.replaceAll("'", `'"'"'`)}' & sleep 301 & wait`,
+      ]);
+      let tree: readonly {
+        readonly pid: number;
+        readonly ppid: number;
+        readonly start: number;
+        readonly argv: string;
+      }[] = [];
+      await waitFor(async () => {
+        const read = await host.tree(rootPid);
+        tree = read.kind === 'read' ? read.rows : [];
+        const job = tree.find(row => row.ppid === rootPid && row.argv.startsWith('sh -c'));
+        return job !== undefined && tree.some(row => row.ppid === job.pid && row.argv.startsWith('sh -c'));
+      }, 'the job and its helper');
+      const job = tree.find(row => row.ppid === rootPid && row.argv.startsWith('sh -c'))!;
+      const helper = tree.find(row => row.ppid === job.pid && row.argv.startsWith('sh -c'))!;
+      const beside = tree.find(row => row.argv === 'sleep 301')!;
+      const outsider = Bun.spawn(['sleep', '300'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
+      cleanups.push(() => void outsider.kill('SIGKILL'));
+
+      // Act
+      const left = await runner.endDescendants(
+        handle,
+        [
+          { pid: job.pid, start: String(job.start) },
+          { pid: beside.pid, start: String(beside.start + 1) },
+          { pid: outsider.pid, start: await kernelStart(outsider.pid) },
+          { pid: rootPid, start: await kernelStart(rootPid) },
+        ],
+        FERRET,
+      );
+
+      // Assert — the job is gone with its helper; a wrong start counts as gone already and is not signalled; the rest still runs.
+      should(await running(job.pid)).equal(false);
+      should(await running(helper.pid)).equal(false);
+      should(await running(beside.pid)).equal(true);
+      should(await running(outsider.pid)).equal(true);
+      should(await running(rootPid)).equal(true);
+      should([...left].sort()).deepEqual([outsider.pid, rootPid].sort());
+      // A process with no start is never signalled, and another ferret's name reaches nothing.
+      should(await runner.endDescendants(handle, [{ pid: beside.pid }], FERRET)).deepEqual([beside.pid]);
+      const target = [{ pid: beside.pid, start: String(beside.start) }];
+      should(await runner.endDescendants(handle, target, 'somebody-else' as typeof FERRET)).deepEqual([beside.pid]);
+      should(await running(beside.pid)).equal(true);
+    },
+    30_000,
+  );
+
+  const AFTER = (made: string): readonly (readonly [string, string])[] => [
+    ['one command after the other', `sleep 302; touch ${made}`],
+    ['one only when the other fails', `sleep 302 || touch ${made}`],
+    ['a shell inside the shell', `bash -c 'sleep 302; touch ${made}'; touch ${made}`],
+    ['a shell that does not hear SIGTERM', `trap "" TERM; sleep 302; touch ${made}`],
+    ['a deaf shell inside one', `bash -c 'trap "" TERM; sleep 302; touch ${made}'; touch ${made}`],
+    ['a shell that has words of its own for SIGTERM', `trap "true" TERM; sleep 302; touch ${made}`],
+  ];
+  it.skipIf(!linux).each(AFTER('MADE').map(([name], at) => [name, at] as const))(
+    'should never start the next command of a job it stops: %s',
+    async (_name, at) => {
+      for (const order of ['shell first', 'command first']) {
+        // Arrange — a real shell with work to do after the command that runs now
+        const folder = await mkdtemp(join(tmpdir(), 'fy-next-'));
+        cleanups.push(async () => await rm(folder, { recursive: true, force: true }));
+        const made = join(folder, 'made');
+        const { runner, handle, host, rootPid } = await pane(undefined, [
+          'sh',
+          '-c',
+          'bash -c "$1" & sleep 301 & wait',
+          'x',
+          AFTER(made)[at]?.[1] ?? '',
+        ]);
+        let below: { readonly pid: number; readonly start: string; readonly argv: string }[] = [];
+        await waitFor(async () => {
+          const read = await host.tree(rootPid);
+          below = (read.kind === 'read' ? read.rows : []).map(row => ({ ...row, start: String(row.start) }));
+          return below.some(row => row.argv === 'sleep 302');
+        }, 'the command to run');
+        const targets = below.filter(row => row.pid !== rootPid && row.argv.includes('sleep 302'));
+        should(targets.length).be.aboveOrEqual(2);
+        if (order === 'command first') targets.reverse();
+
+        // Act
+        const left = await runner.endDescendants(
+          handle,
+          targets.map(({ pid, start }) => ({ pid, start })),
+          FERRET,
+        );
+
+        // Assert
+        should(left).deepEqual([]);
+        for (const { pid } of targets) should(await running(pid)).equal(false);
+        await Bun.sleep(150);
+        should(await Bun.file(made).exists()).equal(false);
+      }
+    },
+    30_000,
+  );
+
+  for (const [name, broken] of [
+    ['the tree cannot be read', async () => ({ kind: 'unavailable', reason: 'made up' }) as const],
+    [
+      'the read of the tree throws',
+      async () => {
+        throw new Error('made up');
+      },
+    ],
+  ] as const)
+    it.skipIf(!linux)(`should say what ended and what still runs when ${name} after the first signal`, async () => {
+      // Arrange — one job that goes at the first signal but needs a moment for it, one that hears none; every look after a signal fails
+      let signalled = false;
+      const { runner, handle, host, rootPid } = await pane(
+        undefined,
+        [
+          'sh',
+          '-c',
+          `sh -c 'trap "sleep 0.3; exit 0" TERM; while :; do sleep 0.1; done' & sh -c 'trap "" TERM; while :; do sleep 0.2; done' & wait`,
+        ],
+        real => ({
+          signal: (pid, signal) => {
+            real.signal(pid, signal);
+            signalled = true;
+          },
+          tree: async pid => (signalled ? await broken() : await real.tree(pid)),
+        }),
+      );
+      let jobs: { readonly pid: number; readonly start: string; readonly argv: string }[] = [];
+      await waitFor(async () => {
+        const read = await host.tree(rootPid);
+        jobs = (read.kind === 'read' ? read.rows : [])
+          .filter(row => row.ppid === rootPid && row.argv.startsWith('sh -c trap'))
+          .map(row => ({ pid: row.pid, start: String(row.start), argv: row.argv }));
+        return jobs.length === 2;
+      }, 'both jobs');
+      const deaf = jobs.find(job => !job.argv.includes('exit 0'))!;
+      const other = jobs.find(job => job.argv.includes('exit 0'))!;
+
+      // Act
+      const left = await runner.endDescendants(
+        handle,
+        jobs.map(({ pid, start }) => ({ pid, start })),
+        FERRET,
+      );
+
+      // Assert — never an error, which would say that nothing was stopped
+      should(left).deepEqual([deaf.pid]);
+      should(await running(other.pid)).equal(false);
+    });
+
+  it.skipIf(!linux)('should fail when it cannot name what to end: no signal went out', async () => {
+    let reads = 0;
+    const { runner, handle, host, rootPid } = await pane(undefined, undefined, real => ({
+      // The proof reads the tree once; the naming after it cannot.
+      tree: async pid => {
+        reads += 1;
+        return reads > 1 ? ({ kind: 'unavailable', reason: 'made up' } as const) : await real.tree(pid);
+      },
+    }));
+    const [first] = (await sleepers(host, rootPid)).filter(row => row.argv.startsWith('sleep 30'));
+    if (first === undefined) throw new Error('a sleep was expected');
+    await should(runner.endDescendants(handle, [{ pid: first.pid, start: first.start }], FERRET)).be.rejectedWith(
+      /could not read what process/,
+    );
+    should(await running(first.pid)).equal(true);
+  });
+
+  it.skipIf(!linux)('should say which job still runs when a signal does not reach it', async () => {
+    const { runner, handle, host, rootPid } = await pane(() => {});
+    const [first] = (await sleepers(host, rootPid)).filter(row => row.argv.startsWith('sleep 30'));
+    if (first === undefined) throw new Error('a sleep was expected');
+    should(await runner.endDescendants(handle, [{ pid: first.pid, start: first.start }], FERRET)).deepEqual([
+      first.pid,
+    ]);
+    should(await running(first.pid)).equal(true);
   });
 });

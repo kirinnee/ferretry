@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SpawnPort, SpawnResult } from '@ferretry/kernel/contract';
 import should from 'should';
+import { nodeHostFacts } from '../../../../../kernel/host/adapters/host-facts.ts';
 import type { KeptJob } from '../../../../contract/job-keeping.ts';
 import {
   KernelProcessProbe,
@@ -63,6 +64,7 @@ const host: ProcessHostFacts = {
   procTaskChildren: async (pid, task) => await readFile(`/proc/${pid}/task/${task}/children`, 'utf8'),
   procFds: async pid => await readdir(`/proc/${pid}/fd`),
   procFdLink: async (pid, fd) => await readlink(`/proc/${pid}/fd/${fd}`),
+  procHasVariable: async (pid, name) => await nodeHostFacts().procHasVariable(pid, name),
   procWorkingDirectory: async pid => await readlink(`/proc/${pid}/cwd`),
 };
 

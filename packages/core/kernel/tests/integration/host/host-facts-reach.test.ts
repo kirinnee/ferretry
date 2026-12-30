@@ -38,6 +38,7 @@ describe('undeclaredHostFacts', () => {
     await expect(facts.procFile(1, 'stat')).rejects.toThrow('permissions.hostFacts');
     await expect(facts.procFdReach(1, '0')).rejects.toThrow('permissions.hostFacts');
     await expect(facts.procWorkingDirectory(1)).rejects.toThrow('permissions.hostFacts');
+    await expect(facts.procHasVariable(1, 'HOME')).rejects.toThrow('permissions.hostFacts');
     await expect(facts.blockScheduler(8, 1)).rejects.toThrow('permissions.hostFacts');
     await expect(facts.diskFreeBytes('/tmp')).rejects.toThrow('permissions.hostFacts');
     expect(() => facts.launchGuard()).toThrow(
