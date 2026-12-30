@@ -353,6 +353,28 @@ describe('the activity state', () => {
     ]);
   });
 
+  it('should read a snoozed task idle until its time has come, and stale after it like any other', () => {
+    // Arrange
+    const asleep = (id: string, nudgeAt: string, more: readonly object[] = []) =>
+      aged(5 * DAY, {
+        id,
+        worldBlocks: [
+          { kind: 'snoozed', on: null, freedBy: 'by-hand', since: ago(5 * DAY), note: 'the shop opens', nudgeAt },
+          ...more,
+        ],
+      } as never);
+    const key = { kind: 'access', on: null, freedBy: 'by-hand', since: ago(5 * DAY), note: 'a key' };
+
+    // Act
+    const activity = derive(
+      [asleep('F1', ago(-60_000)), asleep('F2', ago(HOUR)), asleep('F3', ago(HOUR), [key])],
+      everyoneIdle,
+    );
+
+    // Assert
+    should(['F1', 'F2', 'F3'].map(id => activity.get(id as never)?.activity)).eql(['idle', 'stale', 'idle']);
+  });
+
   it('should read active before waiting', () => {
     // Arrange
     const tasks = [aged(HOUR, { blocked: { on: 'external', reason: 'vendor', since: NOW } })];

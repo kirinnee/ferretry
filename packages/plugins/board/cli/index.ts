@@ -380,6 +380,12 @@ export default implementCli(manifest, {
             nudge: text(invocation, 'nudge'),
           });
         }),
+        'task snooze': verb(async invocation => {
+          await board.snooze(first(invocation), rest(invocation), {
+            ...withJson(invocation),
+            until: text(invocation, 'until'),
+          });
+        }),
         'task unblock': verb(async invocation => {
           await board.unblock(first(invocation), {
             ...withReason(invocation),

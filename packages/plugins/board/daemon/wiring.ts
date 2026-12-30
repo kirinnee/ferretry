@@ -510,6 +510,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     lacking: async task => await work.lacking(task),
     answered: async task => await answers.judgeAgain(task),
     dropped: async task => await droppedAsks.over(task),
+    waits: () =>
+      void sweep
+        .atOnce()
+        .catch((error: unknown) => diagnostics.warn(`the board could not look at who can go on: ${String(error)}`)),
     adopted: async () => await notShown.look(),
     broughtBack: async task => await backAgain(task),
     cameAlong: async (id, ferret) => await merges.cameAlong(id, ferret),
@@ -886,6 +890,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     memory: sweepMemory,
     tell: {
       goAhead: async ({ lead, message, key, cardId }) =>
+        await tellFerret(lead, message, key, { task: cardId, start: true }),
+      due: async ({ lead, message, key, cardId }) =>
         await tellFerret(lead, message, key, { task: cardId, start: true }),
       left: async ({ task, ferret }) => {
         // One that said done has told its lead with that done.

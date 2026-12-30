@@ -753,6 +753,20 @@ describe('the action verbs', () => {
     ]);
   });
 
+  it('should send a snooze as a wait with its time', async () => {
+    // Arrange
+    const { controller, gateway, log } = harness();
+
+    // Act
+    await controller.snooze('F1', ['the', 'shop', 'opens'], { until: '2027-01-01T00:00:00.000Z' });
+
+    // Assert
+    should(sent(gateway)).eql([
+      { action: 'block', kind: 'snoozed', reason: 'the shop opens', nudgeAt: '2027-01-01T00:00:00.000Z' },
+    ]);
+    should(log[0]).startWith('ok: &F1 snoozed');
+  });
+
   it('should record a skip with the words as one reason', async () => {
     // Arrange
     const { controller, gateway, log } = harness(new FakeGateway(), DENISHA);

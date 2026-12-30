@@ -285,6 +285,7 @@ const tickWorld = (
     memory: store,
     tell: {
       goAhead: async ({ lead, message, cardId }) => say(lead, `${cardId} -> ${lead}: ${message}`),
+      due: async ({ lead, message, cardId }) => say(lead, `${cardId} -> ${lead}: ${message}`),
       left: async ({ task, ferret }) => say(ferret, `${ferret} left ${task.id}`),
     },
     clock: { now: () => NOW },
@@ -292,6 +293,144 @@ const tickWorld = (
   };
   return { sweep: new BoardSweep(ports), sent, warnings, store };
 };
+
+describe('the sweep plan: a task that waits on something else too', () => {
+  const NEXT_WEEK = new Date(NOW_MS + 7 * 24 * HOUR).toISOString();
+  const child = (worldBlocks: readonly object[]) =>
+    view(childTask([], { dependsOn: [{ task: { id: 'F9' }, until: 'shipped' }], worldBlocks } as Partial<Task>));
+  const built = view({ id: 'F9', laneId: 'built' });
+  const asleep = {
+    kind: 'snoozed',
+    on: null,
+    freedBy: 'by-hand',
+    since: EARLIER,
+    note: 'the shop opens',
+    nudgeAt: NEXT_WEEK,
+  };
+
+  it('should hold the go-ahead while it is snoozed, and say it once that is over', () => {
+    const during = planSweep(sawChild({ blockedBy: ['/F9'] }), board(leadTask, child([asleep]), built), everyone, NOW);
+    const after = planSweep(during.memory, board(leadTask, child([]), built), everyone, NOW);
+    const later = planSweep(after.memory, board(leadTask, child([]), built), everyone, NOW);
+
+    should([during.goAheads, during.due]).eql([[], []]);
+    should(after.goAheads.map(each => each.message)).eql(['&F2 can go ahead: &F9 built.']);
+    should(later.goAheads).eql([]);
+  });
+
+  it('should not hold it once the time of the snooze has come', () => {
+    const over = child([{ ...asleep, nudgeAt: EARLIER }]);
+    const plan = planSweep(sawChild({ blockedBy: ['/F9'] }), board(leadTask, over, built), everyone, NOW);
+    should(plan.goAheads).have.length(1);
+  });
+});
+
+describe('the sweep plan: a time its lead named has come', () => {
+  const wait = (over: object) => ({
+    kind: 'snoozed',
+    on: null,
+    freedBy: 'by-hand',
+    since: ago(HOUR),
+    note: 'the shop opens',
+    ...over,
+  });
+  const plan = (task: TaskView, memory = sawChild()) => planSweep(memory, board(leadTask, task), everyone, NOW);
+
+  it('should tell the lead of a snoozed task once, with the command that ends the wait', () => {
+    const task = view(childTask([], { worldBlocks: [wait({ nudgeAt: EARLIER })] } as Partial<Task>));
+    const first = plan(task);
+
+    should(first.due).eql([
+      {
+        cardId: 'F2',
+        lead: 'lead',
+        message: '&F2 was snoozed until now: the shop opens (next: fy task unblock F2 --kind snoozed).',
+        key: `due.F2.snoozed.${EARLIER}`,
+        mark: `F2:due:snoozed:${EARLIER}`,
+      },
+    ]);
+    const told = { ...first.memory, nudged: { [first.due[0]?.mark ?? '']: NOW } };
+    const second = plan(task, told);
+    should(second.due).eql([]);
+    should(second.memory.nudged).eql(told.nudged);
+  });
+
+  it('should say nothing before the time, of a wait without one, or of a wait that is over', () => {
+    for (const over of [
+      { nudgeAt: new Date(NOW_MS + MINUTE).toISOString() },
+      {},
+      { nudgeAt: EARLIER, freedAt: EARLIER },
+    ])
+      should(plan(view(childTask([], { worldBlocks: [wait(over)] } as Partial<Task>))).due).eql([]);
+  });
+
+  it('should say of any other wait that it still stands, and name the task it waits on', () => {
+    const world = view(
+      childTask([], { worldBlocks: [wait({ kind: 'access', note: 'a key', nudgeAt: EARLIER })] } as Partial<Task>),
+    );
+    const dependsOn = [{ task: { id: 'F9' }, until: 'legal-review', nudgeAt: EARLIER }];
+    const task = view(childTask([], { dependsOn } as Partial<Task>), { blockedBy: [{ id: 'F9' }] });
+    const over = view(childTask([], { dependsOn } as Partial<Task>));
+
+    should(plan(world).due.map(each => each.message)).eql([
+      '&F2 still waits (access): a key. You asked to hear of it now.',
+    ]);
+    should(plan(task).due.map(each => each.message)).eql(['&F2 still waits on &F9. You asked to hear of it now.']);
+    should(plan(over).due).eql([]);
+  });
+
+  it('should say a time that came long ago too, for the computer may have been off', () => {
+    const nudgeAt = ago(3 * 24 * HOUR);
+    for (const kind of ['access', 'snoozed'])
+      should(plan(view(childTask([], { worldBlocks: [wait({ kind, nudgeAt })] } as Partial<Task>))).due).have.length(1);
+  });
+});
+
+describe('a time that has come, told by the tick', () => {
+  const asleep = { kind: 'snoozed', on: null, freedBy: 'by-hand', since: ago(HOUR), note: 'later', nudgeAt: EARLIER };
+  const swept = board(leadTask, view(childTask([], { worldBlocks: [asleep] } as Partial<Task>)));
+
+  it('should be said once, and kept as said', async () => {
+    const { sweep, sent, store, warnings } = tickWorld(swept, sawChild());
+    const first = await sweep.tick();
+    const second = await sweep.tick();
+    should([first.due, second.due]).eql([['F2'], []]);
+    should(sent).eql(['F2 -> lead: &F2 was snoozed until now: later (next: fy task unblock F2 --kind snoozed).']);
+    should((await store.read()).nudged).eql({ [`F2:due:snoozed:${EARLIER}`]: NOW });
+    should(warnings).eql([]);
+  });
+
+  it('should be tried again at the next look when its lead could not be told', async () => {
+    const failing = new Set(['lead']);
+    const { sweep, sent, warnings } = tickWorld(swept, sawChild(), failing);
+    should((await sweep.tick()).due).eql([]);
+    should(warnings).eql(['could not tell lead that a time of &F2 has come: composer busy']);
+    failing.clear();
+    should((await sweep.tick()).due).eql(['F2']);
+    should(sent).have.length(1);
+  });
+});
+
+describe('a look at once', () => {
+  const freed = view(childTask([], { dependsOn: [{ task: { id: 'F9' }, until: 'shipped' }] }));
+  const swept = board(leadTask, freed, view({ id: 'F9', laneId: 'built' }));
+
+  it('should say the go-ahead without waiting for the tick, once', async () => {
+    const { sweep, sent } = tickWorld(swept, sawChild({ blockedBy: ['/F9'] }));
+    await sweep.atOnce();
+    await sweep.atOnce();
+    await sweep.tick();
+    should(sent).have.length(1);
+  });
+
+  it('should follow a look that runs, once for however many asked', async () => {
+    const world = tickWorld(board(), EMPTY_SWEEP_MEMORY);
+    const running = world.sweep.tick();
+    await Promise.all([world.sweep.atOnce(), world.sweep.atOnce()]);
+    await running;
+    should(world.store.written).have.length(2);
+  });
+});
 
 describe('the board sweep tick', () => {
   const freed = () => view(childTask([], { dependsOn: [{ task: { id: 'F9' }, until: 'shipped' }] }), { blockedBy: [] });
@@ -317,8 +456,8 @@ describe('the board sweep tick', () => {
     const report = await sweep.tick();
     const again = await sweep.tick();
 
-    should(report).eql({ unblocked: ['F2'], left: ['F5', 'F6'] });
-    should(again).eql({ unblocked: [], left: [] });
+    should(report).eql({ unblocked: ['F2'], due: [], left: ['F5', 'F6'] });
+    should(again).eql({ unblocked: [], due: [], left: [] });
     should(sent).eql(['F2 -> lead: &F2 can go ahead: &F9 built.', 'other left F5', 'gone left F6']);
     should(store.current.nudged).eql({ 'F5:other': NOW, 'F6:gone': NOW });
     should(store.current.seen.F2).eql({ blockedBy: [] });
@@ -330,7 +469,7 @@ describe('the board sweep tick', () => {
 
     const report = await world.sweep.tick();
 
-    should(report).eql({ unblocked: [], left: ['F6'] });
+    should(report).eql({ unblocked: [], due: [], left: ['F6'] });
     should(world.warnings).eql([
       'could not tell lead about &F2: composer busy',
       'could not say that &F5 was left: composer busy',
@@ -360,8 +499,8 @@ describe('the board sweep tick', () => {
     const third = await world.sweep.tick();
 
     // Assert
-    should(second).eql({ unblocked: [], left: [] });
-    should(third).eql({ unblocked: [], left: [] });
+    should(second).eql({ unblocked: [], due: [], left: [] });
+    should(third).eql({ unblocked: [], due: [], left: [] });
     should(world.store.written).have.length(2);
   });
 });
@@ -375,7 +514,7 @@ describe('the board sweep tick: stacked work', () => {
       sessions: new FakeSessions(everyone),
       stack: { tick },
       memory: store,
-      tell: { goAhead: async () => undefined, left: async () => undefined },
+      tell: { goAhead: async () => undefined, due: async () => undefined, left: async () => undefined },
       clock: { now: () => NOW },
       diagnostics: { warn: message => warnings.push(message) },
     });
