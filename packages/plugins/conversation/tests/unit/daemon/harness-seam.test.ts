@@ -13,6 +13,7 @@ import type {
   HarnessInterrupted,
   HarnessQueueOptions,
   HarnessRefusal,
+  HarnessStopRefusal,
   QueueOutcome,
   RunnerComposerCleared,
   RunnerComposerSubmitted,
@@ -118,12 +119,12 @@ const QUESTION_TOOL_USE = 'toolu_01T4KnfY1in2GTL7P9wUmRtt';
 interface Script {
   deliver?: () => Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>>;
   queue?: (text: string, options?: HarnessQueueOptions) => Promise<Result<QueueOutcome, HarnessDeliveryFailure>>;
-  interrupt?: () => Promise<Result<HarnessInterrupted, HarnessRefusal>>;
+  interrupt?: () => Promise<Result<HarnessInterrupted, HarnessStopRefusal>>;
   observe?: () => Promise<Result<RunnerPaneObservation, HarnessRefusal>>;
   heldAt?: (text: string) => Promise<Result<RunnerHeldAt | undefined, HarnessRefusal>>;
   clearComposer?: (text: string) => Promise<Result<RunnerComposerCleared, HarnessDeliveryFailure>>;
   submitComposer?: (text: string, strict?: boolean) => Promise<Result<RunnerComposerSubmitted, HarnessDeliveryFailure>>;
-  stopActive?: () => Promise<Result<RunnerPaneObservation | undefined, HarnessRefusal>>;
+  stopActive?: () => Promise<Result<RunnerPaneObservation | undefined, HarnessStopRefusal>>;
   /** The pane's masked frame, when a test gives the harness a form seam to capture it with. */
   formCapture?: () => Promise<Result<RunnerFormCapture, HarnessRefusal>>;
 }
@@ -1941,6 +1942,40 @@ describe('interrupt: the session’s own refusals first, then the harness’s st
     await host.stop();
   });
 
+  test('pane_moved: 409 send_refused, saying that Stop did not reach the ferret and to press it again, never that its terminal is gone', async () => {
+    const { host, ferrets } = await conversation();
+    ferrets.script.interrupt = async () => err({ refused: 'pane_moved' });
+
+    const response = await interrupt(host);
+
+    expect([response.status, response.json<{ code: string }>().code]).toEqual([409, 'send_refused']);
+    const said = response.json<{ error: string }>().error;
+    expect(said).toBe(
+      'Stop did not reach the ferret: its screen kept moving, so nothing was pressed. Press Stop again',
+    );
+    await host.stop();
+  });
+
+  test('a Stop that pressed nothing, or that did not take, is a refusal that says so, never the 200 a page reads as stopped', async () => {
+    const { host, ferrets } = await conversation();
+    for (const [answer, words] of [
+      [{ pressed: false, working: false }, 'nothing was pressed: the ferret shows no turn that runs'],
+      [{ pressed: true, working: false, turn: 'runs' }, 'the ferret still goes on with its turn. Press Stop again'],
+      [
+        { pressed: false, working: false, turn: 'runs' },
+        'shows a prompt that Stop would answer, so nothing was pressed',
+      ],
+    ] as const) {
+      ferrets.script.interrupt = async () => ok(answer);
+      const response = await interrupt(host);
+      expect(response.status).toBe(409);
+      expect(response.json<{ error: string }>().error).toContain(words);
+    }
+    ferrets.script.interrupt = async () => ok({ pressed: true, working: false, turn: 'stopped' });
+    expect((await interrupt(host)).status).toBe(200);
+    await host.stop();
+  });
+
   test('no_pane: 409 send_refused, saying nothing was pressed and to try again or revive', async () => {
     const { host, ferrets } = await conversation();
     ferrets.script.interrupt = async () => err({ refused: 'no_pane' });
@@ -2172,6 +2207,20 @@ describe('send path: the send-now and reply flags are carried', () => {
       ok: false,
       error: { code: 'send_refused', message: 'session f1 has no live agent to type into; revive it first' },
     });
+    await host.stop();
+  });
+
+  test('now to a ferret whose screen kept moving under the stop says so, and that nothing was typed', async () => {
+    const ferrets = new HarnessFerrets();
+    ferrets.script.observe = async () => BUSY_PANE;
+    ferrets.script.stopActive = async () => err({ refused: 'pane_moved' });
+    const { host, api } = await conversation(ferrets);
+
+    const sent = await api().send(F1, { kind: 'owner' }, { message: 'now!', sendId: 's-now', now: true });
+
+    expect(sent).toMatchObject({ ok: false, error: { code: 'send_refused' } });
+    expect(sent.ok ? '' : sent.error.message).toContain('nothing was pressed and nothing was typed. Send it again');
+    expect(deliveredWithHold(ferrets)).toEqual([]);
     await host.stop();
   });
 

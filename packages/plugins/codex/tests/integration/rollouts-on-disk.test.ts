@@ -11,7 +11,7 @@ import { HarnessTranscriptReplaced, type LaunchSpec } from '@ferretry/core-ferre
 import type { FencedPath, FerretId, KernelPorts } from '@ferretry/kernel/contract';
 import { nodeFs, rootsPortFor, state } from '@ferretry/kernel/host';
 import { instantFromEpochMs } from '@ferretry/std';
-import { CODEX_ROLLOUTS } from '../../contract/index.ts';
+import { CODEX_LAUNCH_SETTINGS, CODEX_ROLLOUTS } from '../../contract/index.ts';
 import { CodexRollouts } from '../../daemon/adapters/rollouts.ts';
 
 const parents: string[] = [];
@@ -22,6 +22,7 @@ afterEach(async () => {
   for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
 });
 
+const HASH = '0'.repeat(64);
 const line = (type: string, payload: unknown) =>
   `${JSON.stringify({ timestamp: '2026-10-20T09:00:00.000Z', type, payload })}\n`;
 const header = (id: string, home: string, cwd = '/work/project') =>
@@ -46,7 +47,7 @@ async function world(secret?: string) {
   const port = state.createStatePort({
     home,
     pluginId: 'codex',
-    files: [CODEX_ROLLOUTS],
+    files: [CODEX_ROLLOUTS, CODEX_LAUNCH_SETTINGS],
     fs: state.createNodeHostFs(),
   });
   const time = {
@@ -459,6 +460,90 @@ describe('G162 Codex rollouts: transcriptBytes is a windowed, unmasked byte hand
     expect(await at(event('task_started'), event('turn_aborted'))).toBe('shut');
     // A turn that wrote more than the window since it began: no word of a turn is in reach, and it still runs.
     expect(await at(event('task_started'), said('x'.repeat(700 * 1024)))).toBe('after-turn');
+  });
+
+  describe('what the log alone proves of a running turn', () => {
+    const LAUNCH = '11111111-2222-4333-8444-555555555555';
+    const event = (type: string, turn_id = 't'): string => line('event_msg', { type, turn_id });
+
+    /** A ferret resumed on `native-a` when its rollout held `before`; `at` writes what this launch added and reads the log. */
+    async function resumed(before: string, launch: { readonly id?: string; readonly conversation?: string } = {}) {
+      const w = await world();
+      const text = `${header('native-a', w.agent('f1'))}${before}`;
+      const target = join(w.agent('f1'), 'sessions', 'rollout-a.jsonl');
+      await w.rollouts.launched(w.specOf('f1'), 'native-a', LAUNCH);
+      await w.port.write(
+        CODEX_LAUNCH_SETTINGS,
+        {
+          format: 1,
+          launchId: launch.id ?? LAUNCH,
+          rollout: { conversation: launch.conversation ?? 'native-a', position: Buffer.byteLength(text) },
+          sections: { 'permission-mode': HASH, 'fixed-layer': HASH, settings: HASH, hooks: HASH },
+        },
+        F1,
+      );
+      const at = async (...rows: string[]) => {
+        await writeFile(target, `${text}${rows.join('')}`);
+        const { written: _written, ...log } = await w.rollouts.turnLog(F1);
+        return log;
+      };
+      return { ...w, at };
+    }
+
+    test('a start of this launch runs; one an earlier process left without an end died with it', async () => {
+      const { at } = await resumed(`${event('task_started')}${said('é')}`);
+      expect(await at()).toEqual({});
+      expect(await at(said('words'))).toEqual({});
+      expect(await at(event('task_started'))).toEqual({ gate: 'after-turn', runs: true });
+      expect(await at(event('task_started'), event('task_complete'))).toEqual({});
+      expect(await at(event('task_started'), event('turn_aborted', 'x'))).toEqual({
+        gate: 'shut',
+        cut: '2026-10-20T09:00:00.000Z x',
+      });
+      // Its next turn runs already, and the cut before it is still named.
+      expect(await at(event('task_started'), event('turn_aborted', 'x'), event('task_started'))).toEqual({
+        gate: 'after-turn',
+        runs: true,
+        cut: '2026-10-20T09:00:00.000Z x',
+      });
+    });
+
+    test('a launch whose record does not say where it began proves nothing: the screen decides with the log, as before', async () => {
+      for (const launch of [{ id: '99999999-2222-4333-8444-555555555555' }, { conversation: 'native-b' }]) {
+        const { at } = await resumed('', launch);
+        expect(await at(event('task_started'))).toEqual({ gate: 'after-turn' });
+      }
+    });
+
+    test('a turn that wrote more than the window since its start is still known, and one longer than the second look only guessed', async () => {
+      const w = await world();
+      await w.rollouts.launched(w.specOf('f1'));
+      const target = join(w.agent('f1'), 'sessions', 'rollout-a.jsonl');
+      const long = `${header('native-a', w.agent('f1'))}${event('task_started')}${said('x'.repeat(700 * 1024))}`;
+      await writeFile(target, long);
+      expect(await w.rollouts.turnLog(F1)).toMatchObject({ gate: 'after-turn', runs: true });
+      await writeFile(target, `${long}${said('y'.repeat(700 * 1024))}`);
+      expect(await w.rollouts.turnLog(F1)).toMatchObject({ gate: 'after-turn', runs: true });
+      // Found again from nothing, a start several windows back, with lines that lie across them.
+      w.rollouts.forget(F1);
+      const lines = Array.from({ length: 40 }, (_, n) => said(String(n).repeat(50_000))).join('');
+      await writeFile(target, `${long}${lines}`);
+      expect(await w.rollouts.turnLog(F1)).toMatchObject({ gate: 'after-turn', runs: true });
+      w.rollouts.forget(F1);
+      await writeFile(target, `${long}${said('y'.repeat(17 * 1024 * 1024))}`);
+      const { written: _written, ...guess } = await w.rollouts.turnLog(F1);
+      expect(guess).toEqual({ gate: 'after-turn' });
+    });
+
+    test('a log that is silent for ten minutes proves nothing any longer, and does again with its next line', async () => {
+      const w = await resumed('');
+      expect(await w.at(event('task_started'))).toMatchObject({ runs: true });
+      w.time.ms = Date.now() + 11 * 60_000;
+      expect(await w.rollouts.turnLog(F1)).toMatchObject({ gate: 'after-turn' });
+      expect((await w.rollouts.turnLog(F1)).runs).toBeUndefined();
+      w.time.ms = Date.now();
+      expect(await w.at(event('task_started'), said('words'))).toMatchObject({ runs: true });
+    });
   });
 
   test('the last turn is named from the rollout, and nothing is said once the file or its ownership record cannot be read', async () => {

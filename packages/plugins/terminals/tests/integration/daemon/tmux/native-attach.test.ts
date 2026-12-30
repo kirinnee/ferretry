@@ -49,6 +49,7 @@ test('attach restores only the persisted registered reader after a runner restar
         record: () => undefined,
       }),
       sleep: async () => undefined,
+      nowMs: () => 0,
     },
     socketPath: '/fixture/tmux.sock',
     now: () => 'now' as never,

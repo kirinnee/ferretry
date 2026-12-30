@@ -24,6 +24,7 @@ import {
 import {
   deliveryAnswer,
   refusalAnswer,
+  stopAnswer,
   STRANDED_SENTENCE,
   UNCONFIRMED_SENTENCE,
 } from '../contract/lib/send/harness-seam.ts';
@@ -96,7 +97,7 @@ export function harnessSendTerminal(ferrets: Pick<FerretsApi, 'harness'>): SendT
   return {
     // Whether the harness takes a busy send as a send-now chord (a ferret that cannot be reached is none, and asking types nothing).
     sendsNow: async ferret => (await open(ferret).catch(() => undefined))?.sendsNow?.() === true,
-    queueGate: async ferret => await (await open(ferret).catch(() => undefined))?.queueGate?.(),
+    turnLog: async ferret => (await (await open(ferret).catch(() => undefined))?.turnLog?.()) ?? {},
     observe: async ferret => {
       const seen = await (await open(ferret)).observe?.();
       if (seen === undefined) return off();
@@ -126,7 +127,7 @@ export function harnessSendTerminal(ferrets: Pick<FerretsApi, 'harness'>): SendT
     stopActiveTurn: async ferret => {
       const stopped = await (await open(ferret)).stopActive?.();
       if (stopped === undefined) return off();
-      if (!stopped.ok) throw refusalAnswer(stopped.error, NO_PANE_TO_READ(ferret));
+      if (!stopped.ok) throw stopAnswer(stopped.error, NO_PANE_TO_READ(ferret));
       return stopped.value === undefined ? ABSENT : observed(stopped.value);
     },
     heldAt: async (ferret, text): Promise<SendHeldAt | undefined> => {

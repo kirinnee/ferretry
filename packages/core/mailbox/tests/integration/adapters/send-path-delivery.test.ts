@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { AGENT_ORIGIN, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
+import { AGENT_ORIGIN, type HarnessTurnLog, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import should from 'should';
 import {
@@ -444,24 +444,29 @@ describe('SendPathDeliveryView', () => {
     should(await throws.view(ID)).deepEqual({ target, pane, launching: false });
   });
 
-  it('should hold a message for the turn, or call the queue shut, only where the screen and the harness’s own log agree', async () => {
-    const at = async (activeWork: boolean, gate: () => Promise<'after-turn' | 'shut' | undefined>) => {
+  it('should hold a message for the turn where the harness’s own log proves it, or where the screen and that log agree', async () => {
+    const at = async (activeWork: boolean, turnLog: () => Promise<HarnessTurnLog>) => {
       const seen = await new SendPathDeliveryView(
         { read: async () => target },
-        { observe: async () => ({ ...pane, activeWork }), queueGate: gate },
+        { observe: async () => ({ ...pane, activeWork }), turnLog },
         { launching: () => false },
       ).view(ID);
       return { waitsForTurn: seen.waitsForTurn, queueShut: seen.queueShut };
     };
     const neither = { waitsForTurn: undefined, queueShut: undefined };
 
-    should(await at(true, async () => 'after-turn')).deepEqual({ ...neither, waitsForTurn: true });
-    should(await at(false, async () => 'shut')).deepEqual({ ...neither, queueShut: true });
+    should(await at(true, async () => ({ gate: 'after-turn' }))).deepEqual({ ...neither, waitsForTurn: true });
+    // Codex shows no work while it writes its answer: its log alone proves that the turn runs.
+    should(await at(false, async () => ({ gate: 'after-turn', runs: true }))).deepEqual({
+      ...neither,
+      waitsForTurn: true,
+    });
+    should(await at(false, async () => ({ gate: 'shut' }))).deepEqual({ ...neither, queueShut: true });
     // A resting Codex whose last answer reads like a status line: its log says the turn ended, so nothing waits for it.
-    should(await at(true, async () => undefined)).deepEqual(neither);
+    should(await at(true, async () => ({}))).deepEqual(neither);
     // A log a crash left open, over a resting screen; a stop still being drawn; a log that cannot be read.
-    should(await at(false, async () => 'after-turn')).deepEqual(neither);
-    should(await at(true, async () => 'shut')).deepEqual(neither);
+    should(await at(false, async () => ({ gate: 'after-turn' }))).deepEqual(neither);
+    should(await at(true, async () => ({ gate: 'shut' }))).deepEqual(neither);
     should(await at(true, async () => await Promise.reject(new Error('no seam')))).deepEqual(neither);
   });
 
@@ -470,7 +475,10 @@ describe('SendPathDeliveryView', () => {
       (
         await new SendPathDeliveryView(
           { read: async () => target },
-          { observe: async () => ({ ...pane, activeWork: false }), queueGate: async () => gate },
+          {
+            observe: async () => ({ ...pane, activeWork: false }),
+            turnLog: async () => (gate === undefined ? {} : { gate }),
+          },
           { launching: () => false },
           { ownerStoppedAt: () => stoppedAt },
         ).view(ID)

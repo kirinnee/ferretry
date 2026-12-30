@@ -3,7 +3,7 @@
  * The rows: `support/done-rows.ts`.
  */
 import { afterAll, beforeAll, describe, setDefaultTimeout } from 'bun:test';
-import { doneRowOfAWriter, doneRows } from '../support/done-rows.ts';
+import { doneRows, doneRowsOfAWriter } from '../support/done-rows.ts';
 import { OverWorld, ScriptedModel } from '../support/over-world.ts';
 import { type ScriptedHarness, scriptedCodex, skipCodex } from '../support/scripted-harness.ts';
 
@@ -27,5 +27,5 @@ afterAll(async () => {
 
 describe('a done of a Codex ferret, the whole way (SIT)', () => {
   doneRows(rows, skipCodex);
-  doneRowOfAWriter(rows, skipCodex);
+  doneRowsOfAWriter(rows, skipCodex);
 });

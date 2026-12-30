@@ -115,6 +115,12 @@ describe('send path: the send terminal over the harness seam', () => {
     expect(await unread.stopActiveTurn(ID)).toMatchObject({ alive: false });
     const held = harnessSendTerminal(seamOf({ stopActive: async () => err({ refused: 'held' }) }));
     expect(await rejection(held.stopActiveTurn(ID))).toMatchObject({ status: 409, code: 'held' });
+    const moving = harnessSendTerminal(seamOf({ stopActive: async () => err({ refused: 'pane_moved' }) }));
+    expect(String(await rejection(moving.stopActiveTurn(ID)))).toContain(
+      'its screen kept moving, so nothing was pressed',
+    );
+    const goesOn = harnessSendTerminal(seamOf({ stopActive: async () => err({ refused: 'turn_runs' }) }));
+    expect(String(await rejection(goesOn.stopActiveTurn(ID)))).toContain('goes on with its turn, so nothing was typed');
   });
 
   test('a runner that offers none of it is plugin_unavailable for every member, never a guess', async () => {
@@ -278,12 +284,11 @@ describe('send path: whether the harness takes a busy send as send-now', () => {
     expect(await harnessSendTerminal(seamOf({})).sendsNow?.(ID)).toBe(false);
   });
 
-  test('queueGate is what the ferret’s harness says of its own queue, and no seam says nothing', async () => {
-    expect(await harnessSendTerminal(seamOf({ queueGate: async () => 'after-turn' })).queueGate?.(ID)).toBe(
-      'after-turn',
-    );
-    expect(await harnessSendTerminal(seamOf({})).queueGate?.(ID)).toBeUndefined();
-    expect(await harnessSendTerminal(seamOf(undefined)).queueGate?.(ID)).toBeUndefined();
+  test('turnLog is what the ferret’s harness says of its own turn, and no seam says nothing', async () => {
+    const runs = { gate: 'after-turn', runs: true } as const;
+    expect(await harnessSendTerminal(seamOf({ turnLog: async () => runs })).turnLog?.(ID)).toEqual(runs);
+    expect(await harnessSendTerminal(seamOf({})).turnLog?.(ID)).toEqual({});
+    expect(await harnessSendTerminal(seamOf(undefined)).turnLog?.(ID)).toEqual({});
   });
 
   test('a ferret with no harness seam is not one that sends now, and nothing is thrown for asking', async () => {

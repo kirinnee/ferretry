@@ -73,7 +73,8 @@ import {
   StillRunningError,
 } from './session-tree-end.ts';
 import { SessionStop } from './session-stop.ts';
-import { captureFrame, ComposerUnconfirmedError, type DeliverySleep } from './composer-fill.ts';
+import { PaneMovedError } from '../../lib/tmux/controller.ts';
+import { ComposerUnconfirmedError, type DeliverySleep } from './composer-fill.ts';
 import { observePane } from './pane-observation.ts';
 import type { TypingHold } from '../../lib/session/console/index.ts';
 import {
@@ -136,6 +137,10 @@ function typedNotLost(error: unknown, written: WriteRecord): unknown {
   if (blocked !== undefined) return new PaneNotReadyError(BLOCKED_SENTENCES[blocked], BLOCKED_WHY[blocked]);
   return error;
 }
+
+/** How long a stop looks again while the screen moves under its key, and how long it waits before each new look. */
+const STOP_FOR_MS = 1_000;
+const STOP_LOOK_MS = 10;
 
 /** The fixed sentence for a write the binding refused (never the tmux error's text). */
 const BLOCKED_SENTENCES: Readonly<Record<BindingBlock, string>> = {
@@ -343,7 +348,7 @@ export interface TmuxRunnerOptions {
   /** Told of every pane this runner started or adopted, with the ferret it runs (the processes and attach proof). */
   readonly remember?: (ferret: string, running: RunningFerret) => Promise<void>;
   /** The kernel guards every delivery write; sleeps use its clock. Absent: delivery refuses before any keys. */
-  readonly delivery?: { readonly act: ActRunner; readonly sleep: DeliverySleep };
+  readonly delivery?: { readonly act: ActRunner; readonly sleep: DeliverySleep; readonly nowMs: () => number };
   /**
    * Armed under test mode (the kernel's `hostFacts.launchGuard()`): consulted before ANY tmux command of a launch, so a
    * real harness is never reached and no server is started for it. A refusal is LOUD: its sentence (a harness name, a
@@ -850,15 +855,18 @@ export class TmuxRunner implements Runner {
 
   /**
    * Today's interrupt (`SessionSendService.interruptLocked` over `TmuxSendTerminal.pressStopKey`): reads the exact
-   * ferret pane once, and presses the HARNESS's stop key — one keystroke, no retry — only when `shouldPressStopKey`
+   * ferret pane, and presses the HARNESS's stop key — one keystroke, never a second — only when `shouldPressStopKey`
    * says so for what it read; then reads the pane again so the caller can tell a turn interrupted from a pane handed
    * back. Through the same guarded binding `deliver` uses: the keystroke is acted on under
    * `kernel.act(terminal %n, 'keys')` by this runner itself (a hold presses nothing) and re-checked against the live
    * pane in the write. NEVER `C-c`: that is `signal`'s raw interrupt, which quits Codex at an idle prompt.
    *
-   * Every failure before the press is answered as `not_ready`/`exited` with NOTHING pressed: a first read that
-   * failed, a pane not live, or a press the binding refused because the pane changed (a stop at a pane that is no
-   * longer the one bound is a stop at a gone ferret pane). A hold that refused the press is its closed code.
+   * A press refused because the screen moved (a new line of the answer came between the read and the key) is known to
+   * have pressed nothing, so the pane is read and judged anew, for about a second; then it is `not_ready`/`busy`.
+   *
+   * Every other failure before the press is answered as `not_ready`/`exited` with NOTHING pressed: a first read that
+   * failed, a pane not live, or a press the binding refused because the pane is another one now (a stop at a pane that
+   * is no longer the one bound is a stop at a gone ferret pane). A hold that refused the press is its closed code.
    */
   async stopTurn(handle: RunnerHandle, stop: RunnerStop, ferret?: FerretId): Promise<RunnerStopOutcome> {
     return await this.#stop(handle, stop, stop.refuseOverPrompt === true, ferret);
@@ -881,18 +889,35 @@ export class TmuxRunner implements Runner {
     const pane = await this.guardedPane(handle, ferret);
     const tmux = this.controller(pane.port, handle);
     try {
-      const before = await captureFrame(tmux, pane.session).catch(() => undefined);
-      if (before === undefined || !before.alive || before.dead)
-        throw new PaneNotReadyError('the ferret pane is no longer live', 'exited');
-      const working = paneShowsActiveWork(before.visible);
-      // EVERY stop, the person's own and voice's included: an open structured-question form takes the stop key as its
-      // cancel, so it is withheld whatever the idle rule says, and the caller is told the form is why.
-      if (paneShowsQuestionForm(before.visible) !== undefined) return { pressed: false, working, questionOpen: true };
-      if (overPrompt && (blockedByDialog(before.visible) || paneShowsStartupWait(before.visible)))
-        return { pressed: false, working };
-      if (!shouldPressStopKey(working, stop)) return { pressed: false, working };
-      await tmux.sendKey(pane.session, stop.key);
-      const after = await captureFrame(tmux, pane.session).catch(() => undefined);
+      const until = pane.nowMs() + STOP_FOR_MS;
+      for (;;) {
+        // The screen alone, never the composer's ink: the fewer reads a look makes, the more looks fit in.
+        const before = await tmux.state(pane.session, { history: false }).catch(() => undefined);
+        if (before === undefined || !before.alive || before.dead)
+          throw new PaneNotReadyError('the ferret pane is no longer live', 'exited');
+        const working = paneShowsActiveWork(before.visible);
+        // EVERY stop, the person's own and voice's included: an open structured-question form takes the stop key as its
+        // cancel, so it is withheld whatever the idle rule says, and the caller is told the form is why.
+        if (paneShowsQuestionForm(before.visible) !== undefined) return { pressed: false, working, questionOpen: true };
+        // Where only the log speaks for a running turn, a prompt on the screen is what the key would answer.
+        const guarded = overPrompt || (stop.turnRuns === true && !working);
+        if (guarded && (blockedByDialog(before.visible) || paneShowsStartupWait(before.visible)))
+          return { pressed: false, working };
+        if (!shouldPressStopKey(working, stop)) return { pressed: false, working };
+        const pressed = await tmux.sendKey(pane.session, stop.key).then(
+          () => true,
+          (error: unknown) => {
+            // Only tmux's own word that it sent no key allows another try: a second Escape opens something else in Claude.
+            if (error instanceof PaneMovedError) return false;
+            throw error;
+          },
+        );
+        if (pressed) break;
+        if (pane.nowMs() >= until)
+          throw new PaneNotReadyError('the screen kept moving under the stop key, so nothing was pressed', 'busy');
+        await pane.sleep(STOP_LOOK_MS);
+      }
+      const after = await tmux.state(pane.session, { history: false }).catch(() => undefined);
       return {
         pressed: true,
         ...(after === undefined || !after.alive || after.dead ? {} : { working: paneShowsActiveWork(after.visible) }),
@@ -900,7 +925,7 @@ export class TmuxRunner implements Runner {
     } catch (error) {
       const written = pane.written();
       if (written.refused === undefined && written.blocked !== undefined && runnerDeliveryFailure(error) === undefined)
-        throw new PaneNotReadyError('the ferret pane changed before the stop key, so nothing was pressed', 'exited');
+        throw new PaneNotReadyError(BLOCKED_SENTENCES[written.blocked], BLOCKED_WHY[written.blocked]);
       throw typedNotLost(error, { ...written, typings: 0 });
     }
   }
@@ -1279,6 +1304,7 @@ export class TmuxRunner implements Runner {
     readonly expectRows: (rows: readonly string[]) => void;
     readonly session: string;
     readonly sleep: DeliverySleep;
+    readonly nowMs: () => number;
     /** What this binding's writes did so far: payload typings, an act's refusal, a write the binding refused. */
     readonly written: () => WriteRecord;
   }> {
@@ -1403,6 +1429,7 @@ export class TmuxRunner implements Runner {
       },
       session: original.session,
       sleep: guard.sleep,
+      nowMs: guard.nowMs,
       calledOff: () => calledOff,
       written: () => ({ typings, refused, blocked }),
     };

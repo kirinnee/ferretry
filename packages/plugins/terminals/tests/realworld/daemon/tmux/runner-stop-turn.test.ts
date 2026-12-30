@@ -19,10 +19,9 @@ import { waitFor } from '../../../integration/daemon/support/wait-for.ts';
  * `sendKey(session, 'Escape')` ever failed.
  *
  * Each case presses at a real working pane ATTEMPTS times and holds two things: every answer is a press or the closed
- * nothing-pressed refusal (never an unclassified rejection), and at least MIN_PRESSES of them pressed. A failure of the
- * second is the measurement R1 asked for: the guard makes Stop unreliable on such a pane, and the gate must not open
- * until the lead rules on it (for example a re-read and ONE more guarded attempt after a refusal, which still presses
- * at most once).
+ * nothing-pressed refusal (never an unclassified rejection), and most of them pressed. A press the guard refused is
+ * looked at and tried again for about a second, and still presses at most once: a new line every 10 ms is more than any
+ * agent writes, and there a slow machine may still give up now and then. A real agent's pace must never lose one.
  *
  * The pane runs one `bun` process that never forks, so its foreground program stays the same for the whole test (a
  * shell loop that runs `sleep` would flip `pane_current_command` and read as a replaced pane, which is not the
@@ -80,6 +79,7 @@ async function workingPane(rows: number, program: string): Promise<{ runner: Tmu
         record: () => {},
       }),
       sleep: async ms => await Bun.sleep(ms),
+      nowMs: () => performance.now(),
     },
   });
   return { runner, handle };
@@ -97,7 +97,7 @@ async function pressesAt(runner: TmuxRunner, handle: RunnerHandle): Promise<numb
       // A working pane is pressed under shouldPressStopKey even when the key is not harmless at an idle prompt.
       should(answer.outcome.pressed).equal(true);
       pressed += 1;
-    } else should(answer.failure).deepEqual({ kind: 'not_ready', why: 'exited' });
+    } else should(answer.failure).deepEqual({ kind: 'not_ready', why: 'busy' });
   }
   return pressed;
 }
@@ -113,6 +113,19 @@ describe('harness-refusals: stopTurn at a real working pane, through the guarded
       );
 
       should(await pressesAt(runner, handle)).be.aboveOrEqual(15);
+    },
+    60_000,
+  );
+
+  it.skipIf(TMUX === null)(
+    'a pane that gets a new line every 100 ms, as an agent that answers does, is pressed every time',
+    async () => {
+      const { runner, handle } = await workingPane(
+        1_000,
+        'let i = 0; setInterval(() => process.stdout.write("step " + ++i + " - esc to interrupt\\n"), 100);',
+      );
+
+      should(await pressesAt(runner, handle)).equal(ATTEMPTS);
     },
     60_000,
   );

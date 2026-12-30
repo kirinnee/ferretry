@@ -17,6 +17,7 @@ import {
   stat,
   symlink,
   writeFile,
+  utimes,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -223,7 +224,10 @@ describe('the Codex harness and the shared history pool', () => {
   describe('a message after a turn that was cut off is typed, because Codex holds its queue then', () => {
     const ID = '019fab95-c49a-7843-b42f-40a6390eefc3';
     /** A ferret on the typed channel whose conversation holds these turn events, in this order. */
-    const after = async (events: readonly string[], options: { readonly filler?: number } = {}) => {
+    const after = async (
+      events: readonly string[],
+      options: { readonly filler?: number; readonly silent?: true } = {},
+    ) => {
       const w = await world({ pooled: true });
       const spec = w.specOf('f1');
       expect((await w.harness.start(spec, w.runner, {} as never)).ok).toBe(true);
@@ -244,6 +248,7 @@ describe('the Codex harness and the shared history pool', () => {
           ...events.map(type => row('event_msg', { type, turn_id: 'turn' })),
         ].join(''),
       );
+      if (options.silent === true) await utimes(file, new Date('2026-01-01'), new Date('2026-01-01'));
       const send = async (text: string) => await w.harness.inject?.(spec.ferret, text);
       const write = async (type: string) => await appendFile(file, row('event_msg', { type, turn_id: 'next' }));
       return { ...w, send, write, gate: async () => await w.harness.queueGate?.(spec.ferret) };
@@ -260,9 +265,15 @@ describe('the Codex harness and the shared history pool', () => {
         expect(await w.gate()).toBe('shut');
       });
 
+    test('a turn without an end in a log that has been silent for long: nothing goes into the queue either', async () => {
+      const w = await after(['task_complete', 'task_started'], { silent: true });
+      expect(await w.send('the next message')).toBe('unavailable');
+      expect(w.queueRuns).toEqual([]);
+    });
+
     for (const [when, events] of [
       ['the last turn ran to its end', ['task_started', 'task_complete']],
-      ['the last turn runs, or its process was killed before it could say so', ['task_complete', 'task_started']],
+      ['the last turn runs', ['task_complete', 'task_started']],
       ['no turn is named yet', []],
     ] as const)
       test(`${when}: the queue takes it as before`, async () => {

@@ -6,7 +6,8 @@
  *      and only then it ends, the program with it. What the owner answers to its last words starts it again and is read once.
  *   2. the owner writes while the done stands: it is taken back, the message is read, the ferret lives on.
  *   3. the daemon starts again between the done and the turn's end: the ferret ends all the same.
- *   4. (Codex) it writes its last words for a while, with a pane that looks at rest: it is not stopped before the last of them.
+ *   4. (Codex) it writes its last words for a while, with a pane that looks at rest: it is not stopped before the last of them. What the owner
+ *      sends meanwhile waits for the turn's end, takes the done back and is read; a Stop meanwhile ends the turn, and so the ferret.
  */
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
@@ -126,25 +127,61 @@ export function doneRows(rows: () => Rows, skip = false): void {
 }
 
 /** Codex alone: while it writes, its working line is gone and only its own log says that the turn runs. */
-export function doneRowOfAWriter(rows: () => Rows, skip = false): void {
-  test.concurrent.skipIf(skip)(
-    'one that still writes its last words is not stopped before the last of them',
-    async () => {
-      const { world } = rows();
-      const wrote = Promise.withResolvers<boolean>();
-      const lines = Array.from({ length: 30 }, (_, n) => `Line ${String(n + 1)} of what it did.`);
-      world.model.scripts.set('LEAD-4', async kind => {
-        if (kind === 'first') return { run: REFUSED_AND_DONE };
-        return kind === 'other' ? { say: lines.join('\n'), writes: { everyMs: 600, over: wrote.resolve } } : undefined;
-      });
-      const id = await world.ferret('LEAD-4', 'say hi');
-      expect(await wrote.promise, world.daemon.logs().slice(-3000)).toBe(true);
-      const last = Date.now();
-      const ended = await stops(world, id);
-      console.log(`ended ${String(ended - last)} ms after its last words`);
-      expect(ended - last).toBeLessThan(ENDS_WITHIN_MS);
-    },
-  );
+export function doneRowsOfAWriter(rows: () => Rows, skip = false): void {
+  const row = test.concurrent.skipIf(skip);
+  /** A ferret that said done and writes its last words for 18 seconds; `whole` says whether it came to the last of them. */
+  const writes = async (world: OverWorld, tag: string): Promise<{ id: string; whole: Promise<boolean> }> => {
+    const wrote = Promise.withResolvers<boolean>();
+    const lines = Array.from({ length: 30 }, (_, n) => `Line ${String(n + 1)} of what it did.`);
+    world.model.scripts.set(tag, async kind => {
+      if (kind === 'first') return { run: REFUSED_AND_DONE };
+      return kind === 'other' ? { say: lines.join('\n'), writes: { everyMs: 600, over: wrote.resolve } } : undefined;
+    });
+    return { id: await world.ferret(tag, 'say hi'), whole: wrote.promise };
+  };
+
+  row('one that still writes its last words is not stopped before the last of them', async () => {
+    const { world } = rows();
+    const { id, whole } = await writes(world, 'LEAD-4');
+    expect(await whole, world.daemon.logs().slice(-3000)).toBe(true);
+    const last = Date.now();
+    const ended = await stops(world, id);
+    console.log(`ended ${String(ended - last)} ms after its last words`);
+    expect(ended - last).toBeLessThan(ENDS_WITHIN_MS);
+  });
+
+  row('what the owner sends while it writes waits for its last word, takes the done back and is read', async () => {
+    const { world } = rows();
+    const { id, whole } = await writes(world, 'LEAD-5');
+    await readIts(world, 'LEAD-5');
+    await Bun.sleep(4_000);
+    const sent = world.fy('send', id, 'GO_ON with one more thing');
+    expect(await whole, world.daemon.logs().slice(-3000)).toBe(true);
+    await sent.done(60_000);
+    await eventually(
+      'the owner’s words were read',
+      () => world.model.kindsOf('LEAD-5').includes('again'),
+      () => world.model.story(),
+      60_000,
+    );
+    await Bun.sleep(LIVES_ON_MS);
+    expect(await world.isRunning(id)).toBe(true);
+    expect(world.model.kindsOf('LEAD-5').filter(kind => kind === 'again')).toHaveLength(1);
+  });
+
+  row('a Stop while it writes ends the turn, and the ferret that said done with it', async () => {
+    const { world } = rows();
+    const { id, whole } = await writes(world, 'LEAD-6');
+    await readIts(world, 'LEAD-6');
+    await Bun.sleep(4_000);
+    const answer = await world.daemon.call('POST', `/v1/ferrets/${id}/interrupt`, {});
+    const pressed = Date.now();
+    expect(answer.status, answer.text).toBe(200);
+    expect(await whole).toBe(false);
+    const ended = await stops(world, id);
+    console.log(`ended ${String(ended - pressed)} ms after the Stop`);
+    expect(ended - pressed).toBeLessThan(ENDS_WITHIN_MS);
+  });
 }
 
 /** What does not hang on the harness, so one harness proves it. It restarts the daemon, so it runs alone, after the others. */

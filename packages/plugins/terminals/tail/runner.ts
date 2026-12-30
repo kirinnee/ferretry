@@ -57,7 +57,7 @@ export const linkedPanes: LinkedPanesFactory = ports => {
     now: () => instantFromEpochMs(ports.now()),
     processes: paneProcessHost(spawn),
     sleep: ports.sleep,
-    delivery: { act: unheld, sleep: ports.sleep },
+    delivery: { act: unheld, sleep: ports.sleep, nowMs: ports.now },
   });
 
   const paneOf = async (ferret: string) => await runner.paneOf(ferret as FerretId);
