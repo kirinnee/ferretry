@@ -96,7 +96,7 @@ async function stoodOn(store: AsksStorePort, end: number): Promise<readonly Stan
  * Whether an answer on an item gives no right, by the one rule for what may be answered in a chat: no Request, no question of the program, none a yes
  * hangs on.
  */
-export const givesNoRight = async (store: AsksStorePort, row: AskDb, object: ObjectDb): Promise<boolean> =>
+const givesNoRight = async (store: AsksStorePort, row: AskDb, object: ObjectDb): Promise<boolean> =>
   row.kind === 'agenda' &&
   answeredInChat({
     raisedBy: row.raised_by,
@@ -106,14 +106,14 @@ export const givesNoRight = async (store: AsksStorePort, row: AskDb, object: Obj
     acts: (await store.one<{ n: number }>(planOpenActs(row.id)))?.n ?? 0,
   });
 
-export type PlainKind = 'asks' | 'tells';
+type PlainKind = 'asks' | 'tells';
 
 /** The one rule for which goes with which. `theirs` is `undefined` when that one is no plain item (any more). */
-export const standsWith = (mine: PlainKind, theirs: PlainKind | undefined): boolean =>
+const standsWith = (mine: PlainKind, theirs: PlainKind | undefined): boolean =>
   theirs === 'asks' || (theirs === 'tells' && mine === 'tells');
 
 /** What a plain item of a ferret does: it asks something, or it only tells and waits for a Got it. `undefined`: an answer to it gives a right. */
-export async function plainKind(store: AsksStorePort, row: AskDb, object: ObjectDb): Promise<PlainKind | undefined> {
+async function plainKind(store: AsksStorePort, row: AskDb, object: ObjectDb): Promise<PlainKind | undefined> {
   const { rounds, page } = JSON.parse(object.body_json) as StoredAgenda;
   const last = rounds.at(-1);
   if (last === undefined || !(await givesNoRight(store, row, object))) return undefined;
