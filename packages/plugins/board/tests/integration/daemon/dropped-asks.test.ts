@@ -209,6 +209,12 @@ describe('the questions a dropped task leaves', () => {
     expect(closed).toEqual([]);
   });
 
+  test('Asks that cannot be read at the look: it says so and tries again the next time', async () => {
+    const { service, warned } = played({}, 'asks is down');
+    await service(undefined).look();
+    expect(warned).toEqual(['the questions nobody can answer any more were not looked at: Error: asks is down']);
+  });
+
   test('Asks that cannot be read never undoes the drop: the log says the question stays', async () => {
     const { service, warned } = played({}, 'asks is down');
     await service(undefined).over(dropped());
