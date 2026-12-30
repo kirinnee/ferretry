@@ -126,7 +126,7 @@
       }
       {
         "harness": "codex"
-        "text": "1 secret value went to Ferretry's secret store and is never shown: mcp.files.env.FILES_TOKEN."
+        "text": "1 secret value goes to Ferretry's secret store and is never shown: mcp.files.env.FILES_TOKEN."
       }
     ]
   "preview":

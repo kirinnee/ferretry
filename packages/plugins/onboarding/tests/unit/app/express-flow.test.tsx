@@ -870,20 +870,20 @@ describe('a Claude Code that already runs somewhere', () => {
   const BEDROCK = { preset: 'amazon-bedrock', name: 'Amazon Bedrock', detail: 'profile acme' };
   const LOGIN = 'claude-amazon-bedrock';
   /** The hello machine whose scan found it; an import makes its login, and that login has a runtime. */
-  const taking = (runsOn: object = BEDROCK, refuse?: string) => {
-    const hello = helloMachine({ others: [{ name: LOGIN, available: true }] });
+  const taking = (runsOn: object = BEDROCK, refuse?: string, hello: 'ok' | 'reported' = 'ok') => {
+    const machine = helloMachine({ hello, others: [{ name: LOGIN, available: true }] });
     const imports: unknown[] = [];
-    const client = routed(hello.client, async (route, next, init) => {
+    const client = routed(machine.client, async (route, next, init) => {
       const body = (init as { body?: { change?: { kind?: string } } }).body;
       if (route === 'GET /v1/runtimes/setup/scan')
         return foundScan(runsOn, [{ harness: 'claude-code', label: 'Claude Code', installed: true }]);
       if (route !== 'POST /v1/runtimes/proposals' || body?.change?.kind !== 'setup.import') return next();
       imports.push(body.change);
       if (refuse !== undefined) throw new Error(refuse);
-      hello.logins.add(LOGIN);
+      machine.logins.add(LOGIN);
       return { id: 'p1' };
     });
-    return { client, imports, hello };
+    return { client, imports, hello: machine };
   };
   const toHave = async (fake: { readonly client: Call }, onAdvanced?: () => void) => {
     sessionStorage.setItem(PLACE, JSON.stringify({ at: 'have' }));
@@ -906,13 +906,14 @@ describe('a Claude Code that already runs somewhere', () => {
   });
 
   it('comes back to the same page after a reload, and Back leaves the login where it is', async () => {
-    const m = taking();
+    // The provider refuses: the page stays, says it in the provider's own words, and has a way back.
+    const m = taking(BEDROCK, undefined, 'reported');
     m.hello.logins.add(LOGIN);
     const ready = { at: 'ready', have: 'taken', tool: 'claude-code', login: LOGIN, taken: 'Amazon Bedrock' };
     sessionStorage.setItem(PLACE, JSON.stringify(ready));
     await draw(m);
     await turns(40);
-    expect(text()).toContain('Amazon Bedrock works');
+    expect(text()).toContain('Amazon Bedrock did not answer. It said: API Error: 402 Insufficient Balance');
     await press('[data-step-back]');
     await turns(30);
     expect(text()).toContain('What do you have?');

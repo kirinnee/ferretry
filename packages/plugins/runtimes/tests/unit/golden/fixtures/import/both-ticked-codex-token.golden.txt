@@ -211,7 +211,7 @@
       }
       {
         "harness": "claude"
-        "text": "1 secret value went to Ferretry's secret store and is never shown: mcp.files.env.FILES_TOKEN."
+        "text": "1 secret value goes to Ferretry's secret store and is never shown: mcp.files.env.FILES_TOKEN."
       }
       {
         "harness": "codex"
@@ -227,7 +227,7 @@
       }
       {
         "harness": "codex"
-        "text": "2 secret values went to Ferretry's secret store and are never shown: shell_environment_policy.set.GITHUB_TOKEN, mcp.files.env.FILES_TOKEN."
+        "text": "2 secret values go to Ferretry's secret store and are never shown: shell_environment_policy.set.GITHUB_TOKEN, mcp.files.env.FILES_TOKEN."
       }
       {
         "harness": "codex"

@@ -30,6 +30,7 @@ describe('the files Logins stores', () => {
       'health',
       'notices',
       'passive-assignments',
+      'untried',
       'quota-history',
     ]);
   });
