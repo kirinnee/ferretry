@@ -5,11 +5,12 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider, type ScreenRef } from '@ferretry/app';
-import { ensureDom, forgetDeviceBusy, type Mounted, mount } from '@ferretry/app/testing';
+import { ensureDom, forgetDeviceBusy, interact, type Mounted, mount } from '@ferretry/app/testing';
 import { CloseOverlayProvider, RouterProvider } from '@ferretry/app/testing/router';
 import type { PanelProps, ScreenProps } from '@ferretry/kernel/manifest';
 import type { AskRow } from '../../../contract/index.ts';
 import { forgetOpenedByItself, resetSpoken } from '../../../app/lib/first-item.ts';
+import { ferretPass } from '../../../app/lib/ferret-pass.ts';
 import { needsYouOf } from '../../../app/lib/needs-you-hook.ts';
 import { useRouter } from '../../../app/shell.ts';
 import { createAgendaAskScreen } from '../../../app/views/agenda-ask-screen.tsx';
@@ -45,6 +46,7 @@ afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
   for (let n = 1; n <= 9; n += 1) forgetOpenedByItself(`A${n}`);
+  ferretPass.again(`${DAEMON}/ferret-1`);
   resetSpoken();
 });
 
@@ -52,8 +54,11 @@ const mine = (n: number, over: Partial<AskRow> = {}): AskRow => row(n, { type: '
 /** `n` hours from now, for a Later. */
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
-/** The chat of `ferret-1` with its line over the message box, and an item over it as the shell lays it; the list moves when something is answered. */
-const open = async (start: readonly AskRow[], path = chatOf('ferret-1')) => {
+/**
+ * The chat of `ferret-1` with its line over the message box, and an item over it as the shell lays it; the list moves when something is answered.
+ * `alone`: the item was opened by its own address (a reload), so no chat stands under it.
+ */
+const open = async (start: readonly AskRow[], path = chatOf('ferret-1'), alone = false) => {
   let rows = [...start];
   const world = askWorld();
   world.daemon.pagesFor = query => {
@@ -66,11 +71,14 @@ const open = async (start: readonly AskRow[], path = chatOf('ferret-1')) => {
         .sort((a, b) => b.urgency - a.urgency || Date.parse(b.at) - Date.parse(a.at)),
     );
   };
-  for (const each of rows)
-    world.daemon.asks[each.id] = full(Number(each.id.slice(1)), {
-      ...each,
-      options: [{ label: 'Blue' }, { label: 'Red' }],
-    } as never);
+  const know = (known: readonly AskRow[]) => {
+    for (const each of known)
+      world.daemon.asks[each.id] = full(Number(each.id.slice(1)), {
+        ...each,
+        options: [{ label: 'Blue' }, { label: 'Red' }],
+      } as never);
+  };
+  know(rows);
   world.daemon.routes = {
     'POST /v1/ferrets/:ferretId/agenda': init => {
       const body = (init as { body?: { id?: string; action?: string; until?: string; snoozeUntil?: string } }).body;
@@ -83,26 +91,30 @@ const open = async (start: readonly AskRow[], path = chatOf('ferret-1')) => {
     },
   };
   const table = tableOf(world, DAEMON);
-  table.ferrets = [{ id: 'ferret-1', name: 'nova' }];
+  table.ferrets = [
+    { id: 'ferret-1', name: 'nova' },
+    { id: 'ferret-2', name: 'milo' },
+  ];
   table.modes['ferret-1'] = true;
   await table.runtime.names.read(table.runtime.client);
   const Panel = createAgendaLinePanel(table.runtime);
   const Item = createAgendaAskScreen(table.runtime);
-  const Chat = () => (
+  const Chat = ({ ferret }: { readonly ferret: string }) => (
     <div className="fy-chat-input">
       <div>
         <span data-dock-place="agenda" />
         <div data-dock-place="chat-answers" />
       </div>
-      <Panel {...({ subject: 'ferret-1' } as unknown as PanelProps)} />
+      <Panel {...({ subject: ferret } as unknown as PanelProps)} />
     </div>
   );
   const Pages = () => {
     const { navigate } = useRouter();
     const [, ferret, ask] = /\/agenda\/([^/]+)\/([^/]+)$/u.exec(window.location.pathname) ?? [];
+    if (alone && ask !== undefined) return <Item {...({ params: { ferret, ask } } as unknown as ScreenProps)} />;
     return (
       <>
-        <Chat />
+        <Chat ferret={/\/chat\/([^/]+)$/u.exec(window.location.pathname)?.[1] ?? 'ferret-1'} />
         {ask === undefined ? null : (
           <CloseOverlayProvider value={() => navigate(chatOf('ferret-1'), { replace: true })}>
             <Item {...({ params: { ferret, ask } } as unknown as ScreenProps)} />
@@ -124,9 +136,18 @@ const open = async (start: readonly AskRow[], path = chatOf('ferret-1')) => {
   return {
     root,
     table,
+    /** He goes to another page, as the list of ferrets leads there. */
+    go: async (to: string) => {
+      await interact(() => {
+        goTo(to);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await spin();
+    },
     /** The list moves without a press of his (once in a row: a second read so soon would wait its turn). */
     list: async (next: readonly AskRow[]) => {
       rows = [...next];
+      know(rows);
       world.changed();
       await spin();
     },
@@ -214,6 +235,19 @@ describe('the end of one ferret’s items', () => {
     expect(end(root)?.textContent).toBe('Nothing more from Nova.');
   });
 
+  it('begins anew when he comes back from another ferret: the skipped one opens by itself, and the end says nothing old', async () => {
+    const { root, go } = await open([mine(1)]);
+    await skip(root);
+    expect(shown(root)).toBeUndefined();
+    expect(end(root)?.textContent).toContain('You skipped 1. Look at it again?');
+    await go(chatOf('ferret-2'));
+    expect([shown(root), end(root)]).toEqual([undefined, null]);
+    await go(chatOf('ferret-1'));
+    expect([shown(root), end(root)]).toEqual(['A1', null]);
+    await answer(root);
+    expect(end(root)?.textContent).toBe('Nothing more from Nova.');
+  });
+
   it('puts the question away and leaves the items where they are', async () => {
     const { root } = await open([mine(1)]);
     await skip(root);
@@ -254,6 +288,37 @@ describe('the end of one ferret’s items', () => {
     expect(end(asks.root)).toBeNull();
     await asks.list([]);
     expect(end(asks.root)?.textContent).toBe('Nothing more from Nova.');
+  });
+
+  it('asks also when the item was opened by its own address, and no skipped one opens by itself again', async () => {
+    const { root } = await open([mine(1), mine(2)], `${itemOf('A1')}?from=chat`, true);
+    await skip(root);
+    expect(shown(root)).toBe('A2');
+    await skip(root);
+    expect(here()).toBe(chatOf('ferret-1'));
+    expect(shown(root)).toBeUndefined();
+    expect(end(root)?.textContent).toContain('You skipped 2. Look at them again?');
+  });
+
+  it('counts a Request he put off too, and offers no list that does not hold it', async () => {
+    const request = mine(9, { type: 'input', request: 'own', waiting: 'snoozed', snoozedUntil: inHours(1) });
+    const { root } = await open([mine(1), request]);
+    await answer(root);
+    expect(end(root)?.textContent).toMatch(/^Nothing more from Nova\. 1 is put off\. It comes back at .+\.$/u);
+    expect(end(root)?.querySelector('button')).toBeNull();
+  });
+
+  it('says nothing at a second end before the Requests are read again', async () => {
+    const { root, table, go, list } = await open([mine(1)]);
+    await answer(root);
+    expect(end(root)?.textContent).toBe('Nothing more from Nova.');
+    await list([mine(3)]);
+    await go(`${itemOf('A3')}?from=chat`);
+    expect(shown(root)).toBe('A3');
+    table.world.daemon.hang = true;
+    await answer(root);
+    expect(here()).toBe(chatOf('ferret-1'));
+    expect(end(root)).toBeNull();
   });
 
   it('goes when another item comes', async () => {
