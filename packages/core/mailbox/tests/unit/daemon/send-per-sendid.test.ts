@@ -11,7 +11,7 @@ const T0 = Date.UTC(2026, 10, 16, 18, 0, 0);
 const AGENT = { kind: 'agent' } as never;
 
 /** The REAL send half over a queue store that is slow to answer, so two concurrent sends really interleave. */
-function world() {
+function world(hold?: { started: () => void; release: Promise<void> }) {
   const log: QueueEvent[] = [];
   const typed: string[] = [];
   let seconds = 0;
@@ -40,6 +40,11 @@ function world() {
     harness: async () => ({
       observe: async () => ({ ok: true, value: { alive: true, dead: false, promptReady: true, activeWork: false } }),
       deliver: async ({ text }: { text: string }) => {
+        // A delivery that is held: the first send of an id is still on its way to the pane when the second arrives.
+        if (hold !== undefined && typed.length === 0) {
+          hold.started();
+          await hold.release;
+        }
         typed.push(text);
         return { ok: true, value: { typed: true } };
       },
@@ -95,6 +100,38 @@ describe('a send is serialized per sendId', () => {
     await Promise.all([send.submit(ID, request), send.submit(ID, request)]);
 
     should(queued()).equal(1);
+  });
+
+  it('should answer the repeat of an id that is still being typed only after the first, and type it once', async () => {
+    let started = (): void => undefined;
+    const begun = new Promise<void>(resolve => {
+      started = resolve;
+    });
+    let release = (): void => undefined;
+    const open = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const { send, typed } = world({ started, release: open });
+    const request = { sendId: 'same-id', message: 'ship it', origin: AGENT };
+
+    const first = send.submit(ID, request);
+    await begun;
+    // The first is inside the pane's delivery (nothing typed yet); the page gave up on it and sends the same id again.
+    let secondDone = false;
+    const second = send.submit(ID, request).then(answer => {
+      secondDone = true;
+      return answer;
+    });
+    await new Promise(resolve => setTimeout(resolve, 30));
+    should(secondDone).equal(false);
+    should(typed.length).equal(0);
+
+    release();
+    const [one, two] = await Promise.all([first, second]);
+
+    should(typed).deepEqual(['ship it']);
+    should(two).have.property('sendId', 'same-id');
+    should(one).have.property('sendId', 'same-id');
   });
 
   it('should not make two different sendIds wait on each other', async () => {

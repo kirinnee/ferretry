@@ -79,14 +79,23 @@ const apiOver = (
   readLimitMs?: number,
 ) => {
   const signals: AbortSignal[] = [];
+  const postSignals: AbortSignal[] = [];
+  const postIds: string[] = [];
   let clockMs = 0;
   const calls: { readonly route: string; readonly body?: unknown; readonly quiet?: unknown }[] = [];
   const waits: number[] = [];
   const client = {
     call: async (
       route: string,
-      input?: { readonly body?: unknown; readonly quiet?: unknown; readonly signal?: AbortSignal },
+      input?: {
+        readonly body?: unknown;
+        readonly quiet?: unknown;
+        readonly signal?: AbortSignal;
+        readonly headers?: Readonly<Record<string, string>>;
+      },
     ) => {
+      if (route.startsWith('POST') && input?.signal !== undefined) postSignals.push(input.signal);
+      if (route.startsWith('POST')) postIds.push(input?.headers?.['x-fy-request-id'] ?? '');
       if (route.startsWith('GET') && input?.signal !== undefined) signals.push(input.signal);
       calls.push({
         route,
@@ -107,8 +116,43 @@ const apiOver = (
       clockMs += ms;
     },
   });
-  return { api, calls, waits, signals, posts: () => calls.filter(call => call.route.startsWith('POST')) };
+  return {
+    api,
+    calls,
+    waits,
+    signals,
+    postSignals,
+    postIds,
+    posts: () => calls.filter(call => call.route.startsWith('POST')),
+  };
 };
+
+describe('the plain send, when the computer never answers it', () => {
+  test('after 90 seconds the page stops waiting: the request is let go, the send fails as one with no answer, and it goes again under its id', async () => {
+    let answered = false;
+    const { api, postSignals, postIds } = apiOver({
+      post: () =>
+        answered
+          ? { ferret: 's1', disposition: 'delivered', sendId: SEND_ID, fate: 'delivered' }
+          : new Promise(() => undefined),
+      get: () => record('delivered'),
+    });
+    const first = api.send('s1', { message: 'go on' }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    await advance(89_000);
+    expect(postSignals[0]?.aborted).toBe(false);
+    await advance(1_500);
+    const failure = await first;
+    expect(failure).toMatchObject({ name: 'SendNoAnswerError' });
+    expect(postSignals[0]?.aborted).toBe(true);
+    // The same send again carries the same id: the computer answers a repeat from its first record.
+    answered = true;
+    await expect(api.send('s1', { message: 'go on' })).resolves.toMatchObject({ sendId: SEND_ID });
+    expect(postIds).toEqual([SEND_ID, SEND_ID]);
+  });
+});
 
 describe('the plain send, when the daemon is not sure', () => {
   test('no, then delivered 0.6 s later: answered as the delivered send it is, one POST, no second', async () => {
