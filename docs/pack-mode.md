@@ -259,7 +259,7 @@ at most **4,000 characters** (one constant, `MAX_ROUTING_PROMPT_CHARS`, which th
 # yaml-language-server: $schema=schemas/packs.json
 routing:
   prompt: |
-    Planning, review and security-sensitive code: claude-opus-5-6 at max; gpt-6-astra for a second opinion.
+    Planning, review and security-sensitive code: claude-opus-5-6 at high; gpt-6-astra for a second opinion.
     Everyday coding: claude-sonnet-5-5. Chores and bulk edits: claude-haiku-5-5 at low.
     When claude-work is low on quota, prefer glm-5.3.
 ```
@@ -268,10 +268,11 @@ routing:
   exactly as the editor highlights it (`packages/protocol/src/lib/pack-mentions.ts` is the one recogniser both
   use), so the highlighter and the router never disagree about which word named which model. An **effort**
   written right after a name — `claude-opus-5-6 at max`, `@max`, `(max)` — is that model's effort for
-  `--auto`, when it is one of the model's own.
+  `--auto` and in the start command `fy recommend` prints, when it is one of the model's own. A model named twice counts where
+  it first stands, so put the effort of the everyday use first.
 - **No `prompt`: the default.** A machine that never wrote one gets one rendered from the catalogs in effect:
-  the strongest tier at its highest effort for planning, review and the hardest code (with another family's
-  strongest for a second opinion), the balanced tier for everyday coding, the fast tier at its lowest effort
+  the strongest tier at `high` for planning, review and the hardest code, more when the owner asks for it (with another
+  family's strongest for a second opinion), the balanced tier for everyday coding, the fast tier at its lowest effort
   for chores — a model a runtime here runs before one nothing here runs, providers in the order Anthropic,
   OpenAI, Z.ai, DeepSeek, Kimi, MiniMax, Qwen, Ollama, then the rest. It moves with the catalogs without a
   release.
@@ -693,8 +694,8 @@ folder then also holds `idea.txt` (empty when none was given) and `rough.txt` ho
 (the `prompt` sent, else the saved one; empty when only the built-in default is in effect, because a default
 is not the owner's to build on). The brief (`generateBrief`, same fixed text but for three file paths) tells the
 ferret to read the idea, the current prompt if any and the inventory, then write a COMPLETE prompt of at most
-4,000 characters: it follows the idea, defaults where the idea is silent (the strongest model at its highest
-effort for planning, review and the hardest code; a balanced one for everyday coding; a fast one at its lowest
+4,000 characters: it follows the idea, defaults where the idea is silent (the strongest model at high for
+planning, review and the hardest code; a balanced one for everyday coding; a fast one at its lowest
 effort for chores; another family for a second opinion), names only real model ids with READY runtimes first,
 gives each kind of work a fallback, and states a quota rule ("when <login> is low, use <model>"). An empty idea
 gives a sensible default from what is available. Everything else — the probe, the check, the notes, the review,
