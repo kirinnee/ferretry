@@ -219,7 +219,7 @@ export class CodexModelPickerDriver {
   async preflight(target: CodexPickerTarget): Promise<CodexPickerScreen> {
     const opened = await this.transport.openPicker();
     if (opened !== 'handled-local')
-      throw new CodexPickerDriveError('Codex consumed the picker command as a model turn instead of opening a picker');
+      throw new CodexPickerDriveError(`Codex took /model for a message instead of opening its model list${LOOK_FIRST}`);
     // THE LIST DECIDES, not a prompt read elsewhere on the screen. The screen's own reading already refuses a title with a
     // composer under it (scrollback); asking for "no prompt" besides made an open list invisible for as long as it stood
     // open, whenever the reader of prompts did not know one line of it (Codex 0.170 draws `↓` under a list that scrolls).

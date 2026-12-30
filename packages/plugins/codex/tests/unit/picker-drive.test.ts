@@ -206,7 +206,7 @@ describe('the Codex model picker preflight', () => {
 
     // Assert
     should(failure).be.instanceOf(CodexPickerDriveError);
-    should(failure).match({ message: /consumed the picker command as a model turn/u });
+    should(failure).match({ message: /took \/model for a message instead of opening its model list/u });
   });
 
   it('should refuse before a single key when the quick row cannot express the target', async () => {

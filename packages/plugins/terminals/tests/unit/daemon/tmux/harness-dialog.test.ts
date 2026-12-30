@@ -15,6 +15,7 @@ import {
   readDialogFrame,
 } from '../../../../daemon/lib/tmux/harness-dialog.ts';
 import { idlePromptShown, promptIsReady } from '../../../../daemon/lib/tmux/pane.ts';
+import { paneShowsOpenPicker } from '../../../../daemon/lib/tmux/picker-screen.ts';
 
 /**
  * The harness's own dialog a pane is parked on, read off real captured frames.
@@ -1191,6 +1192,11 @@ describe('a Codex list longer than its window (0.170.0, 0.180.0: a lone arrow st
         false,
         false,
       ]);
+      // A `/model` just typed opened this list: Codex did not take it for a message.
+      should([name, paneShowsOpenPicker(frame)]).deepEqual([name, true]);
+      // The same rows with a status under them are scrollback above a composer, or a draft that starts with spaces.
+      const closed = frame.replace('enter select · esc back', '› Ask Codex to do anything');
+      should([name, paneShowsOpenPicker(closed)]).deepEqual([name, false]);
     }
   });
 });
