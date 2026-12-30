@@ -137,7 +137,7 @@ describe('two for one thing, joined with the commands the texts name', () => {
     expect(await lead('board', '--all', '--query', 'gate')).toContain(older);
     await lead('task', 'clarify', older, 'and the garden gate in green please', '--source', other);
     await lead('task', 'drop', other, '--reason', `now in &${older}`);
-    expect(await lead('task', 'show', older, '--yaml')).toContain('and the garden gate in green please');
+    expect(await lead('task', 'show', older)).toContain('and the garden gate in green please');
     expect(await lead('board', '--all', '--query', 'gate')).not.toContain('Green garden gate');
   });
 });
