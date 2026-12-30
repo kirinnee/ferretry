@@ -1,0 +1,55 @@
+name: Speech engines side by side, one try
+on:
+  push:
+    branches: ['rig/asr-table-*']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  words:
+    name: The rest of the words
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 52
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: set, path: '${{ runner.temp }}/set', run-id: 52638050653, github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: heard-tables, path: '${{ runner.temp }}/saved', run-id: 52638050653, github-token: '${{ github.token }}' }
+      - name: make
+        shell: bash --noprofile --norc {0}
+        run: bash packages/plugins/voice/tests/realworld/asr-table/one.sh make
+      - name: words
+        shell: bash --noprofile --norc {0}
+        run: bash packages/plugins/voice/tests/realworld/asr-table/one.sh words
+      - name: tables
+        shell: bash --noprofile --norc {0}
+        if: always()
+        run: bash packages/plugins/voice/tests/realworld/asr-table/one.sh tables
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: 'rest-words', path: '${{ runner.temp }}/out', retention-days: 7 }
+  chrome:
+    name: Chrome
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 52
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: set, path: '${{ runner.temp }}/set', run-id: 52638050653, github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: heard-tables, path: '${{ runner.temp }}/saved', run-id: 52638050653, github-token: '${{ github.token }}' }
+      - name: smoke
+        shell: bash --noprofile --norc {0}
+        run: bash packages/plugins/voice/tests/realworld/asr-table/one.sh smoke
+      - name: make
+        shell: bash --noprofile --norc {0}
+        run: bash packages/plugins/voice/tests/realworld/asr-table/one.sh make
+      - name: chrome
+        shell: bash --noprofile --norc {0}
+        run: bash packages/plugins/voice/tests/realworld/asr-table/one.sh chrome
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: 'rest-chrome', path: '${{ runner.temp }}/out', retention-days: 7 }
