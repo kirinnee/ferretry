@@ -1,0 +1,39 @@
+/**
+ * AN EDIT THAT COMES TOO LATE. The ferret has the message already, or the queue no longer has it: the first words stand, and the
+ * new ones would be gone with the editor. They go back into the message box instead, by the road a refused message takes
+ * (`giveWordsBack`: in front of what stands there, never over it, and saved on this device at once), and the person reads it.
+ */
+import { type DaemonDraftStore, documentDraftStore } from '../composer/drafts.ts';
+import { giveWordsBack } from '../composer/instant-send.ts';
+import { daemonConnection, daemonFerretScope } from '../composer/seam.ts';
+import { QueueActionError } from './send-queue.ts';
+
+const WORDS_BACK_COPY = 'Your new words are in the message box.';
+
+/** What the row says when the message left while its editor stood open. */
+export const LEFT_WHILE_EDITED_COPY = `It has left the queue, so it can no longer be changed. ${WORDS_BACK_COPY}`;
+
+/** The edit can never be made: typed, or gone. Any other failure changed nothing, and the editor keeps the words. */
+export const isTooLate = (error: unknown): error is QueueActionError =>
+  error instanceof QueueActionError && error.kind !== 'other';
+
+/** Runs one save; too late, it hands `giveBack` the turn and says where the new words are. `giveBack` answers whether it had any. */
+export const savingLate = async <Result>(save: () => Promise<Result>, giveBack: () => boolean): Promise<Result> => {
+  try {
+    return await save();
+  } catch (error) {
+    if (!isTooLate(error) || !giveBack()) throw error;
+    throw new QueueActionError(`${error.message} ${WORDS_BACK_COPY}`, error.kind);
+  }
+};
+
+/** The Queue pages' way: into the message box of the ferret the row is for, on screen or not. */
+export const wordsToBox = (
+  row: { readonly daemonId: string; readonly ferretId: string },
+  words: string | undefined,
+  store: Pick<DaemonDraftStore, 'load' | 'save' | 'clear'> = documentDraftStore,
+): boolean => {
+  if (words === undefined || words === '') return false;
+  giveWordsBack(store, daemonFerretScope(daemonConnection(row.daemonId), row.ferretId), words);
+  return true;
+};

@@ -407,6 +407,8 @@ export interface QueueActions {
   readonly cancel: QueueCancel;
   /** The person's "Send again" on a message this device keeps as refused; `false` when it was refused once more. */
   readonly sendAgain?: (record: Pick<LedgerSendRecord, 'sendId'>) => Promise<boolean>;
+  /** Puts words the person wrote in an editor that can not be saved any more back into this chat's message box. */
+  readonly wordsBack?: (words: string) => void;
   /**
    * Called while a queued message's menu or editor is open, so the chat reads the queue on every poll tick for as long
    * as it is (a bare tick does not); returns the release. Absent: nothing to tell.

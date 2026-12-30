@@ -260,6 +260,67 @@ describe('editing a queued message', () => {
     expect(textOfNode(r.root)).toContain('just typed into the agent');
   });
 
+  describe('an edit that comes too late', () => {
+    const TYPED = 'It was just typed into the agent, so it can no longer be changed or taken back.';
+    const IN_THE_BOX = 'Your new words are in the message box.';
+    const tooLate = (kind: 'typed' | 'unknown' | 'other', back: string[]): QueueActions => ({
+      ...actions(async () => {
+        throw new QueueActionError(TYPED, kind);
+      }, noop),
+      wordsBack: words => void back.push(words),
+    });
+
+    test('the new words go back into the message box, once, and the row says so', async () => {
+      for (const kind of ['typed', 'unknown'] as const) {
+        const back: string[] = [];
+        const r = mount(queued(), tooLate(kind, back));
+        await chooseAction(r, 'edit');
+        await type(r, ' new words ');
+        await tap(find(r, 'data-ledger-edit-save'));
+        expect(back).toEqual(['new words']);
+        expect(r.root.findAll(node => node.props['data-ledger-edit'] !== undefined)).toHaveLength(0);
+        expect(textOfNode(r.root)).toContain(`${TYPED} ${IN_THE_BOX}`);
+      }
+    });
+
+    test('words that were not changed are not new ones, and a failure that changed nothing keeps them in the editor', async () => {
+      const back: string[] = [];
+      const same = mount(queued(), tooLate('typed', back));
+      await chooseAction(same, 'edit');
+      await tap(find(same, 'data-ledger-edit-save'));
+      expect(textOfNode(same.root)).toContain(TYPED);
+      expect(textOfNode(same.root)).not.toContain(IN_THE_BOX);
+
+      const silent = mount(queued(), tooLate('other', back));
+      await chooseAction(silent, 'edit');
+      await type(silent, 'new words');
+      await tap(find(silent, 'data-ledger-edit-save'));
+      expect(find(silent, 'data-ledger-edit')).toBeDefined();
+      expect(back).toEqual([]);
+    });
+
+    test('the ferret takes the message while its editor stands open: the new words go back into the message box', async () => {
+      const back: string[] = [];
+      const own = tooLate('typed', back);
+      const drawn = (record: LedgerSendRecord) => (
+        <QueueActionsContext.Provider value={own}>
+          <LedgerMessage {...handlers} record={record} />
+        </QueueActionsContext.Provider>
+      );
+      const r = render(drawn(queued()));
+      await chooseAction(r, 'edit');
+      await type(r, 'new words');
+      // On its way into the pane: nothing is decided yet, it may still come back to the queue.
+      await runAsync(async () => r.update(drawn(queued('typing'))));
+      expect(back).toEqual([]);
+      await runAsync(async () => r.update(drawn(queued('delivered', { fate: 'delivered' }))));
+      expect(back).toEqual(['new words']);
+      expect(textOfNode(r.root)).toContain(IN_THE_BOX);
+      await runAsync(async () => r.update(drawn(queued('delivered', { fate: 'delivered' }))));
+      expect(back).toHaveLength(1);
+    });
+  });
+
   test('no answer, or a passkey that was not given, changed nothing: the editor stays open with the new words in it', async () => {
     for (const [error, words] of [
       [new QueueActionError('The computer may already have this message.', 'other'), 'may already have this message'],
