@@ -17,8 +17,14 @@ export interface RestingFacts {
   readonly status: { readonly word: string; readonly reason?: string | undefined };
 }
 
-/** Claude Code only: Codex keeps its own words. Its access token run out with the renewal token held, and nothing refused. */
+/**
+ * Claude Code's ONLY reason for "refresh due" is an access token run out with its renewal token held (Codex has three and
+ * stays out), so the harness and the word say it; a surface that has no reason (a runtime row) asks this.
+ */
+export const isRestingWord = (harness: string, word: string | undefined): boolean =>
+  (harness === 'claude-code' || harness === 'claude') && word === 'refresh_due';
+
+/** The same fact for a login that carries its reason: the word and Claude's one reason for it. */
 export const isResting = (login: RestingFacts): boolean =>
-  (login.harness === 'claude-code' || login.harness === 'claude') &&
-  login.status.word === 'refresh_due' &&
-  login.status.reason === 'access_expired_refreshable';
+  isRestingWord(login.harness, login.status.word) &&
+  (login.status.reason === undefined || login.status.reason === 'access_expired_refreshable');

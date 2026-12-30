@@ -493,7 +493,6 @@ export function decideClaudeStatus(input: ClaudeStatusInput): CredentialStatus {
       ? status('needs_sign_in', 'not_signed_in', head)
       : status('needs_sign_in', 'access_expired_no_refresh', head, local.expiresAt);
   }
-  if (local.state === 'refreshable') return status('refresh_due', 'access_expired_refreshable', head, local.expiresAt);
   const conclusion = head.conclusion;
   // THE DIGEST GUARD: a rejection condemns only the credential it was measured against, and only
   // while it is fresh. A login replaced since, or one that is simply old news, is not condemned.
@@ -503,6 +502,8 @@ export function decideClaudeStatus(input: ClaudeStatusInput): CredentialStatus {
     conclusion.fingerprint === local.fingerprint &&
     input.now - conclusion.at <= CREDENTIAL_NEGATIVE_FRESH_MS;
   if (rejected) return status('needs_sign_in', conclusion.reason, head, conclusion.at);
+  // Only after a fresh refusal of THIS sign-in has been looked for: a refused one is not "renews itself".
+  if (local.state === 'refreshable') return status('refresh_due', 'access_expired_refreshable', head, local.expiresAt);
   if (local.state === 'unreadable') return lastKnown(head);
   const accepted = conclusion?.word === 'ready' ? conclusion : undefined;
   // A statusLine reading is acceptance evidence too: Claude only gets rate limits back from a request

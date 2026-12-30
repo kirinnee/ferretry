@@ -559,6 +559,26 @@ describe('an idle Claude login that holds its renewal token is resting, not due 
     should(h.refreshes).eql([]);
   });
 
+  it('promises no renewal time on either side of the due time: Ferretry never renews it, the harness does', async () => {
+    const h = build(CLAUDE);
+    // far from the end, and inside the last fifth of its life: neither says "Next renewal"
+    h.readings.set('cl', resting(h, 3 * HOUR));
+    await h.pass();
+    should(h.health.peek('cl')?.renewal?.nextAt).be.undefined();
+    h.readings.set('cl', resting(h, 20 * MIN));
+    await h.pass();
+    should(h.health.peek('cl')?.renewal?.nextAt).be.undefined();
+    // a login with no renewal token keeps its time
+    const bare = build(CLAUDE);
+    bare.readings.set('cl', {
+      observation: { kind: 'alive' },
+      renewable: false,
+      expiresAt: bare.clock.nowMs() + 3 * HOUR,
+    });
+    await bare.pass();
+    should(bare.health.peek('cl')?.renewal?.nextAt).be.a.String();
+  });
+
   it('the same login WITHOUT a renewal token is as before: marked, and listed for asking ahead', async () => {
     const h = build(CLAUDE);
     h.readings.set('cl', { observation: { kind: 'alive' }, renewable: false, expiresAt: h.clock.nowMs() + 9 * MIN });

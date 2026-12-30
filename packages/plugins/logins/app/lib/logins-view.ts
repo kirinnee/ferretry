@@ -23,6 +23,7 @@ import {
   type LoginUsageWindow,
   type LoginView,
 } from '../../contract/index.ts';
+import { isResting, RESTING_LABEL } from '../../contract/resting.ts';
 import { timeUntil } from './harness-login-model.ts';
 
 // One wording for the age of a reading, owned by the logins contract so Usage's sheet says it the same way.

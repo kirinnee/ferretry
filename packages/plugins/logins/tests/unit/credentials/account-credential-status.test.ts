@@ -262,6 +262,20 @@ describe('decideClaudeStatus', () => {
     should(decide({ state: 'refreshable', expiresAt: NOW - MINUTE }).word).equal('refresh_due');
   });
 
+  it('should let a fresh refusal of THIS sign-in win over "renews itself", and let an old or another one not', () => {
+    const refused: CredentialStatusHead = {
+      conclusion: { word: 'needs_sign_in', reason: 'refresh_rejected', at: NOW - MINUTE, fingerprint: 'f1' },
+      lastCheck: { at: NOW - MINUTE, conclusive: true },
+    };
+    const run = { state: 'refreshable' as const, expiresAt: NOW - MINUTE, fingerprint: 'f1' };
+    should(decide(run, refused)).containEql({ word: 'needs_sign_in', reason: 'refresh_rejected' });
+    // a sign-in replaced since, or a refusal that is old news, is not condemned: it rests
+    should(decide({ ...run, fingerprint: 'f2' }, refused)).containEql({ word: 'refresh_due' });
+    should(decide(run, refused, { now: NOW + CREDENTIAL_NEGATIVE_FRESH_MS + MINUTE })).containEql({
+      word: 'refresh_due',
+    });
+  });
+
   it('should publish a resting Claude login as Resting, and every other word as before', () => {
     should(credentialStatusLabel('refresh_due', 'ferretry', true)).equal('Resting');
     should(credentialStatusLabel('refresh_due', 'ferretry')).equal('Refresh due');

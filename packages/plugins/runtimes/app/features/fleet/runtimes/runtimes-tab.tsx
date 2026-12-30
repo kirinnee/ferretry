@@ -20,7 +20,7 @@ import {
   terminalSignInWords,
 } from '../../../../contract/index.ts';
 import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
-import { isResting, RESTING_LABEL, RESTING_WORDS } from '@ferretry/plugin-logins/contract';
+import { isRestingWord, RESTING_LABEL, RESTING_WORDS } from '@ferretry/plugin-logins/contract';
 import { useMemo, useState } from 'react';
 import { useUsageRows } from '../../../hooks/use-usage-rows.ts';
 import { Badge, Button, cn, useNow } from '../../../ui.ts';
@@ -161,10 +161,7 @@ function RuntimePage({
   const installed = harnessInstalled(machine, runtime.harness);
   const word = runtimeWord(runtime);
   // Claude's only "refresh due" is an access token run out with its renewal token held: Claude Code renews it on next use.
-  const resting = isResting({
-    harness: runtime.harness,
-    status: { word, reason: 'access_expired_refreshable' },
-  });
+  const resting = isRestingWord(runtime.harness, word);
   /** A login that is a key: there is nothing to sign in to. */
   const isKey = runtime.credential.store === 'environment';
   const login = data.credentials.logins.find(item => item.id === runtime.credential.id);

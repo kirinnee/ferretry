@@ -594,7 +594,8 @@ export class LoginHealth {
     // anything) falls away here, on the next pass, with no clean-up.
     const unneeded = known.last?.result === 'needs_you' && reading.renewable === true;
     const held: RenewalRecord = stale || unneeded ? { ...known, last: undefined, forExpiry: undefined } : known;
-    const nextAt = dueAt === undefined ? undefined : Math.max(dueAt, held.notBefore ?? 0);
+    // A Claude login with its renewal token is never renewed by Ferretry, so no renewal time is promised for it.
+    const nextAt = dueAt === undefined || reading.renewable === true ? undefined : Math.max(dueAt, held.notBefore ?? 0);
     this.#record(login.id, { ...held, ...(nextAt === undefined ? { nextAt: undefined } : { nextAt }) });
     return dueAt;
   }

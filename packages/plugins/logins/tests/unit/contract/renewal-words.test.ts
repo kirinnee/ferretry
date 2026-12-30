@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import { instantFromEpochMs, type Instant } from '@ferretry/std';
 import should from 'should';
 import { renewalWords } from '../../../contract/renewal-words.ts';
-import { isResting } from '../../../contract/resting.ts';
+import { isResting, isRestingWord } from '../../../contract/resting.ts';
 
 const NOW = Date.parse('2026-12-19T20:00:00.000Z');
 const at = (offsetMs: number): Instant => instantFromEpochMs(NOW + offsetMs);
@@ -50,6 +50,13 @@ describe('renewalWords', () => {
 
 describe('isResting: an idle Claude login with its renewal token', () => {
   const status = (word: string, reason: string) => ({ word, reason });
+
+  it('a runtime row that has only the word asks it with the harness', () => {
+    should(isRestingWord('claude-code', 'refresh_due')).be.true();
+    should(isRestingWord('codex', 'refresh_due')).be.false();
+    should(isRestingWord('claude-code', 'ready')).be.false();
+    should(isRestingWord('claude-code', undefined)).be.false();
+  });
 
   it('is Claude Code with an expired access token that renews itself, and nothing else', () => {
     should(
