@@ -2,14 +2,16 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { RouteHandler } from '@ferretry/kernel/contract';
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesClaude, WardenDialogRulesCodex } from '../contract/dialog-rules.ts';
 import { WARDEN_CONFIG } from '../contract/state.ts';
-import { jobsUnderMoves, type WardenFile, wardenNamesJevKey } from '../contract/wire.ts';
+import { type WardenFile, wardenNamesJevKey } from '../contract/wire.ts';
 import manifest from '../manifest.ts';
 import { isLaunchChange } from './lib/launch-change.ts';
 import { wardenSignalTrigger } from './lib/triggers.ts';
 import { toWireBlessing, toWireFlag, toWireLeave, toWireRun } from './lib/wire-map.ts';
 import { wardenRoutes } from './routes.ts';
 import { mergeWardenRoutes } from './lib/feature-routes.ts';
+import { ConfigWardenConfigStore } from './adapters/config-store.ts';
 import { kernelSecretSender } from './adapters/index.ts';
+import { jobsCanBeStopped } from './lib/auto-move-ports.ts';
 import { toEach, wardenListeners } from './lib/event-listeners.ts';
 import { CallBudget, WardenDecisions } from './lib/decisions.ts';
 import { maskedRedactor } from './lib/masked-redactor.ts';
@@ -113,9 +115,14 @@ export default implementDaemon(manifest, {
       run: async () => {
         disarm = subsystem.arm();
         // Logins says once that ferrets move by themselves now, and what becomes of their background jobs; what the file says of those is asked of here.
+        // Where no job can be stopped there is nothing to say of them: they hold a move whatever the file says.
         ctx.uses.logins
           .current()
-          ?.jobsUnderMoves?.(async () => jobsUnderMoves((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile));
+          ?.jobsUnderMoves?.(async () =>
+            jobsCanBeStopped(kernel.selfCounters.platform)
+              ? new ConfigWardenConfigStore(kernel.config).jobsUnderMoves()
+              : undefined,
+          );
       },
     });
 

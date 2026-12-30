@@ -17,6 +17,12 @@ export interface StoppedAgentJobs {
   readonly survivors: readonly AgentJob[];
 }
 
+/**
+ * Whether a ferret's jobs can be stopped one by one on this computer (`docs/config-files.md`): the check needs to see where a command writes and
+ * when it started, and only Linux shows both.
+ */
+export const jobsCanBeStopped = (platform: string): boolean => platform === 'linux';
+
 interface WardenAutoMoveNotice {
   readonly sessionId: string;
   /** What moves the ferret: the owner's words and the agenda item's context differ for a login that ended. */

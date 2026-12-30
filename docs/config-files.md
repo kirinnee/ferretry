@@ -1129,7 +1129,7 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   Recent actions and the lead read only their pids and programs, since a command line can carry a
   credential. **A command you run yourself in the ferret's pane with the harness's `!` shell escape looks exactly
   like one of the ferret's jobs, and is stopped too.** **Declared gaps:** macOS shows neither where a command writes nor a start the check can use, so there no
-  job is stopped and the ferret stays where it is; and a ferret that you resume yourself after a refused move is not told by the Warden which jobs it stopped.
+  job is stopped, the ferret stays where it is and no notice speaks of its jobs; and a ferret that you resume yourself after a refused move is not told by the Warden which jobs it stopped.
 - **Held for the owner:** switching it on, switching `forceStopBackground` on, adding a trigger or a target
   (including a named target where any login was allowed, or going back from a list to any login), raising
   `maxMovesPerHour`, lowering `minHeadroomPercent`, lowering `nearLimitPercent` (more moves, earlier), and raising
