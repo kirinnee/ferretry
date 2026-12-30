@@ -157,6 +157,86 @@ describe('UL words, as the shell reads them', () => {
     expect(hearing.size).toBe(0);
   });
 
+  test('a change heard while a read is still going is read once more when that read ends, and only once', async () => {
+    const releases: (() => void)[] = [];
+    const asked: string[] = [];
+    const hearing = new Set<(payload: { kind: string; id: string }) => void>();
+    const client = {
+      call: async (_route: string, init?: { readonly params?: Readonly<Record<string, string>> }) => {
+        asked.push(`${init?.params?.kind}/${init?.params?.id}`);
+        await new Promise<void>(done => releases.push(done));
+        return { words: [BED] };
+      },
+      subscribe: (_event: unknown, listener: (payload: { kind: string; id: string }) => void) => {
+        hearing.add(listener);
+        return () => {
+          hearing.delete(listener);
+        };
+      },
+    } as unknown as PluginClient;
+    const words = ulWords(client, coming());
+    const stop = words.watch({ item: 'A1' }, () => undefined);
+    await settle();
+    expect(asked).toEqual(['item/A1']);
+    for (const each of hearing) {
+      each({ kind: 'item', id: 'A1' });
+      each({ kind: 'item', id: 'A1' });
+    }
+    await settle();
+    expect(asked.length).toBe(1);
+    releases.shift()?.();
+    await settle();
+    expect(asked.length).toBe(2);
+    releases.shift()?.();
+    await settle();
+    expect(asked.length).toBe(2);
+    expect(words.read({ item: 'A1' }).length).toBe(1);
+    stop();
+  });
+
+  test('the browser’s own coming back is the tab turning visible or the window taking focus, never while hidden, and it stops listening', async () => {
+    const heard = { document: new Map<string, () => void>(), window: new Map<string, () => void>() };
+    const host = globalThis as Record<string, unknown>;
+    const was = { document: host.document, window: host.window };
+    const page = {
+      visibilityState: 'hidden',
+      addEventListener: (name: string, call: () => void) => heard.document.set(name, call),
+      removeEventListener: (name: string) => heard.document.delete(name),
+    };
+    host.document = page;
+    host.window = {
+      addEventListener: (name: string, call: () => void) => heard.window.set(name, call),
+      removeEventListener: (name: string) => heard.window.delete(name),
+    };
+    try {
+      const { client, asked } = daemon({ 'item/A1': [] });
+      let time = 0;
+      const words = ulWords(client, { now: () => time });
+      const stop = words.watch({ item: 'A1' }, () => undefined);
+      await settle();
+      expect(asked.length).toBe(1);
+      time += 6000;
+      heard.document.get('visibilitychange')?.();
+      await settle();
+      expect(asked.length).toBe(1);
+      page.visibilityState = 'visible';
+      heard.document.get('visibilitychange')?.();
+      await settle();
+      expect(asked.length).toBe(2);
+      time += 6000;
+      heard.window.get('focus')?.();
+      await settle();
+      expect(asked.length).toBe(3);
+      stop();
+      expect([heard.document.size, heard.window.size]).toEqual([0, 0]);
+    } finally {
+      for (const key of ['document', 'window'] as const) {
+        if (was[key] === undefined) delete host[key];
+        else host[key] = was[key];
+      }
+    }
+  });
+
   test('a read that fails leaves the words read before; a text that names nothing asks nothing', async () => {
     const { client, asked, answers } = daemon({ 'item/A1': [BED] });
     const around = coming();
