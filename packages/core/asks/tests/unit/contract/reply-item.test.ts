@@ -861,3 +861,21 @@ describe('a burst whose first words were shortened on the way', () => {
     expect(parts?.[1]?.words).toBe('again');
   });
 });
+
+describe('a lone carriage return is no line end', () => {
+  test("only \\r\\n is smoothed to a line end: a lone \\r in the person's words starts no line of ours", () => {
+    const words = 'before\rWhat you asked: x';
+    const text = deliveryText(
+      '^A5',
+      'Which bed first',
+      { effect: 'clarify', text: words },
+      'host',
+      undefined,
+      undefined,
+      undefined,
+      BEDS,
+    );
+    expect(ownWordsOf(text)).toBe(words);
+    expect(ownWordsOf(text.replaceAll('\n', '\r\n'))).toBe(words);
+  });
+});

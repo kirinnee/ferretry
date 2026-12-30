@@ -1135,3 +1135,68 @@ describe('what is refused, and what a failure leaves', () => {
     expect(await stateOf(from)).toBe('archived');
   });
 });
+
+describe('a tab that comes on or off opens nothing and takes no line with Undo', () => {
+  test('what the owner closed stays closed when a ferret takes back a join into it, and no ferret writes on it or joins into it after', async () => {
+    const on = await topic();
+    const [into, from, other] = [await item(on), await item(on, gotIt()), await item(on, gotIt())];
+    await answer(from, { type: 'got-it' });
+    await answer(other, { type: 'got-it' });
+    await join('ferret-a', into, from);
+    tick += 1;
+    await rig.service().close('asks', into, { reason: 'dismissed' }, meta('device:phone'));
+    const closed = await row(into);
+    expect(closed.state).toBe('dismissed');
+    // The tab comes off, so the version moves; the end the owner gave it does not.
+    await undo('ferret-a', from);
+    const after = await row(into);
+    expect(Number(after.version)).toBeGreaterThan(Number(closed.version));
+    expect(await tabsOf(into)).toEqual([]);
+    for (const key of ['state', 'closed_at', 'close_reason']) expect(after[key]).toEqual(closed[key]);
+    const { etag, agenda } = await read(into);
+    expect(await refusal(topics.replaceAgenda('asks', into, { etag, agenda } as never, meta('ferret-a')))).toContain(
+      'takes no further rounds',
+    );
+    expect(await refusal(join('ferret-a', into, other))).toContain('closed by the owner');
+    expect(await row(into)).toEqual(after);
+    // The owner may join into it: it gains the tab and stays closed as they left it.
+    await join('host', into, other);
+    expect(await tabsOf(into)).toHaveLength(1);
+    const joined = await row(into);
+    for (const key of ['state', 'closed_at', 'close_reason']) expect(joined[key]).toEqual(closed[key]);
+    await undo('host', other);
+    expect(await stateOf(into)).toBe('dismissed');
+  });
+
+  test('an item that was joined keeps its line with Undo when others are joined beside its end, taken back, or its topic is joined', async () => {
+    const [on, elsewhere] = [await topic(), await topic()];
+    const [end, middle, second, open] = [
+      await item(on),
+      await item(on, gotIt()),
+      await item(on, gotIt()),
+      await item(on),
+    ];
+    await answer(middle, { type: 'got-it' });
+    await answer(second, { type: 'got-it' });
+    await join('ferret-a', middle, open);
+    await join('ferret-a', end, middle);
+    const line = async () => (await topics.tidyLines({ ask: num(middle) })).lines;
+    const kept = await line();
+    expect(kept).toMatchObject([{ kind: 'joined', into: end, live: true }]);
+    // The item that stayed open beside it comes loose: that is written on the closed one too.
+    await undo('ferret-a', open);
+    expect(await line()).toEqual(kept);
+    await join('ferret-a', middle, second);
+    expect(await line()).toEqual(kept);
+    await undo('ferret-a', second);
+    expect(await line()).toEqual(kept);
+    tick += 1;
+    await topics.joinTopics('ferret-a', elsewhere, { from: [on], why: 'one garden' });
+    expect(await line()).toEqual(kept);
+    tick += 1;
+    await topics.unjoinTopic('ferret-a', on);
+    expect(await line()).toEqual(kept);
+    expect(await undo('ferret-a', middle)).toMatchObject({ undone: true });
+    expect(await stateOf(middle)).toBe('answered');
+  });
+});
