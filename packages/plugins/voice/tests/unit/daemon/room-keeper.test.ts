@@ -11,6 +11,7 @@ import {
   MODEL_NEEDS,
   RoomKeeper,
   STAYS_OFF,
+  STILL_LEAVING,
   STILL_DOWNLOADING,
   type VoiceModel,
 } from '../../../daemon/lib/room/room-keeper.ts';
@@ -130,6 +131,26 @@ describe('before a model is loaded', () => {
     expect(await grown.refusal('reply-native')).toBe('let in');
     grown.state.room = { bytes: 0.8 * GB - 1, held: 2.6 * GB + 1 };
     expect(await grown.refusal('reply-native')).toStartWith('no_memory: ');
+  });
+
+  test('what voice itself still holds from before is said as that, and never as a ferret to stop', async () => {
+    const left = async (room: Partial<VoiceRoom>, model: VoiceModel): Promise<string> => {
+      const w = world({ bytes: 4 * GB });
+      (await w.keeper.take('google-small'))();
+      w.state.pid = 7;
+      w.state.room = room;
+      return await w.refusal(model);
+    };
+    // 1.1 GB are asked for. The host's own 0.1 is no leftover, so 0.4 of what it holds is, to the byte.
+    expect(await left({ bytes: 0.7 * GB, held: 0.5 * GB }, 'google-small')).toBe(`no_memory: ${STILL_LEAVING}`);
+    expect(STILL_LEAVING).not.toContain('ferret');
+    expect(await left({ bytes: 0.7 * GB - 1, held: 0.5 * GB }, 'google-small')).toContain('Stop a ferret');
+    // Too little even then, or nobody can say what voice holds, or the ferrets stand at their edge: as before.
+    expect(await left({ bytes: 0.7 * GB, held: 0.5 * GB }, 'google')).toContain('Stop a ferret');
+    expect(await left({ bytes: 0.7 * GB }, 'google-small')).toContain('Stop a ferret');
+    expect(await left({ bytes: 0.7 * GB, held: 0.5 * GB, over: 'ferrets' }, 'google-small')).toBe(
+      `no_memory: ${AT_THE_EDGE}`,
+    );
   });
 
   test('a model that was let go is not waited for, one that takes the place of another counts once, and a new voice host begins at nothing', async () => {
