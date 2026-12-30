@@ -13,6 +13,15 @@ import { readAsk } from '../lib/ask-find.ts';
 /** One item as it was read: an agenda's round, or the whole of any other kind. */
 export type WaitingText = { readonly round: AgendaRound } | { readonly ask: AskFull };
 
+/** What was asked for, under which state of the item, and what stands for it. */
+interface Held {
+  readonly key: string;
+  readonly row: string;
+  text?: WaitingText;
+}
+
+const rowKey = (row: AskRow): string => [row.at, row.state, row.waiting, row.title].join('|');
+
 /** Many answers that come one after another are one drawing of the chat. */
 const TOGETHER_MS = 60;
 
@@ -22,20 +31,20 @@ export function useWaitingTexts(
   /** Words stand in the box. */
   writing: boolean,
 ): ReadonlyMap<string, WaitingText> {
-  /** Under which state of the item it was asked for last, and what came back for that. */
-  const asked = useRef(new Map<string, { readonly key: string; text?: WaitingText }>());
+  const asked = useRef(new Map<string, Held>());
   /** How often an item was said to have changed. */
   const changes = useRef(new Map<string, number>());
   const [turn, setTurn] = useState(0);
   const later = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const keyOf = (row: AskRow): string =>
-    [row.at, row.state, row.waiting, row.title, changes.current.get(row.id) ?? 0].join('|');
+  const keyOf = (row: AskRow): string => `${rowKey(row)}|${changes.current.get(row.id) ?? 0}`;
   useEffect(() => {
     if (!writing) return;
     for (const row of rows) {
       const key = keyOf(row);
-      if (asked.current.get(row.id)?.key === key) continue;
-      const held: { readonly key: string; text?: WaitingText } = { key };
+      const last = asked.current.get(row.id);
+      if (last?.key === key) continue;
+      // Said to have changed, and the list shows it as it was: a reply keeps its questions and choices until the new reading is there.
+      const held: Held = { key, row: rowKey(row), ...(last?.row === rowKey(row) ? { text: last.text } : {}) };
       asked.current.set(row.id, held);
       const came = (text: WaitingText | undefined): void => {
         if (asked.current.get(row.id) !== held) return;
@@ -73,7 +82,7 @@ export function useWaitingTexts(
     const texts = new Map<string, WaitingText>();
     for (const row of rows) {
       const held = asked.current.get(row.id);
-      if (held?.text !== undefined && held.key === keyOf(row)) texts.set(row.id, held.text);
+      if (held?.text !== undefined && held.row === rowKey(row)) texts.set(row.id, held.text);
     }
     return texts;
   }, [rows, turn]);
