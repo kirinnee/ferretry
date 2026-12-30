@@ -114,7 +114,7 @@ async function joinOf(
 }
 
 /** Where an item's number leads: the END of the chain; the number itself when it was never joined. */
-export async function itemEnd(ctx: TopicsContext, start: number): Promise<number> {
+async function itemEnd(ctx: TopicsContext, start: number): Promise<number> {
   let at = start;
   const seen = new Set([start]);
   for (let hop = 0; hop < MAX_CHAIN; hop += 1) {

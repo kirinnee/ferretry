@@ -25,7 +25,7 @@ export interface Beside {
   readonly topic?: { readonly was: number; readonly set: number };
 }
 
-export interface ItemKeys {
+interface ItemKeys {
   readonly joinedFrom: readonly number[];
   readonly beside: Beside | undefined;
   readonly besideFrom: readonly number[];

@@ -105,7 +105,7 @@ describe('GET /v1/tidy', () => {
     ] as const) {
       const answer = await tidy([bad]);
       expect(answer.status, bad.join('=')).toBe(400);
-      expect(String(jsonBody(answer).message ?? answer.body)).toContain(`"${bad[1]}" is not`);
+      expect(jsonBody(answer).error).toContain(`"${bad[1]}" is not`);
     }
   });
 });

@@ -7,9 +7,9 @@ import { z } from 'zod';
 import { AskIdSchema } from './ids.ts';
 
 /** The most items one call joins. */
-export const ITEM_JOIN_LIMIT = 20;
+const ITEM_JOIN_LIMIT = 20;
 /** The longest reason a join carries (the same line a join of topics carries). */
-export const ITEM_JOIN_WHY_LIMIT = 400;
+const ITEM_JOIN_WHY_LIMIT = 400;
 
 export const ItemJoinSchema = z.strictObject({
   from: z.array(AskIdSchema).min(1).max(ITEM_JOIN_LIMIT),
