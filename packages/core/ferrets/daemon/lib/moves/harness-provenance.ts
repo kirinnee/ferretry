@@ -2,6 +2,7 @@ import { isHarnessCommand, isHarnessWords, isStatusLineWords, isToolsServerWords
 import { classifyProcessArgv } from './command-classifier.ts';
 import { shellHeads } from './command-tables.ts';
 import type { ProcRow } from './process-table.ts';
+import type { InflightVerdict } from './verdict.ts';
 
 /** Why a process in the pane's tree is the agent's own and therefore restarts with its CLI. */
 type KnownProcessKind =
@@ -107,6 +108,9 @@ export const isCommandShell = (argv: string): boolean =>
     .slice(1)
     .some(word => COMMAND_FLAG.test(word));
 
+/** The helpers a ferret can have run something for it; a status line and a language server only ever work for themselves. */
+const RUN_COMMANDS: ReadonlySet<KnownProcessKind> = new Set(['ferretry-tools', 'configured-server', 'tool-server']);
+
 const TOOLS_SERVER: KnownProcess = { kind: 'ferretry-tools', label: 'The Ferretry tools server' };
 const HARNESS: KnownProcess = { kind: 'harness', label: 'The agent’s own CLI' };
 
@@ -122,6 +126,22 @@ function identify(values: readonly string[], provenance: Provenance): KnownProce
   return configured === undefined
     ? undefined
     : { kind: 'configured-server', label: `The “${configured.name}” tool server from the project config` };
+}
+
+/** What a row's own command line says would be lost if it ended now. */
+const verdictOf = (row: ProcRow): InflightVerdict =>
+  row.command === undefined ? classifyProcessArgv(row.argv, 'lossy') : classifyProcessArgv(row.command, 'exact');
+
+/**
+ * Whether the harness above a row is one whose way with a command's lines was LOOKED AT: Claude and Codex, which never give a command
+ * both. Another harness may start its commands with a pipe on either side, so there two lines prove nothing. A program between the row
+ * and the harness that has another name (a package's wrapped binary) is passed over.
+ */
+function isBelowClaudeOrCodex(row: ProcRow, provenance: Provenance, byPid: ReadonlyMap<number, ProcRow>): boolean {
+  const named = (words: readonly string[]): boolean => isHarnessCli(words) && /claude|codex/u.test(program(words));
+  for (let above = byPid.get(row.ppid); above !== undefined; above = byPid.get(above.ppid))
+    if (named(wordsOf(above))) return true;
+  return named(tokensOf(provenance.rootArgv ?? ''));
 }
 
 /** No harness lets a hook run longer than this unless the person says so; a program that has is no hook. */
@@ -142,7 +162,8 @@ function isAtTheOtherEnd(link: string | undefined, parentHolds: ReadonlySet<stri
 /**
  * A program the harness TALKS TO, by the evidence of its two lines: a tool server hears the harness on its standard input and
  * answers on its standard output, so the harness itself holds the other end of both. A command of the agent's never has both: Claude writes a
- * call's output to a file, Codex gives it a terminal or no input at all. That matters because a shell often gives its place to
+ * call's output to a file, Codex gives it a terminal or no input at all ({@link isBelowClaudeOrCodex}: no other harness was looked at, and
+ * below one nothing is known by its lines). That matters because a shell often gives its place to
  * the last command it runs, so "a child of the harness that is no shell" is just as often a `git push`, and the last program of a
  * `make | tee log` hears another program, not the harness. A wrong yes would end a job without a word: in doubt it is a job.
  *
@@ -152,17 +173,20 @@ function isAtTheOtherEnd(link: string | undefined, parentHolds: ReadonlySet<stri
  * - A hook that gave its place away looks like a server while it runs, so a program that would leave something half done must first
  *   have outlived a hook.
  */
-function byItsLines(row: ProcRow, provenance: Provenance): KnownProcess | undefined {
+function byItsLines(
+  row: ProcRow,
+  provenance: Provenance,
+  byPid: ReadonlyMap<number, ProcRow>,
+): KnownProcess | undefined {
   const own = provenance.lines?.get(row.pid);
   if (own === undefined || !isLine(own.stdin) || !isLine(own.stdout)) return undefined;
+  if (!isBelowClaudeOrCodex(row, provenance, byPid)) return undefined;
   const pane = provenance.lines?.get(provenance.rootPid);
   if (own.stdin === pane?.stdin) return own.stdout === pane?.stdout ? HARNESS : undefined;
   // The pane's own shell is no harness: what it is joined to is a pipeline.
   if (row.ppid === provenance.rootPid && isShell(provenance.rootArgv ?? 'sh')) return undefined;
   if (![own.stdin, own.stdout].every(link => isAtTheOtherEnd(link, own.parentHolds))) return undefined;
-  const verdict =
-    row.command === undefined ? classifyProcessArgv(row.argv, 'lossy') : classifyProcessArgv(row.command, 'exact');
-  if (verdict === 'destructive_to_interrupt' && row.startedSecondsAgo <= HOOK_LIMIT_SECONDS) return undefined;
+  if (verdictOf(row) === 'destructive_to_interrupt' && row.startedSecondsAgo <= HOOK_LIMIT_SECONDS) return undefined;
   return { kind: 'tool-server', label: 'A tool server the agent keeps' };
 }
 
@@ -171,10 +195,13 @@ function byItsLines(row: ProcRow, provenance: Provenance): KnownProcess | undefi
  * is not the shell, so it must be below, and what stands in between only carries it. A pane that runs the harness itself has none,
  * and a chain through a shell that was handed a command is a call of the agent's, not a launcher.
  */
-function launchers(rows: readonly ProcRow[], provenance: Provenance): ReadonlySet<number> {
+function launchers(
+  rows: readonly ProcRow[],
+  provenance: Provenance,
+  byPid: ReadonlyMap<number, ProcRow>,
+): ReadonlySet<number> {
   const found = new Set<number>();
   if (provenance.rootArgv === undefined || !isShell(provenance.rootArgv)) return found;
-  const byPid = new Map(rows.map(row => [row.pid, row]));
   const first = rows.find(row => isHarnessCli(wordsOf(row)));
   for (let above = byPid.get(first?.ppid ?? 0); above !== undefined; above = byPid.get(above.ppid)) {
     if (isCommandShell(above.argv)) return new Set();
@@ -188,8 +215,9 @@ function launchers(rows: readonly ProcRow[], provenance: Provenance): ReadonlySe
  *
  * A name alone never qualifies: the row must also be a child of the pane or of a harness (a CLI the pane runs). A `codex` the agent
  * launched through a tool call is parented by that shell and stays unclassified — work the agent started is not the
- * harness's own. A child of a recognised helper (the `node` an `npx` server spawns) is inherited, because it was started on the
- * helper's behalf.
+ * harness's own. A child of a recognised helper (the `node` an `npx` server spawns, a browser) is inherited, because it was started on
+ * the helper's behalf. A tool server can also run a command FOR THE FERRET (an apply, a push, a publish), so a child that would leave
+ * something half done is not hidden by its parent: it stands for itself.
  *
  * THE TOOLS SERVER IS THE EXCEPTION: `fy mcp serve` is recognised below ANY program that is no shell. Only a harness starts one, so
  * one below a harness nobody recognised (a wrapper's, or one the agent started) is that harness's, never a job of its own; what
@@ -203,23 +231,23 @@ export function identifyKnownProcesses(
   provenance: Provenance,
 ): ReadonlyMap<number, KnownProcess> {
   const known = new Map<number, KnownProcess>();
-  const carrying = launchers(rows, provenance);
-  const argvOf = new Map(rows.map(row => [row.pid, row.argv]));
+  const byPid = new Map(rows.map(row => [row.pid, row]));
+  const carrying = launchers(rows, provenance, byPid);
   for (const row of rows) {
     const parent = known.get(row.ppid);
     if (parent !== undefined && parent.kind !== 'harness') {
-      known.set(row.pid, parent);
+      if (!RUN_COMMANDS.has(parent.kind) || verdictOf(row) !== 'destructive_to_interrupt') known.set(row.pid, parent);
       continue;
     }
     if (row.ppid === provenance.rootPid || parent?.kind === 'harness') {
       const found = carrying.has(row.pid)
         ? HARNESS
-        : (identify(wordsOf(row), provenance) ?? byItsLines(row, provenance));
+        : (identify(wordsOf(row), provenance) ?? byItsLines(row, provenance, byPid));
       if (found !== undefined) known.set(row.pid, found);
       continue;
     }
     if (
-      !isShell(argvOf.get(row.ppid) ?? '') &&
+      !isShell(byPid.get(row.ppid)?.argv ?? '') &&
       isToolsServerWords(wordsOf(row), provenance.binaryName, provenance.toolsServerArguments)
     )
       known.set(row.pid, TOOLS_SERVER);

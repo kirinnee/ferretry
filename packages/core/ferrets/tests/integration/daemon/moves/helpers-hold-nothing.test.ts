@@ -305,13 +305,38 @@ describe('every other helper of the harness never holds a move', () => {
   });
 
   it('should hold for a command that was given no input of its own: it stands on the agent’s line and answers elsewhere', async () => {
-    const seen = await look(
-      [[200, PANE, 'node /home/user/import-all.js', [PANE_LINES[0], 'pipe:[5]']]],
-      'claude',
-      '/usr/lib/agent/native acp',
-    );
+    const seen = await look([[200, PANE, 'node /home/user/import-all.js', [PANE_LINES[0], 'pipe:[5]']]]);
     should(seen.goes).be.false();
   });
+
+  it('should hold below a harness whose way with a command nobody looked at: there two lines prove nothing', async () => {
+    const program = 'node /home/user/import-all.js';
+    // The very same child is a tool server below Claude.
+    should(await look([[200, PANE, program, PIPED]])).match(FREE);
+    for (const root of [
+      '/usr/lib/node_modules/opencode-ai/bin/.opencode acp',
+      'copilot --acp',
+      '/opt/ferretry-harness',
+    ])
+      should((await look([[200, PANE, program, PIPED]], 'claude', root)).goes).be.false(root);
+    // Also where a launcher hands that harness its lines.
+    const behind: readonly Row[] = [
+      [200, PANE, '/opt/opencode/native acp', PANE_LINES],
+      [201, 200, program, PIPED],
+    ];
+    should((await look(behind, 'claude', 'node /opt/opencode/launcher.js acp')).goes).be.false();
+  });
+
+  for (const command of ['terraform apply -auto-approve', 'git push origin main', "bash -c 'npm publish'"])
+    it(`should hold for ${command}, which a tool server runs for the ferret`, async () => {
+      const seen = await look([
+        [200, PANE, 'node /opt/run-commands-mcp/index.js', PIPED],
+        [201, 200, command],
+      ]);
+      should(seen.goes).be.false();
+      should(seen.reasons.join('\n')).containEql(command.split("'")[1] ?? command);
+      should(seen.reasons.join('\n')).not.containEql('run-commands-mcp');
+    });
 
   it('should hold for a shell that was handed a command, whatever its lines are', async () => {
     const seen = await look([[200, PANE, "sh -c './release.sh'", PIPED]], 'claude', CLAUDE, 900);
