@@ -22,6 +22,7 @@ import {
 import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import { clipText } from '../../../contract/v2/text.ts';
+import { NEW_ITEM_REASON } from '../near.ts';
 import { insertMessage } from '../store/statements.ts';
 import { insertOffers } from '../hung/statements.ts';
 import { existingPatch, keepingGoal, projectionOfTopic } from './existing.ts';
@@ -157,14 +158,7 @@ async function insertObjectOf(
     // The reason it is a new one is its first message, written with it.
     ...(options.near?.reason === undefined
       ? []
-      : [
-          insertMessage(
-            id,
-            request.caller,
-            clipText(`Why this is a new item: ${options.near.reason}`, MAX_MESSAGE),
-            at,
-          ),
-        ]),
+      : [insertMessage(id, request.caller, clipText(`${NEW_ITEM_REASON}${options.near.reason}`, MAX_MESSAGE), at)]),
     // The topic comes back in the same transaction (an archived one is open again), and a topic gone since is a refusal.
     ...(wake === undefined ? [] : [wakeTopic(wake, at)]),
   ];
