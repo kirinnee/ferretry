@@ -28,6 +28,14 @@ export const launchRoots = (
     }
     return false;
   },
+  // The one owner of a folder by the ownership rule; a tie or nobody is no answer (a ferret stamped with it reads that project's secrets).
+  projectOfFolder: async folder =>
+    projectOwningFolder(
+      await registry.list(),
+      folder,
+      await commonDirectoryOf(folder).catch(() => undefined),
+      await home?.().catch(() => undefined),
+    )?.id,
   // The repository list is asked by project id; the directory is the one registration recorded, never a caller's.
   repository: async (project, commonDirectory) => {
     const found = await registry.find(project as ProjectId);

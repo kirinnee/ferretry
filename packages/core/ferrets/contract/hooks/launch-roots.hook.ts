@@ -23,6 +23,12 @@ export interface LaunchRootsSource {
    * (docs/browser-mode.md, "Secure mode"). `false` when no project holds it or the project says nothing.
    */
   secureBrowser?(folders: readonly string[]): Promise<boolean>;
+  /**
+   * The ONE project that owns `folder` by the ownership rule (`decideFolder`: the repository's project ahead of a broad one that only
+   * holds the path), or `undefined` when nobody owns it, several projects are tied for it, or it is the Unfiled folder. A ferret the
+   * owner starts is stamped with it (`FerretRecord.projectId`); a tie or no answer stamps nothing, which only narrows.
+   */
+  projectOfFolder?(folder: string): Promise<string | undefined>;
 }
 
 /** The one key `launch.roots` is provided under. */

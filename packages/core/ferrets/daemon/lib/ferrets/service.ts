@@ -204,6 +204,9 @@ export { MEDIA_FOLDER_VARIABLE, QUESTION_FILE_VARIABLE } from './session-stores/
 const DEFAULT_STOP_REASON = 'stopped by client';
 
 /** Everything the service reaches outside its own memory. The daemon half binds these to kernel ports. */
+/** How long the owner's start waits for Projects to name the project of its folder before it is stamped with none. */
+const PROJECT_STAMP_WAIT_MS = 3000;
+
 export interface FerretsPorts {
   /** Kernel's shared read-only opinion; absent or unknown does not hold a start. */
   machineHold?(): import('@ferretry/kernel/contract').MachineHold | undefined;
@@ -263,6 +266,11 @@ export interface FerretsPorts {
    * guess "not secure".
    */
   projectSecureBrowser?(folder: string): Promise<boolean>;
+  /**
+   * The project that owns `folder` by the one ownership rule, or none (Projects off, nobody, a tie, Unfiled). Only the OWNER's own
+   * start asks it (`projectStamp`); unbound, no ferret is stamped.
+   */
+  projectOfFolder?(folder: string): Promise<string | undefined>;
   harness(key: HarnessKey): Harness | undefined;
   harnessKeys(): readonly HarnessKey[];
   runner(ferret: FerretId): Runner | undefined;
@@ -1214,6 +1222,54 @@ export class FerretsService
     return this.registry.get(ferret)?.handle as RunnerHandle | undefined;
   }
 
+  /**
+   * The project a new ferret is STAMPED with, once, in the same write as its record (the Vault reads it for project secrets, Accounts
+   * for a project's sign-in rules). Never more than the ferret it belongs to has:
+   *   - ONLY the owner's own start (origin person, no parent, not a fork) asks the folder, by the one ownership rule, in the folder as
+   *     spelled AND as it really is: a link into another project, a tie or nobody gives none;
+   *   - every other start (a parent, a fork, the daemon, the Warden, a loop, the Board) takes the stamp of the ferret it belongs to,
+   *     its parent, the one a fork is cut from or the one behind the agent call, and never reads the folder: none if that has none;
+   *   - a start on a linked machine, and a question that took longer than `PROJECT_STAMP_WAIT_MS` or failed, stamp nothing (the
+   *     latter says so, once, in the start's own notice).
+   */
+  private async projectStamp(
+    request: StartRequest,
+    origin: LaunchOrigin,
+    admission: StartAdmission,
+    spelled: string,
+    real: string,
+  ): Promise<{ readonly project?: NonNullable<FerretRecord['projectId']>; readonly said?: string }> {
+    if (admission.linked !== undefined) return {};
+    const ownerStart = origin.kind === 'person' && request.parent === undefined && admission.stampFrom === undefined;
+    if (!ownerStart) {
+      const from = request.parent ?? admission.stampFrom ?? (origin.kind === 'agent' ? origin.ferret : undefined);
+      const stamp = from === undefined ? undefined : this.registry.get(from)?.projectId;
+      return stamp === undefined ? {} : { project: stamp };
+    }
+    const ask = this.ports.projectOfFolder;
+    if (ask === undefined) return {};
+    const said =
+      "No project could be noted for this ferret (the question took too long or failed), so it reads only the machine's secrets and sign-in rules.";
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const folders = [...new Set([spelled, real])];
+      const answers = await Promise.race([
+        Promise.all(folders.map(async folder => await ask(folder))),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('timed out')), PROJECT_STAMP_WAIT_MS);
+        }),
+      ]);
+      const [first] = answers;
+      return first !== undefined && answers.every(answer => answer === first)
+        ? { project: first as NonNullable<FerretRecord['projectId']> }
+        : {};
+    } catch {
+      return { said };
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
   async start(
     request: StartRequest,
     origin: LaunchOrigin,
@@ -1504,8 +1560,15 @@ export class FerretsService
                 request,
               );
         if (!decided.decision.allow) return refusedBy(decided.decision);
+        const stamp = await this.projectStamp(
+          request,
+          origin,
+          admission,
+          folder.value,
+          bound.value?.realPath ?? folder.value,
+        );
         const notice =
-          [chosenWhy, decided.notice ?? admission.released?.notice]
+          [chosenWhy, decided.notice ?? admission.released?.notice, stamp.said]
             .filter((line): line is string => line !== undefined)
             .join('\n') || undefined;
         request = decided.request;
@@ -1551,9 +1614,9 @@ export class FerretsService
           // The opening message with its attachments planned, still before the first write: a refusal leaves nothing behind.
           const opening = await this.openingFor(id, request.prompt, request.options?.initialAttachments);
           if (!opening.ok) return opening;
-          if (request.options !== undefined) {
+          if (request.options !== undefined || stamp.said !== undefined) {
             // The opening attachments are this start's request alone: their bytes are never written into `details.json`.
-            const { title, initialAttachments: _attached, allowScratch: _scratch, ...options } = request.options;
+            const { title, initialAttachments: _attached, allowScratch: _scratch, ...options } = request.options ?? {};
             await this.saveDetails(id, {
               ...(notice === undefined ? {} : { notice }),
               ...(Object.keys(options).length === 0 ? {} : { options }),
@@ -1572,6 +1635,7 @@ export class FerretsService
             harness: harnessKey,
             mode: launchMode(request.options?.mode),
             birth: birthOf(origin),
+            ...(stamp.project === undefined ? {} : { projectId: stamp.project }),
             runner: runner.runner,
             ...(runtimeName === undefined ? {} : { runtime: runtimeName }),
             ...(login === undefined ? {} : { login }),

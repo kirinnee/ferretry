@@ -48,3 +48,36 @@ describe('the secure-browser default a started folder gets', () => {
     expect(await roots(broken).secureBrowser?.(['/home/k/scratch/wt'])).toBe(false);
   });
 });
+
+describe('the project a ferret the owner starts is stamped with', () => {
+  const gitSays = async (folder: string) => (folder === '/home/k/scratch/wt' ? '/work/repo/.git' : undefined);
+
+  test('a work tree made by hand takes its repository project, never the broad one that only holds the path', async () => {
+    expect(await roots(gitSays).projectOfFolder?.('/home/k/scratch/wt')).toBe(REPO.id);
+    expect(await roots(gitSays).projectOfFolder?.('/work/repo/src')).toBe(REPO.id);
+  });
+
+  test('a folder only the broad project holds is the broad project’s; nobody’s folder has none', async () => {
+    expect(await roots(gitSays).projectOfFolder?.('/home/k/docs')).toBe(BROAD.id);
+    expect(await roots(gitSays).projectOfFolder?.('/nowhere')).toBeUndefined();
+  });
+
+  test('a Git that fails is just no repository', async () => {
+    const broken = async (): Promise<string | undefined> => {
+      throw new Error('git is gone');
+    };
+    expect(await roots(broken).projectOfFolder?.('/home/k/scratch/wt')).toBe(BROAD.id);
+  });
+
+  test('two projects tied for one repository are nobody’s decision: no project', async () => {
+    const twin = make('77777777-7777-4777-8777-777777777777', '/work/repo-twin', {
+      git: { commonDirectory: '/work/repo/.git' },
+    });
+    const tied = launchRoots(
+      { list: async () => [REPO, twin] } as unknown as ProjectRegistry,
+      () => undefined,
+      async () => '/work/repo/.git',
+    );
+    expect(await tied.projectOfFolder?.('/somewhere/wt')).toBeUndefined();
+  });
+});
