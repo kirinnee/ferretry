@@ -1,5 +1,6 @@
 /** Two corners of a join that no other row reaches: a ferret that runs again after its task was joined, and a task that left the store. */
 import { describe, expect, test } from 'bun:test';
+import type { TaskId } from '../../../contract/index.ts';
 import { joinWorld, task } from '../../support/merge.ts';
 
 describe('a ferret that runs again after its task was joined', () => {
@@ -51,5 +52,29 @@ describe('a task that was joined into another one and has left the store since',
     const told = (await w.merges.told({ card: w.get('F2') as never })).card;
 
     expect(told.joinedFrom ?? []).toEqual([]);
+  });
+});
+
+describe('more than one ferret stands on the task that is joined', () => {
+  test('all of them go along, and all of them stand on it again after the undo; each anchor as it was', async () => {
+    const w = joinWorld([task('F8'), task('F2')]);
+    const F8 = { id: 'F8' as TaskId };
+    const at = async (ferret: string) =>
+      [await w.focus.focusOf(ferret), await w.focus.anchorOf(ferret)].map(each => each?.id);
+    await w.focus.setFocus('worker', F8);
+    await w.focus.setFocus('child', F8, undefined, { anchor: true });
+
+    await w.join('F8', 'F2');
+    expect([await at('child'), await at('worker')]).toEqual([
+      ['F2', 'F2'],
+      ['F2', undefined],
+    ]);
+    expect((await w.records.of(F8.id))?.record).toMatchObject({ on: ['child', 'worker'], anchored: ['child'] });
+
+    await w.undo('F8');
+    expect([await at('child'), await at('worker')]).toEqual([
+      ['F8', 'F8'],
+      ['F8', undefined],
+    ]);
   });
 });
