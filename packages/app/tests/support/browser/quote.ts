@@ -44,6 +44,46 @@ const placeOf = async (page: Page, text: string) => {
         });
         w.__watch.observe(document.body, { subtree: true, characterData: true, childList: true });
         w.__stamp = Math.round(performance.now());
+        // Who moves the selection after this: the calls that can (with the place they came from) and where the focus stands at each change.
+        if (!(window as unknown as { __patched?: boolean }).__patched) {
+          (window as unknown as { __patched?: boolean }).__patched = true;
+          for (const name of [
+            'collapse',
+            'collapseToStart',
+            'collapseToEnd',
+            'removeAllRanges',
+            'empty',
+            'setBaseAndExtent',
+            'setPosition',
+            'extend',
+          ] as const) {
+            const original = Selection.prototype[name] as (...args: unknown[]) => unknown;
+            (Selection.prototype as unknown as Record<string, unknown>)[name] = function (
+              this: Selection,
+              ...args: unknown[]
+            ) {
+              w.__moves?.push(
+                `${name}@${Math.round(performance.now())} ${(new Error().stack ?? '')
+                  .split('\n')
+                  .slice(2, 5)
+                  .map(line => line.trim().replace(/^at /, '').slice(-90))
+                  .join(' < ')}`,
+              );
+              return original.apply(this, args);
+            };
+          }
+          document.addEventListener('selectionchange', () => {
+            const active = document.activeElement;
+            w.__moves?.push(
+              `selectionchange@${Math.round(performance.now())} focus=${active?.tagName}.${String(active?.className).slice(0, 40)} len=${window.getSelection()?.toString().length}`,
+            );
+          });
+          document.addEventListener('focusin', event =>
+            w.__moves?.push(
+              `focusin@${Math.round(performance.now())} ${(event.target as Element | null)?.tagName}.${String((event.target as Element | null)?.className).slice(0, 40)}`,
+            ),
+          );
+        }
         return { first, last };
       }
       return null;
