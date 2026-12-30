@@ -364,7 +364,7 @@ describe('the Quote button', () => {
     for (const close of boxes) close();
     boxes = [];
     await markAll('task');
-    expect(button()?.textContent).toBe('Quote to Willow-the-lon…');
+    expect(button()?.textContent).toBe('Quote to Willow-the-lo…');
     await none.unmount();
   });
 

@@ -91,7 +91,9 @@ describe('quote on every surface', () => {
             await run.goto(`${place.path}${look}`);
             await settled(page, { within: 30_000 });
             await mark(page, place.words, phone);
-            expect(await page.locator(BUTTON).innerText()).toBe('Quote to Zoe');
+            const label = await page.locator(BUTTON).innerText();
+            console.log(`PROBE ${place.name} ${width} button=${label} url=${page.url().slice(-60)}`);
+            expect(label).toBe('Quote to Zoe');
             await run.shot(page, `${place.name}-marked-${width}-${scheme}`);
             await press(page, phone);
             const line = page.locator('[data-page-line="answer"]');
@@ -102,12 +104,9 @@ describe('quote on every surface', () => {
             await line.getByRole('link', { name: 'Zoe' }).click();
             await page.waitForSelector(BOX, { timeout: 60_000 });
             await settled(page, { within: 30_000 });
-            await page.waitForFunction(
-              words =>
-                document.body.innerText.includes(words) ||
-                [...document.querySelectorAll('textarea')].some(each => each.value.includes(words)),
-              place.words,
-            );
+            for (let waited = 0; waited < 30_000 && !(await boxText(page)).includes(place.words); waited += 500)
+              await page.waitForTimeout(500);
+            console.log(`PROBE ${place.name} ${width} box=${JSON.stringify((await boxText(page)).slice(0, 120))}`);
             expect((await boxText(page)).replaceAll(/\n+/gu, '\n')).toContain(`${place.token}\n> ${place.words}`);
             await run.shot(page, `${place.name}-in-the-box-${width}-${scheme}`);
             expect(run.errors).toEqual([]);
