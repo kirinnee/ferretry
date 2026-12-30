@@ -178,7 +178,7 @@ export class TopicsController {
           ? `nothing to join: ${done.already.map(topicReference).join(', ')} were joined into ${topicReference(done.into)} already`
           : `${names} joined into ${topicReference(done.into)}: ${String(done.items)} items moved (${String(done.open)} still wait for an answer), ${String(done.tabs)} tabs added`,
         ...done.notes,
-        done.joined.length === 0 ? '' : `take it back with: fy topic unmerge <topic> (until ${done.undoUntil})`,
+        done.joined.length === 0 ? '' : `take it back with: fy topic merge --undo <topic> (until ${done.undoUntil})`,
       ]
         .filter(line => line !== '')
         .join('\n'),

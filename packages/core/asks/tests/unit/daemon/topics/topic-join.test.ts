@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { AgendaCreate, AskId } from '../../../../contract/v2/index.ts';
 import { TopicFieldsService } from '../../../../daemon/lib/topics/fields.ts';
+import { wakeTopic } from '../../../../daemon/lib/topics/statements.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
@@ -19,8 +20,7 @@ const projects = new Map<string, string>([
   ['ferret-c', 'shed'],
 ]);
 const clock = {
-  now: () =>
-    `2026-12-27T09:${String(Math.floor(tick / 60)).padStart(2, '0')}:${String(tick % 60).padStart(2, '0')}.000Z`,
+  now: () => new Date(Date.UTC(2026, 11, 27, 9, 0, 0) + tick * 1000).toISOString(),
 };
 const deps = () => ({
   store: rig.store(),
@@ -63,7 +63,7 @@ const raw = async (sql: string, params: readonly unknown[]): Promise<void> => {
   if (!done.ok) throw new Error('raw statement failed');
 };
 const rows = async (sql: string, params: readonly unknown[] = []) =>
-  await rig.store().rows<Record<string, unknown>>({ sql, params: [...params] });
+  await rig.store().rows<Record<string, unknown>>({ sql: `${sql} LIMIT 100000`, params: [...params] });
 
 let counter = 0;
 const signs = (): string => `n${crypto.randomUUID().slice(0, 8)}`;
@@ -217,7 +217,7 @@ describe('a join moves everything whole and Undo gives it all back', () => {
     await topics.unjoinTopic('host', from);
   });
 
-  test('Kirin’s answer in the same moment as the join lands once, on its own item, whichever came first', async () => {
+  test('the owner’s answer in the same moment as the join lands once, on its own item, whichever came first', async () => {
     const into = await made();
     const from = await made();
     const item = await itemOn(from, 'got-it');
@@ -264,7 +264,7 @@ describe('the word of a joined topic is never widened', () => {
     tick += 1;
     const back = await topics.unjoinTopic('host', from);
     expect((await bodyOf(into)).autonomy).toBe('own');
-    expect(back.notes.join(' ')).not.toContain('keeps the word');
+    expect(back.notes.join(' ')).toContain('keeps the word it has now');
   });
 
   test('two topics that both went on by themselves keep the word; the pinned suggestions stay with their own topic', async () => {
@@ -284,6 +284,219 @@ describe('the word of a joined topic is never widened', () => {
     expect((await fields.topicFields(from))?.pinned).toEqual([{ id: 'pin-1', text: 'Water the garden' }]);
     expect((await fields.topicFields(into))?.pinned).toEqual([]);
     await topics.unjoinTopic('host', from);
+  });
+});
+
+describe('an Undo never widens the word, and the owner’s own joins are the owner’s to take back', () => {
+  const own = async (id: AskId) =>
+    await raw("UPDATE ask_objects SET body_json = json_set(body_json, '$.autonomy', 'own') WHERE ask_id = ?", [
+      number(id),
+    ]);
+  const ask = async (id: AskId) =>
+    await raw("UPDATE ask_objects SET body_json = json_set(body_json, '$.autonomy', 'ask') WHERE ask_id = ?", [
+      number(id),
+    ]);
+
+  test('T4 goes on by itself, T9 and T11 ask: undoing T9 leaves T4 asking while T11 stands in it; undoing T11 then gives T4 its word back', async () => {
+    const t4 = await made();
+    const t9 = await made();
+    const t11 = await made();
+    await own(t4);
+    await ask(t9);
+    await ask(t11);
+    tick += 1;
+    await topics.joinTopics('host', t4, { from: [t9] });
+    tick += 1;
+    await topics.joinTopics('host', t4, { from: [t11] });
+    expect((await bodyOf(t4)).autonomy).toBe('ask');
+    tick += 1;
+    await topics.unjoinTopic('host', t9);
+    expect((await bodyOf(t4)).autonomy).toBe('ask');
+    tick += 1;
+    await topics.unjoinTopic('host', t11);
+    expect((await bodyOf(t4)).autonomy).toBe('own');
+  });
+
+  test('the other order: undoing T11 first leaves T4 asking while T9 stands in it, then T4 goes back to its own word', async () => {
+    const t4 = await made();
+    const t9 = await made();
+    const t11 = await made();
+    await own(t4);
+    await ask(t9);
+    await ask(t11);
+    tick += 1;
+    await topics.joinTopics('host', t4, { from: [t9] });
+    tick += 1;
+    await topics.joinTopics('host', t4, { from: [t11] });
+    tick += 1;
+    await topics.unjoinTopic('host', t11);
+    expect((await bodyOf(t4)).autonomy).toBe('ask');
+    tick += 1;
+    await topics.unjoinTopic('host', t9);
+    expect((await bodyOf(t4)).autonomy).toBe('own');
+  });
+
+  test('a topic that went on by itself and was joined later does not keep the target asking once the one that narrowed it is undone', async () => {
+    const t4 = await made();
+    const asking = await made();
+    const owning = await made();
+    await own(t4);
+    await ask(asking);
+    await own(owning);
+    tick += 1;
+    await topics.joinTopics('host', t4, { from: [asking] });
+    tick += 1;
+    await topics.joinTopics('host', t4, { from: [owning] });
+    tick += 1;
+    await topics.unjoinTopic('host', asking);
+    expect((await bodyOf(t4)).autonomy).toBe('own');
+    await topics.unjoinTopic('host', owning);
+  });
+
+  test('what the owner joined himself a lead cannot take back; what the lead joined it can, and so can the owner', async () => {
+    const into = await made('ferret-a');
+    const byOwner = await made('ferret-a');
+    const byLead = await made('ferret-a');
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [byOwner] });
+    tick += 1;
+    await topics.joinTopics('ferret-a', into, { from: [byLead], why: 'same subject' });
+    expect(await refusal(topics.unjoinTopic('ferret-a', byOwner))).toContain('only the owner takes it back');
+    expect(await stateOf(byOwner)).toBe('archived');
+    await topics.unjoinTopic('ferret-a', byLead);
+    await topics.unjoinTopic('host', byOwner);
+    expect(await stateOf(byOwner)).toBe('open');
+  });
+});
+
+describe('nothing ends a join without a word', () => {
+  const busy = () =>
+    new TopicsService({
+      ...deps(),
+      activity: ((key: string) =>
+        key === 'board' ? { runningOn: async () => 1 } : { active: async () => [] }) as never,
+    });
+
+  test('a ferret that opens, deletes or writes a joined topic is told where it went; the owner’s open is the Undo; the join stands', async () => {
+    const into = await made();
+    const from = await made();
+    const item = await itemOn(from);
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [from] });
+    expect(await refusal(topics.openTopic('ferret-a', from))).toContain('fy topic merge --undo');
+    expect(await refusal(topics.deleteTopic('ferret-a', from, 'tidy'))).toContain(
+      `was joined into #T${String(number(into))}`,
+    );
+    expect(await refusal(topics.deleteTopic('host', from, undefined))).toContain('fy topic merge --undo');
+    const read = await topics.readTopic(from, { existing: false });
+    if (read === undefined) throw new Error('no topic');
+    const put = { etag: read.etag, topic: { ...read.topic, premise: 'Written again.' } };
+    expect(await refusal(topics.replaceTopic('host', from, put, meta()))).toContain('write there');
+    expect(await refusal(topics.replaceTopic('ferret-a', from, put, meta('ferret-a')))).toContain('write there');
+    // Nothing moved: the number still leads to the target and the item stays there.
+    expect(await topics.topicEnd(number(from))).toBe(number(into));
+    expect(await topicOfItem(item)).toBe(number(into));
+    expect(await stateOf(from)).toBe('archived');
+    // The owner's open IS the Undo.
+    tick += 1;
+    expect(await topics.openTopic('host', from)).toEqual({ opened: true });
+    expect(await stateOf(from)).toBe('open');
+    expect(await topicOfItem(item)).toBe(number(from));
+  });
+
+  test('work that runs on a joined topic never wakes it: the end of the chain is touched, the join and its Undo stand', async () => {
+    const into = await made();
+    const from = await made();
+    await itemOn(from);
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [from] });
+    const before = await rig.store().ask(number(from));
+    await busy().touch(from);
+    await raw('UPDATE ask_objects SET verify_pending = ? WHERE ask_id = ?', ['mark', number(from)]);
+    await busy().reconcileArchivedTopics();
+    const after = await rig.store().ask(number(from));
+    expect(after?.state).toBe('archived');
+    expect(after?.version).toBe(before?.version);
+    expect(await topics.topicEnd(number(from))).toBe(number(into));
+    await topics.unjoinTopic('host', from);
+  });
+
+  test('a write that would wake a joined topic changes nothing (the SQL guard of the wake)', async () => {
+    const into = await made();
+    const from = await made();
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [from] });
+    const store = rig.store();
+    const done = await store.commit({
+      request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
+      statements: [wakeTopic(number(from), clock.now())],
+      changes: [],
+    });
+    expect(done.ok).toBe(false);
+    expect((await store.ask(number(from)))?.state).toBe('archived');
+    await topics.unjoinTopic('host', from);
+  });
+
+  test('a file of an item that still says the old number is written: the old number leads to the end of the chain', async () => {
+    const into = await made();
+    const from = await made();
+    const item = await itemOn(from);
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [from] });
+    const read = await topics.readAgenda(item, { existing: false });
+    if (read === undefined) throw new Error('no agenda');
+    tick += 1;
+    const put = await topics.replaceAgenda(
+      'asks',
+      item,
+      { etag: read.etag, agenda: { ...read.agenda, topic: from, whereWeAre: 'Moved on a little.' } as never },
+      meta('ferret-a'),
+    );
+    expect(put.changed).toBe(true);
+    expect(await topicOfItem(item)).toBe(number(into));
+    await topics.unjoinTopic('host', from);
+  });
+
+  test('the question about how the joined topic runs ends with the join, with one line, and is never an answer for the target', async () => {
+    const into = await made();
+    const from = await made();
+    const key = `board.autonomy:${from}`;
+    const raised = await topics.raiseAgenda('board', agenda(from, 'choice'), { ...meta(), raiseKey: key });
+    expect(await stateOf(raised)).toBe('open');
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [from] });
+    expect(await stateOf(raised)).not.toBe('open');
+    const row = await rig.store().ask(number(raised));
+    expect(row?.close_reason).toBe('superseded');
+    expect(await topicOfItem(raised)).toBe(number(into));
+    await topics.unjoinTopic('host', from);
+  });
+
+  test('the target of a join cannot be deleted while the join can still be taken back', async () => {
+    const into = await made();
+    const from = await made();
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [from] });
+    expect(await refusal(topics.deleteTopic('host', into, 'tidy'))).toContain('joined into it');
+    await topics.unjoinTopic('host', from);
+  });
+
+  test('the owner’s word about the target after the join stays, even when it is the same word again', async () => {
+    const into = await made();
+    const from = await made();
+    await raw("UPDATE ask_objects SET body_json = json_set(body_json, '$.autonomy', 'own') WHERE ask_id = ?", [
+      number(into),
+    ]);
+    tick += 1;
+    await topics.joinTopics('host', into, { from: [from] });
+    expect((await bodyOf(into)).autonomy).toBe('ask');
+    // The owner says "ask me every time" himself: the word is the same, his own write leaves no other trace.
+    tick += 1;
+    await topics.noteOwnerWord(into);
+    tick += 1;
+    const back = await topics.unjoinTopic('host', from);
+    expect((await bodyOf(into)).autonomy).toBe('ask');
+    expect(back.notes.join(' ')).toContain('keeps the word it has now');
   });
 });
 
@@ -403,9 +616,10 @@ describe('who may join', () => {
     expect(await refusal(topics.joinTopics('ferret-a', into, { from: [theirs], why: 'tidy' }))).toContain(
       'another lead',
     );
+    const sent = told.length;
     const done = await topics.joinTopics('ferret-a', into, { from: [from], why: 'same subject' });
     expect(done.joined).toEqual([from]);
-    expect(told).toEqual([]);
+    expect(told.length).toBe(sent);
     await topics.unjoinTopic('ferret-a', from);
   });
 
@@ -424,6 +638,36 @@ describe('who may join', () => {
     await topics.unjoinTopic('lead-up', same);
   });
 
+  test('two leads on the board of no project are no common project: only the owner joins them', async () => {
+    projects.set('ferret-d', 'unfiled');
+    projects.set('ferret-e', 'unfiled');
+    const into = await made('ferret-d');
+    const far = await made('ferret-e');
+    tick += 1;
+    expect(await refusal(topics.joinTopics('lead-up', into, { from: [far], why: 'tidy' }))).toContain(
+      'only the owner joins topics of two projects',
+    );
+    const done = await topics.joinTopics('host', into, { from: [far] });
+    expect(done.joined).toEqual([far]);
+    await topics.unjoinTopic('host', far);
+  });
+
+  test('a topic put away long ago shows its line from the join, and its old time comes back with the Undo', async () => {
+    const into = await made();
+    const from = await made();
+    tick += 1;
+    await topics.closeTopic('host', from, 'done');
+    const closedBefore = (await rig.store().ask(number(from)))?.closed_at;
+    tick += 40 * 86_400;
+    await topics.joinTopics('host', into, { from: [from] });
+    const joinedAt = (await rig.store().ask(number(from)))?.closed_at;
+    expect(joinedAt).not.toBe(closedBefore);
+    expect(joinedAt).toBe(clock.now());
+    tick += 1;
+    await topics.unjoinTopic('host', from);
+    expect((await rig.store().ask(number(from)))?.closed_at).toBe(closedBefore);
+  });
+
   test('a topic the owner closed is the owner’s to join; the project’s standing topic is never a ferret’s to join', async () => {
     const into = await made('ferret-a');
     const shut = await made('ferret-a');
@@ -439,7 +683,7 @@ describe('who may join', () => {
       context: '',
     });
     expect(await refusal(topics.joinTopics('ferret-a', into, { from: [standing], why: 'tidy' }))).toContain(
-      'standing topic',
+      "the owner's, not a ferret's",
     );
     const owned = await topics.joinTopics('host', into, { from: [shut] });
     expect(owned.joined).toEqual([shut]);

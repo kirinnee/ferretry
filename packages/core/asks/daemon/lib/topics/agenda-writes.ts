@@ -366,7 +366,7 @@ export async function replaceAgenda(
       // The round is being answered (the raiser is applying the owner's reply): a whole write now could replace the round it answers.
       if (object.answering !== null)
         throw new AskRefusedError('an answer is being applied; read it again shortly', 'busy');
-      requireSameTopic(object, parsed.agenda.topic, topicsOff(ctx), {
+      requireSameTopic(object, await followedTopic(ctx, parsed.agenda.topic), topicsOff(ctx), {
         moved: 'the topic of an agenda cannot change',
         unnamed: NAME_THE_AGENDAS_TOPIC,
       });

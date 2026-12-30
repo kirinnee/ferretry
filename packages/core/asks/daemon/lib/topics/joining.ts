@@ -40,6 +40,9 @@ import { type ObjectDb, type ObjectWrite, planObject, rewriteObject, sizeProblem
 import { tidyFact, tidyFactOf } from './tidy.ts';
 import type { TopicsContext } from './context.ts';
 
+/** The board of everything that is in no project (a folder outside a repository): not a project two leads can share. */
+const UNFILED = 'unfiled';
+
 /** The longest chain of joins followed (a longer one, or a loop, is not followed any further). */
 const MAX_CHAIN = 32;
 
@@ -62,6 +65,8 @@ interface StoredBody {
 interface Moved {
   /** The state the joined topic was in (`open` or `archived`): Undo puts it back. */
   readonly was: 'open' | 'archived';
+  /** When it was put away, if it was: Undo gives it back (the join itself dates the topic from the join, so its line stands for 30 days from then). */
+  readonly closedAt?: string | null;
   /** The ask numbers of the items that stood on it (the SQL of the same commit wrote them). */
   readonly items?: readonly number[];
   /** The tabs added to the target: their ids and a digest of what was written, so Undo takes off only what is still as written. */
@@ -189,7 +194,8 @@ async function sameProject(ctx: TopicsContext, by: string, from: AskDb, into: As
   const wanted = await projectOfTopic(ctx, into);
   if (isOwner(by) || from.from_ferret === into.from_ferret) return wanted;
   const other = await projectOfTopic(ctx, from);
-  if (wanted === undefined || other === undefined || wanted !== other)
+  // Everything outside a git repository stands on the ONE board `unfiled`: that is no project two leads share.
+  if (wanted === undefined || other === undefined || wanted !== other || wanted === UNFILED)
     throw new AskForbiddenError(
       `${text(from.id)} and ${text(into.id)} are not known to be in one project: only the owner joins topics of two projects`,
     );
@@ -308,6 +314,40 @@ const writeJoinedFrom = (id: number, list: readonly number[]): Statement => ({
   expectChanges: 1,
 });
 
+/**
+ * The owner spoke about a topic's word (an answer to its question, or his own write of it): noted on the topic's newest row, only while topics
+ * are joined into it, so an Undo never gives back a wider word than the one he last said. The statement goes into the commit of his word.
+ */
+export const spokeWord = (id: number, at: string): Statement => ({
+  sql: `UPDATE ask_versions SET content_json = json_set(content_json, '$.wordSpokenAt', ?)
+        WHERE ask_id = ? AND v = ${newestRow} AND json_valid(content_json) AND json_extract(content_json, '$.joinedFrom') IS NOT NULL`,
+  params: [at, id, id],
+});
+
+/** The owner's own write of a topic's word, noted (the answer to its question notes itself in the commit that applies it). */
+export async function noteOwnerWord(ctx: TopicsContext, ref: AskRef): Promise<void> {
+  const id = numberOf(ref);
+  const at = ctx.deps.clock.now();
+  await ctx.deps.store.commit({
+    request: {
+      caller: 'asks',
+      requestId: `word-spoken:${String(id)}:${at}:${crypto.randomUUID()}`,
+      digest: digestOf('word-spoken', id),
+      result: '{}',
+    },
+    statements: [spokeWord(id, at)],
+    changes: [],
+  });
+}
+
+const spokenAtOf = async (ctx: TopicsContext, id: number): Promise<string | undefined> =>
+  (
+    await ctx.deps.store.one<{ at: string | null }>({
+      sql: `SELECT json_extract(content_json, '$.wordSpokenAt') AS at FROM ask_versions WHERE ask_id = ? ORDER BY v DESC LIMIT 1`,
+      params: [id],
+    })
+  )?.at ?? undefined;
+
 /** A guard that changes nothing and fails when the topic moved since it was read: the join and its Undo are written against the version they read. */
 const holdsVersion = (id: number, version: number): Statement => ({
   sql: 'UPDATE asks SET version = version WHERE id = ? AND version = ?',
@@ -315,9 +355,56 @@ const holdsVersion = (id: number, version: number): Statement => ({
   expectChanges: 1,
 });
 
-/** The sentence a ferret reads when the one it wrote on was joined: where to write instead. */
-export const joinedSentence = (from: number, into: number): string =>
-  `${text(from)} was joined into ${text(into)}. Write on ${text(into)} instead.`;
+/** The sentence read when a write, an open or a delete meets a joined topic: where to write, or how to take the join back. */
+const joinedSentence = (from: number, into: number): string =>
+  `${text(from)} was joined into ${text(into)}: write there, or take the join back with fy topic merge --undo T${String(from)}`;
+
+/**
+ * The ONE guard of the doors that would end a join without a word (open it again, delete it, write it whole): a joined topic answers with
+ * where it went. `undefined`: it is not joined. The owner's open is the Undo itself (the service takes it).
+ */
+export async function joinedRefusal(
+  ctx: TopicsContext,
+  ref: AskRef,
+): Promise<{ readonly sentence: string } | undefined> {
+  const row = await ctx.deps.store.ask(numberOf(ref));
+  if (row === undefined || (await joinFactOf(ctx, row)) === undefined) return undefined;
+  return { sentence: joinedSentence(row.id, await endOf(ctx, row.id)) };
+}
+
+/** Whether something is joined into this topic that Undo can still take back (it must stay while that can be undone). */
+export async function joinedIntoLive(ctx: TopicsContext, topic: number): Promise<boolean> {
+  const now = ctx.deps.clock.now();
+  for (const id of await joinedInto(ctx, topic)) {
+    const row = await ctx.deps.store.ask(id);
+    const fact = row === undefined ? undefined : await joinFactOf(ctx, row);
+    if (fact !== undefined && fact.until > now) return true;
+  }
+  return false;
+}
+
+/**
+ * The owner was asked, on a topic, how it runs (`board.autonomy:T9`): that question was about T9 alone. A join withdraws it with one line (the
+ * Board asks about the topic it now stands on); an answer to it must never become an answer for the other topic. A failure to withdraw never undoes the join.
+ */
+async function withdrawWordQuestion(ctx: TopicsContext, topic: number): Promise<void> {
+  try {
+    const asked = await ctx.deps.store.keyed('board', `board.autonomy:${idText(topic)}`);
+    if (asked?.state !== 'open') return;
+    await ctx.deps.asks.closeIfRevision(
+      'board',
+      idText(asked.id),
+      asked.version,
+      {
+        reason: 'superseded',
+        note: `${text(topic)} was joined into another topic: you are asked about the topic it stands on now`,
+      },
+      { requestId: `join-withdraw:${String(asked.id)}:v${String(asked.version)}` },
+    );
+  } catch {
+    // The question stays; the Board withdraws it the next time it asks for the topic.
+  }
+}
 
 /**
  * Joins the topics `input.from` into the topic `ref`, for the owner or for the lead that may (`mayTidy`) for both. A topic joined into another
@@ -400,6 +487,7 @@ export async function joinTopics(
       into: idText(into.id),
       moved: {
         was: from.state === 'open' ? 'open' : 'archived',
+        closedAt: from.closed_at,
         tabs: gained.tabs.map(tab => ({ id: tab.id, sha: shaOf(tab) })),
         word: { before, set },
       } satisfies Moved,
@@ -430,7 +518,7 @@ export async function joinTopics(
         // The fact first: it lists the items that stand on the topic NOW, in this very transaction.
         writeFact(from.id, fact),
         {
-          sql: `UPDATE asks SET state = 'archived', closed_at = CASE WHEN state = 'archived' THEN closed_at ELSE ? END, version = version + 1
+          sql: `UPDATE asks SET state = 'archived', closed_at = ?, version = version + 1
                 WHERE id = ? AND kind = 'topic' AND version = ? AND state IN ('open', 'archived')`,
           params: [at, from.id, from.version],
           expectChanges: 1,
@@ -462,6 +550,7 @@ export async function joinTopics(
     open += counts.open;
     until = fact.until;
     if (!answer.replayed) {
+      await withdrawWordQuestion(ctx, from.id);
       ctx.deps.publish.changed({ ask: idText(from.id) });
       ctx.deps.publish.changed({ ask: idText(into.id) });
       await tellLead(
@@ -525,6 +614,9 @@ export async function unjoinTopic(ctx: TopicsContext, by: string, ref: AskRef): 
       `there is no join of ${ref} to take back: it was not joined, the 30 days have passed, or it was written to since`,
       'invalid',
     );
+  // What the owner joined himself, only the owner takes back (the fact holds who).
+  if (ferret !== undefined && fact.by === 'owner')
+    throw new AskForbiddenError(`the join of ${ref} was made by the owner: only the owner takes it back`);
   const target = await store.ask(fact.into);
   if (target === undefined) throw new AskNotFoundError(String(fact.into));
   const further = await joinFactOf(ctx, target);
@@ -547,17 +639,29 @@ export async function unjoinTopic(ctx: TopicsContext, by: string, ref: AskRef): 
       notes.push(`the tab "${tab.title}" was changed after the join, so it stays on ${text(target.id)}`);
     }
   }
-  // The word: back as it was unless somebody changed it since (his newer word stays).
+  // The word is worked out anew: what the target had before this join, narrowed by EVERY topic still joined into it (an Undo never widens
+  // what another join narrowed). A word the owner gave since the join stays.
+  const remaining = (await joinedFromOf(ctx, target.id)).filter(id => id !== from.id);
+  const stillJoined: ('own' | 'ask' | null)[] = [];
+  for (const id of remaining) {
+    const row = await store.ask(id);
+    if (row === undefined || (await joinFactOf(ctx, row))?.into !== target.id) continue;
+    const object = await store.one<ObjectDb>(planObject(id));
+    if (object !== undefined) stillJoined.push(wordOf(bodyOf(object)));
+  }
   const current = wordOf(body);
-  const restore = moved.word !== undefined && current === moved.word.set && moved.word.before !== moved.word.set;
-  if (moved.word !== undefined && !restore && current !== moved.word.set)
+  // Unchanged: the word is the one the join set AND the owner has not spoken about it since (his same word again leaves no other trace).
+  const spoken = await spokenAtOf(ctx, target.id);
+  const unchanged =
+    moved.word !== undefined && current === moved.word.set && (spoken === undefined || spoken <= fact.at);
+  const wordNow = moved.word !== undefined && unchanged ? narrowed(moved.word.before, stillJoined) : current;
+  const restore = wordNow !== current;
+  if (moved.word !== undefined && !unchanged)
     notes.push(`${text(target.id)} keeps the word it has now: it was changed after the join`);
   const tabsChanged = kept.length !== (body.tabs ?? []).length;
   const { autonomy: _autonomy, ...rest } = body;
-  const wordNow = restore ? (moved.word?.before ?? null) : current;
   const document = { ...rest, tabs: kept, ...(wordNow === null ? {} : { autonomy: wordNow }) };
   const rewrite = tabsChanged || restore ? rewriteTarget(target, document, ferret ?? 'owner', now) : undefined;
-  const remaining = (await joinedFromOf(ctx, target.id)).filter(id => id !== from.id);
   const itemsBack = await store.one<{ n: number }>({
     sql: `SELECT count(*) AS n FROM ask_objects WHERE topic_id = ? AND ask_id IN (SELECT value FROM json_each(?))`,
     params: [target.id, JSON.stringify(moved.items ?? [])],
@@ -579,9 +683,9 @@ export async function unjoinTopic(ctx: TopicsContext, by: string, ref: AskRef): 
       writeJoinedFrom(target.id, remaining),
       // The topic is as it was; its version moves, so the fact ends by itself and a second Undo finds nothing.
       {
-        sql: `UPDATE asks SET state = ?, closed_at = CASE WHEN ? = 'open' THEN ? ELSE closed_at END, version = version + 1
+        sql: `UPDATE asks SET state = ?, closed_at = ?, version = version + 1
               WHERE id = ? AND kind = 'topic' AND version = ? AND state = 'archived'`,
-        params: [moved.was, moved.was, now, from.id, from.version],
+        params: [moved.was, moved.was === 'open' ? now : (moved.closedAt ?? null), from.id, from.version],
         expectChanges: 1,
       },
     ],

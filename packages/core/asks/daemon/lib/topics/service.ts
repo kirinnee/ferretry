@@ -1,4 +1,10 @@
-import { type AgendaRaise, InMemoryReceipts, type RaiseMeta } from '../../../contract/v2/index.ts';
+import {
+  type AgendaRaise,
+  AskRefusedError,
+  InMemoryReceipts,
+  isOwner,
+  type RaiseMeta,
+} from '../../../contract/v2/index.ts';
 import { KeyedQueue } from '../keyed-queue.ts';
 import * as agendaWrites from './agenda-writes.ts';
 import * as answers from './answers.ts';
@@ -59,8 +65,11 @@ export class TopicsService {
     return ownAgendaParts.ownTopics(this.#ctx, ...args);
   }
 
-  replaceTopic(...args: Rest<typeof topicWrites.replaceTopic>) {
-    return topicWrites.replaceTopic(this.#ctx, ...args);
+  /** A whole write of a topic: a joined one answers with where it went (nothing is written, the writer's words are kept by the writer). */
+  async replaceTopic(...args: Rest<typeof topicWrites.replaceTopic>) {
+    const joined = await joining.joinedRefusal(this.#ctx, args[1]);
+    if (joined !== undefined) throw new AskRefusedError(joined.sentence, 'invalid');
+    return await topicWrites.replaceTopic(this.#ctx, ...args);
   }
 
   createAgenda(...args: Rest<typeof agendaWrites.createAgenda>) {
@@ -167,12 +176,18 @@ export class TopicsService {
     return tidy.readLines(this.#ctx, ...args);
   }
 
-  deleteTopic(...args: Rest<typeof deleting.deleteTopic>) {
-    return deleting.deleteTopic(this.#ctx, ...args);
+  async deleteTopic(...args: Rest<typeof deleting.deleteTopic>) {
+    const joined = await joining.joinedRefusal(this.#ctx, args[1]);
+    if (joined !== undefined) throw new AskRefusedError(joined.sentence, 'invalid');
+    return await deleting.deleteTopic(this.#ctx, ...args);
   }
 
-  openTopic(...args: Rest<typeof closing.openTopic>) {
-    return closing.openTopic(this.#ctx, ...args);
+  /** Opens a topic again; on a joined topic the owner's open IS the Undo of the join, and a ferret is told where it went. */
+  async openTopic(...args: Rest<typeof closing.openTopic>) {
+    const joined = await joining.joinedRefusal(this.#ctx, args[1]);
+    if (joined === undefined) return await closing.openTopic(this.#ctx, ...args);
+    if (!isOwner(args[0])) throw new AskRefusedError(joined.sentence, 'invalid');
+    return { opened: (await joining.unjoinTopic(this.#ctx, args[0], args[1])).undone };
   }
 
   /** Joins topics into one (the owner, or the lead that may), and takes a join back. */
@@ -182,6 +197,11 @@ export class TopicsService {
 
   unjoinTopic(...args: Rest<typeof joining.unjoinTopic>) {
     return joining.unjoinTopic(this.#ctx, ...args);
+  }
+
+  /** The owner's own write of a topic's word, noted for the Undo of a join. */
+  noteOwnerWord(...args: Rest<typeof joining.noteOwnerWord>) {
+    return joining.noteOwnerWord(this.#ctx, ...args);
   }
 
   /** The topic a number leads to through joins (the END of the chain); the number itself when it was never joined. */

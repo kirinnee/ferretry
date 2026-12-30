@@ -12,6 +12,7 @@ import {
   wakeTopic,
 } from './statements.ts';
 import { closedOf } from './closing.ts';
+import { endOf, joinFactOf } from './joining.ts';
 import { mark, newMark, numberOf } from './service-parts.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
 
@@ -106,6 +107,8 @@ export async function touch(ctx: TopicsContext, ref: AskRef): Promise<void> {
   if (row?.kind !== 'topic' || row.state !== 'archived') return;
   // A topic the owner closed is not woken by work and owes no second look.
   if ((await closedOf(ctx, row))?.by === 'owner') return;
+  // A joined topic is never woken (its version would move and end the join): the work on it counts for the END of its chain.
+  if ((await joinFactOf(ctx, row)) !== undefined) return await touch(ctx, idText(await endOf(ctx, id)));
   const seen = await topicActivityOf(ctx, id);
   if (seen === 'busy') await wakeTopicOf(ctx, id);
   else if (seen === 'unknown') await oweTopic(ctx, id);
@@ -172,6 +175,23 @@ async function verifyArchived(
     );
     return 'archived';
   }
+  // A joined topic is never woken: its mark is cleared and the work on it counts for the END of its chain.
+  if (topic !== undefined && (await joinFactOf(ctx, topic)) !== undefined) {
+    unwrap(
+      await ctx.deps.store.commit({
+        request: {
+          caller: 'asks',
+          requestId: `verify-topic:${idText(id)}:${tag}`,
+          digest: digestOf('verify-topic', idText(id)),
+          result: '{}',
+        },
+        statements: [clearVerifyMark(id, tag)],
+        changes: [],
+      }),
+    );
+    await touch(ctx, idText(await endOf(ctx, id)));
+    return 'archived';
+  }
   const seen = await topicActivityOf(ctx, id);
   if (seen === 'busy') {
     await wakeTopicOf(ctx, id);
@@ -198,6 +218,7 @@ async function wakeTopicOf(ctx: TopicsContext, id: number): Promise<void> {
   const row = await ctx.deps.store.ask(id);
   if (row?.kind !== 'topic' || row.state !== 'archived') return;
   if ((await closedOf(ctx, row))?.by === 'owner') return;
+  if ((await joinFactOf(ctx, row)) !== undefined) return await wakeTopicOf(ctx, await endOf(ctx, id));
   const done = await ctx.deps.store.commit({
     request: {
       caller: 'asks',

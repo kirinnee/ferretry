@@ -153,15 +153,6 @@ async function recentFacts(
   });
 }
 
-/** Whether something joined into this topic can still be taken back (it must stay while that can be undone). */
-export async function joinedIntoLive(ctx: TopicsContext, topic: number): Promise<boolean> {
-  const now = ctx.deps.clock.now();
-  const target = idText(topic);
-  return (await recentFacts(ctx, TIDY_WINDOW_MAX)).some(
-    ({ fact }) => fact.kind === 'joined' && fact.into === target && fact.until > now,
-  );
-}
-
 /** What `GET /v1/tidy` reads: the lines of the last 30 days, newest end first, each with whether Undo can still take it back. */
 export async function readLines(
   ctx: TopicsContext,

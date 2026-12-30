@@ -195,18 +195,21 @@ export default definePlugin({
         summary:
           'join topics into one: their items, answers and words move whole, the old numbers lead to the new one, and the join can be taken back',
         args: [
-          { name: 'from', help: 'the topics to join, like T9 T7 (without the #: a shell drops it)', variadic: true },
+          {
+            name: 'from',
+            help: 'the topics to join, like T9 T7 (without the #: a shell drops it)',
+            optional: true,
+            variadic: true,
+          },
         ],
         options: [
           { flag: '--into <topic>', help: 'the topic they are joined into, like T4' },
+          {
+            flag: '--undo <topic>',
+            help: 'take back the join of this topic, like T9, instead of joining (for 30 days, if nothing was written to it since)',
+          },
           { flag: '--why <text>', help: 'one short line: why they are joined (a ferret always says why)' },
         ],
-      }),
-      verb('topic unmerge <id>', {
-        summary:
-          'take back the join of a topic: its items and words go back (for 30 days, if nothing was written to it since)',
-        args: [ID],
-        options: [],
       }),
       verb('topic open <id>', {
         summary: 'open a closed or deleted topic again (takes back a close or a delete of a ferret)',

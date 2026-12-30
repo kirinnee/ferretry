@@ -179,7 +179,12 @@ export class AsksSpecAsks implements SpecAsks {
   }
 
   async raised(entry: string): Promise<boolean> {
-    return (await this.rows(entry, ['open', 'answered', 'dismissed', 'archived'])).length > 0;
+    for (const row of await this.rows(entry, ['open', 'answered', 'dismissed', 'archived'])) {
+      if (row.state === 'open' || row.state === 'answered') return true;
+      // A question a join withdrew (it was about the joined topic alone) is no asking: after an Undo the topic is asked again.
+      if ((await this.asks.show(row.id))?.closeReason !== 'superseded') return true;
+    }
+    return false;
   }
 
   async open(entry: string): Promise<string | undefined> {

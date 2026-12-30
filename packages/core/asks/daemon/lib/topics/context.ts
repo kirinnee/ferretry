@@ -16,7 +16,7 @@ export interface TopicsServiceDeps {
    */
   readonly asks: Pick<
     AsksService,
-    'answerAgenda' | 'addWords' | 'snoozeAgenda' | 'exclusive' | 'find' | 'patch' | 'document'
+    'answerAgenda' | 'addWords' | 'snoozeAgenda' | 'exclusive' | 'find' | 'patch' | 'document' | 'closeIfRevision'
   > &
     Partial<Pick<AsksService, 'wordsWith'>>;
   readonly clock: { now(): string };

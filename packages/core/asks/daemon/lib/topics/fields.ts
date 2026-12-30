@@ -17,6 +17,7 @@ import {
 } from '../../../contract/v2/index.ts';
 import { unwrap, type AsksStorePort } from '../store/ports.ts';
 import { idNumber, idText } from '../store/rows.ts';
+import { spokeWord } from './joining.ts';
 import { projectionOfTopic, storedTopic } from './existing.ts';
 import type { TopicsService } from './service.ts';
 import { planObject, rewriteObject, sizeProblem, type ObjectDb, type ObjectWrite } from './statements.ts';
@@ -141,6 +142,7 @@ export class TopicFieldsService {
         },
         statements: [
           ...(changed ? rewriteObject({ id: row.id, version: row.version, write, reopen: false, at, by: caller }) : []),
+          spokeWord(row.id, at),
           {
             sql: 'INSERT INTO ask_topic_autonomy_answers (answer_id, caller, topic_id, autonomy) VALUES (?, ?, ?, ?)',
             params: [grant.proof.answerId, caller, row.id, grant.autonomy],
