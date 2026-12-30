@@ -155,7 +155,7 @@ const STATES: readonly { readonly name: string; readonly text: string }[] = [
 
 beforeAll(async () => {
   if (shots !== '') await mkdir(shots, { recursive: true });
-  world = await startWorld({ seed: 11, talk: true, board: false });
+  world = await startWorld({ seed: 11, talk: true, board: false, daemonBinary: process.env.FY_FACE_FYD ?? '' });
   const target = await world.pairTarget();
   ({ context, page } = await world.phone());
   await page.goto(target.url);
@@ -172,7 +172,15 @@ beforeAll(async () => {
     timeout: 240_000,
     polling: 500,
   });
+  // The chat is opened on the plain ferret first: the reply must read before anything of ours is written, so a failure says which half failed.
+  await page.goto(chatUrl(world));
+  const ready = await page
+    .waitForFunction(() => (document.body?.innerText ?? '').includes('Ready.'), null, { timeout: 90_000 })
+    .then(() => true)
+    .catch(() => false);
+  console.log(`READY drawn before the owner's replies: ${ready}`);
   world.talk?.transcript.appendOwner(STATES.map(state => state.text));
+  console.log(`OWNER replies written, transcript ${world.talk?.transcript.size()} bytes`);
 });
 
 afterAll(async () => {
@@ -215,7 +223,7 @@ describe('the reply card in the real chat', () => {
             }));
             throw new Error(`no card: ${JSON.stringify(seen)} (${String(error).slice(0, 80)})`);
           });
-        await pageSettled(page);
+        await page.waitForTimeout(2_000);
         const bubbles = page.locator('.fy-message-user:has(> .fy-agenda-msg)');
         expect(await bubbles.count()).toBe(STATES.length);
         for (const [at, state] of STATES.entries()) {

@@ -395,24 +395,27 @@ button.fy-receipt {
 /* AN ANSWER TO AN ITEM IS ONE ROW (D13 1): the card's row (what, title, number) and the time and ticks share it, the ticks at the
    end. The row that holds a failure or "Not sure" keeps it in the open: the receipt's chip and mark are never hidden. */
 .fy-message-user:has(> .fy-agenda-msg) {
-  align-items: flex-start;
+  align-items: start;
   column-gap: 8px;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  /* The foot is ALWAYS the second column of the first row, so the time stands on the card's first line at every width and never drops under it. */
+  grid-template-columns: minmax(0, 1fr) fit-content(12rem);
 }
 .fy-message-user:has(> .fy-agenda-msg) > .fy-agenda-msg {
-  flex: 1 1 14rem;
+  grid-column: 1;
+  grid-row: 1;
   min-width: 0;
 }
 /* The line gives way: beside a long reason ("it reads this when its turn ends") it drops under the card instead of squeezing it. */
 .fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-line {
-  flex: 0 1 auto;
+  grid-column: 2;
+  grid-row: 1;
   margin-top: 0;
   max-width: 100%;
 }
 .fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-detail,
 .fy-message-user:has(> .fy-agenda-msg) > .fy-message-panels {
-  flex: 1 0 100%;
+  grid-column: 1 / -1;
 }
 /* The dots leave the bubble at rest. They come back on hover, and for the keyboard the moment anything in the row has focus; a long
    press or a right-click opens the same menu (`message-menu.tsx`). Out of sight, not out of the page: they stay focusable. */

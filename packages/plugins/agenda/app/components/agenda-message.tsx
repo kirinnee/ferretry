@@ -157,7 +157,7 @@ function ReplyPart({ part, titleOf }: { readonly part: PartWithPress; readonly t
   return (
     <section className="fy-agenda-msg-part" data-agenda-kind={part.kind}>
       {/* THE ONE ROW: what, the title, the number. The chat's time and ticks end it (chat.css). */}
-      <div className="fy-agenda-msg-row">
+      <div className="fy-agenda-msg-row" data-pill={part.choice === undefined ? undefined : ''}>
         {part.choice === undefined ? (
           <span className="fy-agenda-msg-kind">{replyLabel(part)}</span>
         ) : (

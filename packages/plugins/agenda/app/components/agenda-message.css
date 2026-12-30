@@ -265,7 +265,30 @@
    the foot beside it is the same height centred, so the time, the title and the sign share one middle line with or without a pill. */
 .fy-agenda-msg-row {
   align-items: center;
+}
+.fy-agenda-msg-row:not([data-pill]) {
   min-height: 2rem;
+}
+/* A pressed choice: the pill and the sign share the first line (the time of the chat's foot stands on it too); the item's title goes on a
+   line of its own under them, up to two lines, then cut. It never shares the line the pill fills, so it is never cut to "Whic...". */
+.fy-agenda-msg-row[data-pill] {
+  align-content: flex-start;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.fy-agenda-msg-row[data-pill] > .fy-agenda-msg-chip {
+  margin-left: auto;
+  order: 2;
+}
+.fy-message .fy-agenda-msg-row[data-pill] > .fy-agenda-msg-title {
+  -webkit-box-orient: vertical;
+  display: -webkit-box;
+  flex: 1 0 100%;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  order: 3;
+  overflow: hidden;
+  white-space: normal;
 }
 .fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-line {
   align-items: center;
