@@ -686,6 +686,12 @@ export interface AgendaNudgePorts extends NudgeStore {
   readonly typedOn?: (ferret: string, item: string) => Promise<string | undefined>;
   /** The ferret's turn documents, read only for a turn opened by a "Read the file" pointer. Absent: such a turn is unknown, so unchecked. */
   readonly turnDocuments?: (ferret: string) => Promise<readonly NudgeTurnDocument[]>;
+  /**
+   * Whether the ferret is in a round again, asked once the wait is over. A turn end can be announced before the ferret's first message is in
+   * (its launch counts as a round, and the first look at an idle screen ends it), and the words the check then reads are already the first
+   * REAL turn, still going on. A ferret that works has not ended anything. Absent: never.
+   */
+  readonly working?: (ferret: string) => Promise<boolean>;
   /** Lets this long pass. */
   readonly pause: (ms: number) => Promise<void>;
   /** Now, as an instant. */
@@ -719,6 +725,7 @@ export class AgendaTurnNudge {
       finished = finishedTurn(await this.ports.tail(ferret, AGENDA_NUDGE_TAIL), sends);
       if (finished === undefined) return false;
     }
+    if ((await this.ports.working?.(ferret)) === true) return false;
     const own = agendaSends(sends);
     const pointer = parseHandoffPointer(finished.opener);
     const named = pointer?.kind === 'turn' && sends.some(send => !send.agenda && send.turn === pointer.turn);

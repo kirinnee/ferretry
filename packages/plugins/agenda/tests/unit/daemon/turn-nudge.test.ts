@@ -785,6 +785,7 @@ describe('an answer that stands only in the chat', () => {
       mark?: NudgeMark;
       documents?: NudgeTurnDocument[];
       topicsLive?: () => boolean;
+      working?: boolean;
     } = {},
   ): Promise<{ sent: string[]; mark: NudgeMark | undefined }> => {
     const sent: string[] = [];
@@ -792,6 +793,7 @@ describe('an answer that stands only in the chat', () => {
     const check = new AgendaTurnNudge(
       {
         enabled: () => true,
+        working: async () => over.working === true,
         ...(over.topicsLive === undefined ? {} : { topicsLive: over.topicsLive }),
         subject: async () => over.subject ?? subject,
         tail: async () => over.events ?? [said('user', QUESTION), said('assistant', ANSWER)],
@@ -826,6 +828,16 @@ describe('an answer that stands only in the chat', () => {
     expect(sent[0]).toContain('stands only in this chat');
     expect(sent[0]).toContain('fy agenda put <id> --file f');
     expect(mark?.sendId).toStartWith('attention-nudge-f1-');
+  });
+
+  test('a turn end announced while the ferret already works again says nothing: its first round is still going on', async () => {
+    // What a real ferret left in its transcript: the owner's first prompt, tools, no word yet. The watch had ended the launch's own round
+    // 2 s before; the ferret is working again when the wait is over.
+    const midway = [said('user', QUESTION), call('Bash', { command: 'ls' }, 'c1'), result('c1')];
+    expect((await run({ events: midway })).sent).toHaveLength(1);
+    expect((await run({ events: midway, working: true })).sent).toEqual([]);
+    expect((await run({ working: true })).sent).toEqual([]);
+    expect((await run({ working: false })).sent).toHaveLength(1);
   });
 
   test('"Wait for work, please" asked nothing: the ferret that answers it gets no nudge; a question or an order does', async () => {
