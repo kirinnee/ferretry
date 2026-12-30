@@ -85,10 +85,13 @@ function LoginRequestCard({ why, onOpen }: { readonly why: string; readonly onOp
       <p className="m-0 min-w-0 break-words text-cell text-muted" data-login-request-why="">
         {why}
       </p>
+      {/* It only opens a page: there at once. */}
       <RequestButtons>
-        <Button data-login-request-open="" onClick={onOpen} type="button">
-          Open Logins
-        </Button>
+        {() => (
+          <Button data-request-at-once="" data-login-request-open="" onClick={onOpen} type="button">
+            Open Logins
+          </Button>
+        )}
       </RequestButtons>
     </div>
   );
