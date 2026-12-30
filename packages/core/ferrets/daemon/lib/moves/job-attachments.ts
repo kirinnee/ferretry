@@ -1,8 +1,7 @@
 import { isJobAttachCommand } from '@ferretry/std';
 import type { KeptAttachment } from '../../../contract/job-keeping.ts';
-import { isCommandShell } from './agent-jobs.ts';
 import { classifyAroundMoveRequest } from './command-classifier.ts';
-import type { KnownProcess } from './harness-provenance.ts';
+import { isCommandShell, type KnownProcess } from './harness-provenance.ts';
 import type { ProcRow } from './process-table.ts';
 
 /** What the card says of an attachment: the job is the keeper's, so the move leaves it alone. */

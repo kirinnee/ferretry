@@ -1,0 +1,294 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { PaneProcessInventory } from '../../../../daemon/adapters/moves/process-inventory.ts';
+import { MovePreflight } from '../../../../daemon/lib/moves/preflight-service.ts';
+import type { MovePane, ProcessProbePort } from '../../../../daemon/lib/moves/process-inventory-port.ts';
+import type { RunnerPaneIdentity } from '../../../../contract/index.ts';
+import { factsOfRecorded } from '../../../support/daemon/harness-facts.ts';
+
+/**
+ * WHAT A HARNESS KEEPS FOR ITSELF NEVER HOLDS A MOVE: the tools server above all, however it was started and whatever stands between
+ * it and the pane. Each tree below is read as the daemon reads it (no project server list: the daemon reads none).
+ */
+
+const PANE = 100;
+
+type Row = readonly [pid: number, ppid: number, command: string, fds?: readonly [stdin: string, stdout: string]];
+
+const CLAUDE = 'claude --model some-model';
+const PIPED = ['pipe:[1]', 'pipe:[2]'] as const;
+
+function probeOf(rows: readonly Row[], root: string, startedSecondsAgo: number): ProcessProbePort {
+  return {
+    processTable: async () => ({ kind: 'failed', reason: 'must not be asked' }),
+    descendants: async () =>
+      rows.map(([pid, ppid, command]) => ({
+        pid,
+        ppid,
+        startedSecondsAgo,
+        argv: command.replace(/\n/gu, '?'),
+        command,
+      })),
+    workingDirectory: async () => undefined,
+    stdoutPath: async pid => rows.find(row => row[0] === pid)?.[3]?.[1],
+    stdinPath: async pid => rows.find(row => row[0] === pid)?.[3]?.[0],
+    commandOf: async () => root,
+  };
+}
+
+/** `root` is what the pane itself runs: the harness, or the start script a Codex ferret's pane runs. */
+async function look(
+  rows: readonly Row[],
+  harness: 'claude' | 'codex' = 'claude',
+  root = harness === 'codex' ? 'sh /home/user/fy-pane.sh' : CLAUDE,
+  seconds = 60,
+) {
+  const pane: MovePane = {
+    identify: async () => ({ handle: '%3' as RunnerPaneIdentity['handle'], pid: PANE, processStart: '9' }),
+    screen: async () => '',
+  };
+  const preflight = new MovePreflight(
+    new PaneProcessInventory(probeOf(rows, root, seconds), {
+      binaryName: 'fy',
+      toolsServerArguments: ['mcp', 'serve'],
+      statuslineSubcommand: 'statusline',
+      servers: { read: async () => [] },
+    }),
+    factsOfRecorded,
+  );
+  const report = await preflight.inspect({
+    sessionId: 'session-1',
+    harness,
+    pane,
+    status: 'running',
+    turnState: 'your-turn',
+    turn: 4,
+    openTools: undefined,
+  });
+  return {
+    goes: preflight.gate(report).proceed,
+    waitsFor: preflight.visibleJobs(report).map(job => job.command),
+    reasons: preflight
+      .describe(report)
+      .items.filter(item => item.blocks)
+      .map(item => item.detail ?? item.title),
+    list: preflight.summarize(report),
+  };
+}
+
+/** The shell Claude runs one Bash call through, word for word. */
+const claudeCall = (command: string): string =>
+  `/usr/bin/zsh -c source /home/user/.claude/shell-snapshots/snapshot-zsh-1761700000-ab12cd.sh 2>/dev/null || true && setopt NO_EXTENDED_GLOB 2>/dev/null || true && eval '${command}' < /dev/null && pwd -P >| /tmp/claude-d9b0-cwd`;
+
+const FREE = { goes: true, waitsFor: [], reasons: [] };
+
+const APP_SERVER = '/opt/codex/bin/codex app-server --listen unix:///home/user/fy/app.sock';
+
+describe('the tools server never holds a move', () => {
+  const trees: ReadonlyArray<readonly [name: string, rows: readonly Row[], harness?: 'codex']> = [
+    ['as a child of the pane', [[200, PANE, 'fy mcp serve', PIPED]]],
+    [
+      'with the fresh server it started after an update below it',
+      [
+        [200, PANE, 'fy mcp serve', PIPED],
+        [201, 200, '/usr/bin/fy mcp serve', PIPED],
+      ],
+    ],
+    ['by the name a package gives the wrapped program', [[200, PANE, '/nix/store/abc-ferretry/bin/.fy-wrapped mcp serve']]],
+    ['through the shell script a package puts before it', [[200, PANE, '/bin/bash -e /nix/store/abc-ferretry/bin/fy mcp serve']]],
+    ['through a runtime with flags of its own', [[200, PANE, 'bun --smol run /repo/packages/cli/bin/fy.ts mcp serve']]],
+    [
+      'below a harness that is started through a wrapper nobody knows',
+      [
+        [200, PANE, '/opt/tools/start-agent --profile work'],
+        [201, 200, CLAUDE],
+        [202, 201, 'fy mcp serve', PIPED],
+      ],
+    ],
+    [
+      'below the native program an agent’s own launcher starts',
+      [
+        [200, PANE, '/usr/lib/node_modules/opencode-ai/bin/.opencode acp', PIPED],
+        [201, 200, 'fy mcp serve', PIPED],
+      ],
+    ],
+    [
+      'below a Codex app-server',
+      [
+        [200, PANE, APP_SERVER],
+        [201, 200, 'fy mcp serve', PIPED],
+      ],
+      'codex',
+    ],
+    [
+      'below a Codex app-server that a wrapper started',
+      [
+        [200, PANE, '/opt/tools/start-agent'],
+        [201, 200, APP_SERVER],
+        [202, 201, 'fy mcp serve', PIPED],
+      ],
+      'codex',
+    ],
+  ];
+  for (const [name, rows, harness] of trees)
+    it(`should never be a reason ${name}`, async () => {
+      const seen = await look(rows, harness);
+      const tools = (texts: readonly string[]) => texts.filter(text => text.includes('mcp serve'));
+      should(tools(seen.reasons)).deepEqual([]);
+      should(tools(seen.waitsFor)).deepEqual([]);
+    });
+
+  it('should let the move go when it is all there is', async () => {
+    const seen = await look([[200, PANE, 'fy mcp serve', PIPED]]);
+    should(seen).match(FREE);
+  });
+
+  it('should not stand in the list a refused move shows', async () => {
+    const seen = await look([
+      [200, PANE, 'fy mcp serve', PIPED],
+      [201, PANE, claudeCall('git push')],
+      [202, 201, 'git push'],
+    ]);
+    should(seen.goes).be.false();
+    should(seen.list).containEql('git push');
+    should(seen.list).not.containEql('mcp serve');
+  });
+
+  it('should not hold when the agent’s own shell started it: it keeps nothing', async () => {
+    const seen = await look([
+      [200, PANE, claudeCall('fy mcp serve')],
+      [201, 200, 'fy mcp serve'],
+    ]);
+    should(seen).match(FREE);
+  });
+
+  it('should still hold for the harness the agent started itself, and not name that one’s tools server', async () => {
+    const seen = await look([
+      [200, PANE, claudeCall('claude -p work')],
+      [201, 200, 'claude -p work'],
+      [202, 201, 'fy mcp serve', PIPED],
+    ]);
+    should(seen.goes).be.false();
+    should(seen.reasons.some(text => text.includes('mcp serve'))).be.false();
+  });
+});
+
+describe('every other helper of the harness never holds a move', () => {
+  // The text Claude Code runs after a turn: the words the claude-code plugin's `usageStatusLine` writes.
+  const LINE = [
+    "S='/home/user/usage-stamp'",
+    'P=$(cat; printf x)',
+    'P=${P%x}',
+    'case "$P" in *rate_limits*)',
+    'N=$(date +%s)',
+    'if [ $((N-L)) -ge 30 ]; then',
+    'echo "$N" >"$S" 2>/dev/null',
+    "printf '%s' \"$P\" | FY_CREDENTIAL='work' '/usr/bin/fy' statusline",
+    'exit $?',
+    'fi;;',
+    'esac',
+    'exit 0',
+  ].join('\n');
+  const trees: ReadonlyArray<readonly [name: string, rows: readonly Row[], harness?: 'codex']> = [
+    [
+      'the status line, as it is written into every launch',
+      [
+        [200, PANE, `/bin/sh -c ${LINE}`, PIPED],
+        [201, 200, '/usr/bin/fy statusline', PIPED],
+      ],
+    ],
+    [
+      'a tool server started through npx, and the program it starts',
+      [
+        [200, PANE, 'npm exec @acme/search-mcp@latest', PIPED],
+        [201, 200, 'sh -c search-mcp'],
+        [202, 201, 'node /home/user/.npm/_npx/1/node_modules/.bin/search-mcp'],
+      ],
+    ],
+    [
+      'the browser a tool server drives',
+      [
+        [200, PANE, 'node /opt/browser-mcp/index.js', PIPED],
+        [201, 200, '/opt/google/chrome/chrome --headless --remote-debugging-port=0'],
+      ],
+    ],
+    [
+      'a tool server of a Codex app-server',
+      [
+        [200, PANE, APP_SERVER],
+        [201, 200, 'npm exec @acme/search-mcp@latest', PIPED],
+        [202, 201, 'node /home/user/.npm/_npx/1/node_modules/.bin/search-mcp'],
+      ],
+      'codex',
+    ],
+    [
+      'a language server started by its script',
+      [
+        [200, PANE, '/nix/store/n/bin/node /nix/store/t/lib/node_modules/typescript-language-server/lib/cli.mjs --stdio', PIPED],
+        [201, 200, '/nix/store/n/bin/node /nix/store/t/lib/node_modules/typescript/lib/tsserver.js'],
+      ],
+    ],
+  ];
+  for (const [name, rows, harness] of trees)
+    it(`should not hold: ${name}`, async () => {
+      should(await look(rows, harness)).match(FREE);
+    });
+
+  it('should take a program behind a person’s own launcher for the agent, not for work', async () => {
+    const tree: readonly Row[] = [
+      [200, PANE, 'bash /home/user/bin/my-codex app-server'],
+      [201, 200, APP_SERVER],
+      [202, 201, 'fy mcp serve', PIPED],
+    ];
+    should(await look(tree, 'codex')).match(FREE);
+  });
+
+  it('should never take a call of the agent’s for a launcher', async () => {
+    const seen = await look(
+      [
+        [200, PANE, "bash -lc 'codex exec work && git push'"],
+        [201, 200, 'codex exec work'],
+      ],
+      'codex',
+    );
+    should(seen.goes).be.false();
+  });
+
+  it('should not take the agent’s own commands for a helper’s when a launcher hands the agent its line', async () => {
+    const seen = await look(
+      [
+        [200, PANE, '/usr/lib/agent/native acp', PIPED],
+        [201, 200, "bash -c 'git push'", ['/dev/null', 'pipe:[8]']],
+      ],
+      'claude',
+      'node /usr/lib/agent/launcher.js acp',
+    );
+    should(seen.goes).be.false();
+  });
+
+  it('should hold for a hook that is still at work, and not for a server that has run far longer than a hook may', async () => {
+    const hook = await look([[200, PANE, 'git commit -m kept', PIPED]], 'claude', CLAUDE, 5);
+    const server = await look([[200, PANE, 'docker run -i --rm acme/search-mcp', PIPED]], 'claude', CLAUDE, 601);
+    should(hook.goes).be.false();
+    should(server).match(FREE);
+  });
+
+  it('should still hold for a command whose shell gave its place away: it hears nothing and writes to a file', async () => {
+    const seen = await look([
+      [200, PANE, 'bash /home/user/release.sh', ['/dev/null', '/tmp/claude/tasks/b1.output']],
+    ]);
+    should(seen.goes).be.false();
+  });
+
+  it('should still hold for a Codex command whose shell gave its place away', async () => {
+    const seen = await look(
+      [
+        [200, PANE, APP_SERVER],
+        [201, 200, 'git push origin main', ['/dev/null', 'pipe:[7]']],
+      ],
+      'codex',
+    );
+    should(seen.goes).be.false();
+    should(seen.waitsFor).deepEqual(['git push origin main']);
+  });
+});

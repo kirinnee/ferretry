@@ -1,4 +1,6 @@
-import { isHarnessCommand, isHarnessWords, programOf } from '@ferretry/std';
+import { isHarnessCommand, isHarnessWords, isStatusLineWords, isToolsServerWords, programOf } from '@ferretry/std';
+import { classifyProcessArgv } from './command-classifier.ts';
+import { shellHeads } from './command-tables.ts';
 import type { ProcRow } from './process-table.ts';
 
 /** Why a process in the pane's tree is the agent's own and therefore restarts with its CLI. */
@@ -8,6 +10,7 @@ type KnownProcessKind =
   | 'harness'
   | 'language-server'
   | 'configured-server'
+  | 'tool-server'
   | 'job-attachment';
 
 export interface KnownProcess {
@@ -28,9 +31,19 @@ export interface ConfiguredServer {
   readonly args: readonly string[];
 }
 
+/** Where a process's standard input and output lead (`pipe:[…]`, `socket:[…]`, a file), where the host can say. */
+export interface ProcessLines {
+  readonly stdin?: string | undefined;
+  readonly stdout?: string | undefined;
+}
+
 export interface Provenance {
   /** The pane's own pid: everything the harness starts is below it. */
   readonly rootPid: number;
+  /** What the pane's own process runs; absent where it could not be read. */
+  readonly rootArgv?: string | undefined;
+  /** The lines of the processes {@link unexplainedChildren} asked about, and of the pane's own process. */
+  readonly lines?: ReadonlyMap<number, ProcessLines>;
   /** The CLI's binary name (`fy`), single-sourced by the composition root. */
   readonly binaryName: string;
   /** The arguments after the binary that start the tools server (`mcp serve`), as the fleet writes them into every runtime. */
@@ -55,33 +68,6 @@ const isHarnessCli = isHarnessWords;
 
 export { isHarnessCommand };
 
-/** `fy mcp serve`, however the runtime was spelled: `fy`, `/nix/store/…/bin/fy`, `bun …/fy.ts`. */
-function isToolsServer(
-  values: readonly string[],
-  binaryName: string,
-  toolsServerArguments: readonly string[],
-): boolean {
-  const at = values.findIndex(value => stem(value) === binaryName);
-  if (at === -1 || at > 2) return false;
-  return toolsServerArguments.every((word, offset) => values[at + 1 + offset] === word);
-}
-
-/** A word as the shell would read it: `ps` shows `sh -c 'fy' statusline` with the quotes the command was written with. */
-const unquoted = (word: string): string => word.replace(/^'(.*)'$/u, '$1');
-
-/**
- * Claude's `statusLine.command`, which every Claude runtime is materialised with as
- * `claudeStatuslineCommand` writes it — `'fy' statusline [--then '<own command>']` — and which Claude
- * runs through `sh -c` after every turn. Matched as the tools server is, by the binary name and the
- * subcommand, wherever the shell or a runtime put them: `sh -c 'fy' statusline`, `fy statusline`,
- * `bun …/fy.ts statusline`.
- */
-function isStatusLine(values: readonly string[], binaryName: string, statuslineSubcommand: string): boolean {
-  const words = values.map(unquoted);
-  const at = words.findIndex(value => stem(value) === binaryName);
-  return at !== -1 && at <= 3 && words[at + 1] === statuslineSubcommand;
-}
-
 function containsSequence(values: readonly string[], wanted: readonly string[]): boolean {
   if (wanted.length === 0) return false;
   for (let start = 0; start + wanted.length <= values.length; start++)
@@ -99,29 +85,92 @@ function matchesConfigured(values: readonly string[], server: ConfiguredServer):
   return stem(program(values)) === stem(server.command);
 }
 
+/** The language server a row runs: by its program's name, or by the package its script lies in (`…/node_modules/<name>/lib/cli.mjs`). */
+function languageServer(values: readonly string[]): string | undefined {
+  const target = program(values);
+  const packaged = /\/node_modules\/([^/]+)\//u.exec(target)?.[1];
+  return [stem(target), packaged].find(name => name !== undefined && LANGUAGE_SERVERS.has(name));
+}
+
+const isShell = (argv: string): boolean => shellHeads.has(basename(tokensOf(argv)[0] ?? '').replace(/^-/u, ''));
+/** `-c`, or a cluster that carries it: `-lc`, `-ic`. */
+const COMMAND_FLAG = /^-[a-z]*c[a-z]*$/u;
+
+/** `zsh -c …`, `/bin/bash -lc …`: a shell handed one command line to run. */
+export const isCommandShell = (argv: string): boolean =>
+  isShell(argv) && tokensOf(argv).slice(1).some(word => COMMAND_FLAG.test(word));
+
+const TOOLS_SERVER: KnownProcess = { kind: 'ferretry-tools', label: 'The Ferretry tools server' };
+const HARNESS: KnownProcess = { kind: 'harness', label: 'The agent’s own CLI' };
+
 function identify(values: readonly string[], provenance: Provenance): KnownProcess | undefined {
-  if (isToolsServer(values, provenance.binaryName, provenance.toolsServerArguments))
-    return { kind: 'ferretry-tools', label: 'The Ferretry tools server' };
+  if (isToolsServerWords(values, provenance.binaryName, provenance.toolsServerArguments)) return TOOLS_SERVER;
   // Before the harness check: the person's own status line it chains can be named anything at all.
-  if (isStatusLine(values, provenance.binaryName, provenance.statuslineSubcommand))
+  if (isStatusLineWords(values, provenance.binaryName, provenance.statuslineSubcommand))
     return { kind: 'status-line', label: 'The agent’s status line' };
-  if (isHarnessCli(values)) return { kind: 'harness', label: 'The agent’s own CLI' };
-  const head = stem(program(values));
-  if (LANGUAGE_SERVERS.has(head)) return { kind: 'language-server', label: `The ${head} language server` };
+  if (isHarnessCli(values)) return HARNESS;
+  const server = languageServer(values);
+  if (server !== undefined) return { kind: 'language-server', label: `The ${server} language server` };
   const configured = provenance.configuredServers.find(server => matchesConfigured(values, server));
   return configured === undefined
     ? undefined
     : { kind: 'configured-server', label: `The “${configured.name}” tool server from the project config` };
 }
 
+/** No harness lets a hook run longer than this unless the person says so; a program that has is no hook. */
+const HOOK_LIMIT_SECONDS = 600;
+const isLine = (link: string | undefined): boolean => link !== undefined && /^(?:pipe|socket):/u.test(link);
+
+/**
+ * A program the harness TALKS TO, by the evidence of its two lines: a tool server hears the harness on its standard input and
+ * answers on its standard output, so both lead to a pipe or a socket. A command of the agent's never has both: Claude writes a
+ * call's output to a file, Codex gives it a terminal or no input at all. That matters because a shell often gives its place to
+ * the last command it runs, so "a child of the harness that is no shell" is just as often a `git push`.
+ *
+ * - The one that holds the very line the pane's own process was started with is the agent itself behind its launcher.
+ * - A hook of the person's looks the same while it runs, so a shell handed a command, and a program that would leave something
+ *   half done, must first have outlived a hook.
+ */
+function byItsLines(row: ProcRow, provenance: Provenance): KnownProcess | undefined {
+  const own = provenance.lines?.get(row.pid);
+  if (own === undefined || !isLine(own.stdin) || !isLine(own.stdout)) return undefined;
+  if (own.stdin === provenance.lines?.get(provenance.rootPid)?.stdin) return HARNESS;
+  const verdict =
+    row.command === undefined ? classifyProcessArgv(row.argv, 'lossy') : classifyProcessArgv(row.command, 'exact');
+  const maybeHook = isCommandShell(row.argv) || verdict === 'destructive_to_interrupt';
+  if (maybeHook && row.startedSecondsAgo <= HOOK_LIMIT_SECONDS) return undefined;
+  return { kind: 'tool-server', label: 'A tool server the agent keeps' };
+}
+
+/**
+ * The programs between a pane that runs a SHELL and the harness it leads to: a start script, a person's own launcher. The agent
+ * is not the shell, so it must be below, and what stands in between only carries it. A pane that runs the harness itself has none,
+ * and a chain through a shell that was handed a command is a call of the agent's, not a launcher.
+ */
+function launchers(rows: readonly ProcRow[], provenance: Provenance): ReadonlySet<number> {
+  const found = new Set<number>();
+  if (provenance.rootArgv === undefined || !isShell(provenance.rootArgv)) return found;
+  const byPid = new Map(rows.map(row => [row.pid, row]));
+  const first = rows.find(row => isHarnessCli(tokensOf(row.argv)));
+  for (let above = byPid.get(first?.ppid ?? 0); above !== undefined; above = byPid.get(above.ppid)) {
+    if (isCommandShell(above.argv)) return new Set();
+    found.add(above.pid);
+  }
+  return found;
+}
+
 /**
  * The processes in a pane's tree that are the agent's OWN, found by where they came from.
  *
- * A name alone never qualifies: the row must also be a child of the pane or of a harness (a CLI the pane runs).
- * An `fy mcp serve` typed into one of the agent's shells, or a `codex` it launched through a tool
- * call, is parented by that shell and stays unclassified — work the agent started is not the
- * harness's own. A child of a recognised helper (the `node` an `npx` server spawns) is inherited,
- * because it was started on the helper's behalf.
+ * A name alone never qualifies: the row must also be a child of the pane or of a harness (a CLI the pane runs). A `codex` the agent
+ * launched through a tool call is parented by that shell and stays unclassified — work the agent started is not the
+ * harness's own. A child of a recognised helper (the `node` an `npx` server spawns) is inherited, because it was started on the
+ * helper's behalf.
+ *
+ * THE TOOLS SERVER IS THE EXCEPTION: `fy mcp serve` is recognised below ANY program that is no shell. Only a harness starts one, so
+ * one below a harness nobody recognised (a wrapper's, or one the agent started) is that harness's, never a job of its own; what
+ * holds the move there is the program above it. One in the agent's own shell stays the agent's (and holds nothing either: the
+ * classifier says so).
  *
  * `rows` must list parents before children, which {@link descendantsOf} guarantees.
  */
@@ -130,16 +179,37 @@ export function identifyKnownProcesses(
   provenance: Provenance,
 ): ReadonlyMap<number, KnownProcess> {
   const known = new Map<number, KnownProcess>();
+  const carrying = launchers(rows, provenance);
+  const argvOf = new Map(rows.map(row => [row.pid, row.argv]));
   for (const row of rows) {
     const parent = known.get(row.ppid);
-    const harnessSpawned = row.ppid === provenance.rootPid || parent?.kind === 'harness';
     if (parent !== undefined && parent.kind !== 'harness') {
       known.set(row.pid, parent);
       continue;
     }
-    if (!harnessSpawned) continue;
-    const found = identify(tokensOf(row.argv), provenance);
-    if (found !== undefined) known.set(row.pid, found);
+    if (row.ppid === provenance.rootPid || parent?.kind === 'harness') {
+      const found = carrying.has(row.pid)
+        ? HARNESS
+        : (identify(tokensOf(row.argv), provenance) ?? byItsLines(row, provenance));
+      if (found !== undefined) known.set(row.pid, found);
+      continue;
+    }
+    if (
+      !isShell(argvOf.get(row.ppid) ?? '') &&
+      isToolsServerWords(tokensOf(row.argv), provenance.binaryName, provenance.toolsServerArguments)
+    )
+      known.set(row.pid, TOOLS_SERVER);
   }
   return known;
+}
+
+/** The children of the pane and of its harness that nothing explained yet: the ones whose lines are worth reading. */
+export function unexplainedChildren(
+  rows: readonly ProcRow[],
+  rootPid: number,
+  known: ReadonlyMap<number, KnownProcess>,
+): readonly number[] {
+  return rows
+    .filter(row => !known.has(row.pid) && (row.ppid === rootPid || known.get(row.ppid)?.kind === 'harness'))
+    .map(row => row.pid);
 }
