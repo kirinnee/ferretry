@@ -138,7 +138,13 @@ export interface RoomKeeperParts {
  */
 export class RoomKeeper {
   /** Loads let in and not over yet: their models are not in any reading, or only in part. */
-  private readonly promised = new Set<{ readonly model: VoiceModel; readonly bytes: number }>();
+  private readonly promised = new Set<{
+    readonly model: VoiceModel;
+    readonly bytes: number;
+    readonly coming: boolean;
+  }>();
+  /** Hearing that has asked and has no answer yet: an old voice may still be leaving for it. */
+  private asking = 0;
   /** What this voice host was let load. */
   private readonly letIn = new Set<VoiceModel>();
   /** What this voice host itself was counted for, beside its models. */
@@ -162,7 +168,7 @@ export class RoomKeeper {
 
   /** Room for one model, or a refusal in one sentence. The answer is called when the load is over, whichever way it ended. */
   async take(model: VoiceModel, fastByInstall = false, test?: TestWait): Promise<() => void> {
-    if (!hears(model)) await this.hearingAnswered();
+    if (!hears(model)) await this.waitForHearing(false);
     if (test === undefined) return await this.ask(model, fastByInstall);
     let said = false;
     try {
@@ -182,12 +188,14 @@ export class RoomKeeper {
   }
 
   private async ask(model: VoiceModel, fastByInstall: boolean): Promise<() => void> {
+    if (hears(model)) this.asking += 1;
     const mine = this.turn.then(async () => await this.decide(model, fastByInstall));
     this.turn = mine.catch(() => undefined);
     try {
       return await mine;
     } finally {
       if (hears(model)) {
+        this.asking -= 1;
         this.hearing.resolve();
         this.hearing = Promise.withResolvers<void>();
       }
@@ -198,14 +206,20 @@ export class RoomKeeper {
    * HEARING FIRST. A call loads its models at the same moment, and one without hearing is no call: whichever asks first, speaking and the
    * lock are only looked at once hearing has its answer. Outside of a call (an Install's proof, a voice that is tried) nobody waits.
    * THE SOUND CODEC OF A CALL WAITS HERE TOO, though it asks for no room: opened while a resting voice leaves for hearing, it would keep the used
-   * program, and with it all the memory that was to come free.
+   * program, and with it all the memory that was to come free. Once hearing was let in there is nothing left to wait for, also while the new
+   * program is only being started and has no number yet ({@link comes}).
    */
   async hearingAnswered(): Promise<void> {
+    await this.waitForHearing(true);
+  }
+
+  private async waitForHearing(comingCounts: boolean): Promise<void> {
     const { clock, streams, hostPid, settled } = this.parts;
     if ((streams?.() ?? 0) === 0 && clock.nowMs() - this.callAt >= OPENS_FOR) return;
     const { downloading } = await settled();
     const pid = hostPid();
     if (pid !== undefined && (!downloading || pid === this.usedPid) && this.present(true).some(hears)) return;
+    if (comingCounts && pid === undefined && this.comes()) return;
     const late = Promise.withResolvers<void>();
     const cancel = clock.after(HEARING_WAIT, late.resolve);
     const answered = await Promise.race([this.hearing.promise.then(() => true), late.promise.then(() => false)]);
@@ -226,7 +240,7 @@ export class RoomKeeper {
     if (room === undefined) {
       // Known all the same: what comes behind hearing must not wait for one that is there.
       this.letIn.add(model);
-      const unread = { model, bytes: 0 };
+      const unread = { model, bytes: 0, coming: pid === undefined };
       this.promised.add(unread);
       return () => void this.promised.delete(unread);
     }
@@ -256,7 +270,7 @@ export class RoomKeeper {
         downloading ? STILL_DOWNLOADING : own ? OWN_MEMORY : doesNotFit(model, needs, free, fastByInstall),
       );
     }
-    const promise = { model, bytes: needs };
+    const promise = { model, bytes: needs, coming: pid === undefined };
     this.promised.add(promise);
     if (first || used) this.base = HOST_NEEDS + (used ? LEFT_BEHIND : 0);
     for (const other of this.letIn) if (sameKind(other, model)) this.letIn.delete(other);
@@ -278,6 +292,14 @@ export class RoomKeeper {
     const programs = this.parts.programs(staying);
     const loads = [...this.promised].map(one => one.model);
     return [...this.letIn].filter(model => loads.includes(model) || programs.has(PROGRAM[model]));
+  }
+
+  /**
+   * Whether hearing was let in and its program is on its way: let in when none ran, not over yet (a load that failed or was cancelled gives its
+   * promise back), and nobody else asks for hearing meanwhile.
+   */
+  private comes(): boolean {
+    return this.asking === 0 && [...this.promised].some(one => one.coming && hears(one.model));
   }
 
   /** Whether another engine of this voice is loading or loaded. */

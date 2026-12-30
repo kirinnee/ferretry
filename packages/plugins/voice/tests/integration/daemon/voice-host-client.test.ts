@@ -557,6 +557,36 @@ describe('deadlines', () => {
     },
   );
 
+  test('hearing was let in and its host is only being placed: the first sound does not wait, and one host serves both', async () => {
+    const clock = fixedClock();
+    const placed = Promise.withResolvers<string | undefined>();
+    const host = hostOf({ clock, place: async () => await placed.promise });
+    const keeper = new RoomKeeper({
+      clock,
+      hostPid: () => host.pid,
+      programs: staying => host.programs(staying),
+      settled: async () => await host.settled(),
+      room: async () => ({ bytes: 9e9, cores: 1, hard: true }),
+      end: () => undefined,
+      streams: () => 1,
+      log: { info: () => undefined },
+    });
+    const loaded = await keeper.take('google');
+    const hearing = open(host, 'google').call(speak('hearing'));
+    let may = false;
+    const codec = keeper.hearingAnswered().then(async () => {
+      may = true;
+      return await host.channel<Call, Reply>('opus', 'sound codec').call(speak('a unit'));
+    });
+    await Bun.sleep(20);
+    expect(host.pid).toBeUndefined();
+    expect(may).toBe(true);
+    placed.resolve(undefined);
+    expect((await codec).pid).toBe((await hearing).pid);
+    loaded();
+    await host.terminate();
+  });
+
   test.each(['install', 'removed', 'stuck'] as const)(
     'a last engine let go for another reason (%s) leaves the host its idle time',
     async why => {
