@@ -6,7 +6,6 @@ import type { LoginNoticeReader } from './types.ts';
 
 export { LoginNotices, endedEntry } from './service.ts';
 export { loginNoticeReader } from './reader.ts';
-export { StateNoticeMemory } from './memory.ts';
 export { autoMoveAnswers } from './moves-allowed.ts';
 export type { LoginNoticeReader, LoginNoticeRow, NoticeMemoryStore } from './types.ts';
 
