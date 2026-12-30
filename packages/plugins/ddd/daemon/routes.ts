@@ -6,7 +6,8 @@ import type { MarkBook } from './lib/mark-book.ts';
 import { markOf } from './lib/mark.ts';
 import type { ContextFiles } from './lib/place-source.ts';
 import type { Things } from './lib/things.ts';
-import { pageLines, tagOf } from './lib/words.ts';
+import { CONTEXTS_FILE } from './lib/places.ts';
+import { noPartsYet, pageLines, tagOf } from './lib/words.ts';
 
 const answerOf = (mark: Mark | undefined): MarkAnswer => ({
   ...(mark === undefined ? {} : { tag: tagOf(mark) }),
@@ -41,7 +42,17 @@ export function dddRoutes(book: MarkBook, things: Things, files: ContextFiles) {
       const { file, contexts, notes } = await files.read(ferretFrom(call));
       return { ...(file === undefined ? {} : { file }), contexts: [...contexts], notes: [...notes] };
     },
-    mark: async ({ call, params }) => answerOf(await things.shownById((await reached(params.id, ferretOf(call))).id)),
+    mark: async ({ call, params }) => {
+      const { id } = await reached(params.id, ferretOf(call));
+      const mark = await things.shownById(id);
+      if (mark !== undefined) return answerOf(mark);
+      // A task of a project with NO file: the page says so and what to ask. Where a file stands and only the mark is missing, it says nothing.
+      const holder = await things.holderOf(id);
+      const read = holder === undefined ? undefined : await files.read(holder).catch(() => undefined);
+      return read !== undefined && read.file === undefined
+        ? { lines: [noPartsYet(CONTEXTS_FILE)], crosses: false }
+        : answerOf(undefined);
+    },
     set: async ({ call, params, body }) => {
       const ferret = ferretFrom(call);
       const { id, thing } = await reached(params.id, ferret);

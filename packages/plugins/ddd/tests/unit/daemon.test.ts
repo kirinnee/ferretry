@@ -66,6 +66,23 @@ describe('ddd through the real host', () => {
     await host.stop();
   });
 
+  test('a task of a project with no file reads one line that says what to ask; with a file and no mark, none', async () => {
+    const none = await world(undefined);
+    none.host.putRoot('work', 'README.md', 'A shop without a CONTEXTS file.');
+    const said = (await none.host.request('GET', none.at, as('device/phone'))).json<MarkAnswer>();
+    expect(said).toEqual({
+      lines: ['This project has no parts yet. Ask a ferret: Name the parts of this project in CONTEXTS.yaml.'],
+      crosses: false,
+    });
+    await none.host.stop();
+    const some = await world();
+    expect((await some.host.request('GET', some.at, as('device/phone'))).json<MarkAnswer>()).toEqual({
+      lines: [],
+      crosses: false,
+    });
+    await some.host.stop();
+  });
+
   test('another ferret, the owner and a thing that is not there set nothing', async () => {
     const { host, at } = await world();
     const status = async (path: string, who: string) =>

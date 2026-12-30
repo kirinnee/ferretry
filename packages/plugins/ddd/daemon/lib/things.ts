@@ -50,6 +50,14 @@ export class Things {
     return topic === undefined ? {} : { topic };
   }
 
+  /** The ferret that works on a task (its assignee, else its owner), whose project folder says where the task stands; a thing that is no task has none. */
+  async holderOf(id: string): Promise<FerretId | undefined> {
+    if (isAsk(id)) return undefined;
+    const task = await this.reads.task(id as TaskId);
+    const holder = task?.assignee ?? task?.owner;
+    return typeof holder === 'string' && holder !== '' ? (holder as FerretId) : undefined;
+  }
+
   /** The plan of a task as it stands, and whether it may be built on: somebody said yes to it. */
   async planOf(id: string): Promise<{ readonly markdown: string; readonly agreed: boolean } | undefined> {
     const spec = (await this.reads.task(id as TaskId))?.work.spec;
