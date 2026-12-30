@@ -32,6 +32,8 @@ function world(first: Partial<VoiceRoom> | undefined) {
     streams: 0,
     /** What the resting voice does when it is asked to make room: absent, there is none. */
     giveWay: undefined as (() => void) | undefined,
+    /** Until when it is on its way out. */
+    gives: undefined as Promise<void> | undefined,
     askedToGo: 0,
     logged: [] as string[],
     programs: new Set<HostProgram>(HOST_PROGRAMS),
@@ -56,6 +58,7 @@ function world(first: Partial<VoiceRoom> | undefined) {
     streams: () => state.streams,
     giveWay: async () => {
       state.askedToGo += 1;
+      await state.gives;
       state.giveWay?.();
       return state.giveWay !== undefined;
     },
@@ -543,6 +546,76 @@ describe('before a model is loaded', () => {
       // Hearing is loaded: the next one that asks does not wait.
       w.state.programs = new Set(['reply', 'google']);
       await w.keeper.hearingAnswered();
+    });
+
+    /** Whether the sound codec of a call may open now, without a second going by. */
+    const opensNow = async (w: ReturnType<typeof world>): Promise<boolean> => {
+      let may = false;
+      void w.keeper.hearingAnswered().then(() => {
+        may = true;
+      });
+      await Bun.sleep(5);
+      return may;
+    };
+
+    test('the codec goes at once when hearing was let in and its program has no number yet; speaking and the lock still wait', async () => {
+      for (const room of [{ bytes: 9 * GB }, undefined]) {
+        const w = world(room);
+        w.state.streams = 1;
+        const loaded = await w.keeper.take('google');
+        expect(await opensNow(w)).toBe(true);
+        expect(w.state.logged).toEqual([]);
+        let spoke = false;
+        const speaking = w.keeper.take('reply-native').then(() => {
+          spoke = true;
+        });
+        await Bun.sleep(5);
+        expect(spoke).toBe(false);
+        await w.clock.advance(seconds(5));
+        await speaking;
+        loaded();
+      }
+    });
+
+    test('a hearing that failed to load, was cancelled or lost its program is no answer for the next one', async () => {
+      const w = world({ bytes: 9 * GB });
+      w.state.streams = 1;
+      // Each of the three ends the load, and with it the promise; no program is left.
+      (await w.keeper.take('google'))();
+      w.state.programs = new Set();
+      expect(await opensNow(w)).toBe(false);
+      // It was running already when it broke: the number is gone as well.
+      const second = await w.keeper.take('google');
+      w.state.pid = 7;
+      second();
+      w.state.pid = undefined;
+      expect(await opensNow(w)).toBe(false);
+      // What was let into a program that ran before says nothing about the one that comes.
+      w.state.pid = 8;
+      const old = await w.keeper.take('google');
+      w.state.pid = undefined;
+      expect(await opensNow(w)).toBe(false);
+      old();
+    });
+
+    test('while an old voice still leaves for hearing the codec waits, also when the hearing before it is still loading', async () => {
+      const w = world({ bytes: 1.7 * GB, held: 0.9 * GB });
+      w.state.streams = 1;
+      w.keeper.opens(0);
+      const first = await w.keeper.take('native');
+      const leaves = Promise.withResolvers<void>();
+      w.state.giveWay = () => {
+        w.state.room = { bytes: 2.6 * GB };
+      };
+      w.state.gives = leaves.promise;
+      const hearing = w.keeper.take('google');
+      await Bun.sleep(5);
+      expect(await opensNow(w)).toBe(false);
+      leaves.resolve();
+      const second = await hearing;
+      expect(await opensNow(w)).toBe(true);
+      first();
+      second();
     });
 
     test('hearing that is refused is an answer too: nobody waits on', async () => {
