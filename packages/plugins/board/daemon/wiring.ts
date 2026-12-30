@@ -1248,9 +1248,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     heldBy,
     orphanedCards: async () => {
       const { views } = await service.orphanedCards();
-      // A plan that waits for a yes waits for nobody to work on it. One that cannot be read stays named, and hides no other.
-      const waits = await Promise.all(views.map(async ({ id }) => (await waitsForYes(id).catch(() => 'no')) !== 'no'));
-      return { cards: views.filter((_, at) => waits[at] !== true) };
+      // A ferret's own question about it stands before the owner, or was put off by them (`openAsks`: never one that was answered, or that only
+      // tells): the answer wakes that ferret. A plan that waits on no item is named: nothing else brings it to the owner's agenda.
+      return { cards: views.filter(({ openAsks }) => openAsks.length === 0) };
     },
     focusCard: async ferret => {
       const ref = await focus.focusOf(ferret);
