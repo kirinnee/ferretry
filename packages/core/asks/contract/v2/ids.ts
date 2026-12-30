@@ -60,7 +60,7 @@ export const RaiseMetaSchema = RequestMetaSchema.extend({
   mode: z.literal('standing').optional(),
   /** Only a question that can stand on a ferret's item (`hung.ts`): it is seen there and nowhere else, so while no open item shows it, it is in no list, no chat, no count and no push. */
   onItemOnly: z.literal(true).optional(),
-  /** Ferrets above the leading one, nearest first: when none of its own open items shows the thing, one of theirs may (the one the person talks to). */
+  /** Ferrets above the leading one: when none of its own open items shows the thing, one of theirs may (the one the person talks to). */
   alsoOn: z.array(z.string().min(1).max(128)).max(8).optional(),
 }).refine(meta => meta.mode === undefined || meta.raiseKey !== undefined, {
   path: ['raiseKey'],
