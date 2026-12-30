@@ -82,6 +82,7 @@ import { terminalInstance } from '../lib/instance-tabs.ts';
 import { fingerScroll } from '../lib/finger-scroll.ts';
 import { markedPlace, markedText } from '../lib/terminal-marks.ts';
 import { terminalFontFamily } from '../lib/terminal-font.ts';
+import { useOnShow } from '../lib/use-on-show.ts';
 import {
   describeHyperlinkMismatch,
   type LinkableBuffer,
@@ -770,6 +771,9 @@ export function SessionTerminalDeck({
   // Not on screen is not attached: a hidden tab or a backgrounded page holds no stream.
   const pageShown = useDocumentVisible();
   const streaming = pageShown && onScreen;
+  const fullscreen = useFullscreen<HTMLElement>();
+  // A phone keeps the panel mounted behind another one: its list then rests. Its streams go by `streaming` alone, as before.
+  const listShown = useOnShow(fullscreen.ref) && streaming;
   const rest = useMemo(() => restGate(dependencies.feed), [dependencies]);
   const [list, setList] = useState<TerminalListView | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -780,7 +784,6 @@ export function SessionTerminalDeck({
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [busy, setBusy] = useState(false);
-  const fullscreen = useFullscreen<HTMLElement>();
   const [error, setError] = useState<string | null>(null);
   // Terminals whose shell ended while this deck was attached: the listing no longer has them, so the deck keeps the last
   // view it had of each until the person clears it (one tap). Their scrollback stays readable until then.
@@ -831,10 +834,10 @@ export function SessionTerminalDeck({
     void refresh();
     // On screen the short beat stays: a title, or who uses the shell, changes with no event.
     const timer = setInterval(() => {
-      if (streaming || rest.due()) void refresh();
+      if (listShown || rest.due()) void refresh();
     }, 5_000);
     return () => clearInterval(timer);
-  }, [pageShown, refresh, rest, streaming]);
+  }, [listShown, pageShown, refresh, rest]);
 
   // A shell that ended while another tab was selected: keep its last view as an ended tab (its canvas stays mounted, so the
   // scrollback stays readable) until the person clears it. A close this deck is doing itself is not an ended shell.

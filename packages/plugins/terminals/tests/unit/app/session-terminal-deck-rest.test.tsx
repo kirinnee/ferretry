@@ -18,6 +18,15 @@ ensureDom();
 
 test('a deck behind another panel lists its shells once a minute, and at once when one opens or it is shown', async () => {
   const clock = installManualClock();
+  const real = globalThis.IntersectionObserver;
+  let drawn: (onShow: boolean) => void = () => undefined;
+  globalThis.IntersectionObserver = class {
+    constructor(heard: (entries: readonly { isIntersecting: boolean }[]) => void) {
+      drawn = onShow => heard([{ isIntersecting: onShow }]);
+    }
+    observe(): void {}
+    disconnect(): void {}
+  } as unknown as typeof IntersectionObserver;
   try {
     let live = true;
     let reads = 0;
@@ -56,6 +65,17 @@ test('a deck behind another panel lists its shells once a minute, and at once wh
     await over(60);
     expect(await over(60)).toBe(12);
 
+    // The phone keeps the panel mounted behind the chat: the browser says it is not drawn. Shown again it reads at once.
+    await interact(() => drawn(false));
+    await over(60);
+    expect(await over(120)).toBe(2);
+    const covered = reads;
+    await interact(() => drawn(true));
+    await flush();
+    expect(reads - covered).toBe(1);
+    await over(30);
+    expect(await over(60)).toBe(12);
+
     await page.render(at(false));
     await flush();
     await over(60);
@@ -78,6 +98,7 @@ test('a deck behind another panel lists its shells once a minute, and at once wh
     expect(reads - before).toBe(1);
     await page.unmount();
   } finally {
+    globalThis.IntersectionObserver = real;
     await show(true);
     clock.restore();
   }
