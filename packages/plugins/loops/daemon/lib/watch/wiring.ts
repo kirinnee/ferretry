@@ -71,7 +71,7 @@ export const topicClosedOf = async (
 export function buildWatches(input: {
   readonly kernel: KernelPorts;
   readonly db: WorkerDb;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve' | 'rosterComplete' | 'launchDrift'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve' | 'rosterComplete' | 'launchDrift' | 'harnessFacts'>;
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
   /** A watch was stored as started on this task (published as Board's `board.task-work-started`). */
