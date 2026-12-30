@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { Task, TaskId, TriageRecord, WorkBlock, WorkStageRequest } from '../../../contract/index.ts';
-import { PICTURE_ALONE, requiredSections, triageDepth, workSpecOf } from '../../../contract/index.ts';
+import {
+  openNonCardBlocks,
+  PICTURE_ALONE,
+  requiredSections,
+  triageDepth,
+  workSpecOf,
+} from '../../../contract/index.ts';
 import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
 import { boardTask, NOW } from '../../support/board.ts';
 import { designWorld, PNG, shaOf } from '../../support/design-world.ts';
@@ -552,6 +558,21 @@ describe('"Not now"', () => {
     expect(world.task(F1).work.stage).toBe('parked');
     expect((await world.view(F1, OWNER)).state).toBe('waits');
     expect(world.closed).toEqual([{ version: 1, reason: 'not-now' }]);
+  });
+
+  test('a task that is done stays done, and nothing on it waits for the owner any more', async () => {
+    const world = designWorld([inDiscovery()]);
+    await world.hand(F1, PAGES, LEAD);
+    const handed = world.task(F1);
+    world.store.cards.set(F1, { ...handed, laneId: 'done' as never, work: { ...handed.work, stage: 'done' } });
+    await world.service.park(F1, 1, OWNER, 'a1');
+    const after = world.task(F1);
+    expect(after.work.stage).toBe('done');
+    expect(openNonCardBlocks(after)).toEqual([]);
+    expect(after.history.at(-1)).toMatchObject({ text: 'the owner does not decide on design version 1 now' });
+    expect(world.closed).toEqual([{ version: 1, reason: 'not-now' }]);
+    await world.service.park(F1, 1, OWNER, 'a2');
+    expect(world.task(F1).history).toHaveLength(after.history.length);
   });
 });
 
