@@ -19,6 +19,7 @@ import {
   type TopicFields,
 } from '../../daemon/lib/work/spec-service.ts';
 import { ProveService } from '../../daemon/lib/work/prove-service.ts';
+import type { SeenNow } from '../../daemon/lib/work/seen-words.ts';
 import { RoundOutcomeService } from '../../daemon/lib/work/round-outcome-service.ts';
 import { AnswerService } from '../../daemon/lib/work/answer-service.ts';
 import { type WorkPorts, WorkService } from '../../daemon/lib/work/stage-service.ts';
@@ -60,6 +61,8 @@ export const workWorld = (
     readonly autonomyFails?: string;
     /** Reading which agenda is the open yes fails (Asks is down). */
     readonly openFails?: string;
+    /** Where the owner sees the open question about a plan; absent: it stands alone. */
+    readonly seen?: SeenNow;
     /** The first withdrawal of an ask is lost (the process ended after the write, before its follow-up). */
     readonly firstWithdrawalLost?: boolean;
     /** The build has topics: a task with none is put on its project's ONE standing approvals topic. */
@@ -191,6 +194,7 @@ export const workWorld = (
         ? undefined
         : `A${String(raised.approvals.indexOf(draft) + 1)}`;
     },
+    seen: async entry => ((await asks.open(entry)) === undefined ? undefined : options.seen),
     last: async entry => {
       const id = await asks.open(entry);
       if (id !== undefined) return { id, state: 'open' };

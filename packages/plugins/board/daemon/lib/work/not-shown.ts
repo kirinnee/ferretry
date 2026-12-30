@@ -2,16 +2,18 @@
  * A PLAN OR A DESIGN NOBODY SHOWED (docs/board.md "The yes stands on the ferret's item"). The question for the owner's yes is seen only on an open item
  * of the ferret that leads the task, and the answer of that ferret's own command says so. Where no item shows it:
  *
- *   1. ten minutes after its turn ended the ferret hears it ONCE more;
- *   2. ten minutes later, or at once when that ferret has ended for good, the owner gets ONE plain notice that opens the task's page. The Approve is there.
+ *   1. the ferret hears it ONCE more: a minute after its turn ended, or, while it works on, ten minutes after the question went out of sight;
+ *   2. ten minutes later, when it does nothing, or at once when it has ended for good, the owner gets ONE plain notice that opens the task's page. The Approve
+ *      is there. Thirty minutes after the question went out of sight the notice comes, whatever the ferret does.
  *
  * A question whose item the owner answered with words RESTS: its button is away until the ferret writes that item again. Nobody sees it then either, so the
  * same holds. Every time a question goes out of sight counts anew; only the owner's own Got it keeps the notice away.
  *
  * Nothing here says yes, moves a task or raises the question itself. The second word leaves a line in the task's story, written before it is sent, so a restart
- * forgets no word; the notice is known by its key. Whatever cannot be read says nothing now, but never for longer than an hour.
+ * forgets no word; the notice is known by its key. Whatever cannot be read says nothing now, but never for longer than that.
  */
 import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
+import { putItUp } from './seen-words.ts';
 
 /** One open question for a yes, and whether anybody can see it. */
 export interface YesQuestion {
@@ -38,9 +40,11 @@ export type LeadStands =
   /** It said it is done, or there is no record of it. */
   | { readonly is: 'over' };
 
+/** A turn that ended without showing it will not show it: the ferret has a moment to begin the next one, no more. */
+const RESTED_MS = 60_000;
 const WAIT_MS = 10 * 60_000;
 /** A turn that never ends, or a ferret nobody can read, hides a question no longer than this. */
-const AT_MOST_MS = 60 * 60_000;
+const AT_MOST_MS = 30 * 60_000;
 
 /** What is due for a question nobody sees. `toldAt`: when its ferret heard the second word; `lead` is missing while nobody can tell. */
 export const dueFor = (
@@ -51,12 +55,15 @@ export const dueFor = (
   now: number,
 ): 'nothing' | 'tell' | 'notice' => {
   if (lead?.is === 'over') return 'notice';
-  const waited = now - (toldAt ?? hiddenSince);
-  if (waited >= AT_MOST_MS)
-    return toldAt === undefined && (lead?.is === 'working' || lead?.is === 'resting') ? 'tell' : 'notice';
-  if (lead === undefined || lead.is === 'working' || waited < WAIT_MS || now - lead.since < WAIT_MS) return 'nothing';
-  // A stopped ferret is started for nothing: the owner hears it.
-  return toldAt === undefined && lead.is === 'resting' ? 'tell' : 'notice';
+  const hidden = now - hiddenSince;
+  if (toldAt === undefined && (lead?.is === 'working' || lead?.is === 'resting')) {
+    const rested = lead.is === 'resting' && Math.min(hidden, now - lead.since) >= RESTED_MS;
+    return rested || hidden >= WAIT_MS ? 'tell' : 'nothing';
+  }
+  // Told, or nobody to tell: a stopped ferret is started for nothing. The one that was told has ten minutes, also after a time in which nobody could look.
+  if (now - (toldAt ?? hiddenSince) < WAIT_MS) return 'nothing';
+  if (hidden >= AT_MOST_MS) return 'notice';
+  return lead === undefined || lead.is === 'working' || now - lead.since < WAIT_MS ? 'nothing' : 'notice';
 };
 
 const TOLD = 'told its ferret once more that the owner cannot see';
@@ -86,7 +93,7 @@ const secondWord = (task: Pick<Task, 'id'>, question: Pick<YesQuestion, 'of' | '
     ].join(' ');
   return [
     `${waits} no open item of yours names ${ref}.`,
-    `Put ${ref} into the links of the item it belongs to, or raise one for it (fy agenda add). The whole text and Approve then stand on that item by themselves: write no yes or no of your own for it.`,
+    putItUp(task.id),
   ].join(' ');
 };
 

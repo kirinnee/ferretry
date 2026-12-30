@@ -112,7 +112,7 @@ describe('handing a design over', () => {
       agenda: 'A1',
     });
     expect(design.pages.map(page => page.id)).toEqual(['start', 'rain']);
-    expect(next).toContain('waits for the owner’s yes');
+    expect(next).toBe('Version 1 waits for the owner’s yes. Raise no second question about it.');
     expect(world.items).toHaveLength(1);
     expect(world.items[0]).toMatchObject({ version: 1, topic: TOPIC });
     expect(world.task(F1).work.stage).toBe('discovery');

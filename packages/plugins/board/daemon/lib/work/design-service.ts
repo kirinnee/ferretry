@@ -62,6 +62,7 @@ import {
   specOnOlder,
 } from './design-rules.ts';
 import { withOwnerNote } from './owner-note.ts';
+import { seenSentence } from './seen-words.ts';
 import type { WorkHost, WorkPorts } from './stage-service.ts';
 import { rank, standsAt } from './step-back.ts';
 
@@ -264,7 +265,7 @@ export class DesignService {
     else if (record.state === 'waits')
       next =
         (await this.ask(task, record, caller)) ??
-        `${name} waits for the owner’s yes. The question stands on your own item as soon as one of yours names the task (\`links: {tasks: [${id}]}\`): name it there, raise no second question about it.`;
+        `${name} waits for the owner’s yes. ${seenSentence(id, await this.ports.asks.seen(id, version).catch(() => undefined))}`;
     else if (record.state === 'approved') {
       const held = await this.goOn(task, version, caller, `board.design-on.${id}.v${String(version)}`);
       next = isPastSpec(task)

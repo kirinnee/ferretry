@@ -117,8 +117,8 @@ const approvalLine = (response: WorkSpecResponse): string => {
     case 'approved':
       return `approved${response.approval.approver === 'none' ? ' (it needed no yes)' : ''} — the task is at ${response.card.work?.stage ?? 'work'}`;
     case 'waiting-owner':
-      // The question may come a moment after this answer: a ferret that looked and saw none asked the owner a second time.
-      return `waiting for the owner's yes: ${why}. The question is up, and it stands ON your own item as soon as one of yours names the task: \`links: {tasks: [${response.card.id}]}\`. Name it there; raise no second question about it. Only if the history in \`fy task show ${response.card.id}\` says that this question could not be raised, ask the owner yourself`;
+      // Where the owner sees it, and what to do when no item shows it, is the daemon's to say: it stands on the next line.
+      return `waiting for the owner's yes: ${why}. The question is up. Only if the history in \`fy task show ${response.card.id}\` says that this question could not be raised, ask the owner yourself`;
     case 'waiting-lead':
       return `waiting for the lead's yes (\`fy task approve\`): ${why}`;
   }

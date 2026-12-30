@@ -4,7 +4,8 @@ import type { TaskId } from '../../contract/index.ts';
 import { designItemWords } from '../lib/work/design-item.ts';
 import type { DesignAsks, DesignClose, DesignItem } from '../lib/work/design-ports.ts';
 import { designEntry } from '../lib/work/design-rules.ts';
-import { boardKeyOf, leadOf, type LeadsAbove, seenOnItemOf } from './asks.ts';
+import type { SeenNow } from '../lib/work/seen-words.ts';
+import { boardKeyOf, leadOf, type LeadsAbove, seenNow, seenOnItemOf } from './asks.ts';
 import { SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW } from './spec-asks.ts';
 
 /** The same act is the same request id, so a retry is a replay and never a second item. */
@@ -23,7 +24,7 @@ const TITLE_TASK = 30;
  */
 export class AsksDesignAsks implements DesignAsks {
   constructor(
-    private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>,
+    private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'>,
     private readonly above?: LeadsAbove,
     /** Whether a ferret can have an item now: the Agenda is on. */
     private readonly items?: () => boolean,
@@ -84,6 +85,11 @@ export class AsksDesignAsks implements DesignAsks {
 
   async open(task: TaskId, version: number): Promise<string | undefined> {
     return (await this.rows(task, version, ['open']))[0]?.id;
+  }
+
+  async seen(task: TaskId, version: number): Promise<SeenNow | undefined> {
+    const question = await this.open(task, version);
+    return question === undefined ? undefined : await seenNow(this.asks, question);
   }
 
   async close(task: TaskId, version: number, reason: DesignClose): Promise<void> {
