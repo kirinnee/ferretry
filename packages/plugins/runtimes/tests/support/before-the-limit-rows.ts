@@ -166,7 +166,8 @@ export function beforeTheLimitRows(tool: Tool, run: { readonly skip?: boolean; r
           return done === 1 ? { run: 'echo 2 >> asked.txt' } : undefined;
         };
         await world.uses('first', 98);
-        const id = await world.ferret('first', 'begin', { parent: lead });
+        // Started by the owner: what a helper asks goes to its lead, not on the agenda.
+        const id = await world.ferret('first', 'begin');
         await met('it has asked', async () => await Bun.file(file('raised')).exists());
         const raised = await readFile(file('raised.txt'), 'utf8');
         const question = /\bA\d+\b/u.exec(raised)?.[0];

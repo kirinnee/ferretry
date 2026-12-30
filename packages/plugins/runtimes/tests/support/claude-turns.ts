@@ -6,12 +6,13 @@
  *   - it runs the command hooks of the settings file its launch names (`--settings`), each through `/bin/sh` with Claude's JSON on
  *     stdin: `SessionStart` once, `UserPromptSubmit` when a message arrives, `Stop` when a turn ends, with the two lists
  *     (`background_tasks`, `session_crons`) the daemon reads there;
- *   - it shows a working line while a turn runs and a ready prompt (`> `) when it is over;
+ *   - it shows a working line above its box while a turn runs, and the box alone (`> `) when it is over: the daemon types to a ferret at work only
+ *     where it sees a box;
  *   - what is typed stands in its box until a key sends it, a pasted text of several lines as one message (`typed-box.ts`), and is drawn again
  *     with every new screen;
  *   - a message sent to it while a turn runs is taken in at that turn's next step: the command's result is written, then the message as the
  *     attachment Claude writes (`queued_command`), then the model is asked again. A turn with no further step leaves it to a turn of its own.
- *     Measured on 2.1.353; whether `UserPromptSubmit` runs for such a message is not, so it is not run;
+ *     Measured on 2.1.353, for a message sent with Enter; that Ctrl+X Ctrl+S also cuts a turn that only talks is not played here. Whether `UserPromptSubmit` runs for such a message is not, so it is not run;
  *   - it writes both sides into the transcript at the path of this launch, a command it runs as a tool call before and its result after;
  *   - work it left in the background starts a turn of its own when it ends. No `UserPromptSubmit` is run for that turn: nobody
  *     submitted anything (what the real one does there is not measured).
@@ -150,7 +151,7 @@ async function turn(message: string, submitted: boolean): Promise<void> {
   messages.push(message);
   await record('user', [{ type: 'text', text: message }]);
   if (submitted) await runHooks('UserPromptSubmit', { prompt: message });
-  draw('✻ Working… (1s · esc to interrupt)\n');
+  draw('✻ Working… (1s · esc to interrupt)\n\n> ');
   let said = '';
   for (let called = false; said === ''; ) {
     const answer = await fetch(`http://127.0.0.1:${port}/`, {
