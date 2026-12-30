@@ -24,10 +24,8 @@ import type { SessionMoveNeeds } from './modules/session-move.ts';
  *
  * GAPS, each to be bound by its owner (name — owner):
  *   move:     askAgent — Ferrets' queue; transcripts — Conversation; signals — the kernel has no signal capability for a pid
- *             (the Terminals runner's `signalDescendant`); host.procWorkingDirectory — no cwd read.
- *             Nothing binds `signals` yet. Whoever does must reach a pid only through
- *             `runner.signalDescendant(handle, pid, start, signal, record.id)` (the ferret named, so a stale handle can never
- *             signal another ferret's tree), never through a raw pid signal.
+ *             (a ferret's jobs are ended through its own runner's `endDescendants`, the ferret named, never through a raw pid
+ *             signal); host.procWorkingDirectory — no cwd read.
  *             A Restart and a move onto another login are bound (`restart`, `login`, `pane`, `paneIdentity`, `sessions`).
  *             Converting onto another harness is not built: it waits for the harnesses' `exportConversation`/`adoptConversation`.
  */
