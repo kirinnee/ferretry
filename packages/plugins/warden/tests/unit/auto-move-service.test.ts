@@ -714,13 +714,55 @@ describe('WardenAutoMoveService.run', () => {
     const { recorded, sweep } = subject({ ledger: recordMove(EMPTY_AUTO_MOVE_MEMORY, 's1', NOW - 20 * MINUTE) });
 
     // Act
-    const result = await sweep();
+    const result = await sweep(NOW, config({ maxMovesPerHour: 1 }));
 
     // Assert
     should(recorded.moves).deepEqual([]);
     should(result.actions[0]?.outcome).equal('held');
     should(result.actions[0]?.detail).match(/already moved once in the last hour/);
     should(recorded.notices).have.length(1);
+  });
+
+  it('should not take the limit its conversation brought along for one of the login it has just reached', async () => {
+    const { recorded, sweep } = subject({ ledger: recordMove(EMPTY_AUTO_MOVE_MEMORY, 's1', NOW) });
+
+    const soon = await sweep(NOW + 4 * MINUTE);
+    should(recorded.moves).deepEqual([]);
+    should(recorded.proposed).deepEqual([]);
+    should(soon.actions).deepEqual([]);
+    should(recorded.notices).deepEqual([]);
+
+    // Still on a limit when that is over: it is the new login's own, and there are moves left in the hour.
+    await sweep(NOW + 6 * MINUTE);
+    should(recorded.moves.length + recorded.proposed.length).equal(1);
+  });
+
+  it('should act on a new limit of the login it reached once those minutes are over', async () => {
+    const until = (minutes: number) => NOW + minutes * MINUTE;
+    const three = facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+      credentials: [
+        credential('claude-a-login', {
+          allowAutoMove: true,
+          usage: { fiveHour: { usedPercent: 100, resetsAt: new Date(until(200)).toISOString() }, weekly: {} },
+        }),
+        credential('claude-b-login', { allowAutoMove: true, usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+        credential('claude-c-login', { allowAutoMove: true, usage: { fiveHour: { usedPercent: 20 }, weekly: {} } }),
+      ],
+      tools: [tool('claude', true)],
+    });
+    const { recorded, sweep, sweepAt } = subject({ facts: async () => three });
+    await sweepAt(until(200));
+    const [first] = recorded.moves;
+    should(recorded.moves).have.length(1);
+
+    // Its conversation still ends on the first limit; then it works; then the login it reached is used up too, with a reset of its own.
+    await sweepAt(until(200), until(1));
+    should(recorded.moves).have.length(1);
+    await sweep(until(3), config(), [limited('s1', 'running', recorded.agents.get('s1'))]);
+    await sweepAt(until(290), until(6));
+    should(recorded.moves).have.length(2);
+    should(recorded.moves[1]).not.deepEqual(first);
   });
 
   it('should tell the owner in one line which logins it tried and why when none can take the ferret', async () => {
@@ -907,7 +949,7 @@ describe('WardenAutoMoveService: one ledger for the sweep and the budget stop', 
     const now = { ...overBudget, agent: 'claude-b-wrapper' };
 
     // Act
-    const result = await service.relocate(now, config(), NOW + 10 * MINUTE);
+    const result = await service.relocate(now, config({ maxMovesPerHour: 1 }), NOW + 10 * MINUTE);
 
     // Assert
     should(recorded.moves).have.length(1);
@@ -1353,7 +1395,7 @@ describe('WardenAutoMoveService.failover', () => {
           source: { agent: 'claude-a-wrapper', harness: 'claude' },
           named: 'claude-b-wrapper',
         },
-        config(),
+        config({ maxMovesPerHour: 1 }),
         NOW + 10 * MINUTE,
       )
       .catch((error: Error) => error);

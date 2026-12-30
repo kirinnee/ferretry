@@ -37,6 +37,41 @@ test('S42 a move relaunches through the ordinary launch: the harness names the h
   expect(f.tokens.holds(f.id)).toBe(true);
 });
 
+test('what is seen once the old pane is gone joins the words the ferret is started with; a look that fails adds nothing', async () => {
+  const relaunched = async (afterPane: (() => Promise<string | undefined>) | undefined, message?: string) => {
+    const f = additivesFixture();
+    await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
+    const before = (await f.service.handle(f.id))!;
+    let aliveAtTheLook: boolean | undefined;
+    const said: unknown[] = [];
+    f.ports.history = async (_ferret, type, data) => {
+      if (type === 'session.resumed') said.push((data as { message?: string }).message);
+    };
+    const resumed = await f.service.resume(f.id, message, {
+      origin: PERSON_ORIGIN,
+      replaceLiveTerminal: true,
+      ...(afterPane === undefined
+        ? {}
+        : {
+            afterPane: async () => {
+              aliveAtTheLook = await f.runner.alive(before);
+              return await afterPane();
+            },
+          }),
+    });
+    expect(resumed.ok).toBe(true);
+    return { said, aliveAtTheLook };
+  };
+  expect(await relaunched(async () => 'one call may have been cut', 'go on')).toEqual({
+    said: ['go on\n\none call may have been cut'],
+    aliveAtTheLook: false,
+  });
+  expect((await relaunched(async () => undefined, 'go on')).said).toEqual(['go on']);
+  expect((await relaunched(async () => await Promise.reject(new Error('unread')), 'go on')).said).toEqual(['go on']);
+  expect((await relaunched(async () => 'one call may have been cut')).said).toEqual(['one call may have been cut']);
+  expect((await relaunched(undefined, 'go on')).said).toEqual(['go on']);
+});
+
 test('S42 a move whose launch is refused (shared home) throws a refusal and leaves no second pane', async () => {
   const f = additivesFixture();
   await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
