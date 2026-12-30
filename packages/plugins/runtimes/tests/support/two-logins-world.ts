@@ -1,9 +1,10 @@
 /**
- * TWO LOGINS OF ONE TOOL ON ONE MACHINE, whole: the REAL daemon, the REAL `fy`, a REAL terminal and the stand-in `claude`. Each login has a
- * sign-in Ferretry keeps (made up), and what is left on it is known the two ways it is in life:
- *   - the tool hands its numbers to the status line of its own settings after a turn (`fy statusline`, really run);
+ * TWO LOGINS OF ONE TOOL ON ONE MACHINE, whole: the REAL daemon, the REAL `fy`, a REAL terminal, and the stand-in `claude` or the REAL
+ * pinned Codex. Each login has a sign-in Ferretry keeps (made up), and what is left on it is known the ways it is in life:
+ *   - Claude hands its numbers to the status line of its own settings after an answer (`fy statusline`, really run);
+ *   - Codex writes them into its rollout, which the daemon reads every 30 seconds;
  *   - the daemon asks the maker for the free number of ONE login. The maker is a stand-in here: every request to it is sent to a server
- *     of the test, which counts them.
+ *     of the test, which counts them. (The Codex logins hold a key, for which there is nothing to ask.)
  * Nothing waits for the Warden's own timer: {@link TwoLoginsWorld.look} is one of its rounds, asked for by the owner.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -11,7 +12,9 @@ import path from 'node:path';
 import type { Limits, Reply } from './claude-turns.ts';
 import type { FreshDaemon } from './fresh-daemon.ts';
 import { eventually, OverWorld, ScriptedModel } from './over-world.ts';
-import { type ScriptedHarness, scriptedClaude } from './scripted-harness.ts';
+import { type ScriptedHarness, scriptedClaude, scriptedCodex } from './scripted-harness.ts';
+
+export type Tool = 'claude-code' | 'codex';
 
 /** The two logins, and the runtime on each. */
 export type LoginName = 'first' | 'second';
@@ -33,13 +36,15 @@ export type Script = (asked: Asked) => Promise<Reply | undefined> | Reply | unde
 class TwoLoginsModel extends ScriptedModel {
   readonly asked: Asked[] = [];
   script: Script = () => undefined;
+  /** The login a ferret is on, for the tool that does not say it. */
+  onLogin: (ferret: string) => Promise<LoginName | undefined> = async () => undefined;
 
   constructor(private readonly used: ReadonlyMap<LoginName, number>) {
     super();
   }
 
   override async answer(messages: readonly string[], called: boolean, store = '', ferret = ''): Promise<Reply> {
-    const login = LOGINS.find(each => store.split(path.sep).includes(each));
+    const login = LOGINS.find(each => store.split(path.sep).includes(each)) ?? (await this.onLogin(ferret));
     const asked: Asked = { ferret, login, latest: messages.at(-1) ?? '', called };
     this.asked.push(asked);
     // No model answers at once: the harness's report that a turn began is sent beside the turn.
@@ -60,6 +65,7 @@ const limitsAt = (percent: number): Limits => ({
 export class TwoLoginsWorld {
   private constructor(
     private readonly over: OverWorld,
+    private readonly tool: Tool,
     readonly model: TwoLoginsModel,
     private readonly used: Map<LoginName, number>,
     /** The logins the maker was asked about, in order. */
@@ -67,7 +73,7 @@ export class TwoLoginsWorld {
     private readonly ends: readonly (() => Promise<void>)[],
   ) {}
 
-  static async start(): Promise<TwoLoginsWorld> {
+  static async start(tool: Tool): Promise<TwoLoginsWorld> {
     const used = new Map<LoginName, number>(LOGINS.map(login => [login, 10]));
     const makerAsked: LoginName[] = [];
     const maker = Bun.serve({
@@ -84,15 +90,19 @@ export class TwoLoginsWorld {
       },
     });
     const model = new TwoLoginsModel(used);
-    const harness: ScriptedHarness = scriptedClaude(model);
+    const harness: ScriptedHarness = tool === 'codex' ? scriptedCodex(model) : scriptedClaude(model);
     const ends = [async () => await harness.stop(), async () => await maker.stop(true)];
     try {
-      const over = await OverWorld.start('claude-code', model, {
+      const over = await OverWorld.start(tool, model, {
         ...harness.options,
         backgroundDelaySeconds: 0,
         makerAt: `http://127.0.0.1:${String(maker.port)}`,
       });
-      const world = new TwoLoginsWorld(over, model, used, makerAsked, [async () => await over.daemon.stop(), ...ends]);
+      const world = new TwoLoginsWorld(over, tool, model, used, makerAsked, [
+        async () => await over.daemon.stop(),
+        ...ends,
+      ]);
+      model.onLogin = async ferret => (ferret === '' ? undefined : await world.loginOf(ferret));
       try {
         await world.#addLogins();
       } catch (error) {
@@ -137,11 +147,33 @@ export class TwoLoginsWorld {
       const added = await this.ok('POST', '/v1/logins/changes', {
         kind: 'login.add',
         id: login,
-        harness: 'claude-code',
+        harness: this.tool,
       });
       await this.ok('POST', `/v1/logins/changes/${String(added.id)}/apply`, {});
       const store = path.join(this.daemon.home, 'state/logins/credentials', login);
-      await mkdir(path.join(store, 'sign-in'), { recursive: true, mode: 0o700 });
+      await this.#signIn(login, store);
+      const staged = await this.ok('POST', '/v1/runtimes/proposals', {
+        change: {
+          kind: 'runtime.put',
+          name: runtimeOf(login),
+          credential: login,
+          profile,
+          create: true,
+          addAnother: true,
+        },
+      });
+      await this.ok('POST', `/v1/runtimes/proposals/${String(staged.id)}/apply`, {});
+    }
+  }
+
+  /** The made-up sign-in of a login, as the tool itself would have left it there. */
+  async #signIn(login: LoginName, store: string): Promise<void> {
+    await mkdir(path.join(store, 'sign-in'), { recursive: true, mode: 0o700 });
+    if (this.tool === 'codex')
+      await writeFile(path.join(store, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: `made-up-${login}` }), {
+        mode: 0o600,
+      });
+    else {
       await writeFile(
         path.join(store, '.credentials.json'),
         JSON.stringify({
@@ -161,17 +193,6 @@ export class TwoLoginsWorld {
         }),
         { mode: 0o600 },
       );
-      const staged = await this.ok('POST', '/v1/runtimes/proposals', {
-        change: {
-          kind: 'runtime.put',
-          name: runtimeOf(login),
-          credential: login,
-          profile,
-          create: true,
-          addAnother: true,
-        },
-      });
-      await this.ok('POST', `/v1/runtimes/proposals/${String(staged.id)}/apply`, {});
     }
   }
 
@@ -179,7 +200,7 @@ export class TwoLoginsWorld {
   async ferret(login: LoginName, prompt: string, more: Readonly<Record<string, unknown>> = {}): Promise<string> {
     const started = await this.ok('POST', '/v1/ferrets', {
       folder: this.daemon.project,
-      harness: 'claude-code',
+      harness: this.tool,
       mode: 'auto',
       runtime: runtimeOf(login),
       prompt,

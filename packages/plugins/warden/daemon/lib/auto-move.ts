@@ -85,6 +85,8 @@ export interface AutoMoveSubject {
   readonly signIn?: number;
   /** `rate_limited` only, before the cut: its login is NEAR its limit (`auto-move-near.ts`). Absent: it sits on a limit. */
   readonly near?: NearLimit;
+  /** `near` only: it is in the middle of a turn, and is moved at a break between two steps (`auto-move-working.ts`). Absent: it rests. */
+  readonly working?: true;
 }
 
 /** A Warden, or anything a Warden started, is never moved: it is supervision, not work. */

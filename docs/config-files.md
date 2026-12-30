@@ -1043,11 +1043,21 @@ autoMigrate:
   targets: [] # empty: any ready login of the same harness and provider; or runtimes, in order
   forceStopBackground: false # not in effect yet: the Warden stops no background job
   waitMinutes: 10 # a move by itself waits this long for the ferret’s background jobs to end
-  maxMovesPerHour: 1 # 1 to 6, per ferret
+  maxMovesPerHour: 3 # 1 to 6, per ferret
   minHeadroomPercent: 20 # 0 to 90: a target must have at least this share of its quota left
   nearLimitPercent: 95 # 50 to 100: a login this full (5-hour or weekly window) has its idle ferrets moved; 100 = off. By hand only (the form does not offer it): a version before this one refuses a file that names it
+  nearLimitWorkingPercent: 98 # 50 to 100: the same for its WORKING ferrets, at a break between two steps; 100 = off. By hand only, for the same reason
 ```
 
+- **Before the limit.** A ferret at rest leaves a login that is `nearLimitPercent` full at the next sweep. A ferret at **work** leaves
+  one that is `nearLimitWorkingPercent` full at its next **break between two steps**: every tool call it made is answered and it has not
+  begun the next one. The Warden looks every 15 seconds, waits up to 12 of them for a break, and reads the break once more as the last
+  thing before the pane goes; a step that has begun by then keeps the ferret where it is, and the next break is tried. The move itself
+  is the cut: the ferret is never asked to stop, so nobody hears that it finished, and on the other login it is told to go on where it
+  was. Nothing is moved while a message is only in its pane, a program of its own runs, or anything of the owner's is open on it, and only between
+  two logins allowed for automatic moves (a working ferret is never asked about). No break before the limit: the limit's own rule has it.
+  **GAP (declared):** a tool call that begins in the moment between that last look and the end of the pane is cut; the ferret reads in its
+  conversation that the call has no answer.
 - **When.** `rate_limited`: the sweep finds the ferret waiting on a usage limit. `login_ended`: the ferret's login expired
   or was rejected. `budget_exceeded` is **not active yet**: the budget check ([budgets.md](budgets.md)) stops a ferret at its hard
   limit and never offers it to the Warden to move, so no surface offers this one and the defaults leave it out. A file that still
@@ -1130,7 +1140,7 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   like one of the ferret's jobs, and is stopped too.**
 - **Held for the owner:** switching it on, switching `forceStopBackground` on, adding a trigger or a target
   (including a named target where any login was allowed, or going back from a list to any login), raising
-  `maxMovesPerHour`, lowering `minHeadroomPercent`, lowering `nearLimitPercent` (more moves, earlier), and raising
+  `maxMovesPerHour`, lowering `minHeadroomPercent`, lowering `nearLimitPercent` or `nearLimitWorkingPercent` (more moves, earlier), and raising
   `staleAfterMs`.
 
 Every move, hold and failure is a `failover` under Recent triggers by `auto`, with the login it left and the one

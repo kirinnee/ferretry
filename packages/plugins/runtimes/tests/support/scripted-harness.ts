@@ -5,6 +5,7 @@
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { FreshDaemonOptions } from './fresh-daemon.ts';
+import type { Limits } from './claude-turns.ts';
 import type { Reply, ScriptedModel } from './over-world.ts';
 
 /** How to start a daemon that has this harness, and the end of what stands behind it. */
@@ -54,7 +55,8 @@ function itemOf(reply: Reply, calls: number): Record<string, unknown> {
     const content = [{ type: 'output_text', text: reply.say, annotations: [] }];
     return { type: 'message', id: `m-${n}`, role: 'assistant', status: 'completed', content };
   }
-  const words = { cmd: reply.run, ...(reply.background === true ? { yield_time_ms: 300 } : {}) };
+  // Codex waits this long for a command before it answers that it still runs: the most it takes, unless the test leaves it behind.
+  const words = { cmd: reply.run, yield_time_ms: reply.background === true ? 300 : 30_000 };
   return {
     type: 'function_call',
     id: `fc-${n}`,
@@ -62,6 +64,25 @@ function itemOf(reply: Reply, calls: number): Record<string, unknown> {
     name: 'exec_command',
     arguments: JSON.stringify(words),
   };
+}
+
+/** The numbers of the login as the maker's answers carry them: Codex writes them into its rollout. */
+function limitHeaders(limits: Limits | undefined): Record<string, string> {
+  const windows = [
+    ['primary', '300', limits?.five_hour],
+    ['secondary', '10080', limits?.seven_day],
+  ] as const;
+  return Object.fromEntries(
+    windows.flatMap(([name, minutes, window]) =>
+      window === undefined
+        ? []
+        : [
+            [`x-codex-${name}-used-percent`, String(window.used_percentage)],
+            [`x-codex-${name}-window-minutes`, minutes],
+            [`x-codex-${name}-reset-at`, String(window.resets_at)],
+          ],
+    ),
+  );
 }
 
 /** A Responses endpoint in front of the scripted model. */
@@ -77,7 +98,9 @@ const serveCodex = (model: ScriptedModel) => {
       const items = (JSON.parse(text) as { input?: Item[] }).input ?? [];
       const called = items.slice(items.findLastIndex(isUser) + 1).some(item => item.type === 'function_call');
       const messages = items.filter(isUser).map(item => JSON.stringify(item));
-      const reply = await model.answer(messages, called);
+      // Nothing of the sign-in is sent here; whose request it is stands in its first message, which names the ferret's own folder.
+      const ferret = /([^\s"\\/]+)\/turns\/turn-001\.md/u.exec(messages.join('\n'))?.[1] ?? '';
+      const reply = await model.answer(messages, called, '', ferret);
       calls += 1;
       const item = itemOf(reply, calls);
       const response = { id: `r-${String(calls)}`, object: 'response', created_at: 1, model: 'fake-model' };
@@ -88,7 +111,7 @@ const serveCodex = (model: ScriptedModel) => {
         { type: 'response.completed', response: { ...response, status: 'completed', output: [item], usage } },
       ];
       return new Response(events.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''), {
-        headers: { 'content-type': 'text/event-stream' },
+        headers: { 'content-type': 'text/event-stream', ...limitHeaders(reply.limits) },
       });
     },
   });

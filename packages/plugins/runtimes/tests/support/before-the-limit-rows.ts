@@ -1,0 +1,125 @@
+/**
+ * THE ROWS of "a ferret leaves its login before the limit", the whole way, for one tool: `sit/move-before-the-limit*.sit.test.ts` run them for
+ * the stand-in `claude` and for the pinned Codex (`two-logins-world.ts`). What the ferret did is counted in a file its steps write, and what
+ * was said to whom in what the MODEL was asked, not in what the daemon believes.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { appendFile, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { eventually } from './over-world.ts';
+import { type Tool, TwoLoginsWorld } from './two-logins-world.ts';
+
+/** Longer than one round of the Warden for ferrets at work (15 s): a move that would come has come by then. */
+const ONE_ROUND_MS = 17_000;
+
+export function beforeTheLimitRows(tool: Tool, skip = false): void {
+  describe.skipIf(skip)(`a ferret whose login is nearly used up, on ${tool} (SIT)`, () => {
+    let world: TwoLoginsWorld;
+    /** Rests on the second login, and is the lead of the ferret at work. */
+    let lead = '';
+    const met = async (what: string, is: () => boolean | Promise<boolean>) =>
+      await eventually(what, is, () => world.why());
+    const knows = async (login: 'first' | 'second', percent: number) =>
+      await met(`${String(percent)} is known`, async () => (await world.known(login)) === percent);
+    const heard = (ferret: string) => world.model.asked.filter(each => each.ferret === ferret);
+
+    beforeAll(async () => {
+      world = await TwoLoginsWorld.start(tool);
+      lead = await world.ferret('second', 'begin');
+      await knows('second', 10);
+      await world.state(lead, 'idle');
+    });
+    afterAll(async () => {
+      await world?.stop();
+    });
+
+    it('at rest: the number its own turn brought moves it to the login with room, and nobody asks the maker for that number', async () => {
+      await world.uses('first', 96);
+      const id = await world.ferret('first', 'begin');
+      await knows('first', 96);
+      await world.state(id, 'idle');
+      await world.look();
+      await met('it is on the other login', async () => (await world.loginOf(id)) === 'second');
+      await world.send(id, 'Say hello again.');
+      await met('it works there', () => heard(id).some(each => each.login === 'second'));
+      expect(world.makerAsked).not.toContain('first');
+    });
+
+    it('at work: it stays at 97, stays inside a step at 98, goes at the break, does no step twice, and its lead hears of no end before the end', async () => {
+      const file = (name: string) => path.join(world.daemon.project, name);
+      const steps = async () => (await readFile(file('steps.txt'), 'utf8').catch(() => '')).split('\n').filter(Boolean);
+      const letGo = async (step: number) => await appendFile(file(`go-${String(step)}`), '');
+      const think = Promise.withResolvers<void>();
+      const never = Promise.withResolvers<void>();
+      let begun = 0;
+      let heardAtTheEnd = -1;
+      world.model.script = async ({ ferret, login }) => {
+        if (ferret === lead) return undefined;
+        const done = (await steps()).length;
+        // It thinks after step 1 until the test lets it go on; its thought after step 2 has no end on the first login.
+        if (done === 1) await think.promise;
+        if (done === 2 && login === 'first') await never.promise;
+        if (done === 3) {
+          heardAtTheEnd = heard(lead).length;
+          return { say: 'all three steps are done' };
+        }
+        begun = done + 1;
+        const wait = begun < 3 ? `until [ -e go-${String(begun)} ]; do sleep 0.1; done; ` : '';
+        return { run: `${wait}echo ${String(begun)} >> steps.txt` };
+      };
+      await world.uses('first', 97);
+      const before = heard(lead).length;
+      const id = await world.ferret('first', 'begin', { parent: lead });
+      await letGo(1);
+      await met('step 1 is done', async () => (await steps()).length === 1);
+      await knows('first', 97);
+      // At a break, at 97.
+      await Bun.sleep(ONE_ROUND_MS);
+      expect(await world.loginOf(id)).toBe('first');
+
+      await world.uses('first', 98);
+      think.resolve();
+      await met('step 2 has begun', () => begun === 2);
+      await knows('first', 98);
+      // Inside a step, at 98.
+      await Bun.sleep(ONE_ROUND_MS);
+      expect(await world.loginOf(id)).toBe('first');
+
+      await letGo(2);
+      await met('it is on the other login', async () => (await world.loginOf(id)) === 'second');
+      await met('the work is done', async () => (await steps()).length === 3);
+      await world.state(id, 'idle');
+      never.resolve();
+      expect(await steps()).toEqual(['1', '2', '3']);
+      expect(heardAtTheEnd).toBe(before);
+      expect(
+        heard(id).filter(each => each.login === 'second' && each.latest.includes('do none of them again')),
+      ).not.toEqual([]);
+    });
+
+    it('at work with every login full: it stays, works on, and that is said once', async () => {
+      const go = Promise.withResolvers<void>();
+      let thinks = '';
+      world.model.script = async ({ ferret, called }) => {
+        if (ferret === lead) return undefined;
+        if (!called) return { run: 'true' };
+        thinks = ferret;
+        await go.promise;
+        return { say: 'done where it was' };
+      };
+      await world.uses('second', 90);
+      await world.send(lead, 'Say hello again.');
+      await knows('second', 90);
+      await world.uses('first', 98);
+      const id = await world.ferret('first', 'begin', { parent: lead });
+      await met('it thinks between two steps', () => thinks === id);
+      await knows('first', 98);
+      await met('it is said', async () => (await world.wardenSaid(id)).length > 0);
+      await Bun.sleep(ONE_ROUND_MS);
+      expect(await world.wardenSaid(id)).toHaveLength(1);
+      go.resolve();
+      await world.state(id, 'idle');
+      expect(await world.loginOf(id)).toBe('first');
+    });
+  });
+}

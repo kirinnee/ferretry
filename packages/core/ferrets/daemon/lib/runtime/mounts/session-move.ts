@@ -162,6 +162,8 @@ export interface SessionMoveSubsystem {
       readonly conversation?: MoveConversation;
       /** Words that open the turn the relaunched agent is handed — why it was moved. Never set by the route. */
       readonly note?: string;
+      /** Asked as the last thing before the live pane is let go (`MoveOptions.lastLook`): a sentence refuses, nothing written. Never set by the route. */
+      readonly lastLook?: () => Promise<string | undefined>;
       /** Who moved it, so that turn is drawn as theirs. Never set by the route: the Warden's own moves only. */
       readonly actor?: 'warden';
       /** Who asked, as the journal records it: `owner`, `session:<id>` of the calling ferret, or `warden` for its own moves. */

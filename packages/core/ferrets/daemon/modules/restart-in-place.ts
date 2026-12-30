@@ -393,6 +393,8 @@ export async function relaunchInPlace(
       // The attachments let go only here, once every refusal that leaves the ferret as it was has passed: a move that is then
       // refused (the harness's own second no) must not have cost a working ferret its attached jobs.
       committed: async () => {
+        const passed = await request.lastLook?.();
+        if (passed !== undefined) throw new ResumeRefused(passed);
         reachedCommit = true;
         await restamp();
         await jobsHandOff.detach();

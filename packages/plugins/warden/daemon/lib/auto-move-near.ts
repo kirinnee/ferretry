@@ -9,7 +9,7 @@
  *   usage reading that is there already. No reading, a reading older than `staleAfterMs`, one from the future, or a
  *   login the pane says is cut: nobody moves (an old number can only lose room, never prove it).
  * - Only at a QUIET moment: its turn is over (`your-turn`), no program of its own runs, nothing of the owner's is open on it,
- *   nobody types in the box of a ferret the owner drives, and it was not moved within the hour. Anything else says nothing
+ *   nobody types in the box of a ferret the owner drives, and it was not moved `maxMovesPerHour` times within the hour. Anything else says nothing
  *   and is looked at again at the next sweep.
  * - Where to is today's rule unchanged (same model and harness, allowed logins alone, any other pair is a question to the
  *   owner, `minHeadroomPercent`), narrowed by three facts here: the target has a FRESH reading of its own, it is under the
@@ -89,7 +89,7 @@ export function nearReadingOf(runtime: FleetRuntimeView, facts: PackFleetFacts):
  * at least that full now: an old number can only lose room, never gain it. A reading with no stamp, from the future, or whose
  * reset has passed proves nothing. (A TARGET needs a fresh reading: an old number is no proof of room.)
  */
-function nearSourceReadingOf(runtime: FleetRuntimeView, facts: PackFleetFacts): NearLimit | undefined {
+export function nearSourceReadingOf(runtime: FleetRuntimeView, facts: PackFleetFacts): NearLimit | undefined {
   const fresh = nearReadingOf(runtime, facts);
   if (fresh !== undefined) return fresh;
   const credential = facts.credentials.find(row => row.id === runtime.credential.id);
@@ -224,7 +224,8 @@ export async function nearHold(
   config: WardenConfig,
   nowMs: number,
 ): Promise<string | undefined> {
-  if (movesInLastHour(memory, subject.id, nowMs) >= config.autoMove.maxMovesPerHour) return 'moved within the hour';
+  if (movesInLastHour(memory, subject.id, nowMs) >= config.autoMove.maxMovesPerHour)
+    return 'moved as often as one hour allows';
   // A move's own look: a page only counts when it stands with the owner.
   const owner = await ports
     .ownerHold(subject.id, { pages: 'with-owner' })

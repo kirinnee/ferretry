@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
 import { EMPTY_AUTO_MOVE_MEMORY, type AutoMoveMemory } from '../../daemon/lib/auto-move.ts';
 import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
+import { BreakPassedError, workingNearSubjects } from '../../daemon/lib/auto-move-working.ts';
 import { buildLeadReport } from '../../daemon/lib/lead-report.ts';
 import type { LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
@@ -63,6 +64,8 @@ interface Parts {
   readonly markedOnly?: readonly string[];
   /** After the first read of the facts the targets' readings are this old, in seconds (they go stale between the choice and the gate). */
   readonly ageAfter?: number;
+  /** The break of a working ferret is over when its pane is about to go. */
+  readonly breakPassed?: boolean;
   /** How many ferrets rest on the source login. */
   readonly ferrets?: number;
   /** What Logins' fresh read does to the targets: `fills` stamps them now (at their percent), `nothing` leaves them old, `throws` fails. Absent: no such port. */
@@ -118,7 +121,7 @@ function rig(parts: Parts = {}) {
       tools: [tool('claude', true)],
     });
   let factsReads = 0;
-  const moves: { sessionId: string; agent: string; note?: string }[] = [];
+  const moves: { sessionId: string; agent: string; note?: string; atBreak?: true }[] = [];
   const leads: LeadRequest[] = [];
   const proposed: string[] = [];
   const proposedFor = new Set<string>();
@@ -171,7 +174,13 @@ function rig(parts: Parts = {}) {
     stopsJobs: () => false,
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async (sessionId, request) => {
-      moves.push({ sessionId, agent: request.agent, ...(request.note === undefined ? {} : { note: request.note }) });
+      if (parts.breakPassed === true) throw new BreakPassedError();
+      moves.push({
+        sessionId,
+        agent: request.agent,
+        ...(request.note === undefined ? {} : { note: request.note }),
+        ...(request.atBreak === undefined ? {} : { atBreak: request.atBreak }),
+      });
       agents.set(sessionId, request.agent);
     },
     propose: async (proposal, because) => {
@@ -217,8 +226,15 @@ function rig(parts: Parts = {}) {
   });
   const sweep = async (fleetViews: readonly WardenSessionView[], settings = config(), nowMs = NOW) =>
     await service.run({ fleet: fleetViews, config: settings, nowMs });
+  /** One working ferret, tried at a break: what the round does (`auto-move-working.ts`). */
+  const atBreak = async (id: string, nowMs = NOW) => {
+    const [subject] = workingNearSubjects([view(id, 'working')], config(), build());
+    return subject === undefined ? undefined : await service.moveWorking(subject, config(), nowMs);
+  };
   return {
     sweep,
+    atBreak,
+    begin: async (nowMs = NOW) => await service.beginWorkingRound(nowMs),
     /** The Warden asked Logins for numbers `secondsAgo` seconds before NOW (its own once-a-minute memory). */
     askedNumbers: (secondsAgo: number) => {
       (service as unknown as { lastNumbersMs: number }).lastNumbersMs = NOW - secondsAgo * 1000;
@@ -581,6 +597,59 @@ describe('moving a ferret before its login is cut off', () => {
       await r.sweep([view('s1')]);
       expect(r.moves).toEqual([]);
       expect(r.records).not.toContain('fleet.warden_move_number_read');
+    });
+  });
+
+  describe('a ferret in the middle of a turn, at a break between two steps', () => {
+    it('should be moved at 98 percent, told to go on and to do no step again; at 97 it is no subject', async () => {
+      expect(await rig({ source: 97 }).atBreak('s1')).toBeUndefined();
+      const r = rig({ source: 98 });
+      expect(await r.atBreak('s1')).toMatchObject({ moved: true, action: { outcome: 'done' } });
+      expect(r.moves).toMatchObject([{ sessionId: 's1', agent: 'claude-b-wrapper', atBreak: true }]);
+      expect(r.moves[0]?.note).toContain('98% of its 5-hour limit');
+      expect(r.moves[0]?.note).toContain('do none of them again, and go on with your task where you were');
+      expect(r.ledger().sessions.s1?.moves).toHaveLength(1);
+    });
+
+    it('should count nothing, say nothing and tell nobody when the break had passed: the next one is tried', async () => {
+      const r = rig({ source: 98, breakPassed: true });
+      expect(await r.atBreak('s1')).toMatchObject({ moved: false, breakPassed: true });
+      expect(r.ledger().sessions.s1?.moves ?? []).toEqual([]);
+      expect(r.ledger().sessions.s1?.retry).toBeUndefined();
+      expect([r.leads, r.notices]).toEqual([[], []]);
+    });
+
+    it('should keep every hold of a resting one: a program of its own, the owner’s hold, a screen nobody could read', async () => {
+      for (const parts of [{ jobs: [{ pid: 9, command: 'bun run dev' }] }, { hold: 'it has an input open' }]) {
+        const r = rig({ source: 99, ...parts });
+        expect(await r.atBreak('s1')).toMatchObject({ moved: false });
+        expect([r.moves, r.leads, r.notices]).toEqual([[], [], []]);
+      }
+    });
+
+    it('should stay where it is when every login is full, and say so once', async () => {
+      const r = rig({ source: 98, others: { b: 97, c: 85 } });
+      expect((await r.atBreak('s1'))?.action?.detail).toContain('Nothing is cut yet; it carries on where it is');
+      expect(await r.atBreak('s1', NOW + 15_000)).toEqual({ moved: false, memory: r.ledger() });
+      expect(r.moves).toEqual([]);
+      expect(r.leads).toHaveLength(1);
+    });
+
+    it('should ask the owner nothing between logins that are not both allowed: it works on', async () => {
+      const r = rig({ source: 98, markedOnly: ['a'] });
+      expect(await r.atBreak('s1')).toMatchObject({ moved: false });
+      expect([r.moves, r.proposed]).toEqual([[], []]);
+    });
+
+    it('should send one ferret to a login in a round, and none where one was sent a moment ago', async () => {
+      const r = rig({ source: 98, others: { b: 10 } });
+      await r.begin();
+      expect(await r.atBreak('s1')).toMatchObject({ moved: true });
+      expect(await r.atBreak('s2')).toMatchObject({ moved: false });
+      await r.begin(NOW + 5_000);
+      expect(await r.atBreak('s2', NOW + 5_000)).toMatchObject({ moved: false });
+      await r.begin(NOW + 15_000);
+      expect(await r.atBreak('s2', NOW + 15_000)).toMatchObject({ moved: true });
     });
   });
 

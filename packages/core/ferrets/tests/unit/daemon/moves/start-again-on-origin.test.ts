@@ -134,6 +134,31 @@ describe('a launch that fails after the stop is started again on the login it ca
   });
 });
 
+describe('the last look before the live pane is let go', () => {
+  const asked = async (answer: string | undefined) => {
+    const w = world({ commits: true });
+    const said = await relaunchInPlace(
+      w.ctx,
+      ID,
+      { ...(request as object), lastLook: async () => answer } as never,
+      config,
+      shapeOf({ runtime: 'two', model: 'model-two', conversation: 'conv-1' }),
+    ).then(
+      () => 'moved',
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    return { said, calls: w.calls.length };
+  };
+
+  test('a sentence refuses the move before its commit: nothing is written and nothing is started again', async () => {
+    expect(await asked('it had begun its next step')).toEqual({ said: 'it had begun its next step', calls: 1 });
+  });
+
+  test('no sentence lets it go on as ever', async () => {
+    expect((await asked(undefined)).calls).toBe(2);
+  });
+});
+
 describe('a change of model on the runtime the ferret is already on', () => {
   const sameRuntime = (retune: boolean): RelaunchShape => ({
     from: 'main',
