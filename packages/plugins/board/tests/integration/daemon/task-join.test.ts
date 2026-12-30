@@ -99,7 +99,7 @@ describe('a join, by the command a lead types', () => {
     const { w, old, into } = await two();
     const part = await w.wish('Pick beans', 'Choose the beans.', { parent: { id: old } });
     const waiter = await w.wish('Water beans', 'Water them.');
-    okay(await w.send('owner', `/${waiter}`, { action: 'depend', on: { id: old }, until: 'done-after' }));
+    okay(await w.send('owner', `/${waiter}`, { action: 'depend', task: { id: old }, until: 'done-after' }));
     okay(await w.send('owner', `/${old}`, { action: 'assign', assignee: 'h1' }));
     okay(await w.send(LEAD, `/${old}`, { action: 'link', branch: 'feat/beans' }));
     const before = await dump(w);
@@ -297,7 +297,7 @@ describe('who may, over the roads a ferret has', () => {
     expect(await w.heard('f2')).toBe('');
 
     w.ferrets.setState(ferretId('f2'), 'working');
-    for (let times = 0; times < 2; times += 1) {
+    for (let times = 0; times < 3; times += 1) {
       await w.observe('ferret.changed', { ferret: 'f2', state: 'starting', previous: 'stopped', change: 'state' });
       await w.host.settle();
     }
@@ -312,6 +312,48 @@ describe('who may, over the roads a ferret has', () => {
     expect(refused(await w.send('ferret:f2', `/${theirs}`, { action: 'block', reason: 'rain' }))).toContain(
       `do this on &${into}`,
     );
+    await w.host.stop();
+  });
+
+  test('what changes the old task by itself is refused with the number to use, and the join stays whole', async () => {
+    const { w, old, into } = await two();
+    okay(await join(w, [old], into));
+    const before = await dump(w);
+    for (const [path, body, method] of [
+      ['stage', { stage: 'spec', reason: 'go on' }, 'POST'],
+      ['triage', { triage: triage() }, 'POST'],
+      ['spec', { markdown: SPEC }, 'PUT'],
+      ['design/withdraw', {}, 'POST'],
+    ] as const)
+      for (const who of [LEAD, 'owner'])
+        expect(refused(await w.send(who, `/${old}/${path}`, body, method))).toContain(`do this on &${into}`);
+    const other = await w.wish('Shed', 'A shed.');
+    const now = await dump(w);
+    for (const [path, body] of [
+      [`/${other}`, { action: 'depend', task: { id: old }, until: 'done-after' }],
+      [`/${other}`, { action: 'reparent', parent: { id: old } }],
+      [
+        '',
+        {
+          kind: 'feature',
+          title: 'Spade',
+          assignee: 'f1',
+          ask: { text: 'A spade.', source: 'owner' },
+          parent: { id: old },
+        },
+      ],
+    ] as const)
+      expect(refused(await w.send('owner', path, body))).toContain(`name &${into} instead`);
+    for (const body of [
+      { action: 'claim' },
+      { action: 'block', reason: 'rain' },
+      { action: 'file', file: 'beds/' },
+      { action: 'assign', assignee: 'h1' },
+      { action: 'drop', reason: 'no' },
+      { action: 'edit', title: 'Beans' },
+    ])
+      expect(refused(await w.send(LEAD, `/${old}`, body))).not.toBe('');
+    expect(changed(now, await dump(w))).toEqual([]);
     await w.host.stop();
   });
 

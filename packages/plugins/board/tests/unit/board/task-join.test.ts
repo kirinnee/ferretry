@@ -128,7 +128,9 @@ describe('the old task', () => {
     expect(w.get('F8').dropped?.reason).toBe('not now');
     expect(await w.merges.endOf('F8')).toBe('F2');
     expect(w.told).toEqual([]);
-    await w.undo('F8');
+    expect((await w.undo('F8')).left).toEqual([
+      '&F8 was dropped before the join, and stays dropped: the owner brings it back (fy task bring-back F8).',
+    ]);
     expect(w.get('F8').dropped?.reason).toBe('not now');
     expect([await w.merges.endOf('F8'), w.asked]).toEqual([undefined, []]);
   });
@@ -211,6 +213,13 @@ describe('what goes along', () => {
     expect(w.after).not.toContain('F5');
     await w.undo('F8');
     expect(w.get('F4').dependsOn).toEqual(waits('F8').dependsOn);
+  });
+
+  test('a wait for what the other task has done already is over at once, and the answer says so', async () => {
+    const w = joinWorld([task('F8'), task('F2', { work: { kind: 'make', stage: 'done' } }), task('F3', waits('F8'))]);
+    expect((await w.join('F8', 'F2')).left[0]).toBe(
+      '&F3 waits for nothing here any more: what it waited for has happened to &F2, so it may start.',
+    );
   });
 
   test('the wait of two claims that clash is left to the queue', async () => {
@@ -473,6 +482,9 @@ describe('one write', () => {
     const w = joinWorld([task('F8', { files: ['a'] }), task('F2')]);
     const first = await w.join('F8', 'F2', LEAD, 'press-1');
     expect(await w.join('F8', 'F2', LEAD, 'press-1')).toEqual(first);
+    const parted = await w.undo('F8', LEAD, {}, 'press-2');
+    expect(await w.undo('F8', LEAD, {}, 'press-2')).toEqual(parted);
+    await w.join('F8', 'F2');
     expect(w.get('F2').history.filter(event => event.type === 'note')).toHaveLength(1);
     expect(w.told).toHaveLength(0);
     const lost = joinWorld([task('F8'), task('F2')]);
@@ -754,8 +766,26 @@ describe('an act on a number that was joined', () => {
     expect(await refusal(on('F8', { action: 'assign' }))).toBe(
       'invalid: &F8 was joined into &F5: do this on &F5, or take the join back first (fy task merge --undo F8)',
     );
+    expect(await refusal((await rig()).w.merges.requireItself('F8'))).toContain('do this on &F5');
+    await (await rig()).w.merges.requireItself('F5');
+    expect(await refusal((await rig()).w.merges.requireNamed([undefined, 'F5', 'F2']))).toBe(
+      'invalid: &F2 was joined into &F5: name &F5 instead',
+    );
     expect(await on('F8', { action: 'note' }, { kind: 'daemon' } as never)).toBeUndefined();
     expect(await on('F5', { action: 'assign' })).toBeUndefined();
+  });
+
+  test('"bring back" of one that was dropped before the join brings it back from that too, in one press', async () => {
+    const w = joinWorld([dropped('F8', 'lead'), task('F2')]);
+    await w.join('F8', 'F2', OWNER);
+    const seen: string[] = [];
+    const said = (what: string) => async (id: TaskId) => {
+      seen.push(`${what} ${id}`);
+      return { card: w.get(id) as never };
+    };
+    const board = { act: said('act'), card: said('read') };
+    await w.merges.acts('F8', { action: 'bring-back' }, OWNER, 'press-1', board);
+    expect([seen, await w.merges.endOf('F8')]).toEqual([['act F8'], undefined]);
   });
 
   test('"bring back" takes the join back; after 30 days it is a plain one', async () => {

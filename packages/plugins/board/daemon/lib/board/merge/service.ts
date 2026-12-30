@@ -10,6 +10,7 @@ import {
   formatTaskRef,
   type JoinedFrom,
   type JoinedInto,
+  MAX_MERGE_WHY,
   MERGE_UNDO_DAYS,
   type Task,
   type TaskActionRequest,
@@ -77,6 +78,12 @@ const LOOK_BACK_MS = 24 * 60 * 60 * 1000;
 const AGAIN_MS = MERGE_UNDO_DAYS * LOOK_BACK_MS;
 
 const ref = (id: TaskId): string => formatTaskRef({ id });
+
+const elsewhere = (id: TaskId, end: TaskId): BoardError =>
+  new BoardError(
+    'invalid',
+    `${ref(id)} was joined into ${ref(end)}: do this on ${ref(end)}, or take the join back first (fy task merge --undo ${id})`,
+  );
 
 interface Landed {
   readonly tasks: readonly Task[];
@@ -271,6 +278,8 @@ export class TaskMerges {
     },
   ): Promise<TaskResponse | undefined> {
     if (caller.kind === 'daemon') return undefined;
+    // The undo inside a "bring back" is a request of its own, so that a press sent twice is answered as the first and undoes nothing twice.
+    const undoing = requestId === undefined ? undefined : `${requestId}.undo`;
     const end = await this.endOf(id);
     if (end === undefined) return undefined;
     switch (request.action) {
@@ -282,20 +291,42 @@ export class TaskMerges {
       case 'bring-back': {
         const own = await this.ports.records.of(id);
         if (own === undefined || Date.parse(own.record.until) <= Date.parse(this.ports.clock.now())) return undefined;
-        await this.undo(
-          id,
-          request.reason === undefined ? {} : { why: request.reason.slice(0, 400) },
-          caller,
-          requestId,
-        );
-        return await board.card(id);
+        return await this.broughtBack(id, request.reason, caller, undoing, board);
       }
       default:
-        throw new BoardError(
-          'invalid',
-          `${ref(id)} was joined into ${ref(end)}: do this on ${ref(end)}, or take the join back first (fy task merge --undo ${id})`,
-        );
+        throw elsewhere(id, end);
     }
+  }
+
+  /** Refuses what changes a task by itself (its stage, its plan, its design) under a number that leads on: there it would end the join by halves. */
+  async requireItself(id: TaskId): Promise<void> {
+    const end = await this.endOf(id);
+    if (end !== undefined) throw elsewhere(id, end);
+  }
+
+  /** Refuses to hang another task on a number that leads on: what waits on it, or stands under it, would wait on nothing. */
+  async requireNamed(ids: readonly (TaskId | undefined)[]): Promise<void> {
+    for (const id of ids) {
+      const end = id === undefined ? undefined : await this.endOf(id);
+      if (id !== undefined && end !== undefined)
+        throw new BoardError('invalid', `${ref(id)} was joined into ${ref(end)}: name ${ref(end)} instead`);
+    }
+  }
+
+  /** A "bring back" takes the join back; one that had been dropped before the join is then brought back from that drop too, in the one press. */
+  private async broughtBack(
+    id: TaskId,
+    reason: string | undefined,
+    caller: BoardCaller,
+    requestId: string | undefined,
+    board: {
+      readonly act: (id: TaskId) => Promise<TaskResponse>;
+      readonly card: (id: TaskId) => Promise<TaskResponse>;
+    },
+  ): Promise<TaskResponse> {
+    await this.undo(id, reason === undefined ? {} : { why: reason.slice(0, MAX_MERGE_WHY) }, caller, requestId);
+    const stands = (await this.ports.store.get(id))?.dropped === null;
+    return stands ? await board.card(id) : await board.act(id);
   }
 
   /** Whether the ferret came to this task with one that was joined into it, and does not hold it itself: it adds to it, and ends it by nothing. */
@@ -398,6 +429,9 @@ export class TaskMerges {
   ): Promise<Landed> {
     let replayed = false;
     const stamp = requestId === undefined ? undefined : writeStamp(caller, requestId, asked, () => (replayed = true));
+    // A repeat is answered before anything is judged again: by then the join it asked for stands, or the one it undid is gone.
+    if (stamp !== undefined && (await this.ports.store.replayed(stamp)) !== undefined)
+      return { tasks: [], answer: await this.answeredBefore(stamp), records: [] };
     let moves: readonly Move[] = [];
     const attempt = async (): Promise<Landed> => {
       const { held } = await read();

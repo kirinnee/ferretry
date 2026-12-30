@@ -43,9 +43,12 @@ type Step = UndoInput & { readonly work: Working; readonly left: string[] };
 
 const ref = (id: TaskId): string => formatTaskRef({ id });
 
-const standUp = ({ work, record, why, now, actor }: Step, old: Task): void => {
+const standUp = ({ work, record, why, now, actor, left }: Step, old: Task): void => {
   const reason = why ?? `the join into ${ref(record.into)} was taken back`;
   if (record.was === null) {
+    left.push(
+      `${ref(record.old)} was dropped before the join, and stays dropped: the owner brings it back (fy task bring-back ${record.old}).`,
+    );
     work.put(
       withEvent(old, { type: 'note', text: `${reason}. It was dropped before that, and stays so` }, { now, actor }),
     );

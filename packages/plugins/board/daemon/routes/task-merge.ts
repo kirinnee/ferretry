@@ -9,7 +9,7 @@ import {
   TaskMergeUndoRequestSchema,
 } from '../../contract/index.ts';
 import type { BoardCaller } from '../lib/board/index.ts';
-import { answer, boardCaller, FY_REQUEST_ID_HEADER, parseBody, pathParameter } from './http.ts';
+import { answer, boardCaller, FY_REQUEST_ID_HEADER, parseBody, pathParameter, reraiseBoardError } from './http.ts';
 
 /** Joining tasks, and taking a join back, over HTTP. Who may is decided inside, for every task that is named. */
 export interface TaskMergeSubsystem {
@@ -22,6 +22,27 @@ const taskOf = (call: Parameters<RouteHandler>[0]): TaskId => {
   if (!parsed.ok) throw new ApiError(400, 'the task id in the path is not usable', 'invalid');
   return parsed.value.id;
 };
+
+/** What a reader of the old task still does there: seen marks of its design change nothing of the task. */
+const READS = /\/design\/read$/u;
+
+/** The routes that change a task by itself, refused under the number of one that was joined, with the number to use. */
+export const onItself = <Routes extends Readonly<Record<string, RouteHandler>>>(
+  routes: Routes,
+  merges: { requireItself(id: TaskId): Promise<void> },
+): Routes =>
+  Object.fromEntries(
+    Object.entries(routes).map(([key, handler]) => [
+      key,
+      key.startsWith('GET ') || !key.includes('/:taskId/') || READS.test(key)
+        ? handler
+        : async (call: Parameters<RouteHandler>[0]) => {
+            const id = taskOf(call);
+            await merges.requireItself(id).catch(reraiseBoardError);
+            return await handler(call);
+          },
+    ]),
+  ) as unknown as Routes;
 
 const requestIdOf = (call: Parameters<RouteHandler>[0]): string | undefined => {
   const id = headerValue(call.request, FY_REQUEST_ID_HEADER)?.trim();

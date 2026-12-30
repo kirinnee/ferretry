@@ -59,7 +59,7 @@ import { KickGate } from './lib/work/kick-gate.ts';
 import { LOOP_NOW_INTERVAL_MS, LoopNowFeed } from './lib/work/loop-now-feed.ts';
 import { FerretsNames } from './adapters/ferrets.ts';
 import { projectHistoryRoutes } from './routes/project-history.ts';
-import { taskMergeRoutes } from './routes/task-merge.ts';
+import { onItself, taskMergeRoutes } from './routes/task-merge.ts';
 import { boardProjectRoutes } from './routes/projects.ts';
 import { projectNeeds } from './project-needs-wiring.ts';
 import { reraiseBoardError } from './routes/http.ts';
@@ -158,8 +158,10 @@ export default implementDaemon(manifest, {
       mergeGate: (pr: string) => service.mergeGate(pr),
       // One task's own read says where it went, or what came to it.
       card: async (id: Task['id']) => await world.merges.told(await service.card(id)),
-      create: (request: Parameters<typeof service.create>[0], caller: BoardCaller, requestId?: string) =>
-        service.create(request, caller, requestId),
+      create: async (request: Parameters<typeof service.create>[0], caller: BoardCaller, requestId?: string) => {
+        await world.merges.requireNamed([request.parent?.id, ...request.dependsOn.map(wait => wait.task.id)]);
+        return await service.create(request, caller, requestId);
+      },
       act: async (
         id: Task['id'],
         request: TaskActionRequest,
@@ -168,6 +170,13 @@ export default implementDaemon(manifest, {
       ): Promise<TaskResponse> => {
         const act = async (on: Task['id']) =>
           await world.merges.told(await service.act(on, request, caller, requestId));
+        await world.merges.requireNamed([
+          request.action === 'depend'
+            ? request.task.id
+            : request.action === 'reparent'
+              ? request.parent?.id
+              : undefined,
+        ]);
         // A number that was joined into another task leads there.
         const elsewhere = await world.merges.acts(id, request, caller, requestId, { act, card: acting.card });
         return elsewhere ?? (await act(id));
@@ -408,10 +417,10 @@ export default implementDaemon(manifest, {
         ...boardRoutes(acting),
         ...taskMergeRoutes(world.merges),
         ...workModeRoutes(workMode, ctx.needs.ferrets, () => undefined),
-        ...workRoutes(works),
+        ...onItself(workRoutes(works), world.merges),
         ...triageNewRoutes(newTask),
-        ...designRoutes(world.designs),
-        ...designCommentRoutes(world.designComments),
+        ...onItself(designRoutes(world.designs), world.merges),
+        ...onItself(designCommentRoutes(world.designComments), world.merges),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),

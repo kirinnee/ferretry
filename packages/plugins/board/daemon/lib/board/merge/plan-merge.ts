@@ -200,6 +200,10 @@ const moveWaits = (step: Step, old: Task, waits: readonly Waits[]): MergeRecord[
       ...withEvent(without, { type: 'depended', task: { id: into }, until: moved.until }, { now, actor }),
       dependsOn: waiter.dependsOn.flatMap(wait => (wait === was ? [moved] : wait === there ? [] : [wait])),
     });
+    if (dependencyStatus(moved, work.index) === 'freed')
+      left.push(
+        `${ref(id)} waits for nothing here any more: what it waited for has happened to ${ref(into)}, so it may start.`,
+      );
     return [{ id, did: 'moved', was, place, ...(there === undefined ? {} : { over: there }) }];
   });
 };
