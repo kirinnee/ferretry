@@ -43,6 +43,33 @@ describe('proseWords', () => {
     ]);
   });
 
+  it('draws where a word is from as plain text: every sign of punctuation in it is escaped, a part named like a link stays a name', () => {
+    const def = (from: string): string | undefined => readWords(proseWords([{ ...CACHE, from }]))[0]?.def;
+    // A link, a tag, bold, code and a bare address: nothing of it is Markdown any more.
+    expect(def('From Pay <b>[x](https://evil.test)</b>')).toBe(
+      'saved work\nFrom Pay \\<b\\>\\[x\\]\\(https\\:\\/\\/evil\\.test\\)\\<\\/b\\>',
+    );
+    expect(def('From **bold** and `code` and _under_ and ~x~ | y # z !')).toBe(
+      'saved work\nFrom \\*\\*bold\\*\\* and \\`code\\` and \\_under\\_ and \\~x\\~ \\| y \\# z \\!',
+    );
+    expect(def('From https://evil.test and www.evil.test and a@b.co')).toBe(
+      'saved work\nFrom https\\:\\/\\/evil\\.test and www\\.evil\\.test and a\\@b\\.co',
+    );
+    // A backslash is escaped as a backslash, so one at the end stands alone and escapes nothing after it.
+    expect(def('From Pay\\')).toBe('saved work\nFrom Pay\\\\');
+    // Plain words are left as they are.
+    expect(def('From the project')).toBe('saved work\nFrom the project');
+  });
+
+  it('cuts the line before it escapes it, and counts the escaped length: a card stays within its cap, and no escape is cut in half', () => {
+    const [word] = readWords(proseWords([{ ...CACHE, meaning: 'm'.repeat(2_000), from: '*'.repeat(500) }]));
+    expect(word?.def.length).toBeLessThanOrEqual(WORD_LIMITS.glossaryDef);
+    const line = word?.def.split('\n').at(-1) ?? '';
+    expect(line.endsWith('…')).toBe(true);
+    // Every sign before the cut is a whole pair: backslash, star.
+    expect(line.slice(0, -1)).toMatch(/^(\\\*)+$/u);
+  });
+
   it('cuts a long meaning instead of losing the word, and keeps where it is from', () => {
     const [word] = readWords(proseWords([{ ...CACHE, meaning: 'm'.repeat(2_000) }]));
     expect(word?.def.length).toBeLessThanOrEqual(WORD_LIMITS.glossaryDef);

@@ -27,6 +27,12 @@ const oneLine = (text: string): string => text.replace(/\s+/gu, ' ').trim();
 const cut = (text: string, most: number): string =>
   text.length <= most ? text : `${text.slice(0, most - 1).trimEnd()}…`;
 const named = (text: string): boolean => text !== '' && text.length <= WORD_LIMITS.glossaryLabel;
+/**
+ * The line under a meaning is PLAIN TEXT: Durian reads a def as Markdown, so every ASCII sign of punctuation gets a backslash (CommonMark takes
+ * `\\` before any of them as the sign itself), and a link, a tag, bold, code or a bare address in a part's name reaches the page letter for letter.
+ * It is done after the cut, so no escape is cut in half, and the escaped length is the length that counts against the card.
+ */
+const plain = (text: string): string => text.replace(/[!-/:-@[-`{-~]/gu, '\\$&');
 
 /** The words of `terms` as Durian reads them. Where a word came from is the last line of its card. */
 export function proseWords(terms: readonly ProseTerm[] | undefined): string {
@@ -34,7 +40,7 @@ export function proseWords(terms: readonly ProseTerm[] | undefined): string {
     const term = oneLine(each.term);
     const meaning = oneLine(each.meaning);
     if (!named(term) || meaning === '') return [];
-    const from = each.from === undefined ? '' : cut(oneLine(each.from), 120);
+    const from = each.from === undefined ? '' : plain(cut(oneLine(each.from), 120));
     const room = WORD_LIMITS.glossaryDef - (from === '' ? 0 : from.length + 1);
     const aliases = (each.aliases ?? []).map(oneLine).filter(named).slice(0, WORD_LIMITS.glossaryAliases);
     return [
