@@ -6,6 +6,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { AskRow } from '../../contract/index.ts';
+import { ferretPass } from '../lib/ferret-pass.ts';
 import { arriving, askMayOpen, leaving, markOpenedByItself, markSpoken } from '../lib/first-item.ts';
 
 /** What a person does when they act on the page, as the browser says it. A scroll alone is not one: the chat scrolls itself as it draws. */
@@ -70,6 +71,8 @@ export function useFirstItem(options: {
   // biome-ignore lint/correctness/useExhaustiveDependencies: `decide` reads the latest options by ref, so the listeners are set once
   useEffect(() => {
     const came = performance.now();
+    // He comes to this ferret anew: what he skipped the last time stands in the row again.
+    if (!done.current && latest.current.off !== true) ferretPass.again(latest.current.ferret);
     const act = (event: Event): void => {
       if (event.type === 'wheel' && performance.now() - came < ROLLING_ON_MS) return;
       touched.current = true;

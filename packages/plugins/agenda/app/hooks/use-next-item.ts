@@ -27,7 +27,13 @@ export const onwardTo = (row: Pick<AskRow, 'title'> | undefined, go: () => void)
  * The next item is of ONE ferret: `ferret` (the chat the item was opened from), else the ferret of the item just answered, wherever it was opened from
  * (the owner, 2026-12-26: "clicking enter should NOT go to another agenda of another ferret, unless ... quick answer"). Only Answer quickly crosses ferrets.
  */
-export function useNextItem(runtime: AgendaRuntime, current: string, ferret?: string): () => AskRow | undefined {
+export function useNextItem(
+  runtime: AgendaRuntime,
+  current: string,
+  ferret?: string,
+  /** What he skipped on this way, asked at the press too. */
+  skipped?: () => ReadonlySet<string>,
+): () => AskRow | undefined {
   const { list } = useAskList(runtime, OPEN_QUERY, { names: false });
   const daemon = runtime.connection.daemonId;
   const own = list.rows.find(row => row.id === current);
@@ -38,7 +44,9 @@ export function useNextItem(runtime: AgendaRuntime, current: string, ferret?: st
   const scope = ferret ?? (seen.current?.id === current ? seen.current.ferret : undefined);
   const refusals = runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon);
   const following =
-    current === '' ? undefined : scope === undefined ? undefined : nextItem(list.rows, current, refusals, scope);
+    current === '' ? undefined : scope === undefined
+        ? undefined
+        : nextItem(list.rows, current, refusals, scope, skipped?.());
   const id = following?.id;
   const agenda = following?.type === 'agenda';
   const version = following?.at;
@@ -55,7 +63,8 @@ export function useNextItem(runtime: AgendaRuntime, current: string, ferret?: st
             current,
             runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon),
             scope,
+            skipped?.(),
           ),
-    [runtime, daemon, current, scope],
+    [runtime, daemon, current, scope, skipped],
   );
 }

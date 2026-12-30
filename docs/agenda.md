@@ -164,7 +164,14 @@ the title is shown whole. The same rule leaves out an answer's small print that 
 - **`‹ 3 of 8 ›` in the head** goes to the item before and the item after (the owner, 2026-12-27), and so do the left and right arrow keys, never while a person types. The list is the
   one the item was opened from: that ferret's items from its chat, else the Inbox under the filter the item stands in, over every ferret (`lib/item-steps.ts`). The address is replaced, so Back is still the
   way out, and typed words stay with their item. Alone in its list an item has none; Answer quickly keeps its own count and arrows. An answer still goes on inside one ferret (`lib/next-item.ts`).
-- **Skip sends nothing** (it is the way back) and leaves the words in the box. **Not needed closes the item at the press** (the owner, 2026-12-27: "not needed == dismissed") and
+- **One ferret's items have ONE order** (`lib/ferret-order.ts`): what the machine did not take first, then the questions, then the Got its, in each the urgent ones first and then the one that waited longest, so a new
+  item goes behind (the owner, 2026-12-29: "it should always be a queue, and it should always be behind"). The item its chat opens at is number 1 of the count; the arrows, the item after an answer, the
+  press on its number and its lists ask the same function. The item he stands on never moves away under him: only its number may change.
+- **Skip sends nothing** and leaves the words in the box. In a ferret's chat it goes on to the next item, as in Answer quickly; from the Inbox it is the way back, and the X always is.
+- **The end of one ferret's items** is said over its chat's message box (`features/agenda/ferret-end.tsx`, decided in `features/deck/deck-end.ts` like every other end): "You skipped 2. Look at them again?" with
+  **Look again** and an X, which stays until he acts; else for eight seconds "Nothing more from Nova.", with "3 are put off. The next comes back at 4:00 PM today." and **Show them** when something is. It is about
+  that ferret, never about the inbox. Nothing is said while an item or a Request of that ferret waits, nor while its list is cut or not read. What he skipped is kept for this page load and this ferret only (`lib/ferret-pass.ts`).
+- **Not needed closes the item at the press** (the owner, 2026-12-27: "not needed == dismissed") and
   asks nothing first. One line says "Closed as not needed." with **Undo** for 8 seconds (`lib/not-needed.ts`): at the foot of the next item, right above its message box, so
   its arrows stay free; over a list or the chat at the top of the page.
   Until then the closing waits on this device (`features/outbox/held-answers.ts`): an Undo puts the item, its words and its picks back and the ferret never hears of it. A page that is
@@ -1931,11 +1938,12 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
   - **The end of the deck** (`features/deck/deck-end.ts`, `deck-end.tsx`, `use-deck-lap.ts`) says what is open and never says "empty" while one waits.
     SKIPPED left: "You skipped 3. Look at them again?" with one filled button, **Review skipped**, which starts the deck anew with those alone in the
     order they were shown (swipes and keys work there too), and a quiet **Later** that closes. A skip in the review asks the same question again;
-    a pass never starts by itself. Nothing skipped: "Your inbox is empty." and the way back, unless something else is open, then "All sorted." and
+    a pass never starts by itself. Nothing skipped: "Your inbox is empty." and the way back, unless something is put off (below) or open elsewhere, then "All sorted." and
     a line: items that are open in the list now and were not skipped in this pass are named as new ("2 new items came in while you sorted.") with
     **Sort the new ones** (quiet when Review skipped is also there; filled when it is alone). That covers items raised since, and an item answered or put off
     here that the list dropped and holds again (a Later fell due, something reopened it); an item only on its way out of the list is not counted.
-    Typed values stay in the list and are named. An item put off with Later is not open: a line says "3 come back later."; an Undo takes it back.
+    Typed values stay in the list and are named. An item under Later is not open, but the inbox is not "empty" either, whenever it was put there: the end says "3 are put off. The next comes back at 4:00 PM today."
+    with **Show them**, which opens the list under Later; the Inbox says the same line under "All done". An Undo takes it back.
     A refused answer comes again at the end of the pass, before the question.
   - **A swipe never answers.** Touch only (the gesture's `pointerType`, never the width: a mouse uses the buttons). **Left is Skip**:
     nothing is sent, the item stays open, the next item. **Right is Later**: the page's own snooze, sent at once, to tomorrow 9:00 in the

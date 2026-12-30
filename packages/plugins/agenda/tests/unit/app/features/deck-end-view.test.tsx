@@ -20,6 +20,7 @@ afterEach(async () => {
   resetSortPreferencesStore();
   await mounted?.unmount();
   mounted = null;
+  laterNow = [];
 });
 
 const choice = (n: number) => full(n, { type: 'choice', options: [{ label: 'Blue' }, { label: 'Red' }] });
@@ -54,6 +55,9 @@ function Host({ start, onClose, children }: { start: readonly AskRow[]; onClose:
 let table: ReturnType<typeof tableOf>;
 /** What the page says is open outside the deck's rows. */
 let elsewhereNow: Elsewhere | undefined;
+/** What the lists hold under Later, and whether the page was asked to show it. */
+let laterNow: readonly AskRow[] = [];
+let shownLater = 0;
 function HostDeck({
   rows,
   start,
@@ -67,6 +71,10 @@ function HostDeck({
     <Deck
       after={after}
       elsewhere={elsewhereNow}
+      later={laterNow}
+      onLater={() => {
+        shownLater += 1;
+      }}
       onClose={onClose}
       place="Inbox"
       rows={rows}
@@ -78,6 +86,7 @@ function HostDeck({
 
 const open = async (n: number, onClose: () => void = () => undefined, more = 0, elsewhere?: Elsewhere) => {
   elsewhereNow = elsewhere;
+  shownLater = 0;
   const world = askWorld();
   for (let each = 1; each <= n + more; each += 1) world.daemon.asks[`A${each}`] = choice(each);
   table = tableOf(world);
@@ -298,7 +307,33 @@ describe('the end of the deck: what is left open besides', () => {
     expect(card(root)).toBe('A1');
   });
 
-  it('says how many come back after a Later, which is not open; an Undo takes the line away', async () => {
+  it('is not empty while something is put off, also what was put off long before: that line is the end, with the press that shows it', async () => {
+    laterNow = [
+      row(8, { waiting: 'snoozed', snoozedUntil: new Date(Date.now() + 3_600_000).toISOString() }),
+      row(9, { waiting: 'snoozed', snoozedUntil: new Date(Date.now() + 90 * 3_600_000).toISOString() }),
+    ];
+    const root = await open(1);
+    await answer(root);
+    expect(done(root)?.querySelector('h2')?.textContent).toMatch(
+      /^2 are put off\. The next comes back at \d+:\d\d [AP]M (today|tomorrow)\.$/u,
+    );
+    expect(root.textContent).not.toContain('inbox is empty');
+    expect(done(root)?.textContent?.match(/put off/gu), 'said once').toHaveLength(1);
+    expect(labels(root)).toEqual(['Show them', 'Back to Inbox']);
+    await click(root, '[data-deck-show-later]');
+    expect(shownLater).toBe(1);
+  });
+
+  it('says it in a line of its own beside the question about the skipped ones', async () => {
+    laterNow = [row(8, { waiting: 'snoozed' })];
+    const root = await open(1);
+    await skipFrom(root);
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('You skipped 1. Look at it again?');
+    expect(done(root)?.querySelector('[data-deck-back]')?.textContent).toBe('1 is put off.');
+    expect(done(root)?.querySelectorAll('[data-variant="primary"]')).toHaveLength(1);
+  });
+
+  it('says when it comes back after a Later, which is not open; an Undo takes the line away', async () => {
     const restore = wide();
     try {
       const root = await open(1);
@@ -308,8 +343,10 @@ describe('the end of the deck: what is left open besides', () => {
           ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })),
       );
       await spin();
-      expect(done(root)?.querySelector('h2')?.textContent).toBe('Your inbox is empty.');
-      expect(done(root)?.textContent).toContain('1 comes back later.');
+      expect(done(root)?.querySelector('h2')?.textContent).toBe(
+        '1 is put off. It comes back at 9:00 AM tomorrow.',
+      );
+      expect(root.textContent).not.toContain('inbox is empty');
       await settle();
       await click(root, '[data-deck-undo-button]');
       await spin();

@@ -80,6 +80,15 @@ export const ferretQuery = (ferret: string): AskQuery => ({
   limit: AGENDA_FIRST_PAGE,
 });
 
+/** One ferret's open Requests: read only when its chat is about to say that nothing more waits. */
+export const ferretRequestsQuery = (ferret: string): AskQuery => ({
+  state: ['open'],
+  in: `ferret:${ferret}`,
+  requests: 'only',
+  sort: 'at',
+  limit: AGENDA_FIRST_PAGE,
+});
+
 /** The query string of a query, in a fixed key order so one query is always one held key. */
 const queryStringOf = (query: AskQuery): Readonly<Record<string, string>> => {
   const out: Record<string, string> = {};
