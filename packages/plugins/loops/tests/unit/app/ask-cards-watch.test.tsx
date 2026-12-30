@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { RequestBody, type RequestCard, viewerMoment } from '@ferretry/app';
-import { ensureDom, installManualClock, interact, mount, type Mounted, unseenFoot } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  allInSight,
+  installManualClock,
+  interact,
+  mount,
+  type Mounted,
+  unseenFoot,
+} from '@ferretry/app/testing';
 import { useState } from 'react';
 import { watchAskKey } from '../../../contract/ask-keys.ts';
 import { loopsAskRenderer } from '../../../app/features/ask-cards/renderer.tsx';
@@ -267,6 +275,7 @@ describe('the watch card of ask:loops', () => {
     // Unseen: the way to it and the answer that allows nothing.
     expect(await unseenFoot(card)).toEqual({ look: true, atOnce: ['Not needed'], other: [] });
     const clock = installManualClock();
+    const unsee = allInSight();
     try {
       const answered = () => {
         done += 1;
@@ -276,7 +285,8 @@ describe('the watch card of ask:loops', () => {
       const root = mounted.container;
       expect([root.querySelector('h3'), root.querySelector('.kt-panel')]).toEqual([null, null]);
       const approve = async () => {
-        await interact(() => clock.advance(2_000));
+        // It comes once the whole was in sight, and then it stands for a second.
+        for (let part = 0; part < 3; part += 1) await interact(() => clock.advance(1_000));
         await press(root, '[data-ask-approve]');
       };
       await approve();
@@ -286,6 +296,7 @@ describe('the watch card of ask:loops', () => {
       await approve();
       expect([sent(APPROVE).length, done]).toEqual([2, 1]);
     } finally {
+      unsee();
       clock.restore();
     }
   });

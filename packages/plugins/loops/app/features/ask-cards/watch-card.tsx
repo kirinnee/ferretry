@@ -56,7 +56,7 @@ const settledOf = (row: WatchRow): keyof typeof SETTLED | undefined =>
         : undefined;
 
 /** In a request the place draws the frame, and says the title. */
-const frameOf = (inRequest: boolean): string => `${inRequest ? 'fy-ask-card--bare' : 'kt-panel'} fy-ask-card`;
+const frameOf = (inRequest: boolean): string => [inRequest ? 'fy-ask-card--bare' : 'kt-panel', 'fy-ask-card'].join(' ');
 
 function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }): ReactNode {
   return (
