@@ -302,7 +302,7 @@ export default implementDaemon(manifest, {
       kernel.jobs.add({
         id,
         schedule,
-        run: async () => void (await topics.reopenPass(warn, undefined, undefined, resting)),
+        run: async () => void (await topics.reopenPass(warn, undefined, resting)),
       });
     // Archives a crash stopped before their second activity read (only rows still marked `verify_pending`): once at start, then on
     // the housekeeping lane under the Pacer like the retention work. One indexed read when nothing is marked.
