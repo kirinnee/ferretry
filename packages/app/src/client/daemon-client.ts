@@ -1331,8 +1331,9 @@ export class DaemonClient {
     // nothing is read or done without the step-up.
     if (unasked) this.#setUnasked(need);
     if (quiet || unasked) return answer;
-    // Today's step-up wait is NOT abortable (only the unlock is), so the step-up prompt takes no signal.
-    if (!(await this.#confirm(need, origin))) return answer;
+    // The step-up wait honours the caller's signal too: a caller that left (a page that went, a step skipped) is not waited for, and a
+    // prompt nobody waits for closes. (It was parity with the old router, which aborted only the unlock wait; no owner's word wanted it.)
+    if (!(await this.#confirm(need, origin, signal))) return answer;
     answer = await resend();
     const bound = this.#need(answer);
     // Admission may ask for the act before its handler can name the staged change. Confirm that stricter subject once.
@@ -1342,7 +1343,7 @@ export class DaemonClient {
       bound?.kind === 'step-up' &&
       bound.actId === need.actId &&
       bound.subject !== undefined &&
-      (await this.#confirm(bound, origin))
+      (await this.#confirm(bound, origin, signal))
     )
       return await resend();
     return answer;
@@ -1423,18 +1424,19 @@ export class DaemonClient {
   }
 
   /**
-   * The one prompt; a prompt that fails to open is a prompt not confirmed. THE UNLOCK WAIT alone honours the caller's
-   * own signal (today's `untilAborted`, `relay-carrier.ts`; the step-up wait is not abortable): a background read parked behind a prompt for a machine that is not
-   * on screen, whose caller stopped waiting (its deadline, an unmount), gets its refusal back as "not confirmed"
-   * rather than staying parked behind a prompt nobody is going to answer for it. The prompt itself is the
-   * handler's and stays; only this caller leaves it.
+   * The one prompt; a prompt that fails to open is a prompt not confirmed. The wait honours the caller's own signal (`untilAborted`,
+   * `relay-carrier.ts`): a request whose caller stopped waiting (its deadline, an unmount, a step skipped) gets its refusal back as
+   * "not confirmed" rather than staying parked behind a prompt nobody is going to answer for it. The handler is told the signal too: a
+   * STEP-UP prompt lets that request leave and closes when none is left; the unlock's list of locked machines keeps its entry.
+   * A send limit that aborts a request leaves the step-up prompt the same way; the unlock keeps its window (it is given no signal).
    */
   async #confirm(need: PasskeyNeed, origin: PromptOrigin, signal?: AbortSignal): Promise<boolean> {
     const passkey = this.#passkey;
     if (passkey === undefined || this.#stopped) return false;
     let confirmed: boolean;
     try {
-      confirmed = (await untilAborted(passkey.handler.confirm(passkey.daemon, need, origin), signal, false)) === true;
+      confirmed =
+        (await untilAborted(passkey.handler.confirm(passkey.daemon, need, origin, signal), signal, false)) === true;
     } catch {
       confirmed = false;
     }
