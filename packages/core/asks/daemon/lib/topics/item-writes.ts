@@ -465,7 +465,7 @@ async function askedBefore(
 
 /** What a stored item asked, in words: an item of before kept it by itself. */
 const needOfStored = (stored: Pick<StoredAgenda, 'whereWeAre' | 'page'>): string | undefined =>
-  stored.page?.overview === undefined ? stored.page?.need : needOf(stored.whereWeAre);
+  stored.page?.overview === undefined ? stored.page?.need : needOf(stored.whereWeAre, stored.page.type);
 
 /** Whether `now` stands as it was and the ferret did not say that it still holds. */
 const saysTheSame = (unchanged: readonly string[], claimed: readonly string[]): boolean =>

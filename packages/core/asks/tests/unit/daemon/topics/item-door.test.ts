@@ -657,6 +657,37 @@ describe('the checks a ferret meets (checks on)', () => {
     expect((await put({}, named)).status).toBe(200);
   });
 
+  test('a choice that ends with the line "You asked:" is the same question after he answered it: the same words again are sent back', async () => {
+    const topic = await makeTopic('Asked again shed');
+    const asked = todo(topic.id, {
+      type: 'choice',
+      steps: undefined,
+      options: [{ label: 'Green' }, { label: 'Grey' }],
+      recommended: 'Green',
+      why: 'It fits the garden.',
+      need: 'You asked: can it do X?',
+    });
+    const made = await makeItem(topic.id, asked);
+    const before = await read(made.id);
+    expect(
+      (
+        await send('POST', `/v1/agendas/${made.id}/answer`, human, {
+          etag: before.etag,
+          reply: { type: 'choice', choice: 'green' },
+        })
+      ).status,
+    ).toBe(200);
+    const again = await send(
+      'PUT',
+      `/v1/agendas/${made.id}`,
+      agentIn(LEAD),
+      { etag: (await read(made.id)).etag, item: { ...asked, where: 'The base is level, and dry.' } },
+      { strict: true },
+    );
+    expect(again.status).toBe(400);
+    expect((jsonBody(again) as { error: string }).error).toContain('the owner already answered this');
+  });
+
   test('finished: the lines over it stay, and the result is all of "Now"', async () => {
     const topic = await makeTopic('Based shed');
     const made = await makeItem(topic.id);
