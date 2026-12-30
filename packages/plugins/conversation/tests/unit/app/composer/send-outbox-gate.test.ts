@@ -193,7 +193,7 @@ describe('a second outbox over the same storage leaves an entry that is still pr
     await two.outbox.load();
     await two.outbox.drainAll();
     expect(second.bodies).toEqual([]);
-    two.advance(11_000);
+    two.advance(3_100);
     await two.outbox.drainAll();
     expect(second.bodies.map(body => body.message)).toEqual(['orphan']);
   });
@@ -248,5 +248,121 @@ describe('a second outbox drains what the preparer left in storage, not the copy
     await two.outbox.drainAll();
     expect(second.bodies).toEqual([]);
     expect(two.outbox.snapshot()).toEqual([]);
+  });
+});
+
+describe('what a page closed right after Enter left behind', () => {
+  const passed = { generation: 'g', epoch: 4, texts: ['Hel', 'Hello', 'Hello you'], remove: ['photo'] };
+  /** One page pressed Enter and went before its last edits were answered; the next page is `two`. */
+  const reopened = async (
+    draft: OutboxSender['draft'],
+    more: { readonly timers?: (run: () => void, ms: number) => unknown } = {},
+  ) => {
+    const backend = new MemoryOutboxBackend();
+    outboxOf(machine().sender, backend).outbox.start({
+      daemonId: 'd',
+      ferretId: 's',
+      message: 'Hello you',
+      sharedDraft: new Promise<never>(() => undefined),
+      passed,
+    });
+    await tick();
+    const m = machine();
+    const sender: OutboxSender = { ...m.sender, ...(draft === undefined ? {} : { draft }) };
+    const two = outboxOf(sender, backend, more.timers === undefined ? undefined : { set: more.timers });
+    await two.outbox.load();
+    return { ...two, bodies: m.bodies };
+  };
+  const stands = (text: string, change: object = {}) => ({ generation: 'g', epoch: 4, rev: 9, text, ...change });
+  const left = async (draft: OutboxSender['draft']) => {
+    const page = await reopened(draft);
+    page.advance(3_100);
+    await page.outbox.drainAll();
+    expect(page.bodies.map(body => body.message)).toEqual(['Hello you']);
+    return page.bodies[0]?.sharedDraft;
+  };
+
+  test('the piece of the sent words the draft still holds goes out with the message', async () => {
+    const asked: unknown[] = [];
+    const clear = await left(async (...args) => {
+      asked.push(args);
+      return stands('Hello');
+    });
+    expect(clear).toEqual({ generation: 'g', epoch: 4, base: 9, text: [-5], remove: ['photo'] } as never);
+    expect(asked).toEqual([['s', undefined]]);
+  });
+
+  test('words somebody wrote since stay, here or on another device, and the message still goes', async () => {
+    expect(await left(async () => stands('Hello, and one more thing'))).toBeUndefined();
+    expect(await left(async () => stands('Hello', { epoch: 5 }))).toBeUndefined();
+    expect(await left(async () => stands('Hello', { generation: 'after a restart' }))).toBeUndefined();
+    expect(await left(async () => stands(''))).toBeUndefined();
+  });
+
+  test('a draft that cannot be read never holds the message back', async () => {
+    expect(
+      await left(async () => {
+        throw new Error('no answer');
+      }),
+    ).toBeUndefined();
+    expect(await left(undefined)).toBeUndefined();
+  });
+
+  test('the page that made the message never asks: its own box takes the words out', async () => {
+    const asked: string[] = [];
+    const m = machine();
+    const { outbox } = outboxOf({
+      ...m.sender,
+      draft: async ferret => {
+        asked.push(ferret);
+        return stands('Hello');
+      },
+    });
+    await outbox.start({
+      daemonId: 'd',
+      ferretId: 's',
+      message: 'Hello you',
+      sharedDraft: Promise.resolve(undefined),
+      passed,
+    }).result;
+    expect(m.bodies.map(body => body.sharedDraft)).toEqual([undefined]);
+    expect(asked).toEqual([]);
+  });
+
+  test('a clear that came in time is the one that goes, and nothing else is kept with it', async () => {
+    const backend = new MemoryOutboxBackend();
+    const { outbox } = outboxOf(
+      { send: async () => await new Promise(() => undefined), upload: async () => 'x' },
+      backend,
+    );
+    outbox.start({
+      daemonId: 'd',
+      ferretId: 's',
+      message: 'Hello you',
+      sharedDraft: Promise.resolve(clearOf(3)),
+      passed,
+    });
+    await tick();
+    await tick();
+    const [row] = await backend.all();
+    expect(row?.sharedDraft).toMatchObject({ base: 3 });
+    expect(row?.passed).toBeUndefined();
+  });
+
+  test('the next page looks again right when the hold ends, not at a random moment after it', async () => {
+    const waits: { run: () => void; ms: number }[] = [];
+    const page = await reopened(undefined, { timers: (run, ms) => waits.push({ run, ms }) });
+    page.advance(1_000);
+    await page.outbox.drainAll();
+    await tick();
+    expect(page.bodies).toEqual([]);
+    const last = waits.at(-1);
+    expect(last?.ms).toBeGreaterThan(0);
+    expect(last?.ms).toBeLessThanOrEqual(3_000);
+    page.advance(last?.ms ?? 0);
+    last?.run();
+    await tick();
+    await tick();
+    expect(page.bodies.map(body => body.message)).toEqual(['Hello you']);
   });
 });

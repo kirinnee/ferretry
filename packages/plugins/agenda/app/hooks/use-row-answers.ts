@@ -75,7 +75,7 @@ export function useRowAnswers({
       const posted =
         ask !== undefined
           ? runtime.answers.post(daemon, row, { route: 'act', body: ask.body('') })
-          : runtime.answers.reply(daemon, row, { etag: round?.etag ?? '' }, round?.reply ?? { type: 'got-it' });
+          : runtime.answers.reply(daemon, row, round?.round ?? { etag: '' }, round?.reply ?? { type: 'got-it' });
       posted
         .then(({ outcome }) => outcome)
         .catch(() => undefined)

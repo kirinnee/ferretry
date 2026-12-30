@@ -104,3 +104,4 @@
 # deleted-agent-leaves-its-home (what a deletion takes and what it leaves): the whole file alone on a test server, the mean of two runs (18.2 and 17.9 s; Dec 29): one real
 # daemon, two restarts, so not a sit-heavy file. The first GitHub round replaces it.
 18.0	packages/plugins/runtimes/tests/sit/deleted-agent-leaves-its-home.sit.test.ts
+30.0	packages/plugins/codex/tests/sit/model-list.test.ts

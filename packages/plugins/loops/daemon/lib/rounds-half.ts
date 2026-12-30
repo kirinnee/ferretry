@@ -3,6 +3,7 @@
  * its jobs, the routes and what the Board is told of a loop. Off, none of it exists: a run left from before stands still with every
  * row kept, and goes on when loops are switched on again.
  */
+import type { PlacesApi } from '@ferretry/core-asks/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
@@ -37,6 +38,7 @@ export function buildRoundsHalf(input: {
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
   readonly runtimes: () => RuntimesApi | undefined;
+  readonly places: () => PlacesApi | undefined;
 }): RoundsHalf {
   const { kernel, db, ferrets } = input;
   const definitions = buildDefinitions({ kernel, db, ferrets });
