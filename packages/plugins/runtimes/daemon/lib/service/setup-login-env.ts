@@ -96,6 +96,49 @@ function loginEnvSentences(label: string, login: string, outcome: LoginEnvImport
   ];
 }
 
+const addOf = (login: PlannedLogin): Parameters<FleetCatalogServiceDeps['loginChanges']['stage']>[0] => ({
+  kind: 'login.add',
+  id: login.id,
+  harness: harnessKey(login.harness),
+  store: login.store as 'host' | 'ferretry' | 'environment',
+  ...(login.label === undefined ? {} : { label: login.label }),
+  ...(login.preset === undefined ? {} : { preset: login.preset }),
+  ...(login.halves === undefined ? {} : { halves: login.halves.map(harnessKey) }),
+  ...(login.env === undefined ? {} : { env: login.env }),
+  ...(login.cloudCredential === undefined ? {} : { cloudCredential: login.cloudCredential }),
+});
+
+/** The planned logins Logins does not have yet. */
+async function missingLogins(
+  { credentials }: Pick<FleetCatalogServiceDeps, 'credentials'>,
+  wanted: readonly PlannedLogin[],
+): Promise<readonly PlannedLogin[]> {
+  const have = new Set((await credentials.list()).logins.map(login => String(login.id)));
+  return wanted.filter(login => !have.has(login.id));
+}
+
+/**
+ * Asks Logins about each login of variables this plan makes, and holds nothing: staged, then given back. Before any key is filed, so what
+ * Logins refuses is said with nothing written.
+ */
+export async function lookAtLogins(
+  catalog: Pick<FleetCatalogServiceDeps, 'credentials' | 'loginChanges'>,
+  plan: LoginEnvPlan,
+): Promise<void> {
+  const wanted = (plan.newLogins ?? []).filter(login => login.store === 'environment');
+  if (wanted.length === 0) return;
+  for (const login of await missingLogins(catalog, wanted)) {
+    try {
+      await catalog.loginChanges.discard((await catalog.loginChanges.stage(addOf(login))).id);
+    } catch (error) {
+      throw new FleetCatalogRefusal(
+        'fleet_change_refused',
+        `Logins would not take the login ${login.id}: ${errorMessage(error)}. Nothing was changed.`,
+      );
+    }
+  }
+}
+
 /**
  * Creates each login this import plans that Logins does not have yet (`login.add`, staged and applied through Logins' own
  * change port: its schema, its refusals, its events). One that already exists is left as it is. A refusal stops the apply
@@ -127,17 +170,7 @@ export async function createLogins(
       );
     let staged: Awaited<ReturnType<typeof loginChanges.stage>>;
     try {
-      staged = await loginChanges.stage({
-        kind: 'login.add',
-        id: login.id,
-        harness: harnessKey(login.harness),
-        store: login.store as 'host' | 'ferretry' | 'environment',
-        ...(login.label === undefined ? {} : { label: login.label }),
-        ...(login.preset === undefined ? {} : { preset: login.preset }),
-        ...(login.halves === undefined ? {} : { halves: login.halves.map(harnessKey) }),
-        ...(login.env === undefined ? {} : { env: login.env }),
-        ...(login.cloudCredential === undefined ? {} : { cloudCredential: login.cloudCredential }),
-      });
+      staged = await loginChanges.stage(addOf(login));
     } catch (error) {
       throw refused(error);
     }

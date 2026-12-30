@@ -645,8 +645,12 @@ export class FleetSetupService {
       execute: async (change, caller) => await this.#execute(change, await this.#composeImport(change), caller),
     },
     clone: {
-      describe: async (change, caller) =>
-        await this.#describe(change, await this.#composeClone(change, caller, 'describe')),
+      describe: async (change, caller) => {
+        const composed = await this.#composeClone(change, caller, 'describe');
+        // Asked at the look as well: a copy that would be refused is never offered to be confirmed.
+        assertMayFileSecrets(composed, caller, 'describe');
+        return await this.#describe(change, composed);
+      },
       execute: async (change, caller) =>
         await this.#execute(change, await this.#composeClone(change, caller, 'apply'), caller),
     },

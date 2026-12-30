@@ -716,11 +716,13 @@ when a stored list differs from the one before it.
   `modelCatalogRates`; the hosted app deploys before any release does, so this is a stale tab — reload it.
 - **Bedrock ids are the US inference profiles** (`us.anthropic.…`), so the shipped list is read only by a login
   whose own `AWS_REGION` is an American one. A login that says another region, or none (its AWS profile's region
-  counts then, and nobody reads that here), gets no list and no pinned names: Claude Code picks the names of its own
-  region. To offer a list there, write the `eu.`, `au.`, `jp.` or `global.` ids in
+  counts then, and nobody reads that here), is offered `opus`, `sonnet` and `haiku` and no pinned names: Claude Code
+  itself turns those into the models of its own region, or into the ones the person's `ANTHROPIC_DEFAULT_OPUS_MODEL`
+  and its like name. A full name the person wrote stands. To offer a list there, write the `eu.`, `au.`, `jp.` or `global.` ids in
   `config/models/amazon-bedrock.yaml`.
 - **Vercel's ids are those of its `/claude-code` address** (`claude-code/anthropic/…`). A login whose address is Vercel's
-  plain one gets no list and no pinned names either: that address is not documented to know the prefix.
+  plain one is offered the same three family names, and no pinned names either: that address is not documented to know
+  the prefix.
 
 ## Third-party ids in a model set
 

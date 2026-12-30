@@ -13,7 +13,6 @@ import { NO_STARTERS } from '../models/catalog.ts';
 import {
   type Candidate,
   credentialOf,
-  firstVariables,
   runsOnLabel,
   EMPTY_IMPORT_RECORD,
   freeName,
@@ -494,11 +493,7 @@ export function planImport(scans: readonly HostHarnessScan[], options: ImportOpt
     if (skillsOnly) continue;
     const scan = scans.find(each => each.harness === harness) as HostHarnessScan;
     const runsOn = harvestOf(harness)?.runsOn;
-    const wanted = credentialOf(
-      harness,
-      scan.login,
-      runsOn === undefined ? undefined : firstVariables(runsOn, harvestOf(harness)?.loginEnv, options.providers ?? []),
-    );
+    const wanted = credentialOf(harness, scan.login, harvestOf(harness)?.firstVariables);
     const reuse =
       wanted.store === 'host'
         ? Object.entries(existing?.credentials ?? {}).find(

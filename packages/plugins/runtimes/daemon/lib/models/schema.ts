@@ -55,6 +55,17 @@ export const CLAUDE_OWN_CATALOGS: ReadonlySet<string> = new Set([
   'google-vertex',
 ]);
 
+/** The families of Claude's models that Claude Code takes as a name of their own, wherever it goes. */
+export const CLAUDE_FAMILIES = {
+  opus: { label: 'Opus', tier: 'best' },
+  sonnet: { label: 'Sonnet', tier: 'balanced' },
+  haiku: { label: 'Haiku', tier: 'fast' },
+} as const satisfies Readonly<Record<string, { readonly label: string; readonly tier: ModelTier }>>;
+
+/** The family a model of Claude's is of, by its name (`us.anthropic.claude-opus-5-6`), or `undefined`. */
+export const familyOf = (id: string): keyof typeof CLAUDE_FAMILIES | undefined =>
+  /(?:^|[/.])claude-(opus|sonnet|haiku)-/iu.exec(id)?.[1]?.toLowerCase() as keyof typeof CLAUDE_FAMILIES | undefined;
+
 /** A slot's value without its context suffix: the catalog id it names. */
 export const slotModelId = (value: string): string => value.replace(/\[[^\]]*\]$/u, '');
 
@@ -62,6 +73,11 @@ export const slotModelId = (value: string): string => value.replace(/\[[^\]]*\]$
 export interface ModelCatalog extends ModelCatalogFile {
   readonly id: string;
   readonly origin: 'built-in' | 'published' | 'file';
+  /**
+   * Its models are Claude Code's own family names (`opus`), which Claude Code turns into a model of wherever the login goes: what stands in
+   * for a list whose names cannot be used there (`./catalog.ts`).
+   */
+  readonly byFamily?: true;
 }
 
 /** The half a runtime of `harness` reads, when the catalog has one. */

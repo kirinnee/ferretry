@@ -17,6 +17,7 @@ import type { CallerGovernance, GrantRefusal } from '@ferretry/core-gate/contrac
 import { ApiError } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
+import { LoginChangeError } from '@ferretry/plugin-logins/contract';
 import { fakeLoginChanges } from '@ferretry/plugin-logins/contract/testing';
 import {
   type AccountChange,
@@ -3992,12 +3993,24 @@ describe('the clone.import executor, what another plugin owns', () => {
       AccountChange,
       { kind: 'clone.import' }
     >;
+    const looked = await catalogRefusal(
+      service.executors.clone.describe(change, remoteWith('not-granted')),
+      'fleet_change_refused',
+    );
     await service.executors.clone.describe(change, MACHINE);
     const refused = await catalogRefusal(
       service.executors.clone.execute(change, remoteWith('not-granted')),
       'fleet_change_refused',
     );
-    should(refused.message).containEql('may not add secrets');
+    for (const { message } of [looked, refused])
+      should(message).equal(
+        'this device may not change what uses the secret store, so a login that uses a saved key cannot be made from it; nothing was changed',
+      );
+    const locked = await catalogRefusal(
+      service.executors.clone.execute(change, remoteWith('step-up-required')),
+      'fleet_change_refused',
+    );
+    should(locked.message).startWith('making a login that uses a saved key from this device needs a passkey');
     should(changes.staged).eql([]);
     should(applied).have.length(0);
   });
@@ -5107,7 +5120,7 @@ it('makes no login that is bound to a key for a device that may not touch secret
     w.service.executors.setup.describe(change, remoteWith('not-granted')),
     'fleet_change_refused',
   );
-  should(looked.message).containEql('may not add secrets');
+  should(looked.message).containEql('a login that uses a saved key cannot be made from it');
   await w.service.executors.setup.describe(change, MACHINE);
   for (const standing of ['not-granted', 'step-up-required'] as const)
     await catalogRefusal(w.service.executors.setup.execute(change, remoteWith(standing)), 'fleet_change_refused');
@@ -5117,6 +5130,32 @@ it('makes no login that is bound to a key for a device that may not touch secret
   // The owner may.
   should((await importOnce(w.service, change)).summary).containEql('Reused from an earlier import: ANTHROPIC_API_KEY.');
   should(changes.staged).have.length(made + 1);
+});
+
+it('files no key for a login that Logins would not take', async () => {
+  const changes = fakeLoginChanges();
+  const w = world({ catalog: { loginChanges: changes } });
+  w.state.emails = async () => [];
+  w.state.scans = [
+    claudeScan({
+      settings: {
+        kind: 'text',
+        source: '/person/.claude/settings.json',
+        text: JSON.stringify({
+          env: { ANTHROPIC_BASE_URL: 'https://gate.example.test', ANTHROPIC_API_KEY: SECRET_VALUE },
+        }),
+        bytes: 80,
+      },
+    }),
+    codexScan(),
+  ];
+  changes.refuseStage(new LoginChangeError('login_change_refused', 'not like this'));
+  const change = IMPORT();
+  await w.service.executors.setup.describe(change, MACHINE);
+  const refused = await catalogRefusal(w.service.executors.setup.execute(change, MACHINE), 'fleet_change_refused');
+  should(refused.message).equal('Logins would not take the login claude-gateway: not like this. Nothing was changed.');
+  should(w.secrets.size).equal(0);
+  should(w.applied).have.length(0);
 });
 
 it('binds a reused Vault key to the login on retry', async () => {

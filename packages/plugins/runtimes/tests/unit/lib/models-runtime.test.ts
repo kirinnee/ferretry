@@ -5,7 +5,7 @@ import { type AccountModelDocument, parseAccountModel } from '../../../daemon/li
 import { resolveProfile } from '../../../daemon/lib/account/layering.ts';
 import type { Instant } from '@ferretry/std';
 import { loginModelCatalog } from '../../../daemon/lib/models/catalog.ts';
-import { ownModelsOf, runtimeModels } from '../../../daemon/lib/models/runtime.ts';
+import { launchModelsOf, noModelReason, ownModelsOf, runtimeModels } from '../../../daemon/lib/models/runtime.ts';
 import type { ModelCatalog } from '../../../daemon/lib/models/schema.ts';
 import { builtInModelCatalogs, builtInPresets } from './fixtures/built-ins.ts';
 
@@ -466,7 +466,7 @@ describe('a list whose names carry a geography', () => {
       sources(catalog),
     ).catalog;
 
-  it('should be read by a login that says an American region, and by no other', () => {
+  it('should be read by a login that says an American region; any other gets the family names Claude Code knows itself', () => {
     for (const region of ['us-east-1', 'us-west-2']) should(read({ AWS_REGION: region })?.id).equal('bedrock');
     // Another region, the government's own, one kept in the secret store, or the profile's own that nobody read.
     const others: readonly (Record<string, string> | undefined)[] = [
@@ -476,7 +476,102 @@ describe('a list whose names carry a geography', () => {
       { AWS_PROFILE: 'acme' },
       undefined,
     ];
-    for (const env of others) should(read(env)).equal(undefined);
+    for (const env of others) {
+      const list = read(env);
+      should(list?.byFamily).equal(true);
+      should(list?.claude?.models.map(model => [model.id, model.default])).eql([
+        ['opus', true],
+        ['sonnet', false],
+        ['haiku', false],
+      ]);
+      should(JSON.stringify(list)).not.containEql('us.anthropic');
+    }
+  });
+
+  it('should start on the family of the list’s own first model, and give a tool without families none', () => {
+    const sonnet = american('bedrock');
+    sonnet.claude.models[0] = { ...sonnet.claude.models[0], id: 'us.anthropic.claude-sonnet-5-5' } as never;
+    const other = american('bedrock');
+    other.claude.models[0] = { ...other.claude.models[0], id: 'us.maker.one' } as never;
+    const first = (catalog: object) => read({}, catalog)?.claude?.models.find(model => model.default)?.id;
+    should(first(sonnet)).equal('sonnet');
+    should(first(other)).equal('opus');
+    const { claude, ...rest } = american('bedrock');
+    should(read({}, { ...rest, codex: { models: claude.models } })).equal(undefined);
+  });
+
+  describe('a login it is no use to still starts', () => {
+    const SOURCES = { catalogs: CATALOGS, presets: PRESETS };
+    const BEDROCK = { store: 'environment', harness: 'claude', preset: 'amazon-bedrock' } as const;
+    const OWN_OPUS = 'eu.anthropic.claude-opus-5-5';
+    const LOGINS = {
+      'Bedrock elsewhere, with a model of the person’s own': {
+        ...BEDROCK,
+        env: { CLAUDE_CODE_USE_BEDROCK: '1', AWS_REGION: 'eu-west-1', ANTHROPIC_DEFAULT_OPUS_MODEL: OWN_OPUS },
+      },
+      'Bedrock with a profile and no region': {
+        ...BEDROCK,
+        env: { CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'acme' },
+      },
+      'Vercel at its plain address': {
+        store: 'environment',
+        harness: 'claude',
+        preset: 'vercel-ai-gateway',
+        env: { ANTHROPIC_BASE_URL: 'https://ai-gateway.vercel.sh', ANTHROPIC_AUTH_TOKEN: '${secret:VERCEL}' },
+      },
+    } as const;
+    const set = (id: string, name = 'claude') =>
+      ({
+        source: 'model-set',
+        layer: {
+          reference: `modelSets/${name}`,
+          componentKind: 'modelSets',
+          name,
+          origin: `modelSets/${name}`,
+          via: [],
+        },
+        models: [{ id, available: true }],
+        declaredDefault: id,
+        default: id,
+        fellBack: false,
+        noneAvailable: false,
+      }) as const;
+
+    for (const [what, login] of Object.entries(LOGINS))
+      it(`${what}: whatever its profile says of a model, and with no name of the list pinned`, () => {
+        const list = loginModelCatalog(login, 'claude', SOURCES);
+        for (const modelSet of [undefined, { source: 'harness-default' } as const, set('claude-opus-5-6')]) {
+          should(noModelReason(modelSet, 'claude', login, SOURCES)).equal(undefined);
+          const now = runtimeModels({ harness: 'claude', modelSet, ...list });
+          should(now.default).equal('opus');
+          should(now.env).eql({});
+        }
+      });
+
+    it('on the model the person names: in their settings, in a set of their own, in a variable', () => {
+      const login = LOGINS['Bedrock with a profile and no region'];
+      const list = loginModelCatalog(login, 'claude', SOURCES);
+      const start = (more: Partial<Parameters<typeof runtimeModels>[0]>) =>
+        runtimeModels({ harness: 'claude', modelSet: undefined, ...list, ...more }).default;
+      should(start({ settingsModel: 'sonnet' })).equal('sonnet');
+      // The set Ferretry ships is nobody's choice.
+      should(start({ settingsModel: 'haiku', modelSet: set('claude-opus-5-6', 'ferretry-claude') })).equal('haiku');
+      should(start({ modelSet: set(OWN_OPUS, 'mine') })).equal(OWN_OPUS);
+      should(start({ modelSet: set('claude-sonnet-5-5', 'mine') })).equal('sonnet');
+      should(start({ settingsModel: 'haiku', fixedModel: OWN_OPUS })).equal(OWN_OPUS);
+      // Something fixes it that cannot be read here.
+      should(start({ settingsModel: 'haiku', fixedModel: null })).equal('opus');
+    });
+
+    it('and no model it was pinned to before is called gone', () => {
+      const launch = launchModelsOf(
+        LOGINS['Bedrock with a profile and no region'],
+        'claude',
+        SOURCES,
+        'claude-opus-5-6',
+      );
+      should(launch).eql({ model: 'opus', offered: undefined });
+    });
   });
 
   it('should be read at the address whose names it holds, and at no other of that gateway', () => {
@@ -485,7 +580,7 @@ describe('a list whose names carry a geography', () => {
     for (const at of ['https://ai-gateway.example/claude-code', 'https://ai-gateway.example/claude-code/'])
       should(read({ ANTHROPIC_BASE_URL: at }, vercel)?.id).equal('vercel');
     should(read({}, vercel)?.id).equal('vercel');
-    should(read({ ANTHROPIC_BASE_URL: 'https://ai-gateway.example' }, vercel)).equal(undefined);
+    should(read({ ANTHROPIC_BASE_URL: 'https://ai-gateway.example' }, vercel)?.byFamily).equal(true);
     // Any other list is read wherever its login goes.
     const other = american('other');
     other.claude.models[0] = { ...other.claude.models[0], id: 'glm-5' } as never;
@@ -495,6 +590,6 @@ describe('a list whose names carry a geography', () => {
   it('should be read everywhere once its names are the owner’s own', () => {
     const european = american('bedrock');
     european.claude.models[0] = { ...european.claude.models[0], id: 'eu.anthropic.claude-opus-5-5' } as never;
-    should(read({ AWS_REGION: 'eu-west-1' }, european)?.id).equal('bedrock');
+    should(read({ AWS_REGION: 'eu-west-1' }, european)).eql(european);
   });
 });

@@ -1679,6 +1679,52 @@ describe('materialiseFleet', () => {
       should(wrapperOf(gone, 'claude-default')).containEql('no longer offered');
     });
 
+    it('should publish a runtime that can start where the login’s own list cannot be used, also right after an update', () => {
+      // Arrange — a profile that names no model, on a login whose region or address the shipped names are not for
+      const own = 'eu.anthropic.claude-opus-5-5';
+      const logins = [
+        [
+          'amazon-bedrock',
+          { CLAUDE_CODE_USE_BEDROCK: '1', AWS_REGION: 'eu-west-1', ANTHROPIC_DEFAULT_OPUS_MODEL: own },
+        ],
+        ['amazon-bedrock', { CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'acme' }],
+        [
+          'vercel-ai-gateway',
+          { ANTHROPIC_BASE_URL: 'https://ai-gateway.vercel.sh', ANTHROPIC_AUTH_TOKEN: '${secret:V}' },
+        ],
+      ] as const;
+      const on = (preset: string, env: Record<string, string>) =>
+        modelOf({
+          credentials: { 'claude-you': { harness: 'claude', store: 'environment', preset, env } },
+          components: { ...COMPONENTS, instructions: { mine: { text: 'Be kind.' } } } as never,
+          profiles: { default: { layers: ['instructions/mine'] } },
+          runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default' } },
+        });
+      for (const [preset, env] of logins) {
+        // The row an older version published: the shipped list, with its names pinned.
+        const { AWS_REGION: _region, ANTHROPIC_BASE_URL: _address, ...rest } = env as Record<string, string>;
+        const there = preset === 'amazon-bedrock' ? { ...rest, AWS_REGION: 'us-east-1' } : rest;
+        const last = plan(on(preset, there), { modelCatalogs: sources }).manifest;
+        should(last.accounts[0]?.defaultModel).match(/^(?:us\.|claude-code\/)/u);
+        for (const before of [undefined, last]) {
+          // Act
+          const now = plan(on(preset, env), {
+            modelCatalogs: sources,
+            ...(before === undefined ? {} : { last: before }),
+          });
+
+          // Assert
+          const row = now.manifest.accounts[0];
+          should(row).match({ available: true, unavailableReason: null, defaultModel: 'opus' });
+          should(wrapperOf(now, 'claude-default')).containEql("'--model' 'opus'");
+          should(wrapperOf(now, 'claude-default')).not.match(/us\.anthropic|claude-code\/anthropic/u);
+          should(row?.launchEnv?.ANTHROPIC_DEFAULT_OPUS_MODEL).equal(
+            'ANTHROPIC_DEFAULT_OPUS_MODEL' in env ? own : undefined,
+          );
+        }
+      }
+    });
+
     it('should judge the shipped set by the login’s own list, not by the model the last row ran on', () => {
       // Arrange — the profile holds the set Ferretry ships (one model: the default of Claude’s list) and the person’s settings name Haiku
       const starter = starterModelsOf(sources).claude as string;

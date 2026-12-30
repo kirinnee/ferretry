@@ -1,6 +1,6 @@
 import type { WriteNotes } from './apply-ledger.ts';
 import { type ExecutorCaller, type FleetCatalogServiceDeps } from './catalog-service.ts';
-import { createLogins, type LoginEnvPlan } from './setup-login-env.ts';
+import { createLogins, type LoginEnvPlan, lookAtLogins } from './setup-login-env.ts';
 import { assertMayFileSecrets, fileSecrets, type FiledSecret } from './setup-secrets.ts';
 
 /**
@@ -21,6 +21,8 @@ export async function writeVaultAndLogins(
   // The Vault is written first: the caller's right to write it is settled before the first write.
   assertMayFileSecrets(composed, caller, 'apply');
   caller?.live?.();
+  // Logins is asked before a key is filed: a login it would refuse stops the import with nothing written at all.
+  if (composed.secrets.length > 0) await lookAtLogins(deps.catalog, composed);
   await fileSecrets(
     deps.put,
     composed.secrets,

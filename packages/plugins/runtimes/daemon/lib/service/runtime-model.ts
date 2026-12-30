@@ -36,6 +36,8 @@ export function unknownModelSentence(
     return `${model} is a ${displayNameOf(own)} model, and this runtime runs ${tool}.`;
   if (sources === undefined) return undefined;
   const read = loginModelCatalog(credential, harness, sources);
+  // Family names stand in for a list nobody here can read: any other name is the person's to know.
+  if (read.catalog?.byFamily === true) return undefined;
   const found = runtimeModels({ harness, modelSet: undefined, ...read });
   const offers = (id: string): boolean => found.models.some(entry => entry.id === id);
   // On Claude's own list a name may carry a `[1m]` its row does not; every other company's names are matched exactly.

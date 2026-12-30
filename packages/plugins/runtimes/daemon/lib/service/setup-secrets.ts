@@ -18,7 +18,12 @@ export interface FiledSecret {
  * Why this caller may not add secrets to the Vault, in words, or `undefined` when it may (or only needs a passkey the preview
  * does not ask for yet). `fleet.configure` on the route does not stand in for `secrets.configure`; no standing fails closed.
  */
-function secretsRefusal(governance: CallerGovernance | undefined, stage: 'describe' | 'apply'): string | undefined {
+function secretsRefusal(
+  governance: CallerGovernance | undefined,
+  stage: 'describe' | 'apply',
+  /** Keys to file, or only a login that spends one that is filed already (a copy from another machine files none). */
+  what: 'files' | 'binds',
+): string | undefined {
   if (governance === undefined)
     return 'this daemon could not check whether this caller may add secrets, which is a daemon bug (update it: fy update)';
   const decision = governance.decide(cap('secrets', 'configure'));
@@ -26,7 +31,9 @@ function secretsRefusal(governance: CallerGovernance | undefined, stage: 'descri
   if (decision.refusal === 'step-up-required')
     return stage === 'describe'
       ? undefined
-      : 'adding secrets from this device needs a passkey confirmation; unlock this machine and apply again';
+      : `${what === 'files' ? 'adding secrets' : 'making a login that uses a saved key'} from this device needs a passkey confirmation; unlock this machine and apply again`;
+  if (what === 'binds')
+    return 'this device may not change what uses the secret store, so a login that uses a saved key cannot be made from it';
   return 'this device may not add secrets to the secret store, so the keys found in your Claude Code or Codex settings cannot be imported from it';
 }
 
@@ -44,7 +51,7 @@ export function assertMayFileSecrets(
     Object.values(env).some(value => secretReferencesIn(value).length > 0),
   );
   if (secrets.length === 0 && !binds) return;
-  const why = secretsRefusal(caller?.governance, stage);
+  const why = secretsRefusal(caller?.governance, stage, secrets.length > 0 ? 'files' : 'binds');
   if (why !== undefined) throw new FleetCatalogRefusal('fleet_change_refused', `${why}; nothing was changed`);
 }
 

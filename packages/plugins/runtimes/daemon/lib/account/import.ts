@@ -34,7 +34,12 @@
  */
 import { secretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
 import { looksSecret, pruneRefused, refusedTextLine, refusedAt } from '@ferretry/std/credential-words';
-import { GITHUB_TOKEN_NAMES, maskedVariableName, nameLooksLikeKey } from '@ferretry/plugin-logins/contract';
+import {
+  GITHUB_TOKEN_NAMES,
+  maskedVariableName,
+  nameLooksLikeKey,
+  storedEnvironmentIssue,
+} from '@ferretry/plugin-logins/contract';
 import {
   importItemId,
   importNamedItemId,
@@ -677,6 +682,8 @@ export interface HarnessHarvest {
   readonly problems: readonly string[];
   /** The provider the harness's own settings send it to: its login is then one of variables, not the terminal's sign-in. */
   readonly runsOn?: KitFoundProvider;
+  /** With `runsOn`: the variables the login made for it starts with. */
+  readonly firstVariables?: Readonly<Record<string, string>>;
   /** Whether anything at all was found, which decides Default or Starter (E5). */
   readonly found: boolean;
 }
@@ -874,7 +881,9 @@ export function harvest(
 
   const modelSet = modelSetOf(harness, modelSource, starters);
   // An address with no key beside a terminal that is signed in: the sign-in is what goes there, so the login stays the terminal's.
-  const runsOn = taken.runsOn?.lacksKey === 'none' && scan.login.state === 'signed-in' ? undefined : taken.runsOn;
+  const found = taken.runsOn?.lacksKey === 'none' && scan.login.state === 'signed-in' ? undefined : taken.runsOn;
+  const first = found === undefined ? undefined : firstVariables(found, envImport, providers);
+  const takeover = found === undefined || first === undefined ? {} : { runsOn: found, firstVariables: first };
   return {
     harness,
     ...(instructions === undefined ? {} : { instructions }),
@@ -889,6 +898,7 @@ export function harvest(
         : [{ what: countedThing('Hooks', hooks.count), why: HOOKS_STAY }]),
       ...(scan.leftBehind ?? []),
       ...(taken.leftBehind ?? []),
+      ...(found === undefined || first !== undefined ? [] : [notTakenOver(harness, found)]),
     ],
     codexProfiles: taken.profileHints ?? [],
     mcp,
@@ -901,7 +911,7 @@ export function harvest(
       ? {}
       : { loginEnv: { plain: envImport.plain, minted: envImport.minted } }),
     problems,
-    ...(runsOn === undefined ? {} : { runsOn }),
+    ...takeover,
     found: instructions !== undefined || settings !== undefined || mcp.length > 0 || skills.length > 0,
   };
 }
@@ -1160,29 +1170,38 @@ export function harnessCandidates(entry: HarnessHarvest): Candidate[] {
 export const runsOnLabel = ({ preset, name, detail }: KitFoundProvider): string =>
   preset === undefined || detail === undefined ? name : `${name} · ${detail.replace(/^profile /u, '')}`;
 
-/** The variable that sends Claude Code to another address. */
+/** The variable that sends Claude Code to another address, and the two that hold its key there. */
 const ADDRESS = 'ANTHROPIC_BASE_URL';
+const OWN_KEYS = ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY'] as const;
+
+/** Said where a provider was found and no login can be made for it: the login stays the terminal's, as if nothing had been found. */
+const notTakenOver = (harness: HarnessKind, { preset, name }: KitFoundProvider): LeftBehind => ({
+  what: `Where your ${displayNameOf(harness)} runs (${preset === undefined ? 'your own gateway' : name})`,
+  why: 'Its address or its key is not one that a login can hold, so nothing of it was taken over. To use it here, add it in Settings, Logins.',
+});
 
 /**
  * The variables a login made for a provider is CREATED with: Logins takes none of variables that names no variable. Only what says where it
  * goes (the address, or what its preset is recognised by), as plain text and never one that points at a secret: those, and every other
  * variable, come through Logins' own import door, which asks who may bind a secret. A provider that is nothing but a key has no such text:
- * then it is the reference to the key this very import files.
+ * then it is the reference to the key this very import files: the tool's own key, never one that only stands beside it.
+ *
+ * `undefined` where Logins would take none of it (an address with a password in it, a key that is only a placeholder): asked HERE, before
+ * anything is planned, so that such a setup is imported with the terminal's login and no key is filed for a login that cannot be made.
  */
-export function firstVariables(
+function firstVariables(
   { preset }: KitFoundProvider,
   env: HarnessHarvest['loginEnv'],
   providers: readonly KitProviderRow[],
-): Readonly<Record<string, string>> {
+): Readonly<Record<string, string>> | undefined {
   const clues = new Set([ADDRESS, ...(providers.find(row => row.id === preset)?.detect.variables ?? [])]);
   const plain = (env?.plain ?? []).filter(
     ({ name, value }) => clues.has(name) && value !== '' && secretReferencesIn(value).length === 0,
   );
-  return Object.fromEntries(
-    plain.length > 0
-      ? plain.map(({ name, value }) => [name, value])
-      : (env?.minted ?? []).slice(0, 1).map(({ name, secretName }) => [name, secretReference(secretName)]),
-  );
+  if (plain.some(({ name, value }) => storedEnvironmentIssue(name, value) !== undefined)) return undefined;
+  if (plain.length > 0) return Object.fromEntries(plain.map(({ name, value }) => [name, value]));
+  const key = [...OWN_KEYS, ...clues].flatMap(name => env?.minted.find(entry => entry.name === name) ?? [])[0];
+  return key === undefined ? undefined : { [key.name]: secretReference(key.secretName) };
 }
 
 /**

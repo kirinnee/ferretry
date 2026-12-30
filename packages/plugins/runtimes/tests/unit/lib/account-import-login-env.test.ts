@@ -157,6 +157,46 @@ describe('planImport — a Claude Code that runs on a provider', () => {
     });
     should(JSON.stringify(plan.credentials)).not.containEql(FAKE_KEY);
   });
+
+  it('should take the tool’s own key, whatever key stands before it', () => {
+    const maker = {
+      id: 'anthropic-api-key',
+      label: 'Anthropic API key',
+      detect: { hosts: [], variables: [], keyPrefixes: [] },
+    };
+    const env = { MY_TOKEN: 'sk-placeholder-another-one-1111', ANTHROPIC_API_KEY: FAKE_KEY };
+    const plan = planImport([signedOut({ env })], { ...options, providers: [maker] });
+    should(plan.credentials['claude-anthropic-api-key']?.env).eql({ ANTHROPIC_API_KEY: '${secret:ANTHROPIC_API_KEY}' });
+  });
+
+  it('should leave the login the terminal’s, and say so, where Logins would take none of what is there', () => {
+    const maker = {
+      id: 'anthropic-api-key',
+      label: 'Anthropic API key',
+      detect: { hosts: [], variables: [], keyPrefixes: [] },
+    };
+    const cases: readonly (readonly [Record<string, string>, string])[] = [
+      [{ ANTHROPIC_BASE_URL: 'https://me:hunter2@gate.example.test', ANTHROPIC_API_KEY: FAKE_KEY }, 'your own gateway'],
+      [
+        { ANTHROPIC_BASE_URL: `https://gate.example.test/?key=${FAKE_KEY}`, ANTHROPIC_API_KEY: FAKE_KEY },
+        'your own gateway',
+      ],
+      [{ ANTHROPIC_API_KEY: 'dummy' }, 'Anthropic'],
+    ];
+    for (const [env, where] of cases) {
+      const plan = planImport([claude({ env, theme: 'dark' })], { ...options, providers: [maker] });
+      should(Object.keys(plan.credentials)).eql(['claude-you']);
+      should(plan.credentials['claude-you']?.store).equal('host');
+      should(plan.preview.harnesses[0]).not.have.property('runsOn');
+      should(plan.loginEnvs[0]).not.have.property('takenOver');
+      // The rest of the setup comes over, and one line says what did not.
+      should(Object.keys(plan.components.settings ?? {})).have.length(1);
+      const said = plan.preview.notes.map(note => note.text).filter(text => text.startsWith('Not brought over: Where'));
+      should(said).eql([
+        `Not brought over: Where your Claude Code runs (${where}). Its address or its key is not one that a login can hold, so nothing of it was taken over. To use it here, add it in Settings, Logins.`,
+      ]);
+    }
+  });
 });
 
 describe('planImport — the harness env for the login (r9 A8)', () => {

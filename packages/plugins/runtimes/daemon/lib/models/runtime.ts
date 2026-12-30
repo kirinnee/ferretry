@@ -36,6 +36,7 @@ import {
   CLAUDE_OWN_CATALOGS,
   CLAUDE_TIER_VARIABLES,
   FABLE_VARIABLE,
+  familyOf,
   type ModelCatalog,
   type ModelTier,
   ownFableOf,
@@ -309,11 +310,15 @@ export function runtimeModels(input: RuntimeModelsInput): RuntimeModels {
   // with no model runs on it, so the two cannot differ. On another company's list the person's Claude names mean nothing, and its
   // own default stands as before.
   const set = input.modelSet?.source === 'model-set' ? input.modelSet : undefined;
-  const own = isOwnClaudeCatalog(input.catalog, input.harness) && input.fixedModel !== null;
+  // Family names are Claude Code's own wherever the login goes, so there too the person's names count.
+  const { byFamily } = input.catalog;
+  const own = (byFamily === true || isOwnClaudeCatalog(input.catalog, input.harness)) && input.fixedModel !== null;
+  const starter = byFamily === true ? set?.declaredDefault : (input.starter ?? catalogDefault(half).id);
+  const setModel =
+    set === undefined || isShippedSet(set, input.harness, starter) ? undefined : modelName(set.declaredDefault);
+  // A set that names a model as Claude's own maker does (`claude-opus-5-6`) means its family where that name is not known.
   const chosenSet =
-    set === undefined || isShippedSet(set, input.harness, input.starter ?? catalogDefault(half).id)
-      ? undefined
-      : modelName(set.declaredDefault);
+    byFamily === true && setModel?.startsWith('claude-') === true ? (familyOf(setModel) ?? setModel) : setModel;
   const asked = own ? (chosenSet ?? input.settingsModel) : undefined;
   const { models, value } =
     own && input.fixedModel !== undefined
@@ -377,7 +382,8 @@ export function launchModelsOf(
   sources: ModelCatalogSources | undefined,
   starter: string | undefined,
 ): LaunchModels {
-  const catalog = sources === undefined ? {} : loginModelCatalog(credential, harness, sources);
+  const catalog: Partial<ReturnType<typeof loginModelCatalog>> =
+    sources === undefined ? {} : loginModelCatalog(credential, harness, sources);
   // Only `source` and `declaredDefault` of a model set are read where a catalog is present, so the starter stands in for the
   // profile's model set without a layer of its own.
   const modelSet =
@@ -394,6 +400,10 @@ export function launchModelsOf(
   const derived = runtimeModels({ harness, modelSet, ...catalog });
   return {
     model: derived.default,
-    offered: derived.catalog === undefined ? undefined : derived.models.filter(m => m.available).map(m => m.id),
+    // Family names are not all a login can use: a model pinned by its full name is never judged gone by them.
+    offered:
+      derived.catalog === undefined || catalog.catalog?.byFamily === true
+        ? undefined
+        : derived.models.filter(m => m.available).map(m => m.id),
   };
 }

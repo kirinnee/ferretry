@@ -13,7 +13,7 @@ import { credentialVariables } from '../account/halves.ts';
 import type { Credential } from '../account/schema.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { signInCatalogOf, supportedKinds } from '../harness-kind.ts';
-import type { ModelCatalog } from './schema.ts';
+import { CLAUDE_FAMILIES, familyOf, type ModelCatalog } from './schema.ts';
 
 /** What is read of a login to find its catalog: where it is kept, its preset, and its variables for the region it goes to. */
 export type CatalogLogin = Pick<Credential, 'store' | 'preset'> & Partial<Parameters<typeof credentialVariables>[0]>;
@@ -54,11 +54,12 @@ export interface ModelCatalogSources {
 /**
  * Whether a list's names can be used where this login goes. Amazon Bedrock's names carry the geography they run in (`us.anthropic.…`), and
  * one of another geography is refused there. The list Ferretry ships holds the American names, so it is for a login that says an American
- * region. One that says another region, or none (the AWS profile's own region counts then, which nobody reads here), gets no list: Claude
- * Code knows the names of its own region (https://code.claude.com/docs/en/amazon-bedrock). A list the owner wrote with other names stands.
+ * region. One that says another region, or none (the AWS profile's own region counts then, which nobody reads here), gets the family names
+ * instead ({@link byFamily}): Claude Code knows the names of its own region (https://code.claude.com/docs/en/amazon-bedrock). A list the
+ * owner wrote with other names stands.
  *
  * Vercel's list names models as its `/claude-code` address does (`claude-code/anthropic/…`). Its plain address is not said to know that
- * prefix (https://vercel.com/docs/ai-gateway/coding-agents/claude-code), so a login that goes there keeps the names its own setup uses.
+ * prefix (https://vercel.com/docs/ai-gateway/coding-agents/claude-code), so a login that goes there keeps the names its own setup uses, by family too.
  */
 function servesWhereItGoes(catalog: ModelCatalog, credential: CatalogLogin, harness: HarnessKind): boolean {
   const holds = (prefix: string): boolean =>
@@ -70,6 +71,35 @@ function servesWhereItGoes(catalog: ModelCatalog, credential: CatalogLogin, harn
   if (holds('us.')) return /^us-(?!gov-)/u.test(AWS_REGION ?? '');
   // No address is the one its preset gives it.
   return ANTHROPIC_BASE_URL === undefined || !holds('claude-code/') || /\/claude-code\/?$/u.test(ANTHROPIC_BASE_URL);
+}
+
+/**
+ * The list of a login whose own list cannot be used where it goes: `opus`, `sonnet` and `haiku`, which Claude Code itself turns into the
+ * model that is there, or into the one the person's `ANTHROPIC_DEFAULT_OPUS_MODEL` names. It pins no variable. The runtime so has a model
+ * to start on, never "no list". How long a window is depends on the model that comes out, so none is said. A tool without families of its
+ * own (no `claude` half) gets no list.
+ */
+function byFamily(catalog: ModelCatalog): ModelCatalog | undefined {
+  const { claude, codex: _codex, ...about } = catalog;
+  if (claude === undefined) return undefined;
+  const first = familyOf(claude.models.find(model => model.default)?.id ?? '') ?? 'opus';
+  const models = Object.entries(CLAUDE_FAMILIES).map(([id, { label, tier }]) => {
+    const known = claude.models.find(model => familyOf(model.id) === id);
+    return {
+      id,
+      label,
+      tier,
+      efforts: [...(known?.efforts ?? [])],
+      ...(known?.defaultEffort === undefined ? {} : { defaultEffort: known.defaultEffort }),
+      default: id === first,
+    };
+  });
+  return {
+    ...about,
+    customIds: true,
+    byFamily: true,
+    claude: { ...(claude.docs === undefined ? {} : { docs: claude.docs }), models },
+  };
 }
 
 /**
@@ -88,7 +118,7 @@ export function loginModelCatalog(
 } {
   const id = loginModelCatalogId(credential, harness, sources.presets);
   const named = id === undefined ? undefined : sources.catalogs[id];
-  const catalog = named !== undefined && servesWhereItGoes(named, credential, harness) ? named : undefined;
+  const catalog = named === undefined || servesWhereItGoes(named, credential, harness) ? named : byFamily(named);
   const preset =
     credential.store === 'environment' ? sources.presets.find(entry => entry.id === credential.preset) : undefined;
   const personOwned = new Set(Object.keys(preset?.halves[harness]?.env ?? {}));

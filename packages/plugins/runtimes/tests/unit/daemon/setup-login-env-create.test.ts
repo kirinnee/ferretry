@@ -2,7 +2,12 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { FleetCatalogRefusal } from '../../../daemon/lib/service/catalog-service.ts';
 import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
-import { createLogins, type LoginEnvPlan, loginsToCreate } from '../../../daemon/lib/service/setup-login-env.ts';
+import {
+  createLogins,
+  type LoginEnvPlan,
+  loginsToCreate,
+  lookAtLogins,
+} from '../../../daemon/lib/service/setup-login-env.ts';
 
 type Catalog = Parameters<typeof createLogins>[0];
 
@@ -58,6 +63,49 @@ describe('createLogins when Logins refuses to apply a staged login', () => {
     should(thrown).be.instanceOf(FleetCatalogRefusal);
     should((thrown as FleetCatalogRefusal).message).equal(
       'Logins could not create the login work: plain refusal. Nothing else was changed.',
+    );
+  });
+});
+
+describe('asking Logins before a key is filed', () => {
+  const plan: LoginEnvPlan = {
+    newLogins: [
+      { id: 'work', harness: 'claude', store: 'ferretry' },
+      { id: 'there', harness: 'claude', store: 'environment', env: { A: 'b' } },
+      { id: 'gate', harness: 'claude', store: 'environment', env: { A: 'b' } },
+    ],
+    secrets: [],
+  };
+  const doorOf = (stage: (change: { id: string }) => Promise<{ id: string }>, discarded: string[] = []) =>
+    ({
+      credentials: { list: async () => ({ logins: [{ id: 'there' }] }) },
+      loginChanges: { stage, discard: async (id: string) => void discarded.push(id) },
+    }) as unknown as Catalog;
+
+  it('asks about each login of variables that is new, and gives back what it staged', async () => {
+    const asked: string[] = [];
+    const discarded: string[] = [];
+    const door = doorOf(async change => {
+      asked.push(change.id);
+      return { id: `staged-${change.id}` };
+    }, discarded);
+    await lookAtLogins(door, plan);
+    should(asked).eql(['gate']);
+    should(discarded).eql(['staged-gate']);
+    await lookAtLogins(door, { secrets: [] });
+    should(asked).have.length(1);
+  });
+
+  it('says what Logins refuses, and that nothing was changed', async () => {
+    const refusal = await lookAtLogins(
+      doorOf(async () => {
+        throw new Error('it names no variable');
+      }),
+      plan,
+    ).catch((error: unknown) => error);
+    should(refusal).be.instanceOf(FleetCatalogRefusal);
+    should((refusal as FleetCatalogRefusal).message).equal(
+      'Logins would not take the login gate: it names no variable. Nothing was changed.',
     );
   });
 });
