@@ -38,11 +38,9 @@ import {
   shownStatus,
   signedInSentence,
   slotBadge,
-  REFILLED_NOT_READ,
   type UsageBar,
   usageBars,
   usageBarText,
-  usageReadAgo,
 } from '../lib/logins-view.ts';
 import { Badge, Button, ChangeApplyPanel, cn, InlineCode } from '../ui.ts';
 import { useSignInsLogin } from '../lib/sign-ins-route.ts';
@@ -77,7 +75,6 @@ const METER_WORDS = 'fy-lg-meter__words min-w-0 flex-1 basis-0 text-right text-m
 
 function UsageBars({ login, now }: { readonly login: LoginView; readonly now: number }) {
   const bars = usageBars(login, now);
-  const readAgo = usageReadAgo(login.usage.at, now);
   if (bars === null)
     return (
       <p className="m-0 text-meta text-muted" data-login-usage="unknown">
@@ -102,20 +99,11 @@ function UsageBars({ login, now }: { readonly login: LoginView; readonly now: nu
             />
           </span>
           <span className={METER_WORDS}>
-            {usage.refilled
-              ? REFILLED_NOT_READ
-              : usage.percent === null
-                ? 'not measured'
-                : `${String(usage.percent)}% used`}
+            {usage.words}
             {usage.resets === null ? '' : ` · ${usage.resets}`}
           </span>
         </div>
       ))}
-      {readAgo === null ? null : (
-        <p className="m-0 text-meta text-muted" data-login-usage-age="">
-          {readAgo}
-        </p>
-      )}
     </div>
   );
 }

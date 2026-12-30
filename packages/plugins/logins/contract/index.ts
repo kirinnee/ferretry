@@ -69,6 +69,7 @@ export * from './login-place.ts';
 export * from './resting-halves.ts';
 export * from './half-setup.ts';
 export * from './read-ago.ts';
+export * from './quota-meaning.ts';
 export * from './sign-ins-address.ts';
 export * from './sign-in-asked.ts';
 export * from './harness-programs.ts';
