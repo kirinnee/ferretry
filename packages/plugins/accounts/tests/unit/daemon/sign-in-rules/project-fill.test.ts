@@ -414,7 +414,7 @@ describe('project rules need their owner’s signed approval for stamped ferrets
     const answerOf = (w: Awaited<ReturnType<typeof rig>>, answer: unknown, revision = 1) =>
       ({
         by: `device:${DEVICE}`,
-        raiseKey: w.raised[0]!.raiseKey!.replace(/:\d+$/u, `:${revision}`),
+        raiseKey: w.raised[0]!.raiseKey!.replace(/^([^:]+:[^:]+:)\d+/u, (_all, front: string) => `${front}${revision}`),
         ask: [...w.storeAsks.asks.keys()][0],
         answer,
       }) as never as ApplyingAnswer;
