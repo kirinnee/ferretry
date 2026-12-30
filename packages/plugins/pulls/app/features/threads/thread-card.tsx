@@ -25,7 +25,7 @@ function Comment({ comment }: { readonly comment: PullComment }) {
         )}
       </div>
       {/* A stranger's text, shown as text only: no HTML, no Markdown, no reference links, no images. */}
-      <p className="m-0 whitespace-pre-wrap break-words text-body text-fg">
+      <p className="m-0 whitespace-pre-wrap break-words text-body text-fg" data-thread-text="">
         <VisibleRuns text={comment.body} />
       </p>
     </li>
@@ -66,6 +66,9 @@ export function ThreadCard({
       data-thread={thread.id}
       data-resolved={thread.resolved ? 'true' : 'false'}
       data-side={thread.side}
+      data-thread-path={thread.path}
+      {...(thread.line === undefined ? {} : { 'data-thread-line': thread.line })}
+      {...(thread.startLine === undefined ? {} : { 'data-thread-start': thread.startLine })}
     >
       <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-sm px-sm py-xs text-meta text-fg-soft">
         {thread.resolved ? (

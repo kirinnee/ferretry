@@ -164,8 +164,39 @@ function placeOfRows(rows: readonly RowAt[], path: string): DiffRange | undefine
   };
 }
 
+/** What a quote of a review comment says about the lines the comment is on: the words are the comment, not those lines. */
+const ABOUT_THREAD = '(a review comment on these lines)';
+
+/**
+ * Words marked inside ONE review comment (under a diff line or in the list of outdated threads): the text, and the lines of
+ * the thread it is on, when the thread has them, for the quote's sign. Both ends must be in the same comment's text, so a
+ * button, a name or a time beside it is never quoted by accident.
+ */
+const readThread = (root: HTMLElement, selection: Selection): DiffFound | undefined => {
+  const marked = selection.getRangeAt(0);
+  const start = within(root, marked.startContainer, '[data-thread-text]');
+  if (start === undefined || start !== within(root, marked.endContainer, '[data-thread-text]')) return undefined;
+  const text = selection.toString();
+  if (text.trim() === '') return undefined;
+  const card = start.closest<HTMLElement>('[data-thread]');
+  const path = card?.dataset.threadPath;
+  const line = numbered(card?.dataset.threadLine);
+  const first = numbered(card?.dataset.threadStart);
+  if (path === undefined || line === undefined) return { text, range: undefined, place: undefined };
+  const place: DiffRange = {
+    path,
+    side: card?.dataset.side === 'left' ? 'left' : 'right',
+    startLine: first !== undefined && first < line ? first : line,
+    line,
+    about: ABOUT_THREAD,
+  };
+  return { text, range: undefined, place };
+};
+
 /** Diff lines the person selected: the text, and the lines when both ends are on the same file and side. */
 const readDiff = (root: HTMLElement, selection: Selection): DiffFound | undefined => {
+  const thread = readThread(root, selection);
+  if (thread !== undefined) return thread;
   const range = wordsOf(selection.getRangeAt(0));
   const start = within(root, range.startContainer, '[data-diff-line]');
   const end = within(root, range.endContainer, '[data-diff-line]');
@@ -209,10 +240,10 @@ const readDiff = (root: HTMLElement, selection: Selection): DiffFound | undefine
   };
 };
 
-/** Wraps the Files tab: a selection of diff lines offers **Quote**, and **Comment on these lines** when they can be. */
-export function DiffSelectionScope({ children }: { readonly children: ReactNode }) {
+/** What a selection of diff lines or of a review comment offers: **Quote**, **Send to ferret**, and **Comment on these lines** when they can be. */
+function useDiffActions(): (found: DiffFound, done: () => void) => ReactNode {
   const compose = useMaybeCompose();
-  const actions = useCallback(
+  return useCallback(
     (found: DiffFound, done: () => void) => (
       <>
         <Button
@@ -244,9 +275,27 @@ export function DiffSelectionScope({ children }: { readonly children: ReactNode 
     ),
     [compose],
   );
+}
+
+/** Wraps the Files tab: a selection of diff lines or of a review comment under them offers **Quote**, and **Comment on these lines** when they can be. */
+export function DiffSelectionScope({ children }: { readonly children: ReactNode }) {
+  const compose = useMaybeCompose();
+  const actions = useDiffActions();
   if (compose === undefined) return <>{children}</>;
   return (
     <SelectionScope actions={actions} name="diff" read={readDiff}>
+      {children}
+    </SelectionScope>
+  );
+}
+
+/** Wraps the list of threads that are not on a diff line: a selection inside one comment offers the same **Quote**. */
+export function ThreadSelectionScope({ children }: { readonly children: ReactNode }) {
+  const compose = useMaybeCompose();
+  const actions = useDiffActions();
+  if (compose === undefined) return <>{children}</>;
+  return (
+    <SelectionScope actions={actions} name="thread" read={readThread}>
       {children}
     </SelectionScope>
   );

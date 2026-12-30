@@ -17,6 +17,8 @@ export interface DiffRange {
   readonly side: 'left' | 'right';
   readonly startLine: number;
   readonly line: number;
+  /** Said after the place when the words are ABOUT those lines and are not the lines themselves (a review comment on them). */
+  readonly about?: string;
 }
 
 /**
@@ -50,7 +52,8 @@ export function quoteOf(selected: string, range?: DiffRange): string {
   // A pair cut in the middle would leave half a character.
   if (/[\ud800-\udbff]$/u.test(text)) text = text.slice(0, -1);
   const lines = text.split('\n').map(line => (line === '' ? '>' : `> ${line}`));
-  const head = range === undefined ? [] : [`> \`${whereText(range)}\``, '>'];
+  const head =
+    range === undefined ? [] : [`> \`${whereText(range)}\`${range.about === undefined ? '' : ` ${range.about}`}`, '>'];
   return [...head, ...lines, ...(cut ? ['>', '> …(quote shortened)'] : [])].join('\n');
 }
 
@@ -88,6 +91,6 @@ export function ferretQuoteOf(
         });
   const token = place ?? write(whole) ?? `${pathText(pull.repo)}#${String(pull.number)}`;
   const words = place !== undefined || range === undefined ? '' : whereText(range);
-  const note = [words, more, NOT_AN_ORDER].filter(part => part !== '').join(' ');
+  const note = [words, range?.about ?? '', more, NOT_AN_ORDER].filter(part => part !== '').join(' ');
   return sourcedQuote(selected, { token, note });
 }

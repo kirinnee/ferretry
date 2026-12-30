@@ -265,3 +265,71 @@ describe('where a quote of a change says its words are', () => {
     ).toBe('> `src/a.ts:22`');
   });
 });
+
+describe('selecting words of a review comment', () => {
+  const thread = (id: string, attributes: Record<string, string>, body: string) => (
+    <details data-side="right" data-thread={id} {...attributes}>
+      <summary data-text={`${id}-summary`}>Open 1 comment</summary>
+      <p data-thread-text="" data-text={`${id}-body`}>
+        {body}
+      </p>
+    </details>
+  );
+  const scene = (
+    <DiffSelectionScope>
+      <div data-diff-line="add" data-diff-number="13" data-diff-path="src/a.ts" data-diff-side="right">
+        <span data-text="line">const a = 1;</span>
+        <div data-compose-extras="">
+          {thread(
+            'T1',
+            { 'data-thread-path': 'src/a.ts', 'data-thread-line': '14', 'data-thread-start': '12' },
+            'Rename this one.',
+          )}
+          {thread('T2', { 'data-thread-path': 'src/a.ts' }, 'No line on this one.')}
+        </div>
+      </div>
+    </DiffSelectionScope>
+  );
+
+  it('offers Quote for words inside one comment, and nothing when the mark leaves it', async () => {
+    const mounted = await mount(frame(scene));
+    select(textOf(mounted.container, '[data-text="T1-body"]'), textOf(mounted.container, '[data-text="T1-body"]'), 6);
+    await settleUntil(() => actions(mounted, 'diff') !== null, 'the thread actions', interact);
+    // A comment is words about lines, not lines: nothing is offered to comment on them from here.
+    expect(buttons(mounted, 'diff')).toEqual(['Quote']);
+    select(
+      textOf(mounted.container, '[data-text="T1-summary"]'),
+      textOf(mounted.container, '[data-text="T1-body"]'),
+      6,
+    );
+    await settleUntil(() => actions(mounted, 'diff') === null, 'no actions', interact);
+    select(textOf(mounted.container, '[data-text="T1-body"]'), textOf(mounted.container, '[data-text="T2-body"]'), 4);
+    await settleUntil(() => actions(mounted, 'diff') === null, 'no actions across two comments', interact);
+    await mounted.unmount();
+  });
+
+  it("Quote names the thread's file and lines and says the words are a comment on them", async () => {
+    const mounted = await mount(frame(scene));
+    select(textOf(mounted.container, '[data-text="T1-body"]'), textOf(mounted.container, '[data-text="T1-body"]'), 6);
+    await settleUntil(() => actions(mounted, 'diff') !== null, 'the thread actions', interact);
+    await interact(() =>
+      (must(actions(mounted, 'diff')?.querySelector('button'), 'Quote') as HTMLButtonElement).click(),
+    );
+    const value = must(mounted.container.querySelector<HTMLTextAreaElement>('[data-compose-box]'), 'box').value;
+    expect(value).toBe('> `src/a.ts:12-14` (a review comment on these lines)\n>\n> Rename\n\n');
+    await mounted.unmount();
+  });
+
+  it('a comment whose thread has no line is quoted without a place', async () => {
+    const mounted = await mount(frame(scene));
+    select(textOf(mounted.container, '[data-text="T2-body"]'), textOf(mounted.container, '[data-text="T2-body"]'), 7);
+    await settleUntil(() => actions(mounted, 'diff') !== null, 'the thread actions', interact);
+    await interact(() =>
+      (must(actions(mounted, 'diff')?.querySelector('button'), 'Quote') as HTMLButtonElement).click(),
+    );
+    expect(must(mounted.container.querySelector<HTMLTextAreaElement>('[data-compose-box]'), 'box').value).toBe(
+      '> No line\n\n',
+    );
+    await mounted.unmount();
+  });
+});

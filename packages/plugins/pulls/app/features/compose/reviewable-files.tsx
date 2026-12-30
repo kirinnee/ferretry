@@ -10,7 +10,7 @@ import { wordsPressed } from '../../lib/quoted-words.ts';
 import type { ThingPlace } from '../../lib/thing.ts';
 import { commentName } from '../pr-page/place.ts';
 import { useMaybeCompose } from './context.tsx';
-import { DiffSelectionScope } from './scopes.tsx';
+import { DiffSelectionScope, ThreadSelectionScope } from './scopes.tsx';
 import { ReplyBox } from './reply-box.tsx';
 import { ResolveButton } from './resolve-button.tsx';
 
@@ -149,14 +149,16 @@ export function ReviewableFiles({
       </DiffSelectionScope>
       {placement !== undefined && (
         <div data-compose-extras="">
-          <OutdatedThreads
-            actions={thread => (
-              <div className="flex flex-wrap items-center gap-xs px-sm pb-xs">
-                <ResolveButton thread={thread} />
-              </div>
-            )}
-            placement={placement}
-          />
+          <ThreadSelectionScope>
+            <OutdatedThreads
+              actions={thread => (
+                <div className="flex flex-wrap items-center gap-xs px-sm pb-xs">
+                  <ResolveButton thread={thread} />
+                </div>
+              )}
+              placement={placement}
+            />
+          </ThreadSelectionScope>
         </div>
       )}
     </div>
