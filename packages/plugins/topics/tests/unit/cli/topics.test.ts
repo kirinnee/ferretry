@@ -187,6 +187,40 @@ describe('fy topic', () => {
     expect(nothing.out.join(' ')).toContain('left as it is');
   });
 
+  test('merge joins topics with a reason and says what moved and until when it can be taken back; undo takes it back', async () => {
+    const joined = {
+      into: 'A4',
+      joined: ['A9', 'A7'],
+      already: [],
+      items: 5,
+      open: 2,
+      tabs: 3,
+      word: 'ask',
+      notes: ['#T9 asks before it goes on by itself, so #T4 does now.'],
+      undoUntil: '2027-01-29T08:00:00.000Z',
+    };
+    const back = { undone: true, topic: 'A9', items: 3, notes: ['One tab stayed.'] };
+    const r = run({}, { 'POST /v1/topics/:id/merge': joined, 'POST /v1/topics/:id/unmerge': back });
+    expect(await r.verb('topic merge', ['T9', 'T7'], { into: 'T4', why: 'one plan' })).toBe(0);
+    expect(r.calls[0]?.route).toBe('POST /v1/topics/:id/merge');
+    expect(r.calls[0]?.init?.params).toEqual({ id: 'T4' });
+    expect(r.calls[0]?.init?.body).toEqual({ from: ['T9', 'T7'], why: 'one plan' });
+    expect(r.out.join('\n')).toContain('#T9, #T7 joined into #T4: 5 items moved (2 still wait for an answer), 3 tabs');
+    expect(r.out.join('\n')).toContain(
+      'take it back with: fy topic merge --undo <topic> (until 2027-01-29T08:00:00.000Z)',
+    );
+    expect(await r.verb('topic merge', [], { undo: 'T9' })).toBe(0);
+    expect(r.calls[1]?.route).toBe('POST /v1/topics/:id/unmerge');
+    expect(r.out.join('\n')).toContain('#T9 is on its own again: 3 items went back');
+    expect(r.out.join('\n')).toContain('One tab stayed.');
+    // Joined already: nothing to join, and no line about taking it back.
+    const again = run({}, { 'POST /v1/topics/:id/merge': { ...joined, joined: [], already: ['A9'] } });
+    expect(await again.verb('topic merge', ['T9'], { into: 'T4' })).toBe(0);
+    expect(again.calls[0]?.init?.body).toEqual({ from: ['T9'] });
+    expect(again.out.join('\n')).toContain('nothing to join: #T9 were joined into #T4 already');
+    expect(again.out.join('\n')).not.toContain('take it back with');
+  });
+
   test('ls at the owner’s terminal lists every open topic as it always did, in one call', async () => {
     const r = run({}, {}, true);
     await r.verb('topic ls', [], {});

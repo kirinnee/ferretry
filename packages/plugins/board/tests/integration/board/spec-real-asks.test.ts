@@ -117,6 +117,9 @@ const boardView = (tellFails?: { left: number }, topicsOff: () => boolean = () =
     raiseAgenda: (agenda, requestMeta, ferret) => topics.raiseAgenda('board', agenda, requestMeta, ferret),
     standingTopic: input => topics.standingTopic('board', input),
     topicFields: topic => fields.topicFields(topic),
+    topicEnd: async topic => `A${String(await topics.topicEnd(Number(topic.slice(1))))}` as never,
+    topicsJoinedAll: async topic =>
+      (await topics.topicsJoinedAll(Number(topic.slice(1)))).map(n => `A${String(n)}` as never),
     setTopicAutonomy: (topic, autonomy, proof, requestMeta) =>
       fields.setTopicAutonomy('board', topic, autonomy, proof, requestMeta),
   };
@@ -365,6 +368,49 @@ describe('the topic’s word, through real Asks', () => {
     expect(answer.approval).toMatchObject({ state: 'approved', approver: 'none' });
     expect(world.store.cards.get(id(3))?.work?.stage).toBe('work');
     expect((await agendas()).some(each => each.key === 'board.spec:F3:v1')).toBe(false);
+  });
+
+  test('a join ends the question about the joined topic’s word, the owner is asked about the topic it stands on, and after the Undo the joined topic is asked again', async () => {
+    const { made, world, wiring } = await rigged([
+      { id: id(7), askedBy: 'agent' },
+      { id: id(71), askedBy: 'agent' },
+    ]);
+    const asked = async (topic: string) =>
+      await rig.store().rows<{ id: number }>({
+        sql: 'SELECT id FROM asks WHERE raise_key = ? LIMIT 5',
+        params: [`board.autonomy:${topic}`],
+      });
+    await wiring.service.write(id(7), { markdown: spec() }, OWNER);
+    await wiring.service.write(id(71), { markdown: spec() }, OWNER);
+    await wiring.service.approve(id(7), { version: 1 }, OWNER);
+    await wiring.service.approve(id(71), { version: 1 }, OWNER);
+    const first = await asked(made.id);
+    expect(first).toHaveLength(1);
+
+    const other = (
+      await topics.createTopic(
+        'asks',
+        { topic: { title: 'Garden', premise: 'Garden.', tabs: [] } },
+        { ...meta(), by: 'host' },
+      )
+    ).id;
+    await topics.joinTopics('host', other, { from: [made.id] });
+    // The question was about the joined topic alone: it ended with the join, as superseded.
+    expect((await rig.service().show(`A${String(first[0]?.id)}` as never))?.closeReason).toBe('superseded');
+
+    await topics.unjoinTopic('host', made.id);
+    world.store.cards.set(
+      id(72),
+      boardTask({
+        id: id(72),
+        askedBy: 'agent',
+        work: { kind: 'make', stage: 'spec', triage: triage(), topic: { ferret: 'lead', id: made.id } },
+      }),
+    );
+    await wiring.service.write(id(72), { markdown: spec() }, OWNER);
+    await wiring.service.approve(id(72), { version: 1 }, OWNER);
+    // An ended question is no asking: the topic is asked again.
+    expect(await asked(made.id)).toHaveLength(2);
   });
 
   test('the answer is recorded even though the board writes the word only afterwards: the probe that was refused', async () => {
@@ -1767,6 +1813,16 @@ describe('his answers on the agenda, as Asks stored them', () => {
     expect(before.wordsOnB).toEqual(['Build it']);
     expect(before.pressOnA).toBeUndefined();
     expect(before.pressOnB).toBe(made.id);
+    // The joins cannot be read: in doubt, so he is asked.
+    const unreadable = new Proxy(readingView(), {
+      get: (target, name) =>
+        name === 'topicsJoinedAll'
+          ? async () => {
+              throw new Error('busy');
+            }
+          : (Reflect.get(target, name) as unknown),
+    }) as AsksApiV2;
+    expect(await new OwnerAnswers(unreadable, async () => undefined).to(lead, taskOn(b))).toEqual([]);
 
     // The ferret joins B into A: the item stands on A now, and what he said about B's work is no yes to the plan of a task on A.
     await topics.joinTopics('host', a as never, { from: [b] } as never);
