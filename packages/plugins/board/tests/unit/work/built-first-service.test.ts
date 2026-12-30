@@ -118,13 +118,13 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
     started: async () => now.started,
     roundStart: async () => 'fy round start F1',
     items: {
-      raise: async entry => void heard.raised.push(entry),
       state: async () => now.item,
       openUnder: async () => {
         if (now.fails) throw new Error('Asks is down');
         return now.open.map(entry => ({ entry, close: async () => void heard.closed.push(entry) }));
       },
     },
+    leave: async entry => void heard.raised.push(entry),
     hisPress: async () => {
       if (now.pressFails) throw new Error('Asks is down');
       return now.press;

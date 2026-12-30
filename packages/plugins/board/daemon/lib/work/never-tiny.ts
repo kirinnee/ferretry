@@ -90,7 +90,7 @@ export const neverTinyRefusal = (
   const size = record.size === 'tiny' ? 'small' : record.size;
   const risk = record.risk.level === 'low' ? 'medium' : record.risk.level;
   const named = title === undefined ? '' : ' --title "<your title>"';
-  return `${about(task, found)}, which always gets a plan first: run \`fy task triage ${task.id} --kind ${record.kind} --size ${size} --risk ${risk}${named}\` and write the plan (ask nothing yourself: the Board asks the owner${record.kind === 'act' ? '' : ' when the plan needs a yes'}). Only the owner's own words change that: "just do it" is, after this triage, \`fy task stage ${task.id} work --reason 'the owner said: "<those words>"'\`.`;
+  return `${about(task, found)}, which always gets a plan first: run \`fy task triage ${task.id} --kind ${record.kind} --size ${size} --risk ${risk}${named}\` and write the plan (ask nothing beside it: when the plan needs the owner's yes, the answer says how to show it on your item). Only the owner's own words change that: "just do it" is, after this triage, \`fy task stage ${task.id} work --reason 'the owner said: "<those words>"'\`.`;
 };
 
 /** Why a plan that only its merge finishes is not taken for such a task: no round reads it, so nobody would look. */

@@ -14,7 +14,7 @@ const F1 = ferretId('f1');
 
 const world = (
   state: 'working' | 'stopped' = 'working',
-  options: { note?: (task: string, text: string, key: string) => Promise<void> } = {},
+  options: { lead?: string; note?: (task: string, text: string, key: string) => Promise<void> } = {},
 ) => {
   const warnings: string[] = [];
   const notes: { task: string; text: string; key: string }[] = [];
@@ -30,7 +30,7 @@ const world = (
   const messages = new ConversationMessages(
     () => conversation,
     ferrets,
-    { leadOf: async () => undefined } as never,
+    { leadOf: async () => options.lead } as never,
     { warn: message => warnings.push(message) },
     {
       refusal: async ferret => await startRefusal(ferrets, ferret),
@@ -48,6 +48,17 @@ describe('the Board is not the owner', () => {
     await messages.send('f1', 'CI is red on &F7', 'board-alert-1', { task: 'F7', start: true });
 
     expect((await conversation.sendRecord(F1, 'board-alert-1'))?.senderKind).toBe('daemon');
+  });
+
+  test('words for a helper go to its lead, and to this very ferret when who hears them was chosen before', async () => {
+    const { conversation, ferrets, messages } = world('working', { lead: 'f2' });
+    const F2 = ferretId('f2');
+    ferrets.add({ id: F2, state: 'stopped', cause: { kind: 'stopped' } } as never);
+    await messages.send('f1', 'it is yours', 'board-road-1', { task: 'F7', start: true, exactly: true });
+    expect((await conversation.sends(F1)).sends.map(sent => sent.message)).toEqual(['it is yours']);
+    expect([await messages.deaf('f1', true), await messages.deaf('f1')]).toEqual([undefined, 'f2']);
+    expect(await messages.send('f1', 'its helper is done', 'board-1', { task: 'F7', start: false })).toBe('stopped');
+    expect((await conversation.sends(F1)).sends).toHaveLength(1);
   });
 
   test('a reminder is the daemon’s own words too, and a waiting one sent as the owner before the update is still found and replaced', async () => {
