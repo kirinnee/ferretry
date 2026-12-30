@@ -50,6 +50,8 @@ import {
   WARDEN_RAISER,
   AskDocumentSchema,
   answerOfResponse,
+  answerSendId,
+  requestAnswerId,
   type AskKind,
   type RaiseInput,
 } from '../../../contract/v2/index.ts';
@@ -748,6 +750,8 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const target = found.row;
     const ref = request.id as never;
     const own = ferretOf(call) !== undefined && target.from_ferret === by;
+    /** The send a ferret is told of this answer by: made of who gives it, so only this side knows it for sure. */
+    let send: { readonly send?: string } = {};
     if (request.action === 'resolve') {
       if (target.kind === 'input')
         throw new NoEffectError(
@@ -784,7 +788,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
           { reason: 'withdrawn', ...(request.note === undefined ? {} : { note: request.note }) },
           meta,
         );
-      } else await asks.answer(ref, answerOfResponse(request.response, request.note, request.askVersion), meta);
+      } else {
+        await asks.answer(ref, answerOfResponse(request.response, request.note, request.askVersion), meta);
+        send = { send: answerSendId(requestAnswerId(by, meta.requestId)) };
+      }
     } else if (request.action === 'dismiss') {
       const closing = {
         reason: own ? ('withdrawn' as const) : ('dismissed' as const),
@@ -802,6 +809,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
             'ask_changed',
           );
       }
+      if (!own) send = { send: answerSendId(requestAnswerId(by, meta.requestId)) };
     } else if (request.action === 'snooze') {
       await asks.snooze(ref, { until: InstantSchema.parse(request.until) }, meta);
     } else {
@@ -809,7 +817,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       // (a whole body of each, on a put-off item, is pinned by a row in ask-routes.test.ts).
       await asks.snooze(ref, { until: null }, meta);
     }
-    return jsonResponse(await snapshotFor(call, ferret));
+    return jsonResponse({ ...(await snapshotFor(call, ferret)), ...send });
   });
 
   async function add(

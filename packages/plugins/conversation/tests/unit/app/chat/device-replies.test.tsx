@@ -161,6 +161,40 @@ describe('the same round answered elsewhere with other words', () => {
   });
 });
 
+describe('an id made of who gives it', () => {
+  const OLD_KIND = 'The owner answered ^A7 (Carry on): approve';
+  const ours = reply({ id: 'deliver:an_name_at_the_press', message: OLD_KIND, byGiver: true });
+  const theirs = machine({ sendId: 'deliver:an_name_at_the_send', message: OLD_KIND });
+
+  test('this device was paired anew before it went out: the machine’s row takes ours, never two', () => {
+    expect(chat([ours], [theirs])).toMatchObject({ drawn: [[theirs.sendId, OLD_KIND]], held: ['req-1'] });
+    const done = { ...DELIVERED, sendId: theirs.sendId, message: OLD_KIND };
+    expect(chat([ours], [done], [{ id: 'u1', kind: 'user', text: OLD_KIND, at: T0 + 2_900 }])).toMatchObject({
+      drawn: [[theirs.sendId, OLD_KIND]],
+      shown: ['req-1'],
+    });
+  });
+
+  test('an earlier answer of the same words, a typed message of the same words, and an id of a round are another thing', () => {
+    const { rows } = joinDeviceReplies([machine({ ...theirs, acceptedAt: at(-60_000) })], [ours], new Set());
+    expect(rows.map(row => row.sendId)).toEqual([theirs.sendId, ours.id]);
+    const typed = joinDeviceReplies([machine({ ...theirs, sendId: 'typed-1' })], [ours], new Set());
+    expect(typed.rows.map(row => row.sendId)).toEqual(['typed-1', ours.id]);
+    const { byGiver: _none, ...round } = ours;
+    expect(joinDeviceReplies([theirs], [round], new Set()).rows).toHaveLength(2);
+  });
+});
+
+test('the machine held it and lets it go without a trace: the row is over at once', () => {
+  expect(chat([reply({ phase: 'sent', wasHeld: true })], []).drawn).toEqual([]);
+  expect(chat([reply({ phase: 'sent', wasHeld: true })], [DELIVERED]).drawn).toEqual([[ID, SAID]]);
+});
+
+test('the round answered again after a refusal: one row, with the words given last', () => {
+  const again = reply({ key: 'req-2', message: OTHER, createdAt: at(50) });
+  expect(chat([reply({ refused: 'Not now.' }), again], []).drawn).toEqual([[ID, OTHER]]);
+});
+
 test('twenty answers at once: twenty rows, whichever the machine has already', () => {
   const ids = Array.from({ length: 20 }, (_, n) => `deliver:an_${n}`);
   const words = (n: number) => SAID.replace('^A5', `^A${n + 1}`);

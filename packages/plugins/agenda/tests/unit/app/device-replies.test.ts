@@ -291,6 +291,7 @@ describe('every row ends', () => {
     const [old] = p.hook.entries(WREN);
     expect(old).toMatchObject({ id: ID, phase: 'sent', old: true });
     p.hook.held(WREN, [old?.key ?? '']);
+    expect(p.hook.entries(WREN)[0]).toMatchObject({ wasHeld: true });
     expect(p.hook.entries(WREN)[0]?.old).toBeUndefined();
     await p.move(LANDS_WITHIN_MS * 3);
     expect(p.now()).toEqual([[ID, 'sent']]);
@@ -417,6 +418,27 @@ test('twenty answers, each to its own item: twenty rows from the presses on, and
   expect(p.now().every(([, phase]) => phase === 'sent')).toBe(true);
 });
 
+describe('what is kept after the machine took it is no answer', () => {
+  test('nothing counts it: no answer on its way, none waiting, none refused; and a second tab neither sends it nor loses it', async () => {
+    const p = page();
+    p.watch();
+    await reply(p);
+    p.held[0]?.answer({ answered: true, told: WREN });
+    await flush();
+    const tab = page(p.backend);
+    tab.watch();
+    await tab.answers.start();
+    await tab.answers.outbox.drainAll();
+    await flush();
+    for (const each of [p, tab]) {
+      expect(each.answers.onItsWay(D, 'A5')).toBe(false);
+      expect([each.answers.outbox.snapshot(), each.answers.outbox.refusals()]).toEqual([[], []]);
+    }
+    expect(tab.held).toHaveLength(0);
+    expect(tab.now()).toEqual([[ID, 'sent']]);
+  });
+});
+
 describe('the field in the stored row', () => {
   test('a row of an older page, without it, still goes out; it has no row in the chat', async () => {
     const h = outboxHarness();
@@ -468,6 +490,18 @@ describe('an act that names no round', () => {
     const [ours] = p.hook.entries(WREN);
     expect(ours?.id).toBe(answerSendId(requestAnswerId(deviceGiver('fy_dev_made_up'), ours?.key ?? '')));
     expect(ours?.message).toStartWith('The owner answered ^A5 (Carry on): ');
+  });
+
+  test('paired anew between the press and the send: the machine says the id it sends under, and that is the row’s from then on', async () => {
+    const p = page();
+    p.watch();
+    p.answers.calledAt(D, 'fy_dev_made_up');
+    await p.answers.post(D, OLD, { route: 'act', body: YES });
+    await flush();
+    p.held[0]?.answer({ v: 1, items: [], send: 'deliver:an_other_name' });
+    await flush();
+    expect(p.now()).toEqual([['deliver:an_other_name', 'sent']]);
+    expect(p.hook.entries(WREN)[0]?.byGiver).toBe(true);
   });
 
   test('a "not needed" has its row when its Undo is over, never before', async () => {

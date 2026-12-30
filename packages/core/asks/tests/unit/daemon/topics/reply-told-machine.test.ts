@@ -183,7 +183,7 @@ const ACTS: readonly (readonly [string, Record<string, unknown>, ItemAct])[] = [
   [
     'a no with words',
     { kind: 'yesno' },
-    { action: 'resolve', response: { kind: 'permission', decision: 'deny' }, note: ' not on a Monday ' },
+    { action: 'resolve', response: { kind: 'permission', decision: 'reject' }, note: ' not on a Monday ' },
   ],
   ['a bare Got it on a notice', { kind: 'notice' }, { action: 'resolve' }],
   ['a Got it with words on a notice', { kind: 'notice' }, { action: 'resolve', note: 'thanks' }],

@@ -263,6 +263,10 @@ export interface DeviceReply {
   readonly refused?: string;
   /** The machine took it long ago and no chat looked since: it is drawn only while the machine still holds it. */
   readonly old?: true;
+  /** The machine held it and no longer does: without a record of it there, it is over. */
+  readonly wasHeld?: true;
+  /** Its id is made of who gave it, and the machine may know this device by another name by now: a row there that says the same may be it. */
+  readonly byGiver?: true;
 }
 
 export interface ConversationDeviceReplies {
@@ -270,7 +274,7 @@ export interface ConversationDeviceReplies {
   readonly subscribe: (ferret: string, listener: () => void) => () => void;
   /** The replies to `ferret`, oldest first; the same array until one changes. */
   readonly entries: (ferret: string) => readonly DeviceReply[];
-  /** The chat shows the machine's own row of these: they may go. Only a `sent` one does; what the machine has not answered stays. */
+  /** The chat shows the machine's own row of these: they may go. What still goes out stays. */
   readonly confirm: (ferret: string, keys: readonly string[]) => void;
   /** The machine holds these and will type them later (a busy ferret): every other `sent` one goes when no row of it comes for a while. */
   readonly held: (ferret: string, keys: readonly string[]) => void;

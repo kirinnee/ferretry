@@ -16,7 +16,7 @@ import {
   type DeviceReply,
   CONVERSATION_DEVICE_REPLIES_HOOK,
 } from '../../contract/index.ts';
-import { sameReplyWords } from '@ferretry/core-asks/contract/v2';
+import { answerSendId, sameReplyWords } from '@ferretry/core-asks/contract/v2';
 import { useAppHook } from '@ferretry/app';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { WAITING_REASON } from '../composer/send-outbox.ts';
@@ -24,6 +24,9 @@ import type { LedgerSendRecord } from './send-ledger.ts';
 
 /** The id a reply of ours stands under while the machine's row has another answer under its own. */
 export const besideMachines = (id: string): string => `${id}#device`;
+
+/** How the id of every answer's send begins. */
+const ANSWER = answerSendId('');
 
 /** The machine sends an answer that failed with nothing typed again under the next id: `<id>~2`, `<id>~3`. */
 const NEXT_TRY = /~[1-9][0-9]*$/u;
@@ -36,6 +39,22 @@ const byFirstId = (rows: readonly LedgerSendRecord[]): ReadonlyMap<string, reado
     known.set(first, [...(known.get(first) ?? []), row]);
   }
   return known;
+};
+
+/**
+ * The machine's row of an answer that went out under another name of this device (it was paired anew after the press): the same words, taken since. Asked
+ * only for an id made of the giver; every other id is the machine's own.
+ */
+const underAnotherName = (
+  reply: DeviceReply,
+  rows: readonly LedgerSendRecord[],
+): readonly LedgerSendRecord[] | undefined => {
+  if (reply.byGiver !== true) return undefined;
+  const same = rows.filter(
+    row =>
+      row.sendId.startsWith(ANSWER) && row.acceptedAt >= reply.createdAt && sameReplyWords(reply.message, row.message),
+  );
+  return same.length === 0 ? undefined : same;
 };
 
 const isOpen = (row: LedgerSendRecord): boolean => row.fate === 'accepted' || row.fate === 'queued';
@@ -79,8 +98,10 @@ export const joinDeviceReplies = (
   const held: string[] = [];
   // One answer to a round at a time: of two under one id the later one is what the owner said.
   for (const reply of new Map(replies.map(each => [each.id, each])).values()) {
-    const machines = known.get(reply.id);
+    const machines = known.get(reply.id) ?? underAnotherName(reply, rows);
     const latest = machines?.at(-1);
+    // The machine let it go without a trace, or nobody looked for long: only its own record speaks for it now.
+    if (reply.wasHeld === true && latest === undefined) continue;
     if (reply.old === true && (latest === undefined || (!isOpen(latest) && !machineShown.has(latest.sendId)))) continue;
     if (machines === undefined || latest === undefined) {
       own.push(ownRow(reply, reply.id));

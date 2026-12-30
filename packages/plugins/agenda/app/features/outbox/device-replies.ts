@@ -45,6 +45,8 @@ interface Landing {
   held: boolean;
   /** Nobody looked for a long time: drawn only where the machine still holds it. */
   old: boolean;
+  /** The machine has said once that it holds it. */
+  wasHeld: boolean;
 }
 
 interface OutboxWindow {
@@ -68,6 +70,12 @@ const NONE: readonly DeviceReply[] = Object.freeze([]);
 const toldBy = (answer: unknown): string | null | undefined => {
   const told = (answer as { readonly told?: unknown } | null | undefined)?.told;
   return typeof told === 'string' || told === null ? told : undefined;
+};
+
+/** The id the machine sends the words under, where it says it. */
+const sendOf = (answer: unknown): string | undefined => {
+  const send = (answer as { readonly send?: unknown } | null | undefined)?.send;
+  return typeof send === 'string' ? send : undefined;
 };
 
 export class DeviceReplies {
@@ -98,8 +106,9 @@ export class DeviceReplies {
    * knows (the answer was lost, another tab sent it), and it waits for the machine's record under the same bound without ever claiming more.
    */
   over(entry: AgendaOutboxEntry, answer: unknown, sure: boolean): void {
-    const { told } = entry;
-    if (told === undefined) return;
+    if (entry.told === undefined) return;
+    // The machine knows best under which id it sends the words (this device may have been paired anew since the press).
+    const told = { ...entry.told, id: sendOf(answer) ?? entry.told.id };
     const to = toldBy(answer);
     // It went to another ferret, or to none: it is not this chat's. The item says where it is.
     if (sure && to !== undefined && to !== told.ferret) return;
@@ -146,12 +155,14 @@ export class DeviceReplies {
         message: told.text,
         createdAt,
         phase: sure ? 'sent' : 'sending',
+        ...(told.byGiver === true ? { byGiver: true } : {}),
       }),
       since,
       left: LANDS_WITHIN_MS,
       running: undefined,
       held: false,
       old: false,
+      wasHeld: false,
     });
   }
 
@@ -182,10 +193,10 @@ export class DeviceReplies {
       subscribe: (ferret: string, listener: () => void) => this.#watch(placeOf(daemon, ferret), listener),
       entries: (ferret: string) => this.#entries(daemon, ferret),
       confirm: (ferret: string, keys: readonly string[]) => {
+        // Never one the machine has not answered: that one is the outbox's, and still goes out.
         const gone = keys.filter(key => {
           const each = this.#landing.get(key);
-          // Never one the machine has not answered: the outbox still sends that one.
-          return each?.reply.phase === 'sent' && each.daemon === daemon && each.reply.ferretId === ferret;
+          return each?.daemon === daemon && each.reply.ferretId === ferret;
         });
         for (const key of gone) this.#drop(key);
         if (gone.length > 0) this.#tell();
@@ -195,8 +206,11 @@ export class DeviceReplies {
         for (const [key, each] of this.#landing)
           if (each.daemon === daemon && each.reply.ferretId === ferret) {
             each.held = keys.includes(key);
-            woken ||= each.held && each.old;
-            if (each.held) each.old = false;
+            woken ||= each.held && (each.old || !each.wasHeld);
+            if (each.held) {
+              each.old = false;
+              each.wasHeld = true;
+            }
           }
         this.#run();
         if (woken) this.#tell();
@@ -266,7 +280,8 @@ export class DeviceReplies {
       return before !== undefined &&
         before.phase === reply.phase &&
         before.refused === reply.refused &&
-        before.old === reply.old
+        before.old === reply.old &&
+        before.wasHeld === reply.wasHeld
         ? before
         : reply;
     });
@@ -288,6 +303,7 @@ export class DeviceReplies {
           message: each.told.text,
           createdAt: each.createdAt,
           phase: each.waits || this.#away.has(daemon) ? 'waiting' : 'sending',
+          ...(each.told.byGiver === true ? { byGiver: true } : {}),
         });
     // "Nobody knows" is no refusal: the chat never says that it was not sent.
     for (const each of this.outbox.refusals())
@@ -303,7 +319,16 @@ export class DeviceReplies {
         });
     for (const [key, each] of this.#landing)
       if (each.daemon === daemon && each.reply.ferretId === ferret)
-        mine.set(key, each.old ? { ...each.reply, old: true } : each.reply);
+        mine.set(
+          key,
+          each.old || each.wasHeld
+            ? {
+                ...each.reply,
+                ...(each.old ? { old: true } : {}),
+                ...(each.wasHeld ? { wasHeld: true } : {}),
+              }
+            : each.reply,
+        );
     return [...mine.values()].sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
   }
 }

@@ -83,6 +83,8 @@ export interface ToldReply {
   readonly id: string;
   readonly ferret: string;
   readonly text: string;
+  /** The id is made of who gives it: a device that was paired anew before it went out has another name there, and so the send another id. */
+  readonly byGiver?: true;
 }
 
 /** What the owner's reply to a round will tell a ferret; `undefined` where nobody is told, or where only the machine knows the words. */
@@ -175,6 +177,7 @@ export function toldOfAct(
         id: answerSendId(requestAnswerId(by, requestId)),
         ferret,
         text: deliveryText(`^${item.id}`, item.title, answer, by),
+        byGiver: true,
       };
 }
 
