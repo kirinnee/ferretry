@@ -172,9 +172,9 @@ describe('what another ferret brought, over the answers', () => {
     await mounted?.unmount();
     mounted = null;
     expect(words((await open(item('choice', CHOICE, TABS.slice(0, 1)), 'open')).root)).toEqual([]);
-    await mounted?.unmount();
-    mounted = null;
-    // One alone counts nothing.
+  });
+
+  it('counts nothing where one alone was brought', async () => {
     const one = await open(item('choice', CHOICE, TABS.slice(0, 2)), 'open');
     expect(words(one.root)).toEqual(['Also here: Which light for the pond?']);
   });
