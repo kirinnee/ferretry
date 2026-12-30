@@ -204,6 +204,26 @@ describe('one part of a computer is closed', () => {
       }
     });
 
+    test('the page asks only which build the computer is: the list of its parts is not read again, so a lost answer cannot take the page away', async () => {
+      const builds = { app: 2, daemon: 1 };
+      const clock = installManualClock();
+      try {
+        const door = { ...DOOR };
+        const transport = await open({ accounts: { contract: 'older' } }, builds, door);
+        const lists = (): number => transport.paths().filter(path => path.endsWith('/v1/plugins')).length;
+        const before = lists();
+        builds.daemon = 3;
+        Object.assign(door, { behind: false, last: { ok: true, ended: '2026-12-30T15:00:00.000Z' } });
+        await interact(() => clock.advance(31_000));
+        await settle();
+        expect(bar()?.dataset.behindBar).toBe('reload');
+        expect(lists()).toBe(before);
+        expect(document.querySelector('[data-testid="read"]')).not.toBeNull();
+      } finally {
+        clock.restore();
+      }
+    });
+
     test('the answer to the first askings is lost or still the old build: the page asks again, and the line says so meanwhile', async () => {
       const builds = { app: 2, daemon: 1 };
       const clock = installManualClock();
