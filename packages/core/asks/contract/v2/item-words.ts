@@ -38,6 +38,8 @@ export interface StoredWords {
   readonly page?:
     | {
         readonly overview?: readonly OverviewLine[] | undefined;
+        /** The item's type, where the caller has it: the line "You asked:" is no need in a Got it only. */
+        readonly type?: string | undefined;
         readonly need?: string | undefined;
         readonly basis?: string | undefined;
         readonly around?: string | undefined;
@@ -82,20 +84,26 @@ const ASKED_LINE = /^You asked(?: [\^&#][A-Za-z]?\d+)?: [^\n]+$/u;
 export const isAskedLine = (paragraph: string): boolean => ASKED_LINE.test(paragraph.trim());
 /** The same words alone in a paragraph, with or without bold ("**You asked:**"): what follows is a list of the questions, never a need. */
 const ASKED_HEAD = /^\*{0,2}You asked(?: [\^&#][A-Za-z]?\d+)?:\*{0,2}$/u;
+/** A quote or a line that ends with a question mark (bold or not): what stands after "You asked:" when it is the list of the questions. */
+const isQuestion = (paragraph: string): boolean =>
+  paragraph.startsWith('>') || paragraph.replace(/\*+$/u, '').endsWith('?');
 /** The line is not counted among the words of the first tab only while it is a short one; a longer one would hold what did not fit. */
 export const ASKED_LINE_WORDS = 15;
 
 /**
  * What is needed: the last paragraph, when it is plain words and not the line that says what was asked. That line is passed over only in a Got it
  * (or where the type is not known to the caller): in an item that asks, the last line is the wish, whatever it begins with. In a Got it, whatever
- * stands after a paragraph that is only "You asked:" is the list of what was asked, so no need either.
+ * stands after a paragraph that is only "You asked:" is the list of what was asked, so no need either; where the caller knows no type, only when
+ * all that follows it is that list (quotes, or lines that end with a question mark), so an answer and a wish after it keep the wish.
  */
 export const needOf = (now: string, type?: string): string | undefined => {
   const parts = paragraphs(now);
   const last = parts.at(-1);
   if (last === undefined || NO_SENTENCE.test(last)) return undefined;
   const answer = type === undefined || type === 'got-it';
-  if (answer && (isAskedLine(last) || parts.some(part => ASKED_HEAD.test(part.trim())))) return undefined;
+  if (answer && isAskedLine(last)) return undefined;
+  const head = parts.findIndex(part => ASKED_HEAD.test(part.trim()));
+  if (answer && head >= 0 && (type === 'got-it' || parts.slice(head + 1).every(isQuestion))) return undefined;
   return last;
 };
 
@@ -132,7 +140,7 @@ const withNeed = (overview: readonly OverviewLine[], now: string, need: string |
 
 export function itemWords(stored: StoredWords): ItemWords {
   const { page, premise, whereWeAre } = stored;
-  if (page?.overview !== undefined) return withNeed(page.overview, whereWeAre, needOf(whereWeAre));
+  if (page?.overview !== undefined) return withNeed(page.overview, whereWeAre, needOf(whereWeAre, page.type));
   const leftOut = new Set(page?.leftOut);
   const about = leftOut.has('about') ? '' : premise.trim();
   const where = leftOut.has('where') ? '' : whereWeAre.trim();

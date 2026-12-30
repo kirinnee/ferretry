@@ -39,6 +39,13 @@ describe('the line that says what was asked', () => {
     expect(needOf('Answer.\n\nYou asked for a price. Pick one.\n\nWhich one?')).toBe('Which one?');
   });
 
+  test('a choice that has "You asked:" alone further up keeps its wish, typed or not; the list of questions after it is no wish', () => {
+    const asks = 'You asked:\n\n> can it do X?\n\nYes, in an hour.\n\nShall I build it?';
+    expect(needOf(asks)).toBe('Shall I build it?');
+    expect(needOf(asks, 'choice')).toBe('Shall I build it?');
+    expect(needOf('Answer.\n\n**You asked:**\n\n**Which day?**\n\n**What address?**')).toBeUndefined();
+  });
+
   test('a true wish that begins the same way is a need as before, and an item of before with the quote on top is read as it was', () => {
     expect(needOf('It is bare.\n\nYou asked for a price. Pick one.')).toBe('You asked for a price. Pick one.');
     expect(needOf('It is bare.\n\nYou asked for a price: pick one.', 'choice')).toBe(

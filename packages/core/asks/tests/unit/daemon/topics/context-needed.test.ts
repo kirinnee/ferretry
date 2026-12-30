@@ -65,6 +65,13 @@ describe('an item that asks says first what it is about', () => {
   test('the line "You asked:" is no need in a Got it; at the end of an item that asks it is its wish like any last line, and the item is made', async () => {
     const end = 'You asked: which colour?';
     expect((await add(choice({ now: `${CONTEXT}\n\n${end}` }))).status).toBe(200);
+    expect(
+      (
+        await add(
+          choice({ now: `${CONTEXT}\n\nYou asked:\n\n> can it do X?\n\nYes, in an hour.\n\nShall I build it?` }),
+        )
+      ).status,
+    ).toBe(200);
     const none = { options: undefined, recommended: undefined, why: undefined };
     expect((await add(choice({ ...none, type: 'got-it', now: `${CONTEXT}\n\n${end}` }))).status).toBe(200);
     expect((await add(choice({ now: `${CONTEXT}\n\nYou asked for a colour. Pick one.` }))).status).toBe(200);
