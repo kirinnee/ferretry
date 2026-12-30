@@ -398,16 +398,21 @@ Declared gap: a ferret that announces a start with a Got it item on the task has
 
 An agenda item is a ferret's. The Board opens none, and all it has to say goes through one door (`daemon/board-door.ts`), where every kind has a row that says which way it goes:
 
-| What there is to say                                                                     | Its way                                                                                          |
-| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `day-limit`: the owner's limit for one day cannot be checked                             | the one item the Board raises: it is about the owner's money, and no ferret may answer it        |
+| What there is to say                                                                     | Its way                                                                                                                                                                 |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `day-limit`: the owner's limit for one day cannot be checked                             | the one item the Board raises: it is about the owner's money, and no ferret may answer it                                                                               |
 | `spec`, `design`: a plan or a design waits for the owner's yes                           | a stored question, no item: seen on an item of the ferret that leads the task and on the task's page, never by itself, whoever leads the task, also with the Agenda off |
-| `result`, `said`: a job is finished and nobody told it; what the owner answered on one   | the road                                                                                         |
-| `built-first`: files were changed with no plan or no second look, and the ferret stopped | the road, and nobody is started for it                                                           |
-| `lead-line`: what the owner decided about a plan reached nobody                          | the road, past that ferret: it may not be started by the answer, so the answer waits for it       |
-| `autonomy`: every plan of a topic comes to the owner                                     | the road, and nobody is started for it                                                           |
-| `not-shown`: a plan or a design waits and no item shows it                               | the road                                                                                         |
-| `pull-notices`: pull requests that wait for a merge, or that no ferret took              | the road                                                                                         |
+| `result`, `said`: a job is finished and nobody told it; what the owner answered on one   | the road                                                                                                                                                                |
+| `built-first`: files were changed with no plan or no second look, and the ferret stopped | the road, and nobody is started for it                                                                                                                                  |
+| `lead-line`: what the owner decided about a plan reached nobody                          | the road, past that ferret: it may not be started by the answer, so the answer waits for it                                                                             |
+| `autonomy`: every plan of a topic comes to the owner                                     | the road, and nobody is started for it                                                                                                                                  |
+| `not-shown`: a plan or a design waits and no item shows it                               | the road                                                                                                                                                                |
+| `pull-notices`: pull requests that wait for a merge, or that no ferret took              | the road                                                                                                                                                                |
+| `loop-result`: the result of a round waits, and its lead has ended                       | the road                                                                                                                                                                |
+| `loop-stuck`: a loop has not moved for a long time                                       | the road, and nobody is started for it                                                                                                                                  |
+
+The two kinds of Loops come over the Board's port (`BoardApi.say`, `daemon/others-words.ts`): Loops names all that is true at each look, and what it names no more ends, also on the
+task. A loop that waits because this computer has no room for it is on its task at once, for no ferret can change that; a full disk is one item, for only the owner frees it.
 
 A kind without a row has no way at all, and nothing else of the Board is handed the means to raise something (`BoardAsks`).
 
@@ -1703,12 +1708,12 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
 - **A yes and a change start the stopped ferret again, once; "not now" starts nobody** (`lib/work/line-rule.ts`, `lead-stop.ts`). A line through `tell` speaks as the owner, and that starts a stopped
   ferret and lifts any stop. So the board looks first whether it runs, and who stopped it:
 
-  | The owner's answer                                    | It runs | It ended by itself, or the owner stopped it | Stopped by the Warden (a limit), or nobody can tell by whom |
-  | ----------------------------------------------------- | ------- | ------------------------------------------- | ----------------------------------------------------------- |
+  | The owner's answer                                    | It runs | It ended by itself, or the owner stopped it | Stopped by the Warden (a limit), or nobody can tell by whom     |
+  | ----------------------------------------------------- | ------- | ------------------------------------------- | --------------------------------------------------------------- |
   | yes, and the ferret goes on; changes; design comments | told    | told, and that starts it                    | the words wait, a note on the task, and it stands there to read |
-  | yes, with nothing left for that ferret to do          | told    | a note on the task                          | a note on the task                                          |
-  | yes to a spec whose task still waits on another one   | told    | kept until the task is free, then as a yes  | kept until the task is free, then as a yes                  |
-  | not now                                               | told    | kept, and read when it runs next            | kept, and read when it runs next                            |
+  | yes, with nothing left for that ferret to do          | told    | a note on the task                          | a note on the task                                              |
+  | yes to a spec whose task still waits on another one   | told    | kept until the task is free, then as a yes  | kept until the task is free, then as a yes                      |
+  | not now                                               | told    | kept, and read when it runs next            | kept, and read when it runs next                                |
 
   When the lead does not run and ANOTHER live ferret has the task (the one its page names), that one gets the words, and nobody is started or asked about: one yes is one start at most.
   Judged at the press, so one that ended since the page was read has nothing any more. While nobody can tell who has it, the words wait.

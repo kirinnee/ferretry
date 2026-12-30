@@ -19,7 +19,7 @@ export const STEP_FAILING_AFTER_MS = 5 * 60_000;
 /** After this long in the same standstill the owner gets an item. */
 export const STUCK_ITEM_AFTER_MS = 45 * 60_000;
 
-type Run = Pick<RoundRunRow, 'task' | 'generation'>;
+type Run = Pick<RoundRunRow, 'task' | 'generation' | 'lead' | 'startedAt'>;
 
 /** Why a start was refused for lack of room: the four sentences of the machine's own hold (`machine-start-hold.ts`). */
 export type BusyCause = 'disk' | 'memory' | 'daemon-memory' | 'load';
@@ -81,6 +81,9 @@ export interface StuckRun {
   readonly kind: Standstill['kind'];
   readonly cause?: BusyCause;
   readonly sinceMs: number;
+  /** Who leads the run, and when it was started, in milliseconds. */
+  readonly lead: string;
+  readonly startedAt: number;
 }
 
 export interface StepFailingDeps {
@@ -132,7 +135,7 @@ export class StepFailing {
     if (this.#open.get(run.task)?.what.kind === 'busy') await this.worked(run);
   }
 
-  /** The runs that have been in the same standstill long enough for an item, with the line they carry. */
+  /** The runs that have been in the same standstill long enough to be said, with the line they carry. */
   stuckRuns(): readonly StuckRun[] {
     const now = this.deps.nowMs();
     return [...this.#open.values()]
@@ -140,6 +143,8 @@ export class StepFailing {
       .map(each => ({
         task: each.run.task,
         generation: each.run.generation,
+        lead: each.run.lead,
+        startedAt: each.run.startedAt,
         line: standstillLine(each.since, each.what),
         kind: each.what.kind,
         ...(each.what.kind === 'busy' ? { cause: each.what.cause } : {}),

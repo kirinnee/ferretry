@@ -33,9 +33,9 @@ import { EndedRuns } from './ended-runs.ts';
 import { judgePassedOn } from './judged.ts';
 import { Ledger } from './ledger.ts';
 import type { WatchService } from '../watch/service.ts';
-import { leadEndedItems } from '../items/lead-ended-items.ts';
 import { stuckRunItems } from '../items/stuck-run-items.ts';
-import { endedLeads, leadNow } from './ended-leads.ts';
+import { owedWord, stuckWord } from '../items/words.ts';
+import { endedLeads } from './ended-leads.ts';
 import { RoundDetailService } from './detail-service.ts';
 import { RunFamily } from './run-family.ts';
 import { placementWords } from './lead-words.ts';
@@ -109,12 +109,6 @@ export function buildRounds(input: {
   const ci = ciAdapter(input.pulls);
   // The item's title names the task by its own title (the owner reads only the agenda); a Board that is off leaves the plain sentence.
   const titleOf = async (task: string): Promise<string | undefined> => (await board.facts(task))?.title;
-  const endedItems = leadEndedItems({
-    asks: input.asks,
-    titleOf,
-    leadNow: async lead => await leadNow(input.ferrets, lead),
-    warn,
-  });
   const stuckItems = stuckRunItems({ asks: input.asks, warn, titleOf });
   const runner = new RoundRunner({
     rounds: input.rounds,
@@ -159,13 +153,17 @@ export function buildRounds(input: {
     run: async () => {
       await runner.tick();
       kernel.jobs.kick(LOOP_NOW_JOB);
-      // The owner's items never stand in the way of the rounds: one pass at a time, not awaited by the tick.
+      // What is said never stands in the way of the rounds: one pass at a time, not awaited by the tick.
       if (itemsRunning) return;
       itemsRunning = true;
       void (async () => {
         try {
-          await endedItems.reconcile(await endedLeads({ ledger, ferrets: input.ferrets }));
+          const { owed, complete } = await endedLeads({ ledger, ferrets: input.ferrets });
+          // What is not named is over, so nothing is said on a look that could not read everything.
+          if (complete) await input.board()?.say?.('loop-result', owed.map(owedWord));
           const { stuck, recovered } = runner.stuckRuns();
+          const standing = stuck.filter(each => each.cause !== 'disk').map(stuckWord);
+          await input.board()?.say?.('loop-stuck', standing);
           const active = await runs.active().then(
             list => new Set(list.map(each => each.task)),
             () => undefined,

@@ -71,9 +71,6 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   [`${P}plugins/git-accounts/daemon/features/signed-out/notices.ts`]: {
     tests: [`${P}plugins/git-accounts/tests/unit/signed-out.test.ts`],
   },
-  [`${P}plugins/loops/daemon/lib/items/lead-ended-items.ts`]: {
-    tests: [`${P}plugins/loops/tests/unit/rounds-ended-leads.test.ts`],
-  },
   [`${P}plugins/loops/daemon/lib/items/stuck-run-items.ts`]: {
     tests: [`${P}plugins/loops/tests/unit/rounds-stuck-items.test.ts`],
   },
@@ -208,7 +205,8 @@ export const DELEGATES: Readonly<Record<string, Delegates>> = {
   },
   [`${P}plugins/board/daemon/board-door.ts`]: {
     to: `${P}plugins/board/daemon/adapters/spec-asks.ts`,
-    reason: 'the one door: it raises the item it is handed as it is; the words are made in spec-asks.ts, design-asks.ts and day-limit-asks.ts',
+    reason:
+      'the one door: it raises the item it is handed as it is; the words are made in spec-asks.ts, design-asks.ts and day-limit-asks.ts',
   },
   [`${P}plugins/board/daemon/lib/work/day-limit.ts`]: {
     to: `${P}plugins/board/daemon/adapters/day-limit-asks.ts`,
