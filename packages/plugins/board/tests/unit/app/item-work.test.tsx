@@ -5,7 +5,7 @@
  * their lanes; an unknown or unreadable task is one sentence. Every name is invented.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { COMING_DRAWING_ATTRIBUTE, PENDING_PROSE_ATTRIBUTE } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
@@ -18,13 +18,13 @@ import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { isItemWorkProps, itemWork } from '../../../app/views/item-work.tsx';
 import type { BoardRuntime } from '../../../app/views/runtime.ts';
-import { APPROVE_SETTLE_MS } from '../../../app/views/spec-document.tsx';
 import manifest from '../../../manifest.ts';
 import { boardAnswer, boardTask, fakeEnvironment, fakePort, flush, PROJECT, servedBoard } from './board-support.ts';
-import { specState, specTask, stoodStill, withoutSight } from './work-detail-support.ts';
+import { specState, specTask, stoodStill, timeByHand, withoutSight } from './work-detail-support.ts';
 
 let view: Mounted | null = null;
 ensureDom();
+timeByHand();
 let sightBack: () => void = () => undefined;
 beforeEach(() => {
   sightBack = withoutSight();
@@ -169,24 +169,14 @@ const withSight = () => {
       watching.delete(this.tell);
     }
   };
-  jest.useFakeTimers();
   return {
-    end: async (inSight: boolean, ms: number = END_SEEN_MS) =>
-      await interact(async () => {
+    end: async (inSight: boolean) => {
+      await interact(() => {
         for (const tell of [...watching]) tell(inSight);
-        jest.advanceTimersByTime(ms);
-        await flush();
-      }),
-    /** Time goes by, and nothing comes into sight or leaves it. */
-    pass: async (ms: number) =>
-      await interact(async () => {
-        jest.advanceTimersByTime(ms);
-        await flush();
-      }),
-    restore: () => {
-      jest.useRealTimers();
-      putBack();
+      });
+      await stoodStill(END_SEEN_MS);
     },
+    restore: putBack,
   };
 };
 
@@ -243,6 +233,7 @@ describe('the spec tab', () => {
       };
       expect(await open()).toBeUndefined();
       expect(await open()).toBeUndefined();
+      await stoodStill();
       await end(true);
       expect(await open()).toBe('You read this version here before.');
       // Another text under the same number, and the same task on another machine: nobody read those.
@@ -288,11 +279,8 @@ describe('the spec tab', () => {
     await interact(() => approve(root)?.click());
     expect(w.approvals).toEqual([]);
     await interact(() => reading.remove());
-    await settleUntil(
-      () => approve(root)?.disabled === false,
-      () => 'the button never took a press again',
-      interact,
-    );
+    await stoodStill();
+    expect(approve(root)?.disabled).toBe(false);
     await interact(() => approve(root)?.click());
     await settleUntil(
       () => w.approvals.length === 1,
@@ -343,23 +331,16 @@ describe('the spec tab', () => {
     expect(root.textContent).toContain('A round lid.');
     expect(root.textContent).not.toContain('A square lid.');
     expect(approve(root)).toBeNull();
-    jest.useFakeTimers();
-    try {
-      await interact(() => root.querySelector<HTMLButtonElement>('[data-newer] button')?.click());
-      await interact(() => flush());
-      expect(root.textContent).toContain('A square lid.');
-      expect(root.querySelector('[data-newer]')).toBeNull();
-      // Its place stays empty for a moment, then the button is there for the version on screen.
-      expect(approve(root)).toBeNull();
-      expect(root.querySelector('[data-approve-waits]')).not.toBeNull();
-      expect(document.activeElement?.matches('.fy-work-state')).toBe(true);
-      await interact(async () => {
-        jest.advanceTimersByTime(APPROVE_SETTLE_MS);
-      });
-      expect(approve(root)?.textContent).toContain('Approve version 3');
-    } finally {
-      jest.useRealTimers();
-    }
+    await interact(() => root.querySelector<HTMLButtonElement>('[data-newer] button')?.click());
+    await interact(() => flush());
+    expect(root.textContent).toContain('A square lid.');
+    expect(root.querySelector('[data-newer]')).toBeNull();
+    // Its place stays empty for a moment, then the button is there for the version on screen.
+    expect(approve(root)).toBeNull();
+    expect(root.querySelector('[data-approve-waits]')).not.toBeNull();
+    expect(document.activeElement?.matches('.fy-work-state')).toBe(true);
+    await stoodStill();
+    expect(approve(root)?.textContent).toContain('Approve version 3');
   });
 
   describe('a drawing in the text', () => {
@@ -392,7 +373,7 @@ describe('the spec tab', () => {
       await interact(() => flush());
       expect(approve(root)?.disabled).toBe(true);
       await interact(() => last?.removeAttribute('data-fy-hm-pending'));
-      await interact(() => flush());
+      await stoodStill();
       expect(approve(root)?.disabled).toBe(false);
     });
 
@@ -563,19 +544,12 @@ describe('the spec tab', () => {
     await stoodStill();
     // The text the reader has is still version 2, which the board has left: nothing can be approved until version 3 is opened.
     expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 3, canApprove: false, whole: true, ...unread });
-    jest.useFakeTimers();
-    try {
-      await interact(() => root.querySelector<HTMLButtonElement>('[data-newer] button')?.click());
-      await interact(() => flush());
-      // A moment after the text changed under the reader a press is still not taken, here as in the panel's own button: the text does not count as whole yet.
-      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: false, whole: false, ...unread });
-      await interact(async () => {
-        jest.advanceTimersByTime(APPROVE_SETTLE_MS);
-      });
-      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: true, whole: true, ...unread });
-    } finally {
-      jest.useRealTimers();
-    }
+    await interact(() => root.querySelector<HTMLButtonElement>('[data-newer] button')?.click());
+    await interact(() => flush());
+    // A moment after the text changed under the reader a press is still not taken, here as in the panel's own button: the text does not count as whole yet.
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: false, whole: false, ...unread });
+    await stoodStill();
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: true, whole: true, ...unread });
   });
 
   it('tells its host which item asks for the yes, as the daemon names it', async () => {

@@ -31,7 +31,7 @@ import { browserAgendaOutboxBackend } from '../features/outbox/agenda-outbox-sto
 import type { AskRow } from '../../contract/index.ts';
 import { forgetKept, peekKept, putKept } from '../hooks/use-kept.ts';
 import { type AgendaCall, agendaCall, DaemonResponseError, requestIdHeaders } from './agenda-call.ts';
-import { type AgendaRoundReply, lastRoundOf, readAgendaRound } from './agenda-round.ts';
+import { type AgendaRoundReply, lastRoundOf, readAgendaRound, withMatch } from './agenda-round.ts';
 import { closedSentence, notCountedFacts } from './change-words.ts';
 import { dismissNotCounted, type NotCounted, tellNotCounted } from '../shell.ts';
 import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';

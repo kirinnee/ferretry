@@ -262,6 +262,21 @@ describe('the answers on the chat’s box', () => {
     expect(root.querySelector('[data-answer="got-it"]')).not.toBeNull();
   });
 
+  it('are not there while a Request on the item waits either, and words in the box are words about it', async () => {
+    const item = question(1, { type: 'agenda', title: 'The shop page is slow', options: undefined });
+    const world = worldOf([item]);
+    const { agendas } = world.table.world.daemon;
+    const GOT_IT = { type: 'got-it', options: undefined, recommended: undefined };
+    agendas.A1 = roundOf({ requests: [{ id: 'A3', state: 'open' }] }, GOT_IT);
+    const root = await draw(world);
+    expect(root.querySelector('[data-chat-answers]')).toBeNull();
+    const ended = { said: 'yes', at: '2026-12-09T23:14:00.000Z', by: 'device:phone' };
+    agendas.A1 = roundOf({ requests: [{ id: 'A3', state: 'ended', ended }] }, GOT_IT);
+    world.list({ ...item, version: 5 });
+    await spin();
+    expect(root.querySelector('[data-answer="got-it"]')).not.toBeNull();
+  });
+
   it('open the item from the question’s line, and answer nothing by it', async () => {
     const world = worldOf([question()]);
     const root = await draw(world);
@@ -1001,6 +1016,7 @@ describe('what is typed in the chat’s box', () => {
   it('is never a yes: under a Request, a right and an older kind of question it goes as words about the item, which stays open', async () => {
     const pressed: readonly (readonly [AskFull, unknown, true | undefined])[] = [
       [agenda(1), roundOf({ request: { yes: ['tonight'] } }), true],
+      [agenda(1), roundOf({ requests: [{ id: 'A3', state: 'open' }] }), true],
       [question(1, { raisedBy: 'daemon', raiser: 'git-accounts', raiseKey: 'merge-press:1' }), undefined, true],
       [question(1), undefined, undefined],
     ];

@@ -1,9 +1,10 @@
 /** Fixtures for a Work task's detail: a task with a work block, and what its loops answer, each parsed with the owning schema. */
+import { afterEach, beforeEach } from 'bun:test';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { specBytes } from '../../../contract/index.ts';
-import { interact, must } from '@ferretry/app/testing';
+import { installManualClock, interact, type ManualClock, must } from '@ferretry/app/testing';
 import { APPROVE_SETTLE_MS } from '../../../app/views/spec-document.tsx';
-import { boardTask } from './board-support.ts';
+import { boardTask, flush } from './board-support.ts';
 
 /** Presses one tab of a task's page. */
 export const openTab = (root: ParentNode, key: string): Promise<unknown> =>
@@ -90,9 +91,25 @@ export const specState = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-/** Lets the view stand still for the half second a press needs: real time goes by, a little more than the wait itself. */
-export const stoodStill = (): Promise<unknown> =>
-  interact(() => new Promise<void>(resolve => setTimeout(resolve, APPROVE_SETTLE_MS + 100)));
+let clock: ManualClock | undefined;
+/** For a file whose rows press Approve: its time goes by hand. */
+export const timeByHand = (): void => {
+  beforeEach(() => {
+    clock = installManualClock();
+  });
+  afterEach(() => {
+    clock?.restore();
+    clock = undefined;
+  });
+};
+/** Lets so much time go by, in a file with {@link timeByHand}; without a number the moment a view stands still before a press counts. */
+export const stoodStill = (ms: number = APPROVE_SETTLE_MS): Promise<unknown> =>
+  interact(async () => {
+    // What changed is drawn first: only then the moment begins.
+    await flush();
+    must(clock, 'a clock').advance(ms);
+    await flush();
+  });
 
 /** A window that cannot say what is in sight: nothing waits there for the end of a text, so a row can ask about the yes itself. Gives the way back. */
 export const withoutSight = (): (() => void) => {

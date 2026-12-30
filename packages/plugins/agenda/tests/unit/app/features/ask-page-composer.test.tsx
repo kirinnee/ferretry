@@ -1664,6 +1664,20 @@ describe('words typed on an item a ferret raised', () => {
     expect(root.textContent).not.toMatch(/reads it first|Show the button/u);
   });
 
+  it('while a Request waits on the item they are words about it too; once it is over they are the answer again', async () => {
+    const page = await open(ITEM, undefined, colour({ requests: [{ id: 'A12', state: 'open' }] }));
+    expect(page.box.props.answerForm, 'the words answer nothing by themselves').toBeUndefined();
+    expect(page.box.props.about).toMatchObject({ needsPress: true });
+    await interact(() => (page.box.props.onReplied as () => void)());
+    await spin();
+    expect([page.box.closed, page.posts()]).toEqual([1, []]);
+    await mounted?.unmount();
+    const ended = { said: 'yes', at: '2026-12-09T23:14:00.000Z', by: 'device:phone' };
+    const over = await open(ITEM, undefined, colour({ requests: [{ id: 'A12', state: 'ended', ended }] }));
+    expect(over.box.props.answerForm).toBeDefined();
+    expect(over.box.props.about).not.toHaveProperty('needsPress');
+  });
+
   it.each([
     ['a part of the machine asks', { raisedBy: 'daemon', raiser: 'board' }, {}],
     ['it is a Request', {}, { request: { place: 'request', yes: [] } }],

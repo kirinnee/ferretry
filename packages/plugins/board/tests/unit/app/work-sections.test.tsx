@@ -7,9 +7,19 @@ import type { BoardPort } from '../../../app/lib/board-client.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
 import { ApproveSpec } from '../../../app/views/detail/work-sections.tsx';
 import { boardTask, fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
-import { CREATED, openTab, specState, specTask, stoodStill, tabsOf, withoutSight } from './work-detail-support.ts';
+import {
+  CREATED,
+  openTab,
+  specState,
+  specTask,
+  stoodStill,
+  timeByHand,
+  tabsOf,
+  withoutSight,
+} from './work-detail-support.ts';
 
 ensureDom();
+timeByHand();
 
 /**
  * THE SPEC AND THE TRIAGE OF A TASK'S PAGE, each its own tab: the spec with its versions and the owner's yes. The yes is offered from the

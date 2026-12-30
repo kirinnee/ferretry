@@ -147,7 +147,6 @@ import {
 import { usePlanAsk } from '../../hooks/use-plan-ask.ts';
 import { useItemActs } from '../../hooks/use-item-acts.ts';
 import { useWordsStood } from '../../hooks/use-words-stood.ts';
-import { actsWait } from '../../lib/item-acts.ts';
 import { bottomAct } from './item/item-acts.tsx';
 import {
   type AnsweredHere,
@@ -156,6 +155,7 @@ import {
   NOTHING_HERE,
   pressedHere,
   readWithRequest,
+  yesWaits,
 } from '../../lib/item-requests.ts';
 import { ReadWithIt, RequestOnItem, useReadWhenOver } from './item/item-requests.tsx';
 import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
@@ -1033,7 +1033,8 @@ export function AskPage({
    * Typed words answer this item (the owner, 2026-12-25: a reply lets it sleep); they are its answer, not a message about it. While a yes waits on it they
    * are a message: the item stays awake, and its Approve with it.
    */
-  const wordsAnswer = open && readyRound !== undefined && !actsWait(acts) && takesWords(subject.raisedBy, readyRound);
+  const wordsAnswer =
+    open && readyRound !== undefined && !yesWaits(acts, requests) && takesWords(subject.raisedBy, readyRound);
   /** The arrow of the message box sends the item's fields and ticks too; where no box stands (or none can take words) they need a button. */
   const byArrow = canType && open && text === '';
   /** A ferret's item whose round is not read yet: nobody knows whether Send answers it, so Send waits. */
@@ -1060,7 +1061,7 @@ export function AskPage({
   const heldChange =
     open && subject !== undefined && isHeldChange({ raiser: subject.raiser, raiseKey: shown?.raiseKey });
   // A "Got it" is no answer to something that waits for a yes: while one does, the item has no button of its own.
-  const actFirst = readyRound?.action.type === 'got-it' && (actsWait(acts) || requests.waits);
+  const actFirst = readyRound?.action.type === 'got-it' && yesWaits(acts, requests);
   const requestFoot =
     requests.bottom === undefined ? null : (
       <div className="fy-dock-request" data-dock-request="">
@@ -1589,7 +1590,7 @@ export function AskPage({
           ...(open && planOn !== undefined ? { yes: true as const } : {}),
           onReplied: () => {
             // A yes waits here: the item stays in the list with its button, and he goes on as after an answer.
-            if (open && (actsWait(acts) || requests.waits || planOn !== undefined)) {
+            if (open && (yesWaits(acts, requests) || planOn !== undefined)) {
               if (deck === undefined) noteAnswered(plainTitle(subject.title), { sent: 'words', to: who });
               (deck === undefined ? (onAnswering?.() ?? onBack) : deck.onward?.())?.();
               return;
@@ -2195,7 +2196,7 @@ export function AskPage({
                     runtime={runtime}
                   >
                     <AgendaRoundRest
-                      whereWhole={(planOn !== undefined && open) || actsWait(acts) || requests.waits}
+                      whereWhole={(planOn !== undefined && open) || yesWaits(acts, requests)}
                       answers={
                         <>
                           {itemAskOf('need')}

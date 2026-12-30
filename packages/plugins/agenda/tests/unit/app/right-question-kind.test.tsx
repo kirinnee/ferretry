@@ -286,57 +286,27 @@ const allowing = (container: Element) =>
 describe('what is allowed is shown whole before it can be allowed', () => {
   const long = { name: 'Exact command', body: Array.from({ length: 60 }, (_, n) => `gh api line ${n}`).join('\n') };
 
-  it('in the window too only the half second is waited for, and nothing says to scroll', async () => {
-    STOOD_STILL.ms = still;
-    const clock = installManualClock();
-    try {
-      mounted = await mount(
-        <RightQuestionCard
-          ask={WHOLE.A4 as AskFull}
-          daemon="made-up"
-          give={async () => 'sent'}
-          onDone={never}
-          onRefresh={never}
-          tabs={[]}
-        />,
-      );
-      const off = () => allowing(mounted?.container as Element).map(button => button.disabled);
-      expect(off()).not.toContain(false);
-      expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
-      await interact(() => clock.advance(still));
-      expect(off()).not.toContain(true);
-    } finally {
-      clock.restore();
-    }
-  });
-
-  it('a long text holds no button back for its end: every one stands after the half second, with a line only for what was not shown', async () => {
-    STOOD_STILL.ms = still;
-    const clock = installManualClock();
-    try {
-      mounted = await mount(
-        <RightQuestionCard
-          daemon="made-up"
-          ask={WHOLE.A4 as AskFull}
-          give={async () => 'sent'}
-          onDone={never}
-          onRefresh={never}
-          tabs={[long]}
-        />,
-      );
-      expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
-      expect(mounted.container.querySelector('[data-read-to-end]')).toBeNull();
-      // The tab that holds the command stands in the card, whole.
-      expect(mounted.container.textContent).toContain('gh api line 59');
-      expect(allowing(mounted.container).every(button => button.disabled)).toBe(true);
-      await interact(() => clock.advance(still));
-      expect(allowing(mounted.container).every(button => !button.disabled)).toBe(true);
-      expect(mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.disabled).toBe(
-        false,
-      );
-    } finally {
-      clock.restore();
-    }
+  it.each([
+    ['a short text', []],
+    ['a long one', [long]],
+  ])('%s holds no button back for its end, and nothing says to scroll', async (_which, tabs) => {
+    mounted = await mount(
+      <RightQuestionCard
+        ask={WHOLE.A4 as AskFull}
+        daemon="made-up"
+        give={async () => 'sent'}
+        onDone={never}
+        onRefresh={never}
+        tabs={tabs}
+      />,
+    );
+    expect(mounted.container.querySelector('[data-right-question-gate], [data-read-to-end]')).toBeNull();
+    // The tab that holds the command stands in the card, whole.
+    if (tabs.length > 0) expect(mounted.container.textContent).toContain('gh api line 59');
+    expect(allowing(mounted.container).map(button => button.disabled)).not.toContain(true);
+    expect(mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.disabled).toBe(
+      false,
+    );
   });
 
   it('a text that was not read leaves no yes to press, says so, and Try again reads the list again', async () => {

@@ -21,10 +21,11 @@ import type { BoardRuntime } from '../../../app/views/runtime.ts';
 import { specBytes } from '../../../contract/index.ts';
 import { planItemWords } from '../../../daemon/lib/work/plan-item.ts';
 import { fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
-import { specState, specTask, stoodStill, withoutSight } from './work-detail-support.ts';
+import { specState, specTask, stoodStill, timeByHand, withoutSight } from './work-detail-support.ts';
 
 let view: Mounted | null = null;
 ensureDom();
+timeByHand();
 let sightBack: () => void = () => undefined;
 beforeEach(() => {
   sightBack = withoutSight();
