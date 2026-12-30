@@ -86,7 +86,16 @@ function world(
     ...extra,
   };
   const control: RecoveryControl = { guard: () => undefined, handOver: async () => undefined, lifetime };
-  return { recovery: new LoginRecovery(ports), control, raised, nexts, seen };
+  return {
+    recovery: new LoginRecovery(ports),
+    control,
+    raised,
+    nexts,
+    seen,
+    advance: () => {
+      at += 1;
+    },
+  };
 }
 
 describe('the recovery acts on each step it reads', () => {
@@ -179,6 +188,29 @@ describe('the recovery acts on each step it reads', () => {
     await card.recovery.signIn(ask, card.control);
     expect(card.raised).toHaveLength(1);
     expect(card.seen).toEqual([[{ origin: 'https://site.example', kind: 'username' }]]);
+  });
+
+  it('should tell no order after the owner answered the one request either, when the recovery goes on', async () => {
+    let advance = (): void => undefined;
+    const press = world(
+      [split(USER, 'username'), SITE],
+      page => (page.step === undefined ? { do: 'none' } : { do: 'raise', signIn: 'si_1', whole: true }),
+      {
+        whole: async () => {
+          advance();
+          return { request: 'req-1', sentence: 'One request is open.', settled: Promise.resolve('answered' as const) };
+        },
+      },
+    );
+    advance = press.advance;
+    let over: () => void = () => undefined;
+    const ended = new Promise<void>(resolve => {
+      over = resolve;
+    });
+    expect((await press.recovery.signIn(ask, press.control, async () => over())).kind).toBe('waiting');
+    await ended;
+
+    expect(press.seen).toEqual([]);
   });
 
   it('should keep a consent screen’s lines in the order it tells', async () => {

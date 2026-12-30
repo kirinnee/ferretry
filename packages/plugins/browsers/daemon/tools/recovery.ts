@@ -267,6 +267,8 @@ interface Run {
   readonly order: BrowserSeenStep[];
   /** The order as last told to Accounts, so the same order is told once. */
   told: string;
+  /** The whole sign-in went to the one request the Vault's run carries: that run keeps its own way, so this recovery tells no order, before or after the owner answers. */
+  whole: boolean;
   destination?: Extract<BrowserRecoveryAct, { do: 'click' }>;
   did: number;
   step: number;
@@ -281,8 +283,6 @@ interface Segment {
   /** The wall was gone AND the identity observer vouched for it since this recovery began. */
   readonly signedIn?: true;
   readonly request?: string;
-  /** The whole sign-in went to one request that the Vault's run carries: that run keeps its own way, so the order read here is not told to Accounts. */
-  readonly whole?: true;
 }
 
 /** A recovery under way for one (profile, sign-in root): `owner` once it waits on the owner's request. */
@@ -404,6 +404,7 @@ export class LoginRecovery {
         seen: new Set(),
         order: [],
         told: '',
+        whole: false,
         did: 0,
         step: 0,
         startedAt: this.ports.nowMs(),
@@ -482,14 +483,11 @@ export class LoginRecovery {
 
   /** One stretch of steps, and then the order read is told to Accounts (once; never a value, never an error). */
   private async drive(guide: BrowserIdentityGuide, ask: LoginRecoveryAsk, run: Run): Promise<Segment> {
-    let whole = false;
     try {
-      const segment = await this.driveSteps(guide, ask, run);
-      whole = segment.whole === true;
-      return segment;
+      return await this.driveSteps(guide, ask, run);
     } finally {
       const told = JSON.stringify(run.order);
-      if (!whole && run.order.length > 0 && told !== run.told && guide.seen !== undefined) {
+      if (!run.whole && run.order.length > 0 && told !== run.told && guide.seen !== undefined) {
         run.told = told;
         await guide
           .seen({ ferret: ask.sessionId, identity: ask.identity, from: ask.from, steps: run.order })
@@ -608,7 +606,8 @@ export class LoginRecovery {
           .catch(() => undefined);
         if (whole !== undefined) {
           run.carded = true;
-          return { say: whole.sentence, until: whole.settled, request: whole.request, whole: true };
+          run.whole = true;
+          return { say: whole.sentence, until: whole.settled, request: whole.request };
         }
       }
       const raised = await this.ports.raise(ask.sessionId, this.card(ask, facts, act));
