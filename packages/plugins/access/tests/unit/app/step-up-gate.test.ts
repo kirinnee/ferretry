@@ -898,3 +898,191 @@ describe('confirming from a card, with no prompt (S-11)', () => {
     should(settled).be.undefined();
   });
 });
+
+/**
+ * A PROMPT NOBODY WAITS FOR CLOSES. A request may carry its caller's signal: when the caller leaves (a page that goes, a step the person
+ * skipped) the request leaves the prompt, and when none is left the prompt closes by itself, also while the passkey sheet runs.
+ */
+describe('a request whose caller left', () => {
+  function sheet() {
+    const signals: (AbortSignal | undefined)[] = [];
+    const pending: { resolve: () => void; reject: (reason: unknown) => void }[] = [];
+    const ceremony = (_daemon: DaemonConnection, _act?: StepUpAct, _subject?: unknown, signal?: AbortSignal) => {
+      signals.push(signal);
+      return new Promise<void>((resolve, reject) => pending.push({ resolve, reject }));
+    };
+    return { signals, pending, gate: new StepUpGate({ ceremony, describe: reason => `described: ${String(reason)}` }) };
+  }
+  const leaves = () => new AbortController();
+
+  it('should close the prompt and tell the request false when its caller leaves and none else waits', async () => {
+    // Arrange
+    const { gate } = sheet();
+    const caller = leaves();
+    const answer = gate.require(first, 'open a terminal', 'explicit', undefined, undefined, undefined, caller.signal);
+    should(gate.snapshot()).not.be.null();
+
+    // Act
+    caller.abort();
+
+    // Assert
+    should(await answer).be.false();
+    should(gate.snapshot()).be.null();
+    should(gate.waitingDaemons()).eql([]);
+  });
+
+  it('should ask nothing for a caller that has already left', async () => {
+    // Arrange
+    const { gate } = sheet();
+    const caller = leaves();
+    caller.abort();
+
+    // Act
+    const answer = gate.require(first, 'open a terminal', 'explicit', undefined, undefined, undefined, caller.signal);
+
+    // Assert
+    should(await answer).be.false();
+    should(gate.snapshot()).be.null();
+  });
+
+  it('should keep the prompt when another request still waits, and name its acts anew', async () => {
+    // Arrange
+    const { gate } = sheet();
+    const leaving = leaves();
+    void gate.require(first, 'open the remote browser');
+    const left = gate.require(first, 'open a terminal', 'explicit', undefined, undefined, undefined, leaving.signal);
+    should(gate.snapshot()?.acts).eql(['open the remote browser', 'open a terminal']);
+
+    // Act
+    leaving.abort();
+
+    // Assert
+    should(await left).be.false();
+    should(gate.snapshot()).eql({ daemon: first, acts: ['open the remote browser'], busy: false });
+  });
+
+  it('should read the prompt anew from what is left: one proof for one act is "once" again when the other left', async () => {
+    // Arrange — two different acts share a prompt: it covers neither in particular.
+    const { gate } = sheet();
+    const leaving = leaves();
+    void gate.require(first, 'install a catalog item', 'explicit', STEP_UP_ACTS.registryInstall);
+    void gate.require(first, 'open a terminal', 'explicit', undefined, undefined, undefined, leaving.signal);
+    const alone = sheet().gate;
+    void alone.require(first, 'install a catalog item', 'explicit', STEP_UP_ACTS.registryInstall);
+
+    // Act
+    leaving.abort();
+
+    // Assert — exactly what a prompt for that one act alone shows.
+    should(gate.snapshot()).eql(alone.snapshot());
+  });
+
+  it('should not count a leaving caller as a cancel: the machine’s next background request still asks', async () => {
+    // Arrange
+    const { gate } = sheet();
+    gate.focus(first.daemonId);
+    const caller = leaves();
+    void gate.require(first, 'open a terminal', 'background', undefined, undefined, undefined, caller.signal);
+    caller.abort();
+    should(gate.snapshot()).be.null();
+
+    // Act
+    const next = gate.require(first, 'open a terminal', 'background');
+
+    // Assert — a dismissal would have answered false at once and raised nothing.
+    should(gate.snapshot()).eql({ daemon: first, acts: ['open a terminal'], busy: false });
+    gate.dismiss();
+    should(await next).be.false();
+  });
+
+  it('should end the sheet that runs when the last request leaves, and a late yes sends nothing and brings nothing back', async () => {
+    // Arrange — the person pressed; the passkey sheet is open.
+    const { gate, signals, pending } = sheet();
+    const caller = leaves();
+    const answer = gate.require(first, 'open a terminal', 'explicit', undefined, undefined, undefined, caller.signal);
+    const confirming = gate.confirm();
+    await flush();
+    should(gate.snapshot()?.busy).be.true();
+    should(signals[0]?.aborted).be.false();
+
+    // Act — the page goes while the sheet is open.
+    caller.abort();
+
+    // Assert — the prompt is gone and the ceremony was told to stop; the request was told false.
+    should(signals[0]?.aborted).be.true();
+    should(gate.snapshot()).be.null();
+    should(await answer).be.false();
+
+    // Act — the yes arrives in the very same moment.
+    pending[0]?.resolve();
+    await confirming;
+
+    // Assert — nothing is shown again and no cancel is remembered: the next background ask still opens its prompt.
+    should(gate.snapshot()).be.null();
+    gate.focus(first.daemonId);
+    void gate.require(first, 'open a terminal', 'background');
+    should(gate.snapshot()?.acts).eql(['open a terminal']);
+  });
+
+  it('should not bring the prompt back when the ended sheet fails late', async () => {
+    // Arrange
+    const { gate, pending } = sheet();
+    const caller = leaves();
+    void gate.require(first, 'open a terminal', 'explicit', undefined, undefined, undefined, caller.signal);
+    const confirming = gate.confirm();
+    await flush();
+    caller.abort();
+
+    // Act — the browser ends the sheet it was told to end: a failure, after the prompt left.
+    pending[0]?.reject(new Error('aborted'));
+    await confirming;
+
+    // Assert
+    should(gate.snapshot()).be.null();
+  });
+
+  it('should let a yes answer only what the person had read, and ask anew for a request that came behind it', async () => {
+    // Arrange — A and B waited when the sheet opened; A's caller leaves; C comes while the sheet runs.
+    const { gate, pending } = sheet();
+    const leavingA = leaves();
+    const a = gate.require(first, 'open a terminal', 'explicit', undefined, undefined, undefined, leavingA.signal);
+    const b = gate.require(first, 'open the remote browser');
+    const confirming = gate.confirm();
+    await flush();
+    leavingA.abort();
+    should(gate.snapshot()?.busy).be.true();
+    let cAnswered: boolean | undefined;
+    void gate.require(first, 'change a rule').then(stepped => {
+      cAnswered = stepped;
+    });
+
+    // Act — the yes arrives.
+    pending[0]?.resolve();
+    await confirming;
+    await flush();
+
+    // Assert — A left (false), B was read (true), C was not part of that yes: it waits, with a prompt of its own.
+    should(await a).be.false();
+    should(await b).be.true();
+    should(cAnswered).be.undefined();
+    should(gate.snapshot()).eql({ daemon: first, acts: ['change a rule'], busy: false });
+  });
+
+  it('should drop the listener when the prompt settles, so a caller that leaves later touches nothing', async () => {
+    // Arrange
+    const { gate, pending } = sheet();
+    const caller = leaves();
+    const answer = gate.require(first, 'open a terminal', 'explicit', undefined, undefined, undefined, caller.signal);
+    const confirming = gate.confirm();
+    await flush();
+    pending[0]?.resolve();
+    await confirming;
+    should(await answer).be.true();
+
+    // Act
+    caller.abort();
+
+    // Assert
+    should(gate.snapshot()).be.null();
+  });
+});

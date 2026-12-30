@@ -97,8 +97,11 @@ export interface PasskeyAsk {
 export interface PasskeyHandler {
   /** Whether this refusal is a passkey need, and which. `undefined` is any other refusal, returned as it came. */
   need(refusal: PasskeyRefusal, daemon: string): PasskeyNeed | undefined;
-  /** Raises the one prompt for this machine; `true` once the person confirmed and the daemon accepted it. */
-  confirm(daemon: PairedDaemon, need: PasskeyNeed, origin: PromptOrigin): Promise<boolean>;
+  /**
+   * Raises the one prompt for this machine; `true` once the person confirmed and the daemon accepted it. `signal` is the
+   * asking request's own: when it aborts, that request leaves the prompt (`false`), and a prompt nobody waits for any more closes.
+   */
+  confirm(daemon: PairedDaemon, need: PasskeyNeed, origin: PromptOrigin, signal?: AbortSignal): Promise<boolean>;
   /** A bound step-up asked before a press ({@link PasskeyAsk}); always `explicit`. */
   ask(daemon: PairedDaemon, request: PasskeyAsk): Promise<boolean>;
   /** The machine on screen, or `null` for a page that shows none: its waiting background requests may now ask. */
