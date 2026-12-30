@@ -63,6 +63,8 @@ export interface TopicWorld {
   readonly client: PluginClient;
   readonly asked: { readonly route: string; readonly init: Record<string, unknown> | undefined }[];
   topic: TopicReadView | { status: number };
+  /** The ferrets the machine lists (`GET /v1/ferrets`), by id and name: none unless a test says. */
+  ferrets: { id: string; name: string }[];
   /** What `GET /v1/topics/:id/previous` answers (the version the last rewrite replaced); none: refused 404. */
   previous: unknown;
   agendas: Record<string, unknown>;
@@ -96,6 +98,7 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
   const world = {
     asked,
     topic: topicRead(),
+    ferrets: [],
     agendas: {},
     asks: {},
     closed: { agendas: [] },
@@ -118,6 +121,7 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
         }
         return world.topic;
       }
+      if (route === 'GET /v1/ferrets') return world.ferrets;
       if (route === 'GET /v1/topics/:id/previous') return world.previous ?? refuse(404);
       if (route === 'GET /v1/agenda/asks/:ask') {
         const found =

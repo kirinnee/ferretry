@@ -3,7 +3,7 @@
  * topic belongs to now (its lead). Each only while the machine lists it by name: a ferret that is gone or archived has no box, and the quote is
  * then copied. The names are the fleet's own, never read out of the page; with no Conversation on the machine there is no one to quote to.
  */
-import { getForegroundPinScope, type QuoteCandidate, type QuoteTo, quoteToFirst, useAppHook } from '@ferretry/app';
+import { getForegroundPinScope, type QuoteCandidate, type QuoteTo, quoteToFirst, useAppHook } from '../shell.ts';
 import { CONVERSATION_KEEP_WORDS_HOOK, CONVERSATION_PROVIDED_APP_HOOKS } from '@ferretry/plugin-conversation/contract';
 import { useLeadNames } from './topic-lead-names.ts';
 

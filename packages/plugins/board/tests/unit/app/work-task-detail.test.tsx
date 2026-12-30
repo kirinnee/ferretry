@@ -119,6 +119,7 @@ afterEach(async () => {
   view = null;
   gate.held = false;
   hooks = {};
+  callsigns = new Map();
   restore();
 });
 
@@ -142,6 +143,7 @@ const freshStorage = (): Map<string, string> => {
 };
 
 let closes = 0;
+let callsigns = new Map<string, string>();
 const detail = async (task: ReturnType<typeof boardTask>, daemon: string, provided = false): Promise<HTMLElement> => {
   served = task;
   const store = new DaemonBoardStore(fakePort({ card: async () => ({ card: served }) }), fakeEnvironment());
@@ -150,7 +152,7 @@ const detail = async (task: ReturnType<typeof boardTask>, daemon: string, provid
     shell(
       <BoardDetail
         machine={{ connection: laptop, name: 'Laptop' }}
-        names={ferretNamer(new Map())}
+        names={ferretNamer(callsigns)}
         now={0}
         onClose={() => {
           closes += 1;
@@ -208,6 +210,70 @@ describe('words marked in a task are quoted with its reference', () => {
       clearForegroundPinScope(scope);
       dispose();
       await button.unmount();
+      forgetPageLines();
+    }
+  });
+});
+
+describe('words marked in a task, with no message box in front', () => {
+  const markBrief = async (root: HTMLElement) => {
+    await interact(async () => {
+      const words = must(root.querySelector('[data-section="brief"] section[data-mark="durian"]'), 'the brief');
+      const range = document.createRange();
+      range.selectNodeContents(words);
+      const selection = must(window.getSelection(), 'a selection');
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+      await new Promise(done => setTimeout(done, 40));
+    });
+  };
+  const button = () => document.querySelector<HTMLButtonElement>('[data-quote-button]');
+
+  it('go to the message box of the ferret that works the task, once the machine names it', async () => {
+    freshStorage();
+    const kept: [string, string][] = [];
+    hooks = { 'conversation.keep-words': { keep: (ferret: string, words: string) => void kept.push([ferret, words]) } };
+    callsigns = new Map([['zoe', 'zoe']]);
+    const root = await detail(
+      boardTask('F1', { brief: 'Upgrade the cache.', assignee: 'zoe', owner: 'kai' }),
+      'garden',
+      true,
+    );
+    const quote = await mount(<QuoteSelection />);
+    try {
+      await markBrief(root);
+      expect(button()?.textContent).toBe('Quote to Zoe');
+      await interact(async () => must(button(), 'the button').click());
+      await settleUntil(() => pageSays().length > 0, 'the page says where the quote went', interact);
+      expect(kept).toEqual([['zoe', '&F1\n> Upgrade the cache.']]);
+    } finally {
+      await quote.unmount();
+      forgetPageLines();
+    }
+  });
+
+  it('are copied when the ferret is not on the machine’s list, or there is no Conversation', async () => {
+    freshStorage();
+    hooks = { 'conversation.keep-words': { keep: () => undefined } };
+    const root = await detail(boardTask('F1', { brief: 'Upgrade the cache.', assignee: 'gone' }), 'garden', true);
+    const quote = await mount(<QuoteSelection />);
+    try {
+      await markBrief(root);
+      expect(button()?.textContent).toBe('Copy quote');
+    } finally {
+      await quote.unmount();
+      forgetPageLines();
+    }
+    hooks = {};
+    callsigns = new Map([['gone', 'gone']]);
+    const again = await reopen(boardTask('F1', { brief: 'Upgrade the cache.', assignee: 'gone' }), 'garden', true);
+    const second = await mount(<QuoteSelection />);
+    try {
+      await markBrief(again);
+      expect(button()?.textContent).toBe('Copy quote');
+    } finally {
+      await second.unmount();
       forgetPageLines();
     }
   });

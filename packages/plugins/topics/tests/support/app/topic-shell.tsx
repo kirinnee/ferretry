@@ -28,6 +28,8 @@ const TOPIC_PLUGINS = ['agenda', 'board', 'loops', 'topics'] as const;
 export interface TopicShellProps {
   /** Plugins this machine SAYS are switched off. */
   readonly off?: readonly string[];
+  /** What the shell's app hooks answer, by hook name (none: no plugin offers it). */
+  readonly hooks?: Readonly<Record<string, unknown>>;
   /** The panels each slot holds, by slot name. */
   readonly panels?: Readonly<Record<string, readonly TopicPanel[]>>;
   /** The address of another plugin's screen (none: no plugin declares it). */
@@ -40,7 +42,7 @@ export interface TopicShellProps {
   readonly children: ReactNode;
 }
 
-export function TopicShell({ off = [], panels = {}, href, children }: TopicShellProps) {
+export function TopicShell({ off = [], hooks = {}, panels = {}, href, children }: TopicShellProps) {
   const everyPanel = Object.values(panels).flat();
   const surfaces = [...new Set<string>([...TOPIC_PLUGINS, ...everyPanel.map(panel => panel.plugin)])].map(id => ({
     id,
@@ -50,7 +52,7 @@ export function TopicShell({ off = [], panels = {}, href, children }: TopicShell
       surfaces,
       listedSurfaces: () => surfaces.filter(({ id }) => !off.includes(id)),
       standing: () => ({ state: 'allowed' }),
-      appHook: (): unknown => undefined,
+      appHook: (_daemon: string, name: string): unknown => hooks[name],
       deviceSync: (): undefined => undefined,
       subscribe: () => () => undefined,
       version: () => 0,
