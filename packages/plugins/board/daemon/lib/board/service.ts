@@ -60,7 +60,7 @@ import { type FollowUps, heldThenFollowed, leftOrRun } from './section-followups
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
 import { gateAfterReconcile, readMergeGate, type GateReads, type StackReconciler } from './merge-gate.ts';
 import { BoardError, BoardUnavailableError } from './errors.ts';
-import { blockedBy, BoardIndex, taskCategory } from './graph.ts';
+import { beganToWait, blockedBy, BoardIndex, taskCategory } from './graph.ts';
 import { ancestorsOf } from './lineage.ts';
 import { dropperOf } from '../work/who-dropped.ts';
 import { requireLicence } from './licence.ts';
@@ -144,6 +144,8 @@ export interface BoardServiceDependencies {
   readonly lacking?: LeadDonePorts['lacking'];
   /** Told of a Discovery that is done, after every write of it (`AnswerService.judgeAgain`). Never rejects. */
   readonly answered?: (task: Task) => Promise<unknown>;
+  /** A task began to wait on another, or what one waits on may have come: the sweep looks now. Never waited for. */
+  readonly waits?: () => void;
   /** Told of a dropped task, after every write of it: what still asks for a yes to it is taken back (`DroppedAsks`). Never rejects. */
   readonly dropped?: (task: Task) => Promise<unknown>;
   /** Told of a dropped task a person brought back, once: what waited for a yes is asked again, and its ferret hears it. Never rejects. */
@@ -1343,6 +1345,8 @@ export class BoardService {
         .changed(session, { projectId, taskIds: [task.id] })
         .catch((error: unknown) => this.warn(`could not publish board.changed for ${formatTaskRef(task)}`, error));
     }
+    // What it waits on is seen now, so that its end is news however soon it comes.
+    if (beganToWait(task)) this.ports.waits?.();
     await this.recorded.settled(task);
     // A Discovery that ended (by its answer, a plain done or a move) may say that the tiny task it was made for is not tiny.
     if (task.work.kind === 'find-out' && task.work.stage === 'done') await this.ports.answered?.(task);
