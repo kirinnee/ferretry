@@ -114,7 +114,7 @@ describe('GPT 2: a revoked or re-versioned spec voids the pass, the checkpoint a
     expect(r.fakes.passes).toEqual([]);
   });
 
-  test('a spec that changes after the pass was stored is told as NOT moved: the Board is never asked', async () => {
+  test('a spec that changes after the pass was stored is told as NOT counted: the Board is never asked', async () => {
     const { r } = await toJudging();
     const decide = r.ledger.decide.bind(r.ledger);
     r.ledger.decide = async (...args) => {
@@ -125,7 +125,7 @@ describe('GPT 2: a revoked or re-versioned spec voids the pass, the checkpoint a
     await r.ticks(1);
     expect((await r.run())?.state).toBe('passed');
     expect(r.fakes.passes).toEqual([]);
-    expect(toLead(r).join('\n')).toContain('NOT built (the approved spec changed after the rounds passed)');
+    expect(toLead(r).join('\n')).toContain('does NOT count it (the approved spec changed after the rounds passed)');
   });
 });
 

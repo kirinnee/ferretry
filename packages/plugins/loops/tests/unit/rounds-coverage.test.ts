@@ -314,7 +314,7 @@ describe('the adapters over the plugins', () => {
     await expect(makersAdapter(() => undefined).makerOf('x')).rejects.toThrow('Runtimes is not running');
   });
 
-  test('the board adapter reads facts, writes a note as the lead, and says the stage move is not there', async () => {
+  test('the board adapter reads facts, writes a note as the lead, and says when the pass cannot be told', async () => {
     const acted: unknown[] = [];
     const view = {
       id: 'F12',
@@ -332,7 +332,7 @@ describe('the adapters over the plugins', () => {
     expect((await adapter.facts('F12'))?.holder).toBe('fy-lead');
     expect(await adapter.facts('F99')).toBeUndefined();
     // a Board with no Work operations is not answering: the pass is owed again, never read as a refusal
-    await expect(adapter.built('F12', HEAD_A, '1:digest')).rejects.toThrow('not running');
+    await expect(adapter.passed('F12', HEAD_A, '1:digest')).rejects.toThrow('not running');
     await adapter.note('F12', 'fy-lead', 'x'.repeat(3000));
     expect((acted[0] as unknown[])[0]).toBe('fy-lead');
     expect(((acted[0] as unknown[])[2] as { text: string }).text.length).toBe(2000);
