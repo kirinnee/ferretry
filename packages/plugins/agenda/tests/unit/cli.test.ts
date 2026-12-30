@@ -233,6 +233,12 @@ describe('fy agenda reply', () => {
     expect(t.out.join('')).toContain('your answer is on ^A3');
   });
 
+  test('when one more question of theirs is open it names it and asks for one line with the same command', async () => {
+    const t = world({ 'POST /v1/agendas/:id/reply': { etag: 'A3.v4', open: 'Is it wooden?' } });
+    expect(await t.verb('agenda reply', { args: ['^A3', 'Tall.'] })).toBe(0);
+    expect(t.out.join('')).toContain('one more question of theirs is open: "Is it wooden?". Answered already?');
+  });
+
   test('a call with no item, a wrong number or no words says what to write and sends nothing', async () => {
     const t = world({});
     expect(await t.verb('agenda reply', { args: [] })).toBe(1);

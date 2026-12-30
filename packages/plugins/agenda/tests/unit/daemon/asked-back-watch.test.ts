@@ -295,6 +295,6 @@ describe('what the words say', () => {
     expect(line.startsWith(AGENDA_NUDGE_MARK)).toBe(true);
     expect(line).toContain('^A3 «Pick a size»');
     expect(line).toContain('fy agenda reply ^A3');
-    expect(line).toContain('it goes back to them');
+    expect(line).toContain('it goes back to the owner');
   });
 });

@@ -308,7 +308,7 @@ describe('two questions before the ferret writes', () => {
   };
 
   test('Q1 Q2 A1 A2: both answers are taken and each stands under its own question, in order', async () => {
-    const id = await itemOf('Pick a hat');
+    const id = await itemOf('Pick a scarf');
     await words(id, 'Is it warm?');
     await words(id, 'Is it waterproof?');
     expect((await reply(id, 'Very warm.')).status).toBe(200);
@@ -348,6 +348,35 @@ describe('two questions before the ferret writes', () => {
     await press(id, 'small-one');
     expect((await read(id)).state).toBe('answered');
     expect((await reply(id, 'Light.')).status).toBe(409);
+  });
+
+  test('Q1, the give-back, Q2, then one answer: it stands under Q2 and nothing is pending; without Q2 it stands under Q1', async () => {
+    const id = await itemOf('Pick a lantern');
+    await words(id, 'Is it bright?');
+    const seen = (await pendingOn(id))[0]?.askedAt as string;
+    expect(await topics.giveBackAsked(id as never, seen)).toBe(true);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await words(id, 'Is it cheap?');
+    expect((await reply(id, 'Cheap and bright.')).status).toBe(200);
+    expect(await answers(id)).toEqual([
+      ['Is it bright?', undefined],
+      ['Is it cheap?', 'Cheap and bright.'],
+    ]);
+    expect(await pendingOn(id)).toEqual([]);
+    const alone = await itemOf('Pick a bulb');
+    await words(alone, 'Is it warm white?');
+    const seenAlone = (await pendingOn(alone))[0]?.askedAt as string;
+    expect(await topics.giveBackAsked(alone as never, seenAlone)).toBe(true);
+    expect((await reply(alone, 'Yes, warm.')).status).toBe(200);
+    expect(await answers(alone)).toEqual([['Is it warm white?', 'Yes, warm.']]);
+  });
+
+  test('one answer to two questions: the reply says which one is still open', async () => {
+    const id = await itemOf('Pick a stool');
+    await words(id, 'Is it tall?');
+    await words(id, 'Is it wooden?');
+    const done = await reply(id, 'Tall and wooden.');
+    expect(jsonBody(done)).toMatchObject({ open: 'Is it wooden?' });
   });
 
   test('a give-back that saw an older question than the newest is not made: the new question is looked at next', async () => {
@@ -411,7 +440,9 @@ describe('a list row of a question back', () => {
     });
     await words(id, 'Why so slow?');
     const rowOf = async () =>
-      (await rig.service().find('owner', { in: 'me', limit: 200 })).rows.find(each => String(each.id) === id);
+      (await rig.service().find('owner', { in: `ferret:${WREN}`, type: ['agenda'], limit: 200 })).rows.find(
+        each => String(each.id) === id,
+      );
     const row = await rowOf();
     expect(row?.waiting).toBe('ferret');
     expect(row?.gotIt).toBeUndefined();

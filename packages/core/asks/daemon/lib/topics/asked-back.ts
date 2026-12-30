@@ -151,8 +151,10 @@ interface Settled {
   readonly pairs: readonly (Said | undefined)[];
   /** The daemon's give-back after the newest question, when no answer came for it. */
   readonly lost?: Said & { readonly stopped: boolean };
-  /** Questions without an answer yet. */
+  /** Questions without an answer yet that a give-back has not ended. */
   readonly pending: number;
+  /** The places of the questions a give-back ended before the next question was asked: nobody waits on them any more. */
+  readonly ended: ReadonlySet<number>;
 }
 
 const settle = (stand: Stand, row: AskDb): Settled => {
@@ -160,11 +162,27 @@ const settle = (stand: Stand, row: AskDb): Settled => {
   const lines = stand.lines
     .filter(each => !isOwner(each.who) && each.who !== 'asks' && each.who !== 'daemon')
     .map(each => ({ by: each.who, words: each.text, at: each.at }));
+  const gives = stand.lines.filter(
+    each => each.who === 'daemon' && (each.text.startsWith(NO_ANSWER_LEAD) || each.text.endsWith(STOPPED_TAIL)),
+  );
   let next = 0;
-  const pairs = stand.asked.map(question => {
+  const ended = new Set<number>();
+  const pairs = stand.asked.map((question, place) => {
     // Lines older than the question are no answer to it, and none that stands before a taken one is taken after it.
     while (next < lines.length && (lines[next] as Said).at < question.at) next += 1;
     const line = lines[next];
+    // A give-back that stands between this question and the next ends it: what the ferret writes after that is for the newer one.
+    const following = stand.asked[place + 1];
+    const closed =
+      following === undefined
+        ? undefined
+        : gives.find(
+            each => each.at >= question.at && each.at <= following.at && (line === undefined || each.at < line.at),
+          );
+    if (closed !== undefined) {
+      ended.add(place);
+      return undefined;
+    }
     if (line === undefined) return undefined;
     next += 1;
     return line;
@@ -180,10 +198,11 @@ const settle = (stand: Stand, row: AskDb): Settled => {
       each.who === 'daemon' && newest !== undefined && each.at >= newest.at && each.text.startsWith(NO_ANSWER_LEAD),
   );
   const line = stopped ?? gone;
-  const pending = pairs.filter(each => each === undefined).length;
+  const pending = pairs.filter((each, place) => each === undefined && !ended.has(place)).length;
   return {
     pairs,
     pending,
+    ended,
     ...(line === undefined || pairs.at(-1) !== undefined
       ? {}
       : { lost: { by: ferret, words: line.text, at: line.at, stopped: stopped !== undefined } }),
@@ -280,7 +299,7 @@ export async function replyToAsked(
   ref: AskRef,
   input: { readonly text: string },
   meta: RequestMeta,
-): Promise<{ readonly etag: string }> {
+): Promise<{ readonly etag: string; readonly open?: string }> {
   const { requestId } = RequestMetaSchema.parse(meta);
   const by = meta.by ?? caller;
   const text = input.text.trim();
@@ -298,7 +317,7 @@ export async function replyToAsked(
       const seen = await store.seen(by, requestId);
       if (seen !== undefined) {
         if (seen.digest !== digest) throw reused(requestId);
-        return JSON.parse(seen.result) as { etag: string };
+        return JSON.parse(seen.result) as { etag: string; open?: string };
       }
       const row = await store.ask(numberOf(ref));
       if (row === undefined || row.kind !== 'agenda') throw new AskNotFoundError(ref);
@@ -317,7 +336,15 @@ export async function replyToAsked(
       const stand = await standOf(ctx, row.id);
       if (stand === undefined || settle(stand, row).pending === 0) throw new AskRefusedError(NOT_ASKED(ref), 'invalid');
       const at = clock.now();
-      const result = { etag: etagOf(idText(row.id), row.version + 1) };
+      // The ferret may have read two questions and written one answer: the next one that nobody answered is named in what it hears back.
+      const settled = settle(stand, row);
+      const stillOpen = stand.asked.filter(
+        (_, place) => settled.pairs[place] === undefined && !settled.ended.has(place),
+      )[1];
+      const result = {
+        etag: etagOf(idText(row.id), row.version + 1),
+        ...(stillOpen === undefined ? {} : { open: stillOpen.words }),
+      };
       const done = await store.commit({
         request: { caller: by, requestId, digest, result: JSON.stringify(result) },
         statements: [
@@ -337,9 +364,9 @@ export async function replyToAsked(
         throw new AskRefusedError(`${ref} changed while you wrote: read it again, then reply`, 'stale');
       const answer = unwrap(done);
       if (!answer.replayed) ctx.deps.publish.changed({ ask: idText(row.id) });
-      return JSON.parse(answer.result) as { etag: string };
+      return JSON.parse(answer.result) as { etag: string; open?: string };
     });
-  })) as { etag: string };
+  })) as { etag: string; open?: string };
 }
 
 /**
@@ -354,7 +381,7 @@ export async function giveBack(ctx: TopicsContext, ref: AskRef, seen: string, wh
     const { store, clock } = ctx.deps;
     if ((await store.seen('asks', requestId)) !== undefined) return false;
     const row = await store.ask(numberOf(ref));
-    if (row === undefined || row.kind !== 'agenda' || row.state !== 'open' || row.waiting === 'snoozed') return false;
+    if (row === undefined || row.kind !== 'agenda' || row.state !== 'open') return false;
     const stand = await standOf(ctx, row.id);
     if (stand === undefined) return false;
     const settled = settle(stand, row);
