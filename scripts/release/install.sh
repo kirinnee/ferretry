@@ -21,7 +21,7 @@ set -eu
 # SHA-256-checks the release archive, copies every executable into BIN_DIR, installs the user service
 # under that daemon, and prints the pairing link.
 #
-# It touches the system in exactly two ways, and each is behind ONE question that it asks first:
+# It touches the system in exactly three ways, and each is behind ONE question that it asks first:
 #   - packages, in ONE question ("Install curl now? [Y/n]"): only what this installer needs itself. On a FIRST install that is curl and
 #     nothing else: tmux, git, Google Chrome, a sign-in window and fonts are NOT asked for here and a missing tmux does not stop the run.
 #     They come in the setup that opens next in the browser (Settings, Computer tools), and the closing lines say what is missing and
@@ -38,9 +38,12 @@ set -eu
 #     installer never waits for Apple's Command Line Tools: their /usr/bin/git is a stub, and RUNNING it opens a window; nothing here runs it).
 #   - when BIN_DIR is not on PATH, one line is appended to the shell's startup file ("Add it to ~/.bashrc now? [Y/n]"),
 #     and only if that file does not already hold exactly that line; fish gets `fish_add_path`.
+#   - on Linux, when lingering is known to be off for this user, `sudo loginctl enable-linger <user>` ("Keep Ferretry running after you log
+#     out? [Y/n]"), shown before the question and run before anything is copied. Only a person
+#     answers it: FY_INSTALL_YES=1 and an update (scripts/release/update.sh) get the line to run, at the end.
 # The answer is read from the terminal (/dev/tty), because this script itself arrives on stdin. Enter or y is yes;
 # anything else is no, and then, like a run with no terminal, it only prints the line to run instead. FY_INSTALL_YES=1
-# answers yes without asking. It never installs a package or edits a startup file without a yes. Any program it starts that could read stdin is given </dev/null.
+# answers yes without asking (not to lingering). It never installs a package or edits a startup file without a yes. Any program it starts that could read stdin is given </dev/null.
 #
 # A TRUNCATED DOWNLOAD DOES NOTHING. Everything that touches the machine lives inside `main`, and `main`
 # is called on the LAST line. A shell reads a piped script as it arrives, so a stream cut anywhere either
@@ -964,13 +967,49 @@ path_hint() {
   print_path_command
 }
 
-# A Linux user service stops at logout unless lingering is on. Said only when it is known to be off.
-linger_hint() {
-  [ "${os}" = "linux" ] || return 0
-  command -v loginctl >/dev/null 2>&1 || return 0
-  linger_user="${USER:-$(id -un)}"
+# A Linux user service stops at logout, and does not start with the computer, unless lingering is on. Returns 0 only when it is KNOWN to be
+# off. The name is asked of the system, not of $USER, which a plain `su` leaves at the other account: the command runs as root.
+linger_off() {
+  [ "${os}" = "linux" ] || return 1
+  command -v loginctl >/dev/null 2>&1 || return 1
+  linger_user="$(id -un 2>/dev/null || true)"
+  linger_user="${linger_user:-${USER:-}}"
+  [ -n "${linger_user}" ] || return 1
   linger_state="$(loginctl show-user "${linger_user}" -p Linger 2>/dev/null || true)"
-  [ "${linger_state}" = "Linger=no" ] || return 0
+  [ "${linger_state}" = "Linger=no" ]
+}
+
+# Offers to turn lingering on, with the command shown first; sudo asks for its password itself, on its own terminal. Every way out that is not
+# a yes that worked leaves it off, and linger_hint then says the command at the end. No answer stops the install; Ctrl-C
+# does, with nothing changed.
+keep_running() {
+  # Only a person says yes to this, since it outlives the install: FY_INSTALL_YES=1 gets the hint alone, and so does fy update, which runs this
+  # script in the middle of its own work.
+  [ "${ASSUME_YES}" != 1 ] && [ "${FY_UPDATE_KEEPS_PROGRAMS:-0}" != 1 ] || return 0
+  linger_off || return 0
+  linger_sudo=""
+  if [ "$(id -u)" != 0 ]; then
+    command -v sudo >/dev/null 2>&1 || return 0
+    linger_sudo="sudo"
+  fi
+  open_terminal || return 0
+  echo "📝 Linux stops Ferretry when you log out, and does not start it with the computer, until this is run once:"
+  echo "   \$ ${linger_sudo:+${linger_sudo} }loginctl enable-linger \"${linger_user}\""
+  echo "   It stays on, also without Ferretry, until:  ${linger_sudo:+${linger_sudo} }loginctl disable-linger \"${linger_user}\""
+  confirm "Keep Ferretry running after you log out?" || return 0
+  ${linger_sudo} loginctl enable-linger "${linger_user}" </dev/null || true
+  # Looked at again, never believed from the exit code; an answer that cannot be read is no yes either.
+  linger_off || true
+  if [ "${linger_state}" = "Linger=yes" ]; then
+    echo "✅ Ferretry keeps running after you log out, and starts with the computer."
+  else
+    echo "ℹ️  That did not turn it on. The install goes on without it."
+  fi
+}
+
+# Said at the end when it is still known to be off.
+linger_hint() {
+  linger_off || return 0
   echo "📝 On a server that you log out of, the daemon stops with your session. To keep it running:"
   echo "     loginctl enable-linger \"${linger_user}\""
 }
@@ -1269,12 +1308,17 @@ main() {
       echo "🧪 it is ${preview_name} at commit ${preview_commit}"
     fi
     path_hint
+    keep_running
     linger_hint
     extras_hint
     echo "   To pair a browser:  ${BIN_DIR}/${BINARY} pair"
     echo "   Something not right? This sets the service up again:  PATH=\"${BIN_DIR}:\$PATH\" FY_DAEMON_BIN=\"${BIN_DIR}/${DAEMON}\" ${BIN_DIR}/${BINARY} daemon install"
     return 0
   fi
+
+  # Before anything is copied: this may wait long for an answer or a password, and Ctrl-C there must leave everything as it was. An old daemon
+  # must not run beside new programs meanwhile.
+  [ "${INSTALL_SERVICE}" != "1" ] || keep_running
 
   keep_old_programs || true
   echo "📦 installing to ${BIN_DIR} ..."
