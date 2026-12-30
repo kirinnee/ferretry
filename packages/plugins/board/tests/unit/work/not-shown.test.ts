@@ -19,20 +19,25 @@ const OVER: LeadStands = { is: 'over' };
 
 describe('what is due for a yes nobody sees', () => {
   test.each<[string, LeadStands | undefined, number | undefined, number, ReturnType<typeof dueFor>]>([
-    ['its ferret works on', WORKING, undefined, 30, 'nothing'],
-    ['its turn ended nine minutes ago', resting(1), undefined, 10, 'nothing'],
-    ['its turn ended ten minutes ago', resting(1), undefined, 11, 'tell'],
-    ['it rested long before the plan was there', resting(-60), undefined, 9, 'nothing'],
+    ['its ferret works on for nine minutes', WORKING, undefined, 9, 'nothing'],
+    ['its ferret works on for ten', WORKING, undefined, 10, 'tell'],
+    ['its turn ended half a minute ago', resting(1), undefined, 1.5, 'nothing'],
+    ['its turn ended a minute ago', resting(1), undefined, 2, 'tell'],
+    ['one short turn after another, for ten minutes', resting(9.5), undefined, 10, 'tell'],
+    ['it rested long before the plan was there', resting(-60), undefined, 0.5, 'nothing'],
     ['told, and its next turn ended just now', resting(24), at(12), 25, 'nothing'],
+    ['told, and nothing it did showed it in thirty minutes', resting(29), at(12), 30, 'notice'],
     ['told ten minutes ago, and it rests since', resting(13), at(12), 23, 'notice'],
-    ['told, and it works on', WORKING, at(12), 40, 'nothing'],
+    ['told, and it works on', WORKING, at(12), 29, 'nothing'],
+    ['told, and it works on for thirty minutes', WORKING, at(12), 30, 'notice'],
     ['it ended for good', OVER, undefined, 0, 'notice'],
     ['it stopped nine minutes ago', stopped(1), undefined, 10, 'nothing'],
     ['it stopped ten minutes ago: nobody starts it for this', stopped(1), undefined, 11, 'notice'],
-    ['nobody can read it', undefined, undefined, 59, 'nothing'],
-    ['nobody can read it for an hour', undefined, undefined, 60, 'notice'],
-    ['a turn of an hour', WORKING, undefined, 60, 'tell'],
-    ['told an hour ago, in one turn that never ends', WORKING, at(60), 120, 'notice'],
+    ['nobody can read it', undefined, undefined, 29, 'nothing'],
+    ['nobody can read it for thirty', undefined, undefined, 30, 'notice'],
+    ['nobody looked for an hour: its ferret hears it first', WORKING, undefined, 60, 'tell'],
+    ['and has ten minutes then', WORKING, at(60), 69, 'nothing'],
+    ['no more', WORKING, at(60), 70, 'notice'],
   ])('%s', (_name, lead, toldAt, now, due) => {
     expect(dueFor(ASKED, lead, toldAt, at(now))).toBe(due);
   });
@@ -102,22 +107,20 @@ describe('the second word and the notice', () => {
     expect(w.did).toEqual(['notice A12 F3 runs=false']);
   });
 
-  test('seen on an item and out of sight again: the word comes once more, ten minutes after that, then the notice', async () => {
+  test('seen on an item and out of sight again: the word comes once more, a minute after that, then the notice', async () => {
     const w = world([QUESTION]);
     await w.rule.look();
     w.held.now = at(15);
     w.held.questions = [{ ...QUESTION, stands: 'seen' }];
     await w.rule.look();
     w.held.questions = [QUESTION];
-    for (const minute of [16, 24]) {
-      w.held.now = at(minute);
-      await w.rule.look();
-    }
+    w.held.now = at(15.5);
+    await w.rule.look();
     expect(w.did.filter(each => each !== 'note')).toHaveLength(1);
-    w.held.now = at(25);
+    w.held.now = at(16);
     await w.rule.look();
     expect(w.did.at(-1)).toContain('tell f1 not-shown-A12-2:');
-    w.held.now = at(35);
+    w.held.now = at(26);
     await w.rule.look();
     expect(w.did.at(-1)).toBe('notice A12 F3 runs=true');
   });
@@ -136,21 +139,21 @@ describe('the second word and the notice', () => {
     w.held.moved = true;
     await w.rule.look();
     w.held.moved = false;
-    w.held.now = at(21);
+    w.held.now = at(12.5);
     await w.rule.look();
     expect(w.did.filter(each => each.startsWith('tell') || each.startsWith('notice'))).toHaveLength(1);
-    w.held.now = at(22);
+    w.held.now = at(13);
     await w.rule.look();
     expect(w.did.at(-1)).toContain('tell f1 not-shown-A12-2:');
   });
 
-  test('a ferret nobody can read: the notice after an hour does not say that it stopped', async () => {
+  test('a ferret nobody can read: the notice after thirty minutes does not say that it stopped', async () => {
     const w = world([QUESTION]);
     Object.assign(w.ports, { lead: async () => undefined });
-    w.held.now = at(59);
+    w.held.now = at(29);
     await w.rule.look();
     expect(w.did).toEqual([]);
-    w.held.now = at(60);
+    w.held.now = at(30);
     await w.rule.look();
     expect(w.did).toEqual(['notice A12 F3 runs=true']);
   });

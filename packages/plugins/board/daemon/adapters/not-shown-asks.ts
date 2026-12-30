@@ -6,7 +6,7 @@ import {
   clipAtWord,
   NOTICE_BUZZ_URGENCY,
 } from '@ferretry/core-asks/contract/v2';
-import type { Task } from '../../contract/index.ts';
+import { formatTaskRef, type Task } from '../../contract/index.ts';
 import { parseDesignEntry } from '../lib/work/design-rules.ts';
 import type { NotShownPorts, YesQuestion } from '../lib/work/not-shown.ts';
 import { parseSpecEntry } from '../lib/work/spec-service.ts';
@@ -105,7 +105,7 @@ export class NotShownAsks implements Pick<NotShownPorts, 'questions'> {
           title: `A ${question.of} waits: ${clipAtWord(task.title, TITLE_TASK)}`,
           ...(task.work.topic === undefined ? {} : { topic: AskIdSchema.parse(task.work.topic.id) }),
           premise: `The ${question.of} of ${name} waits for your yes, and ${why}.`,
-          context: `Open the task: the whole ${question.of} and Approve stand on its page.`,
+          context: `Open ${formatTaskRef(task)}: the whole ${question.of} and Approve stand on its page.`,
           whereWeAre: 'Nothing happens with this task until you decide.',
           rounds: [
             {
