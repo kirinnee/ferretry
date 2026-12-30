@@ -17,6 +17,8 @@ export const MODEL_NEEDS = {
   google: 2.2 * GB,
   'google-small': 1.1 * GB,
   native: 1.5 * GB,
+  /** TinyASR with one language pack. NOT MEASURED YET in a whole call: about 0.3 GB more than a call without words, with some air. */
+  tiny: 0.4 * GB,
   wasm: 1.6 * GB,
   'reply-native': 0.8 * GB,
   'reply-wasm': 1 * GB,
@@ -42,6 +44,7 @@ const PROGRAM: Readonly<Record<VoiceModel, HostProgram>> = {
   google: 'google',
   'google-small': 'google',
   native: 'speech',
+  tiny: 'speech',
   wasm: 'speech',
   'reply-native': 'reply',
   'reply-wasm': 'reply',
