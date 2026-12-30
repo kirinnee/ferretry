@@ -65,6 +65,8 @@ export const reviewerPrompt = (input: {
   readonly needs?: readonly Finding[];
   /** The design review's decision (after the step back): its invariant is a CHECK every later reviewer makes. */
   readonly decision?: Pick<StepBackDecision, 'decision' | 'invariant'>;
+  /** What other plugins tell a reviewer of this task (`border` of the general places). */
+  readonly border?: string;
 }): string =>
   [
     head(input.task, input.n, 'reviewer'),
@@ -87,6 +89,9 @@ export const reviewerPrompt = (input: {
     input.decision === undefined
       ? ''
       : `INVARIANT TO CHECK (the design review of this run decided it: ${stepBackBrief(input.decision)}). Check that '${input.decision.invariant}' holds on ${input.head}; where it does not, send a finding with \`--evidence rule:<the invariant, quoted>\` at least medium, and say where it breaks.`,
+    input.border === undefined
+      ? ''
+      : `THE BORDER OF THIS TASK. What it calls a finding you send with \`--evidence rule:<the line it breaks, quoted>\`, at least medium.\n${input.border}`,
     `When you are done, send ONE verdict on exactly this commit: \`fy round verdict ${input.task} --ready --sha ${input.head}\` or \`--blocked\`. A verdict on any other commit is refused; a push after it voids it, and so does a later visit of this commit.`,
   ]
     .filter(line => line !== '')

@@ -1,5 +1,12 @@
 import { PLACE_LIMITS, type PlacePlanLine } from '@ferretry/core-asks/contract';
-import { CONTEXT_LIMITS, type ContextUse, type Mark, type MarkTag, type ProjectContext } from '../../contract/index.ts';
+import {
+  type Crossing,
+  CONTEXT_LIMITS,
+  type ContextUse,
+  type Mark,
+  type MarkTag,
+  type ProjectContext,
+} from '../../contract/index.ts';
 
 /** Everything ddd says: on a row, on a page, in a plan, to a ferret. Each text fits its place whole, because a place drops one that does not. */
 
@@ -37,17 +44,39 @@ export const tagOf = (mark: Mark): MarkTag => {
   };
 };
 
+const crossingLine = ({ context, why }: Crossing): PlacePlanLine => ({
+  text: `Crosses into ${context}: ${why}`,
+  decision: true,
+});
+
 /** The lines in a plan: it stays inside, or one line for each step over the border, which is a decision the owner has not made. */
 export const planLinesOf = (mark: Mark): readonly PlacePlanLine[] =>
   mark.crossings.length === 0
     ? [{ text: `Stays in ${names(mark)}.` }]
-    : [
-        { text: `Stands in ${names(mark)}.` },
-        ...mark.crossings.map(({ context, why }) => ({
-          text: `Crosses into ${context}: ${why}`,
-          decision: true as const,
-        })),
-      ];
+    : [{ text: `Stands in ${names(mark)}.` }, ...mark.crossings.map(crossingLine)];
+
+/** Whether a plan says this line of ours: a row of its own, a decision with its mark. */
+const standsIn = (markdown: string, line: PlacePlanLine): boolean =>
+  markdown.split('\n').some(row => row.trimEnd() === `- ${line.text}${line.decision === true ? ' (new)' : ''}`);
+
+/** The mark with only the crossings its plan names: one that was named after the owner's yes is not agreed. */
+export const agreedIn = (mark: Mark, markdown: string | undefined): Mark => ({
+  ...mark,
+  crossings: markdown === undefined ? [] : mark.crossings.filter(each => standsIn(markdown, crossingLine(each))),
+});
+
+/** After a plan: the crossings it does not name, though its ferret did. A place may be left out, so what the yes must cover is looked at. */
+export const missingFrom = (mark: Mark, markdown: string, id: string, binary: string): string | undefined => {
+  const missing = mark.crossings.filter(each => !standsIn(markdown, crossingLine(each)));
+  return missing.length === 0
+    ? undefined
+    : listed(
+        `The plan of ${id} does not name a crossing, so no yes covers it. Write it again with \`${binary} task spec\`. Missing: `,
+        missing.map(each => each.context),
+        ', ',
+        PLACE_LIMITS.says,
+      );
+};
 
 /** What a page says: each context in short, then where the border is crossed. */
 export const pageLines = (mark: Mark): readonly string[] => [
