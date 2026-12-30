@@ -3,9 +3,9 @@
  * open item on the topic whose ferret is neither the one who acts nor a ferret below it. Refused, by name, so the lead writes to that ferret or
  * joins the topic into another one (the item goes along). The owner is never refused. An item no ferret made (the owner's own) is no other
  * ferret's; an item a ferret asked for counts, a plan the Board raised for another lead among them. The topic's own lead belongs to the one who
- * acts once `mayTidy` let it through (a lead above, or a lead of the project taking the topic of one that ended), and so does a ferret that
- * has ended for good with nobody living above it: it answers nobody, its item stays open with the owner. A ferret only asleep or unreadable is
- * living. The check is read first for the sentence and written again INTO the commit as a guard (`noOthersQuestionGuard`), so a question that
+ * acts once `mayTidy` let it through (a lead above, or a lead of the project taking the topic of one that ended for good), and so does a ferret
+ * that has ended for good with nobody living above it: it answers nobody, its item stays open with the owner. A ferret that is only STOPPED,
+ * however long, can be started again and still wants its answer: its open question keeps the topic, its own topic too. The check is read first for the sentence and written again INTO the commit as a guard (`noOthersQuestionGuard`), so a question that
  * comes in the same moment turns the act into a refusal by name instead of putting it away.
  */
 import { AskRefusedError } from '../../../contract/v2/index.ts';
@@ -14,20 +14,55 @@ import type { Statement } from '@ferretry/kernel/worker-db';
 import { idText } from '../store/rows.ts';
 import type { TopicsContext } from './context.ts';
 
+/** A ferret stopped for this long counts as gone FOR TIDYING: what it left may be closed and joined by another lead of its project. */
+export const GONE_AFTER_MS = 72 * 3_600_000;
+/** The longest chain of leads that is walked; a longer one is a loop. */
+const MAX_CHAIN = 16;
+
 /**
- * Where a ferret stands by its record (the one rule `mayTidyEnded` and the questions share): living (asleep, restarting or unreadable is
- * living), ended with nobody living above it, or ended with a living ferret above it (named).
+ * Where a ferret stands. `living`: it runs, sleeps, restarts or cannot be read. `stopped`: stopped, by its record, for less than 72 hours (or
+ * since nobody can say when). `gone`: stopped for 72 hours or more since its LAST stop, one a person started too; it can be started again.
+ * `ended`: ended for good (read from the archive).
  */
-export async function standing(
-  ctx: TopicsContext,
-  ferret: string,
-): Promise<{ readonly state: 'living' | 'ended' } | { readonly state: 'ended-led'; readonly above: string }> {
-  const facts = await ctx.deps.ferretFacts?.(ferret);
-  if (facts?.ended !== true) return { state: 'living' };
-  const above = facts.parent === undefined ? undefined : await ctx.deps.ferretFacts?.(facts.parent);
-  return facts.parent !== undefined && above?.ended !== true
-    ? { state: 'ended-led', above: facts.parent }
-    : { state: 'ended' };
+export interface Standing {
+  readonly state: 'living' | 'stopped' | 'gone' | 'ended';
+  /** The nearest ferret above it that lives: who is asked about what it left. */
+  readonly above?: string;
+  /** What it left is for any lead of its project: it is gone or ended, and so is every ferret above it. */
+  readonly free: boolean;
+}
+
+/** How a sentence says it. A stopped ferret is never one to write to: a letter does not start it. */
+export const howItStands = (stands: Pick<Standing, 'state'>): string =>
+  stands.state === 'ended' ? 'has ended' : 'is stopped';
+
+/** Where a ferret stands by its own record: THE ONE RULE for every act on what another ferret left. */
+export async function standing(ctx: TopicsContext, ferret: string): Promise<Standing> {
+  const now = Date.parse(ctx.deps.clock.now());
+  const own = async (id: string) => {
+    const facts = await ctx.deps.ferretFacts?.(id);
+    const state: Standing['state'] =
+      facts?.ended === true
+        ? 'ended'
+        : facts?.stoppedAt === undefined
+          ? 'living'
+          : now - Date.parse(facts.stoppedAt) >= GONE_AFTER_MS
+            ? 'gone'
+            : 'stopped';
+    return { state, parent: facts?.parent };
+  };
+  const first = await own(ferret);
+  if (first.state === 'living') return { state: 'living', free: false };
+  let free = first.state !== 'stopped';
+  let parent = first.parent;
+  for (let depth = 0; parent !== undefined; depth += 1) {
+    if (depth === MAX_CHAIN) return { state: first.state, free: false };
+    const above = await own(parent);
+    if (above.state === 'living') return { state: first.state, above: parent, free: false };
+    if (above.state === 'stopped') free = false;
+    parent = above.parent;
+  }
+  return { state: first.state, free };
 }
 
 /** Looks at the open items of ferrets on the topic: the ferrets that may stand beside `by` (itself, the topic's lead and those below it), and the first item of any other. */
@@ -45,15 +80,17 @@ async function lookAt(
            GROUP BY a.from_ferret ORDER BY min(a.id) LIMIT 200`,
     params: [topic, by],
   });
-  const mine: string[] = lead === undefined || lead === by ? [by] : [by, lead];
+  const mine: string[] = [by];
+  /** Below `by`, or ended for good with no living ferret above it: that one answers nobody, its item stays open with the owner, and is no reason to refuse. */
+  const mayStand = async (ferret: string): Promise<boolean> => {
+    if ((await ctx.deps.isLeadOf?.(by, ferret)) === true) return true;
+    const stands = await standing(ctx, ferret);
+    return stands.state === 'ended' && stands.free;
+  };
+  if (lead !== undefined && lead !== by && (await mayStand(lead))) mine.push(lead);
   for (const row of rows) {
     if (mine.includes(row.from_ferret)) continue;
-    // A ferret that has ended for good with no living ferret above it answers nobody: its item stays open with the owner, and is no reason to refuse.
-    if (
-      (await ctx.deps.isLeadOf?.(by, row.from_ferret)) === true ||
-      (await standing(ctx, row.from_ferret)).state === 'ended'
-    )
-      mine.push(row.from_ferret);
+    if (await mayStand(row.from_ferret)) mine.push(row.from_ferret);
   }
   const other = rows.find(row => !mine.includes(row.from_ferret));
   return other === undefined ? { mine } : { mine, other: { item: other.id, ferret: other.from_ferret } };
@@ -71,12 +108,18 @@ export async function refuseIfOthersQuestion(
     const name = (await ctx.deps.nameOf?.(other.ferret)) ?? 'another ferret';
     const where = `${topicReference(idText(topic))} holds an open question of ${name}`;
     const item = askReference(idText(other.item));
-    // One that has ended, with a ferret above it that lives, is asked through that one.
+    // One that does not run is asked through the living one above it; with none, the question waits for the owner alone.
     const stands = await standing(ctx, other.ferret);
-    if (stands.state === 'ended-led') {
+    const how = howItStands(stands);
+    if (stands.above !== undefined) {
       const above = (await ctx.deps.nameOf?.(stands.above)) ?? 'the ferret above it';
-      throw new AskRefusedError(`${where}, who has ended (${item}): ask ${above}, who is above it.`, 'invalid');
+      throw new AskRefusedError(`${where}, who ${how} (${item}): ask ${above}, who is above it.`, 'invalid');
     }
+    if (stands.state !== 'living')
+      throw new AskRefusedError(
+        `${where}, who ${how} (${item}): the owner answers it first, or join the topic into another, the question goes along.`,
+        'invalid',
+      );
     throw new AskRefusedError(
       `${where} (${item}): write to ${name}, or join the topic into another, the question goes along.`,
       'invalid',
