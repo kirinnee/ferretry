@@ -395,6 +395,8 @@ describe('Answer quickly', () => {
       settle,
       /** The answered item leaves the list, as it does in the Inbox. */
       leaves: async () => await interact(() => list.set(rows.slice(1))),
+      /** The item is in the list again (an Undo of a Later brought it back). */
+      returns: async () => await interact(() => list.set(rows)),
       title: () => root.querySelector('.fy-ask-head__words')?.textContent,
       key: async (name: string) => {
         await interact(() => {
@@ -412,5 +414,135 @@ describe('Answer quickly', () => {
     expect(sent()).toEqual([answer('Green, please.')]);
     expect(title()).toBe('Oil the gate');
     expect(root.querySelector('[data-dock-stays]')).toBeNull();
+    // The bar says where the words went, and offers the way back; the deck keeps no card of its own for it.
+    expect(root.querySelector('[data-deck-sent]')?.textContent).toMatch(/^Sent to .+\.Back to it$/u);
+  });
+
+  it('the bar offers Back to it also when the list dropped the item before the answer was told to the deck', async () => {
+    const d = await deck();
+    const post = d.table.runtime.answers.post.bind(d.table.runtime.answers);
+    d.table.runtime.answers.post = async (...args: Parameters<typeof post>) => {
+      await d.leaves();
+      return post(...args);
+    };
+    await d.line('Green, please.');
+    await spin();
+    await d.settle();
+    expect(d.root.querySelector('[data-deck-sent]')?.textContent).toMatch(/^Sent to .+\.Back to it$/u);
+  });
+
+  const backToIt = async (d: Awaited<ReturnType<typeof deck>>) => {
+    await d.line('Green, please.');
+    await d.leaves();
+    await spin();
+    await d.settle();
+    await click(d.root, '[data-deck-back-to-it]');
+    await spin();
+    await d.settle();
+  };
+
+  it('Back to it shows the answered card again before anything else; a further line goes out as more and the card waits for the way on', async () => {
+    const d = await deck();
+    await backToIt(d);
+    expect(d.title()).toBe('The garden door');
+    expect(d.root.querySelector('[data-deck-sent]')).toBeNull();
+    await d.line('And the frame too.');
+    await spin();
+    expect(d.sent()).toEqual([answer('Green, please.'), { more: 'And the frame too.' }]);
+    expect(d.title()).toBe('The garden door');
+    expect(d.root.querySelector('[data-ask-onward]')?.textContent).toBe('Next: Oil the gate');
+    await click(d.root, '[data-ask-onward]');
+    await spin();
+    await d.settle();
+    expect(d.title()).toBe('Oil the gate');
+  });
+
+  it('back to an item that asks anew: the words are its answer, not a further line', async () => {
+    const d = await deck();
+    await d.line('Green, please.');
+    await d.leaves();
+    await spin();
+    await d.settle();
+    // The ferret read the answer and asked a new question on the same item.
+    d.table.world.daemon.asks.A1 = full(1, { from: FERRET, type: 'agenda', title: 'The garden door', version: 2 });
+    d.table.world.daemon.agendas.A1 = roundOf(COLOUR, { etag: 'etag-2' });
+    await click(d.root, '[data-deck-back-to-it]');
+    await spin();
+    await d.settle();
+    await d.line('Dark green.');
+    await spin();
+    expect(d.sent().at(-1)).toEqual({ etag: 'etag-2', reply: { type: 'words', text: 'Dark green.' } });
+  });
+
+  it('a Later on the card he came back to passes it: the next card stands there, and Undo brings it back', async () => {
+    const d = await deck();
+    await d.line('Green, please.');
+    await d.leaves();
+    await spin();
+    await d.settle();
+    // The ferret read the answer and asked a new question on the same item: it has a Later.
+    d.table.world.daemon.asks.A1 = full(1, { from: FERRET, type: 'agenda', title: 'The garden door', version: 2 });
+    d.table.world.daemon.agendas.A1 = roundOf(COLOUR, { etag: 'etag-2' });
+    await click(d.root, '[data-deck-back-to-it]');
+    await spin();
+    await d.settle();
+    expect(d.title()).toBe('The garden door');
+    await click(d.root, 'button[aria-label="Later"]');
+    await spin();
+    await d.settle();
+    expect(d.title()).toBe('Oil the gate');
+    await click(d.root, '[data-deck-undo-button]');
+    await d.returns();
+    await spin();
+    await d.settle();
+    expect(d.title()).toBe('The garden door');
+  });
+
+  it('the mark ends with the card: once the deck went on, the item opened again is an item like any other', async () => {
+    const d = await deck();
+    await backToIt(d);
+    const daemon = d.table.runtime.connection.daemonId;
+    expect(answeredNotice.cameBackTo(daemon, 'A1')).toBeDefined();
+    await click(d.root, '[data-ask-onward]');
+    await spin();
+    expect(answeredNotice.cameBackTo(daemon, 'A1')).toBeUndefined();
+  });
+
+  it('a further line the machine refuses is told on that card, and the answered card does not come again at the end', async () => {
+    const d = await deck();
+    await backToIt(d);
+    const refuse = refuseLater(d.table, { status: 409, code: 'closed' }, 'That did not go.');
+    await d.line('And the frame too.');
+    refuse();
+    await spin(20);
+    expect(d.root.querySelector('[data-ask-refused]')?.textContent).toContain('That did not go.');
+    expect(d.title()).toBe('The garden door');
+  });
+
+  it('a further line refused after he went on is told by name on the card that stands, and the answered card does not come again', async () => {
+    const d = await deck();
+    await backToIt(d);
+    const refuse = refuseLater(d.table, { status: 409, code: 'closed' }, 'That did not go.');
+    await d.line('And the frame too.');
+    await click(d.root, '[data-ask-onward]');
+    refuse();
+    await spin(20);
+    expect(d.root.querySelector('[data-deck-notice]')?.textContent).toBe(
+      'Your answer to “The garden door” was not taken. That did not go.',
+    );
+    expect(d.title()).toBe('Oil the gate');
+  });
+
+  it('typed words pass the card and a card skipped after them is the only one the end asks about', async () => {
+    const { root, line, leaves, settle } = await deck();
+    await line('Green, please.');
+    await leaves();
+    await spin();
+    await settle();
+    await click(root, '[data-ask-more]');
+    await click(document.body, { text: 'Skip' });
+    await spin();
+    await settle();
+    expect(root.querySelector('[data-deck-done] h2')?.textContent).toBe('You skipped 1. Look at it again?');
   });
 });
