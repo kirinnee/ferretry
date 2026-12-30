@@ -22,6 +22,7 @@ describe('ddd off, as it arrives', () => {
     expect((await triage(id)).out).not.toContain('context');
     expect((await plan(id)).out).not.toContain('context');
     expect(await markdown(id)).not.toContain('Also in this plan');
+    expect(await markdown(id)).not.toContain('Where it stands');
     expect((await daemon.call('GET', `/v1/ddd/marks/${id}`)).status).toBe(404);
     expect((await daemon.fy('f1', ['ddd'])).code).not.toBe(0);
   });

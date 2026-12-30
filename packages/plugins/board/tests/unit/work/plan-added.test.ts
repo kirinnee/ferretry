@@ -42,6 +42,16 @@ describe('what other plugins add to a plan', () => {
     should(withAdded('## Goal\n\nG\n', [STAYS])).equal(`## Goal\n\nG\n\n## ${ADDED_SECTION}\n\n- ${STAYS.text}\n`);
   });
 
+  it("should leave a ferret's own prose under the same heading as it was written, with and without lines of ours", () => {
+    const own = `## Goal\n\nG\n\n## ${ADDED_SECTION}\n\nToday the button is on two pages.\n\n## Done when\n\n- G1: b\n`;
+    should(withAdded(own, [])).equal(own);
+    should(addedIn(own)).eql([]);
+    const both = withAdded(own, [STAYS]);
+    should(both).containEql(`## ${ADDED_SECTION}\n\nToday the button is on two pages.`);
+    should(addedIn(both)).eql([STAYS]);
+    should(withAdded(both, [])).equal(own);
+  });
+
   it('should take the old name out when a stored plan is written again, and write the new one once, at the new place', () => {
     const old = `## Goal\n\nG\n\n## Done when\n\n- G1: b\n\n## Also in this plan\n\n- ${STAYS.text}\n- ${REACHES.text} (new)\n`;
     should(addedIn(old)).eql([STAYS, REACHES]);

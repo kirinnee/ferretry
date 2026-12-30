@@ -18,9 +18,17 @@ const NEW = ' (new)';
 /** A line under the heading that the section is made of: a row, or nothing. */
 const OWN_LINE = /^(?:- .*)?$/u;
 
-/** Where the section's heading stands, by either of its names and however the line ends; -1 when there is none. */
+/**
+ * Where the section's heading stands, by either of its names and however the line ends; -1 when there is none. The heading is the plugins' only
+ * when the first line under it that is not blank is a row: "## Where it stands" is also a heading a ferret may write itself, and its prose stays
+ * as it was written, with its heading.
+ */
 const headingAt = (lines: readonly string[]): number =>
-  lines.findIndex(line => [ADDED_SECTION, OLD_ADDED_SECTION].some(name => line.trimEnd() === `## ${name}`));
+  lines.findIndex(
+    (line, at) =>
+      [ADDED_SECTION, OLD_ADDED_SECTION].some(name => line.trimEnd() === `## ${name}`) &&
+      (lines.slice(at + 1).find(next => next.trim() !== '') ?? '').startsWith('- '),
+  );
 const isOwnLine = (line: string | undefined): boolean => OWN_LINE.test((line ?? '').trimEnd());
 
 /** The text without the section: its heading and the rows right under it. Every other line stays as it was written. */

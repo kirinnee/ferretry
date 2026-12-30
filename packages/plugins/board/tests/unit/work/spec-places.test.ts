@@ -118,9 +118,10 @@ describe('what other plugins add to a plan, at the moment it is written', () => 
     await should(wiring.service.write(F1, { markdown: own }, OWNER)).be.rejectedWith(ADDED_SECTION_SENTENCE);
     should(markdown()).equal('');
     await wiring.service.write(F1, { markdown: spec(record) }, OWNER);
-    await should(wiring.service.write(F1, { markdown: `${markdown()}- Mine\n` }, OWNER)).be.rejectedWith(
-      ADDED_SECTION_SENTENCE,
-    );
+    // The section is behind the goal now, not last: a row of its own goes INTO it.
+    const added = markdown().replace(`- ${STAYS.text}\n`, `- ${STAYS.text}\n- Mine\n`);
+    should(added).not.equal(markdown());
+    await should(wiring.service.write(F1, { markdown: added }, OWNER)).be.rejectedWith(ADDED_SECTION_SENTENCE);
     should(markdown()).not.containEql('Mine');
   });
 

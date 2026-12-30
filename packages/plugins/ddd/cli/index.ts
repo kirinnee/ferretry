@@ -75,10 +75,15 @@ const contextsText = ({ file, contexts, notes }: ContextsAnswer): string =>
     ...(file === undefined ? ['', FORM] : []),
   ].join('\n');
 
-const markText = (id: string, { lines, crosses }: MarkAnswer, written: boolean): string =>
+/** After a set of a task: the ferret that writes its plan is told how each step of its Approach begins (the same sentence its start text holds). */
+const stepText = (context: string): string =>
+  `Begin each step of your plan's Approach with its context: "${context}: …".`;
+
+const markText = (id: string, { lines, crosses }: MarkAnswer, written: boolean, step?: string): string =>
   [
     ...(lines.length === 0 ? [`${id} names no context.`] : lines),
     ...(written && crosses ? ['Now write the plan (again): each crossing stands in it as a new decision.'] : []),
+    ...(step === undefined ? [] : [stepText(step)]),
   ].join('\n');
 
 export default implementCli(manifest, {
@@ -151,7 +156,10 @@ export default implementCli(manifest, {
           const contexts = args.slice(1);
           if (contexts.length === 0) throw new Error('name the context it stands in');
           const crossings = crossed(options.cross).map(crossingOf);
-          return markText(id, await api.set({ params: { id }, body: { contexts: [...contexts], crossings } }), true);
+          const answer = await api.set({ params: { id }, body: { contexts: [...contexts], crossings } });
+          // A topic has no plan: only a task's ferret is told how its steps begin.
+          const first = answer.tag?.text.replace(/, …$/u, '') ?? contexts[0];
+          return markText(id, answer, true, id.startsWith('A') || first === undefined ? undefined : first);
         }),
         'ddd remove': run(async ({ args }) => {
           const id = thingOf(args[0]);
