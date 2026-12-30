@@ -43,6 +43,16 @@ const gone = (id: string, at = NOW): Task => {
 const noted = (of: Task, text: string): Task =>
   withEvent(of, { type: 'note', text }, { now: NOW, actor: { kind: 'owner' } });
 
+/** The detail of a board that cannot be read; awaited, so that nothing still asks a database that is being closed. */
+const unreadable = async (asked: Promise<unknown>): Promise<string> => {
+  const error: unknown = await asked.then(
+    () => new Error('it answered'),
+    (reason: unknown) => reason,
+  );
+  expect(error).toBeInstanceOf(BoardUnavailableError);
+  return (error as BoardUnavailableError).detail;
+};
+
 describe('the rows of a join', () => {
   test('one row under a key of its own: it stands, is taken back, and gives its place to the next join', async () => {
     const w = await world([task('F8'), task('F2'), task('F5')]);
@@ -126,11 +136,11 @@ describe('the rows of a join', () => {
       ],
       changes: [],
     });
-    expect(w.records.of('F8' as TaskId)).rejects.toBeInstanceOf(BoardUnavailableError);
+    expect(await unreadable(w.records.of('F8' as TaskId))).not.toBe('');
     const silent = new SqliteMergeRecords({
       read: async () => ({ ok: false, error: { kind: 'failed', message: 'busy' } }) as never,
     });
-    expect(silent.ways()).rejects.toBeInstanceOf(BoardUnavailableError);
+    expect(await unreadable(silent.ways())).toContain('failed');
   });
 });
 
@@ -153,10 +163,9 @@ describe('the one write of several tasks', () => {
         history: task('F2', { title: 'x' }).history.map(each => ({ ...each, at: '2026-01-01T00:00:00.000Z' })),
       },
     ]);
-    expect(broken).rejects.toThrow('rewrote history');
-    await broken.catch(() => undefined);
+    expect(await unreadable(broken)).toContain('rewrote history');
     expect(await refusal(write(() => [task('F77')]))).toContain('version-conflict');
-    await write(() => []).catch(error => expect(String(error)).toContain('named none'));
+    expect(await unreadable(write(() => []))).toContain('named none');
     expect((await store.many(both)).map(each => each.history.length)).toEqual([2, 2]);
   });
 

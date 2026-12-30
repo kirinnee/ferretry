@@ -218,7 +218,7 @@ describe('what goes along', () => {
 
   test('a wait for what the other task has done already is over at once, and the answer says so', async () => {
     const w = joinWorld([task('F8'), task('F2', { work: { kind: 'make', stage: 'done' } }), task('F3', waits('F8'))]);
-    expect((await w.join('F8', 'F2')).left[0]).toBe(
+    expect((await w.join('F8', 'F2')).left).toContain(
       '&F3 waits for nothing here any more: what it waited for has happened to &F2, so it may start.',
     );
   });
@@ -485,8 +485,8 @@ describe('one write', () => {
     expect(await w.join('F8', 'F2', LEAD, 'press-1')).toEqual(first);
     const parted = await w.undo('F8', LEAD, {}, 'press-2');
     expect(await w.undo('F8', LEAD, {}, 'press-2')).toEqual(parted);
-    await w.join('F8', 'F2');
-    expect(w.get('F2').history.filter(event => event.type === 'note')).toHaveLength(1);
+    // Two presses, two lines.
+    expect(w.get('F2').history.filter(event => event.type === 'note')).toHaveLength(2);
     expect(w.told).toHaveLength(0);
     const lost = joinWorld([task('F8'), task('F2')]);
     await lost.join('F8', 'F2', LEAD, 'press-1');

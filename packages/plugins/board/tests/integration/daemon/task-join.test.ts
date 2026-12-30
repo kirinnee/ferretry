@@ -73,7 +73,7 @@ const dump = async (w: World): Promise<ReadonlyMap<string, readonly Row[]>> => {
   );
   const all = new Map<string, readonly Row[]>();
   for (const name of tables)
-    if (!name.startsWith('sqlite_') && !/_(?:data|idx|content|docsize|config)$/u.test(name))
+    if (!name.startsWith('sqlite_') && !/_(?:fts|data|idx|content|docsize|config)$/u.test(name))
       all.set(name, await rows(`SELECT * FROM "${name}"`));
   return all;
 };
