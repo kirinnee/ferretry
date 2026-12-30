@@ -45,16 +45,14 @@ describe('the board is wrong: a ferret says so', () => {
     await w.host.stop();
   });
 
-  test('what it reads: the stage it has, a missing reason, a stranger, a refusal with the true stage', async () => {
+  test('what it reads: the stage it has, a missing reason, a stranger, a proof nobody gave', async () => {
     const w = await world();
     expect((await w.say('work')).body).toContain('already');
-    const bare = await w.say('triage');
-    expect(bare.status).toBe(400);
-    expect(bare.body).toContain('--reason');
     expect((await w.say('triage', 'wrong', 'ferret:stranger')).status).toBe(403);
-    const false_ = await w.say('proven', 'it runs');
-    expect(false_.body).toContain('no proof check');
-    expect((await w.card()).work.stage).toBe('work');
+    const bare = await w.say('triage');
+    expect([bare.status, bare.body]).toEqual([200, expect.stringContaining('Moved without a reason.')]);
+    const proven = await w.say('proven', 'it runs');
+    expect([proven.status, proven.body]).toEqual([200, expect.stringContaining('the proof its plan asks for')]);
     await w.host.stop();
   });
 });

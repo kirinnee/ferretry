@@ -277,8 +277,6 @@ export const githubMoved = async (
   applied: PrUpdateOutcome,
   context: Pick<TaskContext, 'now' | 'actor'>,
   waiting: (held: Task) => Promise<readonly Waiting[]>,
-  /** One of the four that nobody else has looked at (`unseen.ts`): a pull request closed unmerged does not finish it; a merge is a look. */
-  unseen?: (held: Task) => Promise<boolean>,
   /** Whether its ferret is told that it stays: only of a merge that is new, and not where rounds end the task. Absent: it is told nothing. */
   tells?: (held: Task) => Promise<boolean>,
 ): Promise<PrUpdateOutcome> => {
@@ -289,7 +287,6 @@ export const githubMoved = async (
   // recorded, and it is finished when the dependency settles: `BoardService.afterWrite`, or this tick's next look).
   if (quickDoneOwed(current)) {
     const owed = backAtWork(current);
-    if (!mergedAll(owed) && (await unseen?.(owed)) === true) return applied;
     let finished = owed;
     for (const step of quickFinish(owed, context.now, true, await waiting(owed)) ?? [])
       finished = withEvent(
@@ -349,7 +346,6 @@ export const githubUpdated = async (
   update: PrUpdate,
   context: TaskContext,
   ports: DependencyPorts & {
-    readonly unseen?: (task: Task) => Promise<boolean>;
     readonly reviews?: Pick<ReviewMarks, 'standing'>;
   },
   cacheOnly = false,
@@ -362,7 +358,6 @@ export const githubUpdated = async (
         applied,
         context,
         held => waitingOn(held, ports),
-        ports.unseen,
         async held => {
           const isNew = update.newMerge === true || hasNewMerge(task, applied.task ?? task);
           return isNew && !(await byRounds(ports)(held));

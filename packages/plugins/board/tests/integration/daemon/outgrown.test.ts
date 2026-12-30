@@ -81,8 +81,11 @@ const world = async (loose: Loose | 'no git') => {
   });
   time.now = () => base.host.clock.now();
   const { id } = await makeTask(base.host, { title: 'Say one day ago' });
-  const post = async (path: string, body: object) =>
-    await base.host.request('POST', `/v1/board/tasks/${id}/${path}`, { body: body as never, headers: as('ferret:f1') });
+  const post = async (path: string, body: object, who = 'f1') =>
+    await base.host.request('POST', `/v1/board/tasks/${id}/${path}`, {
+      body: body as never,
+      headers: as(`ferret:${who}`),
+    });
   const task = async () => (await base.store.get(id as never)) as Task;
   const triaged = await post('triage', { triage: triage({ size: 'tiny' }) });
   if (triaged.status !== 200) throw new Error(triaged.body);
@@ -102,8 +105,21 @@ const world = async (loose: Loose | 'no git') => {
       (await task()).history.flatMap(event =>
         event.type === 'note' && event.actor.kind === 'daemon' ? [event.text] : [],
       ),
-    done: async () => {
-      await base.observe('ferret.done', { ferret: NOVA, message: 'it is built' });
+    /** A helper of its ferret holds the task from now on. */
+    handOver: async () => {
+      ferrets.add({ id: ferretId('f2'), parent: NOVA, folder: '/work/f1', state: 'working' });
+      await base.store.write(id as never, async current => ({
+        task: { ...(current as Task), assignee: 'f2' } as never,
+        result: undefined,
+      }));
+      const focused = await base.host.request('POST', `/v1/board/tasks/${id}`, {
+        body: { action: 'focus' },
+        headers: as('ferret:f2'),
+      });
+      if (focused.status !== 200) throw new Error(String(focused.body));
+    },
+    done: async (who: string = NOVA): Promise<undefined> => {
+      await base.observe('ferret.done', { ferret: who, message: 'it is built' });
       await base.host.settle();
     },
     /** What the Board said to its ferret about this. */
@@ -134,9 +150,16 @@ describe('a tiny task before it counts as done', () => {
     expect(await w.story()).toEqual([]);
   });
 
-  test('two files and 21 lines: its done asks once, and done said again goes through', async () => {
+  test('two files and 21 lines: its lead says done, and it is done; nobody is asked', async () => {
     const w = await world(WORKERS);
     await w.done();
+    expect(await w.stage()).toBe('done');
+    expect(await w.asked()).toEqual([]);
+  });
+
+  test('its turn ends with no done: it is asked once, and the story says so', async () => {
+    const w = await world(WORKERS);
+    await w.quiet();
     expect(await w.stage()).toBe('work');
     expect(await w.asked()).toHaveLength(1);
     expect((await w.asked())[0]).toContain(
@@ -150,18 +173,15 @@ describe('a tiny task before it counts as done', () => {
     expect(await w.asked()).toHaveLength(1);
   });
 
-  test('the command is answered with the same question, and the same command goes through the next time', async () => {
+  test('the command goes through at once', async () => {
     const w = await world(WORKERS);
-    const first = await w.post('stage', DONE);
-    expect([first.status, first.body.includes('Is it still the change you triaged?')]).toEqual([409, true]);
-    expect(await w.stage()).toBe('work');
     expect((await w.post('stage', DONE)).status).toBe(200);
     expect(await w.stage()).toBe('done');
   });
 
   test('it says that it grew: back on the way to a plan, and a done moves nothing any more', async () => {
     const w = await world(WORKERS);
-    await w.done();
+    await w.quiet();
     const answer = await w.post('triage', { triage: triage({ size: 'medium' }) });
     expect(answer.status).toBe(200);
     expect(JSON.parse(answer.body)).toMatchObject({ grew: true, route: 'spec' });
@@ -193,49 +213,42 @@ describe('a tiny task before it counts as done', () => {
     expect(await w.asked()).toHaveLength(1);
   });
 
-  test('his item "commit it, or leave it?" is open: done said again is only the answer, and it ends after his press', async () => {
+  test('his item "commit it, or leave it?" is open: the Board ends it only after his press', async () => {
     for (const press of ['commit-it', 'leave-it'] as const) {
       const w = await world(WORKERS);
       w.tells();
       await w.quiet();
       expect((await w.asked())[0]).toContain('Then say so: `fy task note F1 "still the change I triaged"`.');
       expect((await w.asked())[0]).not.toContain('task stage');
-      const again = await w.post('stage', DONE);
-      expect([again.status, again.body.includes('F1 ends by itself after their press')]).toEqual([409, true]);
-      await w.done();
       await w.quiet();
       expect(await w.stage()).toBe('work');
       expect(await w.asked()).toHaveLength(1);
 
       w.presses(press);
-      if (press === 'commit-it') {
-        // He said to commit it, and a done before that is no done.
-        expect((await w.post('stage', DONE)).body).toContain('nothing is committed yet');
-        Object.assign(w.folder, { committed: true, loose: {} });
-      }
+      if (press === 'commit-it') Object.assign(w.folder, { committed: true, loose: {} });
       await w.quiet();
       expect(await w.stage()).toBe('done');
     }
   });
 
-  test('its ferret says done while that item is open, before anybody asked: the question holds no way to end it', async () => {
-    const w = await world(WORKERS);
-    w.tells();
-    const first = await w.post('stage', DONE);
-    expect(first.status).toBe(409);
-    expect(first.body).toContain('fy task note F1');
-    expect(first.body).not.toContain('task stage F1 done');
-    w.presses('leave-it');
-    expect((await w.post('stage', DONE)).status).toBe(200);
+  test('a helper that only holds it is asked at its done and at its command, once; then it goes', async () => {
+    for (const way of ['done', 'command'] as const) {
+      const w = await world(WORKERS);
+      await w.handOver();
+      const say = async () => (way === 'done' ? await w.done('f2') : await w.post('stage', DONE, 'f2'));
+      const first = await say();
+      if (first !== undefined)
+        expect([first.status, first.body.includes('Is it still the change you triaged?')]).toEqual([409, true]);
+      expect([way, await w.stage()]).toEqual([way, 'work']);
+      await say();
+      expect([way, await w.stage()]).toEqual([way, 'done']);
+    }
   });
 
-  test('a folder nobody can count: no question, done goes through, and the story says that it was not counted', async () => {
+  test('a folder nobody can count: no question, and done goes through', async () => {
     const w = await world('no git');
     await w.done();
     expect(await w.stage()).toBe('done');
     expect(await w.asked()).toEqual([]);
-    expect(await w.story()).toEqual([
-      'whether it is still tiny was not asked, for its change was not counted: the folder has no git',
-    ]);
   });
 });

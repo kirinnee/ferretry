@@ -233,8 +233,9 @@ export function eachMessageRows({
       await stop();
       await eventually('stopped', async () => (await state()) === 'stopped', why);
       // The message, then "Send again" under the id the page works out from the first (`queue/not-sent.ts`). Each starts the ferret and waits
-      // for the first screen; each time the stop comes before its first key.
+      // for the first screen; each time the stop comes before its first key: a stand-in draws no screen until the stop is in.
       for (const sendId of [`off-${name}`, `off-${name}-again-1`]) {
+        const screen = harness.holdFirstScreen?.();
         const pressed = world.daemon.call(
           'POST',
           `/v1/ferrets/${ferret}/send`,
@@ -245,10 +246,11 @@ export function eachMessageRows({
         void pressed.then(answer => (answered = `the send answered ${String(answer.status)}: ${answer.text}`));
         await eventually(
           'it is starting',
-          async () => (await state()) !== 'stopped',
+          async () => (await state()) !== 'stopped' && (screen?.started() ?? true),
           () => `${answered}\n${why()}`,
         );
         await stop();
+        screen?.release();
         const refused = await pressed;
         expect(refused.status, refused.text).toBeGreaterThanOrEqual(400);
         expect(refused.text).toContain('nothing was typed; send it again');

@@ -5,7 +5,7 @@ import type { BoardCaller } from '../../../daemon/lib/board/index.ts';
 import { askedAt, FIRST_MESSAGE, type HisMessage } from '../../../daemon/lib/board/held-ready.ts';
 import { taskTitleFor } from '../../../daemon/lib/board/task-title.ts';
 import { WorkService } from '../../../daemon/lib/work/stage-service.ts';
-import { AGENT_ASK, boardTask, NOW } from '../../support/board.ts';
+import { AGENT_ASK, boardTask, DIRECTORY, NOW } from '../../support/board.ts';
 import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -141,12 +141,19 @@ describe('a ferret that says "this is at work now"', () => {
   });
 
   it('should not begin a tiny piece while nobody can say whether it takes a loop', async () => {
-    const world = workWorld([atWork(), piece()], { loops: new MemoryLoopDecisions('unreadable') });
+    // `child` is a helper that only holds the piece (its lead is `lead`): the wall holds it.
+    const held = piece({ assignee: 'child' });
+    const world = workWorld([atWork(), held], { loops: new MemoryLoopDecisions('unreadable'), helpers: DIRECTORY });
 
-    await expect(world.work.move(F2, { stage: 'work', reason: 'I begin' }, HELPER)).rejects.toThrow(
+    await expect(
+      world.work.move(F2, { stage: 'work', reason: 'I begin' }, { kind: 'ferret', ferret: 'child' }),
+    ).rejects.toThrow(
       'whether &F2 takes a loop cannot be read right now, so it does not begin: run the same command again in a moment',
     );
-    expect(stored(world, F2)).toEqual(piece());
+    expect(stored(world, F2)).toEqual(held);
+    // The LEAD goes and reads what is missing: a loop that cannot be read holds a lead back from nothing.
+    await world.work.move(F2, { stage: 'work', reason: 'I begin' }, LEAD);
+    expect(stored(world, F2).work.stage).toBe('work');
   });
 });
 

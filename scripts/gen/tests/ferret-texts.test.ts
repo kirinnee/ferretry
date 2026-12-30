@@ -34,10 +34,11 @@ const WORK_PARTS = [
  * What all of them together were on 25 Dec 2026, before the texts were cut by plugin (10,118), and 932 for two things the owner asked for on
  * 26 Dec 2026: what a `context` is, with a bad and a good one, and that a topic is read whole and written anew. How work goes (27 Dec 2026) folded
  * into that, but for 700: a ferret decides what the owner's feedback changes, and says when a job is hard to undo, and an answer stands where it was asked. One thing in
- * one place (29 Dec 2026) is 950 more: look for a like one first, and join two for one thing, with the command for an item, a topic and a task.
+ * one place (29 Dec 2026) is 900 more: look for a like one first, and join two for one thing, with the command for an item, a topic and a task;
+ * the "noted" item beside an open one and the last look of a turn folded into it.
  * A new rule folds an old one first.
  */
-const LIMIT = 12_700;
+const LIMIT = 12_650;
 
 const WITHOUT_TOPICS = [
   { on: ['agenda', 'board', 'loops', 'rounds'] },

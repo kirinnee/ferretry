@@ -55,7 +55,6 @@ describe('the Asks instructions', () => {
       'the same thing in other words is the same thing. It fits: rewrite that one.',
       '**Two for one thing, and yours: join them at once.** All the owner wrote or answered moves over, word for word.',
       'A yes never moves: it counts for its own question.',
-      'Look again before you end a turn.',
     ])
       expect(WRITING).toContain(word);
   });

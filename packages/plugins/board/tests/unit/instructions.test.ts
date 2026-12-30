@@ -44,7 +44,7 @@ describe('the Board instruction', () => {
       'Look first: `fy board --all --query "<word>"`. Each wish gets its own, also one in the middle of other work. What goes on with an open task stays on it.',
       // Two tasks for one wish: the older keeps the words, the other goes.
       `Two tasks for one wish: \`fy task clarify F12 "<the owner's words on F8>" --source F8\`, then \`fy task drop F8 --reason "now in &F12"\`.`,
-      'A task moves by itself.',
+      'You move your tasks: `fy task stage <id> <stage> --reason "<why>"`. A move is no yes.',
       '**No fixed road:** choose it for this wish, and again when something new turns up.',
       'Cause or way unknown: a **Discovery** first. It changes nothing, and ends with an answer',
       'a design the owner approves, and the next tasks, or none.',
@@ -86,7 +86,7 @@ describe('the Board instruction', () => {
     // A ferret called a new entry code small and low risk, and changed the files before any plan or yes.
     expect(BOARD_RULE).toContain('Sign-in is all that decides who gets in: a code, a pass, a key.');
     expect(BOARD_RULE).toContain(
-      'In these four change no file before the yes, unless the owner says to just do it: triage as its own command and read its whole answer.',
+      'The board stops nothing: in these four change nothing before the yes, unless the owner says to just do it: triage as its own command and read its whole answer.',
     );
   });
 

@@ -12,7 +12,7 @@ import {
 } from '../../../daemon/lib/work/review-gate.ts';
 import { correctedWork } from '../../../daemon/lib/work/stage-correction.ts';
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
-import { boardTask, NOW } from '../../support/board.ts';
+import { boardTask, DIRECTORY, NOW } from '../../support/board.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -34,6 +34,12 @@ const MERGED_GREEN = [
 ].join('\n');
 const OWNER = { kind: 'owner' } as const;
 const LEAD = { kind: 'ferret', ferret: 'lead' } as const;
+/** A helper that only holds the card (its lead is `lead`): the wall holds it, and holds nothing of a lead. */
+const HELPER = { kind: 'ferret', ferret: 'child' } as const;
+const HOLDERS = { helpers: DIRECTORY } as const;
+/** F12 as the helper `child` holds it. */
+const held = (work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task =>
+  make(work, { assignee: 'child', ...over });
 const approved = (version: number) =>
   workSpecOf({ version, markdown: '## Goal\n\nit is said\n', approved: { via: 'owner', at: NOW, by: 'owner' } });
 
@@ -124,15 +130,25 @@ describe('the rule: a ferret does not build a task nobody else has looked at', (
 });
 
 describe('the door: fy task stage built', () => {
-  it('should refuse the lead and leave the task at work (the case seen with real models)', async () => {
-    const world = workWorld([make()]);
+  it('should refuse a helper that only holds the card and leave the task at work (the case seen with real models)', async () => {
+    const world = workWorld([held()], HOLDERS);
     world.reviews.mode = 'on';
 
-    const error = await refusalOf(world.work.move('F12' as TaskId, { stage: 'built' }, LEAD));
+    const error = await refusalOf(world.work.move('F12' as TaskId, { stage: 'built' }, HELPER));
 
     should(error.message).containEql('nobody else has looked at &F12 yet');
     should(error.message).containEql('fy round start F12 --folder <path>');
     should(stage(world)).equal('work');
+  });
+
+  it('should let the LEAD go, and say what is missing: nobody else has looked at it', async () => {
+    const world = workWorld([make()], HOLDERS);
+    world.reviews.mode = 'on';
+
+    const moved = await world.work.move('F12' as TaskId, { stage: 'built' }, LEAD);
+
+    should(stage(world)).equal('built');
+    should(moved.next).containEql('Moved without a look by anybody else');
   });
 
   it('should move it once a round passed, and keep the move for the owner without one', async () => {
@@ -149,14 +165,17 @@ describe('the door: fy task stage built', () => {
   });
 
   it('should refuse again when the spec was replaced after the pass', async () => {
-    const world = workWorld([make()]);
+    const world = workWorld([held()], HOLDERS);
     world.reviews.mode = 'on';
     await world.reviews.mark('F12' as TaskId, { specVersion: 1, sha: SHA, at: NOW });
 
-    const error = await refusalOf(world.work.move('F12' as TaskId, { stage: 'built' }, LEAD));
+    const error = await refusalOf(world.work.move('F12' as TaskId, { stage: 'built' }, HELPER));
 
     should(error.message).containEql('nobody else has looked at &F12');
     should(stage(world)).equal('work');
+    // The lead goes on, and reads that the pass of the older plan does not count.
+    await world.work.move('F12' as TaskId, { stage: 'built' }, LEAD);
+    should(stage(world)).equal('built');
   });
 
   it('should keep a pass that an open wait refused, so the lead moves it by hand when the wait is over', async () => {
@@ -180,9 +199,9 @@ describe('the door: fy task stage built', () => {
     quick.reviews.mode = 'on';
     await quick.work.move('F12' as TaskId, { stage: 'built' }, LEAD);
     should(stage(quick)).equal('built');
-    const tiny = workWorld([make({ triage: triage({ size: 'tiny', risk: { level: 'high', tags: [] } }) })]);
+    const tiny = workWorld([held({ triage: triage({ size: 'tiny', risk: { level: 'high', tags: [] } }) })], HOLDERS);
     tiny.reviews.mode = 'on';
-    await refusalOf(tiny.work.move('F12' as TaskId, { stage: 'built' }, LEAD));
+    await refusalOf(tiny.work.move('F12' as TaskId, { stage: 'built' }, HELPER));
     should(stage(tiny)).equal('work');
     const off = workWorld([make()]);
     await off.work.move('F12' as TaskId, { stage: 'built' }, LEAD);
@@ -190,13 +209,18 @@ describe('the door: fy task stage built', () => {
   });
 
   it('should refuse with its own words when the marks cannot be read, never take it for a pass', async () => {
-    const world = workWorld([make()]);
+    const world = workWorld([held()], HOLDERS);
     world.reviews.mode = 'unreadable';
 
-    const error = await refusalOf(world.work.move('F12' as TaskId, { stage: 'built' }, LEAD));
+    const error = await refusalOf(world.work.move('F12' as TaskId, { stage: 'built' }, HELPER));
 
     should(error.message).containEql('state/board/reviews.json is unreadable');
     should(stage(world)).equal('work');
+    // A lead is not held by a file it cannot read: it goes, and the answer says it moved without a look.
+    const lead = workWorld([make()], HOLDERS);
+    lead.reviews.mode = 'unreadable';
+    should((await lead.work.move('F12' as TaskId, { stage: 'built' }, LEAD)).next).containEql('Moved without');
+    should(stage(lead)).equal('built');
   });
 
   it('should keep today’s way for a task that already stands at built', async () => {
@@ -260,11 +284,11 @@ describe('the rounds’ pass writes its mark', () => {
 });
 
 describe('when it is known that no review can run here', () => {
-  it('should say why, tell the ferret to raise nothing, and never guess when nothing is known', () => {
+  it('should say why, tell the helper to tell its lead, and never guess when nothing is known', () => {
     const words = reviewRefusal(make(), 'built', { kind: 'none', noRounds: 'one-runtime' });
 
     should(words).containEql('no review can run here: only one runtime is set up');
-    should(words).containEql('ask nothing about it yourself');
+    should(words).containEql('a lead moves it');
     should(reviewRefusal(make(), 'built', { kind: 'none', noRounds: 'no-git' })).containEql('the folder has no git');
     should(reviewRefusal(make(), 'built', { kind: 'none', noRounds: 'empty-part' })).containEql(
       'its own part of the plan is empty',
@@ -289,17 +313,13 @@ describe('a tiny, clear task where no review can run goes straight on, with no l
   });
   it('should hold a small task as before, and a tiny one when a review is possible or nobody knows', () => {
     const small = make({ triage: triage({ size: 'small' }) });
-    should(reviewRefusal(small, 'built', { kind: 'none', noRounds: 'one-runtime' })).containEql(
-      'ask nothing about it yourself',
-    );
+    should(reviewRefusal(small, 'built', { kind: 'none', noRounds: 'one-runtime' })).containEql('a lead moves it');
     should(reviewRefusal(tiny(), 'built', { kind: 'none' })).equal(nobodyLookedWords('F12'));
     should(unreviewedDoneWords(tiny(), { kind: 'none' })).equal(nobodyLookedWords('F12'));
   });
   it('should hold a tiny task that carries a risk tag: it is not clear', () => {
     const tagged = make({ triage: triage({ size: 'tiny', risk: { level: 'low', tags: ['data'] } }) });
-    should(reviewRefusal(tagged, 'built', { kind: 'none', noRounds: 'no-git' })).containEql(
-      'ask nothing about it yourself',
-    );
+    should(reviewRefusal(tagged, 'built', { kind: 'none', noRounds: 'no-git' })).containEql('a lead moves it');
   });
 });
 
@@ -382,14 +402,21 @@ describe('the door for a plan the merge builds', () => {
     const closed = pr({ state: 'closed', mergedAt: null, mergeSha: null });
     const open = pr({ number: 2, url: 'https://github.com/o/r/pull/2', state: 'open', mergedAt: null, mergeSha: null });
     for (const prs of [[open], [pr(), open], [closed], []]) {
-      const world = workWorld([withPrs(prs)]);
+      const world = workWorld([{ ...withPrs(prs), assignee: 'child' }], HOLDERS);
       world.reviews.mode = 'on';
 
-      const error = await refusalOf(world.work.move('F12' as TaskId, { stage: 'built' }, LEAD));
+      const error = await refusalOf(world.work.move('F12' as TaskId, { stage: 'built' }, HELPER));
 
       should(error.message).containEql('plan is built by the merge');
       should(error.message).not.containEql('git revert');
       should(stage(world)).equal('work');
+      // The lead goes on, and reads that the merge is not there yet.
+      const lead = workWorld([withPrs(prs)], HOLDERS);
+      lead.reviews.mode = 'on';
+      should((await lead.work.move('F12' as TaskId, { stage: 'built' }, LEAD)).next).containEql(
+        'Moved without its merge',
+      );
+      should(stage(lead)).equal('built');
     }
   });
 });
