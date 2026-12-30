@@ -1,0 +1,13 @@
+✻ Cogitated for 0s · done 8:00 PM
+❯ Ask me number 33 now
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Part 1
+  Which colour shall the garden gate have after the winter?
+    1. Green
+       The green way
+    2. Blue
+       The blue way
+    3. Leave it as it is
+       The leave it as it is way
+  ❯ 4. Type something else
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in

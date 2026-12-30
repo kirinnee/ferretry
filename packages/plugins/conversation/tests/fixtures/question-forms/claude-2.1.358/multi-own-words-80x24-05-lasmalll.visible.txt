@@ -1,0 +1,24 @@
+  --file f. A decision or an order of theirs goes on its topic. If your reply
+  holds no answer, result or question, do nothing.
+
+● Done.
+
+✻ Baked for 0s · done 3:42 PM
+
+❯ Ask me number 1 now
+
+────────────────────────────────────────────────────────────────────────────────
+  Ask · Part 1
+
+  Which tools shall go into the shed?
+    1. [✔] Rake
+           The rake way
+    2. [ ] Spade
+           The spade way
+    3. [ ] Watering can
+           The watering can way
+  ❯ 4. [✔] a small ladder
+       Submit
+
+  ↑/↓ to navigate · enter to confirm · ctrl+g to edit in Vim · esc to cancel
+
