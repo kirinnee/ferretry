@@ -155,7 +155,7 @@
 /* At the end the line and its buttons stand in the middle, beside each other where they fit. */
 .fy-deck__done [data-deck-later] {
   display: grid;
-  /* Never wider than the page: a long title is cut, not the time behind it. */
+  /* Never wider than the page: a long title goes on to the next line. */
   grid-template-columns: minmax(0, 1fr);
   gap: var(--gap-xs);
 }
@@ -165,6 +165,13 @@
 }
 .fy-deck__done .fy-deck__bar-note > span {
   flex: 0 1 auto;
+}
+/* There is room at the end: the title of what was put off stands there whole, over as many lines as it needs. */
+.fy-deck__done .fy-deck__bar-text {
+  display: block;
+  overflow-wrap: anywhere;
+  text-align: center;
+  white-space: normal;
 }
 /* Change and Undo are buttons, thumb-sized, not words. */
 .fy-deck__bar-note .kt-btn {
@@ -196,7 +203,7 @@
   outline: none;
 }
 
-/* The line after a Later names the card that went, on ONE line: the title gives way with "…", never the time. */
+/* Over a card, the line after a Later names the card that went on ONE line: the title gives way with "…", never the time. */
 .fy-deck__bar-text {
   display: flex;
   min-width: 0;
