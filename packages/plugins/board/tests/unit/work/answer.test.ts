@@ -163,24 +163,27 @@ describe('the end of a Discovery', () => {
     expect(world.store.cards.size).toBe(1);
   });
 
-  it('should refuse the end while a design waits, and when a pull request hangs on it', async () => {
+  it('should end while a design waits and when a pull request hangs on it, and say what it ended without', async () => {
     const waits = workWorld([discovery()], {
       designGo: async () => {
         throw new BoardError('blocked-by', 'version 1 waits for the owner’s yes');
       },
     });
-    expect(await refusal(waits.answers.answer(F1, { answer: 'It is.', next: [] }, LEAD))).toContain(
-      'waits for the owner’s yes: end it after that',
-    );
+    await waits.answers.answer(F1, { answer: 'It is.', next: [] }, LEAD);
+    expect(stored(waits, 'F1').work.stage).toBe('done');
+    expect(JSON.stringify(stored(waits, 'F1').history)).toContain('without the owner’s yes to its design');
 
     const pr = { repo: 'pebble/garden', number: 7, url: 'https://github.com/pebble/garden/pull/7', state: 'merged' };
-    const changed = workWorld([discovery({ links: { prs: [pr as never], branch: null, commits: [], docs: [] } })]);
-    expect(await refusal(changed.answers.answer(F1, { answer: 'It is.', next: [] }, LEAD))).toContain(
-      'it changed something',
-    );
-    expect(await refusal(changed.work.move(F1, { stage: 'done', reason: 'It is.' }, LEAD))).toContain(
-      'it changed something',
-    );
+    const changed = () =>
+      workWorld([discovery({ links: { prs: [pr as never], branch: null, commits: [], docs: [] } })]);
+    const answered = changed();
+    await answered.answers.answer(F1, { answer: 'It is.', next: [] }, LEAD);
+    const moved = changed();
+    await moved.work.move(F1, { stage: 'done', reason: 'It is.' }, LEAD);
+    for (const world of [answered, moved]) {
+      expect(stored(world, 'F1').work.stage).toBe('done');
+      expect(JSON.stringify(stored(world, 'F1').history)).toContain('a yes to the change its pull request makes');
+    }
   });
 
   it('should take the words of a plain done as the answer', async () => {
@@ -284,7 +287,7 @@ describe('the triage of a next task', () => {
     expect(said).toContain('which always gets a plan first');
   });
 
-  it('should never let it, or what stands under it, begin as a part of a task further up', async () => {
+  it('should never begin it, or what stands under it, by itself as a part of a task further up', async () => {
     const lead = boardTask({ id: 'F1', work: { kind: 'make', stage: 'work', triage: triage() } });
     const world = workWorld([
       lead,
@@ -293,7 +296,7 @@ describe('the triage of a next task', () => {
     ]);
     expect(await world.work.quickStart(F2, { kind: 'ferret', ferret: 'helper' })).toBeNull();
     expect(await world.work.quickStart('F3' as TaskId, { kind: 'ferret', ferret: 'helper' })).toBeNull();
-    expect(await refusal(world.work.move('F3' as TaskId, { stage: 'work' }, LEAD))).toContain('F2 is not triaged yet');
+    expect(stored(world, 'F3').work.stage).toBe('triage');
   });
 });
 
@@ -323,10 +326,10 @@ describe('what the answers of a triage come to', () => {
     const moved = await world.work.triage(F2, { triage: triage({ size: 'tiny' }) }, LEAD);
     expect(moved.next).toContain('waits in Triage');
     expect(stored(world, 'F2').work.stage).toBe('triage');
-    expect(await refusal(world.work.move(F2, { stage: 'work' }, LEAD))).toContain('is not at work yet');
 
     world.store.cards.set(F1, { ...above, work: { ...above.work, stage: 'work' } });
-    await world.work.move(F2, { stage: 'work' }, LEAD);
+    const begun = await world.work.move(F2, { stage: 'work' }, LEAD);
+    expect(begun.next ?? '').not.toContain('without');
     expect(stored(world, 'F2').work.stage).toBe('work');
   });
 });

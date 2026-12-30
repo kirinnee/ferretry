@@ -7,7 +7,7 @@
  */
 import type { CardPhase, Task } from '../../../contract/index.ts';
 import { fourAtTheEnd } from './never-tiny.ts';
-import { BEFORE_WORK, goIn } from './owner-go.ts';
+import { isLeaveNote } from './owner-go.ts';
 import { isPhase, rank, sinceStepBack } from './step-back.ts';
 
 /** `plan`: an approved plan. `leave`: his "no plan". `tiny`: it needs none. `mitigation`: the harm is stopped first. `answer`: a find-out that has its answer. */
@@ -28,20 +28,14 @@ const READ = { via: 'none' as const, at: '1970-01-01T00:00:00.000Z' };
 export const isDeed = (task: Task): boolean => task.work.kind === 'act' || (task.work.kind === 'make' && isFour(task));
 
 /**
- * When the owner let it begin without a plan, if that is what it stands on: the move to work that quoted him. The Board writes such a move
- * only when the words are his (`BuiltFirstService.onHisWord`). Back before work, it is over.
+ * When the owner let it begin without a plan, if that is what it stands on: the Board's own line that it found his sentence, never the words a
+ * ferret quotes in the reason of a move. Back before work, it is over.
  */
 const leaveOf = (task: Pick<Task, 'history'>): string | undefined =>
   task.history.reduce<string | undefined>((leave, event) => {
     if (event.type === 'superseded') return undefined;
-    if (event.type !== 'staged' || !isPhase(event.to)) return leave;
-    if (rank(event.to) < rank('work')) return undefined;
-    return event.to === 'work' &&
-      BEFORE_WORK.has(event.from ?? '') &&
-      event.actor.kind === 'ferret' &&
-      goIn(event.reason)
-      ? event.at
-      : leave;
+    if (event.type === 'staged' && isPhase(event.to) && rank(event.to) < rank('work')) return undefined;
+    return isLeaveNote(event) ? event.at : leave;
   }, undefined);
 
 /** Whether it is at work on the owner's own "no plan", and that word still counts. */

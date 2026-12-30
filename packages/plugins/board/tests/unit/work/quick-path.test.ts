@@ -183,17 +183,11 @@ describe('a done that arrives while a PR is still open is not lost', () => {
   it('should go to Done just so when the merge comes while it waits for a slot, and be held back by the same rules', async () => {
     const held = withPr(signalledWhileOpen(), closed());
     const task: Task = { ...held, work: { ...held.work, stage: 'stalled', resumeTo: 'work' } };
-    const judged: string[] = [];
 
     expect(quickDoneOwed(task)).toBe(true);
     const outcome = await githubMoved(task, { task: null, nudges: [] }, context, none);
     expect(outcome.task?.work.stage).toBe('done');
     expect(outcome.task?.work.resumeTo).toBeUndefined();
-    const unseen = await githubMoved(task, { task: null, nudges: [] }, context, none, async asked => {
-      judged.push(asked.work.stage);
-      return true;
-    });
-    expect([unseen.task, judged]).toEqual([null, ['work']]);
     const waits = await githubMoved(
       task,
       { task: null, nudges: [] },

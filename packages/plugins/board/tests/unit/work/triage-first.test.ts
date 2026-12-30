@@ -5,7 +5,7 @@ import { githubMoved } from '../../../daemon/lib/work/github-moves.ts';
 import { drawTopic } from '../../../daemon/lib/work/topic-tree.ts';
 import { quickFinish } from '../../../daemon/lib/work/quick-path.ts';
 import { chainOf, heldInNew, heldInNewIn, triageFirstSentence } from '../../../daemon/lib/work/triage-first.ts';
-import { AGENT_ASK, boardTask, MACHINE, NOW } from '../../support/board.ts';
+import { AGENT_ASK, boardTask, DIRECTORY, MACHINE, NOW } from '../../support/board.ts';
 import { TOPIC, workWorld } from '../../support/work.ts';
 import manifest from '../../../manifest.ts';
 import { clarity, triage } from './fixtures.ts';
@@ -13,6 +13,8 @@ import { clarity, triage } from './fixtures.ts';
 const OWNER: BoardCaller = { kind: 'owner' };
 const LEAD: BoardCaller = { kind: 'ferret', ferret: 'lead' };
 const HELPER: BoardCaller = { kind: 'ferret', ferret: 'helper' };
+/** A helper that only holds the card: `DIRECTORY` says that `lead` started it. */
+const CHILD: BoardCaller = { kind: 'ferret', ferret: 'child' };
 const F1 = 'F1' as TaskId;
 const F2 = 'F2' as TaskId;
 
@@ -79,10 +81,12 @@ describe('his own ask is triaged before a helper starts on it', () => {
   );
 
   it.each(['parked', 'stalled'] as const)(
-    'should take the command of the refusal for a %s task nobody triaged',
+    'should take the command of the helper’s refusal for a %s task nobody triaged',
     async stage => {
-      const world = workWorld([his({ ask: AGENT_ASK, work: { kind: 'make', stage } })]);
-      const refused = await world.work.move(F1, { stage: 'work' }, LEAD).catch((error: Error) => error.message);
+      const world = workWorld([his({ ask: AGENT_ASK, assignee: 'child', work: { kind: 'make', stage } })], {
+        helpers: DIRECTORY,
+      });
+      const refused = await world.work.move(F1, { stage: 'work' }, CHILD).catch((error: Error) => error.message);
       expect(refused).toContain('fy task triage F1');
 
       await world.work.triage(F1, { triage: triage() }, LEAD);
@@ -99,9 +103,12 @@ describe('his own ask is triaged before a helper starts on it', () => {
   ] as const)(
     'should not hold what stands under a task that is over (%s): it is triaged, and a tiny one begins',
     async (_what, work) => {
-      const world = workWorld([his({ work }), boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' } })]);
+      const world = workWorld(
+        [his({ work }), boardTask({ id: 'F2', ask: AGENT_ASK, assignee: 'child', parent: { id: 'F1' } })],
+        { helpers: DIRECTORY },
+      );
       expect(await world.work.quickStart(F2, HELPER)).toBeNull();
-      const refused = await world.work.move(F2, { stage: 'work' }, LEAD).catch((error: Error) => error.message);
+      const refused = await world.work.move(F2, { stage: 'work' }, CHILD).catch((error: Error) => error.message);
       expect(refused).toContain('fy task triage F2');
 
       await world.work.triage(F2, { triage: tiny() }, LEAD);
@@ -129,20 +136,26 @@ describe('his own ask is triaged before a helper starts on it', () => {
     ['dropped before anybody triaged it', 'dropped', { kind: 'make', stage: 'triage' }, { reason: 'no', at: NOW }],
     ['replaced', 'replaced', { kind: 'make', stage: 'superseded', triage: triage() }, null],
   ] as const)(
-    'should hold the pieces of a wish that was %s, also under a task at work, with the way on',
+    'should not begin the pieces of a wish that was %s by itself, also under a task at work: a helper reads the way on, a lead goes',
     async (_what, word, work, dropped) => {
-      const world = workWorld([
-        boardTask({ id: 'F9', ask: AGENT_ASK, work: { kind: 'make', stage: 'work', triage: triage() } }),
-        his({ work, dropped, parent: { id: 'F9' } }),
-        boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' } }),
-      ]);
+      const world = workWorld(
+        [
+          boardTask({ id: 'F9', ask: AGENT_ASK, work: { kind: 'make', stage: 'work', triage: triage() } }),
+          his({ work, dropped, parent: { id: 'F9' } }),
+          boardTask({ id: 'F2', ask: AGENT_ASK, assignee: 'child', parent: { id: 'F1' } }),
+        ],
+        { helpers: DIRECTORY },
+      );
       expect(await world.work.quickStart(F2, HELPER)).toBeNull();
 
       const answer = await world.work.triage(F2, { triage: tiny() }, LEAD);
       expect(answer.next).toContain(`&F1 was ${word}, so what is under it does not begin`);
-      const refused = await world.work.move(F2, { stage: 'work' }, LEAD).catch((error: Error) => error.message);
+      const refused = await world.work.move(F2, { stage: 'work' }, CHILD).catch((error: Error) => error.message);
       expect(refused).toContain('fy task reparent F2 --parent');
       expect(stored(world, F2).work.stage).toBe('triage');
+      const moved = await world.work.move(F2, { stage: 'work' }, LEAD);
+      expect(moved.next).toContain('without &F1 at work, the task above it');
+      expect(stored(world, F2).work.stage).toBe('work');
     },
   );
 
