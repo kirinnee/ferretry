@@ -73,6 +73,30 @@ const agenda = (on: AskId): AgendaCreate => ({
   },
   urgency: 1,
 });
+/** An item that asks the owner something (a choice): a ferret's own item must ask, a plain got-it is refused. */
+const asking = (on: AskId): AgendaCreate => {
+  const base = agenda(on);
+  return {
+    ...base,
+    agenda: {
+      ...base.agenda,
+      rounds: [
+        {
+          action: {
+            type: 'choice',
+            options: [
+              { id: 'a', label: 'A' },
+              { id: 'b', label: 'B' },
+            ],
+            recommended: 'a',
+            why: 'Because.',
+          },
+          after: 'Then.',
+        },
+      ],
+    },
+  };
+};
 const stateOf = async (id: AskId): Promise<string> => (await rig.store().ask(Number(id.slice(1))))?.state ?? 'gone';
 const refusal = async (promise: Promise<unknown>): Promise<string> => {
   const error: unknown = await promise.then(
@@ -285,7 +309,7 @@ describe('what still waits for the owner on a closed or deleted topic', () => {
 describe('an open item of another ferret is not put away by a lead', () => {
   test('a close and a delete are refused by name while another ferret’s item is open, and the owner may', async () => {
     const topic = await made('zeus');
-    const theirs = await topics.createAgenda('asks', agenda(topic.id), meta('mira'));
+    const theirs = await topics.createAgenda('asks', asking(topic.id), meta('mira'));
     tick += 1;
     const closing = await refusal(topics.closeTopic('zeus', topic.id, 'done'));
     expect(closing).toContain('holds an open question of Mira');
@@ -299,21 +323,21 @@ describe('an open item of another ferret is not put away by a lead', () => {
 
   test('its own item, an item of a ferret below it and one nobody’s ferret made are no other ferret’s', async () => {
     const topic = await made('zeus');
-    await topics.createAgenda('asks', agenda(topic.id), meta('zeus'));
-    await topics.createAgenda('asks', agenda(topic.id), meta('hera'));
-    await topics.createAgenda('asks', agenda(topic.id), meta('host'));
+    await topics.createAgenda('asks', asking(topic.id), meta('zeus'));
+    await topics.createAgenda('asks', asking(topic.id), meta('hera'));
+    await topics.createAgenda('asks', asking(topic.id), meta('host'));
     tick += 1;
     expect(await topics.closeTopic('zeus', topic.id, 'all of it is ours')).toEqual({ closed: true });
   });
 
   test('the topic of a lead that ended: another lead of the project closes it with that lead’s own question open, a third ferret’s still refuses', async () => {
     const left = await made('ghost');
-    await topics.createAgenda('asks', agenda(left.id), meta('ghost'));
+    await topics.createAgenda('asks', asking(left.id), meta('ghost'));
     tick += 1;
     expect(await topics.closeTopic('nora', left.id, 'its lead has gone')).toEqual({ closed: true });
     // A third ferret that ended with a living lead above it: that lead is asked.
     const other = await made('ghost');
-    await topics.createAgenda('asks', agenda(other.id), meta('ghost2'));
+    await topics.createAgenda('asks', asking(other.id), meta('ghost2'));
     tick += 1;
     expect(await refusal(topics.closeTopic('nora', other.id, 'x'))).toContain(
       'an open question of Ghost Two, who has ended',
@@ -321,12 +345,12 @@ describe('an open item of another ferret is not put away by a lead', () => {
     expect(await refusal(topics.closeTopic('nora', other.id, 'x'))).toContain('ask Zeus, who is above it');
     // One that ended with nobody above it refuses nobody: its item stays open with the owner.
     const stranger = await made('ghost');
-    await topics.createAgenda('asks', agenda(stranger.id), meta('ghost3'));
+    await topics.createAgenda('asks', asking(stranger.id), meta('ghost3'));
     tick += 1;
     expect(await topics.closeTopic('nora', stranger.id, 'its asker has gone')).toEqual({ closed: true });
     // A living third ferret is written to.
     const third = await made('ghost');
-    await topics.createAgenda('asks', agenda(third.id), meta('mira'));
+    await topics.createAgenda('asks', asking(third.id), meta('mira'));
     tick += 1;
     expect(await refusal(topics.closeTopic('nora', third.id, 'x'))).toContain('write to Mira');
   });
@@ -344,7 +368,7 @@ describe('an open item of another ferret is not put away by a lead', () => {
               ? async (mutation: Parameters<typeof inner.commit>[0]) => {
                   if (armed) {
                     armed = false;
-                    await topics.createAgenda('asks', agenda(topic.id), meta('mira'));
+                    await topics.createAgenda('asks', asking(topic.id), meta('mira'));
                   }
                   return await target.commit(mutation);
                 }
