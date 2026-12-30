@@ -80,7 +80,7 @@ export const requestIdOf = (call: Parameters<RouteHandler>[0]): string | undefin
 
 /** The Work writes of a task: the stage moves are the Work service's, the spec's three writes the spec service's. */
 export const workSubsystem = (
-  work: Pick<WorkSubsystem, 'triage' | 'move' | 'hold'>,
+  work: Pick<WorkSubsystem, 'triage' | 'move'>,
   spec: {
     write: WorkSubsystem['writeSpec'];
     approve: WorkSubsystem['approve'];

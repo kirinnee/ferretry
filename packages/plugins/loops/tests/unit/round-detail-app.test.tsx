@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { ensureDom, interact, mount, type Mounted, RouterProvider } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, type Mounted } from '@ferretry/app/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createRoundsPanel, RoundDetailSections } from '../../../rounds/app/views/round-detail.tsx';

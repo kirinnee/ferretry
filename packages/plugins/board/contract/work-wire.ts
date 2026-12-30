@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { BoardInstantSchema, AskRefSchema, FerretRefSchema } from './refs.ts';
 import { DiscoveryOutcomeSchema, TrackedAssumptionsSchema } from './work/discovery.ts';
 import { WorkCardIdSchema, WorkKindSchema } from './work/kinds.ts';
-import { CARD_PHASES, CardPhaseSchema, CardStageSchema } from './work/phases.ts';
+import { CardPhaseSchema, CardStageSchema } from './work/phases.ts';
 import { TriageRecordSchema, TriageRiskSchema } from './work/triage.ts';
 import { RoundTripKeySchema, TRIPS_KEPT, WorkOwnerHoldSchema } from './work-round.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';

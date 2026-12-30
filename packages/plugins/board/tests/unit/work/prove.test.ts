@@ -37,12 +37,6 @@ const make = (stage: WorkBlock['stage'] = 'built', extra: Partial<WorkBlock> = {
 const watch = (stage: WorkBlock['stage'] = 'work', over: Partial<Task> = {}): Task =>
   boardTask({ id: 'F2', parent: { id: 'F1' }, work: block('watch', stage), ...over });
 
-const stored = (world: ReturnType<typeof workWorld>, id: TaskId): Task => {
-  const task = world.store.cards.get(id);
-  if (task === undefined) throw new Error(`no task ${id}`);
-  return task;
-};
-
 const refusal = async (work: Promise<unknown>): Promise<BoardError> => {
   try {
     await work;

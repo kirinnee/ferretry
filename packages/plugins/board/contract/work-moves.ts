@@ -12,7 +12,7 @@ import { CardTitleSchema } from './card-vocabulary.ts';
 import { AskIdTextSchema as AskIdSchema, CardRefSchema } from './refs.ts';
 import { MAX_ANSWER_LENGTH, MAX_NEXT_CHANGE, MAX_NEXT_TASKS, MAX_WORK_SPEC_BYTES, specBytes } from './work-wire.ts';
 import { APPROVERS } from './work/approval.ts';
-import { WORK_REASON_MAX, WorkReasonSchema } from './work-events.ts';
+import { WorkReasonSchema } from './work-events.ts';
 import { AssumptionSchema, DiscoveryOutcomeSchema, MAX_ASSUMPTIONS } from './work/discovery.ts';
 import { CardStageSchema } from './work/phases.ts';
 import { GivenTriageSchema, TRIAGE_ROUTES } from './work/triage.ts';
