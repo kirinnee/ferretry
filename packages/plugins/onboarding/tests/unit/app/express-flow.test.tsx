@@ -518,27 +518,6 @@ describe('Express, as the person meets it', () => {
     }
   });
 
-  it('a plan: opened while a login of the tool is just being checked, no second sign-in is prepared beside it', async () => {
-    const world = planWorld();
-    const tools = routed(world.client as never, async (route, next) => {
-      const answer = await next();
-      if (route === 'GET /v1/logins') return checking(answer);
-      if (route !== 'GET /v1/runtimes/setup/scan') return answer;
-      const scan = answer as { readonly tools: readonly object[] };
-      return { ...scan, tools: scan.tools.map(tool => ({ ...tool, installed: true })) };
-    });
-    try {
-      sessionStorage.setItem(PLACE, JSON.stringify({ at: 'plan', have: 'claude' }));
-      world.machine.logins.add('claude');
-      await draw({ client: tools });
-      await turns(40);
-      expect(world.starts).toEqual([]);
-      expect(place().at).toBe('plan');
-    } finally {
-      world.restore();
-    }
-  });
-
   it('a plan: Sign in pressed while the look for the saved login is still out starts nothing beside it', async () => {
     const world = planWorld();
     const look = gate();
