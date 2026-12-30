@@ -444,20 +444,25 @@ describe('SendPathDeliveryView', () => {
     should(await throws.view(ID)).deepEqual({ target, pane, launching: false });
   });
 
-  it('should say a message waits for the running turn when the harness holds its queue, and never of an idle pane', async () => {
-    const at = async (activeWork: boolean, waitsForTurn: () => Promise<boolean>): Promise<boolean | undefined> =>
-      (
-        await new SendPathDeliveryView(
-          { read: async () => target },
-          { observe: async () => ({ ...pane, activeWork }), waitsForTurn },
-          { launching: () => false },
-        ).view(ID)
-      ).waitsForTurn;
+  it('should hold a message for the turn, or call the queue shut, only where the screen and the harness’s own log agree', async () => {
+    const at = async (activeWork: boolean, gate: () => Promise<'after-turn' | 'shut' | undefined>) => {
+      const seen = await new SendPathDeliveryView(
+        { read: async () => target },
+        { observe: async () => ({ ...pane, activeWork }), queueGate: gate },
+        { launching: () => false },
+      ).view(ID);
+      return { waitsForTurn: seen.waitsForTurn, queueShut: seen.queueShut };
+    };
+    const neither = { waitsForTurn: undefined, queueShut: undefined };
 
-    should(await at(true, async () => true)).be.true();
-    should(await at(false, async () => true)).be.undefined();
-    should(await at(true, async () => false)).be.undefined();
-    should(await at(true, async () => await Promise.reject(new Error('no seam')))).be.undefined();
+    should(await at(true, async () => 'after-turn')).deepEqual({ ...neither, waitsForTurn: true });
+    should(await at(false, async () => 'shut')).deepEqual({ ...neither, queueShut: true });
+    // A resting Codex whose last answer reads like a status line: its log says the turn ended, so nothing waits for it.
+    should(await at(true, async () => undefined)).deepEqual(neither);
+    // A log a crash left open, over a resting screen; a stop still being drawn; a log that cannot be read.
+    should(await at(false, async () => 'after-turn')).deepEqual(neither);
+    should(await at(true, async () => 'shut')).deepEqual(neither);
+    should(await at(true, async () => await Promise.reject(new Error('no seam')))).deepEqual(neither);
   });
 
   it('should refuse a session with no record', async () => {

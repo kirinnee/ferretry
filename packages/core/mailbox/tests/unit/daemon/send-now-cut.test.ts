@@ -70,7 +70,7 @@ function world(
           ...(options.draft === undefined ? {} : { draft: options.draft }),
         },
       }),
-      waitsForTurn: () => options.waitsForTurn === true,
+      queueGate: async () => (options.waitsForTurn === true ? 'after-turn' : undefined),
       stopActive: async () => {
         stops.push('stop');
         return { ok: true, value: undefined };

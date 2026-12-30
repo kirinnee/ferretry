@@ -120,6 +120,7 @@ export interface PlanView {
   readonly pane?: SendPaneObservation | undefined;
   readonly sendsNow?: boolean | undefined;
   readonly waitsForTurn?: boolean | undefined;
+  readonly queueShut?: boolean | undefined;
 }
 
 /** Every status from which an FYI alone must not revive the session. */
@@ -174,23 +175,42 @@ function flurryPlan(
   return only !== undefined && rest.length === 0 ? { kind: 'single', message: only } : { kind: 'batch', members };
 }
 
+/** How long a handed message may be unproven at a resting ferret whose harness's queue is shut before it counts as held in there. */
+export const HELD_INSIDE_MS = 5_000;
+
+/**
+ * Whether a message in flight stops the others. Not one that sits in the harness's own shut queue (`queueShut`, Codex): it
+ * starts only once something is typed, so the next message has to go, and the harness then starts the held one by itself. It
+ * is never handed over a second time. The wait before it counts is for a message only just typed, whose turn is about to show.
+ */
+function stopsTheOthers(message: QueuedMessage, view: PlanView, instant: number): boolean {
+  if (message.state !== 'typing') return false;
+  return view.queueShut !== true || instant - Date.parse(message.stateAt) < HELD_INSIDE_MS;
+}
+
+/** A command of the harness or a shell line: inside a joined text it would be words and no command. */
+const COMMAND = /^\s*[/!]/u;
+
 /**
  * Where messages wait for the running turn to end (`waitsForTurn`, Codex), the owner's Send now must not wait behind their own
  * earlier words: everything of theirs up to it goes as ONE turn, in the order it was written, and the turn is stopped once.
- * `undefined` when nobody asked for now, or the message that did is the first one anyway.
+ * Commands stay out of it and keep waiting. `undefined` when nobody asked for now.
  */
-function ownersUpToNow(waiting: readonly QueuedMessage[], view: PlanView): readonly QueuedMessage[] | undefined {
+function ownersUpToNow(waiting: readonly QueuedMessage[], view: PlanView): DeliveryPlan | undefined {
   if (view.waitsForTurn !== true) return undefined;
   const owners = waiting.filter(message => message.sender === 'human');
   const last = owners.findLastIndex(message => message.interrupt === true);
-  return last > 0 ? owners.slice(0, last + 1) : undefined;
+  const now = owners[last];
+  if (now === undefined) return undefined;
+  const before = COMMAND.test(now.text) ? [] : owners.slice(0, last).filter(message => !COMMAND.test(message.text));
+  return before.length === 0 ? { kind: 'single', message: now } : { kind: 'batch', members: [...before, now] };
 }
 
 /**
  * WHAT TO DELIVER NEXT, and whether to deliver yet — the one decision for a session's queue. Pure: the
  * clock and the receiver's live state come in as arguments.
  *
- *  1. A message `typing` stops everything: one is in flight at a time.
+ *  1. A message `typing` stops everything: one is in flight at a time (but for one held in a shut queue, `stopsTheOthers`).
  *  1b. A FLURRY to a busy pane sent to with a send-now chord (`flurryPlan`): the owner's and ferrets' messages wait a
  *     short window and go as ONE turn in the order they arrived, so the running turn is cut once, not N times; every
  *     bubble still gets its own tick (`deliveredAs`). Anything else falls to the rules below.
@@ -212,14 +232,14 @@ export function planDelivery(
   now: string,
   settings: QueueCoalesceSettings,
 ): DeliveryPlan | undefined {
-  if (messages.some(message => message.state === 'typing')) return undefined;
+  if (messages.some(message => stopsTheOthers(message, view, Date.parse(now)))) return undefined;
   const waiting = deliveryOrder(messages, view.target.mode);
   const [first] = waiting;
   if (first === undefined) return undefined;
   const flurry = flurryPlan(messages, waiting, view, Date.parse(now), settings);
   if (flurry !== undefined) return flurry;
   const cut = ownersUpToNow(waiting, view);
-  if (cut !== undefined) return { kind: 'batch', members: cut };
+  if (cut !== undefined) return cut;
   const human = waiting.find(message => message.sender === 'human');
   if (human !== undefined) return { kind: 'single', message: human };
   // A stopped session is never started by a message of a ferret or of the daemon, so none waits on one that would: each

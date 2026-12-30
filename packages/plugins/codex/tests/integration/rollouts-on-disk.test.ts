@@ -444,21 +444,38 @@ describe('G162 Codex rollouts: transcriptBytes is a windowed, unmasked byte hand
     await expect(w.rollouts.bytes(F1)).resolves.toBeUndefined();
   });
 
+  test('its own queue starts a message after the running turn, never after a cut-off one, and at once when the turn ended', async () => {
+    const w = await world();
+    await w.rollouts.launched(w.specOf('f1'));
+    const target = join(w.agent('f1'), 'sessions', 'rollout-a.jsonl');
+    const at = async (...rows: string[]) => {
+      await writeFile(target, `${header('native-a', w.agent('f1'))}${rows.join('')}`);
+      return await w.rollouts.queueGate(F1);
+    };
+    const event = (type: string): string => line('event_msg', { type });
+    expect(await at()).toBeUndefined();
+    expect(await at(event('task_started'))).toBe('after-turn');
+    expect(await at(event('task_started'), event('task_complete'))).toBeUndefined();
+    expect(await at(event('task_started'), event('turn_aborted'))).toBe('shut');
+    // A turn that wrote more than the window since it began: no word of a turn is in reach, and it still runs.
+    expect(await at(event('task_started'), said('x'.repeat(700 * 1024)))).toBe('after-turn');
+  });
+
   test('the last turn is named from the rollout, and nothing is said once the file or its ownership record cannot be read', async () => {
     const w = await world();
     await w.rollouts.launched(w.specOf('f1'));
     const target = join(w.agent('f1'), 'sessions', 'rollout-a.jsonl');
     const turns = line('event_msg', { type: 'task_started' }) + line('event_msg', { type: 'turn_aborted' });
     await writeFile(target, `${header('native-a', w.agent('f1'))}${turns}`);
-    expect(await w.rollouts.lastTurn(F1)).toBe('aborted');
+    expect(await w.rollouts.queueGate(F1)).toBe('shut');
 
     // The proof is complete (it reads the clock last); the file goes before its end is read.
     w.time.onNow = () => unlinkSync(target);
-    await expect(w.rollouts.lastTurn(F1)).resolves.toBeUndefined();
+    await expect(w.rollouts.queueGate(F1)).resolves.toBeUndefined();
     expect(w.time.onNow).toBeUndefined();
 
     await writeFile(join(w.parent, 'fy', 'state', 'codex', 'rollouts', 'f1.json'), '{ not json');
-    await expect(w.rollouts.lastTurn(F1)).resolves.toBeUndefined();
+    await expect(w.rollouts.queueGate(F1)).resolves.toBeUndefined();
   });
 });
 

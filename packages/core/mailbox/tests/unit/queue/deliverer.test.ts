@@ -69,6 +69,8 @@ class World {
   sendsNow = false;
   /** Whether a message waits for the end of the running turn (Codex), and who may stop that turn. */
   waitsForTurn = false;
+  /** Whether the harness's own queue starts nothing until something is typed (Codex after a stop). */
+  queueShut = false;
   mayStop: () => Promise<boolean> = async () => true;
   /** What each hand-over answers, in order; then `landed`. */
   readonly answers: Array<HandOver | Error> = [];
@@ -117,6 +119,7 @@ class World {
             launching: this.launching,
             ...(this.sendsNow ? { sendsNow: true } : {}),
             ...(this.waitsForTurn && this.pane.activeWork ? { waitsForTurn: true } : {}),
+            ...(this.queueShut && !this.pane.activeWork ? { queueShut: true } : {}),
           };
         },
         transport: {
@@ -1374,6 +1377,49 @@ describe('a Codex ferret at work, whose own queue stays shut after a stop', () =
     await w.deliverer.enqueued(ID);
     should(w.deliveries.map(entry => entry.delivery.members.map(member => member.id))).eql([['a', 'now']]);
     should(w.state('b')).containEql({ state: 'queued', waitReason: 'busy' });
+  });
+
+  it('should go on past a message that is held in Codex’s own shut queue, without a hand and without sending it again', async () => {
+    // What an update finds: one handed over by the version before it, a stop, and words that wait behind it.
+    const w = new World(message('held', 'human'), message('next', 'human', 1), message('last', 'human', 2));
+    w.log.push({ v: 1, kind: 'moved', at: message('held', 'human').enqueuedAt, id: 'held', state: 'typing' });
+    w.fates.set('held', 'accepted');
+    w.answers.push({ kind: 'unproven' }, { kind: 'unproven' });
+    w.queueShut = true;
+    rest(w);
+    w.nowMs = T0 + 4_000;
+    await w.deliverer.look(ID);
+    should(w.handed).be.empty();
+
+    w.nowMs = T0 + 5_000;
+    await w.deliverer.look(ID);
+    should(w.handed).eql(['next']);
+
+    // Typing it opened the queue: the held one runs by itself, and the last waits for it as ever.
+    w.queueShut = false;
+    w.fates.set('next', 'delivered');
+    w.nowMs = T0 + 60_000;
+    await w.deliverer.look(ID);
+    should(w.handed).eql(['next']);
+    w.fates.set('held', 'delivered');
+    await w.deliverer.look(ID);
+    should(w.handed).eql(['next', 'last']);
+  });
+
+  it('should leave a command out of the words a Send now takes along: joined, it would be no command', async () => {
+    const w = world(
+      { ...message('compact', 'human'), text: '/compact' },
+      message('a', 'human', 1),
+      message('now', 'human', 2, { interrupt: true }),
+    );
+    await w.deliverer.enqueued(ID);
+    should(w.deliveries.map(entry => entry.delivery.members.map(member => member.id))).eql([['a', 'now']]);
+    should(w.state('compact')).containEql({ state: 'queued', waitReason: 'busy' });
+
+    const order = world(message('a', 'human'), { ...message('now', 'human', 1, { interrupt: true }), text: '/clear' });
+    await order.deliverer.enqueued(ID);
+    should(order.handed).eql(['now']);
+    should(order.state('a')?.state).equal('queued');
   });
 
   it('should keep a --now waiting that may not stop this ferret, and one whose right could not be read', async () => {

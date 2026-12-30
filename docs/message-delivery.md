@@ -584,12 +584,19 @@ and Codex then gives out what it still held, once. Such a message is never typed
 
 ### A message for a Codex ferret at work
 
-It waits in Ferretry's queue, not in Codex's. Codex would not start it before
-the turn ends anyway; handed over at once, it stayed inside Codex after a stop, and because one message is on its way at a time
-every later one waited behind it, for good (measured on 0.170.0 and 0.180.0). The harness says so (`holdsQueueAfterStop`), the
-row reads `busy` ("when its turn ends"), and it goes in within about a second of the turn's end, however the turn ended. What
-stops the turn itself is not held: the owner's Send now takes the owner's earlier waiting words with it, in order, as one turn,
-and a ferret's `--now` goes when that ferret may cut this one.
+It waits in Ferretry's queue, not in Codex's. Codex would not start it before the turn ends anyway; handed over at once, it
+stayed inside Codex after a stop, and because one message is on its way at a time every later one waited behind it (measured on
+0.170.0 and 0.180.0). The row reads `busy` ("when its turn ends") and goes in within seconds of the turn's end, however the
+turn ended.
+
+- **Codex's own log decides, together with the screen** (`Harness.queueGate`): `after-turn` while a turn runs, `shut` after a
+  cut-off one. Words on a resting screen can look like work, so the screen alone holds nothing, and a log that cannot be read
+  holds nothing either.
+- **What stops the turn itself is not held.** The owner's Send now takes the owner's earlier waiting words with it, in order, as
+  one turn (commands stay out of it); a ferret's `--now` goes when that ferret may cut this one.
+- **A message already inside Codex when the turn was cut** (an older version handed it over, or it slipped in as the turn began)
+  does not stop the others: after 5 s at a resting pane with `shut` the next message is typed, and Codex then gives out the held
+  one by itself (`stopsTheOthers`, `queue/policy.ts`). With no next message it stays there until one comes.
 
 ## Never two copies behind a running turn
 

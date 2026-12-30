@@ -20,10 +20,12 @@ export interface DeliveryView {
   /** The ferret's harness sends a message to a BUSY pane with a send-now chord (Claude Code), so a flurry is coalesced. */
   readonly sendsNow?: boolean | undefined;
   /**
-   * The pane is at work and its harness starts a handed message only after the turn, and none after a turn that was cut off
+   * The ferret is at work and its harness starts a handed message only after the turn, and none after a turn that was cut off
    * (Codex): handed over now, it would sit there after a stop, and every later message would wait behind it.
    */
   readonly waitsForTurn?: boolean | undefined;
+  /** The ferret rests after a turn that was cut off, and its harness starts nothing it still holds until something is typed (Codex). */
+  readonly queueShut?: boolean | undefined;
 }
 
 /**

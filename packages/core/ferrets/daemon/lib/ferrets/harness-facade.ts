@@ -351,9 +351,10 @@ export async function openHarness(
       return delivered;
     },
     sendsNow: (): boolean => chord() !== undefined,
-    waitsForTurn: (): boolean => {
+    queueGate: async () => {
       const record = registry.get(ferret);
-      return record !== undefined && ports.harness(record.harness)?.holdsQueueAfterStop === true;
+      const harness = record === undefined ? undefined : ports.harness(record.harness);
+      return await harness?.queueGate?.(ferret).catch(() => undefined);
     },
     queue: async (
       text: string,

@@ -229,7 +229,7 @@ export function requestOf(delivery: QueueDelivery): Omit<SendMessageRequest, 'id
 export class SendPathDeliveryView {
   constructor(
     private readonly repository: Pick<SendRepository, 'read'>,
-    private readonly terminal: Pick<SendTerminal, 'observe' | 'sendsNow' | 'waitsForTurn'>,
+    private readonly terminal: Pick<SendTerminal, 'observe' | 'sendsNow' | 'queueGate'>,
     private readonly gate: Pick<SendLaunchGate, 'launching'>,
   ) {}
 
@@ -239,7 +239,14 @@ export class SendPathDeliveryView {
     const pane = await this.terminal.observe(id);
     // Asked only of a pane that is at work (an idle prompt is a plain submit whatever the harness); a seam that cannot say is no.
     const sendsNow = pane.activeWork ? await this.terminal.sendsNow?.(id).catch(() => false) : false;
-    const waitsForTurn = pane.activeWork ? await this.terminal.waitsForTurn?.(id).catch(() => false) : false;
+    // The screen AND the harness's own log must agree: words on a resting screen can look like work, and a log a crash cut off can.
+    const gate = await this.terminal.queueGate?.(id).catch(() => undefined);
+    const own =
+      gate === 'after-turn' && pane.activeWork
+        ? { waitsForTurn: true as const }
+        : gate === 'shut' && !pane.activeWork
+          ? { queueShut: true as const }
+          : {};
     // A ferret still STARTING has no pane yet (its start may even be waiting in the start line), so a message sent to it
     // is held until it can take it: typed now it would be refused as "no live agent to type into" and fail for good.
     // Only a start THIS process makes is waited for: a `starting` record a restart left behind is never finished by anyone.
@@ -249,7 +256,7 @@ export class SendPathDeliveryView {
       pane,
       launching,
       ...(sendsNow === true ? { sendsNow: true } : {}),
-      ...(waitsForTurn === true ? { waitsForTurn: true } : {}),
+      ...own,
     };
   }
 }
