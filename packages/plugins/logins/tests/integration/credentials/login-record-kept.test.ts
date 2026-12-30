@@ -167,7 +167,7 @@ describe('the last reading of a login is kept over a restart (case D)', () => {
       await again.settle();
       const after = await w.login(again, 'work');
       expect(after?.usage).toMatchObject({ fiveHour: { usedPercent: 96 }, weekly: { usedPercent: 41 } });
-      expect(after?.usage.at).toBe(new Date(NOW).toISOString());
+      expect(after?.usage.at).toBe(instantFromEpochMs(NOW));
       // The restart asked nobody: the number is the one kept.
       expect(w.asked).toEqual(['/api/oauth/usage']);
     } finally {

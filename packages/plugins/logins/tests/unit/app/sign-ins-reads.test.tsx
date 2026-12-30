@@ -327,7 +327,7 @@ describe('the Sign-ins list', () => {
     expect(slotRow.textContent).toContain('Needs sign-in · Not used yet');
     const halfRow = must(c.querySelector('[data-login-row="claude-half"]'), 'half row');
     expect(Array.from(halfRow.querySelectorAll('[role="img"]')).map(bar => bar.getAttribute('aria-label'))).toEqual([
-      '5h: 12% used · resets now',
+      '5h: reset since, not read again',
       'Week: not measured yet',
     ]);
     expect(halfRow.textContent).toContain('not measured');

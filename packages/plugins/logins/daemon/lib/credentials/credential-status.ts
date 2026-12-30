@@ -1176,6 +1176,9 @@ export class CredentialStatusService {
     });
   }
 
+  /** How many times each login's number was forgotten: a free read that began before one does not keep what it found. */
+  readonly #forgotten = new Map<string, number>();
+
   /** When each login was last read on behalf of a move: what {@link readForMove} limits a login by. */
   readonly #moveAskedAt = new Map<string, number>();
 
@@ -1238,6 +1241,7 @@ export class CredentialStatusService {
     resolution: StoredCredentialResolution,
   ): Promise<LocalCredentialFacts | undefined> {
     const id = subject.id;
+    const forgotten = this.#forgotten.get(id) ?? 0;
     let read: ActiveUsageRead | undefined;
     try {
       read = await this.ports.activeUsage(resolution);
@@ -1251,7 +1255,8 @@ export class CredentialStatusService {
       claude: () => 'anthropic-usage' as const,
       codex: () => 'codex-usage' as const,
     });
-    const usage = activeUsageReading(source, result, at);
+    // A read that began before the login was removed or signed in again may be of the account before: its number is not kept.
+    const usage = (this.#forgotten.get(id) ?? 0) === forgotten ? activeUsageReading(source, result, at) : undefined;
     let next: CredentialStatusHead = usage === undefined ? head : { ...head, activeUsage: usage };
     // Codex's usage read is NOT login evidence (it answers for a stale token): it never touches the
     // conclusion. Claude's is the proof, pinned to the digest of the very material whose token it sent —
@@ -1470,6 +1475,7 @@ export class CredentialStatusService {
    * percent for another. Never rejects.
    */
   async forgetRecord(id: string): Promise<void> {
+    this.#forgotten.set(id, (this.#forgotten.get(id) ?? 0) + 1);
     await this.ports.record?.forget(id).catch(() => undefined);
     try {
       const { activeUsage, ...rest } = (await this.ports.heads.read(id)) ?? {};

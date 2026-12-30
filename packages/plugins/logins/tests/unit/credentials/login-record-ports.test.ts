@@ -142,3 +142,37 @@ describe('a number goes with its login', () => {
     await status.forgetRecord('work');
   });
 });
+
+describe('a read that began before the number was forgotten', () => {
+  it('does not keep what it found: it may be of the account before', async () => {
+    const record = memoryRecord();
+    const heads = new InMemoryCredentialStatusStore();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const ports: CredentialStatusPorts = {
+      local: async stored => localCredentialFacts(stored.harness, { outcome: 'found', blob: BLOB }, 'fp'),
+      passiveUsage: async () => undefined,
+      activeUsage: async resolution => {
+        await gate;
+        return {
+          result: { usageBased: true, ok: true, shortWindow: { usedPercent: 96, resetAt: NOW + HOUR } },
+          local: localCredentialFacts(resolution.harness, { outcome: 'found', blob: BLOB }, 'fp'),
+        };
+      },
+      refresh: { refresh: async () => ({ outcome: 'unavailable', reason: 'no' }) },
+      heads,
+      record: record.store,
+      now: () => NOW,
+      usageIntervalMs: 60_000,
+    };
+    const status = new CredentialStatusService(ports);
+    const reading = status.readForMove(SUBJECT);
+    await status.forgetRecord('work');
+    release();
+    should((await reading).usage).deepEqual({ fiveHour: {}, weekly: {} });
+    should(record.held.has('work')).equal(false);
+    should((await heads.read('work'))?.activeUsage).equal(undefined);
+  });
+});
