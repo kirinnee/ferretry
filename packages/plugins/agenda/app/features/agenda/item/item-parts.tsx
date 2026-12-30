@@ -125,7 +125,14 @@ export interface ItemPartsProps {
   /** Stands over the document the yes is for: what the program says to look at before that yes ("Where we are"). It is pressed there, not on "Now". */
   readonly overPlan?: ReactNode;
   /** A tab the page asks for (a press on "2 of 5 done"): opened once for each `turn`. */
-  readonly go?: { readonly tab: string; readonly turn: number } | undefined;
+  readonly go?:
+    | {
+        readonly tab: string;
+        readonly turn: number;
+        /** It was asked for from below the tabs: their row comes to the top, else a phone would show nothing of it. */
+        readonly atTop?: boolean;
+      }
+    | undefined;
   /** Told which tab stands open, at first and on every change. */
   readonly onOpen?: ((tab: string) => void) | undefined;
   /** One page of the topic, drawn whole (`TopicTabBody`). */
@@ -543,10 +550,14 @@ export function ItemParts({
   // what to look at first. All tabs share one box that scrolls, and it would keep the place of the tab before. A mere re-read of the item is no opening.
   const panel = useRef<HTMLDivElement>(null);
   const asksYes = plan !== undefined && read.state === 'open' && asked.some(each => each.id === selected);
-  const yesFor = asksYes ? `${read.id}:${selected}:${plan.plan.version}` : undefined;
+  const beginsAt = asksYes
+    ? `${read.id}:${selected}:${plan.plan.version}`
+    : go?.atTop === true && go.tab === selected
+      ? `${read.id}:${selected}:go:${String(turn)}`
+      : undefined;
   useLayoutEffect(() => {
     const page = panel.current;
-    const sheet = yesFor === undefined ? null : page?.closest<HTMLElement>('.fy-ask-sheet');
+    const sheet = beginsAt === undefined ? null : page?.closest<HTMLElement>('.fy-ask-sheet');
     if (page === null || sheet === null || sheet === undefined) return;
     const row = page.parentElement?.querySelector('[role="tablist"]') ?? page;
     const head = sheet.querySelector('.fy-ask-head')?.getBoundingClientRect().height ?? 0;
@@ -558,7 +569,7 @@ export function ItemParts({
     return () => {
       page.style.minHeight = '';
     };
-  }, [yesFor]);
+  }, [beginsAt]);
   // Another item is read from its beginning too, wherever the one before it was left.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once an item
   useLayoutEffect(() => {
