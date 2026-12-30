@@ -4,13 +4,15 @@
  * joins the topic into another one (the item goes along). The owner is never refused. An item no ferret made (the owner's own) is no other
  * ferret's; an item a ferret asked for counts, a plan the Board raised for another lead among them. A ferret that is stopped, however long, or
  * that ended for good is no exception, on its own topic too: an open question for the owner is never put away with a topic by another lead (one
- * that ended can have one: a join closed it, and an Undo opened it again after its ferret had gone into the archive). The check is read first for the sentence and written again INTO the commit as a guard (`noOthersQuestionGuard`), so a question that
+ * that ended can have one: a join closed it, and an Undo opened it again after its ferret had gone into the archive). An item the owner answered and
+ * its ferret wrote the result of sleeps as an open row for ever: it asks nothing, so it is no question and keeps no topic. The check is read first for the sentence and written again INTO the commit as a guard (`noOthersQuestionGuard`), so a question that
  * comes in the same moment turns the act into a refusal by name instead of putting it away.
  */
 import { AskRefusedError } from '../../../contract/v2/index.ts';
 import { askReference, topicReference } from '../../../contract/snapshot/ask-reference.ts';
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { idText } from '../store/rows.ts';
+import { TOLD_SQL } from '../../find/plans.ts';
 import type { TopicsContext } from './context.ts';
 
 /** A ferret stopped for this long counts as gone FOR TIDYING: what it left may be closed and joined by another lead of its project. */
@@ -64,7 +66,10 @@ export async function standing(ctx: TopicsContext, ferret: string): Promise<Stan
   return { state: first.state, free };
 }
 
-/** Looks at the open items of ferrets on the topic: the ferrets that may stand beside `by` (itself and those below it), and the first item of any other. */
+/** An open question of a ferret on a topic, over `asks a` and `ask_objects o`: open, and not asleep on its ferret with words that only tell. */
+const OPEN_QUESTION_SQL = `a.kind = 'agenda' AND a.state = 'open' AND a.from_ferret IS NOT NULL AND NOT (a.waiting = 'ferret' AND ${TOLD_SQL})`;
+
+/** Looks at the open questions of ferrets on the topic: the ferrets that may stand beside `by` (itself and those below it), and the first item of any other. */
 async function lookAt(
   ctx: TopicsContext,
   topic: number,
@@ -74,8 +79,8 @@ async function lookAt(
   const rows = await ctx.deps.store.rows<{ id: number; from_ferret: string }>({
     // One row per ferret (its first open item): the ferrets on a topic are few, however many items it holds.
     sql: `SELECT min(a.id) AS id, a.from_ferret AS from_ferret
-            FROM ask_objects c INDEXED BY ask_objects_topic JOIN asks a ON a.id = c.ask_id
-           WHERE c.topic_id = ? AND a.kind = 'agenda' AND a.state = 'open' AND a.from_ferret IS NOT NULL AND a.from_ferret <> ?
+            FROM ask_objects o INDEXED BY ask_objects_topic JOIN asks a ON a.id = o.ask_id
+           WHERE o.topic_id = ? AND ${OPEN_QUESTION_SQL} AND a.from_ferret <> ?
            GROUP BY a.from_ferret ORDER BY min(a.id) LIMIT 200`,
     params: [topic, by],
   });
@@ -109,11 +114,17 @@ export async function refuseIfOthersQuestion(
       const above = (await ctx.deps.nameOf?.(stands.above)) ?? 'the ferret above it';
       throw new AskRefusedError(`${where}, who ${how} (${item}): ask ${above}, who is above it.`, 'invalid');
     }
-    if (stands.state !== 'living')
+    if (stands.state !== 'living') {
+      const join = `fy topic merge ${idText(topic).replace('A', 'T')} --into <topic> --why "…"`;
+      // The owner asked back and nobody will reply: they have nothing to answer there.
+      const theirs = (await ctx.deps.store.ask(other.item))?.waiting === 'ferret';
       throw new AskRefusedError(
-        `${where}, who ${how} (${item}): the owner answers it first, or join the topic into another, the question goes along: fy topic merge ${idText(topic).replace('A', 'T')} --into <topic> --why "…"`,
+        theirs
+          ? `${topicReference(idText(topic))} holds ${item}, where the owner asked something back and ${name}, who ${how}, has not replied: join the topic into another, the item goes along: ${join}`
+          : `${where}, who ${how} (${item}): the owner answers it first, or join the topic into another, the question goes along: ${join}`,
         'invalid',
       );
+    }
     throw new AskRefusedError(
       `${where} (${item}): write to ${name}, or join the topic into another, the question goes along.`,
       'invalid',
@@ -127,8 +138,8 @@ export const noOthersQuestionGuard = (topic: number, mine: readonly string[]): S
   sql: `UPDATE asks SET version = version
          WHERE id = ? AND kind = 'topic'
            AND NOT EXISTS (
-             SELECT 1 FROM ask_objects c INDEXED BY ask_objects_topic JOIN asks a ON a.id = c.ask_id
-              WHERE c.topic_id = ? AND a.kind = 'agenda' AND a.state = 'open' AND a.from_ferret IS NOT NULL
+             SELECT 1 FROM ask_objects o INDEXED BY ask_objects_topic JOIN asks a ON a.id = o.ask_id
+              WHERE o.topic_id = ? AND ${OPEN_QUESTION_SQL}
                 AND a.from_ferret NOT IN (${mine.map(() => '?').join(', ')}))`,
   params: [topic, topic, ...mine],
   expectChanges: 1,
