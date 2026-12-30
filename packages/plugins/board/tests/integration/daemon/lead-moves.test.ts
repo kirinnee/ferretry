@@ -236,22 +236,60 @@ describe('a helper moves nothing', () => {
 });
 
 describe('no event moves a task', () => {
-  test('a merge is a line in the story and one for the lead; two stand in one', async () => {
+  test('a merge moves nothing and is no quiet line; what others said stands in one', async () => {
     const { w, pr, looks, stop } = await withGitHub();
     const id = await planned(w, { spec: planOf('# Spec\n\n## Built check\n\nmerged green\n') });
-    const other = await planned(w, {}, { assignee: 'h1' });
-    await focus(w, other, 'h1');
+    const [one, two] = [await planned(w, {}, { assignee: 'h1' }), await planned(w, {}, { assignee: 'h1' })];
     await link(w, id);
     pr.state = 'MERGED';
     await looks(id, seen => seen.includes('#41 merged'));
     expect((await w.flow(id)).stage).toBe('work');
-    await w.done('h1', 'the pipe is laid');
-    expect(await w.heard('f1')).toBe('');
+    expect(await story(w, id)).toContain('PR #41 merged: its lead says where the task stands now');
+    for (const each of [one, two]) {
+      await focus(w, each, 'h1');
+      await w.done('h1', 'the pipe is laid');
+    }
     const said = await news(w);
-    expect(said).toContain(`&${id} merged (next: fy task stage ${id} built).`);
-    expect(said).toContain(`says &${other} is done`);
+    expect(said).not.toContain('merged');
+    expect(said).toContain(`says &${one} is done`);
+    expect(said).toContain(`says &${two} is done`);
     expect(said.split('\n')).toHaveLength(1);
     await stop();
+  });
+
+  test('where its lead said it before, the merge moves the task as that lead’s own move; a helper says no such word', async () => {
+    const { w, pr, looks, stop } = await withGitHub();
+    const id = await planned(w, {}, { assignee: 'h1' });
+    await link(w, id);
+    const says = async (who: string, body: object) =>
+      await w.host.request('POST', `/v1/board/tasks/${id}/on-merge`, {
+        body,
+        headers: { 'x-test-caller': `ferret:${who}` },
+      });
+    expect((await says('h1', { to: 'built' })).status).toBe(403);
+    expect((await says('f1', { to: 'built', from: 'work', pr: prUrl(PR) })).status).toBe(200);
+    expect((await w.get(id))?.links).toMatchObject({ onMerge: { from: 'work', to: 'built', by: 'f1' } });
+    pr.state = 'MERGED';
+    await looks(id, seen => seen.includes('"stage":"built"') && !seen.includes('"onMerge"'));
+    expect((await w.flow(id)).stage).toBe('built');
+    const moved = (await w.get(id))?.history.findLast(each => each.type === 'staged');
+    expect(moved).toMatchObject({ from: 'work', to: 'built', actor: { kind: 'ferret', ferret: 'f1' } });
+    await stop();
+  });
+
+  test('a ferret follows a pull request for itself, sees what it follows, and follows it no more', async () => {
+    const w = await world();
+    const ask = async (method: 'GET' | 'POST', path: string, body?: object, who = 'f1') =>
+      await w.host.request(method, `/v1/board/follows${path}`, {
+        ...(body === undefined ? {} : { body }),
+        headers: { 'x-test-caller': `ferret:${who}` },
+      });
+    expect((await ask('POST', '', { url: prUrl(77), on: ['merged', 'comment'] })).status).toBe(200);
+    expect(JSON.stringify((await ask('GET', '')).body)).toContain(prUrl(77));
+    expect(JSON.stringify((await ask('GET', '', undefined, 'h1')).body)).not.toContain(prUrl(77));
+    expect((await ask('POST', '/end', { url: prUrl(77) })).status).toBe(200);
+    expect((await ask('POST', '/end', { url: prUrl(77) })).status).toBe(404);
+    await w.host.stop();
   });
 
   test('where the lead has ended for good, its own lead reads the line', async () => {

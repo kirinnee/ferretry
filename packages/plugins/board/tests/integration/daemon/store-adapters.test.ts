@@ -8,6 +8,7 @@ import type { BoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
 import { HeldLines } from '../../../daemon/adapters/store/held-lines.ts';
 import { LeadNewsStore } from '../../../daemon/adapters/store/lead-news.ts';
+import { PullsStore } from '../../../daemon/adapters/store/pulls.ts';
 import { KernelLoopDecisions } from '../../../daemon/adapters/store/loop-decisions.ts';
 import { KernelReviewMarks } from '../../../daemon/adapters/store/review-marks.ts';
 import { KernelSweepMemory } from '../../../daemon/adapters/store/sweep-memory.ts';
@@ -247,6 +248,31 @@ describe('the lines that wait for a lead', () => {
     expect(await kept.lines()).toEqual([]);
     await kept.keep([line(1)]);
     expect(folder.raw(NEWS as never)).toBe('{ not json');
+  });
+});
+
+describe('what the look at the pull requests keeps', () => {
+  const PULLS = file('pulls');
+  const NOW_MS = Date.parse('2026-12-29T07:00:00.000Z');
+  const store = (folder: MemoryStateFolder) => new PullsStore(folder.port([PULLS]), PULLS as never, () => NOW_MS);
+
+  test('is written only where something changed, and read again after a start', async () => {
+    const folder = new MemoryStateFolder();
+    const kept = store(folder);
+    expect((await kept.read()).began).toBeUndefined();
+    await kept.update(before => before);
+    expect(folder.raw(PULLS as never)).toBeUndefined();
+    await kept.update(before => ({ ...before, began: '2026-12-29T07:00:00.000Z', owed: ['F1' as never] }));
+    expect(await store(folder).read()).toMatchObject({ began: '2026-12-29T07:00:00.000Z', owed: ['F1'] });
+  });
+
+  test('a damaged file is not written over: the run goes on from memory, and looks since a day ago', async () => {
+    const folder = new MemoryStateFolder();
+    folder.plant(PULLS as never, '{ not json');
+    const kept = store(folder);
+    await kept.update(before => ({ ...before, owed: ['F2' as never] }));
+    expect(await kept.read()).toMatchObject({ began: '2026-12-28T07:00:00.000Z', owed: ['F2'], waiting: [] });
+    expect(folder.raw(PULLS as never)).toBe('{ not json');
   });
 });
 
