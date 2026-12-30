@@ -8,6 +8,7 @@ import { isLook, type LeadMode, NewPages, RESTART_HINT, standsAlone } from '../.
 import { WatchService } from '../../daemon/lib/watch/service.ts';
 import { PublicWebBusyError } from '@ferretry/kernel/contract';
 import { approve, folderRoot, probeRunner } from '../support/watch-probe-rig.ts';
+import { itemsRig, watchFacts } from '../support/items-rig.ts';
 import { spec, T0, timerRig } from '../support/watch-rig.ts';
 
 const until = new Date(T0 + 5 * 24 * 60 * 60 * 1000).toISOString();
@@ -21,6 +22,10 @@ const probeOf = (kind: 'command' | 'file' | 'http' | 'github', target: string) =
 const FERRET: Asker = {
   caller: { kind: 'ferret', ferret: 'fy-lead' },
   governance: { governed: true, decide: () => ({ allowed: false, refusal: 'no' }) } as never,
+};
+const OWNER: Asker = {
+  caller: { kind: 'owner' },
+  governance: { governed: false, decide: () => ({ allowed: true }) } as never,
 };
 const HOME = '/home/ada/orchard';
 
@@ -186,12 +191,24 @@ describe('the start', () => {
     expect(pages.take('elm', 'https://example.com/6')).toBe(true);
   });
 
-  test('a look that waited from before begins by itself; one a person turned away does not', async () => {
+  test('one a person turned away stays barred for a look too', async () => {
     const r = await rig('ask');
-    // As an older build left it: a file watch nobody said yes to.
+    await r.service.start(FERRET, 'q2', 'F2', { spec: watchOf('command', 'true') });
+    await r.service.turnedAway('F2');
+    await r.service.stop({ kind: 'ferret', ferret: 'fy-lead' } as never, 'F2');
+    expect((await r.service.start(FERRET, 'q3', 'F2', { spec: watchOf('file', 'logs/shop.txt') })).approval).toBe(
+      'pending',
+    );
+  });
+});
+
+describe('a watch that waited for his yes before a look began by itself', () => {
+  /** As the build before left it: started by its ferret, nobody said yes, and its question stands on the agenda. */
+  const waiting = async (watch: ReturnType<typeof watchOf>) => {
+    const r = await rig('ask');
     await r.store.start('fy-lead', 'q1', {
       task: 'F1',
-      spec: watchOf('file', 'logs/shop.txt'),
+      spec: watch,
       stats: { checks: 0, wakes: 0, quietRun: 0, failuresInARow: 0, startedAt: new Date(T0).toISOString() },
       lead: 'fy-lead',
       creator: 'fy-lead',
@@ -199,13 +216,59 @@ describe('the start', () => {
       approvedBy: null,
       startedAt: T0,
     } as never);
+    const agenda = itemsRig();
+    const read = async () => {
+      const { approval, digest } = await r.service.show('F1');
+      agenda.world.watches.set('F1', watchFacts({ task: 'F1', approval, digest, creator: 'fy-lead' }));
+    };
+    await read();
+    await agenda.items.reconcile();
+    agenda.world.startAlone = async task => {
+      const began = await r.service.startAlone(task);
+      await read();
+      return began;
+    };
+    return { ...r, agenda };
+  };
+  for (const [kind, target, ends] of [
+    ['http', 'https://example.com/shop', true],
+    ['file', 'logs/shop.txt', true],
+    ['http', 'https://example.com/shop', false],
+    ['file', 'logs/shop.txt', false],
+    ['command', 'true', false],
+  ] as const)
+    test(`${kind}, ${ends ? 'with an end' : 'no end'}: its question stays open and nothing is read; his yes there starts it`, async () => {
+      const watch = watchOf(kind, target);
+      const window = ends ? watch.window : ('forever' as const);
+      const r = await waiting({ ...watch, window });
+      for (let pass = 0; pass < 2; pass += 1) {
+        await r.agenda.items.reconcile();
+        await r.fire();
+      }
+      expect(r.agenda.itemsList().map(item => item.state)).toEqual(['open']);
+      expect(r.ran).toEqual([]);
+      const waits = await r.service.show('F1');
+      expect([waits.approval, waits.spec.window]).toEqual(['pending', window]);
+      const said = await r.service.approve(OWNER, 'yes', 'F1', { digest: waits.digest });
+      expect([said.approval, said.spec.window]).toEqual(['approved', window]);
+      // One with no end goes on past the days a ferret may take for itself.
+      r.time.advance(ends ? 60_000 : 40 * 24 * 60 * 60 * 1000);
+      await r.fire();
+      expect(r.ran).toEqual(['F1']);
+      expect((await r.service.show('F1')).state).toBe('active');
+    });
+
+  test('stopped by its ferret and started anew it is a new start, and begins by itself', async () => {
+    const page = watchOf('http', 'https://example.com/shop');
+    const r = await waiting(page);
+    await r.service.stop({ kind: 'ferret', ferret: 'fy-lead' } as never, 'F1');
+    expect((await r.service.start(FERRET, 'q2', 'F1', { spec: page })).approval).toBe('approved');
+  });
+
+  test('where its ferret runs any command unasked it begins as before', async () => {
+    const r = await waiting(watchOf('http', 'https://example.com/shop'));
+    r.setMode('free');
     expect(await r.service.startAlone('F1')).toBe(true);
-    await r.service.start(FERRET, 'q2', 'F2', { spec: watchOf('command', 'true') });
-    await r.service.turnedAway('F2');
-    await r.service.stop({ kind: 'ferret', ferret: 'fy-lead' } as never, 'F2');
-    expect((await r.service.start(FERRET, 'q3', 'F2', { spec: watchOf('file', 'logs/shop.txt') })).approval).toBe(
-      'pending',
-    );
   });
 });
 
