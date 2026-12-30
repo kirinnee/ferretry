@@ -9,15 +9,20 @@
  *
  * The proof is how Claude draws the box, all of it together:
  *   1. the sign stands in the first column;
- *   2. the row straight above is the box's upper rule. A session's name may stand in it; a long one fills it from the left, and then
- *      the row counts only when it ends as a rule and is exactly as wide as the rule below;
+ *   2. the row straight above is the box's upper rule, exactly as wide as the rule below: a question that ends in a line of dashes
+ *      is no box. A session's name may stand in it; a long one fills it from the left, and it still ends as a rule;
  *   3. a rule closes the box below;
- *   4. between the two stand only rows indented under the sign, and blank ones.
+ *   4. between the two stand only rows indented under the sign, and blank ones, and none of them is the chosen row of a menu.
  *
  * Neither the first column nor a rule below is enough: the choices of a real question (2.1.327) stand in column one with a rule
  * under them. But over the first choice stands its question or a blank row, never a rule; and `❯ 5. Chat about this`, which does
  * stand straight under a rule, has none below it.
+ *
+ * Declared GAP: of a draft too tall for the pane Claude folds the first rows away, the sign among them. Nothing proves that box, so a
+ * list under "do you want to" in it is still read as a question.
  */
+
+import { cellWidth } from './reply-draft-text.ts';
 
 /** A prompt sign followed by a number: `❯ 1. Yes`, `› 2) No`. */
 const NUMBERED = /^\s*[│|]?\s*[>›❯»]\s*\d+[.)]/u;
@@ -27,37 +32,42 @@ const SIGN = /^[❯>](?:[\s\u00a0]|$)/u;
 const RULE = /^[─━]{3,}/u;
 /** The upper rule when the session's name fills it from the left (` [2 messages, oldest first … ─`): it still ends as a rule. */
 const NAMED_RULE = /\s[─━]+$/u;
+/** The chosen row of a menu that is drawn further in, as Claude marks it. */
+const CHOSEN = /^\s+❯\s*\d+[.)]/u;
 /** A later row of the draft. */
 const INDENTED = /^\s{2,}\S/u;
 
-/** Whether `above` is the upper rule of a box that the rule `below` closes. */
-const isUpperRule = (above: string, below: string): boolean =>
-  RULE.test(above) || (NAMED_RULE.test(above) && [...above].length === [...below].length);
-
-/** The row of the rule that closes the box whose first row is `at`, or `undefined` when `at` is not proved to open one. */
-function closingRule(lines: readonly string[], at: number): number | undefined {
-  if (!SIGN.test(lines[at] ?? '')) return undefined;
-  for (let index = at + 1; index < lines.length; index += 1) {
+/** The row of the rule that closes the draft whose rows begin at `from`, or `undefined` when they are not a draft's. */
+function ruleUnderDraft(lines: readonly string[], from: number): number | undefined {
+  for (let index = from; index < lines.length; index += 1) {
     const line = lines[index] as string;
-    if (RULE.test(line)) return isUpperRule((lines[at - 1] ?? '').trimEnd(), line.trimEnd()) ? index : undefined;
-    if (line.trim() !== '' && !INDENTED.test(line)) return undefined;
+    if (RULE.test(line)) return index;
+    if (CHOSEN.test(line) || (line.trim() !== '' && !INDENTED.test(line))) return undefined;
   }
   return undefined;
 }
 
+/** The row of the rule that closes the box whose upper rule is the row `at`, or `undefined` when that is not proved to be one. */
+function closingRule(lines: readonly string[], at: number): number | undefined {
+  const above = (lines[at] ?? '').trimEnd();
+  if (!(RULE.test(above) || NAMED_RULE.test(above)) || !SIGN.test(lines[at + 1] ?? '')) return undefined;
+  const end = ruleUnderDraft(lines, at + 2);
+  return end !== undefined && cellWidth(above) === cellWidth((lines[end] as string).trimEnd()) ? end : undefined;
+}
+
 /** Whether the row `at` is a numbered row of a menu: never where something may be typed. */
 export const isMenuRow = (lines: readonly string[], at: number): boolean =>
-  NUMBERED.test(lines[at] ?? '') && closingRule(lines, at) === undefined;
+  NUMBERED.test(lines[at] ?? '') && closingRule(lines, at - 1) === undefined;
 
 /**
  * The frame with nothing typed in Claude's message box: the same rows, the box drawn empty. What a person wrote there is no
  * question of the harness, though it be a numbered list under the words "do you want to". A frame with no box stands as it is.
  */
 export function withEmptyBox(lines: readonly string[]): readonly string[] {
-  for (let at = lines.length - 1; at > 0; at -= 1) {
+  for (let at = lines.length - 1; at >= 0; at -= 1) {
     const end = closingRule(lines, at);
     if (end !== undefined)
-      return lines.map((line, index) => (index === at ? '❯' : index > at && index < end ? '' : line));
+      return lines.map((line, index) => (index === at + 1 ? '❯' : index > at && index < end ? '' : line));
   }
   return lines;
 }

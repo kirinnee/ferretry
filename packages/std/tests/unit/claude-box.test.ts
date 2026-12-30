@@ -33,8 +33,12 @@ describe('a numbered row after a prompt sign', () => {
       for (const upper of [`${'─'.repeat(width - 9)} [Gate] ─`, fills.padStart(width)]) {
         expect([upper.length, isMenuRow(box(['1. Elm', '2. Pear'], upper, lower), FIRST)]).toEqual([width, false]);
       }
+      // Signs of double width: the row has fewer characters than the rule, and is as wide.
+      expect(isMenuRow(box(['1. Elm'], ` ${'庭'.repeat(10)}… ${'─'.repeat(width - 23)}`, lower), FIRST)).toBe(false);
       // A row of words that only happens to end so is not as wide as the rule.
       expect(isMenuRow(box(['1. Yes', '2. No'], ' which wood shall it be ─', lower), FIRST)).toBe(true);
+      // Nor is the line of dashes a question may end in.
+      expect(isMenuRow(box(['1. Yes', '2. No'], '─'.repeat(12), lower), FIRST)).toBe(true);
     }
   });
 
@@ -66,6 +70,13 @@ describe('the frame with nothing in the message box', () => {
   it('should keep every other row, and the number of rows', () => {
     const lines = box(['do you want to', '1. Yes', '', '2. No']);
     expect(withEmptyBox(lines)).toEqual(['● Done.', '', RULE, '❯', '', '', '', RULE, FOOT]);
+  });
+
+  it('should never empty the chosen row of a menu away, though an older message under a rule stands over it', () => {
+    const lines = box(['paint the gate', 'Do you want to proceed?', '❯ 1. Yes', '  2. No']);
+    expect(withEmptyBox(lines)).toEqual(lines);
+    // What a person quotes is no menu's row.
+    expect(withEmptyBox(box(['1. Elm', '> 2. Pear']))[FIRST]).toBe('❯');
   });
 
   it('should be the frame itself where no box is proved', () => {

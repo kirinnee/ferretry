@@ -206,6 +206,21 @@ describe('tmux pane queue', () => {
     should(pane.pending).equal('1. Elm, 2. Pear');
   });
 
+  it('should type nothing at a question that ends in a line of dashes, on a wide screen and a narrow one', async () => {
+    for (const width of [80, 45]) {
+      // Arrange
+      const pane = new BusyPane(true);
+      pane.lines = () => ['Which one?', '────', '❯ 1. Elm', '  2. Pear', '─'.repeat(width), '  Esc to cancel'];
+      const { subject } = queue(pane);
+
+      // Act
+      await should(subject.queue(SESSION, 'and one thing more')).be.rejectedWith(ComposerUnreadableError);
+
+      // Assert
+      should(pane.calls.some(call => call[0] === 'send-keys')).be.false();
+    }
+  });
+
   it('should press nothing when a person typed beside the message after it landed (B144)', async () => {
     const pane = new BusyPane(true);
     pane.joinsAfterLooks = { looks: 1, text: ' and my draft' };
