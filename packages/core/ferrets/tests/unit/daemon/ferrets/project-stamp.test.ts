@@ -65,6 +65,7 @@ function fixture(options: { ask?: (folder: string) => Promise<string | undefined
     asks: NO_ASKS,
     bindFolder: async (path: string) =>
       ok({ insideStateHome: false, realPath: REAL[path] ?? path, verify: async () => ok(undefined) }),
+    projectStampWaitMs: 2,
     projectOfFolder:
       options.ask ??
       (async (folder: string) => {
@@ -122,7 +123,7 @@ describe('the owner starts a lead: the project that owns its folder, by the one 
     const lead = await f.start({ folder: '/work/shop', by: 'owner' }, PERSON_ORIGIN);
     expect(f.stamp(lead)).toBeUndefined();
     expect(f.registry.detailsOf(lead)?.notice ?? '').toContain('No project could be noted');
-  }, 10_000);
+  });
 });
 
 describe('every other start takes the stamp of the ferret it belongs to, and never asks the folder', () => {

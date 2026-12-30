@@ -271,6 +271,8 @@ export interface FerretsPorts {
    * start asks it (`projectStamp`); unbound, no ferret is stamped.
    */
   projectOfFolder?(folder: string): Promise<string | undefined>;
+  /** How long the owner's start waits for {@link projectOfFolder}; a unit shortens it, a daemon leaves it (3 s). */
+  projectStampWaitMs?: number;
   harness(key: HarnessKey): Harness | undefined;
   harnessKeys(): readonly HarnessKey[];
   runner(ferret: FerretId): Runner | undefined;
@@ -1256,7 +1258,10 @@ export class FerretsService
       const answers = await Promise.race([
         Promise.all(folders.map(async folder => await ask(folder))),
         new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => reject(new Error('timed out')), PROJECT_STAMP_WAIT_MS);
+          timer = setTimeout(
+            () => reject(new Error('timed out')),
+            this.ports.projectStampWaitMs ?? PROJECT_STAMP_WAIT_MS,
+          );
         }),
       ]);
       const [first] = answers;

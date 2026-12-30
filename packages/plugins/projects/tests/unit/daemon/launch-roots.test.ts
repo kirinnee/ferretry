@@ -69,15 +69,19 @@ describe('the project a ferret the owner starts is stamped with', () => {
     expect(await roots(broken).projectOfFolder?.('/home/k/scratch/wt')).toBe(BROAD.id);
   });
 
-  test('two projects tied for one repository are nobody’s decision: no project', async () => {
-    const twin = make('77777777-7777-4777-8777-777777777777', '/work/repo-twin', {
-      git: { commonDirectory: '/work/repo/.git' },
-    });
+  test('a repository attached to two projects is nobody’s decision: no project', async () => {
+    const attach = (id: string, path: string) =>
+      make(id, path, { extraRepos: [{ path: '/work/shared', commonDirectory: '/work/shared/.git' }] as never });
     const tied = launchRoots(
-      { list: async () => [REPO, twin] } as unknown as ProjectRegistry,
+      {
+        list: async () => [
+          attach('77777777-7777-4777-8777-777777777777', '/work/one'),
+          attach('88888888-8888-4888-8888-888888888888', '/work/two'),
+        ],
+      } as unknown as ProjectRegistry,
       () => undefined,
-      async () => '/work/repo/.git',
+      async () => '/work/shared/.git',
     );
-    expect(await tied.projectOfFolder?.('/somewhere/wt')).toBeUndefined();
+    expect(await tied.projectOfFolder?.('/work/shared')).toBeUndefined();
   });
 });
