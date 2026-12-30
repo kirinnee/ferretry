@@ -35,7 +35,8 @@ function actOf(row: HeldDb): HungAct | undefined {
     ...base,
     state: 'ended',
     ended: {
-      said: saidOf(answer),
+      // The yes was given where the thing itself stands (the task's own page): the question ended with it, and nobody answered the question.
+      said: answer === undefined && row.close_reason === 'approved' ? 'yes' : saidOf(answer),
       words: [row.label ?? undefined, typed].filter(each => each !== undefined).join(': '),
       at: (row.closed_at ?? '') as never,
       ...(answer === undefined || row.answered_by === null ? {} : { by: row.answered_by }),
