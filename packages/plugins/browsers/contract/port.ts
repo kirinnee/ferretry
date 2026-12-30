@@ -238,6 +238,15 @@ export interface BrowserIdentityGuide {
     readonly probe?: true;
   }): Promise<BrowserRecoveryAct>;
   /**
+   * The ONE saved sign-in (an id) the owner's one press may sign in with on a login page at `origin` that a ferret opened itself, by
+   * the choice `sign_in` makes; a ferret never names it. Nothing, or absent: no clear one, and the page is asked as ever.
+   */
+  savedFor?(ask: {
+    readonly ferret: string;
+    readonly identity: string;
+    readonly origin: string;
+  }): Promise<string | undefined>;
+  /**
    * Asked once before a page is signed back in, and answered when this sign-in's turn on the page's browser profile comes
    * (it waits, bounded, behind one already running there). Optional: absent, there is no turn to wait for.
    */

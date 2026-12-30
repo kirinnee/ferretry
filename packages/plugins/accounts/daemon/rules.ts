@@ -404,6 +404,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     strength: core.signInApproval,
     covered: (ferret, chain) => justInTime.covers(ferret, chain),
   });
+  core.savedFor.current = async ask => await signIn.savedFor(ask);
   // CHANGE A PASSWORD (W4-1b): the owner's one yes, then the machine's own window. A ferret can only ask (the tool); the values reach
   // Browsers only as closures that type once, and the account keeps the old password current until a fresh sign-in proves the new.
   const passwordChanges = new PasswordChanges({

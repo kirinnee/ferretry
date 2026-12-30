@@ -269,9 +269,17 @@ export class SignInDoors {
       if (!sameElements(ferretsLook, readersLook)) return no('other-boxes');
       const lease = await guide.beginSignIn({ ferret, page: page.id }).catch(() => undefined);
       if (lease === undefined || 'refused' in lease) return no('turn-taken');
-      const opened = await vault
-        .openSignIn(ferret as FerretId, { page: page.id, start: read.origin, first: read.step })
-        .catch(() => undefined);
+      const run = { page: page.id, start: read.origin, first: read.step };
+      let opened = await vault.openSignIn(ferret as FerretId, run).catch(() => undefined);
+      let sentence = OFFER_WORDS;
+      if (opened !== undefined && !opened.ok && opened.error === SIGN_IN_SAVED_HERE) {
+        // A saved account signs in here: Accounts says which ONE, by its own choice, and the same run opens with it. None: today's request.
+        const signIn = await guide.savedFor?.({ ferret, identity, origin: read.origin }).catch(() => undefined);
+        if (signIn !== undefined) {
+          opened = await vault.openSignIn(ferret as FerretId, { ...run, signIn }).catch(() => undefined);
+          sentence = WHOLE_WORDS;
+        }
+      }
       if (opened === undefined || !opened.ok) {
         lease.release();
         return no(opened === undefined ? 'failed' : `vault: ${opened.error.slice(0, 200)}`);
@@ -291,7 +299,7 @@ export class SignInDoors {
           this.tabs.release(page.id);
         },
       });
-      return { request: String(opened.value.request), sentence: OFFER_WORDS };
+      return { request: String(opened.value.request), sentence };
     } catch {
       return no('failed');
     }

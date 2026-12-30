@@ -24,6 +24,8 @@ interface Options {
   readonly profile?: string | undefined;
   readonly vault?: 'refuses' | 'absent' | 'saved-here';
   readonly lease?: 'refused' | 'absent';
+  /** What Accounts names for the page; a throw is an Accounts that failed. */
+  readonly saved?: string | 'fails';
   readonly allowed?: boolean;
   readonly opens?: boolean;
   /** Which element each name is, as the page input target would see it (a name that is missing is an element of its own). */
@@ -50,6 +52,7 @@ function world(options: Options = {}) {
     windows: [] as unknown[],
     why: [] as string[],
     looks: [] as unknown[],
+    asked: [] as unknown[],
   };
   let looked = 0;
   let released: () => void = () => undefined;
@@ -62,6 +65,15 @@ function world(options: Options = {}) {
     options.lease === 'absent'
       ? undefined
       : {
+          ...(options.saved === undefined
+            ? {}
+            : {
+                savedFor: async (ask: unknown) => {
+                  log.asked.push(ask);
+                  if (options.saved === 'fails') throw new Error('the accounts cannot be read');
+                  return options.saved === '' ? undefined : options.saved;
+                },
+              }),
           beginSignIn: async () =>
             options.lease === 'refused'
               ? { refused: 'Another sign-in is running.' }
@@ -81,7 +93,7 @@ function world(options: Options = {}) {
               log.opened.push(ask);
               return options.vault === 'refuses'
                 ? { ok: false, error: 'A saved account signs in there.' }
-                : options.vault === 'saved-here'
+                : options.vault === 'saved-here' && (ask as { signIn?: string }).signIn === undefined
                   ? { ok: false, error: SIGN_IN_SAVED_HERE }
                   : { ok: true, value: run };
             },
@@ -257,6 +269,29 @@ describe("door 1: browser_request_input on a ferret's page", () => {
     should(w.log.why).eql(['vault: A saved account signs in there.']);
     should(w.log.released).equal(1);
     should(w.doors.holds('page1')).equal(false);
+  });
+
+  it('should open the same run with the one account Accounts names, when a saved account signs in there', async () => {
+    const w = world({ vault: 'saved-here', saved: 'si_0000000000000001' });
+
+    should(await w.doors.offer(ask())).eql({ request: 'req_fake', sentence: WHOLE_WORDS });
+
+    should(w.log.asked).eql([{ ferret: 'f1', identity: 'agent', origin: 'https://login.example.com' }]);
+    should(w.log.opened).have.length(2);
+    should(w.log.opened[0]).not.have.property('signIn');
+    should(w.log.opened[1]).eql({ ...(w.log.opened[0] as object), signIn: 'si_0000000000000001' });
+  });
+
+  it('should leave the page to the ordinary request when Accounts names no clear account, or cannot say', async () => {
+    for (const saved of ['', 'fails']) {
+      const w = world({ vault: 'saved-here', saved });
+
+      should(await w.doors.offer(ask())).equal(undefined);
+
+      should(w.log.opened).have.length(1);
+      should(w.log.released).equal(1);
+      should(w.log.why).eql([`vault: ${SIGN_IN_SAVED_HERE}`]);
+    }
   });
 
   it("should answer nothing when the Vault offers no run, or the profile's turn is not free", async () => {

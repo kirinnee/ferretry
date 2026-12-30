@@ -186,6 +186,7 @@ export async function wholeWayWorld(options: WorldOptions) {
     providerHosts: {},
     whole: async ask => await grants.askedFirst(ask.ferret, ask.profile, ask.signIn, ask.account),
     signedIn: async ask => observer.signedIn(ask),
+    savedFor: async ask => await signInTool.savedFor(ask),
     walled: async ask => observer.walled(ask),
   });
 
@@ -284,7 +285,19 @@ export async function wholeWayWorld(options: WorldOptions) {
     profileOf: async () => PROFILE,
     secure: async () => false,
     acts: new TabActs(),
-    boxes: async () => undefined,
+    // Each name is one element of the page as it stands now.
+    boxes: async (_ferret, id, named) => {
+      const page = pages.get(id);
+      if (page === undefined) return undefined;
+      return {
+        lifetime: page.lifetime.id,
+        navigationId: page.document,
+        boxes: named.map(box => ({
+          frameId: 'main',
+          backendNodeId: (box.kind === 'ref' ? box.ref : box.selector).includes('password') ? 2 : 1,
+        })),
+      };
+    },
     why: word => void why.push(word),
     tabOf: ({ ferret, page, identity }) =>
       new RecoveryPage(browser, act, { sessionId: ferret, page, identity, from: '', origin: '' }, control(page)),
@@ -378,6 +391,13 @@ export async function wholeWayWorld(options: WorldOptions) {
     press,
     until,
     recovery,
+    /** `browser_request_input` on the ferret's own page, with the boxes the ferret names. */
+    offer: async (...selectors: string[]) =>
+      await doors.offer({
+        ferret: FERRET,
+        page: { id: own.id },
+        boxes: selectors.map(selector => ({ kind: 'selector' as const, selector })),
+      }),
     control,
     live: async () => await links.links(),
     presses,

@@ -482,3 +482,53 @@ describe('a site the graph holds as signed in is looked at first', () => {
     should(w.seen.fresh).eql([]);
   });
 });
+
+describe('the one saved account of a login page a ferret opened itself', () => {
+  const page = { ferret: 'f1', profile: 'agent', origin: 'https://plain.example.com' };
+
+  it('should be named when it was never used in this profile, or signed in there before, with Ask first', async () => {
+    should(await world({ links: [] }).tool.savedFor(page)).equal(SI(5));
+    should(await world({ links: [out(5)] }).tool.savedFor(page)).equal(SI(5));
+    // The graph still says signed in; the page that shows a login knows better.
+    should(await world({ links: [live(5)] }).tool.savedFor(page)).equal(SI(5));
+  });
+
+  it('should be named with Use automatically only until the account has signed in in this profile', async () => {
+    const switches: Record<string, AccountSwitch> = { PLAIN: 'auto' };
+    should(await world({ links: [], switches }).tool.savedFor(page)).equal(SI(5));
+    should(await world({ links: [out(5)], switches }).tool.savedFor(page)).equal(undefined);
+  });
+
+  it('should be nobody on Never, with two accounts, with another account signed in there, under a grant, or a strength that is not one yes', async () => {
+    const second = {
+      accounts: [account(OTHER, 'Auth two', [SI(6)])],
+      signIns: [signIn(6, OTHER, site('plain.example.com'))],
+    };
+    should(await world({ switches: { PLAIN: 'never' } }).tool.savedFor(page)).equal(undefined);
+    should(await world({ listing: listing(second), links: [] }).tool.savedFor(page)).equal(undefined);
+    should(
+      await world({ listing: listing(second), links: [live(6)], switches: { [OTHER]: 'never' } }).tool.savedFor(page),
+    ).equal(undefined);
+    should(await world({ covered: true }).tool.savedFor(page)).equal(undefined);
+    should(await world({ strength: 'passkey' }).tool.savedFor(page)).equal(undefined);
+    should(await world({ noGate: true }).tool.savedFor(page)).equal(undefined);
+  });
+
+  it('should be nobody at an address no account signs in at, at no address, and when the accounts cannot be read', async () => {
+    should(await world().tool.savedFor({ ...page, origin: 'https://nobody.example.com' })).equal(undefined);
+    should(await world().tool.savedFor({ ...page, origin: 'not an address' })).equal(undefined);
+    const w = world({
+      get listing(): AccountList {
+        throw new Error('the file cannot be read');
+      },
+    });
+    should(await w.tool.savedFor(page)).equal(undefined);
+  });
+
+  it('should raise nothing, open nothing and spend no call', async () => {
+    const w = world({ links: [], cap: 0 });
+    should(await w.tool.savedFor(page)).equal(SI(5));
+    should(w.seen).eql({ fresh: [], machine: [], need: 0 });
+    should(w.open()).have.length(0);
+  });
+});
