@@ -478,6 +478,67 @@ describe('Express, as the person meets it', () => {
     }
   });
 
+  /** The machine's own list, with every login on it just being checked, as it is right after a sign-in. */
+  const checking = (answer: unknown): unknown => {
+    const list = answer as { readonly logins: readonly { readonly status: object }[] };
+    return {
+      ...list,
+      logins: list.logins.map(one => ({
+        ...one,
+        status: { ...one.status, word: 'checking', reason: 'check_in_flight' },
+      })),
+    };
+  };
+
+  it('a plan: loaded anew while the machine is just checking the saved login, it stays, and the page goes on once that is over', async () => {
+    const world = planWorld();
+    let busy = true;
+    const slow = routed(world.client as never, async (route, next) =>
+      route === 'GET /v1/logins' && busy ? checking(await next()) : next(),
+    );
+    try {
+      cutOffAt('claude', { login: 'claude', tool: 'claude-code' });
+      world.machine.logins.add('claude');
+      await draw({ client: slow });
+      await turns(40);
+      expect(place().at).toBe('plan');
+      expect([...world.machine.logins]).toEqual(['claude']);
+      await press('[data-express-sign-in]');
+      await turns(40);
+      expect(text()).toContain('This computer is still checking that login. Try again in a moment.');
+      expect(world.starts).toEqual([]);
+      busy = false;
+      await press('[data-express-sign-in]');
+      await turns(40);
+      expect(place()).toMatchObject({ at: 'ready', login: 'claude' });
+      expect([...world.machine.logins]).toEqual(['claude']);
+      expect(world.starts).toEqual([]);
+    } finally {
+      world.restore();
+    }
+  });
+
+  it('a plan: opened while a login of the tool is just being checked, no second sign-in is prepared beside it', async () => {
+    const world = planWorld();
+    const tools = routed(world.client as never, async (route, next) => {
+      const answer = await next();
+      if (route === 'GET /v1/logins') return checking(answer);
+      if (route !== 'GET /v1/runtimes/setup/scan') return answer;
+      const scan = answer as { readonly tools: readonly object[] };
+      return { ...scan, tools: scan.tools.map(tool => ({ ...tool, installed: true })) };
+    });
+    try {
+      sessionStorage.setItem(PLACE, JSON.stringify({ at: 'plan', have: 'claude' }));
+      world.machine.logins.add('claude');
+      await draw({ client: tools });
+      await turns(40);
+      expect(world.starts).toEqual([]);
+      expect(place().at).toBe('plan');
+    } finally {
+      world.restore();
+    }
+  });
+
   it('a plan: Sign in pressed while the look for the saved login is still out starts nothing beside it', async () => {
     const world = planWorld();
     const look = gate();

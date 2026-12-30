@@ -4,7 +4,7 @@
  * really taken it away, so a lost connection or a reload in the middle only puts it off. Kept for this tab.
  */
 import { z } from 'zod';
-import { type Client, signedIn, undo } from './express-ops.ts';
+import { type Client, isSaved, undo } from './express-ops.ts';
 
 const TrySchema = z.object({
   id: z.string(),
@@ -97,12 +97,13 @@ export function holdCutOff(daemon: string, tool: string): CutOff | undefined {
 
 /**
  * The login of a cut-off sign-in, where the machine has it. The sign-in is ended first; the machine looks for a saved login before it ends
- * one. A look that did not get through THROWS: "could not look" is not "not there", and a saved login is never taken away on it.
+ * one. A look that did not get through, or came while the machine still checks the login, THROWS: "could not look" is not "not there", and
+ * a saved login is never taken away on it.
  */
 export async function savedBy(client: Client, cut: CutOff): Promise<string | undefined> {
   // One the machine no longer knows has ended by itself, and any other refusal is met again when the try is taken away.
   await client.call('DELETE /v1/logins/sign-in/:flowId', { params: { flowId: cut.flow } }).catch(() => undefined);
-  return (await signedIn(client, cut.login)) ? cut.login : undefined;
+  return (await isSaved(client, cut.login)) ? cut.login : undefined;
 }
 
 /**

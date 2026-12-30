@@ -342,16 +342,24 @@ export async function getTool(client: Client, tool: ExpressTool): Promise<void> 
   if (outcome?.outcome === 'failed') throw new Error(`${toolName(tool)} was not installed. ${outcome.reason}`);
 }
 
-/** Whether THIS login is signed in now: another one of the same tool that works is another plan. */
-/** A login of this tool is switched on and works already: the sign-in is not prepared for it. */
+/**
+ * A login of this tool is switched on and works already: the sign-in is not prepared for it. One the machine is just checking counts too:
+ * it is looked at right after every sign-in, and a second sign-in beside a login that works is worse than a press.
+ */
 export const hasWorkingLogin = async (client: Client, tool: ExpressTool): Promise<boolean> =>
   (await loginsOf(client)).some(
-    login =>
-      login.harness === tool &&
-      login.disabled === undefined &&
-      (login.status.word === 'ready' || login.status.word === 'refresh_due'),
+    login => login.harness === tool && login.disabled === undefined && login.status.word !== 'needs_sign_in',
   );
 
+/** Whether a saved login is there. THROWS while the machine is still checking it: nobody knows yet, which is not "not there". */
+export async function isSaved(client: Client, id: string): Promise<boolean> {
+  const login = (await loginsOf(client)).find(item => item.id === id);
+  if (login?.status.word === 'checking')
+    throw new Error('This computer is still checking that login. Try again in a moment.');
+  return login !== undefined && login.status.word !== 'needs_sign_in';
+}
+
+/** Whether THIS login is signed in now: another one of the same tool that works is another plan. */
 export const signedIn = async (client: Client, id: string): Promise<boolean> =>
   (await loginsOf(client)).some(
     login => login.id === id && (login.status.word === 'ready' || login.status.word === 'refresh_due'),
