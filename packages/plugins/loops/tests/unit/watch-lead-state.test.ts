@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { leadAliveOf, leadModeOf, leadWallsOf } from '../../daemon/lib/watch/lead-state.ts';
+import { leadAliveOf, leadModeOf, leadWallsOf, lineageHolds } from '../../daemon/lib/watch/lead-state.ts';
 
 const lead = 'oak' as FerretId;
 const command = { probe: { kind: 'command', target: 'true', timeoutSec: 10 } } as const;
@@ -172,5 +172,39 @@ describe('the walls of the runtime of a lead: where a check the daemon spawns ru
     expect(await wallsOf({ record: {}, catalog: codex('skip') })).toBe('unknown');
     expect(await wallsOf({ record: { runtime: 'rt' }, catalog: undefined })).toBe('unknown');
     expect(await wallsOf({ record: { runtime: 'other' }, catalog: codex('skip') })).toBe('unknown');
+  });
+});
+
+describe('what cannot be read is not known', () => {
+  test('a ferret record that cannot be read leaves the walls unknown, never open', async () => {
+    const walls = leadWallsOf(
+      {
+        get: async () => {
+          throw new Error('the Ferrets plugin is not running');
+        },
+      },
+      () => ({ catalog: async () => [] }) as never,
+    );
+    expect(await walls(lead)).toBe('unknown');
+  });
+});
+
+describe('who holds a task: the ferret, or one it started, however far down', () => {
+  const parents: Record<string, string> = { c: 'b', b: 'a' };
+  const parentOf = async (id: string) => parents[id];
+
+  test('the holder itself, or a ferret below it, counts; another does not', async () => {
+    expect(await lineageHolds(['a'], 'a', parentOf)).toBe(true);
+    expect(await lineageHolds(['c'], 'a', parentOf)).toBe(true);
+    expect(await lineageHolds([null, undefined, 'c'], 'b', parentOf)).toBe(true);
+    expect(await lineageHolds(['a'], 'c', parentOf)).toBe(false);
+    expect(await lineageHolds([null, undefined], 'a', parentOf)).toBe(false);
+  });
+
+  test('a chain longer than the bound is no lineage', async () => {
+    const chain = async (id: string) => (id === 'top' ? undefined : String(Number(id) + 1));
+    const start = String(0);
+    expect(await lineageHolds([start], String(16), chain)).toBe(true);
+    expect(await lineageHolds([start], String(17), chain)).toBe(false);
   });
 });

@@ -83,3 +83,22 @@ export const leadWallsOf =
       return 'unknown';
     }
   };
+
+/** How many steps up the lineage of a ferret are followed: a chain longer than this is no lineage. */
+const MAX_LINEAGE_DEPTH = 16;
+
+/** Whether this ferret IS one of the holders or started one of them, however far down within {@link MAX_LINEAGE_DEPTH}: `parentOf` names who started a ferret. */
+export const lineageHolds = async (
+  holders: readonly (string | null | undefined)[],
+  ferret: string,
+  parentOf: (id: string) => Promise<string | undefined>,
+): Promise<boolean> => {
+  for (const holder of holders) {
+    let current: string | undefined = holder ?? undefined;
+    for (let depth = 0; current !== undefined && depth <= MAX_LINEAGE_DEPTH; depth += 1) {
+      if (current === ferret) return true;
+      current = await parentOf(current);
+    }
+  }
+  return false;
+};
