@@ -7,8 +7,7 @@ import { likenessTo, type NearText, nearItems, type Quoting } from '../../../dae
 
 const text = (title: string, ask: string, said = ''): Quoting => ({ title, ask, said });
 const told = (one: NearText, other: NearText): boolean =>
-  nearItems({ ...one, from: 'birch', card: undefined }, [{ ...other, id: 'A8', from: 'amber', card: undefined }])
-    .length > 0;
+  nearItems({ ...one, card: undefined }, [{ ...other, id: 'A8', card: undefined }]).length > 0;
 const near = (one: Quoting, other: Quoting): number => Number(likenessTo(one)(other).toFixed(2));
 
 type Words = readonly [title: string, ask: string, said: string];
