@@ -1428,6 +1428,7 @@ export class DaemonClient {
    * `relay-carrier.ts`): a request whose caller stopped waiting (its deadline, an unmount, a step skipped) gets its refusal back as
    * "not confirmed" rather than staying parked behind a prompt nobody is going to answer for it. The handler is told the signal too: a
    * STEP-UP prompt lets that request leave and closes when none is left; the unlock's list of locked machines keeps its entry.
+   * A send limit that aborts a request leaves the step-up prompt the same way; the unlock keeps its window (it is given no signal).
    */
   async #confirm(need: PasskeyNeed, origin: PromptOrigin, signal?: AbortSignal): Promise<boolean> {
     const passkey = this.#passkey;
