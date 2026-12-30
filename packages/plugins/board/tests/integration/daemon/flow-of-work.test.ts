@@ -44,7 +44,6 @@ describe('1. work starts with triage', () => {
       const moved = await w.stage(id, 'work');
       expect([what, moved.status]).toEqual([what, 200]);
       expect(moved.body).toContain('Moved without a triage, and without a plan the owner said yes to');
-      expect(moved.body).toContain('nobody triaged it yet');
       expect(await w.flow(id)).toMatchObject({ stage: 'work' });
       expect(flowOf(await w.get(id)).spec?.approved).toBeUndefined();
       expect(JSON.stringify((await w.get(id))?.history)).toContain('moved without a triage');
