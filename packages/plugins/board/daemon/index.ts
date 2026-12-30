@@ -530,9 +530,9 @@ export default implementDaemon(manifest, {
       },
       subscribers: {
         // Anything about the machine's asks changed: the tasks' asks are read once more, then kept until the next change.
-        'asks.v2.changed': () => {
-          world.asksChanged();
+        'asks.v2.changed': async ({ ask }) => {
           needsRead.asksChanged();
+          await world.asksChanged(ask);
         },
         // Something of another plugin began to work on a task: the topic the task hangs on is brought back if it was archived.
         'board.task-work-started': async started => {
