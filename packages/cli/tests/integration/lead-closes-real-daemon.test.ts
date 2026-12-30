@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
- * A LEAD CLOSES AN ITEM OF ITS HELPER, end to end and offline, with the REAL `fy` against a REAL `fyd`: the lead above puts a helper's item away with a
+ * A LEAD CLOSES AN ITEM OF THE FERRET IT STARTED, end to end and offline, with the REAL `fy` against a REAL `fyd`: the lead above puts a helper's item away with a
  * note and it leaves the helper's list; every other ferret is refused with the sentence of the rule, and the item is left as it was.
  */
 setDefaultTimeout(180_000);
@@ -20,7 +20,7 @@ beforeAll(async () => {
   daemon = await bootRealDaemon(
     [
       { id: 'fx-reed', mode: 'auto', project: HARBOUR },
-      { id: 'fx-moss', mode: 'auto', project: HARBOUR, parent: 'fx-reed' },
+      { id: 'fx-moss', mode: 'auto', project: HARBOUR, parent: 'fx-reed', role: 'lead' },
       { id: 'fx-fern', mode: 'auto', project: HARBOUR, parent: 'fx-reed' },
       { id: 'fx-sage', mode: 'auto', project: HARBOUR },
     ],
