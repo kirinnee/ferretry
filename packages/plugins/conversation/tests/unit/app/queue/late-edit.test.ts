@@ -1,12 +1,15 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { DaemonDraftStore } from '../../../../app/composer/drafts.ts';
 import { showBox } from '../../../../app/composer/instant-send.ts';
-import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
+import { late } from '../../../../app/composer/late-words.ts';
+import { daemonConnection, daemonFerretKey, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { savingLate, wordsToBox } from '../../../../app/queue/late-edit.ts';
 import { QueueActionError } from '../../../../app/queue/send-queue.ts';
 
 const row = { daemonId: 'd-late', ferretId: 's-late' };
 const scope = daemonFerretScope(daemonConnection(row.daemonId), row.ferretId);
+afterEach(() => late.clear());
+
 /** A store over a page's own storage, as the browser's is. */
 const deviceStore = (): DaemonDraftStore => {
   const held = new Map<string, string>();
@@ -42,10 +45,15 @@ describe('an edit that comes too late', () => {
     expect(await savingLate(async () => 'saved', never)).toBe('saved');
   });
 
-  test('the words are kept on this device for a box that is not on screen, and stand in front of what a box on screen holds', () => {
+  test('the words are kept on this device for a box that is not on screen, and stand behind what is there, never over it', () => {
     const store = deviceStore();
     expect(wordsToBox(row, 'new words', store)).toBe(true);
     expect(store.load(scope)).toBe('new words');
+    // Remembered until the box has met the machine's draft, which could win over words that were only saved.
+    expect(late.get(daemonFerretKey(scope))?.words).toBe('new words');
+    store.save(scope, 'a text begun earlier');
+    expect(wordsToBox(row, 'more words', store)).toBe(true);
+    expect(store.load(scope)).toBe('a text begun earlier\n\nmore words');
 
     let shown = 'half a message';
     const gone = showBox(scope, {
@@ -56,7 +64,7 @@ describe('an edit that comes too late', () => {
     });
     expect(wordsToBox(row, 'other words', store)).toBe(true);
     gone();
-    expect(shown).toBe('other words\nhalf a message');
+    expect(shown).toBe('half a message\n\nother words');
     expect(store.load(scope)).toBe(shown);
   });
 

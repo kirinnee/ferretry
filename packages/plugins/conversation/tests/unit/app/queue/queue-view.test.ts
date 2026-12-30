@@ -18,6 +18,9 @@ import {
   waitingCountLine,
   queueSections,
   queueGroups,
+  LEFT_WHY,
+  withOpenRows,
+  waitingCount,
 } from '../../../../app/queue/queue-view.ts';
 import type { OutboxEntry } from '../../../../app/composer/send-outbox.ts';
 /** A message as a test spells it: plain strings for its instants (the helper casts). */
@@ -286,6 +289,39 @@ describe('delivery order and the next message', () => {
     const human = queueRowOf('d', 's', 'f', message({ sender: 'human' }));
     expect(fromLabel(human)).toBe('You');
     expect(human.origin).toBe('owner');
+  });
+});
+
+describe('withOpenRows (a row in somebody’s hands stays where it is)', () => {
+  const rowsOf = (...messages: QueuedMessage[]) => ferretRows('d1', 's1', 'Casen', messages, []);
+  const waiting = [message({ id: 'a' }), message({ id: 'b' })];
+
+  test('nothing held, nothing changed', () => {
+    const rows = rowsOf(...waiting);
+    expect(withOpenRows(rows, [])).toBe(rows);
+  });
+
+  test('one that is typed or no longer listed keeps its place among the waiting, says that it left and is not counted', () => {
+    const [, held] = rowsOf(...waiting);
+    for (const now of [
+      rowsOf(message({ id: 'a' }), message({ id: 'b', state: 'read' })),
+      rowsOf(message({ id: 'a' })),
+    ]) {
+      const rows = withOpenRows(now, [held!]);
+      const inbox = queueSections(rows).inbox;
+      expect(inbox.map(row => row.id)).toEqual(['a', 'b']);
+      expect(inbox[1]).toMatchObject({ text: held!.text, why: LEFT_WHY, left: true, editable: false });
+      expect(waitingCount(rows)).toBe(1);
+      expect(nextRowId(rows)).toBe('a');
+    }
+  });
+
+  test('one that went from this device to the machine stays in the section it was taken up in, and still waits', () => {
+    const [now] = rowsOf(message({ id: 'a' }));
+    const sections = queueSections(withOpenRows([now!], [{ ...now!, state: 'saved' }]));
+    expect(sections.outbox.map(row => row.id)).toEqual(['a']);
+    expect(sections.inbox).toEqual([]);
+    expect(sections.outbox[0]?.left).toBeUndefined();
   });
 });
 

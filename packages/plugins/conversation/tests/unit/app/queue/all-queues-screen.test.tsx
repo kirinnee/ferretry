@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
 import { ensureDom, RouterProvider, render, runAsync, settleUntil } from '@ferretry/app/testing';
+import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { ferretSummary } from '@ferretry/core-ferrets/contract/testing';
+import { QueueChanged } from '@ferretry/core-mailbox/contract';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { showBox } from '../../../../app/composer/instant-send.ts';
+import { late } from '../../../../app/composer/late-words.ts';
 import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { MemoryOutboxBackend } from '../../../../app/composer/send-outbox.ts';
 import {
@@ -12,6 +15,7 @@ import {
   SendOutboxProvider,
 } from '../../../../app/composer/send-outbox-wiring.ts';
 import { AllQueuesScreen } from '../../../../app/queue/all-queues-screen.tsx';
+import { LEFT_WHY } from '../../../../app/queue/queue-view.ts';
 import { type FakeClient, fakeClient } from '../../../support/app/fake-client.ts';
 import { withClient } from '../../../support/app/client.tsx';
 
@@ -30,6 +34,7 @@ afterEach(() => {
   mounted = undefined;
   for (const each of outboxes) each.stop();
   outboxes = [];
+  late.clear();
 });
 
 const text = (node: ReactTestInstance): string =>
@@ -215,6 +220,29 @@ describe('AllQueuesScreen', () => {
     await settleUntil(() => shown.f2 !== '', 'the words are back', runAsync);
     for (const each of gone) each();
     expect(shown).toEqual({ f1: '', f2: 'better words' });
+  });
+
+  test('an open editor keeps its card when its ferret has nothing waiting any more, and when the ferret is gone', async () => {
+    const queues: Record<string, unknown> = { f2: { messages: [queued('q2', 'for mira')] } };
+    const client = daemon(queues);
+    open(client);
+    await read();
+    await press('q2', 'Edit');
+    const area = () => mounted!.root.findByProps({ 'data-queue-row': 'q2' }).findByType('textarea');
+    await runAsync(async () => area().props.onChange({ target: { value: 'better words' } }));
+    queues['f2'] = { messages: [{ ...queued('q2', 'for mira'), state: 'read' }] };
+    await runAsync(async () => client.emit(QueueChanged.name, { ferret: 'f2' }));
+    await settleUntil(() => page().includes(LEFT_WHY), 'the row says that it left', runAsync);
+    expect(area().props.value).toBe('better words');
+    expect(page()).toContain('nothing is waiting');
+
+    client.on(LIST, () => []);
+    await runAsync(async () => client.emit(FerretsChanged.name, {}));
+    await runAsync(async () => undefined);
+    expect(rowIds()).toEqual(['q2']);
+    expect(area().props.value).toBe('better words');
+    await press('q2', 'Keep as is');
+    expect(rowIds()).toEqual([]);
   });
 
   test('Send again on a message nobody is sure of forces that very send, on its own ferret', async () => {

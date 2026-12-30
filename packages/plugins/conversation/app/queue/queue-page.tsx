@@ -37,6 +37,8 @@ import {
   searchTerm,
   TURN_ENDS_COPY,
   waitingCountLine,
+  waitingCount,
+  withOpenRows,
 } from './queue-view.ts';
 import {
   type QueueHistory,
@@ -46,6 +48,7 @@ import {
   refreshQueueHistory,
 } from './send-queue.ts';
 import { isTooLate, savingLate, wordsToBox } from './late-edit.ts';
+import { useOpenRows } from './open-rows.ts';
 import { QueueProse } from './queue-prose.tsx';
 import { QueueNoMatch, QueueSearch, QueueSearchStatus } from './queue-search.tsx';
 import './queue-page.css';
@@ -92,6 +95,8 @@ export interface QueueRowHandlers {
   /** `text` is the whole message; `words` are the person's own in it, when they changed them. */
   readonly edit: (row: QueueRow, text: string, words?: string) => Promise<void>;
   readonly cancel: (row: QueueRow) => Promise<void>;
+  /** Told while a row's editor is open or it has something to say, so the page keeps it (`open-rows.ts`). */
+  readonly hold?: (row: QueueRow, open: boolean) => void;
   /** Sends a message nothing proves arrived once more, after its warning; only the All-queues page lists such a message. */
   readonly sendAgain?: (row: QueueRow) => Promise<void>;
 }
@@ -234,6 +239,13 @@ function QueueRowView({
     },
     { describeError: cause => (cause instanceof Error ? cause.message : 'That did not work.') },
   );
+  const { hold } = handlers;
+  const inHand = editing || pending || note !== null;
+  const rowNow = useRef(row);
+  rowNow.current = row;
+  useEffect(() => {
+    hold?.(rowNow.current, inHand);
+  }, [hold, inHand]);
   return (
     <li
       className="fy-queue-row"
@@ -321,6 +333,14 @@ function QueueRowView({
           {note}
         </p>
       )}
+      {row.left === true && note !== null && !editing ? (
+        <div className="fy-queue-actions">
+          {/* The row is here only for what it says: read, it goes. */}
+          <button className="fy-queue-action" onClick={() => void act(async () => undefined)} type="button">
+            OK
+          </button>
+        </div>
+      ) : null}
       {row.resendable === true && sendAgain !== undefined && !resent ? (
         <QueueResend
           onSend={async () => {
@@ -435,7 +455,7 @@ export function QueuePageView({
   const matched = shown.some(group => rowsOf(group).length > 0);
   const canSearch = groups.some(group => group.rows.length > 0);
   const loadOlder = onLoadOlder;
-  const waiting = groups.reduce((sum, group) => sum + group.rows.filter(isWaitingRow).length, 0);
+  const waiting = groups.reduce((sum, group) => sum + waitingCount(group.rows), 0);
   const incomplete = error !== undefined || groups.some(group => group.unread !== undefined);
   const countLine = !incomplete
     ? waitingCountLine(waiting)
@@ -520,7 +540,7 @@ export function QueuePageView({
                     {showMachine ? <span className="fy-queue-machine">{group.machine}</span> : null}
                     <GroupNextSend group={group} now={now} />
                     {shown.length > 1 && group.unread === undefined ? (
-                      <span className="fy-queue-group-count">{`${group.rows.filter(isWaitingRow).length} waiting`}</span>
+                      <span className="fy-queue-group-count">{`${waitingCount(group.rows)} waiting`}</span>
                     ) : null}
                   </h2>
                   {group.unread === undefined ? null : (
@@ -591,7 +611,7 @@ function QueueSection({
       <h2 className="fy-queue-group-head">
         <span className="fy-queue-section-title">{title}</span>
         <span className="fy-queue-group-count" data-queue-section-count="">
-          {rows.length}
+          {waitingCount(rows)}
         </span>
         <span className="sr-only"> waiting</span>
       </h2>
@@ -695,6 +715,7 @@ function QueuePage({
   const [unread, setUnread] = useState(false);
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick(value => value + 1), []);
+  const open = useOpenRows();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `tick` re-reads after an edit or cancel.
   useEffect(() => {
@@ -735,8 +756,11 @@ function QueuePage({
   }, [client, ferretId, tick]);
 
   const sections = useMemo(
-    () => queueSections(ferretRows(daemon, ferretId, ferretId, queue?.messages ?? [], outbox)),
-    [daemon, ferretId, outbox, queue],
+    () =>
+      queueSections(
+        withOpenRows(ferretRows(daemon, ferretId, ferretId, queue?.messages ?? [], outbox), open.rows.values()),
+      ),
+    [daemon, ferretId, open.rows, outbox, queue],
   );
 
   const handlers = useMemo<QueueRowHandlers>(() => {
@@ -751,8 +775,9 @@ function QueuePage({
       cancel: async row => {
         await actions.cancel({ sendId: row.id });
       },
+      hold: open.hold,
     };
-  }, [client, ferretId, outboxStore, refresh]);
+  }, [client, ferretId, open.hold, outboxStore, refresh]);
 
   return <QueueTabView handlers={handlers} inboxUnread={unread} loading={loading} sections={sections} />;
 }

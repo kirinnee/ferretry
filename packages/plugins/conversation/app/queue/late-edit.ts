@@ -1,10 +1,10 @@
 /**
  * AN EDIT THAT COMES TOO LATE. The ferret has the message already, or the queue no longer has it: the first words stand, and the
- * new ones would be gone with the editor. They go back into the message box instead, by the road a refused message takes
- * (`giveWordsBack`: in front of what stands there, never over it, and saved on this device at once), and the person reads it.
+ * new ones would be gone with the editor. They go back into the message box instead, never over what stands there and saved on this
+ * device at once: in the chat by the road a refused message takes (`giveWordsBack`), on a queue page by {@link wordsToBox}.
  */
 import { type DaemonDraftStore, documentDraftStore } from '../composer/drafts.ts';
-import { giveWordsBack } from '../composer/instant-send.ts';
+import { keepWords } from '../composer/keep-words.ts';
 import { daemonConnection, daemonFerretScope } from '../composer/seam.ts';
 import { QueueActionError } from './send-queue.ts';
 
@@ -35,13 +35,16 @@ export const savingLate = async <Result>(save: () => Promise<Result>, giveBack: 
   }
 };
 
-/** The Queue pages' way: into the message box of the ferret the row is for, on screen or not. */
+/**
+ * The Queue pages' way, where no box is on screen as a rule: behind the unsent words of the ferret the row is for, a blank line between,
+ * and remembered until its box has met the machine's draft, which could win over words that were only saved (`keep-words.ts`).
+ */
 export const wordsToBox = (
   row: { readonly daemonId: string; readonly ferretId: string },
   words: string | undefined,
-  store: Pick<DaemonDraftStore, 'load' | 'save' | 'clear'> = documentDraftStore,
+  store: Pick<DaemonDraftStore, 'load' | 'save'> = documentDraftStore,
 ): boolean => {
   if (words === undefined || words === '') return false;
-  giveWordsBack(store, daemonFerretScope(daemonConnection(row.daemonId), row.ferretId), words);
+  keepWords(store, daemonFerretScope(daemonConnection(row.daemonId), row.ferretId), words, true);
   return true;
 };
