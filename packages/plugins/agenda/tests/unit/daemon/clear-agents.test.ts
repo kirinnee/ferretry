@@ -32,6 +32,8 @@ const build = (options: { readonly refuse?: readonly string[]; readonly unreadab
     note: string | undefined;
     requestId: string;
     by: string | undefined;
+    /** Said only when the ferret was stopped: an ask another ferret's question stands with was not judged by itself. */
+    withItsFerret?: true;
   }> = [];
   const unreadable = new Set(options.unreadable ?? []);
   // The clearer reads and closes through Agenda's own view; a test may refuse one dismissal or one board read.
@@ -49,6 +51,7 @@ const build = (options: { readonly refuse?: readonly string[]; readonly unreadab
         note: input.note,
         requestId: String(meta.requestId),
         by: meta.by,
+        ...(input.withItsFerret === undefined ? {} : { withItsFerret: true as const }),
       });
     },
   };
@@ -164,7 +167,7 @@ describe('AgendaAgentClearer', () => {
         ferrets: 1,
       });
       expect(world.closed).toEqual([
-        { id: 'A1', reason: 'dismissed', note: NOTE, requestId: 'agenda.stopped:A1', by: 'device:d1' },
+        { id: 'A1', reason: 'dismissed', note: NOTE, requestId: 'agenda.stopped:A1', by: 'device:d1', withItsFerret: true },
       ]);
       expect(await openOn(world, 'lead')).toEqual(['A2']);
       expect(await openOn(world, 'other')).toEqual(['A3']);
