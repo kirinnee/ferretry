@@ -1,0 +1,37 @@
+name: TinyASR, a first look, one try
+on:
+  push:
+    branches: ['nixreal/voice-tiny-*']
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [ubuntu-24.04]
+    name: ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash --noprofile --norc {0}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: Build both, look at both
+        run: |
+          echo "bun $(bun --version) $(rustc --version) $(nproc) processors"; grep -m1 "model name" /proc/cpuinfo
+          git init -q tinyasr; cd tinyasr; git remote add origin https://github.com/dkaraush/tinyasr.git; timeout 120 git fetch -q --depth 1 --filter=blob:none origin c2e03f26442ab2e4b9e14c3919a85eede2f86d84; git sparse-checkout set --no-cone '/*' '!/checkpoints' '!/models/*' '/models/en-ru-uk.tzf.gz' '/models/en-es-it-pt.tzf.gz' '/models/silero_vad.onnx.gz'; timeout 200 git checkout -q FETCH_HEAD; git rev-parse HEAD; find . -name build.rs | grep -v target; cat models/en-ru-uk.tzf.gz | sha256sum
+          RUSTFLAGS="--print=native-static-libs" timeout 500 cargo rustc --release --features c-api --lib --crate-type cdylib --offline 2>&1 | tail -3; ls -la target/release/*.so
+          rustup target add wasm32-unknown-unknown 2>&1 | tail -1; (cd web/wasm && RUSTFLAGS="-C target-feature=+simd128" timeout 500 cargo build --release --target wasm32-unknown-unknown 2>&1 | tail -2); ls -la web/wasm/target/wasm32-unknown-unknown/release/*.wasm web/tinyasr.wasm
+          nm -D --undefined-only target/release/libtinyasr.so | awk '{print $NF}' | sed 's/@.*//' | sort | tr '\n' ' ' | cut -c1-3000 | sed 's/^/NEEDS|/'; echo; ldd target/release/libtinyasr.so
+          for f in en-ru-uk.tzf en-es-it-pt.tzf silero_vad.onnx; do gunzip -k models/$f.gz; done; cd ..
+          export TINY_SO=$PWD/tinyasr/target/release/libtinyasr.so TINY_WASM=$PWD/tinyasr/web/wasm/target/wasm32-unknown-unknown/release/tinyasr_web.wasm TINY_MODELS=$PWD/tinyasr/models TINY_CLIP=$(find packages/plugins/voice/tests -name clip-5s.wav | head -1)
+          for k in native wasm; do timeout 100 bun tiny-first/pad.ts $k 2>&1 | cut -c1-420; done
+          export TINY_WANT="$(timeout 60 bun tiny-first/break-one.ts native asr none 0)"; echo "WANT $TINY_WANT"
+          sudo systemd-run --scope --quiet -p MemoryMax=6G -p MemorySwapMax=0 --uid=$(id -u) env PATH="$PATH" HOME="$HOME" TINY_SO="$TINY_SO" TINY_WASM="$TINY_WASM" TINY_MODELS="$TINY_MODELS" TINY_CLIP="$TINY_CLIP" TINY_WANT="$TINY_WANT" timeout 540 "$(command -v bun)" tiny-first/break.ts; true

@@ -1,0 +1,6 @@
+/** The same sentence with more and more silence behind it: does the whole pass write anything? */
+import { open, pcmOf } from './tiny.ts';
+const M = process.env.TINY_MODELS ?? '', kind = process.argv[2] ?? 'native'; const read = async (n: string) => new Uint8Array(await Bun.file(M + '/' + n).arrayBuffer()); const tiny = await open(kind); const no = tiny.load(await read('en-ru-uk.tzf'), await read('silero_vad.onnx')); if (no !== undefined) throw new Error(no);
+const clip = await pcmOf(process.env.TINY_CLIP ?? ''); let last = clip.length; while (last > 0 && Math.abs(clip[last - 1] ?? 0) < 0.01) last -= 1; console.log('PAD|' + kind + '|the clip is ' + (clip.length / 16000).toFixed(2) + ' s, its last loud sample at ' + (last / 16000).toFixed(2) + ' s');
+for (const end of [clip.length, last]) for (const pad of [0, 0.1, 0.24, 0.5, 0.8, 1.2, 2]) { const pcm = new Float32Array(end + Math.round(pad * 16000)); pcm.set(clip.subarray(0, end)); const live = kind === 'native' ? tiny.live(pcm, 'en', 100).text : '-'; console.log('PAD|' + kind + '|' + (end === last ? 'cut at the last sound' : 'whole clip') + ' + ' + pad + ' s|whole beam 0: "' + tiny.whole(pcm, 'en') + '"|beam 1: "' + tiny.whole(pcm, 'en', 1) + '"|live: "' + live + '"'); }
+process.exit(0);
