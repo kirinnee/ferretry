@@ -42,7 +42,7 @@ async function lookAt(
     sql: `SELECT min(a.id) AS id, a.from_ferret AS from_ferret
             FROM ask_objects c INDEXED BY ask_objects_topic JOIN asks a ON a.id = c.ask_id
            WHERE c.topic_id = ? AND a.kind = 'agenda' AND a.state = 'open' AND a.from_ferret IS NOT NULL AND a.from_ferret <> ?
-           GROUP BY a.from_ferret ORDER BY min(a.id)`,
+           GROUP BY a.from_ferret ORDER BY min(a.id) LIMIT 200`,
     params: [topic, by],
   });
   const mine: string[] = lead === undefined || lead === by ? [by] : [by, lead];
