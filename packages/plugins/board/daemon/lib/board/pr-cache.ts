@@ -25,7 +25,6 @@ import {
 } from '../../../contract/index.ts';
 import { type TaskContext, requireStanding, withEvent } from './task-actions.ts';
 import type { PrAlertReason } from './notice-route.ts';
-import { chainOf, heldInNew } from '../work/triage-first.ts';
 import { prHistory, provisionalPr, reassociation, samePr, staleRelink } from '../../../contract/pr-selection.ts';
 
 /**
@@ -64,8 +63,6 @@ export interface PrObservation {
 
 /** One poll's worth of facts for one task. */
 export interface PrUpdate {
-  /** The task has a merge the watcher saw for the first time since it started: only such a one is worth a word to its ferret. */
-  readonly newMerge?: true;
   /** PRs to link because a rule matched them, each with the rule's words. Already linked ones are skipped. */
   readonly link: readonly { readonly url: string; readonly because: string }[];
   readonly observed: readonly PrObservation[];
@@ -83,8 +80,6 @@ export interface PrUpdateOutcome {
   /** The task as written, or `null` when the poll changed nothing on it. */
   readonly task: Task | null;
   readonly nudges: readonly PrNudge[];
-  /** Set by the Work wiring: the task is a make task at `work` merged and green, and its spec does not ask for the automatic build. */
-  readonly declinedBuild?: true;
   /** Set by the service: the write moved something the clash queue judges (`queueMoved`), so the queue is owed a settle. */
   readonly queueMoved?: true;
 }
@@ -94,7 +89,7 @@ export interface PrUpdateOutcome {
  * takes): write one task's update, and settle the queue. Nothing else on the board can interleave between the calls.
  */
 export interface PrBatch {
-  /** One task's update; `cacheOnly` caches what GitHub said and moves no stage (the build waits for a settled queue). It never settles by itself. */
+  /** One task's update; `cacheOnly` caches what GitHub said and ends no task (a kept done waits for a settled queue). It never settles by itself. */
   recordPullRequests(
     id: TaskId,
     update: PrUpdate,
@@ -128,8 +123,6 @@ interface LinkChange {
   readonly link: PrLink;
   readonly closedUnmerged: boolean;
   readonly turnedRed: boolean;
-  /** The PR merged on this poll. */
-  readonly newlyMerged: boolean;
 }
 
 const factsDiffer = (before: PrLink, after: PrLink): boolean =>
@@ -221,7 +214,6 @@ const nextLink = (pr: PrLink, update: PrUpdate, now: string): LinkChange => {
     link,
     closedUnmerged: link.state === 'closed' && pr.state !== 'closed',
     turnedRed: link.state === 'open' && link.checks === 'failing' && pr.checks !== 'failing',
-    newlyMerged: link.state === 'merged' && pr.state !== 'merged',
   };
 };
 
@@ -313,20 +305,6 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
       nudges.push({
         reason: 'closed-unmerged',
         message: `${ref} ${name} was closed without merging. Reopen it, link its replacement, or drop the task.`,
-      });
-    }
-    // A task still in Triage (his ask nobody triaged, a task held under it, or one waiting for its spec and his yes): a merge moves
-    // nothing there, so the ferret (or its lead) is told, never left in silence.
-    const held = change.newlyMerged
-      ? heldInNew(
-          next,
-          chainOf(next, id => context.index.get({ id })),
-        )
-      : undefined;
-    if (held !== undefined) {
-      nudges.push({
-        reason: 'merged-held',
-        message: `${ref} ${name} merged, but ${ref} ${next.work.stage === 'spec' ? 'has no plan yet' : 'is still in Triage'}, so nothing moves it. ${held.sentence}`,
       });
     }
     if (change.turnedRed) {

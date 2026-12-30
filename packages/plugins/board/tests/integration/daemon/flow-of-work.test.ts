@@ -24,12 +24,8 @@ beforeAll(openHome);
 afterAll(closeHome);
 
 describe('1. work starts with triage', () => {
-  test('a hand-over of a task nobody triaged is refused with the command and writes nothing; its lead’s move to work goes through and says what is missing', async () => {
+  test('a lead’s hand-over of a task nobody triaged goes through, and so does its move to work, which says what is missing', async () => {
     const w = await world();
-    const handed = async (id: string): Promise<string> => {
-      const said = await w.admits({ by: 'ferret', parent: 'f1', card: id });
-      return said.allow ? 'it was admitted' : (said.reason ?? '');
-    };
     const wish = await w.wish('Garden water', 'Why is the water late?');
     const own = await w.own('Gate paint', 'The gate is grey');
     for (const [what, id] of [
@@ -37,14 +33,11 @@ describe('1. work starts with triage', () => {
       ['its own task', own],
     ] as const) {
       const before = await w.get(id);
-      expect(`${what} handed over: ${await handed(id)}`).toStartWith(
-        `${what} handed over: &${id} is not triaged yet, and work starts with triage: run \`${TRIAGE_COMMAND(id)}\`, then go on`,
-      );
+      expect([what, await w.admits({ by: 'ferret', parent: 'f1', card: id })]).toEqual([what, { allow: true }]);
       expect(await w.get(id)).toEqual(before as Stored);
       const moved = await w.stage(id, 'work');
       expect([what, moved.status]).toEqual([what, 200]);
       expect(moved.body).toContain('Moved without a triage, and without a plan the owner said yes to');
-      expect(moved.body).toContain('nobody triaged it yet');
       expect(await w.flow(id)).toMatchObject({ stage: 'work' });
       expect(flowOf(await w.get(id)).spec?.approved).toBeUndefined();
       expect(JSON.stringify((await w.get(id))?.history)).toContain('moved without a triage');
@@ -52,10 +45,22 @@ describe('1. work starts with triage', () => {
     await w.host.stop();
   });
 
-  test('the printed command of a hand-over, typed as it is printed, triages the task, and it is at work', async () => {
+  test('the printed command after a hand-over, typed as it is printed, triages the task, and it is at work', async () => {
     const w = await world();
-    const said = async (card: string): Promise<string> =>
-      (await w.admits({ by: 'ferret', parent: 'f1', card })).reason ?? '';
+    const rules = w.contribution('ferret.work-rule') as readonly {
+      readonly item: { note(ferret: string): Promise<string | undefined> };
+    }[];
+    let starts = 0;
+    const said = async (card: string): Promise<string> => {
+      starts += 1;
+      await w.started(`n${String(starts)}`, { by: 'ferret', parent: 'f1', card, brief: 'Go on with it' });
+      const words = await Promise.all(rules.map(async rule => await rule.item.note('f1')));
+      const line = words.find(each => each?.includes('started on') === true) ?? '';
+      expect(line).toContain(
+        `is not triaged yet, and work starts with triage: run \`${TRIAGE_COMMAND(card)}\`, then go on`,
+      );
+      return line;
+    };
     const id = await w.wish('Garden water', 'Why is the water late?');
     await typed(w, commandIn(await said(id), DISCOVERY));
     expect(await w.flow(id)).toMatchObject({ kind: 'find-out', stage: 'work' });
@@ -88,17 +93,14 @@ describe('1. work starts with triage', () => {
     await w.host.stop();
   });
 
-  test('the claim or move of a helper is refused too: it reads that its lead triages, and no command it may not run', async () => {
+  test('the claim of a helper is refused too: it reads that its lead triages, and no command it may not run; a move of it is its lead’s', async () => {
     const w = await world();
     const top = await w.own('Garden water', 'The water is late');
     const id = await w.own('Read the clock', 'Read the clock', { parent: { id: top }, assignee: 'h1' });
-    for (const attempt of [
-      await w.stage(id, 'work', 'ferret:h1'),
-      await w.send('ferret:h1', `/${top}`, { action: 'claim' }),
-    ])
-      expect(refused(attempt)).toMatch(
-        /^&F\d+ is not triaged yet: ask your lead to triage it\. Your own work goes on\.$/u,
-      );
+    expect(refused(await w.send('ferret:h1', `/${top}`, { action: 'claim' }))).toMatch(
+      /^&F\d+ is not triaged yet: ask your lead to triage it\. Your own work goes on\.$/u,
+    );
+    expect(refused(await w.stage(id, 'work', 'ferret:h1'))).toContain('tell your lead');
     refused(await w.triages(id, {}, 'ferret:h1'));
     expect((await w.flow(id)).triage).toBeUndefined();
     await w.host.stop();

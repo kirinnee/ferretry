@@ -1,12 +1,12 @@
 /**
- * A BUILT TASK AND THE OWNER'S AGENDA, over the real Asks (a real `asks.sqlite`, the real topics): an item about the task that still wants an answer keeps it out
- * of Done, a plain notice does not, and the move closes and answers nothing.
+ * A BUILT TASK AND THE OWNER'S AGENDA, over the real Asks (a real `asks.sqlite`, the real topics): while an item about the task still wants an answer its lead is
+ * not told that it is over, a plain notice holds nothing, and the look moves, closes and answers nothing.
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { type AsksApiV2, markOf } from '@ferretry/core-asks/contract/v2';
 import { TopicsService } from '../../../../../core/asks/daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
-import { type Task, type TaskId, workSpecOf } from '../../../contract/index.ts';
+import { type Task, workSpecOf } from '../../../contract/index.ts';
 import { askedAbout } from '../../../daemon/job-result-wiring.ts';
 import { WorkEnds } from '../../../daemon/lib/work/work-ends.ts';
 import { workTask } from '../../support/work.ts';
@@ -126,27 +126,25 @@ const world = (id: string) => {
     } as unknown as Task,
   };
   const warned: string[] = [];
+  const told: string[] = [];
   const ends = new WorkEnds({
-    now: () => NOW,
     tasks: async () => [state.task],
     get: async () => state.task,
     standing: async () => ({ kind: 'no-loop' }),
     waiting: async () => [],
     asked: askedAbout(view),
-    write: async (_id: TaskId, next) => {
-      state.task = next(state.task) ?? state.task;
-    },
+    over: async task => void told.push(task.id),
     warn: message => void warned.push(message),
   });
-  return { ends, warned, stage: () => state.task.work.stage };
+  return { ends, warned, told };
 };
 
-test('an item that wants an answer keeps the task at Built; the look answers and closes nothing; his answer lets it go on', async () => {
+test('an item that wants an answer keeps its lead from hearing of it; the look answers and closes nothing; his answer lets it go on', async () => {
   const w = world('F701');
   const item = await raise('F701', TRY_IT);
   await w.ends.tick();
   await w.ends.tick();
-  expect(w.stage()).toBe('built');
+  expect(w.told).toEqual([]);
   expect(await stateOf(item)).toBe('open');
 
   const read = await topics.readAgenda(item as never, { existing: false });
@@ -157,7 +155,7 @@ test('an item that wants an answer keeps the task at Built; the look answers and
     meta('host'),
   );
   await w.ends.tick();
-  expect(w.stage()).toBe('done');
+  expect(w.told).toEqual(['F701']);
   expect(w.warned).toEqual([]);
 });
 
@@ -172,7 +170,7 @@ test('an item he put on Later still waits for him, so it holds the task too', as
     meta('host'),
   );
   await w.ends.tick();
-  expect(w.stage()).toBe('built');
+  expect(w.told).toEqual([]);
   expect(w.warned).toEqual([]);
 });
 
@@ -181,7 +179,7 @@ test('a notice that asks nothing holds nothing, and stays open for him to read; 
   const notice = await raise('F702', { type: 'got-it' });
   const other = await raise('F703', TRY_IT);
   await w.ends.tick();
-  expect(w.stage()).toBe('done');
+  expect(w.told).toEqual(['F702']);
   expect([await stateOf(notice), await stateOf(other)]).toEqual(['open', 'open']);
   expect(w.warned).toEqual([]);
 });
@@ -233,7 +231,7 @@ for (const [task, tasks, way] of [
     const onItem = async () => (await topics.readAgenda(item as never, { existing: false }))?.hung;
     expect((await onItem())?.map(act => [act.id as string, act.state])).toEqual([[yes as string, 'open']]);
     await w.ends.tick();
-    expect(w.stage()).toBe('built');
+    expect(w.told).toEqual([]);
 
     const read = await topics.readAgenda(yes, { existing: false });
     await topics.answerAgenda(
@@ -243,7 +241,7 @@ for (const [task, tasks, way] of [
       meta('host'),
     );
     await w.ends.tick();
-    expect(w.stage()).toBe('done');
+    expect(w.told).toEqual([task]);
     expect(await stateOf(item)).toBe('open');
     expect(w.warned).toEqual([]);
   });
@@ -252,5 +250,5 @@ test('the same item with no yes on it holds nothing', async () => {
   const w = world('F706');
   await shows('F706');
   await w.ends.tick();
-  expect(w.stage()).toBe('done');
+  expect(w.told).toEqual(['F706']);
 });

@@ -9,7 +9,6 @@ import {
   type WorkAnswer,
   type WorkBlock,
 } from '../../../contract/index.ts';
-import { isQuick } from './quick-path.ts';
 
 /** The most answers kept beside the one a person's yes ended the Discovery with. */
 const LATER_KEPT = 5;
@@ -62,9 +61,3 @@ export const freshNext = (
   }
   return { fresh, said };
 };
-
-/** A Discovery that a plain "done" ends: its words are the answer. Without words it is not over, for nobody would know what was found. */
-export const doneWithWords = (task: Task, words: string | undefined, now: string, ferret: string): Task =>
-  isQuick(task) && task.work.kind === 'find-out' && task.work.stage === 'work'
-    ? { ...task, work: withAnswer(task.work, words, now, ferret) }
-    : task;

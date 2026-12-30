@@ -1,7 +1,6 @@
 /**
- * A ferret's governed `gh pr merge` against the REAL Board gate (E2E blocker 2): the stack wait a stacked task holds on the task
- * below it is read through Pulls' one merge-order reader into the runner, and refuses the merge until the lower PR has merged.
- * The same wait, made after consent was given but before the merge was dispatched, refuses at dispatch.
+ * A ferret's governed `gh pr merge` against the REAL Board gate: what the board says should merge first (a stack, a dependency) is read through Pulls' one
+ * merge-order reader into the runner, and stands in the answer of the merge. It holds no merge back; the owner's own "may ferrets merge" does.
  */
 import { describe, expect, test } from 'bun:test';
 import { GhRunAnswerSchema, START_RULES } from '../../../contract/index.ts';
@@ -141,66 +140,41 @@ function rig(
   return { merge, ran, dispatched, reads, events, audits, service };
 }
 
-describe('a ferret merge reads the board gate’s task waits through the one reader', () => {
-  test('the stacked top PR is refused, naming the task it waits on; nothing is dispatched or run', async () => {
+describe('a ferret’s merge says what the board has before it, and goes out', () => {
+  test('the stacked top PR merges, and its answer names the task it waits on', async () => {
     const store = new MemoryBoardStore([lowerTask(), stackedTask()]);
     const w = rig(store);
     expect((await w.service.mergeGate(prLink(2).url)).waits).toMatchObject([
       { card: { id: 'F2' }, on: { id: 'F1' }, until: 'stack-after' },
     ]);
 
-    expect(await w.merge(2)).toEqual({ refused: expect.stringContaining('&F2 waits on &F1 (stack-after)') });
-    expect(w.dispatched).toEqual([]);
-    expect(w.ran).toEqual([]);
-    expect(w.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'repo-order' } });
+    expect(await w.merge(2)).toEqual({
+      exitCode: 0,
+      stdout: 'merged',
+      stderr: expect.stringContaining('For you to know: on the board &F2 waits on &F1 (stack-after).'),
+    });
+    expect(w.ran).toHaveLength(1);
+    expect(w.audits.at(-1)).toMatchObject({ outcome: 'succeeded' });
   });
 
-  test('the lower PR is not held by the stack and merges; then the top is admitted', async () => {
+  test('nothing is said where nothing waits: the lower PR, and the top one once the lower is merged', async () => {
     const store = new MemoryBoardStore([lowerTask(), stackedTask()]);
     const w = rig(store);
-    expect(await w.merge(1)).toMatchObject({ exitCode: 0 });
-    expect(w.ran).toHaveLength(1);
-
+    expect(await w.merge(1)).toEqual({ exitCode: 0, stdout: 'merged', stderr: '' });
     store.cards.set('F1', lowerTask('merged') as never);
-    expect(await w.merge(2)).toMatchObject({ exitCode: 0 });
+    expect(await w.merge(2)).toEqual({ exitCode: 0, stdout: 'merged', stderr: '' });
     expect(w.ran).toHaveLength(2);
   });
 
-  test('a stack made after the first read, during consent, refuses at dispatch', async () => {
-    const store = new MemoryBoardStore([lowerTask(), { ...stackedTask(), dependsOn: [] }]);
-    const w = rig(store);
-    // The first read finds the PR free; the stack is stored right after it, before the dispatch boundary reads again.
-    const original = store.read.bind(store);
-    let stacked = false;
-    store.read = async scope => {
-      const answer = await original(scope);
-      if (!stacked) {
-        stacked = true;
-        store.cards.set('F2', stackedTask() as never);
-      }
-      return answer;
-    };
-
-    expect(await w.merge(2)).toEqual({ refused: expect.stringContaining('&F2 waits on &F1 (stack-after)') });
-    expect(w.reads).toHaveLength(2);
-    expect(w.dispatched).toEqual([]);
-    expect(w.ran).toEqual([]);
-  });
-
-  test('a stack recorded while the merge-intent audit is pending refuses: the gate is the last thing read before the send', async () => {
+  test('a stack recorded while the merge-intent audit is pending is said too: the gate is read once, right before the send', async () => {
     const store = new MemoryBoardStore([lowerTask(), { ...stackedTask(), dependsOn: [] }]);
     const w = rig(store, {
       duringAudit: event => {
         if (event.includes('merge')) store.cards.set('F2', stackedTask() as never);
       },
     });
-    expect((await w.service.mergeGate(prLink(2).url)).waits).toEqual([]);
-    expect(await w.merge(2)).toEqual({ refused: expect.stringContaining('&F2 waits on &F1 (stack-after)') });
-    // The first read, the read before the yes is spent, and the one after the audit and the consent check.
-    expect(w.reads).toHaveLength(3);
-    expect(w.ran).toEqual([]);
-    expect((await w.service.mergeGate(prLink(2).url)).waits).toHaveLength(1);
-    expect(w.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'repo-order' } });
+    expect(await w.merge(2)).toMatchObject({ exitCode: 0, stderr: expect.stringContaining('&F2 waits on &F1') });
+    expect(w.reads).toEqual(['acme/app#2']);
   });
 
   test('the final consent verification is the last await before the send, after the last gate read', async () => {
@@ -209,27 +183,26 @@ describe('a ferret merge reads the board gate’s task waits through the one rea
     expect(w.events.slice(-3)).toEqual(['gate', 'verify', 'run']);
   });
 
-  test('consent changed to never while the final gate read is pending refuses: nothing is sent', async () => {
+  test('consent changed to never while the gate read is pending refuses: nothing is sent', async () => {
     const store = new MemoryBoardStore([lowerTask(), { ...stackedTask(), dependsOn: [] }]);
     let never = false;
     const w = rig(store, {
       verify: () =>
         never ? { allowed: false, sentence: 'The owner turned merging off.', reason: 'never' as const } : undefined,
     });
-    // The third read of the board's gate is the final one: the owner's setting changes while it is pending.
     const original = store.read.bind(store);
     store.read = async scope => {
       const answer = await original(scope);
-      if (w.reads.length === 3) never = true;
+      never = true;
       return answer;
     };
     expect(await w.merge(2)).toEqual({ refused: 'The owner turned merging off.' });
-    expect(w.reads).toHaveLength(3);
+    expect(w.reads).toHaveLength(1);
     expect(w.events.at(-1)).toBe('verify');
     expect(w.ran).toEqual([]);
   });
 
-  test('32 open build-after dependencies: the refusal is a valid answer, names ten and says "and 22 more"', async () => {
+  test('32 open build-after dependencies: the answer is a valid one, names ten and says "and 22 more"', async () => {
     const lows = Array.from({ length: 32 }, (_, index) =>
       boardTask({ id: `F${String(10 + index)}`, work: { kind: 'make', stage: 'work' } }),
     );
@@ -240,21 +213,20 @@ describe('a ferret merge reads the board gate’s task waits through the one rea
     const w = rig(new MemoryBoardStore([lowerTask(), ...lows, top] as never));
     expect((await w.service.mergeGate(prLink(2).url)).waits).toHaveLength(32);
     const answer = await w.merge(2);
-    // The answer the route sends: it parses (a refusal is at most 1000 characters), and it points at \`fy task merge-gate\`.
     const parsed = GhRunAnswerSchema.parse(answer);
-    expect(parsed).toEqual({ refused: expect.stringContaining('and 22 more') });
-    expect(JSON.stringify(parsed)).toContain('fy task merge-gate');
+    // Counted first: the look at the whole answer may write its matcher into it.
     expect(JSON.stringify(parsed).match(/\(build-after\)/gu)).toHaveLength(10);
-    expect(w.ran).toEqual([]);
+    expect(parsed).toMatchObject({ exitCode: 0, stderr: expect.stringContaining('and 22 more') });
+    expect(w.ran).toHaveLength(1);
   });
 
-  test('a gate that cannot be read is no clearance: a throwing board refuses, saying the waits could not be read', async () => {
+  test('a gate that cannot be read holds nothing back: the merge goes out and says that the waits could not be read', async () => {
     const store = new MemoryBoardStore([lowerTask(), stackedTask()]);
     const w = rig(store);
     w.service.mergeGate = async () => {
       throw new Error('board down');
     };
-    expect(await w.merge(2)).toEqual({ refused: expect.stringContaining("board's waits") });
-    expect(w.ran).toEqual([]);
+    expect(await w.merge(2)).toMatchObject({ exitCode: 0, stderr: expect.stringContaining("board's waits") });
+    expect(w.ran).toHaveLength(1);
   });
 });

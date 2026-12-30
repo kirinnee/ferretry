@@ -187,7 +187,7 @@ export type LinkRow = readonly [string, string, string, string | null, string | 
 /**
  * Every row other cards are looked up by: PRs (with their state), branch, commits, docs, dependencies (`state` =
  * {@link CLAIM_WAIT_STATE} when the daemon wrote it as a claim landed), file claims (`state_at` = when it was claimed) and
- * the waits a ferret released on purpose (`undepended`), and two moments (`asked-at`, `topic-at`: `state_at`, with no `ref`). All facts but one live in these rows.
+ * the waits a ferret released on purpose (`undepended`), and three moments (`asked-at`, `topic-at`, `leave-at`: `state_at`, with no `ref`). All facts but one live in these rows.
  */
 export function linkRows(task: Task, local: Locality): readonly LinkRow[] {
   const facts = factsOf(task);
@@ -218,10 +218,11 @@ export function linkRows(task: Task, local: Locality): readonly LinkRow[] {
   if (facts.askedAt !== undefined) rows.push([task.id, 'asked-at', '', null, facts.askedAt]);
   if (facts.topicAt !== undefined)
     rows.push([task.id, 'topic-at', '', facts.topicNamed === true ? TOPIC_NAMED_STATE : null, facts.topicAt]);
+  if (facts.leaveAt !== undefined) rows.push([task.id, 'leave-at', '', null, facts.leaveAt]);
   return rows;
 }
 
-/** The `card_links` rows that carry a fact: file claims, released waits, claim-time dependencies and the two moments. */
+/** The `card_links` rows that carry a fact: file claims, released waits, claim-time dependencies and the three moments. */
 export interface FactLink {
   readonly kind: string;
   readonly ref: string;
@@ -236,6 +237,7 @@ const factsWith = (body: CardFacts | undefined, links: readonly FactLink[]): Car
   const momentOf = (kind: string): string | undefined => links.find(link => link.kind === kind)?.state_at ?? undefined;
   const askedAt = momentOf('asked-at');
   const topicAt = momentOf('topic-at');
+  const leaveAt = momentOf('leave-at');
   const topicNamed = links.some(link => link.kind === 'topic-at' && link.state === TOPIC_NAMED_STATE);
   return {
     ...(body ?? NO_FACTS),
@@ -247,6 +249,7 @@ const factsWith = (body: CardFacts | undefined, links: readonly FactLink[]): Car
     ...(askedAt === undefined ? {} : { askedAt }),
     ...(topicAt === undefined ? {} : { topicAt }),
     ...(topicNamed ? { topicNamed: true as const } : {}),
+    ...(leaveAt === undefined ? {} : { leaveAt }),
   };
 };
 
