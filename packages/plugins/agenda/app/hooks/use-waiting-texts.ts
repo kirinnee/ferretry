@@ -43,7 +43,9 @@ export function useWaitingTexts(
   const keyOf = (row: AskRow): string => `${rowKey(row)}|${changes.current.get(row.id) ?? 0}`;
   useEffect(() => {
     if (!writing) {
-      for (const [id, { failedAt }] of asked.current) if (failedAt !== undefined) asked.current.delete(id);
+      // Asked for again when he begins anew; what was read before stands until then.
+      for (const [id, { failedAt, ...held }] of asked.current)
+        if (failedAt !== undefined) asked.current.set(id, { ...held, key: '' });
       return;
     }
     for (const row of rows) {
