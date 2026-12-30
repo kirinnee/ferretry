@@ -25,9 +25,9 @@ const BEFORE_THE_PROGRAM = new RegExp(`^(?:cd ${WORD}+\\s*(?:&&|;|\\n)\\s*|[A-Za
  */
 export const programOf = (job: AgentJob): string => {
   const command = (commandLabel(job.command) ?? job.command).trim().replace(BEFORE_THE_PROGRAM, '');
-  const program = command.split(/\s/u)[0]?.split('/').at(-1) ?? '';
-  // Anything but a plain name could still be a value: it is not shown.
-  return /^[\w.+-]+$/u.test(program) ? program : '?';
+  const word = command.split(/\s/u)[0] ?? '';
+  // The WHOLE word is a plain name or path, or nothing of it is shown: the piece behind a slash can be the end of a value.
+  return /^[\w.+@~/-]+$/u.test(word) ? (word.split('/').at(-1) ?? '') || '?' : '?';
 };
 
 export const jobList = (jobs: readonly AgentJob[]): string =>

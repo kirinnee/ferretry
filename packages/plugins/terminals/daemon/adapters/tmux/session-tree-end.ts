@@ -397,6 +397,20 @@ export function withoutTwins(rows: readonly DoomedProcess[]): readonly DoomedPro
   return [...kept.values()];
 }
 
+/** What `nameAgain` finds below the processes that still run and that was on no list yet. */
+function startedSince(
+  doomed: readonly DoomedProcess[],
+  nameAgain: (roots: readonly DoomedProcess[]) => Promise<readonly DoomedProcess[]>,
+): (left: readonly DoomedProcess[]) => Promise<readonly DoomedProcess[]> {
+  const key = (process: DoomedProcess): string => `${String(process.pid)}:${String(process.start)}`;
+  const seen = new Set(doomed.map(key));
+  return async left => {
+    const found = (await nameAgain(left)).filter(process => !seen.has(key(process)));
+    for (const process of found) seen.add(key(process));
+    return found;
+  };
+}
+
 /** How often what is left is looked over for programs that started after the naming: an agent that never stops starting some is said. */
 const LOOKS = 5;
 
@@ -415,13 +429,7 @@ export async function endDoomed(
   times: TreeEndTimes = DEFAULT_TREE_END_TIMES,
   nameAgain: (roots: readonly DoomedProcess[]) => Promise<readonly DoomedProcess[]> = async () => [],
 ): Promise<void> {
-  const key = (process: DoomedProcess): string => `${String(process.pid)}:${String(process.start)}`;
-  const seen = new Set(doomed.map(key));
-  const later = async (left: readonly DoomedProcess[]): Promise<readonly DoomedProcess[]> => {
-    const found = (await nameAgain(left)).filter(process => !seen.has(key(process)));
-    for (const process of found) seen.add(key(process));
-    return found;
-  };
+  const later = startedSince(doomed, nameAgain);
   let left = await untilGone(host, doomed, sleep, times);
   left = [...left, ...(await later(left))];
   if (left.length > 0) {
@@ -436,4 +444,38 @@ export async function endDoomed(
   }
   if (left.length === 0) return;
   throw new StillRunningError(session, left);
+}
+
+/** More generations below one job than any real one has. */
+const GENERATIONS = 64;
+
+/**
+ * Ends every process of `doomed` from the TOP DOWN: one gets its signal only when the one that started it is gone. A shell that sees its
+ * command end goes on with the next one on its line (`make; ./deploy.sh`), and one that does not hear SIGTERM would do so when all are
+ * asked together: stopping a job must never start what stood behind it. When one survives SIGKILL nothing below it is signalled, for the
+ * same reason. Throws like {@link endDoomed}, with everything that still runs.
+ */
+export async function endFromTheTop(
+  host: PaneProcessHost,
+  doomed: readonly DoomedProcess[],
+  session: string,
+  sleep: (ms: number) => Promise<void>,
+  times: TreeEndTimes,
+  nameAgain: (roots: readonly DoomedProcess[]) => Promise<readonly DoomedProcess[]>,
+): Promise<void> {
+  const later = startedSince(doomed, nameAgain);
+  let rest = doomed;
+  for (let generation = 0; rest.length > 0; generation += 1) {
+    const numbers = new Set(rest.map(process => process.pid));
+    const top: DoomedProcess[] = [];
+    const below: DoomedProcess[] = [];
+    for (const process of rest) {
+      const parent = (await host.processOf?.(process.pid))?.ppid;
+      (parent !== undefined && numbers.has(parent) ? below : top).push(process);
+    }
+    let left = await untilGone(host, top, sleep, times, 'SIGTERM');
+    rest = [...below, ...(await later([...left, ...below]))];
+    if (left.length > 0) left = await untilGone(host, left, sleep, times, 'SIGKILL');
+    if (left.length > 0 || generation === GENERATIONS) throw new StillRunningError(session, [...left, ...rest]);
+  }
 }

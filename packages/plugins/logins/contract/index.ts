@@ -55,7 +55,7 @@ import {
   type ProviderPresetCatalog,
   LOGIN_NAME,
 } from './wire.ts';
-import { type AutoMoveAnswers, allowsAutoMove } from './auto-move.ts';
+import { type AutoMoveAnswers, allowsAutoMove, type JobsUnderMoves } from './auto-move.ts';
 
 export * from './email-door.ts';
 export * from './login-names.ts';
@@ -72,7 +72,7 @@ export * from './sign-ins-address.ts';
 export * from './sign-in-asked.ts';
 export * from './harness-programs.ts';
 export * from './renewal-sources.ts';
-export { type AutoMoveAnswers, allowsAutoMove } from './auto-move.ts';
+export { type AutoMoveAnswers, allowsAutoMove, type JobsUnderMoves } from './auto-move.ts';
 export * from './renewal-wire.ts';
 export * from './renew-now.ts';
 export * from './renewal-words.ts';
@@ -167,11 +167,11 @@ export interface LoginsApi {
   /** What was said about the automatic moves of each allowed login, and from when one nobody answered for may be moved (Warden). Read live. */
   autoMoveAnswers(): Promise<AutoMoveAnswers>;
   /**
-   * Handed over once, by the plugin that moves ferrets (Warden): how to ask it whether the owner's settings keep background jobs in the way of
-   * an automatic move. The one quiet line about those moves then says so too (`docs/auto-moves.md`). Logins cannot see that plugin, so it
-   * asks nobody itself; with no answer, or one that fails, nothing is said of jobs.
+   * Handed over once, by the plugin that moves ferrets (Warden): how to ask it what the settings say of background jobs in the way of an
+   * automatic move. The one quiet line about those moves then says it too (`docs/auto-moves.md`), and {@link AutoMoveAnswers.jobsFrom} counts
+   * from it. Logins cannot see that plugin, so it asks nobody itself; no answer: the owner need not hear of them; one that fails says nothing yet.
    */
-  movesHeldByJobs?(ask: () => Promise<boolean>): void;
+  jobsUnderMoves?(ask: () => Promise<JobsUnderMoves | undefined>): void;
   /** The login's rate-limit windows and provider quota, as last read. Never reads on an idle timer. */
   quota(id: z.output<typeof LoginIdSchema>): Promise<LoginUsage | undefined>;
   /** The provider presets this machine offers (`endpoints/*.yaml` and the built-in catalogue). */

@@ -190,6 +190,8 @@ function subject(
     readonly beforeStop?: () => void;
     /** Whether the wiring can stop jobs at all; left out, the port does not say (it can). */
     readonly stopsJobs?: boolean;
+    /** From when jobs may be stopped, as the port says it. Left out: the port does not say (always). */
+    readonly stopsFrom?: () => Promise<number | undefined>;
     readonly move?: () => Promise<void> | void;
     /** What the Asks port answers a proposal with (default: it is raised). */
     readonly propose?: (
@@ -300,6 +302,7 @@ function subject(
     ownerHold: async (_sessionId, kind) => options.holdFor?.(kind) ?? options.holdNow?.() ?? options.hold,
     blockingJobs: async () => options.jobs?.() ?? [],
     ...(options.stopsJobs === undefined ? {} : { stopsJobs: () => options.stopsJobs === true }),
+    ...(options.stopsFrom === undefined ? {} : { stopsJobsFrom: options.stopsFrom }),
     stopJobs: async (sessionId, stillMay) => {
       options.beforeStop?.();
       if (!(await stillMay())) return { stopped: [], survivors: [] };
@@ -4059,6 +4062,36 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
       should(ledger().sessions.s1?.stoppedJobs).be.undefined();
     });
 
+    it('should stop none until an hour after the owner was told, wait for them till then, and say from when', async () => {
+      const { recorded, sweep } = stubborn({ stopsFrom: async () => at(60) });
+
+      const first = await sweep(NOW, config());
+      const held = await sweep(at(5), config());
+      await sweep(at(59), config());
+
+      should(first.actions[0]?.detail).not.containEql('it stops them');
+      should(held.actions[0]?.detail).match(/The Warden stops such jobs from .+ on\. The Warden will check again\./u);
+      should([recorded.stoppedFor, recorded.moves]).deepEqual([[], []]);
+
+      await sweep(at(60), config());
+
+      should(recorded.stoppedFor).deepEqual(['s1']);
+      should(recorded.moves).have.length(1);
+    });
+
+    it.each([
+      ['the owner was not told yet', async () => undefined],
+      ['it cannot be known', async () => await Promise.reject(new Error('the logins do not answer'))],
+    ])('should stop none while %s', async (_name, stopsFrom) => {
+      const { recorded, sweep } = stubborn({ stopsFrom });
+      await sweep(NOW, config());
+
+      const over = await sweep(at(500), config());
+
+      should(over.actions[0]?.detail).containEql('only an hour after the notice that says so');
+      should([recorded.stoppedFor, recorded.moves]).deepEqual([[], []]);
+    });
+
     it('should give the whole command to the ferret alone, masked, and never to the owner or the lead', async () => {
       const secret: AgentJob = { pid: 77, command: '/usr/bin/feeder --key made-up-word --watch' };
       const { recorded, sweep } = stubborn(
@@ -4206,6 +4239,23 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
       should(recorded.stoppedFor).have.length(1);
       should(String(recorded.moves[0]?.note)).containEql('fy job run --name bun');
       should(ledger().sessions.s1?.stoppedJobs).be.undefined();
+    });
+
+    it('should not forget the jobs it owes the ferret when the reset is read as another minute meanwhile', async () => {
+      const { recorded, ledger, sweepAt } = stubborn({
+        move: () => {
+          throw new MovePreflightRefusal({ code: 'unusable', reason: 'its documents cannot be read' });
+        },
+      });
+      await sweepAt(at(60));
+      await sweepAt(at(60), at(5));
+
+      await sweepAt(at(61), at(6));
+      should(ledger().sessions.s1?.stoppedJobs).have.length(1);
+      await sweepAt(at(61), at(62));
+
+      should(recorded.resumeNotes).have.length(1);
+      should(recorded.resumeNotes[0]).containEql('fy job run --name bun');
     });
 
     it('should tell the ferret when it goes on at the reset instead, and only once', async () => {

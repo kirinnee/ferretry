@@ -261,7 +261,9 @@ export async function settleLimitStops(
       .then(() => true)
       .catch(() => false);
     const old = before.sessions[id];
-    if (!settled && old !== undefined) kept = { ...kept, sessions: { ...kept.sessions, [id]: old } };
+    // Only the episode goes back: the moves counted and the jobs told of in this sweep stand.
+    if (!settled && old?.failedMoves !== undefined)
+      kept = withSession(kept, id, entry => ({ ...entry, failedMoves: old.failedMoves }));
   }
   return kept;
 }

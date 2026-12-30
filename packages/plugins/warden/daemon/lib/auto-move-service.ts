@@ -1953,6 +1953,21 @@ export class WardenAutoMoveService {
     });
   }
 
+  /** From when the jobs in the way may be stopped, or why they never are. What cannot be known stops none. */
+  private async jobsStopped(
+    config: WardenConfig,
+  ): Promise<{ readonly from: number } | { readonly from: undefined; readonly never: string }> {
+    const never = (why: string) => ({ from: undefined, never: why });
+    if (!config.autoMove.forceStopBackground)
+      return never('warden.yaml does not let the Warden stop them (autoMove.forceStopBackground).');
+    if (this.ports.stopsJobs?.() === false) return never("This ferret's jobs cannot be stopped one by one.");
+    if (this.ports.stopsJobsFrom === undefined) return { from: 0 };
+    const from = await this.ports.stopsJobsFrom().catch(() => undefined);
+    return from === undefined
+      ? never('The Warden stops such jobs only an hour after the notice that says so, and that one does not stand yet.')
+      : { from };
+  }
+
   /** The stopped jobs as they may be kept and told: masked, since a command can carry a credential. A mask that fails keeps the program alone. */
   private async maskedJobs(jobs: readonly AgentJob[]): Promise<readonly StoppedJob[]> {
     const mask = this.ports.mask ?? (async (command: string) => command);
@@ -2600,6 +2615,7 @@ export class WardenAutoMoveService {
     // A job that ended by itself ends the wait: the move goes on at once, and a later job starts a wait of its own.
     if (jobs.length === 0 && waiting !== undefined)
       memory = withSession(memory, subject.id, ({ asked: _ended, ...entry }) => entry);
+    const stopping = jobs.length > 0 && !approved ? await this.jobsStopped(config) : { from: undefined, never: '' };
     if (jobs.length > 0 && !approved) {
       const waitMs = config.autoMove.waitMinutes * 60_000;
       if (waitStarted === undefined) {
@@ -2607,7 +2623,7 @@ export class WardenAutoMoveService {
           sessionId: subject.id,
           minutes: config.autoMove.waitMinutes,
         });
-        const detail = `Not moved yet although ${because}: its background jobs are running (${jobList(jobs)}). The Warden waits up to ${config.autoMove.waitMinutes} minutes for them to end by themselves, and moves it at once if they do.${config.autoMove.forceStopBackground && this.ports.stopsJobs?.() !== false ? ' If they do not, it stops them and moves it.' : ''}`;
+        const detail = `Not moved yet although ${because}: its background jobs are running (${jobList(jobs)}). The Warden waits up to ${config.autoMove.waitMinutes} minutes for them to end by themselves, and moves it at once if they do.${stopping.from !== undefined && nowMs + waitMs >= stopping.from ? ' If they do not, it stops them and moves it.' : ''}`;
         return {
           moved: false,
           refused: detail,
@@ -2633,15 +2649,15 @@ export class WardenAutoMoveService {
     if (jobs.length > 0) {
       // The wait ran out (an approval never waits): the hold says how long the Warden gave them.
       const waitedMinutes = waitStarted === undefined || approved ? undefined : config.autoMove.waitMinutes;
-      // A wiring that cannot stop jobs (`stopsJobs` false) is treated exactly as the owner not allowing it.
+      // A wiring that cannot stop jobs, and an owner who was not told yet that they are stopped, count exactly as one who does not allow it.
       // Nor does a Yes of the owner's stop one: it was given to a move, not to the end of a job, and it waits (60 minutes).
-      if (approved || !config.autoMove.forceStopBackground || this.ports.stopsJobs?.() === false) {
+      if (approved || stopping.from === undefined || nowMs < stopping.from) {
         // The owner's Yes is not thrown away: it waits for the jobs, for a fixed time counted from the click.
         if (approved && yes !== undefined && askId !== undefined && this.ports.waits !== undefined)
           return await this.holdYesForJobs(subject, memory, nowMs, target, because, askId, jobs, yes);
         return await heldCause(
           'jobs',
-          `Not moved although ${because}: its background jobs are still running (${jobList(jobs)})${waitedMinutes === undefined ? '' : ` after waiting ${waitedMinutes} minutes for them to end`}. ${approved ? 'A move you approve stops no job.' : config.autoMove.forceStopBackground ? "This ferret's jobs cannot be stopped one by one." : 'warden.yaml does not let the Warden stop them (autoMove.forceStopBackground).'} ${approved ? 'Approve it again once they have ended.' : 'The Warden will check again.'}`,
+          `Not moved although ${because}: its background jobs are still running (${jobList(jobs)})${waitedMinutes === undefined ? '' : ` after waiting ${waitedMinutes} minutes for them to end`}. ${approved ? 'A move you approve stops no job.' : stopping.from === undefined ? stopping.never : `The Warden stops such jobs from ${pacificOf(stopping.from)} on.`} ${approved ? 'Approve it again once they have ended.' : 'The Warden will check again.'}`,
           {
             kind: 'move_rejected',
             from: subject.agent,
