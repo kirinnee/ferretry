@@ -1,10 +1,10 @@
 /**
  * THE LINES THAT WAIT FOR THEIR FERRET. `judge` says whether a line after the owner's answer may be sent now: it may to one that
  * runs (the lead, or whoever has the task when the lead does not run), and to a stopped one that it may start (`line-rule.ts`). One that may not is kept, noted on the task and, where work
- * should go on, asked about in ONE item. `look` sends each as soon as it may.
+ * should go on, said ONCE to the ferret above it, else on the task (`line-word.ts`). `look` sends each as soon as it may.
  *
  * A stop after the answer is the newer word, and Asks looks once more before it types. GAP: a change, and an answer to a design, keep no time while they
- * wait: a ferret the owner stops while nobody can read whether it runs, or while the question about it cannot be asked, is started by the line all the same.
+ * wait: a ferret the owner stops while nobody can read whether it runs, or while nobody can be told of it, is started by the line all the same.
  */
 import type { Instant } from '@ferretry/std';
 import { type HeldLine, MAX_HELD_LINE, type Task, type TaskId } from '../../../contract/index.ts';
@@ -40,9 +40,10 @@ export interface LeadLinesPorts {
   /** Sends as the owner: it starts a stopped ferret. The same send id is one line. */
   readonly tell: (ferret: string, line: string, sendId: string) => Promise<void>;
   readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
-  /** Asks the owner about it and answers the question's key; the same trouble is one question. `kept`: whether the words go out by themselves later. */
-  readonly ask: (task: Task, held: HeldLine, stop: LeadStop, kept: boolean) => Promise<string>;
-  readonly close: (key: string) => Promise<void>;
+  /** Says that it reached nobody and answers the key of that; the same trouble is said once. `kept`: whether the words go out by themselves later. */
+  readonly say: (task: Task, held: HeldLine, stop: LeadStop, kept: boolean) => Promise<string>;
+  /** It goes on, or is over: what stands on the task about it says nothing true any more. */
+  readonly over: (task: TaskId) => Promise<void>;
   readonly warn: (message: string) => void;
 }
 
@@ -70,6 +71,9 @@ const stillMeant = (task: Task | undefined, held: HeldLine, saidAfterTheEnd: boo
   (task.work.stage === 'parked') === (verbOf(held) === 'park');
 
 export class LeadLines {
+  /** Why the word about a task did not go on when it was last tried: every look tries again, and the log says it once. */
+  private readonly lastFailed = new Map<TaskId, string>();
+
   constructor(private readonly ports: LeadLinesPorts) {}
 
   /** The ferret the caller sends it to now; nothing when it is kept or noted. */
@@ -114,13 +118,13 @@ export class LeadLines {
                   ? 'its ferret cannot be read yet: it goes to it as soon as it can'
                   : 'it waits until its ferret runs again',
         );
-        await this.askAbout(held, rule.stop, kept).catch((error: unknown) => this.later(held, error));
+        await this.sayUnheard(held, rule.stop, kept).catch((error: unknown) => this.later(held, error));
       } else await this.note(said, 'its ferret does not run, so it was not told');
       return undefined;
     });
   }
 
-  /** Sends what waits to every ferret that may hear it now, and asks about what stands in the way of the others. */
+  /** Sends what waits to every ferret that may hear it now, and says what stands in the way of the others. */
   async look(): Promise<void> {
     await this.ports.serial.run(QUEUE, async () => {
       for (const held of await this.ports.held.lines())
@@ -159,25 +163,26 @@ export class LeadLines {
       await this.ports.tell(hears, held.line, held.sendId);
       return await this.drop(held);
     }
-    if (rule.do === 'hold') await this.askAbout(held, rule.stop);
+    if (rule.do === 'hold') await this.sayUnheard(held, rule.stop);
   }
 
-  private async askAbout(held: HeldLine, stop: LeadStop | undefined, kept = true): Promise<void> {
+  private async sayUnheard(held: HeldLine, stop: LeadStop | undefined, kept = true): Promise<void> {
     if (stop === undefined) return;
     if (held.asked?.code === stop.code && held.asked.at === stop.at) return;
+    // It was said who stopped it. That nobody can tell now is no news.
+    if (held.asked !== undefined && stop.code === 'unknown-stop') return;
     const task = await this.ports.task(held.task);
     if (!stillMeant(task, held, await this.saidAfterTheEnd(task, held))) return;
-    const { asked: before } = held;
-    const key = await this.ports.ask(task, held, stop, kept);
-    if (before !== undefined && before.key !== key) await this.ports.close(before.key);
+    const key = await this.ports.say(task, held, stop, kept);
     const asked = { key, code: stop.code, ...(stop.at === undefined ? {} : { at: stop.at as Instant }) };
     await this.ports.held.keep(held.task, { ...held, asked });
   }
 
   private async drop(held: HeldLine): Promise<void> {
-    // The question first: a crash between the two finds it again with the line.
-    if (held.asked !== undefined) await this.ports.close(held.asked.key);
+    // The task first: a crash between the two finds it again with the line.
+    if (held.asked !== undefined) await this.ports.over(held.task);
     await this.ports.held.keep(held.task, undefined);
+    this.lastFailed.delete(held.task);
   }
 
   private async heldOf(task: TaskId): Promise<HeldLine | undefined> {
@@ -206,6 +211,8 @@ export class LeadLines {
   }
 
   private later(held: HeldLine, error: unknown): void {
-    this.ports.warn(`what the owner decided about ${held.task} waits, and is tried again: ${wordsOf(error)}`);
+    const message = `what the owner decided about ${held.task} waits, and is tried again: ${wordsOf(error)}`;
+    if (this.lastFailed.get(held.task) !== message) this.ports.warn(message);
+    this.lastFailed.set(held.task, message);
   }
 }

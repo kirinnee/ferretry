@@ -90,7 +90,7 @@ export class ConversationMessages implements FerretMessenger {
       this.held(ferret, message);
       return undefined;
     }
-    const to = FerretIdSchema.safeParse(await nudgeTarget(this.helpers, ferret));
+    const to = FerretIdSchema.safeParse(about?.exactly === true ? ferret : await nudgeTarget(this.helpers, ferret));
     if (!to.success) return undefined;
     if (await this.isStopped(to.data)) return await this.whenStopped(to.data, message, key, about);
     try {
@@ -108,10 +108,10 @@ export class ConversationMessages implements FerretMessenger {
 
   /**
    * Who would NOT hear a message that hands work over, by the rule of {@link whenStopped}: the ferret it goes to is stopped and the Board may
-   * not start it. `undefined`: it is heard, or nobody can tell (the send then decides).
+   * not start it. `undefined`: it is heard, or nobody can tell (the send then decides). `exactly` as in {@link AlertAbout}.
    */
-  async deaf(ferret: string): Promise<string | undefined> {
-    const to = FerretIdSchema.safeParse(await nudgeTarget(this.helpers, ferret));
+  async deaf(ferret: string, exactly = false): Promise<string | undefined> {
+    const to = FerretIdSchema.safeParse(exactly ? ferret : await nudgeTarget(this.helpers, ferret));
     if (!to.success || this.stopped === undefined || !(await this.isStopped(to.data))) return undefined;
     return (await this.stopped.refusal(to.data).catch(() => 'its cause cannot be read')) === undefined
       ? undefined
