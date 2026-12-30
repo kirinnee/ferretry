@@ -174,7 +174,8 @@ export function resolvedOf(row: AskDb, dismissers?: Dismissers, notes?: Dismisse
   // Who ended it: the owner's own act is a human's; an answer a lead gave is its ferret's; otherwise the raiser withdrew it.
   const answeredBy = row.answered_by;
   const owner = answeredBy === null || answeredBy === 'host' || answeredBy.startsWith('device:');
-  const dismisser = row.close_reason === 'dismissed' ? dismissers?.get(row.id) : undefined;
+  const dismisser =
+    row.close_reason === 'dismissed' || row.close_reason === 'withdrawn' ? dismissers?.get(row.id) : undefined;
   const raiserEnded =
     base.raisedBy === 'agent'
       ? { resolvedBy: 'agent' as const, resolvedBySession: base.raisedBySession, resolvedByName: null }

@@ -607,6 +607,24 @@ describe('nobody answered it there', () => {
   });
 });
 
+describe('a lead closes the item that another lead’s question stands with', () => {
+  test('mine is open again by itself, and the Undo of the close says so and how to join it again', async () => {
+    const { mine, theirs } = await pair();
+    facts.theo = { project: 'garden', parent: 'boss' };
+    tick += 1;
+    expect(await topics.closeItem('boss', theirs as AskId, { why: 'the plan changed' })).toMatchObject({
+      closed: true,
+    });
+    await pass();
+    expect(await stateOf(mine)).toBe('open');
+    const back = await undo('boss', theirs);
+    expect(back.notes).toEqual([
+      `^${mine} is open too: join it again with fy agenda merge ${mine} --into ${theirs} --same`,
+    ]);
+    expect(await stateOf(theirs)).toBe('open');
+  });
+});
+
 describe('an older build, a chain and the way back', () => {
   test('an answer an older build took is told by the pass, once; words of before the join and an old join never', async () => {
     const { mine, theirs } = await pair();
