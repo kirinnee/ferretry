@@ -229,3 +229,22 @@ describe('the Board moves nothing by itself', () => {
     expect((await shown(waiting)).work.stage).toBe(stage);
   });
 });
+
+describe('a lead is told when its task can go on', () => {
+  /** What the board remembers of what it has seen and said, as it writes it after every look. */
+  const seen = async (): Promise<string> => await Bun.file(join(daemon.home, 'state/board/sweep.json')).text();
+
+  it('at the time it was snoozed until, once, and the task stays where it is', async () => {
+    const task = await wish('reed', 'Open the shutters', 'act', 'tiny');
+    const { stage } = (await shown(task)).work;
+    const at = new Date(Date.now() + 2_000).toISOString();
+
+    await ran('reed', 'task', 'snooze', task, 'the shop opens', '--until', at);
+
+    const said = async () => (await seen()).includes(`${task}:due:snoozed:${at}`);
+    expect(await until(said), await daemon.warnings()).toBe(true);
+    expect((await shown(task)).work.stage).toBe(stage);
+    expect(await agenda()).not.toContain('Open the shutters');
+    await ran('reed', 'task', 'unblock', task, '--kind', 'snoozed');
+  });
+});
