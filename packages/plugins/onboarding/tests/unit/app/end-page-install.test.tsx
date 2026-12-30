@@ -1,4 +1,4 @@
-import { ScreenHrefProvider } from '@ferretry/app';
+import { routeTable, ScreenHrefProvider } from '@ferretry/app';
 import {
   deviceViewHarness,
   forgetInstallAnswer,
@@ -139,5 +139,19 @@ describe('the one plain line about automatic moves on the last page', () => {
     expect(line?.querySelector('a')?.getAttribute('href')).toBe('/d/fy_daemon_a/settings/logins/logins');
     expect(line?.querySelectorAll('button, input, [role="switch"]').length).toBe(0);
     expect(view?.container.querySelectorAll('[data-flow-end-moves]').length).toBe(1);
+  });
+
+  it("leads to a route the app has: the link's target, read by the app's own route table, is the Logins tab of Settings on this machine", async () => {
+    setWidth(1280);
+    await draw(held('installed', false).holder);
+    const target = view?.container.querySelector('[data-flow-end-moves-link]')?.getAttribute('href');
+    expect(target).toBeString();
+    // The same address the Agenda's ways use, and the one the app's own walks open (Settings › Logins, tab "logins").
+    expect(routeTable([]).parse(target ?? '')).toEqual({
+      kind: 'daemon-settings',
+      daemon: 'fy_daemon_a',
+      tab: 'logins',
+      tabId: 'logins',
+    });
   });
 });
