@@ -22,6 +22,10 @@ const FERRET: Asker = {
   caller: { kind: 'ferret', ferret: 'fy-lead' },
   governance: { governed: true, decide: () => ({ allowed: false, refusal: 'no' }) } as never,
 };
+const OWNER: Asker = {
+  caller: { kind: 'owner' },
+  governance: { governed: false, decide: () => ({ allowed: true }) } as never,
+};
 const HOME = '/home/ada/orchard';
 
 const LOOKS: readonly (readonly ['file' | 'http', string])[] = [
@@ -207,6 +211,38 @@ describe('the start', () => {
       'pending',
     );
   });
+});
+
+test('a watch with no end that waited from before stays as it is, and his yes there runs it until it is stopped', async () => {
+  for (const [kind, target] of [
+    ['command', 'true'],
+    ['file', 'logs/shop.txt'],
+    ['http', 'https://example.com/shop'],
+  ] as const) {
+    const r = await rig('ask');
+    const endless = { ...watchOf(kind, target), window: 'forever' as const };
+    // As a build left it that gave a ferret's watch no end of its own.
+    await r.store.start('fy-lead', 'q1', {
+      task: 'F1',
+      spec: endless,
+      stats: { checks: 0, wakes: 0, quietRun: 0, failuresInARow: 0, startedAt: new Date(T0).toISOString() },
+      lead: 'fy-lead',
+      creator: 'fy-lead',
+      approvedDigest: null,
+      approvedBy: null,
+      startedAt: T0,
+    } as never);
+    expect(await r.service.startAlone('F1')).toBe(false);
+    const waits = await r.service.show('F1');
+    expect([waits.approval, waits.spec.window]).toEqual(['pending', 'forever']);
+    const said = await r.service.approve(OWNER, 'yes', 'F1', { digest: waits.digest });
+    expect([said.approval, said.spec.window]).toEqual(['approved', 'forever']);
+    // Past the days a ferret may take for itself it still looks.
+    r.time.advance(40 * 24 * 60 * 60 * 1000);
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+    expect((await r.service.show('F1')).state).toBe('active');
+  }
 });
 
 describe('a watch that began as a look, at each check', () => {
