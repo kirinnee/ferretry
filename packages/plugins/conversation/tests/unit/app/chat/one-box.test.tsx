@@ -203,6 +203,12 @@ describe('one message box', () => {
     expect(hint()).toBe('Or say what you want instead');
     await draw({ item: { ask: 'A6' } });
     expect(hint()).toBe('Answer this item');
+    // What its Send takes along, or asks for, in the item's own words; a closed item has nothing to send.
+    const answerForm = () => undefined;
+    await draw({ item: { answersGoTo: 'ferret', answerForm, fields: 'filled', says: 'Sends your 3 answers' } });
+    expect(hint()).toBe('Sends your 3 answers');
+    await draw({ item: { answersGoTo: 'ferret', says: 'Sends your 3 answers' } });
+    expect(hint(), 'its Send answers nothing').toBe('Or say what you want instead');
   });
 
   test('the chat under it comes late, or goes for a moment: the same box moves, with its words, its file on the way up and the caret', async () => {

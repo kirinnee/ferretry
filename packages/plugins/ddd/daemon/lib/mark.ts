@@ -35,7 +35,8 @@ export function markOf(known: readonly ProjectContext[], request: MarkRequest): 
     if (!context.ok) return context;
     if (contexts.includes(context.value)) return err(`${context.value.name} is its own context, not a crossing`);
     if (!crossings.some(each => each.context === context.value.name))
-      crossings.push({ context: context.value.name, why });
+      // The two Unicode line ends would make two rows of one: the plan takes no such line.
+      crossings.push({ context: context.value.name, why: why.replace(/[\p{Zl}\p{Zp}]+/gu, ' ').trim() });
   }
   return ok({ contexts, crossings });
 }

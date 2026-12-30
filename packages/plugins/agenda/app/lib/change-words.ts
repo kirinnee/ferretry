@@ -14,15 +14,10 @@ const BOARD_RAISER = 'board';
 /** The option of that question that asks for words. */
 const CHANGE_OPTION = 'change';
 
-/** The longest words an answer carries (the daemon's own limit on `text`). */
-export const MAX_CHANGE_WORDS = 2048;
-
-/** The label of the box. */
+/** What the empty message box asks once Change was pressed. */
 export const CHANGE_LABEL = 'What should change?';
-/** Said in place of the box when its words are of an earlier visit: the item keeps its room, and nothing typed is lost out of sight. */
-export const BEGAN_WORDS = 'You began to write what should change.';
-/** What is said above Send while the box is empty. */
-export const WITHOUT_WORDS = 'Without words, the ferret will ask you what to change.';
+/** Said beside it: the box may be sent empty. */
+export const WITHOUT_WORDS = 'Sent empty, the ferret will ask you what to change.';
 
 /** Whether pressing this option of this ask asks for words first. One pure answer for the page, the rows and the topic's decisions. */
 export const asksForWords = (ask: { readonly raiser?: string | undefined }, option: string): boolean =>
@@ -33,18 +28,6 @@ export const changeWordsKey = (daemon: string, id: string): string => `${daemon}
 
 /** The device's key for whether the box was left open or closed (beside the words). */
 export const changeOpenKey = (daemon: string, id: string): string => `${daemon}/${id}/change-open`;
-
-/** Said above Send when words wait in the page's message box: they do not travel with Change. */
-export const MESSAGE_WORDS_STAY = 'Your words in the message box are not sent with this.';
-
-/** How many characters over the limit these words are (after the trim that is sent); 0 when they fit. */
-export const overBy = (words: string): number => Math.max(0, words.trim().length - MAX_CHANGE_WORDS);
-
-/** The sentence for words that are too long: by how much, and that nothing was sent or cut. */
-export const tooLong = (words: string): string => {
-  const over = overBy(words);
-  return `These words are ${over.toLocaleString('en-US')} character${over === 1 ? '' : 's'} too long (the limit is ${MAX_CHANGE_WORDS.toLocaleString('en-US')}). Nothing was cut and nothing was sent: shorten them.`;
-};
 
 /** The word of the option that was answered in the round's last reply, from the option's own label; empty when it names none. */
 const answeredLabel = (round: Pick<AgendaRound, 'agenda'>): string => {
@@ -121,6 +104,3 @@ export const closedSentence = (
     ? REQUEST_ENDED
     : 'This question was closed before your answer arrived.';
 };
-
-/** The question asked when a pick is pressed while the box under Change still holds words. */
-export const CHANGE_HELD = 'Your words under “What should change?” are not sent with this.';

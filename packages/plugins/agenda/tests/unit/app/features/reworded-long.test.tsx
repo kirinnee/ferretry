@@ -374,7 +374,10 @@ describe('Remove can be taken back until the page is closed (Undo lives in the p
 
   it('words left under a reworded question: Remove then Undo (short form)', async () => {
     const day = await daemonKey();
-    const fields: readonly FormField[] = [{ id: 'restart', type: 'yesno', label: 'Keep it running?' }];
+    const fields: readonly FormField[] = [
+      { id: 'restart', type: 'yesno', label: 'Keep it running?' },
+      { id: 'note', type: 'text', label: 'Anything else?' },
+    ];
     keep(`${day}/A9/form/1`, keepForm(fields, {}, [{ id: 'restart', question: 'Restart at night?', answer: 'Yes' }]));
     const round = longRound('open', fields, SECTIONS());
     delete (round as { page?: unknown }).page;

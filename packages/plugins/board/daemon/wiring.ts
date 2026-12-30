@@ -31,7 +31,7 @@ import {
   type AnswersFile,
   type HeldLinesFile,
 } from '../contract/index.ts';
-import { milliseconds } from '@ferretry/std';
+import { deadlineIn, milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
 import { entryOfKey, AsksTaskAskReader, AsksOptIn, AsksThreads, isBoardKey } from './adapters/asks.ts';
 import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
@@ -134,6 +134,9 @@ import {
   ProjectAdoption,
   expandProjectRoots,
 } from './lib/projects/index.ts';
+
+/** The longest a new task waits for the look at the open ones like it; then it is made as if nobody had looked. */
+const ALIKE_BUDGET_MS = 250;
 
 /** The state files and config this half reads, from the manifest's own declarations. */
 export interface BoardDefs {
@@ -423,7 +426,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     loopsOn,
     async id => await store.get(id),
     diagnostics,
-    async id => await unreviewed.owned(id),
+    undefined,
     loops,
     unseen,
   );
@@ -565,9 +568,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     async (task, holder, sentence) => {
       await messages.send(holder, sentence, `board-start-refused-${task.id}`, { task: task.id, start: false });
     },
-    async (id, request, caller) => await builtFirst.beforeMove(id, request, caller),
+    async (id, request, caller, leads) => await builtFirst.beforeMove(id, request, caller, leads),
     {
-      leaving: async (task, caller) => await specs.service.leaving(task, caller),
+      leaving: async (task, caller, on) => await specs.service.leaving(task, caller, on),
       arrived: async (id, caller) => await specs.service.arrived(id, caller),
       back: async (id, caller) => await designs.service.back(id, caller),
     },
@@ -612,17 +615,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       diagnostics.warn(`${formatTaskRef(task)} is back, but its question was not asked again: ${String(error)}`);
     }
   };
-  // Work nobody else has looked at and no review can run for: the owner's one item about it.
+  // Work nobody else has looked at: the old question about it closes, and its look at the folder is shared.
   const unreviewed = unreviewedWiring({
     ports: workPorts,
     change: changeOf(kernel, ferrets),
     roundRoles: needs.roundRoles,
-    standing: async task => await reviewStandingOf(task, reviews),
     asks,
     projectName,
-    otherwiseRefused: async task => await work.otherwiseRefused(task),
     move: async (id, request, caller, requestId) => await work.move(id, request, caller, requestId),
-    note,
     send: tellFerret,
     warn: diagnostics.warn,
   });
@@ -810,6 +810,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const outgrown = outgrownWiring({
     ...{ kernel, ferrets, store, note, heldBy, find: asks, tell: tellFerret, warn: diagnostics.warn },
     focusOf: async ferret => await focus.focusOf(ferret),
+    isHelper: async ferret => (await helpers.leadOf(ferret).catch(() => undefined)) !== undefined,
   });
   // A lead that builds before its task is at work, or with no rounds; it says first whether the check above has anything to add.
   const builtFirst = builtFirstWiring({
@@ -833,9 +834,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       write: async (id, next) => await service.byItself(id, next),
     },
     standing: async task => await reviewStandingOf(task, reviews),
-    resultTold: async id => {
-      if (!(await unreviewed.askedInstead(id))) await service.resultTold(id);
-    },
+    resultTold: async id => await service.resultTold(id),
     // The result item also comes for a bigger task decided no loop (`loops.json`): nobody else will look at it, so the item is the report.
     withoutLoop: async task => await loops.withoutLoop(task.id),
     ownerAskedLoop: async task => {
@@ -851,7 +850,16 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const askFirst = askFirstWiring({
     ...{ ferrets, store, heldBy, ledger: builtFirst.ledger, boardOn: turnBoardOn },
     focusOf: async ferret => await focus.focusOf(ferret),
-    create: async (request, caller, requestId) => await service.create(request, caller, requestId),
+    create: async (request, caller, requestId, first) => await service.create(request, caller, requestId, first),
+    // The same index `fy search` reads; what it cannot say in its time is no reason to hold a wish back.
+    near: async (ferret, { title }) =>
+      await taskSearch
+        .alike({ title, project: await projectBoards.projectOf(ferret), deadline: deadlineIn(ALIKE_BUDGET_MS) })
+        .catch((error: unknown) => {
+          diagnostics.warn(`the look for a task like a new one failed: ${String(error)}`);
+          return [];
+        }),
+    note: async (id, text, caller, requestId) => await service.act(id, { action: 'note', text }, caller, requestId),
   });
   // The task of a plain question goes out of sight, or comes back; asked first, so the checks after it read the task as it stands then.
   const heldReady = new HeldReady({
@@ -909,7 +917,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     reviews,
     course,
     plainAnswer: async ferret => await heldReady.isPlainAnswer(ferret),
-    unreviewed: unreviewed.afterDone,
     outgrown,
     takenBefore,
   });
@@ -1091,6 +1098,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       await sweep.tick(signal);
       await drainWithoutHalting(signal);
       await unreviewed.tidy();
+      await droppedAsks.look();
       await builtFirst.tidy();
     },
     lines: async ferret => sitrepLines(ferret, await heldBy(ferret)),

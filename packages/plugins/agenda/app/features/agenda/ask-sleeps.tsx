@@ -19,12 +19,15 @@ export function AskSleeps({
   runtime,
   item,
   until,
+  waitsFor,
   disabled,
   onBack,
 }: {
   readonly runtime: AgendaRuntime;
   readonly item: AskRow;
   readonly until: string;
+  /** What it waits for beside its last time, in words. */
+  readonly waitsFor?: string | undefined;
   /** Another act of this page is on its way. */
   readonly disabled: boolean;
   /** It is back: the page reads it again. */
@@ -53,7 +56,11 @@ export function AskSleeps({
   };
   return (
     <div className="fy-ask-own" data-ask-sleeps="">
-      <p className="fy-ask-page__meta">snoozed until {viewerMoment(until)}</p>
+      <p className="fy-ask-page__meta">
+        {waitsFor === undefined
+          ? `snoozed until ${viewerMoment(until)}`
+          : `Waits until ${waitsFor}, at the latest ${viewerMoment(until)}`}
+      </p>
       {rowActs(item, mayAnswer).back ? (
         <Button
           busy={busy}

@@ -60,12 +60,17 @@ export const WordsFileSchema = z.strictObject({
 });
 export type WordsFile = z.infer<typeof WordsFileSchema>;
 
-/** A word as a page draws it: `aliases` hold its plurals too, and `from` says which namespace it comes from. */
+/**
+ * A word as a page draws it: `aliases` hold its plurals too, and `from` says which namespace it comes from. `space` is the name of the
+ * part of the project the word is the language of ('Orders'); `from` is then still 'project', so a page that does not know the key
+ * says "From the project".
+ */
 export const ShownWordSchema = z.object({
   term: z.string(),
   aliases: z.array(z.string()).optional(),
   meaning: z.string(),
   from: WordSpaceKindSchema,
+  space: z.string().min(1).max(100).optional(),
 });
 export type ShownWord = z.infer<typeof ShownWordSchema>;
 

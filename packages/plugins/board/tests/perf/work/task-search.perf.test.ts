@@ -11,7 +11,8 @@ import { deadlineIn } from '@ferretry/std';
 import { callProblems, describeCalls } from '@ferretry/std/testing/gaps';
 import { TaskSearch, taskSearchPlans } from '../../../daemon/adapters/store/task-search.ts';
 import { boardDbRig, type BoardDbRig } from '../../support/board-db-rig.ts';
-import { boardTask } from '../../support/board.ts';
+import { alikeTasks } from '../../../daemon/lib/ask-first/alike-tasks.ts';
+import { boardTask, PROJECT } from '../../support/board.ts';
 
 /**
  * THE TASK SEARCH BENCH (Work wiring E22): 5,000 tasks in the REAL `board.sqlite` on its REAL
@@ -106,6 +107,29 @@ describe('the task search at 5,000 tasks', () => {
       samples.flatMap((kind, at) => callProblems(kind, BUDGET_MS).map(why => `${JSON.stringify(queries[at])}: ${why}`)),
     ).toEqual([]);
     expect(partial).toBe(0);
+  });
+
+  test('the look for an open task like a new one takes p90 <= 20 ms, with a word every task has', async () => {
+    const search = new TaskSearch(rig.db, { clock: systemClock(), mask: vault as never });
+    search.kick();
+    await search.settled();
+    const news = [
+      { title: 'Task word12 and word33', ask: 'the brief summary with more words to make a real body' },
+      { title: 'Something nobody has', ask: 'zebras' },
+      { title: 'word5 number77', ask: '' },
+    ];
+    const samples = news.map((): number[] => []);
+    for (let n = 0; n < WARMUP + CALLS; n += 1) {
+      const started = performance.now();
+      const made = news[n % news.length] as (typeof news)[number];
+      const found = await search.alike({ title: made.title, project: PROJECT, deadline: deadlineIn(400) });
+      alikeTasks(made, found, 'f1');
+      if (n >= WARMUP) samples[n % news.length]?.push(performance.now() - started);
+      if (n % news.length === 0) expect(found).toHaveLength(50);
+    }
+    for (const [at, kind] of samples.entries())
+      console.log(`GATE like task p90, ${JSON.stringify(news[at])}: ${describeCalls(kind, 20)} (budget 20 ms)`);
+    expect(samples.flatMap(kind => callProblems(kind, 20))).toEqual([]);
   });
 
   test('plans every statement through the full-text index, never a scan of the tasks', async () => {
