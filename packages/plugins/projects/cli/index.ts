@@ -1,6 +1,7 @@
 import { implementCli, type VerbHandler, type VerbInvocation } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
-import { ClientProjectGateway } from './lib/gateway.ts';
+import { ClientLinkGateway, ClientProjectGateway } from './lib/gateway.ts';
+import { ProjectLinker } from './lib/project-links.ts';
 import { ProjectController, ProjectInputError } from './lib/project-controller.ts';
 
 /** The binary name the help texts quote; the shell single-sources it (`packages/cli/package.json` `bin`). */
@@ -43,6 +44,13 @@ export default implementCli(manifest, {
       cwd,
       BINARY,
     );
+    // Inside a ferret's own pane a change of links is an ask; at the machine it is done at once.
+    const linker = new ProjectLinker(
+      new ClientLinkGateway(client),
+      text => io.out(`${text}\n`),
+      (context.env?.['FY_SESSION_ID'] ?? '').trim() !== '',
+      BINARY,
+    );
     const guarded =
       (work: (invocation: VerbInvocation) => Promise<void>): VerbHandler =>
       async invocation => {
@@ -74,7 +82,21 @@ export default implementCli(manifest, {
           await controller.archive(invocation.args[0] ?? '', false, { json: on(invocation, 'json') });
         }),
         'project show': guarded(async invocation => {
-          await controller.show(invocation.args[0] ?? '', { json: on(invocation, 'json') });
+          const found = await controller.find(invocation.args[0] ?? '');
+          const links = await linker.linksOf(found);
+          if (on(invocation, 'json')) io.out(`${JSON.stringify({ ...found, links }, null, 2)}\n`);
+          else {
+            await controller.show(invocation.args[0] ?? '', {});
+            for (const line of linker.linesOf(links)) io.out(`${line}\n`);
+          }
+        }),
+        'project link': guarded(async invocation => {
+          await linker.link(await controller.find(invocation.args[0] ?? ''), {
+            runtime: text(invocation, 'runtime'),
+            git: many(invocation, 'git'),
+            why: text(invocation, 'why'),
+            json: on(invocation, 'json'),
+          });
         }),
         'project list': guarded(async invocation => {
           await controller.list({ json: on(invocation, 'json') });

@@ -385,9 +385,24 @@ export default definePlugin({
         ],
       }),
       verb('project show', {
-        summary: 'one project: its name, handle, id and folder (a message’s `+ferretry` is `project show +ferretry`)',
+        summary:
+          'one project: its name, handle, id and folder, the runtime and the Git accounts it links (a message’s `+ferretry` is `project show +ferretry`)',
         args: [{ name: 'project', help: 'the project’s `+handle`, name, id or folder' }],
         options: [{ flag: '--json', help: 'print the project as JSON' }],
+      }),
+      verb('project link', {
+        summary:
+          'link a project to an AI login (runtime) and Git accounts; in a ferret’s pane it asks, and a person decides',
+        args: [{ name: 'project', help: 'the project’s +handle, name, id or folder' }],
+        options: [
+          { flag: '--runtime <name>', help: 'the runtime its ferrets start on when a start names nothing' },
+          { flag: '--git <account>', help: 'a Git account it uses (repeat for several; the first is the default)' },
+          {
+            flag: '--why <reason>',
+            help: 'in a ferret’s pane: why, in plain words the owner reads (at most 280 characters)',
+          },
+          { flag: '--json', help: 'print what was changed or asked as JSON' },
+        ],
       }),
       verb('project list', {
         summary: 'every registered project: name, handle, id and folder',

@@ -249,6 +249,13 @@ export class ProjectController {
       );
   }
 
+  /** The one project a typed `+handle`, name, id or folder names (the same rule every verb here reads it by). */
+  async find(typed: string): Promise<ProjectInfo> {
+    const wanted = typed.trim();
+    if (wanted === '') refuse(`say which project: ${this.binary} project <verb> <+handle|name|id|path>`);
+    return this.lookup(await this.gateway.projects(), wanted);
+  }
+
   /** `fy project show <project>`: one project's name, handle, id and folder, so `+ferretry` in a message becomes a name and a folder. */
   async show(typed: string, options: { readonly json?: boolean | undefined }): Promise<void> {
     const wanted = typed.trim();

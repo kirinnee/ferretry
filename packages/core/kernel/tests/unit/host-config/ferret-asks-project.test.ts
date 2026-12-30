@@ -61,7 +61,7 @@ const lists = (start: readonly string[] = ['a1']) => {
   return { state, list };
 };
 
-const RUNTIME = { path: FILE, key: ['defaults', 'runtime'], value: 'claude-llm4' };
+const RUNTIME = { path: FILE, key: ['defaults', 'runtime'], value: 'fern-main' };
 const ACCOUNTS_ASK = (...names: string[]) => ({ path: FILE, key: ['accounts'], value: names });
 const project = (more: Partial<Parameters<typeof world>[0]> = {}) => world({ defs: DEFS, title, ...more });
 
@@ -75,7 +75,7 @@ describe('a ferret asks for what a project uses', () => {
     expect(ask.files?.[0]?.lines[0]).toMatchObject({
       key: 'defaults › runtime',
       name: 'AI login (runtime) of its ferrets',
-      to: 'claude-llm4',
+      to: 'fern-main',
       toHolds: undefined,
       fromHolds: 'the machine’s default runtime',
     });
@@ -83,7 +83,7 @@ describe('a ferret asks for what a project uses', () => {
     expect(JSON.stringify(w.raised)).not.toContain(GARDEN);
     expect(JSON.stringify(ask.names)).not.toContain(GARDEN);
     expect(await say(w, 'yes')).toMatchObject({ status: 200, outcome: 'allowed' });
-    expect(await w.read(FILE)).toContain('claude-llm4');
+    expect(await w.read(FILE)).toContain('fern-main');
     w.stop();
   });
 
@@ -114,7 +114,7 @@ describe('a ferret asks for what a project uses', () => {
     expect(ask?.files?.[0]?.loosens.join(' ')).toContain('birch-team');
     expect(ask?.files?.[0]?.loosens.join(' ')).toContain('gets it as well');
     expect(await say(w, 'yes')).toMatchObject({ status: 200, outcome: 'allowed' });
-    expect(await w.read(FILE)).toContain('claude-llm4');
+    expect(await w.read(FILE)).toContain('fern-main');
     expect(state.writes).toEqual([['a1', 'a2']]);
     // No Undo for a Git account link, and the card says so.
     const gone = await w.list();
@@ -178,7 +178,7 @@ describe('a ferret asks for what a project uses', () => {
     expect(answer.status).toBe(409);
     expect(answer.body).toContain('the settings are changed');
     expect(answer.body).toContain('the Git accounts are NOT');
-    expect(await w.read(FILE)).toContain('claude-llm4');
+    expect(await w.read(FILE)).toContain('fern-main');
     expect(state.refs).toEqual(['a1']);
     await tick();
     expect(w.told.at(-1)?.text).toContain('the Git accounts are NOT and stand as they were');
