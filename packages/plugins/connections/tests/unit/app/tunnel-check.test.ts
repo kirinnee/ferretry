@@ -5,6 +5,7 @@
  */
 import { expect, test } from 'bun:test';
 import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
+import { tunnelCheckCannotOpen } from '../../../app/lib/tunnel-blocked.ts';
 import { checkTunnelFromHere, TUNNEL_CHECK_CAP_MS, TUNNEL_CHECK_NO_TUNNEL } from '../../../app/lib/tunnel-check.ts';
 
 const DAEMON = `fy_daemon_${'A'.repeat(43)}`;
@@ -95,4 +96,33 @@ test('a machine that published no tunnel is not asked, and nothing is dialled', 
   const w = world(socket => socket.onopen?.());
   expect(await checkTunnelFromHere(w.deps, undefined, DAEMON)).toEqual({ ok: false, reason: TUNNEL_CHECK_NO_TUNNEL });
   expect(w.dialled).toEqual([]);
+});
+
+test('a browser that refuses to dial at all fails the check in the same words, with nothing to close', async () => {
+  const deps = {
+    openSocket: (): BrowserSocket => {
+      throw new Error('blocked by the page');
+    },
+    after: () => undefined,
+  };
+  expect(await checkTunnelFromHere(deps, TUNNEL, DAEMON)).toEqual({
+    ok: false,
+    reason: 'this device cannot open abc.tunnel.example: something on this device’s network may block the tunnel',
+  });
+});
+
+test('a socket that cannot be closed any more does not change the answer', async () => {
+  const w = world(socket => {
+    socket.close = () => {
+      throw new Error('already gone');
+    };
+    socket.onopen?.();
+  });
+  expect(await checkTunnelFromHere(w.deps, TUNNEL, DAEMON)).toEqual({ ok: true });
+});
+
+test('words for an address that is not an address name the text itself', () => {
+  expect(tunnelCheckCannotOpen('not an address')).toBe(
+    'this device cannot open not an address: something on this device’s network may block the tunnel',
+  );
 });
