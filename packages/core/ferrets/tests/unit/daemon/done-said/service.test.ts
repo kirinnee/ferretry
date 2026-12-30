@@ -26,6 +26,9 @@ function world() {
     finished: [] as { message: string | undefined; reason: string }[],
     told: [] as string[],
     shown: [] as boolean[],
+    /** How often what it started was noted, and whether anything had ended by then. */
+    noted: [] as string[],
+    note: 'work' as 'work' | 'fail',
     warned: [] as string[],
     writes: 'work' as 'work' | 'fail',
     stop: 'work' as 'work' | 'fail',
@@ -39,6 +42,10 @@ function world() {
     },
     live: () => w.live,
     watched: () => w.watched,
+    noteStarted: async ferret => {
+      w.noted.push(`${ferret}, ${String(w.finished.length)} ended`);
+      if (w.note === 'fail') throw new Error('no list');
+    },
     everyLive: () => (w.live === undefined ? [] : ['kid']),
     read: async () => w.file,
     write: async (_ferret, said) => {
@@ -78,6 +85,17 @@ describe('a done is carried out when the turn is over', () => {
     await service.turnEnded('kid');
     expect(w.finished).toEqual([{ message: 'last words', reason: 'completion' }]);
     expect([w.shown, w.file]).toEqual([[true, true], undefined]);
+    await service.turnEnded('kid');
+    expect(w.finished.length).toBe(1);
+  });
+
+  test('what it started is noted while it still runs; a note that fails is said and holds nothing up', async () => {
+    const { w, start } = world();
+    const service = start();
+    w.note = 'fail';
+    expect(await service.keep('kid', 'words')).toBe(true);
+    expect(w.noted).toEqual(['kid, 0 ended']);
+    expect(w.warned).toEqual(['what kid started could not be noted: Error: no list']);
     await service.turnEnded('kid');
     expect(w.finished.length).toBe(1);
   });

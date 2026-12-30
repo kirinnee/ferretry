@@ -25,6 +25,8 @@ export interface DoneSaidPorts {
   live(ferret: string): DoneFerret | undefined;
   /** Whether it has a pane that can be looked at. Without one no turn's end is ever seen, so there is nothing to wait for. */
   watched(ferret: string): boolean;
+  /** Names what it started so far, for its stop: after the turn its shell is gone, and what that put in the background hangs below nobody. */
+  noteStarted(ferret: string): Promise<void>;
   /** Every live ferret, for the one read of the files after a start of the daemon. */
   everyLive(): readonly string[];
   read(ferret: string): Promise<DoneSaid | undefined>;
@@ -99,6 +101,9 @@ export class DoneSaidService {
       return false;
     }
     this.#kept.set(ferret, said);
+    await this.ports
+      .noteStarted(ferret)
+      .catch((error: unknown) => this.ports.warn(`what ${ferret} started could not be noted: ${String(error)}`));
     await this.#show(ferret, true);
     await this.#tell(ferret, 'session.done_said', {});
     return true;

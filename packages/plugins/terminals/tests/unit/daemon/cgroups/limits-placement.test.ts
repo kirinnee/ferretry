@@ -7,7 +7,11 @@ const NO_VOICE = {
   voice: async () => ({ kind: 'open', because: 'not asked here' }) as const,
   voiceRoom: async () => ({ bytes: 0, cores: 1, hard: false }),
 };
-const NO_ENDS = { agentBegan: async () => undefined, endWithAgent: async () => undefined };
+const NO_ENDS = {
+  agentBegan: async () => undefined,
+  endWithAgent: async () => undefined,
+  noteStarted: async () => undefined,
+};
 
 /** Terminals' Placement port over the ferret limits: the planner's answer, or the one refusal it can give, as a result. */
 describe("placing a ferret's child", () => {
@@ -70,14 +74,16 @@ describe("placing a ferret's child", () => {
           said.push(ferret);
           await endAgent();
         },
+        noteStarted: async ferret => void said.push(`noted ${ferret}`),
       },
     );
 
     // Act
     await subject.began('f-1' as never, { pid: 7, command: ['agent'] });
+    await subject.noteStarted('f-1' as never);
     await subject.end('f-1' as never, async () => void said.push('agent ended'));
 
     // Assert
-    should(said).deepEqual([['f-1', 7, ['agent']], 'f-1', 'agent ended']);
+    should(said).deepEqual([['f-1', 7, ['agent']], 'noted f-1', 'f-1', 'agent ended']);
   });
 });

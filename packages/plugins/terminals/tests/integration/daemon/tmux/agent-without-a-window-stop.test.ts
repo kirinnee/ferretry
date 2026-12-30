@@ -103,6 +103,39 @@ describe('the stop of a ferret without a window', () => {
     expect(ended(w)).toEqual([14]);
   });
 
+  it('should end what was noted while its shell still ran, and no program that was given the number since', async () => {
+    const w = machine([
+      row(10, 1, '/user/shell'),
+      row(11, 10, '/user/shell'),
+      row(12, 11, '/user/shell'),
+      row(13, 11, '/user/shell'),
+    ]);
+    await w.stop.agentBegan('own', 10, ['agent']);
+    await w.stop.noteStarted('own');
+    expect(w.signals).toEqual([]);
+    // The turn is over: its shell is gone, and what that left hangs below nobody.
+    w.gone(11);
+    w.live.set(13, { ...row(13, 1, '/user/shell'), start: 999 });
+    await w.stop.endWithAgent('own', async () => w.gone(10));
+    expect(ended(w)).toEqual([12]);
+    expect([...w.live.keys()]).toEqual([13]);
+  });
+
+  it('should keep the same note for a ferret in a window, and its stop by name ends it', async () => {
+    const w = machine([row(10, 1, '/user/shell'), row(11, 10, '/user/shell'), row(12, 11, '/user/shell')]);
+    const execute = async (args: readonly string[]) => {
+      if (args[0] === 'kill-session') w.gone(10);
+      return { code: 0, stdout: args.at(-1) === '#{pane_pid}' ? '10\n' : '0\n', stderr: '' };
+    };
+    const stop = new SessionStop({ ...(w.options as object), tmux: { execute } } as never, async () => undefined);
+    await stop.noteStarted('own');
+    w.gone(11);
+    expect([...w.live.keys()]).toEqual([10, 12]);
+    await stop.stop('%1' as never, 'now', 'own');
+    expect([...w.live.keys()]).toEqual([]);
+    expect(ended(w)).toEqual([12]);
+  });
+
   it('should leave the browser of the person alone and name it once', async () => {
     const w = machine([row(10), row(11, 10, '/user/app-browser-11.scope'), row(12)]);
     await w.stop.agentBegan('own', 10, launch(OWN));

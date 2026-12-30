@@ -105,6 +105,7 @@ export default implementDaemon(manifest, {
           if (placement === undefined) await endAgent();
           else await placement.end(ferret, endAgent);
         },
+        noteStarted: async ferret => await uses.placement.current()?.noteStarted(ferret),
       },
     });
     // Every agent child leads its own process group, so none dies with the daemon by itself: a stop ends them all, here. A daemon

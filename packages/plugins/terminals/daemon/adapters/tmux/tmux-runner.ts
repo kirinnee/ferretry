@@ -1437,6 +1437,10 @@ export class TmuxRunner implements Runner {
     await this.#stopper.endWithAgent(ferret, endAgent);
   }
 
+  async noteStarted(ferret: string): Promise<void> {
+    await this.#stopper.noteStarted(ferret);
+  }
+
   /** The stop proved the session and every helper gone: the launch scope and the pane's state go too. Never fails the stop. */
   async #forgetEnded(ferret: string): Promise<void> {
     try {

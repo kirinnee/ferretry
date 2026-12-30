@@ -16,6 +16,7 @@ export interface LimitsLaunch {
 export interface AgentEnds {
   agentBegan(ferret: string, pid: number, command: readonly string[] | undefined): Promise<void>;
   endWithAgent(ferret: string, endAgent: () => Promise<void>): Promise<void>;
+  noteStarted(ferret: string): Promise<void>;
 }
 
 /**
@@ -38,6 +39,10 @@ export class LimitsPlacement implements PlacementApi {
 
   async end(ferret: FerretId, endAgent: () => Promise<void>): Promise<void> {
     await this.ends.endWithAgent(ferret, endAgent);
+  }
+
+  async noteStarted(ferret: FerretId): Promise<void> {
+    await this.ends.noteStarted(ferret);
   }
 
   async voice(): Promise<Result<VoicePlace, string>> {

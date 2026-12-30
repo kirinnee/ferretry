@@ -23,7 +23,7 @@ import {
 export class SessionStop {
   readonly #scopes = new Map<string, string>();
   readonly #byHandle = new Map<RunnerHandle, string>();
-  /** What the last stop of a session could not end. */
+  /** What the next stop of a session ends as well: what was noted before it ({@link noteStarted}), and what the last one could not end. */
   readonly #left = new Map<string, readonly DoomedProcess[]>();
   readonly #spared = new Map<string, number>();
   /** The agents that have no pane (held over a pipe), by number and start, each with the group it was started in. */
@@ -101,6 +101,19 @@ export class SessionStop {
     // Only the record this stop went by is dropped: the one a new start wrote meanwhile is that start's.
     const recorded = await this.scopeToSweep(session, ferret).catch(() => undefined);
     if (!inWindow && recorded === scope) await this.recordScope(ferret, undefined).catch(() => undefined);
+  }
+
+  /**
+   * Names what the ferret started, in its window or below its agent, and keeps it for the next stop. Each is kept with its start, so a
+   * number given out anew by then is not ended; the guards of a stop hold here too, for it is the same naming.
+   */
+  async noteStarted(ferret: string): Promise<void> {
+    const session = ferretTmuxSession(ferret);
+    const agent = this.#agents.get(session);
+    const named = (await this.hasLiveWindow(session))
+      ? await this.nameSession(session, ferret)
+      : await this.nameBelow(session, ferret, agent === undefined ? [] : [agent.process]);
+    this.#left.set(session, withoutTwins([...(this.#left.get(session) ?? []), ...named]));
   }
 
   /** Whether this ferret runs in a terminal window now. An answer that is neither yes nor no is thrown: nothing may be ended on a guess. */

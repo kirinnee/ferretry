@@ -25,6 +25,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
     watched: ferret =>
       registry.get(asId(ferret))?.handle !== undefined && f.runnerOf(asId(ferret))?.observe !== undefined,
+    noteStarted: async ferret => await f.runnerOf(asId(ferret))?.noteStarted?.(asId(ferret)),
     everyLive: () =>
       registry
         .list()

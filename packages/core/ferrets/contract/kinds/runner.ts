@@ -294,6 +294,12 @@ export interface Runner {
    * it the handle alone is trusted (a launch cleanup that has just made the pane). Every caller that holds a ferret passes it.
    */
   stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId): Promise<void>;
+  /**
+   * Additive (a done that waits for its turn to end): names NOW what `ferret` started, for its next {@link stop} to end. A program put in
+   * the background hangs below the shell that started it only while that shell runs; after the turn nothing leads to it any more where
+   * the ferret has no group of its own. Ends nothing. Rejects when it could not be read. Absent: the runner keeps no such note.
+   */
+  noteStarted?(ferret: FerretId): Promise<void>;
   resume(spec: RunSpec, harnessConversationId: string): Promise<Result<RunningFerret, StartRefusal>>;
   /** The harness owner supplies the reader. A persisted binding must also prove the pane belongs to `ferret`. */
   attach(

@@ -185,6 +185,8 @@ export interface PlacementApi {
    * process still runs, or that nothing could be read (`endAgent` is then not called): the ferret must not be called stopped.
    */
   end(ferret: FerretId, endAgent: () => Promise<void>): Promise<void>;
+  /** Names now what the agent of `ferret` started, for {@link end}: later its shell may be gone, and with it the way to them. Ends nothing. */
+  noteStarted(ferret: FerretId): Promise<void>;
 }
 
 export const PlacementPort = definePort<PlacementApi>('placement');
