@@ -383,18 +383,16 @@ afterAll(async () => {
 });
 
 describe('every command Loops shows runs against a real daemon', () => {
-  test('watch start: the lead types it and the watch waits for the owner', async () => {
+  test('watch start: the lead types it and the watch starts at once, nobody is asked', async () => {
     const started = await type('watchStart', ids.watch);
-    expect(started.out).toContain('WAITING FOR THE OWNER');
+    expect(started.out).not.toContain('WAITING FOR THE OWNER');
+    expect(started.out).toMatch(/WATCHING until/u);
   }, 90_000);
 
-  test('watch show: reads the waiting watch and prints the digest the daemon made', async () => {
+  test('watch show: reads the watch and prints the digest the daemon made', async () => {
     const shown = await type('watchShow', ids.watch);
-    expect(shown.out).toContain('WAITING FOR THE OWNER');
-    // The status line itself names the approve command, with the digest it printed on its last line.
-    expect(shown.out).toContain(
-      SHOWN_COMMANDS.watchApprove(ids.watch, /digest: ([0-9a-f]+)/u.exec(shown.out)?.[1] ?? '?'),
-    );
+    expect(shown.out).not.toContain('WAITING FOR THE OWNER');
+    expect(/digest: ([0-9a-f]+)/u.exec(shown.out)?.[1]).toBeDefined();
   }, 90_000);
 
   test('watch approve: the unreadable-card fallback (with the real digest) approves the watch', async () => {

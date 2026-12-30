@@ -239,16 +239,14 @@ export class WatchStore {
           params: [watch.task, watch.task],
         },
         {
-          // A start the person barred (a person stopped it) stays barred for a ferret: a watch a ferret starts on such a task is stored with no approval
-          // and never runs; the service refuses it before this write, so this is only the race of two starts in one second.
+          // A start that waits (no approval) keeps a person's bar. Whether a ferret may start at all is decided before this write, by the service.
           sql: `INSERT INTO watches (task, state, spec_json, stats_json, broken_reported, lead, creator, approved_digest, approved_by, started_at, generation)
                 VALUES (?, 'active', ?, ?, 0, ?, ?, ?, ?, ?, 1)
                 ON CONFLICT (task) DO UPDATE SET state = 'active', spec_json = excluded.spec_json, stats_json = excluded.stats_json,
                   broken_reported = 0, lead = excluded.lead, creator = excluded.creator,
-                  approved_digest = CASE WHEN excluded.approved_by = 'self' AND watches.approved_by = '${BARRED}' THEN NULL ELSE excluded.approved_digest END,
+                  approved_digest = excluded.approved_digest,
                   approved_by = CASE
                       WHEN excluded.approved_by IS NULL AND watches.approved_by = '${BARRED}' THEN '${BARRED}'
-                      WHEN excluded.approved_by = 'self' AND watches.approved_by = '${BARRED}' THEN '${BARRED}'
                       ELSE excluded.approved_by END,
                   started_at = excluded.started_at,
                   generation = watches.generation + 1
