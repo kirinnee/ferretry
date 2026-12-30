@@ -290,7 +290,7 @@ describe('an open item of another ferret is not put away by a lead', () => {
     const closing = await refusal(topics.closeTopic('zeus', topic.id, 'done'));
     expect(closing).toContain('holds an open question of Mira');
     expect(closing).toContain(`^${theirs.id}`);
-    expect(closing).toContain('join the topic into another');
+    expect(closing).toContain('write to Mira.');
     expect(await refusal(topics.deleteTopic('zeus', topic.id, 'done'))).toContain('holds an open question of Mira');
     expect(await stateOf(topic.id)).toBe('open');
     expect(await topics.closeTopic('host', topic.id, undefined)).toEqual({ closed: true });
