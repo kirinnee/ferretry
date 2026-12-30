@@ -34,7 +34,7 @@ describe('what is due for a yes nobody sees', () => {
     ['a turn of an hour', WORKING, undefined, 60, 'tell'],
     ['told an hour ago, in one turn that never ends', WORKING, at(60), 120, 'notice'],
   ])('%s', (_name, lead, toldAt, now, due) => {
-    expect(dueFor({ askedAt: ASKED }, lead, toldAt, at(now))).toBe(due);
+    expect(dueFor(ASKED, lead, toldAt, at(now))).toBe(due);
   });
 });
 
@@ -44,17 +44,24 @@ const QUESTION: YesQuestion = {
   task: 'F3' as TaskId,
   version: 2,
   askedAt: ASKED,
-  seen: false,
+  stands: 'alone',
+  onItemOnly: true,
 };
 
-const world = (questions: readonly YesQuestion[], lead: LeadStands | undefined = resting(0), task?: Partial<Task>) => {
-  const held = { task: boardTask({ id: 'F3' as TaskId, owner: 'f1', ...task }) as Task | undefined, now: at(11) };
+const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = resting(0), task?: Partial<Task>) => {
+  const held = {
+    questions: asked,
+    moved: false,
+    task: boardTask({ id: 'F3' as TaskId, owner: 'f1', ...task }) as Task | undefined,
+    now: at(11),
+  };
   const did: string[] = [];
   const kept: string[][] = [];
   const warned: string[] = [];
   const ports: NotShownPorts = {
     questions: {
-      open: async () => questions,
+      open: async () => held.questions,
+      ledBy: async () => held.moved,
       notice: async (question, about, runs) => void did.push(`notice ${question.id} ${about.id} runs=${String(runs)}`),
       keepOnly: async ids => void kept.push([...ids]),
     },
@@ -80,7 +87,7 @@ describe('the second word and the notice', () => {
     await w.rule.look();
     expect(w.did).toEqual([
       'note',
-      expect.stringContaining('tell f1 not-shown-A12: The spec of &F3 (version 2) waits'),
+      expect.stringContaining('tell f1 not-shown-A12-1: The spec of &F3 (version 2) waits'),
     ]);
     await w.rule.look();
     expect(w.did).toHaveLength(2);
@@ -90,10 +97,59 @@ describe('the second word and the notice', () => {
   });
 
   test('a question that stands on an item says nothing, and only the hidden ones keep their notice', async () => {
-    const w = world([{ ...QUESTION, id: 'A10', seen: true }, QUESTION], stopped(0));
+    const w = world([{ ...QUESTION, id: 'A10', stands: 'seen' }, QUESTION], stopped(0));
     await w.rule.look();
     expect(w.kept).toEqual([['A12']]);
     expect(w.did).toEqual(['notice A12 F3 runs=false']);
+  });
+
+  test('seen on an item and out of sight again: the word comes once more, ten minutes after that, then the notice', async () => {
+    const w = world([QUESTION]);
+    await w.rule.look();
+    w.held.now = at(15);
+    w.held.questions = [{ ...QUESTION, stands: 'seen' }];
+    await w.rule.look();
+    w.held.questions = [QUESTION];
+    for (const minute of [16, 24]) {
+      w.held.now = at(minute);
+      await w.rule.look();
+    }
+    expect(w.did.filter(each => each !== 'note')).toHaveLength(1);
+    w.held.now = at(25);
+    await w.rule.look();
+    expect(w.did.at(-1)).toContain('tell f1 not-shown-A12-2:');
+    w.held.now = at(35);
+    await w.rule.look();
+    expect(w.did.at(-1)).toBe('notice A12 F3 runs=true');
+  });
+
+  test('its item was answered with words: the word is to write that item again', async () => {
+    const w = world([{ ...QUESTION, stands: 'rests' }]);
+    await w.rule.look();
+    expect(w.did.at(-1)).toContain('Approve is away until you write that item again');
+    expect(w.did.at(-1)).not.toContain('no open item of yours');
+  });
+
+  test('handed on to another ferret: the time counts anew, and the new lead hears the word', async () => {
+    const w = world([QUESTION]);
+    await w.rule.look();
+    w.held.now = at(12);
+    w.held.moved = true;
+    await w.rule.look();
+    w.held.moved = false;
+    w.held.now = at(21);
+    await w.rule.look();
+    expect(w.did.filter(each => each.startsWith('tell') || each.startsWith('notice'))).toHaveLength(1);
+    w.held.now = at(22);
+    await w.rule.look();
+    expect(w.did.at(-1)).toContain('tell f1 not-shown-A12-2:');
+  });
+
+  test('a question from before this rule is handed to nobody', async () => {
+    const w = world([{ ...QUESTION, stands: 'seen', onItemOnly: false }]);
+    w.held.moved = true;
+    await w.rule.look();
+    expect([w.did, w.kept]).toEqual([[], [[]]]);
   });
 
   test('a task that is dropped, or gone, gets nothing', async () => {

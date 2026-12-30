@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import { type AsksApiV2, AskIdSchema, clipAtWord } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, AskIdSchema, AskStateSchema, clipAtWord } from '@ferretry/core-asks/contract/v2';
 import type { Task } from '../../contract/index.ts';
 import { parseDesignEntry } from '../lib/work/design-rules.ts';
 import type { NotShownPorts, YesQuestion } from '../lib/work/not-shown.ts';
 import { parseSpecEntry } from '../lib/work/spec-service.ts';
 import { wholeName } from '../lib/work/whole-words.ts';
-import { allRows, boardKeyOf, entryOfKey } from './asks.ts';
+import { allRows, boardKeyOf, entryOfKey, leadOf, type LeadsAbove, seenOnItemOf } from './asks.ts';
 
 const NOTICES = 'not-shown:';
 /** Whether an answer is to the notice about a question nobody showed. It offers "Got it" only, so there is nothing to apply. */
@@ -20,11 +20,15 @@ const TITLE_TASK = 24;
 
 /** The open questions for a yes, and the one notice about each that nobody showed. */
 export class NotShownAsks implements Pick<NotShownPorts, 'questions'> {
-  constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'readAgenda' | 'find' | 'show' | 'close'>) {}
+  constructor(
+    private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'readAgenda' | 'leadsNow' | 'find' | 'show' | 'close'>,
+    private readonly above?: LeadsAbove,
+  ) {}
 
   readonly questions: NotShownPorts['questions'] = {
     open: async () => [...(await this.open('spec', parseSpecEntry)), ...(await this.open('design', parseDesignEntry))],
     notice: async (question, task, runs) => await this.notice(question, task, runs),
+    ledBy: async (question, task) => await this.ledBy(question, task),
     keepOnly: async questions => await this.keepOnly(questions),
   };
 
@@ -37,17 +41,45 @@ export class NotShownAsks implements Pick<NotShownPorts, 'questions'> {
       const about = parse(entryOfKey((await this.asks.show(row.id))?.raiseKey ?? ''));
       if (about === undefined) continue;
       const read = await this.asks.readAgenda?.(row.id);
-      const seen = read?.onItemOnly !== true || read.on !== undefined;
-      open.push({ id: row.id, of, task: about.id, version: about.version, askedAt: Date.parse(row.at), seen });
+      const onItemOnly = read?.onItemOnly === true;
+      const stands = !onItemOnly ? 'seen' : read.on === undefined ? 'alone' : read.rests === true ? 'rests' : 'seen';
+      const askedAt = Date.parse(row.at);
+      open.push({ id: row.id, of, task: about.id, version: about.version, askedAt, stands, onItemOnly });
     }
     return open;
   }
 
+  private async ledBy(question: YesQuestion, task: Task): Promise<boolean> {
+    const ferret = leadOf(task);
+    const key = (await this.asks.show(AskIdSchema.parse(question.id)))?.raiseKey;
+    // A person who has the task shows nothing on an item: the notice says it.
+    if (ferret === undefined || key === undefined || this.asks.leadsNow === undefined) return false;
+    const { alsoOn } = await seenOnItemOf(ferret, this.above);
+    return await this.asks.leadsNow(key, { ferret, ...(alsoOn === undefined ? {} : { alsoOn }) });
+  }
+
+  /**
+   * The key of the notice to raise now; nothing while one is open, or once the owner closed one. A raise key is used once, also when its item is closed: after a
+   * notice that went by itself, because the question was seen again, the next one has a number of its own.
+   */
+  private async nextNotice(question: string): Promise<string | undefined> {
+    const trunk = boardKeyOf(`${NOTICES}${question}:n`);
+    const rows = await allRows(this.asks, { keyPrefix: trunk, state: AskStateSchema.options });
+    for (const { id, state } of rows)
+      if (state === 'open' || (await this.asks.show(id))?.closeReason !== 'superseded') return undefined;
+    return `${trunk}${String(rows.length + 1)}`;
+  }
+
   private async notice(question: YesQuestion, task: Task, runs: boolean): Promise<void> {
     if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
-    const key = boardKeyOf(`${NOTICES}${question.id}`);
+    const key = await this.nextNotice(question.id);
+    if (key === undefined) return;
     const name = wholeName(task.title, NAME_ROOM) ?? 'a task';
-    const why = runs ? 'its ferret has not shown it to you' : 'its ferret does not run';
+    const why = !runs
+      ? 'its ferret does not run'
+      : question.stands === 'rests'
+        ? 'its ferret has not put it up again since you answered its item'
+        : 'its ferret has not shown it to you';
     await this.asks.raiseAgenda(
       {
         agenda: {
@@ -73,7 +105,7 @@ export class NotShownAsks implements Pick<NotShownPorts, 'questions'> {
   private async keepOnly(questions: ReadonlySet<string>): Promise<void> {
     for (const row of await allRows(this.asks, { keyPrefix: boardKeyOf(NOTICES), state: ['open'] })) {
       const entry = entryOfKey((await this.asks.show(row.id))?.raiseKey ?? '');
-      if (isNotShownEntry(entry) && !questions.has(entry.slice(NOTICES.length)))
+      if (isNotShownEntry(entry) && !questions.has(entry.slice(NOTICES.length).split(':')[0] ?? ''))
         await this.asks.close(row.id, { reason: 'superseded' }, { requestId: requestIdOf('not-shown-close', row.id) });
     }
   }

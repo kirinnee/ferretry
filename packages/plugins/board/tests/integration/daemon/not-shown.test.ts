@@ -29,6 +29,9 @@ const MINUTE = 60_000;
 const world = async (owner = LEAD) => {
   /** On which item each question stands; what each was raised with. */
   const on = new Map<string, string>();
+  /** The questions that rest; who leads the thing of each now, as Asks was told. */
+  const rests = new Set<string>();
+  const led = new Map<string, { readonly ferret: string; readonly alsoOn?: readonly string[] }>();
   const metas = new Map<string, RaiseMeta>();
   /** What a question was closed with: the stand-in Asks does not keep it, Asks does. */
   const notes = new Map<string, string>();
@@ -46,6 +49,11 @@ const world = async (owner = LEAD) => {
             return async (...args: Parameters<NonNullable<typeof whole.raiseAgenda>>) => {
               const id = await target.raiseAgenda?.(...args);
               metas.set(String(id), args[1]);
+              if (args[1].onItemOnly === true && args[1].raiseKey !== undefined)
+                led.set(args[1].raiseKey, {
+                  ferret: String(args[2]),
+                  ...(args[1].alsoOn === undefined ? {} : { alsoOn: args[1].alsoOn }),
+                });
               return id;
             };
           if (name === 'readAgenda')
@@ -53,7 +61,14 @@ const world = async (owner = LEAD) => {
               id,
               ...(metas.get(id)?.onItemOnly === true ? { onItemOnly: true } : {}),
               ...(on.has(id) ? { on: on.get(id) } : {}),
+              ...(rests.has(id) ? { rests: true } : {}),
             });
+          if (name === 'leadsNow')
+            return async (key: string, leads: { readonly ferret: string; readonly alsoOn?: readonly string[] }) => {
+              const same = JSON.stringify(led.get(key)) === JSON.stringify(leads);
+              led.set(key, leads);
+              return !same;
+            };
           if (name === 'closeIfRevision')
             return async (...args: Parameters<typeof whole.closeIfRevision>) => {
               const closed = await target.closeIfRevision(...args);
@@ -111,7 +126,7 @@ const world = async (owner = LEAD) => {
   const [question] = of('spec');
   if (question === undefined) throw new Error('nothing was asked');
   return {
-    ...{ ...base, id, on, metas, notes, question, later, words, stage },
+    ...{ ...base, id, on, rests, led, metas, notes, talk, question, later, words, stage },
     plans: () => of('spec').map(ask => ask.state),
     notices: () => of('not-shown'),
   };
@@ -162,6 +177,76 @@ describe('a plan no item shows', () => {
     w.on.set(w.question.id, 'A90');
     await w.later(1);
     expect(w.notices().map(each => each.state)).not.toContain('open');
+    await w.host.stop();
+  });
+
+  test('seen, and out of sight again: a second notice comes where the first went by itself, none where the owner closed it', async () => {
+    const w = await world();
+    w.ferrets.setState(ferretId(LEAD), 'stopped');
+    await w.later(70);
+    expect(w.notices().map(each => each.state)).toEqual(['open']);
+    w.on.set(w.question.id, 'A90');
+    await w.later(1);
+    w.on.delete(w.question.id);
+    await w.later(11);
+    expect(w.notices().map(each => each.state)).toEqual(['dismissed', 'open']);
+
+    await w.ownerAnswer(w.notices()[1]?.id ?? '', undefined);
+    w.on.set(w.question.id, 'A90');
+    await w.later(1);
+    w.on.delete(w.question.id);
+    await w.later(70);
+    expect(w.notices()).toHaveLength(2);
+    expect(w.plans()).toEqual(['open']);
+    await w.host.stop();
+  });
+
+  test('the owner answered its item with words and the ferret says nothing on it: the word after ten minutes, the notice after ten more', async () => {
+    const w = await world();
+    w.on.set(w.question.id, 'A90');
+    await w.later(30);
+    w.rests.add(w.question.id);
+    await w.later(9);
+    expect([await w.words(), w.notices().length]).toEqual([[], 0]);
+    await w.later(2);
+    expect(await w.words()).toEqual([expect.stringContaining('Approve is away until you write that item again')]);
+    await w.later(10);
+    expect(w.notices()).toHaveLength(1);
+    expect(w.notices()[0]?.why).toContain('since you answered its item');
+    w.rests.delete(w.question.id);
+    await w.later(1);
+    expect(w.notices().map(each => each.state)).toEqual(['dismissed']);
+    await w.host.stop();
+  });
+
+  test('another ferret leads the task now: Asks hears who, and that one gets the word', async () => {
+    const w = await world();
+    w.ferrets.add({ id: ferretId('f5') });
+    await w.later(11);
+    expect(await w.words()).toHaveLength(1);
+    await w.store.write(w.id as never, async current => ({
+      task: { ...(current as object), owner: 'f5' } as never,
+      result: undefined,
+    }));
+    await w.later(1);
+    expect(w.led.get(w.question.raiseKey ?? '')).toEqual({ ferret: 'f5' });
+    await w.later(9);
+    expect(w.notices()).toHaveLength(0);
+    await w.later(1);
+    const heard = (await w.talk.sends(ferretId('f5'))).sends.map(each => each.message);
+    expect(heard).toEqual([expect.stringContaining('no open item of yours names')]);
+    expect(w.notices()).toHaveLength(0);
+    await w.host.stop();
+  });
+
+  test('a person has the task now: nobody shows it, so the notice comes at once', async () => {
+    const w = await world();
+    await w.store.write(w.id as never, async current => ({
+      task: { ...(current as object), owner: 'device:phone' } as never,
+      result: undefined,
+    }));
+    await w.later(1);
+    expect(w.notices()).toHaveLength(1);
     await w.host.stop();
   });
 

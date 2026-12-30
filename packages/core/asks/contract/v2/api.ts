@@ -197,6 +197,14 @@ export interface AsksApiV2 {
     ferret?: string,
   ): Promise<AskId>;
   /**
+   * Who leads the thing of an open question NOW (the task was handed on): the question leaves the item of the ferret that led it and stands on one of the new
+   * lead's, or of a lead above it, in the same write. It asks nothing and closes nothing, and the same said again is nothing. `true`: something changed.
+   */
+  leadsNow?(
+    raiseKey: string,
+    leads: { readonly ferret: string; readonly alsoOn?: readonly string[] },
+  ): Promise<boolean>;
+  /**
    * A task, a watch or an agenda has been put on this topic: a topic that was archived is open again (nothing was deleted), and any
    * other topic, or an id that is no topic, is left as it is. Owners of work call it AFTER the thing is stored. Absent on a build with no topics.
    */

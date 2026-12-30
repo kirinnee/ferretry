@@ -2,15 +2,17 @@
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import { NotShownAsks } from './adapters/not-shown-asks.ts';
+import type { LeadsAbove } from './adapters/asks.ts';
 import { stoppedLead } from './adapters/stopped-lead.ts';
 import { type LeadStands, NotShown, type NotShownPorts } from './lib/work/not-shown.ts';
 
 export interface NotShownNeeds extends Pick<NotShownPorts, 'get' | 'note' | 'tell' | 'nowMs' | 'warn'> {
   readonly asks: ConstructorParameters<typeof NotShownAsks>[0] & Pick<AsksApiV2, 'find'>;
+  readonly above: LeadsAbove;
   readonly ferrets: Pick<FerretsApi, 'list' | 'get' | 'causes' | 'rosterComplete'>;
 }
 
-export const notShownWiring = ({ asks, ferrets, ...ports }: NotShownNeeds): Pick<NotShown, 'look'> => {
+export const notShownWiring = ({ asks, above, ferrets, ...ports }: NotShownNeeds): Pick<NotShown, 'look'> => {
   const lead = async (ferret: string): Promise<LeadStands | undefined> => {
     try {
       const live = (await ferrets.list({ live: true })).find(each => (each.id as string) === ferret);
@@ -24,5 +26,5 @@ export const notShownWiring = ({ asks, ferrets, ...ports }: NotShownNeeds): Pick
       return undefined;
     }
   };
-  return new NotShown({ ...ports, ...new NotShownAsks(asks), lead });
+  return new NotShown({ ...ports, questions: new NotShownAsks(asks, above).questions, lead });
 };
