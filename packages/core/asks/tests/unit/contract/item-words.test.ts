@@ -29,6 +29,16 @@ describe('the line that says what was asked', () => {
       expect(needOf(now, type)).toBe('You asked: how does the bus go?');
   });
 
+  test('what stands after "You asked:" alone, bold or not, is the list of what was asked: no need in a Got it, the wish in a choice', () => {
+    const run3 =
+      "**New fruit arrives on Tuesdays** (docs/opening.md).\n\n**Shop address:** `http://127.0.0.1:4810` (ops/shop.json).\n\n**You asked:**\n\n**On which day do we get new fruit?**\n\n**What is the shop's address in ops/shop.json?**";
+    expect(needOf(run3)).toBeUndefined();
+    expect(needOf(run3, 'got-it')).toBeUndefined();
+    expect(needOf(run3, 'choice')).toBe("**What is the shop's address in ops/shop.json?**");
+    expect(needOf('Answer.\n\nYou asked ^A3:\n\nOn which day?')).toBeUndefined();
+    expect(needOf('Answer.\n\nYou asked for a price. Pick one.\n\nWhich one?')).toBe('Which one?');
+  });
+
   test('a true wish that begins the same way is a need as before, and an item of before with the quote on top is read as it was', () => {
     expect(needOf('It is bare.\n\nYou asked for a price. Pick one.')).toBe('You asked for a price. Pick one.');
     expect(needOf('It is bare.\n\nYou asked for a price: pick one.', 'choice')).toBe(

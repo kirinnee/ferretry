@@ -80,17 +80,23 @@ const NO_SENTENCE = /^ {0,3}(?:[-*+] |\d+[.)] |>|#{1,6} |\||`{3}|~{3})/u;
  */
 const ASKED_LINE = /^You asked(?: [\^&#][A-Za-z]?\d+)?: [^\n]+$/u;
 export const isAskedLine = (paragraph: string): boolean => ASKED_LINE.test(paragraph.trim());
+/** The same words alone in a paragraph, with or without bold ("**You asked:**"): what follows is a list of the questions, never a need. */
+const ASKED_HEAD = /^\*{0,2}You asked(?: [\^&#][A-Za-z]?\d+)?:\*{0,2}$/u;
 /** The line is not counted among the words of the first tab only while it is a short one; a longer one would hold what did not fit. */
 export const ASKED_LINE_WORDS = 15;
 
 /**
  * What is needed: the last paragraph, when it is plain words and not the line that says what was asked. That line is passed over only in a Got it
- * (or where the type is not known to the caller): in an item that asks, the last line is the wish, whatever it begins with.
+ * (or where the type is not known to the caller): in an item that asks, the last line is the wish, whatever it begins with. In a Got it, whatever
+ * stands after a paragraph that is only "You asked:" is the list of what was asked, so no need either.
  */
 export const needOf = (now: string, type?: string): string | undefined => {
-  const last = paragraphs(now).at(-1);
+  const parts = paragraphs(now);
+  const last = parts.at(-1);
   if (last === undefined || NO_SENTENCE.test(last)) return undefined;
-  return isAskedLine(last) && (type === undefined || type === 'got-it') ? undefined : last;
+  const answer = type === undefined || type === 'got-it';
+  if (answer && (isAskedLine(last) || parts.some(part => ASKED_HEAD.test(part.trim())))) return undefined;
+  return last;
 };
 
 const IDEA = 'My idea';
