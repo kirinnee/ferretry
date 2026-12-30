@@ -43,11 +43,6 @@ const WORDS: Readonly<Record<string, Words>> = {
     words: 'Set. You can change it any time.',
     href: daemon => daemonSettingsHref(daemon),
   },
-  'warden.warden': {
-    name: 'Warden',
-    words: 'Watches your ferrets with rules only: free, and no key needed.',
-    href: daemon => daemonSettingsHref(daemon, 'warden'),
-  },
   'lessons.lessons': {
     name: 'Lessons',
     words: "Keeps this machine's current lessons setting.",
