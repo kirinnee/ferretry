@@ -259,8 +259,8 @@ Sub-ferret: you were started by a lead ferret. Never raise agenda items or notif
 Its task lines are Board's own, `instructions/board-helper.md` (role `helper`, section `board`), so they are given only while Board is on (the `work` switch).
 
 Nudges about a sub-ferret's task — the turn that closes without a PR, a reopen, a go-ahead — go to its **lead** instead
-(`nudgeTarget`, `packages/daemon/src/lib/sub-ferret/index.ts`). The three **alerts** that ask a task's people to act —
-a stale task, a red CI, a PR closed unmerged — are routed by [who a board alert is for](#who-a-board-alert-is-for)
+(`nudgeTarget`, `packages/daemon/src/lib/sub-ferret/index.ts`). The **alert** that asks a task's people to act, a
+stale task, is routed by [who a board alert is for](#who-a-board-alert-is-for)
 instead, so the sub-ferret doing the task hears them first.
 
 ## Which board a task is on, and how a project gets one
@@ -444,7 +444,7 @@ The quick path, of a part and of a tiny task:
    with an open blocking dependency (`build-after` and the rest) is refused `blocked-by` with the same reason, and the task stays
    where it is, unassigned. **Every path that hands a task to a ferret asks the one admission** (`admitQuickStart`, inside its own
    write): `fy start --task`, `fy new --task` and a claim, so a handover of a blocked task assigns nothing and anchors nothing.
-2. A merged PR is one line for its lead, and moves nothing ([Only a lead moves a task](#only-a-lead-moves-a-task)).
+2. A merged PR wakes its lead, and moves only what that lead said before ([A merge wakes the lead](#a-merge-wakes-the-lead)).
 3. **A helper's `fy signal done`** is its word on the task (a note) and one line for its lead: "kit says &F2 is done (next: fy task stage F2 done)". The task stays where it is.
 4. **A lead's `fy signal done`** ends the task it has in focus, a planned one too, through built when it has not been built yet (`daemon/lib/work/lead-done.ts`). What it lacked stands in the story in one line ("moved without
    the owner’s yes to its plan"), and it is never a yes. Two things keep the task open, and the done is kept then (`work.doneSignalledAt`, a typed field):
@@ -466,12 +466,57 @@ The board is the ferret's tool. **Who moves a task is who leads it**: the ferret
 
 - **A helper moves nothing.** Its `fy task stage` is refused with one sentence: "only who leads &F2 moves it, so tell your lead: fy send …". It still claims a task, notes on it, links its pull request or branch, and says done.
 - **No event moves a task.** Not the first changed file, not a merge, not the end of a plan with nothing left to prove, not a tiny task whose result the owner has, not a helper's done. Each is **one line for its lead** (`daemon/lib/lead-news/`,
-  `daemon/lead-news-wiring.ts`), laid beside the NEXT message the lead gets anyway, several in one: "Since your last turn: &F12 merged (next: fy task stage F12 built). kit says &F13 is done (next: fy task stage F13 done)." It sends nothing, so it wakes nobody.
+  `daemon/lead-news-wiring.ts`), laid beside the NEXT message the lead gets anyway, several in one: "Since your last turn: kit says &F13 is done (next: fy task stage F13 done)." It sends nothing, so it wakes nobody. A merge alone does more: [it wakes the lead](#a-merge-wakes-the-lead).
 - **Who hears it** is asked when that message goes in: the ferret that owns the task; where that one ended for good (it said done, or there is no record of it), ITS lead, and so on up. Every ferret's message asks this, so who started whom is read first, and how a ferret ended only for the ones between the owner and the ferret that asks. A lead that said done and is written to again reads what happened since. A line that could only be given too late for this message stays for the next.
 - **Once.** A line is given once, at most 8 in one message (the rest waits for the next one), and a line whose task moved meanwhile is dropped: the lead was faster. They are kept in `state/board/lead-news.json` (a damaged file reads as no line and is never written over), and what happened stands in the task's own story too, so a lost line loses nothing but the reminder.
 - **What the Board still does by itself**: it ends a task whose lead had already said done, once the pull request or the wait that kept it open is over; the scheduler moves tasks into and out of the wait for a slot; the rounds, watches and proofs a lead started write their own result.
 - **It starts no ferret on a task with no yes** (`daemon/lib/work/start-authority.ts`). A yes is the owner's approval of the plan, their own "no plan", a tiny task, or the harm of an emergency that is stopped first and is not hard to undo (`yesThatCounts`, so a yes to a deed serves once). A Discovery and a Watch change nothing and need none; a task nobody triaged has none. A part has no yes of its own: it stands on the one of the task it is a part of, and one that was put away or joined has none left. A task a lead moved on without one waits, and its lead reads why in one such line, never on an item.
 - **`fy new` under a wish nobody triaged**, and `fy new --task` on the wish itself, go through; one such line tells the lead what is left to do for it. So does a hand-over of a part that waits for another task: it stays in Triage, and the line says which move comes after the wait. A commit, a push and a pull request of that ferret still wait for the triage ([Every wish gets its task](#every-wish-gets-its-task)).
+
+### A merge wakes the lead
+
+Nobody waits for a pull request for ever. After every look at GitHub (about once a minute while one is open) the Board says what is **true** of each pull request now, and to whom it matters (`daemon/lib/pulls/`). It is a level, never an event: a word that was lost, doubled or late, a stop in the
+middle or an outage changes nothing, for the next look comes to the same answer. What is no longer true is over by itself.
+
+- **What is told to the lead of a task**: it is **merged** (what merged, where the task stands, the next command), **closed** without a merge, its checks are **red**, a review asks for **changes**, it **conflicts** with its base, it is **green** and nobody goes on for 10 minutes, its checks have not ended for 60 minutes, or it never got a
+  check for 15 minutes where others of its repository have them. Where no other has any, one without checks counts like a green one, and the line says that it has none. The three times are `notices.greenAfter`, `hangsAfter` and `noChecksAfter` in `config/board.yaml`, in minutes. A new head begins every time anew, and the same state that was over and is back is told again. Only the changes a review asks for do not hang on the head: they are one thing until another review asks.
+- **One of several closed** is news for the lead (the others are still open): one take ends it. Linking another one ends a close too.
+- **A task that waits itself** (parked, stalled) hears nothing of its open ones until it goes on. Its merge and its close are told, and what the owner reads already goes on standing.
+- **A merge only the owner may make**: once the lead has taken a green one and it is still not merged 10 minutes later (`notices.greenAfter`), the lead is asked no more. (One it waits with on purpose, by `fy notice wait`, stays the lead's.) The owner reads it once, on the lead's own item, and it stands there until it is merged.
+- **Its own move ends a merge's notice**, and so does the owner's. One made after the merge and before the Board has seen it counts when it goes to built or further: any other says nothing of the merge. A move the machine makes by itself does not: its lead has not heard of it.
+- **Said before: `fy task on-merge <id> <stage>`** (`daemon/lib/work/on-merge.ts`). Once the last open pull request of the task is merged, the Board moves it there as the lead's own move, by the same call as `fy task stage`, with what it goes without in the story; it is never a yes of the owner's. It counts **from where the task stands** when it is
+  said (or `--from`): one that stands elsewhere by then is not moved, and the lead reads why. `--pr <url>` waits for that one alone. A close moves nothing, and the word stays for the next one. Only who leads the task says it and takes it back (`--off`); a task that got another lead is moved in the name of that one. There is one word at a time, the
+  later one. To **done** it is the same as a done that is kept (point 4 above), so there are never two answers to one merge. It stands on the task among its links (`links.onMerge`), where an older build reads past it; one that writes the task drops it.
+- **`fy notice follow <pull request> [--on merged,closed,checks,review,comment]`**: a ferret hears of one that hangs on no task, for itself (at most 20; the default is the first three; with no address it lists them). A helper is refused: what it follows would be told to its lead. Following ends with the pull request once its end was taken, by `fy notice unfollow`, and with the ferret.
+- **The words of a review or a comment are never passed on**: who wrote, how many, and the address. They are other people's words, and no order to a ferret.
+- **A task that is over has nobody to tell.** A lead that moves a task to done by hand while a pull request of it is open reads so in the answer, with the command that follows it. (`fy signal done` keeps the task open until the merge, point 4 above.)
+- **What was true before this machine began to look** (`began` in `state/board/pulls.json`) wakes nobody and is listed only, so an update tells nothing of old tasks. Where GitHub was never asked before (the watch was off), its own dates say what is old: an end more than an hour before that moment, and an open one to which nothing happened for a day. What turned red or was merged since the last look before it is told.
+- **When GitHub does not answer** nothing is over and nothing is new. It is asked again after half a minute, then after twice as long each time, at most ten minutes. A merge that is known is told meanwhile all the same.
+- **With the GitHub watch off** (`github.watch: false`) nothing of this happens, and `on-merge` and `follow` are refused with that reason.
+
+### A pull request waits for nobody
+
+What is TRUE of a pull request and needs somebody is a **notice** with a number. It is kept in `state/board/pull-notices.json` (`daemon/lib/notices/`) and stands until it is no longer true. Nothing hangs on having seen the moment
+it became true: every look at GitHub hands over the whole truth again (`PullNotices.reconcile`, `daemon/lib/pulls/types.ts`), so an event that was lost, doubled or late, a stop of the daemon and an outage of GitHub all come to the same answer.
+
+- **Once.** What a look finds again is the same notice. One that is no longer true is over; if the same comes back, it is a new notice with a new number, and is told again.
+- **Who hears it**: the ferret that owns the task; where that one ended for good, its lead, and so on up; for a pull request somebody follows, that ferret. An interactive lead is woken like any other, by a message from Ferretry's Board, never as the
+  owner. A ferret that ended by itself is started again for it, one that somebody stopped is not.
+- **One message for everything.** A new notice waits a minute for others of the same ferret.
+- **Told is not taken.** `fy notice take 41` says "I have it"; doing it (moving the task, pushing, merging) ends the notice by itself. A take lasts an hour: what is still true then is open and told again. On the same state and the same head the next ones last 2, 4, 8 and then 24 hours, and from the fourth on the owner has a line that it is still so; a new push begins at an hour. `fy notice wait 41 --until 2h --why "…"` waits on purpose,
+  at most 24 hours. News (`once`) ends with one take. `fy notice ls` shows what waits for the caller and for the ferrets below it; a person sees everything.
+- **Who may take**: the ferret it waits for or was told to, those above it, and a person. Any other gets "no notice of yours".
+- **Not taken in time goes one step further** (`daemon/lib/notices/way-up.ts`). The time is `notices.takeWithin` in `config/board.yaml` (10 minutes), counted from the delivery, for a ferret at work from the end of its turn, and never longer than two hours.
+  The steps: the same ferret once more; its lead, who reads which ferret did not take it; at the very end one row for the owner. A second message that would wake nobody is left out: a ferret that never got the first one, that is stopped, or whose account is
+  spent or signed out goes straight to its lead, and where nobody is left above, to the owner. News nobody reads ends there without the owner.
+- **The Warden says the step** (`packages/plugins/warden/daemon/lib/pull-notices.ts`): each minute it asks the Board whose time is over (`BoardApi.pullNotices`), looks at that ferret without asking a model, and the Board sends. What is left for the owner is a
+  row of its one item "Stuck work". **A Warden that is off, or did not ask for three minutes, stops nothing**: the Board takes the same steps by itself and keeps one item of its own, which closes when nothing is left or the Warden is back.
+- **What only the owner can end** (a merge nobody else may make) wakes no ferret and has no clock. It is one line on ONE item of the ferret that leads it (`daemon/adapters/pull-notices-asks.ts`), for all of them together, until it is over. An item the owner
+  closed comes back only when a line joins it; what was cured and is so again is a new line. A pull request that an open item of that ferret names already (its address, or "PR #12" where it is about the task or names the repository) has no line: the owner reads one thing once. The owner reads other words than the ferret (`ownerLine`): the pull request as a link and the task by its title, no id and no command.
+- **At most six messages an hour** go to one ferret, all its notices in each. What is held back is open, its time has not begun, and it goes with the next free place.
+- **What was true before this machine began to look** is listed and told to nobody, so an update wakes no ferret about old tasks.
+- **Written first, then said.** The telling is in the file, with the id of its message, before the message goes out. A stop in between is repaired by the next beat (every 20 seconds): the same id is one message, and one that nobody has a record of is sent again. The messages go out beside each other: a ferret that has to be started for its own holds up nobody else.
+- **A damaged file** is never written over: the notices are then held in memory alone, with new numbers from 100,000 on, and are told as before.
 
 ### A done while the task waits for a slot
 
@@ -1143,7 +1188,7 @@ What becomes of a message to a ferret that is **stopped**:
 
 | What it is                                                                                                                                                             | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Words that hand work over (a red CI, a conflict, a PR merged but held, a lead's hand-over, "this task is still in Triage" to the ferret whose `done` ended its launch) | A ferret that **ended by itself** is started again WITHOUT words, in the Board's name, and the words follow as the Board's. A ferret **the owner or the Warden stopped**, or that **Loops (a round) or Usage (a money limit) stopped** (a limit that a message could lift would be no limit; the owner may overrule it, the Board may not), (or whose cause record is damaged or cannot be read) is never started: the words become **one note on the task**. If the start worked but the words are refused, one note under the same key, and no second start. |
+| Words that hand work over (a lead's hand-over, "this task is still in Triage" to the ferret whose `done` ended its launch) | A ferret that **ended by itself** is started again WITHOUT words, in the Board's name, and the words follow as the Board's. A ferret **the owner or the Warden stopped**, or that **Loops (a round) or Usage (a money limit) stopped** (a limit that a message could lift would be no limit; the owner may overrule it, the Board may not), (or whose cause record is damaged or cannot be read) is never started: the words become **one note on the task**. If the start worked but the words are refused, one note under the same key, and no second start. |
 | A mere word (a refused start, a go-ahead, the failed-task note)                                                                                                        | One note on the task. Nothing is started.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | A reminder, or a turn check (about no single task)                                                                                                                     | Dropped, and said in the log. The next look makes a new one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
@@ -1194,8 +1239,7 @@ so it is not replaced.
 
 ### Who a board alert is for
 
-The board raises three alerts that ask a task's people to act: a **stale** task, a **red CI** on a linked PR, and a PR
-**closed unmerged**. They used to go to the session that made the task, which is usually the owner's interactive chat
+The board raises one alert that asks a task's people to act: a **stale** task. (A pull request is no alert any more: [what is true of it](#a-merge-wakes-the-lead) goes to the lead of its task.) It used to go to the session that made the task, which is usually the owner's interactive chat
 even when a lead was doing the work. Now one function, `noticeRecipient`
 (`packages/daemon/src/lib/board/notice-route.ts`), picks the session from the task and one roster read:
 
@@ -1204,24 +1248,15 @@ even when a lead was doing the work. Now one function, `noticeRecipient`
 3. else the task's **owner** (its creator by default), and then the owner's leads, ONLY when nobody in that line is alive;
 4. an **interactive** session (the owner's own chat) only when no automatic session is alive anywhere in that order.
    Such an alert is **never typed** into it: `BoardAlerts` (`packages/daemon/src/lib/board/alert-sends.ts`) reads the
-   recipient's `config.mode` at the send, whichever way it was picked — this route, the fallback below, or a
+   recipient's `config.mode` at the send, whichever way it was picked — this route or a
    sub-ferret's lead standing in — and journals an interactive one's alert on it as `board.alert-withheld` with its
-   words. A red CI or a PR closed unmerged on a **private** task is also written as a note on the task's **nearest
-   public ancestor that is open on the default board** (`AlertSurface`, same file; "open" is the board's own
-   `isOpenOnBoard`, so a dropped ancestor or one in a closed lane is walked past), so the default board shows it without
-   a turn. Declared gap: a private task with no such ancestor — none public, or every public one archived — has no
-   visible place for it (it is in the journal and the task's own history/PR facts),
-   and a stale nudge is journalled only, because a note would count as its parent's activity. A mode that cannot be read
+   words. A stale nudge is journalled only, because a note would count as its parent's activity. A mode that cannot be read
    (the send document is damaged) is not a reason to hold an alert back: it is sent as before. An automatic session gets every alert as before. Folding them into the
    owner's agenda is a declared GAP: the agenda is being redesigned, and a lead's turns are the cost this saves.
 
 A session that declared `fy signal waiting` is never nudged, and nobody is nudged in its place. An assignee that
 cannot be read (neither alive nor ended) gets the stale nudge withheld rather than passed to someone else. What is
-raised and how often does not change: the stale throttle is per task, and CI-red and closed-unmerged fire once on the
-change, so reassigning a task never repeats an alert. With nobody alive anywhere, a stale nudge is not
-sent, and a PR alert goes where it went before routing existed (`alertFallback`), the send path reviving an ended
-session: a **red CI** to the task's working ferret (its assignee, else its owner), a PR **closed unmerged** to the
-task's owner; either way a sub-ferret's lead stands in for it. An assignee that is busy (thinking or running a
+raised and how often does not change: the stale throttle is per task. With nobody alive anywhere it is not sent. An assignee that is busy (thinking or running a
 tool) is alive, so it is now nudged itself; it used to fall through to the owner. The go-ahead
 (`&F20 can go ahead`) is not an alert and keeps going to the assignee's lead.
 
@@ -1234,7 +1269,7 @@ Done or a drop. History names the fact; no move is ever typed into a chat
 ([ferret-messages.md](ferret-messages.md#what-the-board-types-into-a-chat)).
 
 The watcher polls GitHub through the host's `gh` about once a minute while a repository has an open linked PR, and every ten
-minutes otherwise, and after `gh` is missing or signed out.
+minutes otherwise. A repository that gave no answer, and `gh` that is missing or signed out, are asked again after half a minute, then after twice as long each time, at most ten minutes.
 
 A tick that writes many tasks costs by what it writes, not by the size of the board: each write judges its task by its neighbourhood (the
 task, its parents, children and dependencies; never the whole open board), and the clash queue is settled ONCE per tick instead of once per
@@ -2542,7 +2577,7 @@ Two tasks about one thing become one: `fy task merge F8 --into F2 --why "<reason
   plan, a triage and a design by their own routes too, and so is a new part or a new wait that names the old number.
 - **The other task shows one entry for each** (title, brief, the owner's words and where they were said, who joined it and why). These words are not a clarification of that task. Its open pull requests, commits and documents are there
   once; one that merged or closed before is only told, so it can never end the other task. A branch comes along where the other task has none; else the GitHub watch looks at it for the task that goes on. A pull request
-  that merges later is one line for the lead of that one task, and ends it when a done was said before ([Only a lead moves a task](#only-a-lead-moves-a-task)).
+  that merges later wakes the lead of that one task, and moves it as was said for that one before ([A merge wakes the lead](#a-merge-wakes-the-lead)); what was said for the merge of the old one stays there, and the answer says so.
 - **The parts go under the other task, and what waited on the old one waits on the other.** A wait that would close a circle, or make a task wait on itself, goes away. A wait the owner let go is not carried over. What the old
   task itself waited on and the files it claimed stay behind. Everything left behind is named in the answer, always.
 - **A yes is never carried over**: not to a plan, a design or a merge. An open question about the old plan is taken back, as with any drop. When the owner's word on the old task was not "go on by yourself", plans of the
@@ -2577,6 +2612,9 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy task skip "<why>"`                            | record that this work needs no task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `fy task block` / `unblock`                       | mark or clear a block; `--kind`, `--on`, `--freed-by`, `--nudge` (Work block kinds)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `fy task depend` / `undepend`                     | add or remove a dependency; `--until <kind>`, `--freed-by`, `--override <why>` (owner)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `fy task on-merge <id> <stage>`                   | say before where the task goes once its pull requests are merged; `--from`, `--pr <url>`, `--off` ([A merge wakes the lead](#a-merge-wakes-the-lead)) |
+| `fy notice ls` / `take` / `wait`                  | what waits for you; "I have it" (an hour); "I wait on purpose" with `--until 2h --why "…"`                                                            |
+| `fy notice follow` / `unfollow`                   | hear of a pull request, also of one on no task; `--on merged,closed,checks,review,comment`                                                           |
 | `fy board plan`                                   | what the scheduler would start or leave waiting now, and whether dispatch is on or off; reads only, `--json` ([The scheduler](#the-scheduler-who-would-run-who-waits-work-wiring-e5))                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `fy board units`                                  | which tasks one agent builds on one branch (a shared file or a wait joins them); reads only, `--json` ([Work units](work-units.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `fy board trains`                                 | which ready units merge together in each train, and why a unit waits; reads only, `--json` ([Work trains](work-trains.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |

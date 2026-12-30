@@ -1,0 +1,75 @@
+/** What a ferret reads about the pull requests that wait for it (one message for all of them, and the two ways to answer), and what the owner reads. */
+import { clipAtWord } from '@ferretry/core-asks/contract/v2';
+import { zonedWords } from '@ferretry/std';
+import { type NoticeStep, type PullNotice, prUrlParts } from '../../../contract/index.ts';
+
+/** How many notices one message names. */
+const NAMED_AT_ONCE = 10;
+
+/** One notice in a message, and why this ferret reads it. `of`: the ferret that did not take it, for its lead. */
+export interface ToldLine {
+  readonly notice: PullNotice;
+  readonly step: Exclude<NoticeStep, 'owner'>;
+  readonly of?: string;
+}
+
+const REASONS: Readonly<Record<ToldLine['step'], (of: string) => string>> = {
+  first: () => '',
+  again: () => ' (told before, not taken yet)',
+  lead: of => ` (your ferret ${of} was told and did not take it: it is yours now, or ask what holds it)`,
+};
+
+/** What is true, with the address of the pull request, once. */
+const withAddress = ({ line, url }: Pick<PullNotice, 'line' | 'url'>): string =>
+  line.includes(url) ? line : `${line} ${url}`;
+
+const lineOf = ({ notice, step, of }: ToldLine): string =>
+  `- ${String(notice.n)}: ${withAddress(notice)}${REASONS[step](of ?? 'below you')}`;
+
+export const noticeMessage = (lines: readonly ToldLine[], bin: string): string => {
+  const named = lines.slice(0, NAMED_AT_ONCE);
+  const numbers = named.map(each => String(each.notice.n));
+  const hidden = lines.length - named.length;
+  const isNews = lines.every(each => each.notice.once === true);
+  return [
+    isNews ? 'News about pull requests:' : 'Pull requests that wait for you:',
+    ...named.map(lineOf),
+    ...(hidden > 0 ? [`…and ${String(hidden)} more: \`${bin} notice ls\`.`] : []),
+    isNews
+      ? `Say that you have read it: \`${bin} notice take ${numbers.join(' ')}\`.`
+      : `Say that you have it: \`${bin} notice take ${numbers.join(' ')}\`, and do it: once it is done, the notice ends by itself. To wait on purpose: \`${bin} notice wait ${numbers[0] ?? ''} --until 2h --why "..."\`.`,
+  ].join('\n');
+};
+
+/** What is so, for the owner. */
+const FOR_OWNER: Readonly<Record<PullNotice['state'], string>> = {
+  red: 'has red checks',
+  changes: 'has a review that asks for changes',
+  conflict: 'can not be merged until its branch is brought up to date',
+  green: 'is not merged yet',
+  hangs: 'has checks that do not end',
+  'no-checks': 'has no checks, though others of its repository have some',
+  merged: 'is merged, and its task was not moved on',
+  closed: 'was closed without a merge, and its task is still open',
+  'owner-merge': 'waits for its merge',
+  review: 'has a new review',
+  comment: 'has a new comment',
+};
+const TITLE_LENGTH = 100;
+/** The owner reads every time in this zone. */
+const OWNER_ZONE = 'America/Los_Angeles';
+
+/** One line for the owner: the pull request as a link and its task by the title. No id and no command: those are the ferret's words. */
+export const ownerLine = (
+  { url, state, since, openedAt }: Pick<PullNotice, 'url' | 'state' | 'since' | 'openedAt'>,
+  { title, story }: { readonly title: string | undefined; readonly story: 'nobody' | 'again' | undefined },
+): string => {
+  const parts = prUrlParts(url);
+  const name = parts === null ? 'A pull request' : `Pull request ${String(parts.number)} of ${parts.repo}`;
+  const task = title === undefined ? '' : ` for “${clipAtWord(title, TITLE_LENGTH)}”`;
+  const line = `[${name}](${url})${task} ${FOR_OWNER[state]}`;
+  if (story === 'nobody') return `${line}. Whoever leads it was told and did not take it.`;
+  if (story === undefined) return `${line}.`;
+  const began = zonedWords(Date.parse(since ?? openedAt), OWNER_ZONE, true);
+  return `${line}. It has been so since ${began}, and its ferret has taken it at least four times.`;
+};
