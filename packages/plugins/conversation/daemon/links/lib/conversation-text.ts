@@ -4,6 +4,7 @@ import { CONVERSATION_EXCHANGE_COUNT } from '../../../contract/index.ts';
 
 type ConversationExchangeMessage = LinkPreview['messages'][number];
 import { parseHandoffPointer, parseMessageAttachments, readHandoffDocument } from '@ferretry/core-mailbox/contract';
+import { replyLineOf } from '../../../contract/reply-line.ts';
 import { readVoiceMessage } from '../../../contract/voice-markers.ts';
 import { isOwnerMessage } from '../../reader/lib/transcript/owner.ts';
 import type { TranscriptEvent } from '../../reader/lib/transcript/types.ts';
@@ -124,6 +125,12 @@ export function spokenText(text: string, documents: HandoffDocuments = NO_DOCUME
   return spoken === undefined ? undefined : collapse(spoken);
 }
 
+/** What {@link spokenText} says of a reply to an agenda item: the short line of what the owner did, whitespace-collapsed. Any other message as {@link spokenText}. */
+function spokenLine(text: string, documents: HandoffDocuments): string | undefined {
+  const source = spokenSource(text, documents);
+  return source === undefined ? undefined : collapse(replyLineOf(source));
+}
+
 /**
  * How much of one message is ever read in as the SOURCE of a row's words (its preview, latest and title). A value the vault
  * masks is found only in the whole text, so a row's words are masked from this much and only then collapsed and cut short;
@@ -184,7 +191,8 @@ export function spokenSources(
   return events.flatMap(event => {
     if (!isOwnerMessage(event)) return [];
     const source = spokenSource(event.text, documents);
-    return source === undefined ? [] : [source.slice(0, SOURCE_TEXT_MAX)];
+    // A reply to an agenda item is the short line of what the owner did, not the whole text a ferret is told (`replyLineOf`).
+    return source === undefined ? [] : [replyLineOf(source).slice(0, SOURCE_TEXT_MAX)];
   });
 }
 
@@ -288,7 +296,7 @@ export function recentExchanges(
   for (const event of events) {
     if (event.kind !== 'message' || event.inputSource === 'harness') continue;
     if (event.role === 'user') {
-      const spoken = spokenText(event.text, documents);
+      const spoken = spokenLine(event.text, documents);
       if (spoken !== undefined) messages.push({ role: 'user', text: spoken });
       continue;
     }
