@@ -55,7 +55,7 @@ describe('the Agenda instructions', () => {
       'read every item: is every answer on one, and no two for one thing?',
       'Before you end the turn',
       'Build nothing before.',
-      'overview: [{label: "Context", text: "Your trip on Sunday."}]',
+      'overview: [{label: "Context", text: "Your trip on Sunday.", more: "how does the bus go?"}]',
       // The owner, 28 Dec 2026: cards on top with whole sentences; a raw quote of theirs had stood there, cut in the middle.
       '"Context", "Where we are", "Decided before", "Still open", "Risk"',
       "1-2 short sentences of YOURS, 240 characters; a person's own words only in its `more`. Left out, `now` makes them.",
