@@ -164,6 +164,9 @@ async function tellLead(
 const openedSentence = (id: number, at: string): string =>
   `The owner opened #T${String(id)} again on ${new Date(at).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })}: go on with it.`;
 
+/** The project id of everything outside a git repository (the one board Unfiled): never "the same project". */
+const UNFILED = 'unfiled';
+
 /**
  * A thing of a lead that has ENDED FOR GOOD (read from its record: asleep, restarting, moving or unreadable is living): any lead of the SAME
  * project may tidy it, else nobody but the owner ever could. A living ferret above it is asked first; a living lead is written to. Throws the
@@ -179,6 +182,11 @@ async function mayTidyEnded(ctx: TopicsContext, by: string, lead: string, ref: s
     throw new AskForbiddenError(`${ref} was led by ${whom}, who has ended: ask ${who}, who is above it`);
   }
   const mine = await ctx.deps.ferretFacts?.(by);
+  // Work outside any repository all sits on ONE shared board (Unfiled): that is no project two leads have in common.
+  if (owner.project === UNFILED)
+    throw new AskForbiddenError(
+      `${ref} belongs to ${whom}, who has ended, outside any project: ask the owner or the lead above it`,
+    );
   if (owner.project === undefined || mine?.project !== owner.project)
     throw new AskForbiddenError(`${ref} belongs to ${whom}, who has ended, in another project: ask the owner`);
 }

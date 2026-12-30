@@ -31,6 +31,8 @@ const FACTS: Record<string, { ended: boolean; project?: string; parent?: string 
   mira: { ended: false, project: 'orchard' },
   ghost: { ended: true, project: 'garden' },
   ghost2: { ended: true, project: 'garden', parent: 'zeus' },
+  ghost3: { ended: true, project: 'unfiled' },
+  wanderer: { ended: false, project: 'unfiled' },
 };
 beforeAll(async () => {
   rig = await asksRig();
@@ -161,6 +163,13 @@ describe('what a lead that ENDED FOR GOOD left', () => {
     expect(await refusal(topics.closeTopic('nora', left.id, 'x'))).toContain('ask Zeus');
     expect(await stateOf(left.id)).toBe('open');
     expect(await topics.closeTopic('zeus', left.id, 'it was below me')).toEqual({ closed: true });
+  });
+
+  test('Unfiled is no project: a lead on it may not tidy what an ended lead on it left', async () => {
+    const left = await made('ghost3');
+    tick += 1;
+    expect(await refusal(topics.closeTopic('wanderer', left.id, 'x'))).toContain('outside any project');
+    expect(await stateOf(left.id)).toBe('open');
   });
 
   test('a lead that cannot be read is living: nobody else tidies its topic', async () => {
