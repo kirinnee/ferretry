@@ -5,7 +5,7 @@ import type { Instant } from '@ferretry/std';
 import { formWords } from '@ferretry/core-asks/contract';
 import type { Question } from '../../../contract/index.ts';
 import { agendaAnswers } from '../../../daemon/questions/lib/agenda-answer.ts';
-import { CONVERSATION_STATE } from '../../../contract/index.ts';
+import { ANSWERS_STATE, CONVERSATION_STATE } from '../../../contract/index.ts';
 import { fakeAsks } from '../../support/asks-v2.ts';
 import { memoryStatePort } from '../../support/state.ts';
 import type { HarnessGate } from '@ferretry/core-mailbox/contract';
@@ -49,12 +49,14 @@ function daemon(options: {
   ferrets?: unknown;
   /** The Mailbox the daemon sends an ordinary message through (the default one refuses every send). */
   mailbox?: FakeMailbox;
+  /** The ferret's state folders (the answer ledger lives there): shared by two boots of one machine, a restart keeps them. */
+  ports?: ReturnType<typeof memoryStatePort>;
 }) {
   const { files, asks } = options;
   const key = (file: { path: string }, name?: string) => file.path.replace('*', name ?? '');
   const state = {
     // The answer ledger's lines and the rest of the state port are the real in-memory ones; the files are this map.
-    ...memoryStatePort(CONVERSATION_STATE),
+    ...(options.ports ?? memoryStatePort(CONVERSATION_STATE)),
     read: async (file: { path: string }, name?: string) => ({ ok: true, value: files.get(key(file, name)) }),
     write: async (file: { path: string }, value: unknown, name?: string) => void files.set(key(file, name), value),
     remove: async (file: { path: string }, name?: string) => void files.delete(key(file, name)),
@@ -115,7 +117,8 @@ const world = () => {
   const asks = fakeAsks();
   const events = { current: [] as readonly TranscriptEvent[] };
   const conversation = { current: 'conv-a' as string | undefined };
-  return { files, asks, events, conversation, boot: () => daemon({ files, asks, events, conversation }) };
+  const ports = memoryStatePort(CONVERSATION_STATE);
+  return { files, asks, events, conversation, ports, boot: () => daemon({ files, asks, events, conversation, ports }) };
 };
 
 describe('a stored question reaches the Agenda as one Asks obligation', () => {
@@ -539,6 +542,177 @@ describe("an answer on the Agenda is typed into the ferret's own question form",
     await d.tick();
     await sleep();
     expect(sends).toHaveLength(1);
+  });
+
+  /** The ferret's answer ledger as the file holds it: one receipt per line, the last line of a request id counts. */
+  const ledger = async (w: ReturnType<typeof world>) => {
+    const latest = new Map<string, { outcome: string; words?: { text: string; sendId: string } }>();
+    for await (const line of w.ports.lines<unknown>(ANSWERS_STATE, 'cody')) {
+      const record = line as { requestId: string; outcome: string; words?: { text: string; sendId: string } };
+      latest.set(record.requestId, record);
+    }
+    return latest;
+  };
+  const owe = async (w: ReturnType<typeof world>, outcome: string, extra: Record<string, unknown> = {}, by = 'host') =>
+    await w.ports.append<unknown>(
+      ANSWERS_STATE,
+      {
+        requestId: 'agenda:a9',
+        toolUseId: 't1',
+        fingerprint: 'f',
+        acceptedAt: ASKED,
+        outcome,
+        ...extra,
+        words: { by, text: 'but only on the inside', sendId: 'agenda-words:a9' },
+      } as never,
+      'cody',
+    );
+
+  test('words owed over a restart: the send was refused, a new daemon over the same home sends them once, then the end mark stands', async () => {
+    const refusing = recordingMailbox(['refused']);
+    const w = world();
+    const first = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox: refusing.mailbox });
+    w.files.set('cody/question.json', FORM);
+    const answer = wordsAnswer();
+    expect(await first.half.applyQuestionAnswer(answer)).toBe('applied');
+    await sleep();
+    expect(refusing.sends).toHaveLength(1);
+    // The pick's own receipt holds the words, confirmed: this is what a restart finds.
+    expect([...(await ledger(w)).values()].filter(record => record.words !== undefined)).toMatchObject([
+      { outcome: 'confirmed' },
+    ]);
+
+    // The daemon restarts (an update): nothing in memory, the same home.
+    const taking = recordingMailbox(['taken']);
+    const second = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox: taking.mailbox });
+    await second.tick();
+    await sleep();
+    expect(taking.sends).toHaveLength(1);
+    expect(taking.sends[0]?.request).toEqual({
+      message: 'but only on the inside',
+      sendId: `agenda-words:${answer.answerId}`,
+    });
+    expect(refusing.sends[0]?.request.sendId).toBe(taking.sends[0]?.request.sendId);
+    // The end mark: the same receipt without the words. A third boot, and the looks after, send nothing.
+    expect([...(await ledger(w)).values()].filter(record => record.words !== undefined)).toEqual([]);
+    const third = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox: taking.mailbox });
+    await third.tick();
+    await second.tick();
+    await sleep();
+    expect(taking.sends).toHaveLength(1);
+  });
+
+  test('the same answer replayed after a restart (the pick landed, the store did not write): the words arrive once', async () => {
+    const refusing = recordingMailbox(['refused']);
+    const w = world();
+    const first = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox: refusing.mailbox });
+    w.files.set('cody/question.json', FORM);
+    const answer = wordsAnswer();
+    expect(await first.half.applyQuestionAnswer(answer)).toBe('applied');
+
+    const taking = recordingMailbox(['taken']);
+    const second = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox: taking.mailbox });
+    // The question is gone from the form; the receipt says the answer landed: applied, and the words are the receipt's to send.
+    expect(await second.half.applyQuestionAnswer(answer)).toBe('applied');
+    await second.tick();
+    await sleep();
+    expect(taking.sends).toHaveLength(1);
+    await second.tick();
+    await sleep();
+    expect(taking.sends).toHaveLength(1);
+  });
+
+  test('a pick that was refused sends no words, and the receipt is closed at the next look', async () => {
+    const { mailbox, sends } = recordingMailbox(['taken']);
+    const w = world();
+    const first = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+    w.files.set('cody/question.json', FORM);
+    // The ledger holds a pick that was refused before any key: its words are never sent.
+    await owe(w, 'withdrawn');
+    const second = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+    await second.tick();
+    await first.tick();
+    await sleep();
+    expect(sends).toHaveLength(0);
+    expect([...(await ledger(w)).values()].filter(record => record.words !== undefined)).toEqual([]);
+  });
+
+  test('ten looks with nothing owed read the receipts of each ferret once, not at every look', async () => {
+    const { mailbox } = recordingMailbox(['taken']);
+    const w = world();
+    let reads = 0;
+    const lines = w.ports.lines.bind(w.ports);
+    w.ports.lines = ((file: { name: string }, name?: string) => {
+      if (file.name === ANSWERS_STATE.name) reads += 1;
+      return lines(file as never, name);
+    }) as never;
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+    for (let i = 0; i < 10; i += 1) await d.tick();
+    expect(reads).toBe(1);
+  });
+
+  test('a read that failed after boot is tried again, a read that worked is not', async () => {
+    const { mailbox, sends } = recordingMailbox(['taken']);
+    const w = world();
+    await owe(w, 'confirmed');
+    let fail = true;
+    let reads = 0;
+    const lines = w.ports.lines.bind(w.ports);
+    w.ports.lines = ((file: { name: string }, name?: string) => {
+      if (file.name === ANSWERS_STATE.name) {
+        reads += 1;
+        if (fail) throw new Error('the disk said no');
+      }
+      return lines(file as never, name);
+    }) as never;
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+    await d.tick();
+    await sleep();
+    // A failed read is not an empty one: nothing was sent, and nothing is lost.
+    expect(sends).toHaveLength(0);
+    fail = false;
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(1);
+    const after = reads;
+    for (let i = 0; i < 5; i += 1) await d.tick();
+    expect(reads).toBe(after);
+  });
+
+  test('a pick that is not settled yet waits with its words, and they go once it is confirmed', async () => {
+    const { mailbox, sends } = recordingMailbox(['taken']);
+    const w = world();
+    await owe(w, 'accepted');
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+    await d.tick();
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(0);
+    expect(w.asks.open().filter(item => item.key.startsWith('conversation.words:'))).toHaveLength(0);
+    await owe(w, 'confirmed');
+    await d.tick();
+    await sleep();
+    expect(sends).toHaveLength(1);
+  });
+
+  test('nobody knows whether the pick landed (quarantined, or cleared by a person): nothing is sent, the owner is told once for his own words, a lead’s go to the log', async () => {
+    for (const [by, notices, resolution] of [
+      ['host', 1, 'quarantined'],
+      ['rex', 0, 'quarantined'],
+      ['host', 1, 'acknowledged'],
+      ['rex', 0, 'acknowledged'],
+    ] as const) {
+      const { mailbox, sends } = recordingMailbox(['taken']);
+      const w = world();
+      await owe(w, 'accepted', { resolution }, by);
+      const d = daemon({ ...w, ferrets: ferretsOf({ cody: new Pane() }), mailbox });
+      await d.tick();
+      await d.tick();
+      await sleep();
+      expect(sends).toHaveLength(0);
+      expect(w.asks.open().filter(item => item.key.startsWith('conversation.words:'))).toHaveLength(notices);
+      expect([...(await ledger(w)).values()].filter(record => record.words !== undefined)).toEqual([]);
+    }
   });
 
   test('whose words: the owner and a device send as the owner, a lead sends under its own name', async () => {

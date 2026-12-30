@@ -11,11 +11,13 @@ import type { StructuredQuestionAnswer } from '../../seams/protocol.ts';
 import {
   AnswerAcknowledged,
   AnswerAlreadyAnswered,
+  type AnswerOutcome,
   AnswerReleased,
   AnswerRequestConflict,
   AnswerTerminalFailure,
   AnswerToolAlreadyHandled,
   AnswerUnconfirmed,
+  type OwedWords,
   type QuestionDocument,
 } from '../lib/answer-ledger.ts';
 import {
@@ -92,6 +94,8 @@ export interface QuestionAnswerRequest {
   readonly answers?: readonly StructuredQuestionAnswer[] | undefined;
   readonly requestId: string;
   readonly caller?: string | undefined;
+  /** Owed beside this answer: written on its receipt before any key is sent (see `OwedWords`). */
+  readonly words?: OwedWords | undefined;
 }
 
 /**
@@ -410,6 +414,29 @@ export function buildQuestionAnswering(deps: QuestionAnsweringDeps) {
       const id = tryParseSessionId(reference);
       return id !== undefined && (await ledger.read(id, requestId))?.outcome === 'confirmed';
     },
+    /**
+     * The words every receipt of this ferret still owes, with how far its answer got: the daemon sends them (once the answer reads
+     * `confirmed`) and then closes them with {@link closeWords}. Receipts of another ferret's are never read here.
+     */
+    async owedWords(
+      reference: string,
+    ): Promise<readonly { readonly requestId: string; readonly outcome: AnswerOutcome; readonly words: OwedWords }[]> {
+      const id = tryParseSessionId(reference);
+      if (id === undefined) return [];
+      return [...(await ledger.all(id)).values()].flatMap(record =>
+        record.words === undefined
+          ? []
+          : [{ requestId: record.requestId, outcome: record.outcome, words: record.words }],
+      );
+    },
+    /** The end mark: the same receipt again WITHOUT the words (taken by the mailbox, said to the owner, or never to be sent). */
+    async closeWords(reference: string, requestId: string): Promise<void> {
+      const id = tryParseSessionId(reference);
+      const record = id === undefined ? undefined : await ledger.read(id, requestId);
+      if (id === undefined || record === undefined || record.words === undefined) return;
+      const { words: _owed, ...rest } = record;
+      await ledger.append(id, rest);
+    },
     async answer(reference: string, request: QuestionAnswerRequest): Promise<SessionView> {
       const id = await open(reference, request.caller);
       return await coordinator
@@ -422,6 +449,7 @@ export function buildQuestionAnswering(deps: QuestionAnsweringDeps) {
             ...(request.other === undefined ? {} : { other: request.other }),
             ...(request.responses === undefined ? {} : { responses: request.responses }),
             ...(request.answers === undefined ? {} : { answers: request.answers }),
+            ...(request.words === undefined ? {} : { words: request.words }),
           },
         })
         .catch((error: unknown) => {

@@ -251,6 +251,7 @@ export class StructuredAnswerCoordinator {
       acceptedAt: this.ports.clock.now(),
       outcome: 'accepted',
       ...(supersedes === undefined ? {} : { reason: supersedes }),
+      ...(request.words === undefined ? {} : { words: request.words }),
     };
     await this.ports.ledger.append(id, accepted);
     try {
