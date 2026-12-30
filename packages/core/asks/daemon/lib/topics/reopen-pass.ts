@@ -18,7 +18,7 @@
  *    line, held (it starts nobody); nothing new sounds for the owner.
  */
 import type { Statement } from '@ferretry/kernel/worker-db';
-import { type AnswerInput, askReference, isOwner } from '../../../contract/v2/index.ts';
+import { type AnswerInput, askReference, isOwner, requestAnswerId } from '../../../contract/v2/index.ts';
 import type { Plan } from '../store/queries.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import type { TopicsContext } from './context.ts';
@@ -76,12 +76,6 @@ const ferretOf = (row: AskDb): string | undefined =>
 const ended = async (ctx: TopicsContext, ferret: string): Promise<boolean> =>
   (await ctx.deps.ferretFacts?.(ferret))?.ended === true;
 
-/** Whether a ferret does not run: stopped, or ended. What the owner clears of a ferret they stopped is the stop window's, not a word of theirs. */
-const notRunning = async (ctx: TopicsContext, ferret: string): Promise<boolean> => {
-  const facts = await ctx.deps.ferretFacts?.(ferret);
-  return facts?.ended === true || facts?.stoppedAt !== undefined;
-};
-
 /** Whether one is the lead of the other, either way: what they joined is theirs, as before. */
 const related = async (ctx: TopicsContext, one: string, other: string): Promise<boolean> =>
   (await ctx.deps.isLeadOf?.(one, other)) === true || (await ctx.deps.isLeadOf?.(other, one)) === true;
@@ -114,6 +108,13 @@ const UNTIED = (item: string, other: string): string =>
 /** What the pass does with one item. */
 type Done = 'opened' | 'handed' | 'stays' | 'later' | 'waits';
 
+/**
+ * Whether an act is the owner's stop window of a ferret clearing what it had open (`agenda.stopped:<id>`, the request id the Agenda plugin gives it): nobody judged the
+ * question, so it is no answer. Clear all (`agenda.clear:<id>`) and the owner's own Not needed carry other request ids and count.
+ */
+const withStopWindow = (act: ActDb): boolean =>
+  act.answer_id === requestAnswerId(act.by, `agenda.stopped:${idText(act.ask_id)}`);
+
 /** The owner's act that settles the end of the chain, or `undefined`: nothing of theirs is there. */
 async function ownersWord(ctx: TopicsContext, way: readonly Step[], after: number): Promise<ActDb | undefined> {
   const ids = way.map(step => step.id);
@@ -124,7 +125,10 @@ async function ownersWord(ctx: TopicsContext, way: readonly Step[], after: numbe
     params: [...ids, after],
   });
   // What was said further along the chain before the question came there was not said to it.
-  return acts.find(each => isOwner(each.by) && way.some(step => step.id === each.ask_id && each.at >= step.since));
+  return acts.find(
+    each =>
+      isOwner(each.by) && !withStopWindow(each) && way.some(step => step.id === each.ask_id && each.at >= step.since),
+  );
 }
 
 /** Looks at one joined item and does what is due. Two that look at once: one commits, the other finds it done. */
@@ -158,17 +162,9 @@ async function settleJoined(ctx: TopicsContext, id: number, force: boolean): Pro
     }
     const end = await store.ask(endStep.id);
     // What the owner said on the end: handed to the ferret whose question stood there, once, and the item stays closed with the answer to be read.
-    // Answered or put away there and heard: it stays closed. (A stopped ferret's items cleared together with it are no word: `heard` moved past them, or, with no `stands`, the end's ferret does not run.)
+    // Answered or put away there by the owner: it stays closed. What the owner's stop window of the end's ferret cleared with it is no word (`withStopWindow`).
     if (stands?.done === true) return nothing('stays');
-    let word = await ownersWord(ctx, way, stands?.heard ?? 0);
-    const endFerret = end === undefined ? undefined : ferretOf(end);
-    if (
-      word?.effect === 'dismiss' &&
-      stands === undefined &&
-      endFerret !== undefined &&
-      (await notRunning(ctx, endFerret))
-    )
-      word = undefined;
+    const word = await ownersWord(ctx, way, stands?.heard ?? 0);
     if (word !== undefined || end?.state === 'answered') {
       if (stands !== undefined && stands.done !== true && word !== undefined && end !== undefined) {
         const on = word.ask_id === end.id ? end : await store.ask(word.ask_id);

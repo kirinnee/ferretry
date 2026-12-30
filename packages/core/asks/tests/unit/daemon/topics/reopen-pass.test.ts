@@ -294,13 +294,27 @@ describe('what the owner said on the end', () => {
     await close(away.theirs, 'device:phone', 'dismissed');
     expect(await pass()).toBe(0);
     expect(await stateOf(away.mine)).toBe('archived');
-    // Clear all by the owner on the end counts the same: nothing is asked twice.
+    // Clear all by the owner on the end counts the same, and so does Not needed on a ferret that is stopped: nothing is asked twice.
+    facts.theo = { project: 'garden', stoppedAt: new Date(START).toISOString() };
     const cleared = await item('theo');
     const clearedMine = await item('mara');
     await join('mara', clearedMine, cleared);
-    await close(cleared, 'host', 'dismissed');
+    tick += 1;
+    await rig
+      .service()
+      .close(
+        'asks',
+        cleared as AskId,
+        { reason: 'dismissed' },
+        { requestId: `agenda.clear:${cleared}` as never, by: 'host' },
+      );
+    const notNeeded = await item('theo');
+    const notNeededMine = await item('mara');
+    await join('mara', notNeededMine, notNeeded);
+    await close(notNeeded, 'device:phone', 'dismissed');
     expect(await pass()).toBe(0);
     expect(await stateOf(clearedMine)).toBe('archived');
+    expect(await stateOf(notNeededMine)).toBe('archived');
   });
 
   test('the other put away by its ferret, a lead above it, or with the stop window of its ferret opens it', async () => {
@@ -316,7 +330,15 @@ describe('what the owner said on the end', () => {
     expect(await stateOf(led.mine)).toBe('open');
     const swept = await pair();
     tick += 1;
-    await rig.service().close('asks', swept.theirs as AskId, { reason: 'dismissed', withItsFerret: true }, meta());
+    await rig.service().close(
+      'asks',
+      swept.theirs as AskId,
+      { reason: 'dismissed', withItsFerret: true },
+      {
+        requestId: `agenda.stopped:${swept.theirs}` as never,
+        by: 'host',
+      },
+    );
     expect(await pass()).toBe(1);
     expect(await stateOf(swept.mine)).toBe('open');
   });
