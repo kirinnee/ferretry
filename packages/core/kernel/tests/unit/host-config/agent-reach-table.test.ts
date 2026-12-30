@@ -667,7 +667,7 @@ const TODAY_HOLDS: readonly TodayHold[] = [
   {
     today: 'warden',
     words: "the Warden may now stop a ferret's own background jobs to move it",
-    door: [w(moves(''), moves('  forceStopBackground: true\n'))],
+    door: [w(moves('  forceStopBackground: false\n'), moves(''))],
   },
   {
     today: 'warden',

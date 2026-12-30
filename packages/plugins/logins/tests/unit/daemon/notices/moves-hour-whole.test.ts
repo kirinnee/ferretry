@@ -49,14 +49,19 @@ const boot = async (logins: Record<string, unknown>, agenda: { on: boolean | und
   });
   open.push(host);
   if (port === undefined) throw new Error('nobody was handed the logins');
-  const answers = port.autoMoveAnswers;
+  const { autoMoveAnswers: answers, jobsUnderMoves } = port;
   const lines = async () =>
     (
       await asks
         .view('logins')
         .find({ keyPrefix: 'logins.moves-allowed', state: ['open', 'answered', 'dismissed', 'archived'] })
     ).rows;
-  return { host, lines, answers: async () => await answers() };
+  return { host, lines, jobsUnderMoves, answers: async () => await answers() };
+};
+/** Two looks: the notice waits one for the plugin that knows whether background jobs hold a move, and here nobody does. */
+const looks = async (host: Awaited<ReturnType<typeof boot>>['host']): Promise<void> => {
+  await host.runJob('logins.notices');
+  await host.runJob('logins.notices');
 };
 const TWO = {
   home: { harness: 'claude-code', store: 'host' },
@@ -81,7 +86,7 @@ describe('from when ferrets move by themselves', () => {
   test('a computer that has logins: an hour after the notice stands, and a yes in words is told apart', async () => {
     const { host, answers } = await boot(TWO);
     expect(await answers()).toEqual(SAID);
-    await host.runJob('logins.notices');
+    await looks(host);
     const from = host.clock.nowMs() + HOUR;
     expect(await answers()).toEqual({ ...SAID, from });
     await host.clock.advance(milliseconds(5 * 60_000));
@@ -123,7 +128,7 @@ describe('from when ferrets move by themselves', () => {
     });
     expect((await answers()).addresses).toEqual({ own: '', token: '', gateway: GATE, signed: GATE });
     // The notice goes by the same one: each has one to swap with here, so all four are named and none apart.
-    await host.runJob('logins.notices');
+    await looks(host);
     expect((await answers()).from).toBeDefined();
   });
 
@@ -132,9 +137,20 @@ describe('from when ferrets move by themselves', () => {
     const fresh = await boot({}, { on: false });
     await fresh.host.runJob('logins.notices');
     fresh.host.setConfig('logins', TWO);
-    expect(await fresh.answers()).toEqual({ ...SAID, from: 0 });
+    expect(await fresh.answers()).toEqual({ ...SAID, from: 0, jobsFrom: 0 });
     await fresh.host.runJob('logins.notices');
     expect((await fresh.answers()).from).toBe(0);
+  });
+
+  test('background jobs may be stopped an hour after that was said, not while only the moves were', async () => {
+    const { host, answers, jobsUnderMoves } = await boot(TWO);
+    await looks(host);
+    expect((await answers()).jobsFrom).toBeUndefined();
+    await host.clock.advance(milliseconds(2 * HOUR));
+    jobsUnderMoves?.(async () => ({ says: 'unset', minutes: 5 }));
+    await host.runJob('logins.notices');
+    const now = host.clock.nowMs();
+    expect(await answers()).toMatchObject({ from: now - HOUR, jobsFrom: now + HOUR });
   });
 
   test('a computer whose only login could go nowhere is no fresh one: its first look says nothing, and a second login gets the hour', async () => {

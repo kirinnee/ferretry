@@ -49,7 +49,8 @@ import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import { insertMessage } from '../store/statements.ts';
 import type { Told } from '../service.ts';
-import { mayTidyEnded } from './closing.ts';
+import { mayTidyGone } from './closing.ts';
+import { standing } from './other-questions.ts';
 import type { TopicsContext } from './context.ts';
 import { type Beside, itemKeysOf, planItemKeys, writeItemKey } from './item-keys.ts';
 import {
@@ -191,7 +192,7 @@ async function mayJoin(ctx: TopicsContext, by: string, row: AskDb): Promise<stri
   if (lead === by) return by;
   if ((await ctx.deps.isHelper?.(by)) === true)
     throw new AskForbiddenError(`${ref} is not yours, and a helper joins only its own items: ask your lead to do it`);
-  if ((await ctx.deps.isLeadOf?.(by, lead)) !== true) await mayTidyEnded(ctx, by, lead, ref);
+  if ((await ctx.deps.isLeadOf?.(by, lead)) !== true) await mayTidyGone(ctx, by, lead, ref);
   return by;
 }
 
@@ -404,8 +405,26 @@ const waits = (row: AskDb): boolean => row.state === 'open' && row.waiting === '
 const unanswered = (side: Side): boolean =>
   side.row.state === 'open' && (waits(side.row) || side.stored.rounds.at(-1)?.action.type !== 'got-it');
 
+/**
+ * The ferret of the item, when it only stopped and the one who acts is neither it nor above it: it can be started again and still wants its answer, so
+ * nobody but the owner puts its open question away. `undefined`: the owner acts, or it ended for good.
+ */
+async function stoppedAsker(ctx: TopicsContext, by: string | undefined, row: AskDb): Promise<string | undefined> {
+  const asker = leadOf(row);
+  if (by === undefined || asker === undefined || asker === by || (await ctx.deps.isLeadOf?.(by, asker)) === true)
+    return undefined;
+  if ((await standing(ctx, asker)).state === 'ended') return undefined;
+  return (await ctx.deps.nameOf?.(asker)) ?? 'the ferret that asked it';
+}
+
 /** Why an item is not closed by a join, in one sentence; `undefined`: it closes. */
-async function whyItStays(ctx: TopicsContext, from: Side, into: Side, same: boolean): Promise<string | undefined> {
+async function whyItStays(
+  ctx: TopicsContext,
+  by: string | undefined,
+  from: Side,
+  into: Side,
+  same: boolean,
+): Promise<string | undefined> {
   const [ref, other] = [refOf(from.row.id), refOf(into.row.id)];
   if (isRequest(from)) return `${ref} is a Request: it stays as it is, and ${other} and ${ref} name each other`;
   if (from.row.raised_by === 'daemon')
@@ -413,6 +432,9 @@ async function whyItStays(ctx: TopicsContext, from: Side, into: Side, same: bool
   if (((await ctx.deps.store.one<{ n: number }>(planOpenActs(from.row.id)))?.n ?? 0) > 0)
     return `a question that waits for the owner stands on ${ref}: it stays open, and ${other} and ${ref} name each other`;
   if (!unanswered(from)) return undefined;
+  const asker = await stoppedAsker(ctx, by, from.row);
+  if (asker !== undefined)
+    return `${ref} is not answered yet and ${asker} can be started again: it stays open until the owner answers or closes it, and ${other} and ${ref} name each other`;
   if (!same)
     return `${ref} is not answered yet: it stays open, and ${other} and ${ref} name each other. If both ask the same thing, say it again with --same`;
   if (!waits(into.row))
@@ -482,7 +504,7 @@ async function joinOne(ctx: TopicsContext, by: string, fromId: number, asked: nu
       itemKeysOf(await ctx.deps.store.one(planItemKeys(fromId))),
       itemKeysOf(await ctx.deps.store.one(planItemKeys(intoId))),
     ];
-    const stays = await whyItStays(ctx, from, into, input.same === true);
+    const stays = await whyItStays(ctx, ferret, from, into, input.same === true);
     if (stays !== undefined) {
       if (fromKeys.beside?.into === intoId) return nothing([stays]);
       const moved = await topicMove(ctx, from, into);

@@ -131,8 +131,11 @@ owner (who, what, why, **Undo** for 30 days; `GET /v1/tidy`, drawn under "Closed
 
 - **Whose.** Its own topics and those of the ferrets below it (`AskLineage.isLeadOf`). A helper is told to ask its lead; another living lead's topic is
   refused with whom to write to; a topic nobody leads, and the project's **standing topic** (raise key `standing:…`), are the owner's. A ferret always says why.
-- **A lead that has ended for good** (read from its record in the archive; asleep, restarting, moving or unreadable is living): any lead of the same
-  project may tidy its topics, after a living ferret above it was asked first.
+- **A lead that is gone**: any lead of the same project may close, open and join its topics, after the nearest living ferret above it was asked first. Gone is
+  one that has **ended for good** (its record comes from the archive) or was **stopped for 72 hours** by its record, counted from its last stop, one a person started
+  too (an open topic keeps its ferret out of the archive, so the archive alone would never let go of it). Asleep, restarting, moving or unreadable is living.
+  Deleting stays for a lead that ended for good. An open question of a ferret that is gone keeps its topic open: the owner answers it, or the topic is joined into another and
+  the question goes along. A refusal never says to write to a stopped ferret. One function decides it for every act: `standing` (`daemon/lib/topics/other-questions.ts`).
 - **What the owner did himself, only the owner takes back.** A ferret does not open what the owner closed or deleted, and does not delete what the owner closed.
 - **Close** archives (the word every build reads) and writes the fact `closed` (`by: ferret`); a new item of any ferret opens it again as for any archived topic.
   **Delete** archives and writes `closed` shut like the owner's close (nothing wakes it: not an item, not a task that merely moves), out of every list at once;
@@ -176,7 +179,7 @@ topics' too).
   archived AND marked and the pass carries on to the next marked row (asked again next time; it never reopens on unknown, and one topic that cannot be read starves none of the others). An idle topic is therefore never reopened by a
   restart, whatever `archiveAfter` is. Running it twice changes nothing.
 - **An archived topic comes back when work arrives**: a new agenda on it, a round written after a reply, or the topic written again, in the
-  same transaction (the topic's version moves, so a reader's etag is refused). It is then open again and its age restarts.
+  same transaction (the topic's version moves, so a reader's etag is refused). It is then open again and its age restarts. So does a new round of ANOTHER ferret's item on a topic its lead had closed: an open question never stands on a shut topic, and the lead hears it in one quiet line. One the owner closed, or anybody deleted, stays shut: the round is refused, nothing is written, and the sentence says whose act it was and that something really new goes on a new topic.
   An archived topic is read and searched like any other. Nothing is deleted.
 
 ## Existing items

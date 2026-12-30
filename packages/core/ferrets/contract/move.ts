@@ -184,6 +184,13 @@ export const AgentJobSchema = z.strictObject({
 });
 export type AgentJob = z.infer<typeof AgentJobSchema>;
 
+/** What a stop of a ferret's own background jobs did. `command` is the whole command, so the ferret can start it again. */
+export interface StoppedAgentJobs {
+  readonly stopped: readonly AgentJob[];
+  /** Asked and forced, and still running. */
+  readonly survivors: readonly AgentJob[];
+}
+
 /**
  * `POST /v1/ferrets/:ferretId/move/ask-to-stop-jobs`: the daemon looked again, found the agent's
  * own background jobs that block a move, and queued ONE message asking the agent to stop them

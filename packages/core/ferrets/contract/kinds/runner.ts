@@ -261,6 +261,13 @@ export type AttachRefusal = 'gone' | 'not-a-ferret' | 'mismatch' | 'unsupported'
  * The value of `runners:<key>`. `attach` adopts an existing live process or pane by its handle WITHOUT restarting it
  * (spine D15): the 5.0 switch hands v5 the handles of running ferrets from outside the product.
  */
+/** One process below a pane's root, by number and start (a number alone may be another process by now). */
+export interface RunnerDescendant {
+  readonly pid: number;
+  /** As the kernel gives it; absent where the host shows none, and then the process is never signalled. */
+  readonly start?: string | undefined;
+}
+
 /** The pane behind a handle, as {@link Runner.identify} reads it. Values-free: ids and instants, no path, no text. */
 export interface RunnerPaneIdentity {
   readonly handle: RunnerHandle;
@@ -405,6 +412,19 @@ export interface Runner {
     signal: 'SIGTERM' | 'SIGKILL',
     ferret: FerretId,
   ): Promise<boolean>;
+  /**
+   * Additive (the Warden's stop of a ferret's own jobs before it moves it): ends each named process below this pane's root and
+   * everything below THAT, as a stop ends a pane: asked first (SIGTERM), forced after a few seconds (SIGKILL), each by its number and
+   * start, both read again right before every signal. What started under one of them meanwhile ends with it. Resolves with the numbers
+   * of the named ones that STILL RUN; a target that is not proved (no start, not below this pane, the pane's own root, protected, a
+   * pane that is another ferret's) is never signalled and is in that list while it runs. Absent: this runner ends no single process.
+   * It rejects only before the first signal; once one may have gone out it answers, and what it could not read again counts as running.
+   */
+  endDescendants?(
+    handle: RunnerHandle,
+    targets: readonly RunnerDescendant[],
+    ferret: FerretId,
+  ): Promise<readonly number[]>;
   /**
    * Additive (U4, today's `StorageTurnPorts.pane` over `PaneFrames`): ONE look at the live ferret pane behind `handle`,
    * read as turn evidence, for Ferrets' turn watch. The runner reads the pane inside `kernel.act(terminal %n, 'read')`

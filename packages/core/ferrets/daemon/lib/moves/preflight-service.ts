@@ -3,7 +3,7 @@ import type { SessionStatus } from '../protocol/session-base.ts';
 import type { SessionTurnState } from '../protocol/session.ts';
 import type { HarnessFacts } from '../../../contract/index.ts';
 import type { MoveRefusal } from '../../../contract/move.ts';
-import { type AgentJob, blockingAgentJobs, visibleAgentJobs } from './agent-jobs.ts';
+import { type AgentJob, blockingAgentJobs, jobsToStop, visibleAgentJobs } from './agent-jobs.ts';
 import { backgroundTerminalCount } from './background-terminals.ts';
 import { describeInflight } from './inflight-describe.ts';
 import {
@@ -32,6 +32,8 @@ export interface MoveTargetView {
   readonly status: SessionStatus;
   /** Whose turn it is (the turn watch's answer); only `working` means a turn is in progress. See {@link InflightReport.midTurn}. */
   readonly turnState?: SessionTurnState;
+  /** Its turn was cut by a usage limit and the harness asks what to do about it: no turn runs, whatever `turnState` says (`limitCutTurn`). */
+  readonly cutByLimit?: boolean;
   /** The session is stopped on a tool-permission prompt; see `AssembleInflightReportInput.awaitingPermission`. */
   readonly awaitingPermission?: boolean;
   readonly turn: number;
@@ -91,6 +93,8 @@ export function withUnkeptJobs(
       if (entry.claudeTaskId === undefined || entry.toolShell !== entry.pid || entry.known !== undefined) return entry;
       const command = commandLabel(entry.argv);
       if (command !== undefined && open.has(command)) return entry;
+      // A call whose shell gave its place away no longer shows the words it was asked with: any open call may be this one.
+      if (command === undefined && open.size > 0) return { ...entry, agentCommand: true as const };
       return certain ? { ...entry, unkeptJob: true as const } : { ...entry, agentCommand: true as const };
     }),
   };
@@ -155,7 +159,7 @@ export class MovePreflight {
         : collected;
     const codex = await this.countBackgroundTerminals(view);
     const openTools = withoutRequesterTool(joinOpenTools(view.openTools ?? [], chatTail), call);
-    const atPrompt = view.turnState === 'your-turn' && view.awaitingPermission !== true;
+    const atPrompt = (view.turnState === 'your-turn' || view.cutByLimit === true) && view.awaitingPermission !== true;
     const processesMarked = withUnkeptJobs(processes, view.openTools === undefined ? undefined : openTools, atPrompt);
     const report = assembleInflightReport({
       status: view.status,
@@ -202,6 +206,11 @@ export class MovePreflight {
   /** What the Warden may NAME of the agent's background jobs: positively identified ones only (advisory). */
   visibleJobs(report: InflightReport): readonly AgentJob[] {
     return visibleAgentJobs(report);
+  }
+
+  /** The same jobs, as the Warden stops them: with the start each is known by and its whole command. */
+  stoppableJobs(report: InflightReport): ReturnType<typeof jobsToStop> {
+    return jobsToStop(report);
   }
 
   /** The compact table printed to a terminal on refusal. */

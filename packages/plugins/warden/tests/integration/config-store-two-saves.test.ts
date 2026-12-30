@@ -7,7 +7,8 @@ import should from 'should';
 import type { ConfigPort, Log } from '@ferretry/kernel/contract';
 import { config, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
-import { effectiveWardenConfig, WARDEN_CONFIG, type WardenFile } from '../../contract/index.ts';
+import { wardenConfigPatchFrom } from '../../app/features/warden/warden-settings-model.ts';
+import { effectiveWardenConfig, stopsJobsInWords, WARDEN_CONFIG, type WardenFile } from '../../contract/index.ts';
 import { ConfigWardenConfigStore, WardenConfigMoved } from '../../daemon/adapters/config-store.ts';
 import type { WardenConfigPatch } from '../../daemon/lib/index.ts';
 
@@ -266,5 +267,22 @@ describe('two settings saves made in a forced order, through the real kernel wri
     should(file.caps).eql({ investigationUsdPerDay: 1 });
     should(file.enabled).equal(true);
     should(disk()).not.match(/intervalMinutes/u);
+  });
+
+  it('should leave the jobs under a move unnamed when the page saves the box beside them, so they are still told of first', async () => {
+    // Arrange: the file says nothing of a move; the page shows the defaults, the jobs' box ticked among them.
+    const { port, disk } = await world(true);
+    const now = effectiveWardenConfig(port.file(WARDEN_CONFIG) ?? {});
+    should(now.autoMove.forceStopBackground).equal(true);
+    const next = { ...now, autoMove: { ...now.autoMove, waitMinutes: 3 } };
+
+    // Act
+    await new ConfigWardenConfigStore(port).write(next, wardenConfigPatchFrom(now, next));
+
+    // Assert
+    const file = port.file(WARDEN_CONFIG) as WardenFile;
+    should(file.autoMove).eql({ waitMinutes: 3 });
+    should(disk()).not.match(/forceStopBackground/u);
+    should(stopsJobsInWords(file)).equal(false);
   });
 });

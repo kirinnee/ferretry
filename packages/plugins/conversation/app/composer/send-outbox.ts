@@ -18,6 +18,7 @@ import { ownWordsOf } from '@ferretry/core-asks/contract/v2';
 import type { DraftSent, DraftSnapshot } from '../../contract/index.ts';
 import { attachmentErrorMessage } from './attachments.ts';
 import { fullJitterDelay } from '../features/outbox-backoff/full-jitter.ts';
+import { NO_ANSWER_REASON, isNoAnswer } from './send-no-answer.ts';
 import { type AboutItem, carrierDelivery, messageText } from './seam.ts';
 import { plainName } from '../../contract/stored-file-names.ts';
 
@@ -179,6 +180,7 @@ const statusOf = (error: unknown): number | undefined => {
  * What a request that never got an answer throws: the session client's "never left" and session failures, a deadline.
  */
 const NETWORK_ERROR_NAMES: ReadonlySet<string> = new Set([
+  'SendNoAnswerError',
   'RelayRequestNotSentError',
   'RelaySessionError',
   'AbortError',
@@ -784,7 +786,7 @@ export class SendOutbox {
       return await this.#hold(
         current,
         isWaitingFailure(error)
-          ? { kind: 'waiting', reason: WAITING_REASON }
+          ? { kind: 'waiting', reason: isNoAnswer(error) ? NO_ANSWER_REASON : WAITING_REASON }
           : { kind: 'refused', reason: reasonOf(error), error },
       );
     }

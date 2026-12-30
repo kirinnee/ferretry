@@ -7,7 +7,7 @@ import type { AskId } from '../../../contract/v2/index.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import type { TopicsContext } from './context.ts';
 
-/** What Ferrets writes for a ferret that works outside every project (a record from before the stamp has none). */
+/** Work outside every project stands on one board of this id: no project two ferrets share. */
 const NO_PROJECT = 'unfiled';
 /** The most open topics or items of others one look reads, before those of other projects are left out. */
 export const OTHERS_READ = 200;
@@ -17,29 +17,39 @@ const OTHERS_COMPARED = 50;
 const NAMED = 5;
 /** The most ferrets whose project is remembered. */
 const KEPT = 5_000;
+/** How long a project that was found is taken as known: a folder can be made a project, or stop being one, while the daemon runs. */
+const KEPT_MS = 60_000;
+/** How many ferrets are looked up side by side (the first look at a folder may ask Git). */
+const AT_ONCE = 8;
 
-/** The project of a ferret never changes after its start, so an answer is kept; "cannot be read" is asked again. */
-const kept = new WeakMap<TopicsContext, Map<string, string>>();
-const WARDENS = '#warden';
+interface Known {
+  readonly project: string;
+  readonly until: number;
+}
+const kept = new WeakMap<TopicsContext, Map<string, Known>>();
 
-async function projectOf(ctx: TopicsContext, ferret: string): Promise<string | undefined> {
-  const known = kept.get(ctx) ?? new Map<string, string>();
+/**
+ * The project a ferret shares with others: `undefined` for one in none, one the Warden started and one that cannot be read, or with nobody to
+ * ask. Only a project that was found is kept, for a minute; "none" is asked again each time, so a folder that is made a project counts at once.
+ */
+async function sharedProjectOf(ctx: TopicsContext, ferret: string): Promise<string | undefined> {
+  const known = kept.get(ctx) ?? new Map<string, Known>();
   kept.set(ctx, known);
+  const now = Date.parse(ctx.deps.clock.now());
   const found = known.get(ferret);
-  if (found !== undefined) return found;
+  if (found !== undefined && found.until > now) return found.project;
+  known.delete(ferret);
   const facts = await ctx.deps.ferretFacts?.(ferret);
-  if (facts === undefined) return undefined;
-  const project = facts.warden === true ? WARDENS : (facts.project ?? NO_PROJECT);
+  if (facts?.project === undefined || facts.project === NO_PROJECT || facts.warden === true) return undefined;
   if (known.size >= KEPT) known.clear();
-  known.set(ferret, project);
-  return project;
+  known.set(ferret, { project: facts.project, until: now + KEPT_MS });
+  return facts.project;
 }
 
-/** Whether two ferrets are neighbours. With nobody to ask (a daemon part put together without Ferrets) every ferret is. */
+/** Whether two ferrets are neighbours: each in a project, and in the same one. */
 async function neighbours(ctx: TopicsContext, by: string, other: string): Promise<boolean> {
-  if (ctx.deps.ferretFacts === undefined) return true;
-  const [mine, theirs] = await Promise.all([projectOf(ctx, by), projectOf(ctx, other)]);
-  return mine !== undefined && mine !== WARDENS && mine !== NO_PROJECT && mine === theirs;
+  const mine = await sharedProjectOf(ctx, by);
+  return mine !== undefined && mine === (await sharedProjectOf(ctx, other));
 }
 
 /** The rows of `by` itself and of its neighbours, in the order they came. */
@@ -48,9 +58,15 @@ export async function ofNeighbours<Row extends { readonly raiser: string }>(
   by: string,
   rows: readonly Row[],
 ): Promise<readonly Row[]> {
-  const raisers = [...new Set(rows.map(row => row.raiser))].filter(raiser => raiser !== by);
   const near = new Set([by]);
-  await Promise.all(raisers.map(async raiser => void ((await neighbours(ctx, by, raiser)) && near.add(raiser))));
+  const mine = await sharedProjectOf(ctx, by);
+  const raisers = mine === undefined ? [] : [...new Set(rows.map(row => row.raiser))].filter(raiser => raiser !== by);
+  for (let at = 0; at < raisers.length; at += AT_ONCE)
+    await Promise.all(
+      raisers
+        .slice(at, at + AT_ONCE)
+        .map(async raiser => void ((await sharedProjectOf(ctx, raiser)) === mine && near.add(raiser))),
+    );
   return rows.filter(row => near.has(row.raiser));
 }
 
@@ -63,7 +79,8 @@ export const newestOfNeighbours = async <Row extends { readonly raiser: string }
 
 /**
  * Whether a ferret's item may stand on a topic it does not lead: an OPEN one that a ferret of its project made. The topic's own text stays its
- * lead's, a topic of a plugin or of the program takes nobody's, and one that is put away is not opened again by another ferret. A sub-ferret
+ * lead's, a topic of a plugin or of the program takes nobody's, and one that is put away takes no NEW item of another ferret (a new round of an
+ * item that stands there already opens it, unless the owner closed it or it was deleted: `replacedOf`). A sub-ferret
  * never gets here: it raises nothing (`checkRaiseAuthority`, the route's own refusal), and is refused once more by its record.
  */
 export const takesItemsOf = async (
@@ -77,6 +94,26 @@ export const takesItemsOf = async (
   topic.raise_key === null &&
   (await ctx.deps.isHelper?.(by)) !== true &&
   (await neighbours(ctx, by, topic.raiser));
+
+/**
+ * Why a ferret's item may not stand on this topic of another ferret, when it is because they share no project: `fy topic ls` names the topics of
+ * every project, so the sentence says whose it is not and names the way. `undefined`: another reason.
+ */
+export const noNeighbourSentence = async (
+  ctx: TopicsContext,
+  by: string,
+  topic: Pick<AskDb, 'id' | 'kind' | 'raised_by' | 'raise_key' | 'raiser'>,
+): Promise<string | undefined> =>
+  topic.kind !== 'topic' ||
+  topic.raised_by !== 'agent' ||
+  topic.raise_key !== null ||
+  ctx.deps.ferretFacts === undefined ||
+  (await ctx.deps.isHelper?.(by)) === true ||
+  (await neighbours(ctx, by, topic.raiser))
+    ? undefined
+    : (await sharedProjectOf(ctx, by)) === undefined
+      ? `#T${String(topic.id)} is another ferret's topic, and you work in no project this machine knows of, so your item cannot stand on it: make your own (\`newTopic: "<its title>"\` instead of \`topic:\`)`
+      : `#T${String(topic.id)} is no topic of a ferret of your project, so your item cannot stand on it: name one of your project (\`topic:\`), or make your own (\`newTopic: "<its title>"\` instead of \`topic:\`)`;
 
 /** The open topics of the neighbours: how many, and the newest by title. Titles are another ferret's words: masked here, drawn on one line by the page. */
 export interface NeighbourTopics {

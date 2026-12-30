@@ -104,6 +104,31 @@ describe('the other ferrets of one project', () => {
     expect(both.indexOf(`2. ^${first} `)).toBeGreaterThan(both.indexOf(`1. ^${own} `));
   });
 
+  test('the title of an item is masked wherever a topic lists it: the topic, its items, the page of its lead', async () => {
+    const shelf = idOf(await topic('f-amber', 'Shelf in the cellar room'));
+    const theirs = idOf(await item('f-birch', shelf, `Recipe for ${SAVED} on the shelf`));
+    const own = idOf(await item('f-amber', shelf, `Jar labels, ${SAVED} first`, 'fixture'));
+    const wanted = [
+      { id: own, title: 'Jar labels, [secret] first' },
+      { id: theirs, title: 'Recipe for [secret] on the shelf' },
+    ];
+    const titles = (rows: readonly { readonly id: string; readonly title: string }[] | undefined) =>
+      rows?.map(({ id, title }) => ({ id, title }));
+    for (const who of ['f-amber', 'f-birch', 'f-cedar']) {
+      const shown = await call({ method: 'GET', path: `/v1/topics/${shelf}`, headers: agentIn(who) as never });
+      expect(titles((jsonBody(shown) as { agendas: never }).agendas)).toEqual(wanted);
+      const items = await call({
+        method: 'GET',
+        path: '/v1/agendas',
+        query: [['topic', shelf]],
+        headers: agentIn(who) as never,
+      });
+      expect(titles((jsonBody(items) as { agendas: never }).agendas)).toEqual(wanted);
+    }
+    const page = (await topics.ownTopics('f-amber'))?.topics.find(each => each.id === shelf);
+    expect(titles(page?.agendas)).toEqual(wanted);
+  });
+
   test('an item of another ferret that stands on no topic is not taken as one on mine', async () => {
     let made = 0;
     const loose = async (who: string, title: string): Promise<string> => {
@@ -264,17 +289,26 @@ describe('the other ferrets of one project', () => {
 
   test('no item goes on a topic of another project, of the Warden’s ferret, of a plugin, on one put away, or from a sub-ferret', async () => {
     const shop = idOf(await topic('f-amber', 'Autumn market'));
-    const refusedOn = async (who: string, on: string): Promise<void> => {
+    const otherProject =
+      'is no topic of a ferret of your project, so your item cannot stand on it: name one of your project';
+    const noProject = "is another ferret's topic, and you work in no project this machine knows of";
+    const refusedOn = async (who: string, on: string, why = 'is neither the owner nor the lead of'): Promise<void> => {
       const made = await item(who, on, `A thing of ${who} on ${on}`, 'fixture');
-      expect([who, made.status, JSON.stringify(made.body)]).toEqual([
-        who,
-        403,
-        expect.stringContaining('is neither the owner nor the lead of'),
-      ]);
+      expect([who, made.status, JSON.stringify(made.body)]).toEqual([who, 403, expect.stringContaining(why)]);
     };
-    for (const who of ['f-cedar', 'f-nell', 'f-fern', 'f-gale', 'f-hazel']) await refusedOn(who, shop);
+    // Of another project; of none, the Warden's, and one nobody can read: the sentence says so and names the way.
+    for (const [who, why] of [
+      ['f-cedar', otherProject],
+      ['f-nell', noProject],
+      ['f-fern', noProject],
+      ['f-gale', noProject],
+    ] as const) {
+      await refusedOn(who, shop, `#T${shop.slice(1)} ${why}`);
+      await refusedOn(who, shop, 'newTopic: ');
+    }
+    await refusedOn('f-hazel', shop);
     const wardens = idOf(await topic('f-fern', 'Night watch'));
-    await refusedOn('f-birch', wardens);
+    await refusedOn('f-birch', wardens, otherProject);
     const plugins = await topics.createTopic(
       'asks',
       { topic: { title: 'Approvals', premise: 'P', context: '', tabs: [] }, urgency: 1 } as never,

@@ -17,7 +17,7 @@
  * Pacific. A spend limit is called a spend limit: it is the owner's own money setting, not the provider's.
  */
 import type { StopInput } from '../../contract/stops.ts';
-import type { AutoMoveMemory, MoveTargetTried } from './auto-move.ts';
+import { type AutoMoveMemory, type MoveTargetTried, withSession } from './auto-move.ts';
 import { isoFromMs, pacificOf, resetKey } from './time.ts';
 
 /** The door's `report` and `settle`: the Warden's own stops use the same one every plugin does. */
@@ -261,7 +261,9 @@ export async function settleLimitStops(
       .then(() => true)
       .catch(() => false);
     const old = before.sessions[id];
-    if (!settled && old !== undefined) kept = { ...kept, sessions: { ...kept.sessions, [id]: old } };
+    // Only the episode goes back: the moves counted and the jobs told of in this sweep stand.
+    if (!settled && old?.failedMoves !== undefined)
+      kept = withSession(kept, id, entry => ({ ...entry, failedMoves: old.failedMoves }));
   }
   return kept;
 }

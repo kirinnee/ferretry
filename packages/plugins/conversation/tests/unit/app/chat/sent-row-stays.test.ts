@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { placeLedgerRows } from '../../../../app/chat/ledger-placement.ts';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
-import { hideWaiting, landedIdsShown, machineShownIds } from '../../../../app/chat/waiting-fold.ts';
+import { hideWaiting, landedIdsShown, machineLandedIds, machineShownIds } from '../../../../app/chat/waiting-fold.ts';
 import { MemoryOutboxBackend, type OutboxSender, SendOutbox } from '../../../../app/composer/send-outbox.ts';
-import { joinOutbox } from '../../../../app/queue/send-queue.ts';
+import { joinOutbox, joinQueue } from '../../../../app/queue/send-queue.ts';
 
 /**
  * THE REAL CONVERSATION PAGE PATH for a message this phone just sent: the outbox's rows, joined with the machine's,
@@ -57,7 +57,7 @@ const letGo = (
   machine: readonly LedgerSendRecord[],
   transcript: readonly TranscriptEntry[],
   nowMs: number,
-): readonly string[] => landedIdsShown(machineShownIds(transcript, machine, nowMs), outbox.shown());
+): readonly string[] => landedIdsShown(machineLandedIds(transcript, machine, nowMs), outbox.shown());
 
 const own = (entries: readonly TranscriptEntry[]) =>
   entries.filter(entry => entry.id === 'send:m1' || entry.send?.sendId === 'm1');
@@ -145,6 +145,41 @@ describe('a sent message stays on the conversation page until a visible row repl
     expect(
       letGo(outbox, [typed], [{ id: 'u1', kind: 'user', text: 'thank you', at: T0 + 65_000 }], T0 + 70_000),
     ).toEqual(['m1']);
+  });
+
+  test('typing refused by a ferret at work, twice: the row stays through every try, and is let go only in the transcript', async () => {
+    const clock = { now: T0 };
+    const machine = heldMachine();
+    const outbox = outboxOf(machine.sender, clock);
+    const started = outbox.start({ daemonId: 'd', ferretId: 's', message: 'thank you' });
+    await tick();
+    await tick();
+    machine.requests[0]?.answer({ disposition: 'queued' });
+    await started.result;
+    const queue = (state: 'queued' | 'typing') =>
+      [
+        {
+          id: 'm1',
+          text: 'thank you',
+          state,
+          stateAt: new Date(T0).toISOString(),
+          enqueuedAt: new Date(T0).toISOString(),
+          revision: 1,
+          sender: 'human',
+          attachmentIds: [],
+        },
+      ] as never;
+    // The machine makes its row at the try, takes it back when the screen refuses, and makes it anew a minute later.
+    for (const [ledger, state] of [
+      [record({}), 'typing'],
+      [record({ withdrawn: true }), 'queued'],
+      [record({ acceptedAt: new Date(T0 + 62_000).toISOString() }), 'typing'],
+      [record({ acceptedAt: new Date(T0 + 62_000).toISOString(), withdrawn: true }), 'queued'],
+    ] as const) {
+      const rows = joinQueue([ledger], queue(state));
+      expect(own(drawn(outbox, rows, [], T0 + 70_000))).toHaveLength(1);
+      expect(letGo(outbox, rows, [], T0 + 70_000)).toEqual([]);
+    }
   });
 
   test('the queue event beats the POST answer: the same row stays, before and after the answer', async () => {

@@ -37,6 +37,8 @@ export function ferretsAgendaContext(
     ...(record.projectId === undefined ? {} : { projectId: record.projectId as never }),
     updatedAt: record.stateAt,
     live: record.state !== 'stopped',
+    // `stateAt` moves with the state alone, so on a stopped record it is the moment of its last stop.
+    ...(record.state === 'stopped' ? { stoppedAt: record.stateAt } : {}),
   });
   /** A record read from the archive and stopped has ended for good; one the registry holds, however it rests, has not. */
   const fromArchive = (record: Parameters<typeof sessionOf>[0]): AgendaContextSession => ({

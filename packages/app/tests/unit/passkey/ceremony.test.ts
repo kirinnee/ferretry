@@ -418,11 +418,53 @@ describe('the ceremony’s failures', () => {
   });
 });
 
+describe('passkeySentence of a cancelled check', () => {
+  const REFUSED = { name: 'NotAllowedError', message: 'The operation either timed out or was not allowed.' };
+  const FIRST = 'The passkey check did not finish. Try again, or add a passkey from a device that already has access.';
+
+  it('should start with one short sentence that names no address, and end with what the browser said, word for word', () => {
+    const said = passkeySentence('cancelled', ORIGIN, REFUSED);
+
+    should(said).equal(
+      `${FIRST} The browser said: NotAllowedError: The operation either timed out or was not allowed.`,
+    );
+    should(said).not.containEql(ORIGIN);
+  });
+
+  it('should be the short sentence alone when the browser threw nothing (a null result)', () => {
+    should(passkeySentence('cancelled', ORIGIN)).equal(FIRST);
+  });
+
+  it('should write what the browser said to the console once, and only for a cancelled check', async () => {
+    const warned: unknown[][] = [];
+    const warn = console.warn;
+    console.warn = (...args: unknown[]) => void warned.push(args);
+    try {
+      const failing = (error: unknown) => port(() => Promise.reject(error));
+      await createPasskey(failing(new DOMException(REFUSED.message, REFUSED.name)), registrationOptions, true).catch(
+        () => undefined,
+      );
+      should(warned).have.length(1);
+      should(String(warned[0]?.[0])).containEql('NotAllowedError: The operation either timed out or was not allowed.');
+      // The words of a failure that is not a cancellation stay on the page, and the console hears nothing.
+      await createPasskey(
+        failing(new DOMException('already registered', 'InvalidStateError')),
+        registrationOptions,
+        true,
+      ).catch(() => undefined);
+      should(warned).have.length(1);
+    } finally {
+      console.warn = warn;
+    }
+  });
+});
+
 describe('passkeySentence', () => {
   it('should write every kind as plain sentences naming the origin, never a DOMException name', () => {
     for (const kind of ['no-passkey', 'cancelled', 'unsupported', 'insecure-origin', 'failed', 'unreadable'] as const) {
       const sentence = passkeySentence(kind, ORIGIN);
-      should(sentence).containEql(ORIGIN);
+      // A cancelled check is short on a phone and names no address: nothing in it depends on one.
+      if (kind !== 'cancelled') should(sentence).containEql(ORIGIN);
       // The one command a person must run (`fy passkey window <this device>`) is the only code in any of them.
       should(sentence.replace('`fy passkey window <this device>`', '')).not.match(/Error|`|<|\*/);
       should(sentence.endsWith('.')).be.true();
@@ -430,12 +472,6 @@ describe('passkeySentence', () => {
   });
 
   it('should end the sentence with the browser’s own name and message, word for word, when it threw', () => {
-    should(
-      passkeySentence('cancelled', ORIGIN, {
-        name: 'NotAllowedError',
-        message: 'The operation either timed out or was not allowed.',
-      }),
-    ).endWith(' The browser said: NotAllowedError: The operation either timed out or was not allowed.');
     should(passkeySentence('failed', ORIGIN, { name: 'InvalidStateError', message: 'already registered' })).equal(
       `The browser stopped the passkey at ${ORIGIN} before it finished. The browser said: InvalidStateError: already registered.`,
     );

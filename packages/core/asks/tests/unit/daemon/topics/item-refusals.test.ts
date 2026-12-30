@@ -133,7 +133,7 @@ describe('raising an item', () => {
     const topic = await topicOf(lead, 'Fence plans');
     const made = await send('POST', '/v1/agendas', agentIn('f-ref-2'), { item: item(topic, 'Borrowed topic') });
     expect(made.status).toBe(403);
-    expect(textOf(made)).toContain('is neither the owner nor the lead of');
+    expect(textOf(made)).toContain('is no topic of a ferret of your project');
   });
 
   test('that shows a page the topic does not have names the pages it may use', async () => {

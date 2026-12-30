@@ -461,6 +461,8 @@ describe('every other helper of the harness never holds a move', () => {
   it('should still hold for a command whose shell gave its place away: it hears nothing and writes to a file', async () => {
     const seen = await look([[200, PANE, 'bash /home/user/release.sh', ['/dev/null', '/tmp/claude/tasks/b1.output']]]);
     should(seen.goes).be.false();
+    // And it is known for the ferret's own job, which the Warden may stop.
+    should(seen.waitsFor).deepEqual(['bash /home/user/release.sh']);
   });
 
   it('should still hold for a Codex command whose shell gave its place away', async () => {
