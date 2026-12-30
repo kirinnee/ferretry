@@ -6,7 +6,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { appendFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { eventually } from './over-world.ts';
 import { type Tool, TwoLoginsWorld } from './two-logins-world.ts';
 
 /** Longer than one round of the Warden for ferrets at work (15 s): a move that would come has come by then. */
@@ -17,8 +16,7 @@ export function beforeTheLimitRows(tool: Tool, skip = false): void {
     let world: TwoLoginsWorld;
     /** Rests on the second login, and is the lead of the ferret at work. */
     let lead = '';
-    const met = async (what: string, is: () => boolean | Promise<boolean>) =>
-      await eventually(what, is, () => world.why());
+    const met = async (what: string, is: () => boolean | Promise<boolean>) => await world.met(what, is);
     const knows = async (login: 'first' | 'second', percent: number) =>
       await met(`${String(percent)} is known`, async () => (await world.known(login)) === percent);
     const heard = (ferret: string) => world.model.asked.filter(each => each.ferret === ferret);

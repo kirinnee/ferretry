@@ -7,7 +7,7 @@
  *     of the test, which counts them. (The Codex logins hold a key, for which there is nothing to ask.)
  * Nothing waits for the Warden's own timer: {@link TwoLoginsWorld.look} is one of its rounds, asked for by the owner.
  */
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Limits, Reply } from './claude-turns.ts';
 import type { FreshDaemon } from './fresh-daemon.ts';
@@ -220,11 +220,7 @@ export class TwoLoginsWorld {
   }
 
   async state(id: string, wanted: string): Promise<void> {
-    await eventually(
-      `${id} is ${wanted}`,
-      async () => (await this.read(id)).state === wanted,
-      () => this.why(),
-    );
+    await this.met(`${id} is ${wanted}`, async () => (await this.read(id)).state === wanted);
   }
 
   async send(id: string, message: string): Promise<void> {
@@ -255,6 +251,27 @@ export class TwoLoginsWorld {
     const asked = this.model.asked.map(
       each => `  ${String(each.login)} ${each.latest.replaceAll(/\s+/gu, ' ').slice(0, 160)}`,
     );
-    return `the model was asked:\n${asked.join('\n')}\nthe daemon: ${this.daemon.logs().slice(-4_000)}`;
+    return `the model was asked:\n${asked.join('\n')}\nthe daemon: ${this.daemon.logs().slice(-2_000)}`;
+  }
+
+  /** Waits for it; a wait that ends without it says what the Warden did and knew. */
+  async met(what: string, is: () => boolean | Promise<boolean>): Promise<void> {
+    await eventually(what, is, () => this.why()).catch(async (error: unknown) => {
+      const status = await this.daemon.call('GET', '/v1/warden/status');
+      const logins = (await this.ok('GET', '/v1/logins')).logins as { id: string; usage?: unknown }[];
+      const log = (await readFile(path.join(this.daemon.home, 'logs/fyd.log'), 'utf8'))
+        .split('\n')
+        .filter(line => /warden|move|usage|"level":"(?:warn|error)"/u.test(line))
+        .slice(-60);
+      throw new Error(
+        [
+          String(error),
+          `the Warden: ${status.text.slice(0, 6_000)}`,
+          ...logins.map(login => `login ${login.id}: ${JSON.stringify(login).slice(0, 900)}`),
+          `the maker was asked: ${this.makerAsked.join(', ')}`,
+          ...log.map(line => line.slice(0, 500)),
+        ].join('\n'),
+      );
+    });
   }
 }
