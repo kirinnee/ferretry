@@ -12,6 +12,11 @@ export interface FerretsOpenItems {
   readonly count: (ferret: string) => Promise<number>;
   /** Closes them all as not needed (nothing in them is answered) and says how many were closed. */
   readonly closeAll: (ferret: string) => Promise<number>;
+  /**
+   * Takes them off this device's lists NOW, while the stop runs; the machine is told nothing. The answer ends it: `true` once they are closed, `false`
+   * when they stay open, and either way the lists say again what the machine says. A provider of an older computer has none.
+   */
+  readonly putAside?: (ferret: string) => (closed: boolean) => void;
 }
 
 /** A provided value is read only when it has the shape: anything else is no provider. */

@@ -3,13 +3,23 @@
  * to the shell (device views, background views, hooks, nav badge, forget) is present and works.
  */
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
-import { isFerretsOpenItems } from '@ferretry/core-ferrets/contract';
+import {
+  ensureDom,
+  interact,
+  type Mounted,
+  mount,
+  noteClientDaemon,
+  RouterProvider,
+  settleUntil,
+} from '@ferretry/app/testing';
+import { type FerretsOpenItems, isFerretsOpenItems } from '@ferretry/core-ferrets/contract';
 import { isConversationDeviceReplies } from '@ferretry/plugin-conversation/contract';
 import type { AppComponent, PanelProps, ScreenProps } from '@ferretry/kernel/manifest';
 import { Component, createElement, type ReactNode, Suspense } from 'react';
 import { lazyComponent } from '../../../app/lazy.ts';
 import app from '../../../app/index.ts';
+import { daemonId } from '../../../app/lib/machine.ts';
+import { putAside } from '../../../app/lib/put-aside.ts';
 import manifest from '../../../manifest.ts';
 import { askWorld, page, row } from '../../support/app/ask-world.ts';
 
@@ -165,7 +175,15 @@ describe('what Agenda provides to the shell', () => {
 
   test('provides ferrets.open-items over a machine’s client, for the window that stops a ferret', () => {
     const { client } = clientOf();
-    expect(isFerretsOpenItems(provides.hooks?.['ferrets.open-items']?.({ client } as never))).toBe(true);
+    noteClientDaemon(client, 'daemon-a');
+    const items = provides.hooks?.['ferrets.open-items']?.({ client } as never);
+    expect(isFerretsOpenItems(items)).toBe(true);
+    const here = daemonId('daemon-a');
+    const mine = row(1, { from: 'w1' });
+    const end = (items as FerretsOpenItems).putAside?.('w1');
+    expect(putAside.hides(here, mine, 0)).toBe(true);
+    end?.(false);
+    expect(putAside.hides(here, mine, 0)).toBe(false);
   });
 
   test('forgets a machine’s queued answers when the person unpairs it', async () => {
