@@ -14,6 +14,7 @@
 import type { CallStanding } from '@ferretry/kernel/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { topicRoutes } from '../../../../../core/asks/daemon/lib/routes/topic-routes.ts';
+import { RequestsService } from '../../../../../core/asks/daemon/lib/requests/service.ts';
 import { TopicsService } from '../../../../../core/asks/daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
 import {
@@ -396,20 +397,38 @@ export async function ownerWordsWorld(): Promise<OwnerWordsWorld> {
     urgency: 1,
   });
   await answer(answeredWords.id, { type: 'words', text: 'Hold on, I will look at the room tonight.' });
-  // A ferret cannot raise a Request (its raise lands in the Inbox): the owner's own raise is one.
-  const request = await raise(human, {
-    agenda: agendaBody(kitchen, 'Allow the lamp purchase', choice('yes', 'no', 'lamp')),
-    urgency: 2,
-    request: {
-      place: 'request',
-      expiresAt: '2027-02-01T00:00:00.000Z',
-      default: 'deny',
-      problemKey: 'made-up:lamp-purchase',
-      cause: 'other',
-      yes: ['yes'],
-      unlocks: 'The lamp purchase goes ahead',
+  // A Request is raised only by a fixed daemon part (never over HTTP, never by a ferret or the owner): here by the Warden's own view, as Warden raises one.
+  const requests = new RequestsService({
+    store: rig.store(),
+    topics,
+    asks: rig.service(),
+    lineage: { isLeadOf: async (lead: string, ferret: string) => rig.leads.get(ferret) === lead },
+    clock,
+    publish: { changed: () => undefined, answered: payload => void rig.published.answered.push(payload) },
+  } as never);
+  const request = await attempt(
+    'a Request',
+    async () => {
+      const made = await requests.raise(
+        'warden',
+        {
+          title: 'Allow the lamp purchase',
+          premise: 'The lamp is waiting for a yes.',
+          round: { action: choice('allow', 'deny', 'the lamp'), after: 'The purchase goes ahead.' },
+          request: {
+            expiresAt: '2027-02-01T00:00:00.000Z',
+            default: 'deny',
+            problemKey: 'made-up:lamp-purchase',
+            yes: ['allow'],
+            unlocks: 'The lamp purchase goes ahead',
+          },
+        } as never,
+        { requestId: 'world-request' },
+      );
+      return { id: String((made as { id: string }).id), etag: '' };
     },
-  });
+    { id: '', etag: '' },
+  );
   const planTitle = splitAgendaTitle('Kitchen plans', 'Island counter');
   const plan = await raise(zeus, {
     agenda: agendaBody(kitchen, planTitle, choice(SPLIT_YES, SPLIT_NOT_NOW, 'the plan'), {
