@@ -31,6 +31,7 @@ export interface BoundAgendaContext {
   readonly facts?: (ferret: string) => Promise<
     | {
         readonly ended: boolean;
+        readonly stoppedAt?: string;
         readonly project?: string;
         readonly parent?: string;
         /** The Warden started it. */
@@ -140,6 +141,7 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
         const project = await projectKnown(session);
         return {
           ended: session.ended === true,
+          ...(session.stoppedAt === undefined ? {} : { stoppedAt: session.stoppedAt }),
           ...(project === undefined ? {} : { project }),
           ...(session.parent === undefined ? {} : { parent: session.parent }),
           ...(session.origin === 'warden' ? { warden: true as const } : {}),

@@ -30,6 +30,8 @@ export interface AgendaContextSession {
    * restarting, moving or cannot be read is living. Absent reads as living.
    */
   readonly ended?: true;
+  /** Since when it is stopped, from its record (a start takes it away, the next stop writes a new one). Absent while it runs, sleeps or restarts. */
+  readonly stoppedAt?: string;
 }
 
 /** Ferrets' half (key `ferrets`): which sessions exist and who started whom. */

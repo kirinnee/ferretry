@@ -1443,7 +1443,7 @@ leads to the other. The shape is the one of
 [joining topics](topics.md#joining-topics).
 
 - **Who.** The owner any items. A lead its own and those of the ferrets below it, a helper only its own; a ferret always says why, and leaves a line with Undo
-  (`GET /v1/tidy`, `what: item`). What a lead left that has ended for good follows the rule for topics. Two ferrets' items are joined only inside one project that is
+  (`GET /v1/tidy`, `what: item`). What a lead left that is gone (ended for good, or stopped for 72 hours) follows the rule for topics. Two ferrets' items are joined only inside one project that is
   known; Unfiled is no project. What the owner dismissed, or joined, only the owner touches: a join into it is theirs to take back too. A question of the program, and a Request, take no other item (its words are what the yes is given to).
 - **The old item is not written again.** It closes with one fact, `joined`, in its newest words row (the key `tidy`); its document, versions, answers and lines stay whole under its
   number. The number leads to the END of the chain (`joinedInto` on its read), and its page says so with a press to go there and an Undo.

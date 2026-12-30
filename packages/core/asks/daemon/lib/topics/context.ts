@@ -53,7 +53,15 @@ export interface TopicsServiceDeps {
   readonly ferretFacts?: (
     ferret: string,
   ) => Promise<
-    { readonly ended: boolean; readonly project?: string; readonly parent?: string; readonly warden?: true } | undefined
+    | {
+        readonly ended: boolean;
+        /** Since when it is stopped; none while it runs, sleeps or restarts. */
+        readonly stoppedAt?: string;
+        readonly project?: string;
+        readonly parent?: string;
+        readonly warden?: true;
+      }
+    | undefined
   >;
   readonly nameOf?: (ferret: string) => Promise<string | undefined>;
   /** The project a ferret works in; none: unknown, or in no project. A join across two leads needs both known and the same. */
