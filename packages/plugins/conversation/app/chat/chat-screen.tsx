@@ -46,6 +46,7 @@ import {
 } from '../composer/seam.ts';
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { QueueActionsContext } from '../queue/queue-actions-context.tsx';
+import { firstBehindBox, HeldBoxContext, heldBoxOf } from './held-box.tsx';
 import { joinOutbox, joinQueue, queueActions } from '../queue/send-queue.ts';
 import { takenBackIds } from '../queue/taken-back.ts';
 import { isNotSent, sendNotSentAgain, withoutSentAgain } from '../queue/not-sent.ts';
@@ -371,6 +372,12 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     () => queueActions(client, ferretId, refreshSends, outbox ?? undefined, queueWatcher(refreshControl)),
     [client, ferretId, refreshSends, outbox],
   );
+  /** The text in the ferret's own box that messages wait behind: it stands under the oldest of them. */
+  const behindBox = useMemo(() => firstBehindBox(joinedSends), [joinedSends]);
+  const heldBox = useMemo(
+    () => heldBoxOf(client, ferretId, behindBox, refreshSends),
+    [client, ferretId, behindBox, refreshSends],
+  );
 
   // The pane a pinned composer talks to is this ferret while its chat is on screen. Under an agenda item it is the ITEM's own box:
   // words quoted there must never land in the chat the item covers.
@@ -461,38 +468,40 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
         )}
         {drawn !== null ? (
           <QueueActionsContext.Provider value={queueActionsValue}>
-            <ChatTurnContext.Provider value={chatTurn}>
-              <SessionChatPage
-                chatWidth={controls.chatWidth}
-                compact={compact}
-                client={client}
-                conversationSearch={conversationSearch}
-                daemonId={daemonId}
-                embedded={embedded}
-                {...(ask === undefined ? {} : { ask })}
-                entries={drawnEntries}
-                history={history}
-                liveActivity={liveActivity}
-                onCancel={cancelSend}
-                onDismiss={dismissSend}
-                onExpand={toggleSend}
-                {...(navigate === undefined ? {} : { onNavigate: (to: string) => navigate(to) })}
-                onRefresh={refresh}
-                onRetry={retrySend}
-                onSubmit={submitSend}
-                {...(question === undefined ? {} : { question })}
-                {...(readingPosition === undefined ? {} : { readingPosition })}
-                // The log arrives on its own line, often before the first read of the ferret: until that read answers or fails, nothing failed.
-                opening={view === null && error === null && !deleted}
-                deleted={deleted}
-                refreshError={issue}
-                starting={starting}
-                // The machine's sends as the chat draws them: the ledger JOINED with the queue, so a message only the queue holds (a dialog is open,
-                // the ferret is busy) is handed to the slot by id too, and a panel that waits for a send to land (Voice's grey line) sees it.
-                sends={machineSends}
-                session={drawn}
-              />
-            </ChatTurnContext.Provider>
+            <HeldBoxContext.Provider value={heldBox}>
+              <ChatTurnContext.Provider value={chatTurn}>
+                <SessionChatPage
+                  chatWidth={controls.chatWidth}
+                  compact={compact}
+                  client={client}
+                  conversationSearch={conversationSearch}
+                  daemonId={daemonId}
+                  embedded={embedded}
+                  {...(ask === undefined ? {} : { ask })}
+                  entries={drawnEntries}
+                  history={history}
+                  liveActivity={liveActivity}
+                  onCancel={cancelSend}
+                  onDismiss={dismissSend}
+                  onExpand={toggleSend}
+                  {...(navigate === undefined ? {} : { onNavigate: (to: string) => navigate(to) })}
+                  onRefresh={refresh}
+                  onRetry={retrySend}
+                  onSubmit={submitSend}
+                  {...(question === undefined ? {} : { question })}
+                  {...(readingPosition === undefined ? {} : { readingPosition })}
+                  // The log arrives on its own line, often before the first read of the ferret: until that read answers or fails, nothing failed.
+                  opening={view === null && error === null && !deleted}
+                  deleted={deleted}
+                  refreshError={issue}
+                  starting={starting}
+                  // The machine's sends as the chat draws them: the ledger JOINED with the queue, so a message only the queue holds (a dialog is open,
+                  // the ferret is busy) is handed to the slot by id too, and a panel that waits for a send to land (Voice's grey line) sees it.
+                  sends={machineSends}
+                  session={drawn}
+                />
+              </ChatTurnContext.Provider>
+            </HeldBoxContext.Provider>
           </QueueActionsContext.Provider>
         ) : locked ? null : (
           <p className="fy-shell-line fy-shell-line--info" data-session-opening="">

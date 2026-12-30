@@ -1,7 +1,13 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { formatCutOnlyTurn, formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
-import { isStopWordOnly, type KeptWords, noteText, type TurnOutcome } from '../../../contract/index.ts';
+import {
+  BEHIND_BOX_CODE,
+  isStopWordOnly,
+  type KeptWords,
+  noteText,
+  type TurnOutcome,
+} from '../../../contract/index.ts';
 import type { Announcer } from './announce.ts';
 import { keepTurn } from './keep-turn.ts';
 import type { ReplyOut } from './reply-out.ts';
@@ -15,7 +21,7 @@ const NOTE_RETRY_MS = 2_000; // a refused cut-off note is sent again after this,
 const NOTE_RETRY_MAX_MS = 30_000; // ...up to this
 
 /** What a send answers: the ferret has it, or a code (never a sentence). */
-type SendResult = { readonly ok: true } | { readonly ok: false; readonly code: string };
+type SendResult = { readonly ok: true; readonly behindBox?: true } | { readonly ok: false; readonly code: string };
 
 /** What the sending half of the stream needs from the rest of the daemon. */
 interface DeliverParts {
@@ -161,7 +167,7 @@ export class Deliverer {
       proofMs: lap(marks.flushEndMs, arrivedMs),
     };
     parts.log.info('voice.stream.sent', { stream: parts.streamId, turn, sendMs, ...timing });
-    settle({ turn, outcome: 'sent', sendId });
+    settle({ turn, outcome: 'sent', sendId, ...(result.behindBox === true ? { code: BEHIND_BOX_CODE } : {}) });
     return true;
   }
 

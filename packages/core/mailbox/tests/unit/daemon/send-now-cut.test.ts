@@ -35,6 +35,8 @@ function world(
     readonly options: { readonly sendId?: string; readonly plain?: true } | undefined;
   }[] = [];
   let seconds = 0;
+  /** The stop key was pressed: the pane rests, and Codex's log says the turn was cut off. */
+  let cut = false;
   const clock = { now: () => new Date(T0 + seconds++ * 1_000).toISOString() as Instant };
   const store: SessionQueueStore = {
     messages: async id => foldQueue(logOf(id)),
@@ -65,12 +67,16 @@ function world(
         value: {
           alive: true,
           dead: false,
-          promptReady: !(options.activeWork ?? true),
-          activeWork: options.activeWork ?? true,
+          promptReady: cut || !(options.activeWork ?? true),
+          activeWork: !cut && (options.activeWork ?? true),
           ...(options.draft === undefined ? {} : { draft: options.draft }),
         },
       }),
-      queueGate: async () => (options.waitsForTurn === true ? 'after-turn' : undefined),
+      queueGate: async () => (options.waitsForTurn !== true ? undefined : cut ? 'shut' : 'after-turn'),
+      interrupt: async () => {
+        cut = true;
+        return { ok: true, value: { pressed: true, working: false } };
+      },
       stopActive: async () => {
         stops.push('stop');
         return { ok: true, value: undefined };
@@ -155,6 +161,26 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
     await lead.send.submit(WORKER, { sendId: 'q', message: 'stop', origin: AGENT, now: true, senderSessionId: LEAD });
     should(lead.stops.length).equal(1);
     should(lead.typed.join('')).containEql('stop');
+  });
+
+  it('should let the owner’s words in before a letter that waited, after the owner’s stop and not after a ferret’s', async () => {
+    const letter = { sendId: 'l', message: 'a letter', origin: AGENT, now: true, senderSessionId: PEER };
+    const stoppedBy = async (owner: boolean) => {
+      const w = world({ waitsForTurn: true });
+      await w.send.submit(WORKER, letter);
+      should(w.typed).be.empty();
+      await w.send.interruptFerret(WORKER, undefined, owner);
+      await w.send.submit(WORKER, { ...letter, sendId: 'l2', message: 'another letter' });
+      return w;
+    };
+
+    const owners = await stoppedBy(true);
+    should(owners.typed).be.empty();
+    await owners.send.submit(WORKER, { sendId: 'o', message: 'my words', origin: PERSON_ORIGIN });
+    should(owners.typed.length).equal(1);
+    should(owners.typed[0]).containEql('my words');
+
+    should((await stoppedBy(false)).typed.join('')).containEql('a letter');
   });
 
   it('should let a lead cut a helper of its helper, at any depth below it', async () => {

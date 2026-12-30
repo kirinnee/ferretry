@@ -26,6 +26,8 @@ export interface DeliveryView {
   readonly waitsForTurn?: boolean | undefined;
   /** The ferret rests after a turn that was cut off, and its harness starts nothing it still holds until something is typed (Codex). */
   readonly queueShut?: boolean | undefined;
+  /** The owner stopped this ferret's turn: until then (epoch ms) their next words go before anyone else's. */
+  readonly ownerFirstUntil?: number | undefined;
 }
 
 /**

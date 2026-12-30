@@ -18,7 +18,7 @@ import {
 import { foldQueue, type QueueEvent } from '../../../contract/index.ts';
 import { type LedgerFate as SendFate } from '../../../contract/index.ts';
 import { type SendPaneObservation, type SendTarget } from '../../../contract/index.ts';
-import { parseSessionId, type SessionId } from '../../../contract/index.ts';
+import { OWNER_FIRST_MS, parseSessionId, type SessionId } from '../../../contract/index.ts';
 
 const ID = parseSessionId('session-1');
 const T0 = Date.UTC(2026, 9, 30, 13, 5, 0);
@@ -72,6 +72,8 @@ class World {
   /** Whether the harness's own queue starts nothing until something is typed (Codex after a stop). */
   queueShut = false;
   mayStop: () => Promise<boolean> = async () => true;
+  /** The owner stopped the turn: until when their next words go first. */
+  ownerFirstUntil: number | undefined;
   /** What each hand-over answers, in order; then `landed`. */
   readonly answers: Array<HandOver | Error> = [];
   nowMs = T0;
@@ -120,6 +122,7 @@ class World {
             ...(this.sendsNow ? { sendsNow: true } : {}),
             ...(this.waitsForTurn && this.pane.activeWork ? { waitsForTurn: true } : {}),
             ...(this.queueShut && !this.pane.activeWork ? { queueShut: true } : {}),
+            ...(this.ownerFirstUntil === undefined ? {} : { ownerFirstUntil: this.ownerFirstUntil }),
           };
         },
         transport: {
@@ -1367,6 +1370,43 @@ describe('a Codex ferret at work, whose own queue stays shut after a stop', () =
 
     should(w.handed).eql(['a', 'b', 'c']);
     should(w.queue.map(entry => entry.state)).eql(['read', 'read', 'read']);
+  });
+
+  it('should let the owner’s next words go before a ferret’s letter that waited, once the owner stopped the turn', async () => {
+    const w = world(message('letter', 'agent', 0, { lane: 'urgent' }));
+    await w.deliverer.enqueued(ID);
+    rest(w);
+    w.ownerFirstUntil = T0 + OWNER_FIRST_MS;
+    w.nowMs = T0 + 1_000;
+    await w.deliverer.look(ID);
+    should(w.handed).be.empty();
+    // The look that lets it go comes by itself, even if nobody says another word.
+    should(w.scheduled.at(-1)).equal(OWNER_FIRST_MS - 1_000);
+
+    w.log.push({
+      v: 1,
+      kind: 'enqueued',
+      at: message('words', 'human', 4).enqueuedAt,
+      message: message('words', 'human', 4),
+    });
+    w.nowMs = T0 + 4_000;
+    w.answers.push({ kind: 'unproven' });
+    await w.deliverer.enqueued(ID);
+    should(w.handed).eql(['words']);
+  });
+
+  it('should let the letter go when the owner says nothing more, and keep a queue without such a stop as it is', async () => {
+    const quiet = world(message('letter', 'agent', 0, { lane: 'urgent' }));
+    rest(quiet);
+    quiet.ownerFirstUntil = T0 + OWNER_FIRST_MS;
+    quiet.nowMs = T0 + OWNER_FIRST_MS;
+    await quiet.deliverer.look(ID);
+    should(quiet.handed).eql(['letter']);
+
+    const other = world(message('letter', 'agent', 0, { lane: 'urgent' }));
+    rest(other);
+    await other.deliverer.look(ID);
+    should(other.handed).eql(['letter']);
   });
 
   it('should let the owner’s Send now through at once, with the words that waited before it in the same turn', async () => {

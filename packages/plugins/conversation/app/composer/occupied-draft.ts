@@ -38,5 +38,5 @@ export const draftResolved = (outcome: ComposerDraftOutcome): boolean =>
 /** What the notice says when the key did not take. */
 export const draftStuckLine = (outcome: ComposerDraftOutcome): string =>
   outcome === 'holding'
-    ? 'The agent didn’t take that Enter. Try again, or open the terminal.'
+    ? 'The ferret didn’t take that Enter. Try again, or open the terminal.'
     : 'That text didn’t clear. Try again, or open the terminal.';
