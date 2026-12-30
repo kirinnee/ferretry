@@ -5,9 +5,9 @@
  *
  * NOTHING COMES LATER THAN BEFORE: the beat keeps its own pace while the feed is not live, beside a daemon that is not known
  * to announce all that a page reads (an older one: the page can be newer than the daemon), until a read has worked, and for
- * `restMs` after anything stirred (an event, an act of the person, the page shown again), so a change that follows an event
- * by some seconds is still met by the next beat. Only then is a turn skipped, and still one read is made every `netMs`, for
- * what no event says.
+ * `restMs` after anything stirred (an event, an act of the person, the page shown again, a beat that met the feed away), so
+ * a change that follows an event by some seconds, or that fell before the feed opened, is still met by the next beat. Only then
+ * is a turn skipped, and still one read is made every `netMs`, for what no event says.
  */
 
 /** How long after the last stir the beat keeps its own pace. */
@@ -45,11 +45,11 @@ export function restGate(feed: FeedLiveness | undefined, now: () => number = Dat
     answered: worked => {
       answeredAt = worked ? now() : undefined;
     },
-    due: (netMs = REST_NET_MS) =>
-      feed?.isLive() !== true ||
-      feed.tellsAll?.() !== true ||
-      answeredAt === undefined ||
-      !past(stirredAt, REST_AFTER_MS) ||
-      past(answeredAt, netMs),
+    due: (netMs = REST_NET_MS) => {
+      const told = feed?.isLive() === true && feed.tellsAll?.() === true;
+      // What changed until the feed opens is told by nobody: the first opening is a return as well.
+      if (!told) stirredAt = now();
+      return !told || answeredAt === undefined || !past(stirredAt, REST_AFTER_MS) || past(answeredAt, netMs);
+    },
   };
 }

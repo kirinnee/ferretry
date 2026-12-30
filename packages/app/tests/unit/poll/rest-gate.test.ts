@@ -46,6 +46,29 @@ describe('restGate', () => {
     expect(gate.due()).toBe(true);
   });
 
+  test('a feed that opens late, for the first time too, is no reason to rest at once: a change before it was told by nobody', () => {
+    const { gate, feed, pass } = world(false);
+    pass(10 * REST_AFTER_MS);
+    expect(gate.due()).toBe(true);
+    gate.answered(true);
+    feed.on = true;
+    pass(3_000);
+    expect(gate.due()).toBe(true);
+    gate.answered(true);
+    pass(REST_AFTER_MS - 3_001);
+    expect(gate.due()).toBe(true);
+    pass(1);
+    expect(gate.due()).toBe(false);
+    // The same where the daemon was only just known to tell all.
+    feed.tells = false;
+    expect(gate.due()).toBe(true);
+    feed.tells = true;
+    pass(REST_AFTER_MS - 1);
+    expect(gate.due()).toBe(true);
+    pass(1);
+    expect(gate.due()).toBe(false);
+  });
+
   test('never skips a turn beside a daemon that is not known to tell all a page reads', () => {
     const { gate, feed, pass } = world(true);
     gate.answered(true);
