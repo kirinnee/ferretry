@@ -26,7 +26,7 @@ const OWNER: Asker = {
 
 async function rig(
   options: {
-    owned?: (task: string) => boolean;
+    owned?: (task: string) => boolean | Promise<boolean>;
     wrap?: (store: WatchStore) => WatchStore;
     github?: GithubReader;
     walled?: boolean;
@@ -41,7 +41,7 @@ async function rig(
     resolveFerret: async () => ({ kind: 'ferret', id: 'fy-lead' as never }),
     folderOf: r.folderOf,
     leadMode: r.leadMode,
-    taskIsOwnedBy: async task => options.owned?.(task) ?? true,
+    taskIsOwnedBy: async task => (await options.owned?.(task)) ?? true,
     abort: () => undefined,
     started: () => undefined,
     walled: async () => (options.walled === true ? ('walls' as const) : ('open' as const)),
@@ -500,6 +500,31 @@ describe('a watch that cannot run says so once, and ends', () => {
 });
 
 describe('only a person’s stop bars a ferret', () => {
+  test('a stop by a person placed between the look and the write is not overrun: the write keeps the bar, and the ferret hears the sentence', async () => {
+    let r!: Awaited<ReturnType<typeof rig>>;
+    let stopOnce = false;
+    r = await rig({
+      owned: async () => {
+        if (stopOnce) {
+          stopOnce = false;
+          await r.store.bar('F1', (await r.store.get('F1'))!.generation);
+        }
+        return true;
+      },
+    });
+    await r.service.start(FERRET, 'q1', 'F1', { spec: spec() });
+    await r.service.stop(FERRET.caller, 'F1');
+    stopOnce = true;
+    await expect(r.service.start(FERRET, 'q2', 'F1', { spec: spec() })).rejects.toThrow(
+      'only the owner starts it again',
+    );
+    const row = (await r.store.get('F1'))!;
+    expect([row.state, row.approvedBy]).toEqual(['stopped', 'barred']);
+    r.time.advance(60_000);
+    await r.fire();
+    expect(r.ran).toEqual([]);
+  });
+
   test('a person’s stop bars it, as before', async () => {
     const r = await rig();
     await r.service.start(FERRET, 'q1', 'F1', { spec: within() });

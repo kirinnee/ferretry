@@ -45,7 +45,7 @@ const ruleWord = (rule: WatchSpec['rules'][number]): string => {
  * the way a shell reads it, so a target with quotes, `$(...)`, `$NAME` or a backtick reaches `fy` as written and nothing is run while it is typed. An end that has
  * passed is left out (and the watch then runs until it is stopped or its task ends).
  */
-export const restartLine = (task: string, spec: WatchSpec, nowMs: number = Date.now()): string => {
+export const restartLine = (task: string, spec: WatchSpec, nowMs: number): string => {
   const parts = [
     `fy watch start ${task}`,
     `--probe ${shellWord(spec.probe.kind)}`,

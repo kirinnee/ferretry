@@ -21,7 +21,7 @@ describe('a watch of a ferret that may not run anything unasked', () => {
     expect(page.last).toStartWith('WATCHING until ');
     for (const waits of [secret, machine, command, unknown]) expect(waits.last).toBe(NOT_YET);
     // A restart is named only where nobody can say how the ferret was launched.
-    const hint = 'Once the ferret was restarted, such a watch starts by itself.';
+    const hint = 'After the ferret was restarted, start it again.';
     expect(command.out).not.toContain(hint);
     expect(unknown.out).toContain(hint);
   });

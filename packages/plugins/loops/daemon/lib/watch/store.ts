@@ -150,18 +150,6 @@ export class WatchStore {
     return rows.map(row => row.task);
   }
 
-  /** Watches that are active (approved or waiting): what the cap counts. */
-  /** How many ACTIVE watches this lead started by itself, without a yes (`approved_by = 'self'`): a ferret may hold {@link SELF_START_LIMIT} of them. (The ones that WAIT are not counted.) */
-  async countSelf(lead: string): Promise<number> {
-    const rows = unwrap(
-      await this.db.read<unknown>(
-        "SELECT count(*) AS n FROM watches WHERE state = 'active' AND approved_by = 'self' AND lead = ? LIMIT 1",
-        [lead],
-      ),
-    );
-    return CountSchema.parse(rows[0]).n;
-  }
-
   /** The messages the watches this lead started alone sent since `sinceMs`, all of them together: the day's ten are the ferret's, not each watch's. */
   async toldBySelf(lead: string, sinceMs: number): Promise<number> {
     const rows = unwrap(
@@ -193,6 +181,7 @@ export class WatchStore {
     );
   }
 
+  /** Watches that are active (approved or waiting): what the cap counts. */
   async countActive(): Promise<number> {
     const rows = unwrap(
       await this.db.read<unknown>("SELECT count(*) AS n FROM watches WHERE state = 'active' LIMIT 1"),
@@ -252,8 +241,9 @@ export class WatchStore {
                       ELSE excluded.approved_by END,
                   started_at = excluded.started_at,
                   generation = watches.generation + 1
-                  WHERE watches.state <> 'active'
-                    OR (? = 1 AND watches.approved_digest IS NULL AND watches.approved_by IS NULL)`,
+                  WHERE (watches.state <> 'active'
+                    OR (? = 1 AND watches.approved_digest IS NULL AND watches.approved_by IS NULL))
+                    AND NOT (excluded.approved_by = 'self' AND watches.approved_by = '${BARRED}')`,
           params: [
             watch.task,
             JSON.stringify(watch.spec),

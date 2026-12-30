@@ -395,9 +395,8 @@ export class WatchTimer {
       await this.deps.store.finish(row.task, row, 'stopped', stopped, end);
       return false;
     }
-    // A watch the lead started ALONE is looked at again before every check (point 176): the ferret must be alive, its mode must still run any command
-    // unasked (or the check be only a look), and its folder must be the one the start was bound to. Else it goes on under NOTHING of the old rule: ended with its ferret, or the yes is
-    // taken back and the owner is asked once.
+    // A watch the lead started ALONE is looked at again before every check: the ferret must be alive, its runtime must still have no walls (or the check be only a look),
+    // and its folder must be the one the start was bound to. Else it does not run: a command or a moved folder ends it and its ferret is told to start it anew.
     if (row.approvedBy === 'self' && !(await this.stillAlone(row))) return false;
     // An unreadable folder is neither the approved one nor another one: nothing runs and nothing is asked, and the approval stays.
     const approved = this.approvedNow(row);
@@ -472,7 +471,7 @@ export class WatchTimer {
       .send(
         row.lead as FerretId,
         `watch-still:${row.task}:${String(row.generation)}`,
-        wakeMessage(row.task, `${why} ${restartLine(row.task, row.spec)}`),
+        wakeMessage(row.task, `${why} ${restartLine(row.task, row.spec, this.deps.clock.nowMs())}`),
       )
       .catch(() => false);
     if (!sent) return;

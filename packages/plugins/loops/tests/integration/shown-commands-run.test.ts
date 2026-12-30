@@ -421,15 +421,19 @@ describe('every command Loops shows runs against a real daemon', () => {
       { kind: 'threshold', op: 'above', limit: 5 },
       { kind: 'exit-nonzero' },
     ];
-    const line = restartLine(task, {
-      probe: { kind: 'command', target, timeoutSec: 20 },
-      everySec: 60,
-      window: { until },
-      rules,
-      wake: LEAD_ID,
-      decisionApi: false,
-      modelFilter: false,
-    } as never);
+    const line = restartLine(
+      task,
+      {
+        probe: { kind: 'command', target, timeoutSec: 20 },
+        everySec: 60,
+        window: { until },
+        rules,
+        wake: LEAD_ID,
+        decisionApi: false,
+        modelFilter: false,
+      } as never,
+      Date.now(),
+    );
     // The shell only splits the line into the words fy would receive; nothing in it is run.
     const split = Bun.spawnSync(['bash', '-c', `set -f; printf '%s\\0' ${line.replace(/^fy /u, '')}`], {
       env: { HOME: '/home/made-up' },

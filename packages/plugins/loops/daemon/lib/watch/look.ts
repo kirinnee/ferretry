@@ -88,4 +88,4 @@ export class NewPages {
 
 /** What a ferret is told whose command waits only because nobody knows how it was launched. */
 export const RESTART_HINT =
-  'Nobody can say how this ferret was launched, so its command asks the owner. Once the ferret was restarted, such a watch starts by itself.';
+  'Nobody can say how this ferret was launched, so its command asks the owner. After the ferret was restarted, start it again.';

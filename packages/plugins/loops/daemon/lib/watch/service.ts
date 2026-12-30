@@ -161,6 +161,9 @@ export class WatchService {
         earlier.approvedDigest === null &&
         earlier.approvedBy === null,
     });
+    // A person stopped it (or turned its question away) between the look and the write: the write itself kept the bar, and the ferret hears the same sentence as before.
+    if (placed === 'exists' && caller.kind === 'ferret' && (await this.deps.store.get(task))?.approvedBy === BARRED)
+      throw new ApiError(403, `the owner stopped the watch of ${task}: only the owner starts it again`, 'forbidden');
     if (placed === 'exists') throw new ApiError(409, `${task} is already watched: stop that watch first`, 'exists');
     this.deps.started(task);
     this.deps.changed?.(task);
