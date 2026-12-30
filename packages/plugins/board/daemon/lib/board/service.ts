@@ -1063,12 +1063,15 @@ export class BoardService {
         ? await this.parentStanding(request.parent, caller, context.index)
         : null;
     const hidden = await this.settledForHiding(task, request, context.standing);
+    // A ferret that dropped the task, or a lead above it, brings it back: the act is judged as a person's, and the story names the ferret.
+    const lifted = request.action === 'bring-back' && (await this.mayBringBack(caller, task, context));
     try {
       return applyAction(
         hidden,
         request,
         {
           ...context,
+          ...(lifted ? { standing: 'owner-human' as const } : {}),
           ...(claimedFrom === undefined ? {} : { claimedFrom }),
           ...(adoptedFrom === undefined ? {} : { adoptedFrom }),
         },
@@ -1093,6 +1096,37 @@ export class BoardService {
       }
       throw error;
     }
+  }
+
+  /**
+   * A ferret's bring back (the owner's own goes the old way). The ferret that dropped the task, or a lead above that one, may; what the OWNER dropped, only
+   * the owner brings back. A drop nobody wrote down (an older one, or the daemon's own) is brought back by a ferret that leads the task. The refusal says whom.
+   * Who dropped it is read from where it is kept for good, never from the story, which is a window.
+   */
+  private async mayBringBack(
+    caller: BoardCaller,
+    task: Task,
+    context: { readonly standing: BoardStanding; readonly helper: boolean },
+  ): Promise<boolean> {
+    if (caller.kind !== 'ferret' || task.dropped === null) return false;
+    const ref = formatTaskRef(task);
+    const by = await this.ports.store.droppedBy(task.id);
+    if (by?.kind === 'owner')
+      throw new BoardError('forbidden', `${ref} was dropped by the owner: only the owner brings it back`);
+    if (by?.kind === 'ferret') {
+      if (by.ferret === caller.ferret || (await ancestorsOf(by.ferret, this.ports.parents)).includes(caller.ferret))
+        return true;
+      const name = await this.ports.names.nameOf(by.ferret);
+      throw new BoardError(
+        'forbidden',
+        `${ref} was dropped by ${name}: only ${name}, a lead above them or the owner brings it back`,
+      );
+    }
+    if (await leadsTask(context.standing, async () => context.helper)) return true;
+    throw new BoardError(
+      'forbidden',
+      `${ref} was dropped and nobody wrote down who dropped it: only a lead of the task or the owner brings it back`,
+    );
   }
 
   /**

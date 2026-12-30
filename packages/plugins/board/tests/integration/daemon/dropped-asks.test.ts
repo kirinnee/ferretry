@@ -124,9 +124,12 @@ describe('a task dropped while its plan waits for the yes', () => {
 
       const bring = async (by: string) =>
         await w.host.request('POST', `/v1/board/tasks/${id}`, { body: { action: 'bring-back' }, headers: as(by) });
-      const refused = await bring(`ferret:${LEAD}`);
-      expect([refused.status, refused.body]).toEqual([403, expect.stringContaining('only the owner may bring back')]);
-      expect(w.asked(id)).toEqual([GONE]);
+      // What the owner dropped, only the owner brings back; what a ferret dropped, that ferret brings back too (the next row).
+      if (who === 'owner') {
+        const refused = await bring(`ferret:${LEAD}`);
+        expect([refused.status, refused.body]).toEqual([403, expect.stringContaining('only the owner brings it back')]);
+        expect(w.asked(id)).toEqual([GONE]);
+      }
 
       expect((await bring('owner')).status).toBe(200);
       expect((await w.store.get(id as never))?.work?.stage).toBe('spec');
@@ -137,6 +140,27 @@ describe('a task dropped while its plan waits for the yes', () => {
       expect(w.asked(id)).toEqual([GONE, OPEN]);
     },
   );
+
+  test('the ferret that dropped it brings it back after thirty notes pushed the drop out of its story, and another ferret is refused by name', async () => {
+    const w = await world();
+    const id = await w.waiting();
+    await w.drop(id, `ferret:${LEAD}`);
+    for (let note = 0; note < 30; note += 1)
+      await w.post(`/v1/board/tasks/${id}`, { action: 'note', text: `later note ${String(note)}` }, 'owner');
+    // The story is a window now; who dropped it is kept beside the drop.
+    expect(await w.store.droppedBy(id as never)).toMatchObject({ kind: 'ferret', ferret: LEAD });
+    const bring = async (by: string) =>
+      await w.host.request('POST', `/v1/board/tasks/${id}`, { body: { action: 'bring-back' }, headers: as(by) });
+
+    const refused = await bring('ferret:somebody-else');
+    expect([refused.status, refused.body]).toEqual([403, expect.stringContaining('was dropped by')]);
+    expect((await bring(`ferret:${LEAD}`)).status).toBe(200);
+    expect((await w.store.get(id as never))?.dropped).toBeNull();
+    // A second drop by another is recorded anew: the first one never speaks for it.
+    await w.drop(id, 'owner');
+    expect(await w.store.droppedBy(id as never)).toMatchObject({ kind: 'owner' });
+    expect((await bring(`ferret:${LEAD}`)).status).toBe(403);
+  });
 
   test('a question that outlived its task goes after the next start, and one of a task that stands is left', async () => {
     const w = await world();

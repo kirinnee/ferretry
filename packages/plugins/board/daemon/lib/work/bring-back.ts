@@ -83,11 +83,13 @@ export const broughtBack = (task: Task, reason: string | undefined, index: Board
 };
 
 /** What the ferret that has the task reads when it is back. */
-export const backSentence = (task: Task, asked: string | undefined): string =>
-  [
-    `The owner brought ${formatTaskRef(task)} "${task.title}" back. It is at ${task.work.stage} again, where it was before the drop.`,
+export const backSentence = (task: Task, asked: string | undefined): string => {
+  const by = task.history.at(-1)?.actor;
+  return [
+    `${by?.kind === 'ferret' ? by.name : 'The owner'} brought ${formatTaskRef(task)} "${task.title}" back. It is at ${task.work.stage} again, where it was before the drop.`,
     asked ??
       (isPhase(task.work.stage)
         ? `Read it (fy task show ${task.id}), then go on with it.`
         : 'Leave it until they say how it goes on.'),
   ].join(' ');
+};

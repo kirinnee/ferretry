@@ -34,6 +34,7 @@ import {
   type TaskPage,
   BoardError,
   type BoardStore,
+  type DroppedBy,
   type WriteGuard,
   type WriteOptions,
   type WriteStamp,
@@ -236,6 +237,16 @@ export class MemoryBoardStore implements BoardStore {
 
   async get(id: TaskId): Promise<Task | undefined> {
     return this.find(id);
+  }
+
+  async droppedBy(id: TaskId): Promise<DroppedBy | undefined> {
+    const task = this.find(id);
+    const actor = task?.dropped === null ? undefined : task?.history.findLast(event => event.type === 'dropped')?.actor;
+    return actor === undefined
+      ? undefined
+      : actor.kind === 'ferret'
+        ? { kind: 'ferret', ferret: actor.ferret }
+        : { kind: actor.kind };
   }
 
   async many(ids: readonly TaskId[]): Promise<readonly Task[]> {
