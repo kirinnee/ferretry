@@ -24,7 +24,7 @@ import { type AskDb, idText } from '../store/rows.ts';
 import { clipText } from '../../../contract/v2/text.ts';
 import { NEW_ITEM_REASON } from '../near.ts';
 import { insertMessage } from '../store/statements.ts';
-import { carriesNoYes, insertOffers } from '../hung/statements.ts';
+import { insertOffers } from '../hung/statements.ts';
 import { existingPatch, keepingGoal, projectionOfTopic } from './existing.ts';
 import {
   type ObjectDb,
@@ -39,8 +39,6 @@ import {
 } from './statements.ts';
 import { closedByFerret, closedSentenceOf, tellReopened } from './closing.ts';
 import { spokeWord } from './joining.ts';
-import { moving, UNBORN } from './joining-items.ts';
-import { type JoinedAtOnce, nothingMade } from './nothing-made.ts';
 import { MAX_MESSAGE, reused, noDocument, mark, numberOf, type Who, type CreateOptions } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
 import { NO_TOPIC, type NewObjectWrite, writeAs } from './no-topic.ts';
@@ -88,11 +86,7 @@ export async function objectOf(ctx: TopicsContext, id: number): Promise<ObjectDb
 export interface Made {
   readonly id: AskId;
   readonly etag: string;
-  readonly joined?: JoinedAtOnce;
 }
-
-/** How often an item that is to stand with another is decided anew while that one moves. */
-const ATTEMPTS = 5;
 
 /** Runs a create once per `(by, requestId)`; a retry gets the first result. */
 export async function createdOf(
@@ -116,7 +110,6 @@ export async function createdOf(
     })) as Made;
   // A ferret's creates go one at a time, so two at once cannot both pass the near check before either is written.
   const near = options.near;
-  if (options.standing !== undefined) return await ctx.creates.run(`ferret:${by}`, run);
   if (near === undefined || options.queued === true) return await run();
   const byFerret = async () => await ctx.creates.run(`ferret:${by}`, run);
   return near.scope === undefined ? await byFerret() : await ctx.creates.run(`topic:${near.scope}`, byFerret);
@@ -129,7 +122,6 @@ async function insertObjectOf(
   write: NewObjectWrite,
   who: Who,
   options: CreateOptions,
-  attempt = 1,
 ): Promise<Made | undefined> {
   const { store, clock } = ctx.deps;
   const seen = await store.seen(request.caller, request.requestId);
@@ -155,16 +147,8 @@ async function insertObjectOf(
     if (sentence !== undefined) throw new AskRefusedError(sentence, 'invalid');
   }
   const at = clock.now();
-  const standing = async (id: number) => await options.standing?.({ id, write: writeAs(placed, id), at });
-  // Every reason against it is found before a number is taken.
-  await standing(UNBORN);
   const id = await store.nextId();
-  const stood = await standing(id);
-  const result: Made = {
-    id: idText(id),
-    etag: etagOf(idText(id), stood === undefined ? 1 : 2),
-    ...(stood === undefined ? {} : { joined: stood.joined }),
-  };
+  const result: Made = { id: idText(id), etag: etagOf(idText(id), 1) };
   const statements: Statement[] = [
     ...insertObject({
       id,
@@ -173,7 +157,6 @@ async function insertObjectOf(
       ...who,
       ...(options.about === undefined ? {} : { about: options.about }),
       at,
-      closesAtOnce: stood !== undefined,
       ...(options.raiseKey === undefined ? {} : { raiseKey: options.raiseKey }),
     }),
     ...(options.offer === undefined ? [] : insertOffers(options.offer, id)),
@@ -184,25 +167,12 @@ async function insertObjectOf(
     // The topic comes back in the same transaction (an archived one is open again), and a topic gone since is a refusal.
     ...(wake === undefined ? [] : [wakeTopic(wake, at)]),
   ];
-  // The item is written and stands with the other in one commit: nobody ever reads it open.
-  const alone = statements.length;
-  if (stood !== undefined) statements.push(carriesNoYes(id), ...stood.statements);
-  const touched = stood?.touched.filter(each => each !== id) ?? [];
   const done = await store.commit({
     request: { ...request, result: JSON.stringify(result) },
     statements,
-    changes: [mark(id), ...(wake === undefined ? [] : [mark(wake)]), ...touched.map(mark)],
+    changes: [mark(id), ...(wake === undefined ? [] : [mark(wake)])],
   });
   if (!done.ok && done.error.kind === 'stale') {
-    if (done.error.statement === alone)
-      throw nothingMade(
-        new AskRefusedError('a plan of yours waits for the yes of the owner on such an item', 'invalid'),
-      );
-    // The other one moved between the read and the write: it is decided anew, on what stands there now.
-    if (done.error.statement !== undefined && done.error.statement > alone) {
-      if (attempt >= ATTEMPTS) throw nothingMade(moving());
-      return await insertObjectOf(ctx, request, write, who, options, attempt + 1);
-    }
     if (wake !== undefined && done.error.statement === statements.length - 1) {
       // The close landed between the read and the write: a program's or a Request's item is raised again on no topic, a ferret's is refused.
       if (who.raisedBy !== 'agent' || write.request !== undefined)
@@ -216,10 +186,7 @@ async function insertObjectOf(
     return undefined;
   }
   const answer = unwrap(done);
-  if (!answer.replayed) {
-    for (const each of [id, ...touched]) ctx.deps.publish.changed({ ask: idText(each) });
-    await stood?.tell?.();
-  }
+  if (!answer.replayed) ctx.deps.publish.changed({ ask: idText(id) });
   return JSON.parse(answer.result) as Made;
 }
 

@@ -11,8 +11,6 @@ import type { TopicsContext } from './context.ts';
 const NO_PROJECT = 'unfiled';
 /** The most open topics or items of others one look reads, before those of other projects are left out. */
 export const OTHERS_READ = 200;
-/** The most of them a new one is compared with: the newest. */
-const OTHERS_COMPARED = 50;
 /** The titles one line names. */
 const NAMED = 5;
 /** The most ferrets whose project is remembered. */
@@ -53,7 +51,7 @@ async function neighbours(ctx: TopicsContext, by: string, other: string): Promis
 }
 
 /** The rows of `by` itself and of its neighbours, in the order they came. */
-export async function ofNeighbours<Row extends { readonly raiser: string }>(
+async function ofNeighbours<Row extends { readonly raiser: string }>(
   ctx: TopicsContext,
   by: string,
   rows: readonly Row[],
@@ -69,13 +67,6 @@ export async function ofNeighbours<Row extends { readonly raiser: string }>(
     );
   return rows.filter(row => near.has(row.raiser));
 }
-
-/** The newest of the neighbours' rows, as many as one check compares. */
-export const newestOfNeighbours = async <Row extends { readonly raiser: string }>(
-  ctx: TopicsContext,
-  by: string,
-  rows: readonly Row[],
-): Promise<readonly Row[]> => (await ofNeighbours(ctx, by, rows)).slice(0, OTHERS_COMPARED);
 
 /**
  * Whether a ferret's item may stand on a topic it does not lead: an OPEN one that a ferret of its project made. The topic's own text stays its

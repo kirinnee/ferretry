@@ -41,8 +41,6 @@ export interface NewAsk {
   readonly raiser: string;
   readonly raiseKey: string | null;
   readonly at: string;
-  /** The same commit closes it again. */
-  readonly closesAtOnce?: boolean | undefined;
 }
 
 const COLUMNS =
@@ -87,8 +85,7 @@ export function insertAsk(ask: NewAsk): Statement {
     return { sql: `INSERT INTO asks (${COLUMNS}) VALUES (${marks})`, params: values, expectChanges: 1 };
   return {
     sql: `INSERT INTO asks (${COLUMNS}) SELECT ${marks} WHERE (SELECT count(*) FROM asks WHERE from_ferret = ? AND ${COUNTS_AS_OPEN}) < ?`,
-    // One that is closed again in the same commit takes no place among the open ones.
-    params: [...values, input.from, MAX_OPEN_PER_FERRET + (ask.closesAtOnce === true ? 1 : 0)],
+    params: [...values, input.from, MAX_OPEN_PER_FERRET],
     expectChanges: 1,
   };
 }
