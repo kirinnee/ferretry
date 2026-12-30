@@ -18,3 +18,9 @@ test('a text without it, and the words when they are the first line themselves, 
   expect(withoutNothingPressed(FIRST)).toBe(FIRST);
   expect(withoutNothingPressed(nothingPressed(1))).toBe(nothingPressed(1));
 });
+
+test('the same words typed by the owner in the middle of their own stay theirs', () => {
+  const typed = `The owner answered ^A5 (Which bed first): clarify\nwhat does this mean?\n${nothingPressed(1)}\nand why?`;
+  expect(withoutNothingPressed(typed)).toBe(typed);
+  expect(withoutNothingPressed(`${typed}\n${nothingPressed(2)}`)).toBe(typed);
+});
