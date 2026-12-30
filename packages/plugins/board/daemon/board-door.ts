@@ -30,8 +30,6 @@ export const BOARD_KINDS = {
   'lead-line': 'road',
   /** Pull requests that wait for a merge, or that no ferret took. */
   'pull-notices': 'road',
-  /** Whether the ferrets of a topic ask the owner each time. */
-  autonomy: 'road',
 } as const satisfies Record<string, 'money' | 'yes' | 'road'>;
 
 type Kinds = typeof BOARD_KINDS;

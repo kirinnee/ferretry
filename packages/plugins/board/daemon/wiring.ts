@@ -277,6 +277,8 @@ export interface BoardWorld {
   readonly applyAnswer: (answer: ApplyingAnswer) => Promise<'applied' | { readonly refused: string }>;
   /** The answers of the question under a raise key that take the owner's words along. */
   readonly wordsWith: (raiseKey: string) => readonly string[];
+  /** An answer to a question that was taken back a moment before, because the task's lead said yes itself. */
+  readonly lateAnswer: NonNullable<AskSourceV2['late']>;
   /** Reads the owner's answers after the durable cursor and applies each once; run at boot, on `asks.v2.answered` and in each sweep. */
   readonly drainAnswers: (signal?: AbortSignal) => Promise<void>;
   /** Once after a start: a task whose loop stands still (Loops is off), or goes on again, says so, and its holder is told. */
@@ -644,7 +646,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     items: () => !agendaOff(),
     ports: workPorts,
     host: service,
-    ...{ asks, projectName, note },
+    ...{ asks, note },
     ...(needs.places === undefined ? {} : { places: needs.places }),
     // What the owner decided about a plan is told to the task's lead; with the board's own dispatch on, the lead is told the board starts it.
     dispatching: boardStarts,
@@ -654,7 +656,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       hisPress: async (task, ferret) => await builtFirst.hisPress(task, ferret),
       designUnsettled: async task => await designs.service.specAsks(task),
       joinedAsks: async task => await merges.asksAlong(task),
-      leaveToRead: unread.put,
     },
     tell: leadLines.tell,
     lines: leadLines.lines,
@@ -711,6 +712,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     // That the ferret was told is a note of the story, and a plain read brings the newest five alone.
     get: async id => await store.get(id, { tail: 100 }),
     tell: async (ferret, text, key, task) => await tellFerret(ferret, text, key, { task, start: false }),
+    whose: async ({ of }, task) => await (of === 'spec' ? specs : designs).service.whoseYes(task),
     nowMs: () => kernel.clock.nowMs(),
   });
   // Two tasks about one thing become one, and can be parted again.
@@ -1197,6 +1199,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     parents,
     watchEnabled: () => kernel.config.file(defs.config)?.github.watch ?? true,
     applyAnswer,
+    lateAnswer: async answer => {
+      const entry = entryOfKey(answer.raiseKey ?? '');
+      return (await specs.late(entry, answer)) ?? (await designs.late(entry, answer));
+    },
     wordsWith: raiseKey => [specs, designs].flatMap(part => part.wordsWith(entryOfKey(raiseKey))),
     drainAnswers: async signal => await drainWithoutHalting(signal),
     droppedAsks: async () => {

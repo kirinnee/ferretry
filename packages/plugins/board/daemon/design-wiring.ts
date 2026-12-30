@@ -24,7 +24,7 @@ import type { LeadLines } from './lib/work/lead-lines.ts';
 import { noteOf, withYesNote } from './lib/work/owner-note.ts';
 import type { SpecService } from './lib/work/spec-service.ts';
 import type { WorkHost, WorkPorts, WorkService } from './lib/work/stage-service.ts';
-import type { SpecApplied } from './spec-wiring.ts';
+import type { SpecApplied, SpecLate } from './spec-wiring.ts';
 import type { TellLead } from './tell-lead.ts';
 import type { YesStarts } from './yes-starts.ts';
 
@@ -48,7 +48,7 @@ export interface DesignWiringPorts {
   readonly designs: DesignStore;
   readonly ports: WorkPorts;
   readonly host: WorkHost;
-  readonly spec: Pick<SpecService, 'judgeDesign' | 'topicFor'>;
+  readonly spec: Pick<SpecService, 'judgeDesign' | 'requireMaySayDesign' | 'topicOf'>;
   readonly work: Pick<WorkService, 'move' | 'discoveryHolds'>;
   readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'>;
   readonly door: Pick<BoardDoor, 'raise'>;
@@ -74,6 +74,13 @@ const sendIdOf = (told: DesignTold): string => {
   return answered?.[1] === undefined
     ? `design-${told.verb}-${told.task.id}-v${String(told.version)}`
     : `design-${told.verb === 'park' ? 'park-' : ''}answer-${answered[1]}`;
+};
+
+/** Why a task moves with its design, where that is not a yes. */
+const MOVED_FOR: Readonly<Partial<Record<Task['work']['stage'], string>>> = {
+  parked: 'the owner said not now to its design',
+  discovery: 'the owner answered its design with something other than yes',
+  work: 'the owner answered its design with something other than yes',
 };
 
 const sentence = (words: string): string => (/[.!?…]$/u.test(words) ? words : `${words}.`);
@@ -203,7 +210,8 @@ export function designWiring(wiring: DesignWiringPorts) {
     approvals: {
       judge: async (task, pages, text, newDecisions) =>
         await wiring.spec.judgeDesign(task, textsOf(pages, text), newDecisions),
-      topicFor: async (task, caller) => await wiring.spec.topicFor(task, caller),
+      requireMaySay: async (task, judged, caller) => await wiring.spec.requireMaySayDesign(task, judged, caller),
+      topicOf: async task => await wiring.spec.topicOf(task),
     },
     asks: new AsksDesignAsks(wiring.asks, wiring.door, wiring.items),
     move: async (task: Task, to, caller: BoardCaller, requestId) => {
@@ -211,7 +219,7 @@ export function designWiring(wiring: DesignWiringPorts) {
         task.id,
         {
           stage: to,
-          reason: to === 'parked' ? 'the owner said not now to its design' : 'its design is approved',
+          reason: MOVED_FOR[to] ?? 'its design is approved',
           ...(to === 'spec' ? { discovery: { settle: [], add: [], outcome: { outcome: 'clear' as const } } } : {}),
         },
         caller,
@@ -229,6 +237,15 @@ export function designWiring(wiring: DesignWiringPorts) {
   return {
     service,
     comments,
+    /** An answer that came just after the lead said yes itself (`AskSourceV2.late`); `undefined` for any other entry. */
+    late: async (entry: string, answer: ApplyingAnswer): Promise<SpecLate | undefined> => {
+      const design = parseDesignEntry(entry);
+      const { choice, text } = answer.answer;
+      if (design === undefined || (choice === SPEC_APPROVE && noteOf(text) === undefined)) return undefined;
+      if (choice === undefined || !CHOICES.includes(choice)) return undefined;
+      const ask = await service.pressedLate(design.id, design.version, OWNER, `board.design-late.${answer.answerId}`);
+      return ask === undefined ? undefined : { ask };
+    },
     /** The answers of a design's question that take the owner's words along: "Not now" writes nothing on the task, so it has no place for them. */
     wordsWith: (entry: string): readonly string[] =>
       parseDesignEntry(entry) === undefined ? [] : [SPEC_APPROVE, SPEC_CHANGE],

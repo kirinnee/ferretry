@@ -20,11 +20,10 @@ import { planItemWords } from '../lib/work/plan-item.ts';
 import type { SeenNow } from '../lib/work/seen-words.ts';
 import { wholeName } from '../lib/work/whole-words.ts';
 import type { BoardDoor } from '../board-door.ts';
-import { type AutonomyDraft, autonomyWhat, autonomyWord } from '../lib/work/autonomy-word.ts';
 import { boardKeyOf, buildAskedOn, seenNow } from './asks.ts';
 
-/** What a plan needs of the one door: the question for the yes, and one word to the lead of its topic. */
-export type SpecDoor = Pick<BoardDoor, 'raise' | 'hand' | 'begun'>;
+/** What a plan needs of the one door: the question for the yes. */
+export type SpecDoor = Pick<BoardDoor, 'raise'>;
 
 /** The options of the owner's yes to a spec. A reply names an option by its id, and these ids are the one spelling. */
 export { SPEC_APPROVE };
@@ -138,21 +137,6 @@ export class AsksSpecAsks implements SpecAsks {
   }
 
   /**
-   * Whether the ferrets of a topic go on without asking is the owner's word, and the topic's own page has the press for it. Its lead hears once that it may
-   * be worth a question; the Board asks nothing itself.
-   */
-  async autonomy(draft: AutonomyDraft): Promise<void> {
-    await this.door.hand('autonomy', autonomyWord(draft));
-  }
-
-  async autonomySaid(draft: Pick<AutonomyDraft, 'topic' | 'tasks'>): Promise<boolean> {
-    const what = autonomyWhat(draft.topic);
-    for (const { id, createdAt } of draft.tasks)
-      if (await this.door.begun({ task: id, what, since: createdAt })) return true;
-    return false;
-  }
-
-  /**
    * The question of an entry ends with `reason`: an open one is closed with it; one the owner already ANSWERED (the agenda's own buttons)
    * keeps its answer and the time it ended and gains the reason, so the Log reads "approved", "changes asked" or "not now" and not "answered".
    */
@@ -161,21 +145,6 @@ export class AsksSpecAsks implements SpecAsks {
       await this.asks.close(ask.id, note === undefined ? { reason } : { reason, note }, {
         requestId: requestIdOf('spec-close', ask.id, reason),
       });
-  }
-
-  async raised(entry: string): Promise<boolean> {
-    return await this.standing(await this.rows(entry, ['open', 'answered', 'dismissed', 'archived']));
-  }
-
-  /** Whether the rounds read stand as an asking. */
-  private async standing(rows: readonly AskRow[]): Promise<boolean> {
-    for (const row of rows) {
-      if (row.state === 'open' || row.state === 'answered') return true;
-      // A question a join withdrew (it was about the joined topic alone) is no asking: after an Undo the topic is asked again, as its next round.
-      // One the owner answered, dismissed or closed stays the last word, and is asked no more.
-      if ((await this.asks.show(row.id))?.closeReason !== 'superseded') return true;
-    }
-    return false;
   }
 
   async open(entry: string): Promise<string | undefined> {
@@ -191,6 +160,22 @@ export class AsksSpecAsks implements SpecAsks {
     const choice = (read?.answer as { readonly choice?: unknown } | undefined)?.choice;
     const no = choice === SPEC_CHANGE || choice === SPEC_NOT_NOW || NO_REASONS.has(read?.closeReason ?? '');
     return { id: newest.id, state: no ? 'no' : 'over' };
+  }
+
+  async said(task: TaskId): Promise<'yes' | 'no' | undefined> {
+    const { rows } = await this.asks.find({
+      keyPrefix: `${boardKeyOf(specEntry(task, 1)).slice(0, -1)}`,
+      state: ['answered', 'dismissed', 'archived'],
+    });
+    for (const { id } of rows.toSorted((one, other) => Number(other.id.slice(1)) - Number(one.id.slice(1)))) {
+      const read = await this.asks.show(id);
+      const choice = (read?.answer as { readonly choice?: unknown } | undefined)?.choice;
+      if (choice === SPEC_APPROVE) return 'yes';
+      if (choice === SPEC_CHANGE || choice === SPEC_NOT_NOW) return 'no';
+      // One the program, or its lead, ended says nothing of the owner's.
+      if (read?.closeReason === 'changes-asked' || read?.closeReason === 'not-now') return 'no';
+    }
+    return undefined;
   }
 
   async seen(entry: string): Promise<SeenNow | undefined> {

@@ -165,7 +165,7 @@ const planSteps = (task: Task, facts: CaseFacts): string => {
       ? []
       : [`\`fy task stage ${task.id} spec --reason "the plan comes before the code"\``]),
     `\`fy task spec --template make > ${file}\`, then fill that file in: what you built already, and what is still missing.${marks}`,
-    `\`fy task spec ${task.id} --file ${file}\` (the owner is asked by itself; ask nothing about it yourself).`,
+    `\`fy task spec ${task.id} --file ${file}\` (its answer says who says yes, and how).`,
     facts.noLoop === true || facts.noRounds === 'off'
       ? `${wait} Then build it, run its checks, and run \`fy task stage ${task.id} built --reason "…"\`.${facts.noLoop === true ? ' No rounds: it was decided no loop.' : ''}`
       : facts.noRounds === undefined

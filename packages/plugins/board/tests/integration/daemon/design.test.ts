@@ -45,6 +45,7 @@ const through = (view: AsksApiV2): AsksApiV2 =>
     new Proxy(view, {
       get: (target, property) => {
         if (property === 'topicFields') return async () => ({ autonomy: 'ask', pinned: [], title: 'Garden' });
+        if (property === 'readTopic') return async () => ({ state: 'open', topic: { autonomy: 'ask' } });
         const member = Reflect.get(target, property) as unknown;
         return typeof member === 'function' ? (member as (...args: unknown[]) => unknown).bind(target) : member;
       },

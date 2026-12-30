@@ -18,7 +18,7 @@ import {
   isOwner,
 } from '@ferretry/core-asks/contract/v2';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import { type BoardProjectId, formatTaskRef, type Task, type TaskId } from '../contract/index.ts';
+import { formatTaskRef, type Task, type TaskId } from '../contract/index.ts';
 import {
   AUTONOMY_ASK,
   AUTONOMY_OWN,
@@ -47,6 +47,9 @@ import type { TellLead } from './tell-lead.ts';
 import type { YesStarts } from './yes-starts.ts';
 
 /** What applying one answer came to, in the words `wiring.ts`'s apply hook speaks. */
+/** What an answer that came just after the lead's own yes comes to (`AskSourceV2.late`). */
+export type SpecLate = 'applied' | { readonly ask: string };
+
 export type SpecApplied = 'applied' | { readonly refused: string; readonly kind: 'gone' | 'transient' | 'final' };
 
 export interface SpecWiringPorts {
@@ -63,7 +66,6 @@ export interface SpecWiringPorts {
     | 'readTopic'
     | 'topicEnd'
     | 'setTopicAutonomy'
-    | 'standingTopic'
   >;
   readonly door: SpecDoor;
   /** Whether a ferret can have an item now (the Agenda is on); with it off only the task's page has the question. */
@@ -82,8 +84,6 @@ export interface SpecWiringPorts {
   readonly noRounds?: (task: Task) => Promise<boolean>;
   /** A note on a task by the board, once per `requestId`: where the owner's word is written when no lead can be told. */
   readonly note?: (task: TaskId, text: string, requestId: string) => Promise<void>;
-  /** A project's name, for the title of its standing approvals topic (its id when none is known). */
-  readonly projectName?: (project: BoardProjectId) => Promise<string>;
   readonly effects?: SpecEffects;
   /** What other plugins add to a plan and to the line after the owner's yes; absent: nobody adds. */
   readonly places?: Pick<PlacesApi, 'planLines' | 'says'>;
@@ -94,7 +94,7 @@ const SPEC_CHOICES: readonly string[] = [SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW
 const AUTONOMY_CHOICES: readonly string[] = [AUTONOMY_OWN, AUTONOMY_ASK];
 
 /** The send id of one decision: from the answer's id when it is an answer of the owner's (a replay is the same line), else from the task, the version and the verb. */
-const FEED_REQUEST = /^board\.spec-(?:approve|change|park)\.(.+)$/u;
+const FEED_REQUEST = /^board\.spec-(?:approve|change|park|late)\.(.+)$/u;
 const sendIdOf = (told: SpecTold): string => {
   const answered = told.requestId === undefined ? null : FEED_REQUEST.exec(told.requestId);
   return answered?.[1] === undefined
@@ -129,6 +129,9 @@ const leadLine = (
 const decisionLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noLoop: boolean): string => {
   const ref = formatTaskRef({ id: told.task.id });
   const plan = `the spec of ${ref} (version ${String(told.version)})`;
+  if (told.late === true && told.verb === 'approve') return `The owner approved ${plan} as well: go on with it.`;
+  if (told.late === true)
+    return `The owner wants changes to ${plan}, which came after your yes: ${told.words?.trim() || 'they wrote no words, so ask what to change.'} ${ref} has ended already: make a new task for it.`;
   if (told.verb === 'approve') {
     const also = fitsLine(told);
     // The yes passes a task that waits on another one, and it then stays at its spec: "go on" would be untrue until it is free.
@@ -209,7 +212,7 @@ export function specWiring(wiring: SpecWiringPorts) {
     const line = words(event);
     const { tell } = wiring;
     // A task that still waits on another one is not started by the yes: its page says on what.
-    if (event.verb === 'approve' && !boardStarts && event.waitsFor === undefined)
+    if (event.verb === 'approve' && event.late !== true && !boardStarts && event.waitsFor === undefined)
       if ((await wiring.yesStarts?.(event.task, line, sendIdOf(event), words(withoutNote(event)))) === true)
         // A ferret that is started for it reads the note in its brief: it is not said to that one a second time.
         return;
@@ -248,7 +251,7 @@ export function specWiring(wiring: SpecWiringPorts) {
   const service = new SpecService(
     wiring.ports,
     wiring.host,
-    new AsksSpecTopics(wiring.asks, wiring.projectName),
+    new AsksSpecTopics(wiring.asks),
     new AsksSpecAsks(wiring.asks, wiring.door, wiring.items),
     {
       ...wiring.effects,
@@ -355,6 +358,20 @@ export function specWiring(wiring: SpecWiringPorts) {
 
   return {
     service,
+    /** An answer that came just after the lead said yes itself; `undefined`: the entry is no spec's, or nothing is left to do with it. */
+    late: async (entry: string, answer: ApplyingAnswer): Promise<SpecLate | undefined> => {
+      const spec = parseSpecEntry(entry);
+      const { choice, text } = answer.answer;
+      if (spec === undefined || choice === undefined || !SPEC_CHOICES.includes(choice)) return undefined;
+      const words = noteOf(text);
+      return await service.pressedLate(
+        spec.id,
+        { version: spec.version, yes: choice === SPEC_APPROVE, after: answer.ask, ...(words === undefined ? {} : { words }) },
+        OWNER,
+        `board.spec-late.${answer.answerId}`,
+        answer.at,
+      );
+    },
     /** The answers of a spec's question that take the owner's words along. */
     wordsWith: (entry: string): readonly string[] => (parseSpecEntry(entry) === undefined ? [] : SPEC_CHOICES),
     /**

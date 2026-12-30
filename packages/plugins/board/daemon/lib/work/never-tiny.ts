@@ -44,6 +44,15 @@ const TAKES_AWAY: readonly RegExp[] = [
   /\bcan(?:not| ?not|'t) (?:be (?:brought|got|put) back|be (?:restored|recovered)|come back)\b/iu,
 ];
 
+/** The deleting in those words, with the words that say it. */
+export const takesAway = (text: string): { readonly what: NeverTiny; readonly words: string } | undefined => {
+  for (const form of TAKES_AWAY) {
+    const words = form.exec(text)?.[0];
+    if (words !== undefined) return { what: 'deleting something', words };
+  }
+  return undefined;
+};
+
 /**
  * The same at the END, for the second look alone (`unseen.ts`): a wish need not name what its ferret then found ("an old code should stop
  * opening the garden"). So the approved plan's own Risk part is read there too, with the same words, where the triage said risk medium or
@@ -57,7 +66,7 @@ export const fourAtTheEnd = (task: Wish & Pick<Task, 'work'>): { readonly what: 
   if (triage.risk.level === 'low' || spec?.approved === undefined) return undefined;
   const own = specSection(spec.markdown ?? '', 'Risk') ?? '';
   const found = neverTinyIn(own) ?? (WHO_GETS_IN.test(own) ? { what: 'the sign-in' } : undefined);
-  return found ?? (TAKES_AWAY.some(each => each.test(own)) ? { what: 'deleting something' } : undefined);
+  return found ?? takesAway(own);
 };
 
 const about = (task: Wish & Pick<Task, 'id'>, found: { readonly what: NeverTiny; readonly words: string }): string =>

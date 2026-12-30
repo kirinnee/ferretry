@@ -8,9 +8,9 @@ import {
   workSpecOf,
 } from '../../../contract/index.ts';
 import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
-import { boardTask, NOW } from '../../support/board.ts';
+import { boardTask, DIRECTORY, NOW } from '../../support/board.ts';
 import { designWorld, PNG, shaOf } from '../../support/design-world.ts';
-import { TOPIC } from '../../support/work.ts';
+import { HE_ASKS, TOPIC } from '../../support/work.ts';
 import { clarity, triage } from './fixtures.ts';
 
 const OWNER: BoardCaller = { kind: 'owner' };
@@ -222,17 +222,11 @@ describe('the topic the question stands on', () => {
     const { topic: _topic, ...work } = inDiscovery().work;
     return { ...inDiscovery(), work };
   };
-  test('a task with none is put on the project’s own', async () => {
-    const world = designWorld([without()], { standingTopics: true });
-    await world.hand(F1, PAGES, LEAD);
-    expect(world.items[0]?.topic).toEqual({ ferret: 'board', id: 'A900' });
-  });
-  test('none can be made: the design waits all the same, and the answer says where the yes is', async () => {
+  test('a task with none is asked about on none', async () => {
     const world = designWorld([without()]);
-    const { design, next } = await world.hand(F1, PAGES, LEAD);
-    expect(design.state).toBe('waits');
-    expect(next).toContain('no topic could be made for the question');
-    expect(world.items).toEqual([]);
+    expect((await world.hand(F1, PAGES, LEAD)).design.state).toBe('waits');
+    expect(world.items.map(item => item.topic)).toEqual([undefined]);
+    expect(world.task(F1).work.topic).toBeUndefined();
   });
 });
 
@@ -257,22 +251,15 @@ describe('what its ferret is told to do next', () => {
 });
 
 describe('who is asked', () => {
-  test('a topic that has no word, and what always comes to the owner, each with its own reason', async () => {
+  test('a topic where the owner said "Ask me first", and one of the four, each with its own reason', async () => {
     const reasonOf = async (task: Task): Promise<string | undefined> => {
       const world = designWorld([task]);
       return (await world.hand(F1, PAGES, LEAD)).design.reasons[0]?.text;
     };
-    expect(await reasonOf(ofFerret())).toContain('nobody said that this topic may go on by itself');
+    expect(await reasonOf(ofFerret())).toContain('the owner said "Ask me first"');
     expect(await reasonOf({ ...ofFerret(), title: 'Delete the old records' })).toContain(
       'it is about deleting something',
     );
-  });
-  test('a topic the owner named that runs by itself: the missing first yes is the reason, not the topic', async () => {
-    const world = designWorld([{ ...ofFerret(), facts: { topicNamed: true } as Task['facts'] }], OWN);
-    const { design } = await world.hand(F1, PAGES, LEAD);
-    expect(design.reasons.map(reason => reason.text)).toEqual([
-      'the owner has not said yes to a plan of this task yet',
-    ]);
   });
   test('a ferret’s own design on a topic that runs by itself needs no yes: the task goes on to its spec', async () => {
     const world = designWorld([ofFerret()], OWN);
@@ -282,14 +269,14 @@ describe('who is asked', () => {
     expect(world.items).toEqual([]);
     expect(world.task(F1).work.stage).toBe('spec');
   });
-  test('a new decision on ANY page brings it to the owner', async () => {
+  test('a new decision on ANY page needs a yes, and the lead decides whose', async () => {
     const world = designWorld([ofFerret()], OWN);
     const { design } = await world.hand(
       F1,
       { ...PAGES, tank: '# Tank\n\n## Decisions\n\n- a second tank [new]\n' },
       LEAD,
     );
-    expect(design).toMatchObject({ state: 'waits', approver: 'owner' });
+    expect(design).toMatchObject({ state: 'waits', approver: null });
     expect(design.reasons.map(reason => reason.code)).toEqual(['new-decision']);
     expect(world.items[0]?.body.decisions).toEqual([{ page: 'tank', words: 'a second tank' }]);
   });
@@ -779,4 +766,91 @@ test('the owner’s reading: the newest text of a page wins, a page that left is
   expect((await world.view(F1, LEAD)).reads).toEqual([]);
   expect((await refusal(world.service.read(F1, read, LEAD))).code).toBe('forbidden');
   expect((await refusal(world.service.read(F1, { ...read, page: 'rain' }, OWNER))).code).toBe('not-found');
+});
+
+describe('the lead decides who says yes to a design', () => {
+  const NOT_SAID = { topics: { A7: { autonomy: undefined, pinned: [] } } } as const;
+  const HELPER: BoardCaller = { kind: 'ferret', ferret: 'child' };
+  const lead = async (options: Parameters<typeof designWorld>[1] = {}, task = inDiscovery(), pages: Record<string, string> = PAGES) => {
+    const world = designWorld([task], { helpers: DIRECTORY, ...NOT_SAID, ...options });
+    return { world, answer: await world.hand(F1, pages, LEAD) };
+  };
+  const notes = (world: ReturnType<typeof designWorld>): string[] =>
+    world.task(F1).history.flatMap(event => (event.type === 'note' ? [event.text] : []));
+
+  test('it waits with no approver, blocks nothing of the owner’s, and says how the yes is given', async () => {
+    const { world, answer } = await lead({ seen: 'nowhere' });
+    expect(answer.design).toMatchObject({ state: 'waits', approver: null, canApprove: false });
+    expect(answer.next).toStartWith('Version 1 waits for a yes. You decide who says yes: say yes yourself (fy task approve F1 --design)');
+    expect(world.task(F1).worldBlocks).toBeUndefined();
+    expect(world.items).toHaveLength(1);
+    expect((await world.view(F1, OWNER)).canApprove).toBe(true);
+    const held = await refusal(world.work.move(F1, { stage: 'spec', discovery: CLEAR() }, LEAD));
+    expect(held.message).toContain('fy task approve F1 --design');
+  });
+  test('its lead’s yes moves the task to its spec, takes the question back and stands in the story', async () => {
+    const { world } = await lead();
+    const { design, next } = await world.service.approve(F1, { version: 1 }, LEAD);
+    expect(design).toMatchObject({ state: 'approved', inForce: 1, approver: null });
+    expect(world.task(F1).work.stage).toBe('spec');
+    expect(next).toContain('fy task spec F1');
+    expect(notes(world)).toContain('its lead approved design version 1');
+    expect(world.told).toEqual([]);
+    expect((await world.view(F1, OWNER)).agenda).toBeUndefined();
+    // Once more is no second yes, and a helper has none at all.
+    expect((await world.service.approve(F1, { version: 1 }, LEAD)).design.state).toBe('approved');
+    expect((await refusal(world.service.approve(F1, { version: 1 }, HELPER))).code).toBe('forbidden');
+  });
+  test('a find-out ends with it', async () => {
+    const { world } = await lead({}, findOut());
+    expect((await world.service.approve(F1, { version: 1 }, LEAD)).next).toBe('It counts now, and it is the result.');
+    expect(world.task(F1).work.stage).toBe('done');
+  });
+  test('one of the four on any page, "Ask me first" and an answer other than yes stay the owner’s', async () => {
+    const four = await lead({}, inDiscovery(), { ...PAGES, old: '# Old rows\n\nThe old rows are wiped for good.\n' });
+    expect(four.answer.design).toMatchObject({ approver: 'owner', reasons: [{ code: 'the-four' }] });
+    const asked = await lead({ topics: { A7: HE_ASKS } });
+    const changed = await lead();
+    await changed.world.service.change(F1, 1, 'smaller', OWNER, 'a1');
+    await changed.world.hand(F1, { start: PAGES.start }, LEAD);
+    const parked = await lead();
+    await parked.world.service.park(F1, 1, OWNER, 'a1');
+    for (const [{ world }, version] of [[four, 1], [asked, 1], [changed, 2], [parked, 1]] as const) {
+      const refused = await refusal(world.service.approve(F1, { version }, LEAD));
+      expect(refused.message).toStartWith('only the owner approves the design of &F1 (');
+    }
+  });
+  test('a design that came to the owner by a rule of before is its lead’s: told once, and its block is freed', async () => {
+    const { world } = await lead();
+    const [made] = world.designs.versions.get(F1) ?? [];
+    const old = { ...made, approver: 'owner', body: { ...made?.body, reasons: [{ code: 'owner-idea', text: 'his' }] } };
+    world.designs.versions.set(F1, [old as never]);
+    const block = { kind: 'decision', on: null, freedBy: 'design-approval', since: NOW, note: 'the owner’s yes to design version 1 (design:F1:v1)' };
+    world.store.cards.set(F1, { ...world.task(F1), worldBlocks: [block] } as Task);
+    expect(await world.service.whoseYes(world.task(F1))).toEqual({ yes: 'lead', changed: true });
+    expect(world.task(F1).worldBlocks?.every(each => each.freedAt !== undefined)).toBe(true);
+    expect(await world.service.whoseYes(world.task(F1))).toEqual({ yes: 'lead' });
+    await world.service.approve(F1, { version: 1 }, LEAD);
+    expect(world.task(F1).work.stage).toBe('spec');
+    expect(await world.service.whoseYes(world.task(F1))).toEqual({ yes: 'owner' });
+    const four = await lead({}, { ...inDiscovery(), title: 'Delete the old records' });
+    expect(await four.world.service.whoseYes(four.world.task(F1))).toEqual({ yes: 'owner' });
+  });
+  test('the owner who is answering just now comes first', async () => {
+    const { world } = await lead();
+    world.fail.busy = true;
+    expect((await refusal(world.service.approve(F1, { version: 1 }, LEAD))).message).toContain('the owner is just answering the design of &F1');
+  });
+  test('the owner’s Change a moment after the lead’s yes wins: the version waits for them again, and its question is up', async () => {
+    const { world } = await lead();
+    await world.service.approve(F1, { version: 1 }, LEAD);
+    const ask = await world.service.pressedLate(F1, 1, OWNER, 'late-1');
+    expect(ask).toBe((await world.view(F1, OWNER)).agenda as string);
+    expect(await world.service.pressedLate(F1, 1, OWNER, 'late-1')).toBe(ask as string);
+    expect(await world.view(F1, OWNER)).toMatchObject({ state: 'waits', approver: 'owner' });
+    expect(world.task(F1).work.stage).toBe('discovery');
+    await world.service.change(F1, 1, 'smaller', OWNER, 'a1');
+    expect(world.told).toMatchObject([{ verb: 'change', words: 'smaller' }]);
+    expect(await world.service.pressedLate(F1, 1, OWNER, 'late-2')).toBeUndefined();
+  });
 });

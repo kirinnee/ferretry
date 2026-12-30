@@ -58,6 +58,7 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
     moved: false,
     task: boardTask({ id: 'F3' as TaskId, owner: 'f1', ...task }) as Task | undefined,
     now: at(11),
+    whose: { yes: 'owner' } as { readonly yes: 'owner' | 'lead'; readonly changed?: true },
   };
   const did: string[] = [];
   const kept: string[][] = [];
@@ -69,6 +70,7 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
       notice: async (question, about, runs) => void did.push(`notice ${question.id} ${about.id} runs=${String(runs)}`),
       keepOnly: async ids => void kept.push([...ids]),
     },
+    whose: async () => held.whose,
     get: async () => held.task,
     lead: async () => lead,
     note: async (_id, text) => {
@@ -168,6 +170,34 @@ describe('the second word and the notice', () => {
     w.held.now = at(21);
     await w.rule.look();
     expect(w.did.slice(2)).toEqual(['notice A12 F3 runs=true']);
+  });
+
+  test('a yes that is its lead’s to give: one word that says so, and never a notice for the owner', async () => {
+    const w = world([QUESTION]);
+    w.held.whose = { yes: 'lead' };
+    await w.rule.look();
+    expect(w.did).toEqual(['note', expect.stringContaining('(version 2) has no yes yet. You decide who says yes: say yes yourself (fy task approve F3)')]);
+    for (const minutes of [21, 60, 600]) {
+      w.held.now = at(minutes);
+      await w.rule.look();
+    }
+    expect(w.did).toHaveLength(2);
+    const over = world([QUESTION], OVER);
+    over.held.whose = { yes: 'lead' };
+    await over.rule.look();
+    expect(over.did).toEqual([]);
+  });
+
+  test('one that was the owner’s until now: its lead hears it once, also while the item stands', async () => {
+    const w = world([{ ...QUESTION, stands: 'seen' }], WORKING);
+    w.held.whose = { yes: 'lead', changed: true };
+    w.held.now = at(1);
+    await w.rule.look();
+    expect(w.did).toEqual(['note', expect.stringMatching(/You decide who says yes: .* It stands on your item as well: the owner can still press there\.$/u)]);
+    w.held.whose = { yes: 'lead' };
+    w.held.now = at(60);
+    await w.rule.look();
+    expect(w.did).toHaveLength(2);
   });
 
   test('two looks at once say one word', async () => {
