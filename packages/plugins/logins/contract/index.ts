@@ -55,6 +55,7 @@ import {
   type ProviderPresetCatalog,
   LOGIN_NAME,
 } from './wire.ts';
+import { allowsAutoMove } from './auto-move.ts';
 
 export * from './email-door.ts';
 export * from './login-names.ts';
@@ -71,6 +72,7 @@ export * from './sign-ins-address.ts';
 export * from './sign-in-asked.ts';
 export * from './harness-programs.ts';
 export * from './renewal-sources.ts';
+export { allowsAutoMove } from './auto-move.ts';
 export * from './renewal-wire.ts';
 export * from './renew-now.ts';
 export * from './renewal-words.ts';
@@ -458,10 +460,10 @@ export function loginLoosening(
   after: Pick<LoginFile, 'budget' | 'allowAutoMove'> | undefined,
 ): readonly string[] {
   const who = id === undefined ? 'this login' : `login "${id}"`;
-  // The mark "allowed for automatic moves" widens what the Warden does on its own: turning it on (absent or false → true)
-  // waits for the owner, a NEW file that carries it included. Turning it off only tightens.
+  // A login is allowed for automatic moves until the owner takes it out (`false`). Letting it in again (`true`, or the key gone) widens what the
+  // Warden does on its own and waits for the owner. A NEW login is as every other, and taking one out only tightens.
   const marked =
-    after?.allowAutoMove === true && before?.allowAutoMove !== true
+    before !== undefined && after !== undefined && !allowsAutoMove(before) && allowsAutoMove(after)
       ? [`${who} is allowed for automatic moves (the Warden may move ferrets to and from it by itself)`]
       : [];
   const removed =

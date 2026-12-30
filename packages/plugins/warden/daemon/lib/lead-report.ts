@@ -444,7 +444,7 @@ const moveRejectedWhy = (cause: Extract<LeadCause, { kind: 'move_rejected' }>): 
     case 'investigation':
       return 'Investigation moves always need the owner’s approval, even between logins marked allowed; the Warden asked the owner instead of moving it.';
     case 'not_allowed':
-      return `${from} and ${to} are not both marked "Allow automatic moves", so the Warden asked the owner to approve the move instead of making it.`;
+      return `${from} and ${to} do not both have "Allow automatic moves" on, so the Warden asked the owner to approve the move instead of making it.`;
     case 'no_fresh_reading':
       return `${to} has ${why.reading}, so it is not known to have room; the Warden asked the owner to approve the move instead of making it by itself.`;
     case 'cap':

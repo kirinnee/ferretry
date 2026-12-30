@@ -13,6 +13,7 @@ import {
   openRequests,
 } from '@ferretry/core-asks/contract/v2';
 import type { NoticesState } from '../../../contract/index.ts';
+import { MOVES_ALLOWED_MEMORY, MOVES_ALLOWED_WORDS, movesAllowedMatters } from './moves-allowed.ts';
 import type { LoginNoticeReader, LoginNoticeRow, NoticeMemoryStore } from './types.ts';
 import {
   ENDED_HOW_TO_RESOLVE,
@@ -43,6 +44,7 @@ const KEY_NAMESPACE = 'logins.';
 const ENDED_PREFIX = `${KEY_NAMESPACE}login-ended:`;
 const SUBSCRIPTION_PREFIX = `${KEY_NAMESPACE}reminder.sub:`;
 const TOKEN_PREFIX = `${KEY_NAMESPACE}reminder.token:`;
+const MOVES_ALLOWED_KEY = `${KEY_NAMESPACE}moves-allowed`;
 /** A login that ended with a COUNTED zero ferrets waiting is quiet (`contract/ended-urgency.ts`); not counted is loud, for ferrets may stand still. */
 const endedUrgency = (row: Pick<LoginNoticeRow, 'waiting'>): number =>
   row.waiting === 0 ? ENDED_QUIET_URGENCY : ENDED_BLOCKING_URGENCY;
@@ -141,7 +143,7 @@ export class LoginNotices {
     // A login gone from the read forgets its record, so a login added again under the same id starts its counter fresh.
     // An empty read says nothing (no logins, or none read), so it forgets nothing.
     if (all.length > 0) {
-      const present = new Set(all.map(row => row.id));
+      const present = new Set([...all.map(row => row.id), MOVES_ALLOWED_MEMORY]);
       for (const map of [memory.raised, memory.tokenReminded, memory.subscriptionReminded])
         for (const id of Object.keys(map)) if (!present.has(id)) delete map[id];
     }
@@ -162,6 +164,8 @@ export class LoginNotices {
       }
     }
 
+    if (signal?.aborted !== true && (await this.#movesAllowed(asks, memory, rows))) raised += 1;
+
     // Close what no longer holds: an ended item whose (login, sign-in) is not ended now, and a reminder whose cause is gone
     // (a new sign-in or token, or the login has since ended). Level, not edge. A login not read keeps its items (absence is not a restore).
     const byId = new Map(rows.map(row => [row.id, row] as const));
@@ -181,6 +185,30 @@ export class LoginNotices {
     if (signal?.aborted !== true) await this.#sweepOneOffs(asks, byId);
     await this.#save(stored, memory);
     return { raised, closed, reminded };
+  }
+
+  /** Says once that ferrets move between the logins by themselves now (`moves-allowed.ts`), and never again, whatever became of the line. */
+  async #movesAllowed(asks: AsksApiV2, memory: MutableMemory, rows: readonly LoginNoticeRow[]): Promise<boolean> {
+    if (memory.raised[MOVES_ALLOWED_MEMORY] !== undefined || !movesAllowedMatters(rows)) return false;
+    try {
+      const latest = await this.#latest(asks, MOVES_ALLOWED_KEY);
+      if (latest === undefined) {
+        const { title, why, howToResolve } = MOVES_ALLOWED_WORDS;
+        await this.#standing(
+          asks,
+          MOVES_ALLOWED_KEY,
+          latest,
+          { subject: title, why },
+          ENDED_QUIET_URGENCY,
+          howToResolve,
+        );
+      }
+      memory.raised[MOVES_ALLOWED_MEMORY] = 1;
+      return latest === undefined;
+    } catch (error) {
+      this.#warnOnce('moves-allowed', 'the line about automatic moves could not be written', 'notices', error);
+      return false;
+    }
   }
 
   /**

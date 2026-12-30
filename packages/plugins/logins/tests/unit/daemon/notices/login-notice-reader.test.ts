@@ -12,6 +12,7 @@ describe('the notice reader', () => {
     const reader = loginNoticeReader({
       list: async () => ({ logins: [view({ label: 'Work', signInCounter: 3, ended }), view({ id: 'tok' })] }),
       tokenIssuedAt: id => (id === 'tok' ? ('2026-01-01T00:00:00.000Z' as Instant) : undefined),
+      movesSet: () => false,
       ferrets: () => ({
         list: async filter => {
           expect(filter).toEqual({ live: true });
@@ -31,6 +32,26 @@ describe('the notice reader', () => {
     expect(second).toEqual({ id: 'tok', tokenIssuedAt: '2026-01-01T00:00:00.000Z' as Instant });
   });
 
+  it('says of a login whose ferrets may move by themselves whether anybody ever set it, and nothing of one that is out', async () => {
+    const reader = loginNoticeReader({
+      list: async () => ({
+        logins: [
+          view({ id: 'set', harness: 'claude-code', allowAutoMove: true }),
+          view({ id: 'unset', harness: 'claude-code', allowAutoMove: true }),
+          view({ id: 'out', harness: 'codex' }),
+        ],
+      }),
+      tokenIssuedAt: () => undefined,
+      movesSet: id => id === 'set',
+      ferrets: () => undefined,
+    });
+    expect(await reader.rows()).toEqual([
+      { id: 'set', harness: 'claude-code', moves: 'set' },
+      { id: 'unset', harness: 'claude-code', moves: 'unset' },
+      { id: 'out', harness: 'codex' },
+    ]);
+  });
+
   it("marks the login kept in the person's own terminal, and counts its ferrets once", async () => {
     const reader = loginNoticeReader({
       list: async () => ({
@@ -40,6 +61,7 @@ describe('the notice reader', () => {
         ],
       }),
       tokenIssuedAt: () => undefined,
+      movesSet: () => false,
       ferrets: () => ({ list: async () => [ferret('mine', 'f-1'), ferret('mine', 'f-2'), ferret('mine', 'f-3')] }),
     });
     const [mine, other] = await reader.rows();
@@ -51,6 +73,7 @@ describe('the notice reader', () => {
     const reader = loginNoticeReader({
       list: async () => ({ logins: [view({ ended })] }),
       tokenIssuedAt: () => undefined,
+      movesSet: () => false,
       ferrets: () => ({ list: async () => [] }),
     });
     expect((await reader.rows())[0]).toMatchObject({ waiting: 0, waiters: [] });
@@ -60,6 +83,7 @@ describe('the notice reader', () => {
     const off = loginNoticeReader({
       list: async () => ({ logins: [view({ ended })] }),
       tokenIssuedAt: () => undefined,
+      movesSet: () => false,
       ferrets: () => undefined,
     });
     expect((await off.rows())[0]).not.toHaveProperty('waiting');
@@ -67,6 +91,7 @@ describe('the notice reader', () => {
     const broken = loginNoticeReader({
       list: async () => ({ logins: [view({ ended })] }),
       tokenIssuedAt: () => undefined,
+      movesSet: () => false,
       ferrets: () => ({
         list: async () => {
           throw new Error('down');

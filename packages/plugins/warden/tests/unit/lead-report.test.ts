@@ -523,7 +523,7 @@ describe('what the owner reads when there is no lead', () => {
     });
     should(report.why).containEql('Investigation moves always need');
     should(leadMessage(report)).containEql('Wait for the owner');
-    should(leadMessage(report)).not.containEql('not both marked');
+    should(leadMessage(report)).not.containEql('do not both have');
   });
   it('should respect an owner rejection and never suggest that rejected move', () => {
     const report = buildLeadReport(WREN, {

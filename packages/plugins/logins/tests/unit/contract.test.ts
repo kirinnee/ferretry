@@ -5,6 +5,7 @@ import {
   LOGIN_KINDS,
   LoginListSchema,
   LoginViewSchema,
+  allowsAutoMove,
   loginFileLoosens,
   loginLoosening,
 } from '../../contract/index.ts';
@@ -131,25 +132,30 @@ describe('logins contract', () => {
     expect(loginFileLoosens(file, undefined, { name: 'a', names: () => [] })).toEqual(sentences);
   });
 
-  test('the mark "allowed for automatic moves" loosens when turned on — a new file included — and never when turned off', () => {
+  test('every login is allowed for automatic moves until the owner takes it out: only letting one in again loosens', () => {
     const on = { allowAutoMove: true };
     const off = { allowAutoMove: false };
-    expect(loginLoosening('a', {}, on)).toHaveLength(1);
+    expect([allowsAutoMove({}), allowsAutoMove(on), allowsAutoMove(off)]).toEqual([true, true, false]);
     expect(loginLoosening('a', off, on)).toHaveLength(1);
-    expect(loginLoosening('a', undefined, on)).toHaveLength(1);
-    expect(loginLoosening('a', {}, on)[0]).toContain('login "a" is allowed for automatic moves');
-    expect(loginLoosening('a', on, on)).toEqual([]);
+    expect(loginLoosening('a', off, on)[0]).toContain('login "a" is allowed for automatic moves');
+    // The key taken out of the file says the same as `true`: nobody but the owner lets a login in that way either.
+    expect(loginLoosening('a', off, {})).toHaveLength(1);
+    expect(loginLoosening('a', off, off)).toEqual([]);
+    // Nobody had said anything, or a new login: it is as every other, with the mark written out or not.
+    expect(loginLoosening('a', {}, on)).toEqual([]);
+    expect(loginLoosening('a', undefined, on)).toEqual([]);
+    expect(loginLoosening('a', undefined, {})).toEqual([]);
     expect(loginLoosening('a', on, off)).toEqual([]);
     expect(loginLoosening('a', on, {})).toEqual([]);
     expect(loginLoosening('a', undefined, off)).toEqual([]);
     // a mark and a raised budget: only the mark is a sentence
     expect(
-      loginLoosening('a', { budget: { daily: { hard: 5 } } }, { ...on, budget: { daily: { hard: 9 } } }),
+      loginLoosening('a', { ...off, budget: { daily: { hard: 5 } } }, { ...on, budget: { daily: { hard: 9 } } }),
     ).toHaveLength(1);
   });
 
   test('the collection’s loosens names the login through the place it is told, and says "this login" without one, in every sentence', () => {
-    const on = { allowAutoMove: true } as never;
+    const [on, off] = [{ allowAutoMove: true } as never, { allowAutoMove: false } as never];
     const moved = (url: string) =>
       ({
         store: 'environment',
@@ -157,8 +163,8 @@ describe('logins contract', () => {
         env: { ANTHROPIC_AUTH_TOKEN: '${secret:ACME_KEY}', ANTHROPIC_BASE_URL: url },
       }) as never;
     const place = { name: 'amber', names: () => [] };
-    expect(loginFileLoosens(undefined, on, place)[0]).toContain('login "amber" is allowed for automatic moves');
-    expect(loginFileLoosens(undefined, on)[0]).toContain('this login is allowed for automatic moves');
+    expect(loginFileLoosens(off, on, place)[0]).toContain('login "amber" is allowed for automatic moves');
+    expect(loginFileLoosens(off, on)[0]).toContain('this login is allowed for automatic moves');
     expect(loginFileLoosens(moved('https://a.example.test'), moved('https://b.example.test'), place)[0]).toBe(
       'login "amber" would send its key to b.example.test (now a.example.test)',
     );
