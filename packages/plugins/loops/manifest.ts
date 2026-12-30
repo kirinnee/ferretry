@@ -78,13 +78,15 @@ export default definePlugin({
 
   /**
    * E10: `git rev-parse HEAD` (sealed, read only) and `sh -c` for a spec's APPROVED check commands, started as the lead inside its
-   * limits. E12: `sh` runs a command probe's text and `curl` an http probe, ONLY for an owner-approved watch, as the lead, in its
+   * limits. E12: `sh` runs a command probe's text and `curl` an http probe, ONLY for an approved watch (the owner's yes, or the lead's own right to run anything unasked), as the lead, in its
    * limits slice and with the kernel's sealed environment (see daemon/lib/watch/probes.ts). `env`, `systemd-run`, `ionice`, `choom`,
    * `taskpolicy` and `nice` are what Terminals' Placement wraps a child in (docs/ferret-limits.md).
    */
   permissions: {
     spawn: ['git', 'sh', 'curl', 'env', 'systemd-run', 'ionice', 'choom', 'taskpolicy', 'nice'],
     network: [],
+    // A page a ferret watches with no yes and without the right to run anything unasked: https and public addresses alone, no credential (docs/public-web.md).
+    publicWeb: true,
     secrets: [],
     roots: ['work'],
   },
