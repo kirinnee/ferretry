@@ -391,8 +391,8 @@ function fillOrStop(list: Listing, facts: BrowserLoginFacts, signIn: string): Br
   );
 }
 
-/** Whether a step holds what only the owner's yes puts to use: what a consent screen asks, or a site's password rules. */
-const needsYes = (step: BrowserSeenStep): boolean => step.kind === 'consent' || step.limits !== undefined;
+/** Whether a step holds what only the owner's yes puts to use: what a consent screen asks. A box's own limits ride along. */
+const needsYes = (step: BrowserSeenStep): boolean => step.kind === 'consent';
 
 /** The consent lines the owner approved for this exact origin on any of these sign-ins (none: nothing recorded). */
 const recordedAsks = (signIns: readonly SignInSummary[], origin: string | undefined): readonly string[] | undefined => {

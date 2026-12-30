@@ -226,6 +226,7 @@ describe('the guide at each step the page is at', () => {
 describe('the order a run read', () => {
   const seen = [
     { origin: CODE, kind: 'login' as const, limits: { maxLength: 40 } },
+    { origin: CODE, kind: 'consent' as const, asks: ['see your name'] },
     { origin: IDP, kind: 'username' as const },
     { origin: IDP, kind: 'consent' as const, asks: ['read your email'] },
     { origin: 'https://stranger.example', kind: 'code' as const },
@@ -246,6 +247,11 @@ describe('the order a run read', () => {
       { origin: IDP, kind: 'consent', asks: ['read your email'] },
     ]);
     expect(idp?.recipe).toBe('Signs in step by step: username, then consent.');
+    // What a box allows rides along with the consent screen the order is filed for.
+    expect(filed.find(each => each.signIn === SI(2))?.steps).toEqual([
+      { origin: CODE, kind: 'login', limits: { maxLength: 40 } },
+      { origin: CODE, kind: 'consent', asks: ['see your name'] },
+    ]);
     expect(filed.flatMap(each => each.steps.map(step => step.origin))).not.toContain('https://stranger.example');
   });
 
@@ -270,8 +276,8 @@ describe('the order a run read', () => {
       }),
     );
 
-    await known.guide.seen({ ...ask, steps: seen.slice(1, 3) });
-    await waiting.guide.seen({ ...ask, steps: seen.slice(1, 3) });
+    await known.guide.seen({ ...ask, steps: seen.slice(2, 4) });
+    await waiting.guide.seen({ ...ask, steps: seen.slice(2, 4) });
 
     expect(known.filed).toEqual([]);
     expect(waiting.filed).toEqual([]);
@@ -292,7 +298,7 @@ describe('the order a run read', () => {
       ...ask,
       steps: [
         { origin: IDP, kind: 'username' as const },
-        { origin: IDP, kind: 'password' as const },
+        { origin: IDP, kind: 'password' as const, limits: { maxLength: 128 } },
         { origin: IDP, kind: 'code' as const },
       ],
     };
@@ -325,15 +331,16 @@ describe('the order a run read', () => {
       ferret: 'f1',
       identity: 'work',
       from: 'plain.example',
-      steps: [{ origin: PLAIN, kind: 'password' as const, limits: { maxLength: 40 } }],
+      steps: [
+        { origin: PLAIN, kind: 'password' as const },
+        { origin: PLAIN, kind: 'consent' as const, asks: ['see your name'] },
+      ],
     };
     const one = guideOf(world(), [edge(3)]);
 
     await one.guide.seen(direct);
 
-    expect(one.filed.map(each => [each.signIn, each.steps])).toEqual([
-      [SI(3), [{ origin: PLAIN, kind: 'password', limits: { maxLength: 40 } }]],
-    ]);
+    expect(one.filed.map(each => [each.signIn, each.steps])).toEqual([[SI(3), direct.steps]]);
 
     // A second password sign-in on the same site, live in the same identity: the graph names no single route, so no order is kept.
     const base = world();
