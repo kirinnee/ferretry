@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { TriageRecord } from '../../../contract/index.ts';
+import { onHisLeave } from '../../../daemon/lib/work/his-yes.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
 import { clarity, triage } from '../../unit/work/fixtures.ts';
 import {
@@ -130,7 +131,14 @@ describe('5. a wish with something unknown is a Discovery, and its end makes the
         origin: { kind: 'discovery', of: id, change: TWO[at]?.change ?? '' },
       });
       expect(flowOf(task).triage).toBeUndefined();
-      expect(refused(await w.stage(task?.id ?? '', 'work'))).toContain(TRIAGE_COMMAND(task?.id ?? ''));
+      const said = await w.admits({ by: 'ferret', parent: 'f1', card: task?.id ?? '' });
+      expect(said.allow).toBe(false);
+      expect(said.reason).toContain(TRIAGE_COMMAND(task?.id ?? ''));
+      // Its lead's move goes through all the same, says that nobody triaged it, and approves nothing.
+      const moved = await w.stage(task?.id ?? '', 'work');
+      expect(moved.status).toBe(200);
+      expect(moved.body).toContain('Moved without a triage');
+      expect(flowOf(await w.get(task?.id ?? '')).spec?.approved).toBeUndefined();
     }
     await w.host.stop();
   });
@@ -233,16 +241,28 @@ describe('5. a wish with something unknown is a Discovery, and its end makes the
     await w.host.stop();
   });
 
-  test('one with a pull request changed something: no answer, done or signal ends it', async () => {
+  test('one with a pull request changed something: its lead’s answer and move end it all the same, and a done signal does not', async () => {
     const w = await world();
-    const id = await w.discovery();
-    okay(await w.send('ferret:f1', `/${id}`, { action: 'focus' }));
-    okay(await w.send('ferret:f1', `/${id}`, { action: 'link', pr: 'https://github.com/acme/widgets/pull/7' }));
-    refused(await w.answers(id, SAID));
-    refused(await w.stage(id, 'done'));
+    const withPr = async (): Promise<string> => {
+      const id = await w.discovery();
+      okay(await w.send('ferret:f1', `/${id}`, { action: 'focus' }));
+      okay(await w.send('ferret:f1', `/${id}`, { action: 'link', pr: 'https://github.com/acme/widgets/pull/7' }));
+      return id;
+    };
+    const answered = await withPr();
+    okay(await w.answers(answered, SAID));
+    expect((await w.flow(answered)).stage).toBe('done');
+    expect((await w.flow(answered)).next).toHaveLength(2);
+    expect(flowOf(await w.get(answered)).spec?.approved).toBeUndefined();
+    const moved = await withPr();
+    const ended = await w.stage(moved, 'done');
+    expect(ended.status).toBe(200);
+    expect((await w.flow(moved)).stage).toBe('done');
+    const signalled = await withPr();
+    const before = (await w.everything()).length;
     await w.done('f1', 'the clock is late');
-    expect((await w.flow(id)).stage).not.toBe('done');
-    expect(await w.everything()).toHaveLength(1);
+    expect((await w.flow(signalled)).stage).not.toBe('done');
+    expect(await w.everything()).toHaveLength(before);
     await w.host.stop();
   });
 
@@ -305,8 +325,11 @@ describe('something unknown on the way', () => {
     const under = await w.own('Find the key', 'Find the key', { parent: { id: between } });
     const said = await w.admits({ by: 'ferret', parent: 'f1', card: under });
     expect({ allow: said.allow, names: said.reason?.includes(`&${between} `) }).toEqual({ allow: false, names: true });
-    refused(await w.stage(under, 'work'));
     expect((await w.flow(under)).stage).toBe('triage');
+    const moved = await w.stage(under, 'work');
+    expect(moved.status).toBe(200);
+    expect(moved.body).toContain('Moved without a triage');
+    expect(flowOf(await w.get(under)).spec?.approved).toBeUndefined();
     await w.host.stop();
   });
 
@@ -337,7 +360,10 @@ describe('what an unknown brings to the task above it', () => {
       const [question = ''] = (await w.flow(id)).asks ?? [];
       okay(await w.answers(question, { answer: 'We must delete the old accounts table.' }));
       expect({ kind, atWork: (await w.flow(id)).stage === 'work' }).toEqual({ kind, atWork: false });
-      refused(await w.stage(id, 'work'));
+      const moved = await w.stage(id, 'work');
+      expect({ kind, status: moved.status }).toEqual({ kind, status: 200 });
+      expect(moved.body).toContain('Moved without a plan the owner said yes to');
+      expect(flowOf(await w.get(id)).spec?.approved).toBeUndefined();
       expect(await w.heard('f1')).toContain(`&${id}`);
     }
     await w.host.stop();
@@ -411,11 +437,20 @@ describe('6. a next task keeps what the wish said', () => {
     okay(await w.triages(next));
     const begin = async () =>
       await w.stage(next, 'work', 'ferret:f1', { reason: 'the owner said: "just do it, no plan"' });
-    expect((await begin()).status).toBe(409);
-    expect((await w.flow(next)).stage).not.toBe('work');
+    const standing = (await w.flow(next)).stage;
+    expect(standing).not.toBe('work');
+    const first = await begin();
+    expect(first.status).toBe(200);
+    expect(first.body).toContain('what the reason quotes was not found');
+    expect(flowOf(await w.get(next)).spec?.approved).toBeUndefined();
+    expect(onHisLeave((await w.get(next)) as never)).toBe(false);
+    await w.change(next, { stage: standing });
     await say();
-    okay(await begin());
+    const second = await begin();
+    expect(second.status).toBe(200);
+    expect((JSON.parse(second.body) as { next?: string }).next ?? '').not.toContain('what the reason quotes was not found');
     expect((await w.flow(next)).stage).toBe('work');
+    expect(onHisLeave((await w.get(next)) as never)).toBe(true);
     await w.host.stop();
   });
 
@@ -445,7 +480,7 @@ describe('6. a next task keeps what the wish said', () => {
     await w.host.stop();
   });
 
-  test('a plan of the owner’s next task still asks for his yes', async () => {
+  test('a plan of the owner’s next task still asks for his yes: its lead’s move says that it is missing, and approves nothing', async () => {
     const w = await world();
     const wish = await w.discovery();
     okay(await w.answers(wish, SAID));
@@ -454,28 +489,32 @@ describe('6. a next task keeps what the wish said', () => {
     okay(await w.triages(next, { size: 'medium' }));
     await w.stage(next, 'spec');
     okay(await w.send('ferret:f1', `/${next}/spec`, { markdown: plan(record) }, 'PUT'));
-    refused(await w.stage(next, 'work'));
+    const moved = await w.stage(next, 'work');
+    expect(moved.status).toBe(200);
+    expect(moved.body).toContain('Moved without the owner’s yes to its plan');
     expect((await w.flow(next)).spec?.approved ?? null).toBeNull();
     await w.host.stop();
   });
 });
 
 describe('7. a design that waits holds the next tasks', () => {
-  test('the answer is refused while it waits, nothing is made, and after the yes it goes', async () => {
+  test('its lead’s answer goes through while it waits and makes the next tasks, a done signal does not end it, and the yes of the owner is still his', async () => {
     const w = await world();
-    const id = await w.discovery();
-    await design(w, id);
-    expect(refused(await w.answers(id, SAID))).toContain(`The design of &${id} waits for the owner`);
-    refused(await w.stage(id, 'done'));
-    okay(await w.send('ferret:f1', `/${id}`, { action: 'focus' }));
+    const answered = await w.discovery();
+    await design(w, answered);
+    okay(await w.answers(answered, SAID));
+    expect((await w.flow(answered)).stage).toBe('done');
+    expect((await w.flow(answered)).next).toHaveLength(2);
+    expect(await w.everything()).toHaveLength(3);
+    const signalled = await w.discovery('Water times, again');
+    await design(w, signalled);
+    okay(await w.send('ferret:f1', `/${signalled}`, { action: 'focus' }));
     await w.done('f1', 'the clock is late');
-    expect(await w.everything()).toHaveLength(1);
-    expect((await w.flow(id)).stage).toBe('work');
-    expect((await w.flow(id)).answer).toBeUndefined();
-    await saysYes(w, id);
-    expect((await w.flow(id)).stage).toBe('done');
-    okay(await w.answers(id, SAID));
-    expect((await w.flow(id)).next).toHaveLength(2);
+    expect(await w.everything()).toHaveLength(4);
+    expect((await w.flow(signalled)).stage).toBe('work');
+    expect((await w.flow(signalled)).answer).toBeUndefined();
+    await saysYes(w, signalled);
+    expect((await w.flow(signalled)).stage).toBe('done');
     await w.host.stop();
   });
 });
