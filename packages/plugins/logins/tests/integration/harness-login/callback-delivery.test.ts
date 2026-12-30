@@ -5,8 +5,10 @@
  * measured to: a redirect for a good callback, `400 State mismatch` for a stale one, `404` elsewhere.
  */
 import { afterEach, describe, it } from 'bun:test';
+import { milliseconds } from '@ferretry/std';
 import should from 'should';
-import { deliverCallback as deliverCodexCallback } from '../../support/real-ports.ts';
+import { deliverCodexCallback as deliverWith } from '../../../daemon/adapters/harness-login/callback-delivery.ts';
+import { deliverCallback as deliverCodexCallback, realClock, realFetch } from '../../support/real-ports.ts';
 
 const servers: { stop(force?: boolean): unknown }[] = [];
 
@@ -15,7 +17,10 @@ afterEach(() => {
 });
 
 /** A loopback listener that answers every request with `answer`, recording what it was asked. */
-function listener(answer: (url: URL) => Response): { readonly port: number; readonly asked: URL[] } {
+function listener(answer: (url: URL) => Response | Promise<Response>): {
+  readonly port: number;
+  readonly asked: URL[];
+} {
   const asked: URL[] = [];
   const server = Bun.serve({
     hostname: '127.0.0.1',
@@ -91,6 +96,29 @@ describe('deliverCodexCallback', () => {
 
     should(await deliverCodexCallback({ port: codex.port, path: '/auth/callback', query: QUERY })).equal('delivered');
     should(codex.asked.map(url => url.pathname)).deepEqual(['/auth/callback', '/success']);
+  });
+
+  it('should wait five seconds for the last page and no longer', async () => {
+    // Arrange: the page never answers. The real clock, with each wait written down and the short one cut to an instant.
+    const waits: number[] = [];
+    const clock: Parameters<typeof deliverWith>[1] = {
+      after: (delay, run) => {
+        waits.push(delay);
+        return realClock.after(delay === 5_000 ? milliseconds(1) : delay, run);
+      },
+    };
+    const codex = listener(url =>
+      url.pathname === '/auth/callback'
+        ? new Response(null, { status: 302, headers: { location: `http://localhost:${url.port}/success` } })
+        : new Promise<Response>(() => undefined),
+    );
+
+    // Act
+    const actual = await deliverWith(realFetch, clock)({ port: codex.port, path: '/auth/callback', query: QUERY });
+
+    // Assert
+    should(actual).equal('delivered');
+    should(waits).deepEqual([600_000, 5_000]);
   });
 
   it('should count Codex’s own error page as delivered, because the exit says how it went', async () => {
