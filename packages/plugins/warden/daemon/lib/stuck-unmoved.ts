@@ -16,8 +16,8 @@ export const latestEventMs = (card: Pick<TaskView, 'history'>): number =>
   Math.max(...card.history.map(event => instantMs(event.at) ?? Number.POSITIVE_INFINITY));
 
 /**
- * Whether a remembered card has NOT moved. The board counts a reminder that wakes the focused ferret as a touch, so a task whose
- * ferret answers every reminder and moves nothing turns `active` for two hours and is no longer `stale`: that must not make the
+ * Whether a remembered card has NOT moved. The board counts a message that wakes the focused ferret as a touch, so a task whose
+ * ferret answers and moves nothing turns `active` for two hours and is no longer `stale`: that must not make the
  * way up forget it. The CARD itself moved only when it is closed or dropped, is blocked, or has an event of its own in its
  * history after the Warden first saw it stuck (a change of lane is one). Anything the Warden cannot read as "unmoved" counts as
  * moved.
