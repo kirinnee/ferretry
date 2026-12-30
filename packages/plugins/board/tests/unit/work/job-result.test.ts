@@ -568,6 +568,18 @@ describe('a result nobody told: the ferret, then one above it, then the task, an
       should(sent).have.length(told);
     }
   });
+  it('should take a Got it from before the work, when it was built by then, of the ferret itself and never of its lead', async () => {
+    for (const [ferret, told] of [
+      ['nova', 0],
+      ['lumen', 1],
+    ] as const) {
+      const { world, service, sent } = reachable();
+      world.builtBefore = true;
+      world.ownOf = { nova: [], [ferret]: [itsItem({ by: ferret, at: T(0) })] };
+      await ended(world, service);
+      should(sent).have.length(told);
+    }
+  });
   it('should ask the lead at once when the ferret cannot hear, and nobody but the task when there is none', async () => {
     const { world, service, sent } = reachable();
     world.hears.delete('nova');

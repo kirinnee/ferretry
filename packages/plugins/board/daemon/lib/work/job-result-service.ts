@@ -223,9 +223,10 @@ export class ResultService {
     if (await this.ports.items.known(entry)) return 'told';
     const mine = await this.ports.items.own(ferret, task.id);
     // Only a lead may raise an item, so the result may stand on that of any ferret above the holder: only those that NAME this task can be its result
-    // (the holder's own are read as they always were).
+    // (the holder's own are read as they always were), and only from the hour one can be. In doubt it is asked for once more: a result he never hears is worse than one
+    // he hears twice.
     const above = [...new Set([task.owner, ...(await this.ports.above(ferret))])].filter(each => each !== ferret);
-    const leads = above.length === 0 ? [] : await this.ports.items.naming(task.id, above, task.createdAt);
+    const leads = above.length === 0 ? [] : await this.ports.items.naming(task.id, above, shownFrom(task, finish));
     const told = await this.toldIn(task, finish, [...mine, ...leads]);
     const since = this.ports.now() - Date.parse(finish.at);
     // Much later the folder says little about THIS work: an edit in it may be of anything since.
@@ -313,13 +314,7 @@ export class ResultService {
 
   /** The items he reads the result in: raised in this work, else before it began when it was built by then. In doubt none, so his ferret is asked for it. */
   private async toldIn(task: Task, finish: Finish, own: readonly OwnItem[]): Promise<readonly OwnItem[]> {
-    // In doubt a ferret above is asked for it once more: a result he never hears is worse than one he hears twice.
-    const holder = effectiveAssignee(task);
-    const told = own.filter(
-      item =>
-        tellsResult(task.id, finish, item) &&
-        ((item.by ?? holder) === holder || Date.parse(item.written ?? item.at) >= Date.parse(shownFrom(task, finish))),
-    );
+    const told = own.filter(item => tellsResult(task.id, finish, item));
     if (told.length > 0) return told;
     const room = roomForResult(task, finish);
     const earlier = own.filter(item => toldEarlier(task.id, room, item));
