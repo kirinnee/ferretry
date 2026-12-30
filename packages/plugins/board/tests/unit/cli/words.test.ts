@@ -78,6 +78,13 @@ describe('Board takes the owner’s words from standard input when a single "-" 
     });
     await expect(both).rejects.toThrow('--ask and --file both ask for standard input');
     expect(reads).toEqual([]);
+    // The short form of the file option is that file too.
+    const short = take('words').taker(invocation([], { words: '-', f: '-' }), {
+      verb: 'task supersede',
+      options: ['words'],
+      files: ['file', 'f'],
+    });
+    await expect(short).rejects.toThrow('--words and -f both ask for standard input');
     // A file named by path is no reader of standard input.
     const named = await take('words').taker(invocation([], { ask: '-', file: 'a.yaml' }), {
       verb: 'task triage',

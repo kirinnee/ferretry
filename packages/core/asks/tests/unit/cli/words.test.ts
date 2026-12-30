@@ -62,7 +62,7 @@ describe('agenda done and dismiss take the words from standard input when a sing
   test('two places that ask, nothing piped in, and a terminal are refused with a sentence and exit 1', async () => {
     const two = rig('words');
     expect(await two.done(raw('--answer', '-', '--note', '-'))).toBe(1);
-    expect(two.err.join('')).toContain('--answer and --note both ask for standard input');
+    expect(two.err.join('')).toContain('--note and --answer both ask for standard input');
     expect(two.seen).toEqual([]);
     const empty = rig('\n');
     expect(await empty.done(raw('--answer', '-'))).toBe(1);

@@ -45,7 +45,7 @@ export function boardWords(extras: ShellExtras, io: TerminalIo, binary: string):
         invocation.options,
         keys,
         command,
-        positional ? 'the words' : file === undefined ? undefined : `--${kebab(file)}`,
+        positional ? 'the words' : file === undefined ? undefined : file.length === 1 ? `-${file}` : `--${kebab(file)}`,
       );
       const args = positional
         ? [...invocation.args.slice(0, places.from), await taker.positional(rest, command)]
