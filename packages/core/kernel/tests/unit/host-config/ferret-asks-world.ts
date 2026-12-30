@@ -1,5 +1,10 @@
 /** The world both kinds of a ferret's ask are tested in: the real config writer on a disk in memory, and an Asks that keeps what it is told. */
-import type { Admission, ConfigAccessJudgement, ConfigAccessVerdict } from '../../../contract/bound.ts';
+import type {
+  Admission,
+  ConfigAccessJudgement,
+  ConfigAccessVerdict,
+  ConfigReturnNote,
+} from '../../../contract/bound.ts';
 import { ApiError } from '../../../contract/http.ts';
 import type { FerretId } from '../../../contract/ids.ts';
 import type { ConfigAskInput, FerretAskView } from '../../../contract/ferret-ask.ts';
@@ -7,6 +12,7 @@ import { type ConfigDeclaration, targetOfPath } from '../../../host/config/claim
 import type { HeldRequestAsks, HeldRequestInput } from '../../../host/config/held-requests.ts';
 import { ferretAsks } from '../../../host/config/ferret-asks.ts';
 import { memoryFerretAsks, type FerretAsksStore } from '../../../host/config/ferret-asks-state.ts';
+import { type FerretUndoStore, memoryFerretUndo } from '../../../host/config/ferret-undo-state.ts';
 import type { SwitchableManifest } from '../../../host/config/plugin-switch-route.ts';
 import { createConfigFiles } from '../../../host/config/service.ts';
 import { createMemoryHostFs } from '../../../host/state/memory-fs.ts';
@@ -33,6 +39,7 @@ export const MANIFESTS: readonly SwitchableManifest[] = [
   { id: 'warden', title: 'Warden', core: false, needs: port('projects') },
   { id: 'access', title: 'Access', core: false },
   { id: 'unsorted', title: 'Unsorted', core: false },
+  { id: 'layouts', title: 'Layouts', core: false },
 ];
 
 /** Every plugin but the core one off by its own line. */
@@ -52,6 +59,8 @@ interface Options {
   readonly text?: string;
   readonly judge?: Judge;
   readonly store?: FerretAsksStore;
+  /** What an Undo would put back: given again, a restarted daemon. */
+  readonly undoStore?: FerretUndoStore;
   readonly fs?: ReturnType<typeof createMemoryHostFs>;
   readonly nowMs?: number;
   readonly noAsks?: true;
@@ -72,6 +81,8 @@ export async function world(options: Options = {}) {
     clock: manualClock(),
     log: captureLog(),
     binary: 'fy',
+    // The daemon's own key is the same after a start (it comes from its identity): so is this one, for a world that is started again.
+    etagKey: new Uint8Array(32).fill(9),
     defs: [{ plugin: 'kernel', def: PluginsConfig }, ...(options.defs ?? [])],
   });
   const seed = options.text ?? ALL_OFF;
@@ -93,6 +104,8 @@ export async function world(options: Options = {}) {
   const judged: string[] = [];
   const raised: HeldRequestInput[] = [];
   const ended: string[] = [];
+  /** What the security log was told when the daemon put a change back by itself. */
+  const returned: ConfigReturnNote[] = [];
   /** How each item was closed: the yes, the no, or by itself. */
   const closed: string[] = [];
   const subjects: string[] = [];
@@ -101,6 +114,8 @@ export async function world(options: Options = {}) {
   const standing: Record<string, 'here' | 'away' | 'ended' | 'gone'> = { [WREN]: 'here', [HERON]: 'here' };
   const state = { nowMs: options.nowMs ?? Date.parse('2026-12-29T18:00:00Z'), tellFails: false, changes: 0 };
   const timers = new Set<() => void>();
+  /** The timers with the moment they are due: `advance` runs only the due ones, as a clock does. */
+  const timed = new Map<() => void, number>();
   const asks: HeldRequestAsks = {
     raiseRequest: async input => {
       raised.push(input);
@@ -128,7 +143,9 @@ export async function world(options: Options = {}) {
     }),
     show: async () => undefined,
   };
+  const log = captureLog();
   const store = options.store ?? memoryFerretAsks();
+  const undoStore = options.undoStore ?? memoryFerretUndo();
   const service = ferretAsks({
     writer: () => files.writer(),
     admission: () =>
@@ -136,6 +153,9 @@ export async function world(options: Options = {}) {
         judgeConfigAccess: (input: ConfigAccessJudgement) => {
           judged.push(input.act);
           return (options.judge ?? (() => ({ allowed: true, mayLoosen: true })))(input);
+        },
+        configReturned: (note: ConfigReturnNote) => {
+          returned.push(note);
         },
         openConfigSetAct: ({ subject }: { subject: string }) => {
           subjects.push(subject);
@@ -147,6 +167,7 @@ export async function world(options: Options = {}) {
     manifests: () => MANIFESTS,
     running: id => running[id],
     store,
+    undoStore,
     asks: () => (options.noAsks === true ? undefined : asks),
     ferrets: () => ({
       callsignOf: ferret => (ferret === WREN ? 'wren' : undefined),
@@ -157,15 +178,19 @@ export async function world(options: Options = {}) {
       return options.memoryBytes;
     },
     nowMs: () => state.nowMs,
-    after: (_ms, fn) => {
+    after: (ms, fn) => {
       timers.add(fn);
-      return () => timers.delete(fn);
+      timed.set(fn, state.nowMs + ms);
+      return () => {
+        timers.delete(fn);
+        timed.delete(fn);
+      };
     },
     changed: () => {
       state.changes += 1;
     },
     onFile: listener => files.onStateChange((_plugin, move) => listener(move.path)),
-    log: captureLog(),
+    log,
   });
   const stop = service.start();
   await tick();
@@ -180,6 +205,7 @@ export async function world(options: Options = {}) {
     files,
     running,
     judged,
+    returned,
     raised,
     ended,
     closed,
@@ -189,12 +215,26 @@ export async function world(options: Options = {}) {
     standing,
     state,
     store,
+    undoStore,
+    log,
     text,
+    /** Time passes: only what is due by then happens (the ten seconds of an Undo, not the look of a minute). */
+    advance: async (ms: number) => {
+      state.nowMs += ms;
+      const due = [...timed].filter(([, at]) => at <= state.nowMs).sort((a, b) => a[1] - b[1]);
+      for (const [fn] of due) {
+        timers.delete(fn);
+        timed.delete(fn);
+        fn();
+      }
+      await tick();
+    },
     /** Time passes and the look that was planned happens. */
     later: async (ms: number) => {
       state.nowMs += ms;
       const due = [...timers];
       timers.clear();
+      timed.clear();
       for (const fn of due) fn();
       await tick();
     },

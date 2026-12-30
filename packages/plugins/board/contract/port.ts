@@ -1,7 +1,7 @@
 import { definePort } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import type { TaskId } from './refs.ts';
+import type { BoardProjectId, TaskId } from './refs.ts';
 import type {
   BoardMergeGateResponse,
   BoardQuery,
@@ -34,10 +34,11 @@ export interface OrphanedTasks {
 /** The most tasks one {@link BoardApi.family} or {@link BoardApi.tasksOf} answers. */
 export const TASK_FAMILY_LIMIT = 200;
 
-/** Tasks as the store holds them; `cut`: there are more than were read. */
+/** Tasks as the store holds them; `cut`: there are more than were read; `unread`: that many cannot be read, as when their history was deleted. */
 export interface TasksRead {
   readonly tasks: readonly Task[];
   readonly cut: boolean;
+  readonly unread?: number;
 }
 
 /** One task and what hangs below it. */
@@ -45,6 +46,7 @@ export interface TaskFamily {
   readonly task: Task;
   readonly below: readonly Task[];
   readonly cut: boolean;
+  readonly unread?: number;
 }
 
 /** A ferret's focus task, as `GET /v1/board/cards/:id` answers. */
@@ -106,6 +108,11 @@ export interface BoardApi {
     ferrets: readonly FerretId[],
     options?: { readonly gone?: { readonly from: number; readonly to: number } },
   ): Promise<TasksRead>;
+  /**
+   * The public tasks of a project that were finished since `from` (epoch ms), not dropped and no part of another, the ones archived meanwhile too, the newest
+   * end first; bounded and `cut` as in {@link family}. Additive.
+   */
+  doneSince?(project: BoardProjectId, from: number): Promise<TasksRead>;
   create(by: FerretId | 'owner', request: TaskCreateRequest): Promise<Result<Task, BoardRefusal>>;
   act(by: FerretId | 'owner', id: TaskId, request: TaskActionRequest): Promise<Result<Task, BoardRefusal>>;
   /** `fy task progress`: replaces the parts named, keeps the rest. */
