@@ -249,8 +249,8 @@ function tabsFor(
   target: readonly StoredTab[],
   fits: (tabs: readonly StoredTab[]) => boolean,
 ): { readonly tabs: readonly StoredTab[]; readonly whole: boolean } {
-  const taken = new Set(target.map(tab => tab.id));
-  const idFor = (wanted: string): string => {
+  // The first try (whole tabs) and the pointer tab each name their ids against the target alone: the pointer never inherits a number from a try that did not fit.
+  const idFor = (wanted: string, taken: Set<string>): string => {
     const base = wanted.slice(0, 36);
     let id = base;
     for (let n = 2; taken.has(id); n += 1) id = `${base.slice(0, 36 - String(n).length - 1)}-${String(n)}`;
@@ -260,10 +260,11 @@ function tabsFor(
   const label = text(from.id);
   const heading = (name: string): string => `${label} · ${name}`.slice(0, 80);
   const words = from.context === null || from.context === '' ? from.why : `${from.why}\n\n${from.context}`;
+  const wholeTaken = new Set(target.map(tab => tab.id));
   const whole: StoredTab[] = [
-    { id: idFor(`from-t${String(from.id)}`), title: heading(from.title), type: 'joined', body: words },
+    { id: idFor(`from-t${String(from.id)}`, wholeTaken), title: heading(from.title), type: 'joined', body: words },
     ...(fromBody.tabs ?? []).map(tab => ({
-      id: idFor(`from-t${String(from.id)}-${tab.id}`),
+      id: idFor(`from-t${String(from.id)}-${tab.id}`, wholeTaken),
       title: heading(tab.title),
       type: 'joined',
       body: tab.body,
@@ -272,7 +273,7 @@ function tabsFor(
   if (whole.every(tab => tab.body.length <= MAX_TAB_BODY) && fits([...target, ...whole]))
     return { tabs: whole, whole: true };
   const pointer: StoredTab = {
-    id: idFor(`from-t${String(from.id)}`),
+    id: idFor(`from-t${String(from.id)}`, new Set(target.map(tab => tab.id))),
     title: heading(from.title),
     type: 'joined',
     body: `This topic was joined here. Its words, tabs and answers stay whole under ${label}: open ${label} to read them.`,
@@ -443,6 +444,16 @@ export async function joinedIntoLive(ctx: TopicsContext, topic: number): Promise
     const row = await ctx.deps.store.ask(id);
     const fact = row === undefined ? undefined : await joinFactOf(ctx, row);
     if (fact !== undefined && fact.until > now) return true;
+  }
+  // A fact that names the topic whatever else the join wrote (no list on the target, no record of what moved) still counts: it is read as it stands.
+  const named = await ctx.deps.store.rows<{ id: number }>({
+    sql: `SELECT a.id FROM asks a WHERE a.kind = 'topic' AND a.state = 'archived'
+          AND (SELECT json_extract(v.content_json, '$.tidy.into') FROM ask_versions v WHERE v.ask_id = a.id ORDER BY v.v DESC LIMIT 1) = ? LIMIT 50`,
+    params: [idText(topic)],
+  });
+  for (const { id } of named) {
+    const fact = await tidyFactOf(ctx, id);
+    if (fact?.kind === 'joined' && fact.until > now) return true;
   }
   return false;
 }
@@ -810,8 +821,8 @@ export async function unjoinTopic(ctx: TopicsContext, by: string, ref: AskRef): 
             {
               sql: `UPDATE asks SET state = 'archived', closed_at = ?, version = version + 1
                     WHERE id = ? AND kind = 'topic' AND state = 'open'
-                      AND NOT EXISTS (SELECT 1 FROM ask_objects o JOIN asks a ON a.id = o.ask_id WHERE o.topic_id = ? AND a.kind = 'agenda' AND a.state = 'open')`,
-              params: [moved.wokeClosedAt ?? now, target.id, target.id],
+                      AND NOT EXISTS (SELECT 1 FROM ask_objects o JOIN asks a ON a.id = o.ask_id WHERE o.topic_id = ? AND a.kind = 'agenda' AND (a.state = 'open' OR a.raised_at > ?))`,
+              params: [moved.wokeClosedAt ?? now, target.id, target.id, fact.at],
             },
           ]
         : []),
