@@ -65,6 +65,14 @@ describe('fy ddd', () => {
       init: { params: { id: 'F12' }, body: { contexts: ['Orders'], crossings: [{ context: 'Stock', why: 'a = b' }] } },
     });
     expect(t.out[0]).toContain('Now write the plan (again): each crossing stands in it as a new decision.');
+    // A task's ferret is also told how each step of its Approach begins; a topic's is not, nor is one that takes the context off.
+    expect(t.out[0]).toContain('Begin each step of your plan\'s Approach with its context: "Orders: …".');
+    const topic = rig(() => ({ lines: ['Orders: x'], crosses: false }));
+    expect(await topic.run('ddd set', ['A7', 'Orders'])).toBe(0);
+    expect(topic.out[0]).not.toContain('Begin each step');
+    const gone = rig(() => ({ lines: [], crosses: false }));
+    expect(await gone.run('ddd remove', ['F12'])).toBe(0);
+    expect(gone.out[0]).not.toContain('Begin each step');
     const off = rig(() => ({ lines: [], crosses: false }));
     expect(await off.run('ddd remove', ['F12'])).toBe(0);
     expect(off.calls[0]?.init).toMatchObject({ body: { contexts: [], crossings: [] } });

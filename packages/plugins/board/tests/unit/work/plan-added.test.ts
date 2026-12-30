@@ -29,6 +29,43 @@ describe('what other plugins add to a plan', () => {
     should(addedIn(text)).eql([STAYS, REACHES]);
   });
 
+  it('should stand right behind the goal, before the next section, and read back as it was said', () => {
+    const plan = '## Intent\n\nA\n\n## Goal\n\nShow the day.\n\n## Done when\n\n- G1: b\n';
+    const text = withAdded(plan, [STAYS, REACHES]);
+    should(text).equal(
+      `## Intent\n\nA\n\n## Goal\n\nShow the day.\n\n## ${ADDED_SECTION}\n\n- ${STAYS.text}\n- ${REACHES.text} (new)\n\n## Done when\n\n- G1: b\n`,
+    );
+    should(addedIn(text)).eql([STAYS, REACHES]);
+    // The next version says less: the section is gone, the rest as it was.
+    should(withAdded(text, [])).equal(plan);
+    // A goal that is the last section: the section follows it at the end.
+    should(withAdded('## Goal\n\nG\n', [STAYS])).equal(`## Goal\n\nG\n\n## ${ADDED_SECTION}\n\n- ${STAYS.text}\n`);
+  });
+
+  it("should leave a ferret's own prose under the same heading as it was written, with and without lines of ours", () => {
+    const own = `## Goal\n\nG\n\n## ${ADDED_SECTION}\n\nToday the button is on two pages.\n\n## Done when\n\n- G1: b\n`;
+    should(withAdded(own, [])).equal(own);
+    should(addedIn(own)).eql([]);
+    const both = withAdded(own, [STAYS]);
+    should(both).containEql(`## ${ADDED_SECTION}\n\nToday the button is on two pages.`);
+    should(addedIn(both)).eql([STAYS]);
+    should(withAdded(both, [])).equal(own);
+  });
+
+  it('should take the old name out when a stored plan is written again, and write the new one once, at the new place', () => {
+    const old = `## Goal\n\nG\n\n## Done when\n\n- G1: b\n\n## Also in this plan\n\n- ${STAYS.text}\n- ${REACHES.text} (new)\n`;
+    should(addedIn(old)).eql([STAYS, REACHES]);
+    const again = withAdded(old, [STAYS, REACHES]);
+    should(again.split('Also in this plan')).have.length(1);
+    should(again.split(`## ${ADDED_SECTION}`)).have.length(2);
+    should(again).equal(
+      `## Goal\n\nG\n\n## ${ADDED_SECTION}\n\n- ${STAYS.text}\n- ${REACHES.text} (new)\n\n## Done when\n\n- G1: b\n`,
+    );
+    should(withAdded(old, [])).equal('## Goal\n\nG\n\n## Done when\n\n- G1: b\n');
+    // A plan with both names loses both.
+    should(withAdded(`${old}\n## ${ADDED_SECTION}\n\n- x\n`, [])).equal('## Goal\n\nG\n\n## Done when\n\n- G1: b\n');
+  });
+
   it('should be replaced by what is said for the next version, and take nothing else with it', () => {
     const first = withAdded(PLAN, [STAYS, REACHES]);
     should(withAdded(first, [STAYS])).equal(withAdded(PLAN, [STAYS]));
