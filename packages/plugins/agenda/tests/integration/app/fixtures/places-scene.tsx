@@ -456,6 +456,25 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
     if (stale) throw Object.assign(new Error('the agenda changed'), { status: 409, code: 'ask_changed' });
     return { answered: true };
   }
+  if (route === 'GET /v1/tidy')
+    return {
+      lines: ['A41', 'A42'].map((ask, index) => ({
+        id: 41 + index,
+        ask,
+        title:
+          index === 0
+            ? 'Which bed first?'
+            : 'Where do the young apple trees go, and who waters them while everybody is away?',
+        kind: 'joined',
+        what: 'item',
+        into: 'A3',
+        byName: 'Mira',
+        why: 'both ask which bed is watered first',
+        at: '2026-12-08T10:00:00.000Z',
+        until: '2027-01-07T20:00:00.000Z',
+        live: params.get('joined') === 'done',
+      })),
+    };
   if (route === 'GET /v1/audit') return { records: [], kept: [], keptTotal: 0, unreadable: 0 };
   if (route === 'GET /v1/search')
     return {
