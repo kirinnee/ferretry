@@ -210,7 +210,7 @@ export function ferretryHarness(deps: HarnessDeps): Harness & TailFileHarness {
       };
     },
     // A message is a `session/prompt`: held in the runner's own queue while a turn runs.
-    inject: async (ferret, text) => (await acp()?.send(ferret, text)) ?? 'unavailable',
+    inject: async (ferret, text, sendId) => (await acp()?.send(ferret, text, sendId)) ?? 'unavailable',
     async transcriptStamp(ferret) {
       const port = acp();
       if (port === undefined) return undefined;

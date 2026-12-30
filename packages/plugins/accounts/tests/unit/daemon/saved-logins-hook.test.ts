@@ -6,7 +6,7 @@
 
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { IdentityLinksDocument } from '../../../contract/routes/index.ts';
+import { type IdentityLinksDocument, SignInSummarySchema } from '../../../contract/routes/index.ts';
 import { IdentityLinks } from '../../../daemon/lib/identity-links.ts';
 import { IdentityObserver } from '../../../daemon/lib/identity-observer.ts';
 import { AccountsSavedLogins } from '../../../daemon/lib/saved-logins-hook.ts';
@@ -71,6 +71,22 @@ describe('the saved logins Accounts offers the Vault’s input card', () => {
     const told = await w.hook.listing();
     should(JSON.stringify(told)).not.containEql('recipeHosts');
     should(JSON.stringify(told)).not.containEql('recipeNeedsApproval');
+  });
+
+  it('should name every key of a sign-in as told to the Vault or left out: one the Vault does not know refuses the whole list', async () => {
+    const w = world();
+    await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'made-up', password: PASSWORD }, 'new');
+    const [mine] = (await w.logins.accounts.list()).signIns;
+    const every = Object.fromEntries(Object.keys(SignInSummarySchema.shape).map(key => [key, true]));
+    w.logins.accounts.list = async () => ({ accounts: [], signIns: [{ ...every, ...mine }] }) as never;
+    const told = Object.keys((await w.hook.listing()).signIns[0] ?? {}).toSorted();
+    // The keys of the Vault's own copy. A new key of the summary fails here until it is added to that copy or left out by the hook.
+    should(told).eql(
+      [
+        ...['id', 'account', 'place', 'method', 'via', 'recipe', 'recipeVersion', 'recipeBy'],
+        ...['autoApplyRecipe', 'observed', 'createdAt', 'updatedAt'],
+      ].toSorted(),
+    );
   });
 
   it('should not learn a browser identity from opening a value before delivery', async () => {

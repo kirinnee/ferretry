@@ -103,6 +103,13 @@ export const CreateConfigFile = defineConfig({
   schema: CreateConfigSchema,
   axis: 'configure',
   loosens: createLoosens,
+  names: {
+    'fal.key': 'The key for pictures and video at fal',
+    'elevenlabs.key': 'The key for voice and sound at ElevenLabs',
+    'heygen.key': 'The key for talking videos at HeyGen',
+    'limits.dailyUsd': 'Most creative tools may spend in a day, in dollars',
+    timeZone: 'The time zone a spending day ends in',
+  },
 });
 export const CreateConfigDef = CreateConfigFile as ConfigDef;
 

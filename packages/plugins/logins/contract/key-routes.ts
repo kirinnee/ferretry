@@ -12,8 +12,8 @@
  *
  * A unit holds a key when its file holds a sign-in (the harness's own store or the host's), a token, or a secret reference in
  * its variables. A unit with no key sends nothing, so it asks nothing. A route is judged only against an EARLIER one: the first
- * file of a login asks nothing about its address. A unit a file does not write is read as the top level. Pure: no IO, and no secret
- * name or value leaves it in a sentence (a connection setting is named by its variable, never by its value).
+ * file of a login asks nothing about its address, unless it is a sign-in's: the person's own sign-in is there before the file is.
+ * A unit a file does not write is read as the top level. Pure: no IO, and no secret name or value leaves it in a sentence (a connection setting is named by its variable, never by its value).
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import {
@@ -43,6 +43,12 @@ const PROVIDER_KEY_PAIR = 'provider key';
 
 /** The slot of the Codex provider's base URL. */
 const PROVIDER_SLOT = 'provider';
+
+/** The slot of the address a signed-in login names itself. */
+const ADDRESS_SLOT = 'address';
+
+/** The slots that say where a unit's key goes in place of the program's own address. */
+const isPrimary = (slot: string): boolean => slot === PROVIDER_SLOT || slot === ADDRESS_SLOT || isBaseAddressName(slot);
 
 interface Unit {
   /** By slot: the variable's name, or a fixed word for a place that is no variable. */
@@ -107,7 +113,8 @@ function unitOf(file: LoginFile, env: Env, provider: CodexProvider | undefined, 
   ];
   const secret = Object.values(env).some(value => secretsIn(value).length > 0) || file.token !== undefined;
   const own = provider === undefined ? undefined : providerPlace(provider, env);
-  const places = [...(own === undefined ? [] : [own]), ...keyAddressesIn(env, hasTokenShape), ...extra];
+  const named = file.address === undefined ? [] : [readAddress(file.address, {}, ADDRESS_SLOT)];
+  const places = [...(own === undefined ? [] : [own]), ...named, ...keyAddressesIn(env, hasTokenShape), ...extra];
   return {
     places: new Map(places.map(place => [place.slot, place])),
     keyed: file.store !== 'environment' || secret,
@@ -166,7 +173,7 @@ const ownPlace: KeyPlace = { slot: OWN_SLOT, identity: OWN_ADDRESS, host: OWN_AD
 
 /** The places a unit's key may go: its own, and the program's own address when none of them is its primary address. */
 function placesOf(unit: Unit): ReadonlyMap<string, KeyPlace> {
-  const primary = [...unit.places.keys()].some(slot => slot === PROVIDER_SLOT || isBaseAddressName(slot));
+  const primary = [...unit.places.keys()].some(isPrimary);
   return primary ? unit.places : new Map([...unit.places, [OWN_SLOT, ownPlace]]);
 }
 
@@ -205,19 +212,27 @@ function placeSentences(who: string, now: KeyPlace, before: ReadonlyMap<string, 
   ];
 }
 
+/** The first file of a login that names an address for a sign-in: a file may name the sign-in this computer already has. */
+function firstAddress(who: string, { address }: LoginFile): readonly string[] {
+  return address === undefined
+    ? []
+    : placeSentences(who, readAddress(address, {}, ADDRESS_SLOT), new Map([[OWN_SLOT, ownPlace]]));
+}
+
 /**
  * What would send a login's key somewhere it did not go before: a new, moved, renamed or removed place (a removed primary address
  * is the program's own address, which is new too), another secret on a variable (or the same one on another variable), a
  * connection setting that is new or changed, or another `preset` on a login that holds a key. The units of BOTH files are walked:
- * a half one of them does not write reads as its top level. Empty for the first file of a login and for any change that moves no
- * key (a label, a model, a variable no address uses).
+ * a half one of them does not write reads as its top level. Empty for the first file of a login that names no address of its own (`firstAddress`), and for any
+ * change that moves no key (a label, a model, a variable no address uses).
  */
 export function keyRouteSentences(
   who: string,
   before: LoginFile | undefined,
   after: LoginFile | undefined,
 ): readonly string[] {
-  if (before === undefined || after === undefined) return [];
+  if (after === undefined) return [];
+  if (before === undefined) return firstAddress(who, after);
   const was = unitsOf(before);
   const now = unitsOf(after);
   const names = new Set([...was.keys(), ...now.keys()]);
@@ -235,9 +250,9 @@ export function keyRouteSentences(
     const here = placesOf(unit);
     const gone = [...old.keys()].filter(slot => !here.has(slot) && slot !== OWN_SLOT);
     const dropped = gone.flatMap(slot =>
-      isBaseAddressName(slot) || slot === PROVIDER_SLOT
+      isPrimary(slot)
         ? [
-            `${who} removes ${slot === PROVIDER_SLOT ? 'its provider address' : slot}, so its key goes to the program’s own address`,
+            `${who} removes ${slot === PROVIDER_SLOT ? 'its provider address' : slot === ADDRESS_SLOT ? 'its address' : slot}, so its key goes to the program’s own address`,
           ]
         : isRemovalHeldVariableName(slot)
           ? [`${who} removes ${slot}, so its key may go another way than before`]

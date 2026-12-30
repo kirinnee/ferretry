@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Harness, LaunchSpec, Runner, RunSpec } from '@ferretry/core-ferrets/contract';
 import type { FencedPath, KernelPorts, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
+import type { LoginsApi } from '@ferretry/plugin-logins/contract';
 import { err, instantFromEpochMs, ok } from '@ferretry/std';
 import { catalogSpawn, type Started } from './catalog-child.ts';
 import { launchText } from './launch-text.ts';
@@ -35,6 +36,9 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
   let launchChannel = 'typed';
   let streaming = true;
   let live = true;
+  /** The login Ferrets says the ferret is on, and the logins there are; absent, Logins is not on. */
+  let ferretLogin: string | undefined;
+  let logins: LoginsApi | undefined;
   let heldRead: { entered: () => void; release: Promise<void> } | undefined;
   const stopping: (() => void | Promise<void>)[] = [];
   let redactionFails = false;
@@ -191,6 +195,10 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
         if (stateWriteBreaks && def.name !== 'rollouts') throw new Error('the state cannot be written');
         state.set(stateKey(def, name), structuredClone(value));
       },
+      version: async (def: { name: string }, name?: string) => {
+        const held = state.get(stateKey(def, name));
+        return held === undefined ? undefined : { size: JSON.stringify(held).length };
+      },
     },
     config: {
       file: () => ({ permissionMode, searchPaths: [] }),
@@ -263,9 +271,16 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
       manifest,
       kernel,
       uses: {
-        ferrets: { current: () => ({ get: async () => ({ state: live ? 'working' : 'stopped' }) }) },
+        logins: { current: () => logins },
+        ferrets: {
+          current: () => ({ get: async () => ({ state: live ? 'working' : 'stopped', login: ferretLogin }) }),
+        },
         runtimes: {
-          current: () => ({ catalog: async () => [{ id: 'runtime', channel: { resolved: launchChannel } }] }),
+          current: () => ({
+            catalog: async () => [
+              { id: 'runtime', name: 'runtime', credential: { id: 'account' }, channel: { resolved: launchChannel } },
+            ],
+          }),
         },
       },
     } as never);
@@ -304,6 +319,11 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
     },
     live: (value: boolean) => {
       live = value;
+    },
+    /** Logins is on with these, and Ferrets says the ferret is on this one. */
+    onLogin: (login: string | undefined, api: LoginsApi) => {
+      ferretLogin = login;
+      logins = api;
     },
     channel: (channel: 'typed' | 'protocol') => {
       launchChannel = channel;

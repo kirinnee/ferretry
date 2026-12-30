@@ -585,8 +585,10 @@ test('a message the runner held and let go unsent is proven not sent at the next
   const held = { fate: 'queued', queueProof: 'pane' } as const;
   w.rows.set('a', row('a', held));
   w.rows.set('b', row('b', held));
-  // Only accepted: whatever a runner says, nothing shows it was ever in its queue.
+  // Taken by the runner at once, so the row never said "queued": the runner's word counts all the same.
   w.rows.set('c', row('c'));
+  // Nothing was typed for this one yet: it is the queue's own to type, and no runner is asked about it.
+  w.rows.set('d', row('d', { untyped: true }));
   w.reading({ readable: true, inputs: [] });
   const asked: string[] = [];
   Object.assign(w.ports.terminal, {
@@ -597,12 +599,115 @@ test('a message the runner held and let go unsent is proven not sent at the next
     },
   });
   await w.tracker.check(id);
-  expect(asked).toEqual(['a', 'b']);
+  // A second reading in the same look asks again about the two it let go; the one nothing was typed for never comes up.
+  expect([...new Set(asked)].sort()).toEqual(['a', 'b', 'c']);
   expect(w.rows.get('a')).toMatchObject({ fate: 'timed_out', unaccountedReason: 'not_delivered' });
   expect(w.rows.get('b')?.fate).toBe('queued');
-  expect(w.rows.get('c')?.fate).toBe('accepted');
-  // All three are past their time and stand nowhere. The other two take the ordinary road.
-  expect(w.retyped).toEqual(['b', 'c']);
+  expect(w.rows.get('c')).toMatchObject({ fate: 'timed_out', unaccountedReason: 'not_delivered' });
+  // The two nobody let go take the ordinary road.
+  expect(w.retyped.sort()).toEqual(['b', 'd']);
+});
+
+test('the runner is asked before a proof that cannot tell yet: a message it let go unsent is not held for that proof', async () => {
+  const w = world(async () => ({
+    claimed: new Set(),
+    delivered: new Map([
+      ['a', null],
+      ['b', null],
+    ]),
+  }));
+  w.rows.set('a', row('a'));
+  w.rows.set('b', row('b'));
+  w.rows.set('tail', row('tail', { owner: 'tail' }));
+  Object.assign(w.ports.terminal, { neverSent: async (_id: string, sendId: string) => sendId === 'a' });
+  await w.tracker.check(id);
+  expect(w.rows.get('a')).toMatchObject({ fate: 'timed_out', unaccountedReason: 'not_delivered' });
+  expect(w.rows.get('b')?.fate).toBe('accepted');
+  expect(w.retyped).toEqual([]);
+});
+
+test('the same words sent again after a "not sent": the record is the new send\'s, and the old one stays not sent', async () => {
+  const w = world();
+  w.rows.set('old', row('old', { fate: 'timed_out', unaccountedReason: 'not_delivered', fateAt: at(1) }));
+  w.rows.set('new', row('new', { acceptedAt: at(2), attemptAt: at(2) }));
+  w.reading({ readable: true, inputs: [{ ...input, observedAt: at(3) }] });
+  await w.tracker.check(id);
+  expect(w.rows.get('new')?.fate).toBe('delivered');
+  expect(w.rows.get('old')).toMatchObject({ fate: 'timed_out', unaccountedReason: 'not_delivered' });
+  // The next look has nothing left to give the old one either.
+  await w.tracker.check(id);
+  expect(w.rows.get('old')?.fate).toBe('timed_out');
+});
+
+test('the same words typed twice, with a record each: both are delivered, whichever ended first', async () => {
+  const w = world();
+  w.rows.set('old', row('old', { fate: 'timed_out', unaccountedReason: 'not_delivered', fateAt: at(6_000) }));
+  w.rows.set('new', row('new', { acceptedAt: at(7_000), attemptAt: at(7_000) }));
+  w.now(9_000);
+  w.reading({
+    readable: true,
+    inputs: [
+      { ...input, proofKey: 'first-record', observedAt: at(1) },
+      { ...input, proofKey: 'second-record', observedAt: at(8_000) },
+    ],
+  });
+  await w.tracker.check(id);
+  expect(w.rows.get('old')).toMatchObject({ fate: 'delivered', evidence: { key: 'first-record' } });
+  expect(w.rows.get('new')).toMatchObject({ fate: 'delivered', evidence: { key: 'second-record' } });
+});
+
+test('a send that ended as not delivered is still found when its record can be read after all', async () => {
+  const w = world();
+  w.rows.set('old', row('old', { fate: 'timed_out', unaccountedReason: 'not_delivered', fateAt: at(1) }));
+  w.reading({ readable: true, inputs: [input] });
+  await w.tracker.check(id);
+  expect(w.rows.get('old')?.fate).toBe('delivered');
+});
+
+test('one its runner never sent takes no record at all, also while the send that follows it is still held', async () => {
+  const w = world();
+  w.rows.set('old', row('old', { fate: 'timed_out', unaccountedReason: 'not_delivered', fateAt: at(1) }));
+  w.rows.set('new', row('new', { acceptedAt: at(2), attemptAt: at(2), path: 'revive', held: true }));
+  w.reading({ readable: true, inputs: [{ ...input, observedAt: at(3) }] });
+  Object.assign(w.ports.terminal, { neverSent: async (_id: string, sendId: string) => sendId === 'old' });
+  await w.tracker.check(id);
+  expect(w.rows.get('old')?.fate).toBe('timed_out');
+  // The start is over: the new one is looked for, and the record is still there for it.
+  w.rows.set('new', { ...w.rows.get('new')!, held: undefined });
+  await w.tracker.check(id);
+  expect(w.rows.get('new')?.fate).toBe('delivered');
+  expect(w.rows.get('old')?.fate).toBe('timed_out');
+});
+
+test('words that reached the agent joined with an ended send still prove both, in the order they were sent', async () => {
+  const w = world();
+  w.rows.set(
+    'old',
+    row('old', {
+      fate: 'timed_out',
+      unaccountedReason: 'not_delivered',
+      message: 'hi',
+      matchText: 'hi',
+    }),
+  );
+  w.rows.set('new', row('new', { acceptedAt: at(2), attemptAt: at(2), message: 'hello', matchText: 'hello' }));
+  w.reading({ readable: true, inputs: [{ ...input, text: 'hihello', observedAt: at(3) }] });
+  await w.tracker.check(id);
+  expect(w.rows.get('old')?.fate).toBe('delivered');
+  expect(w.rows.get('new')?.fate).toBe('delivered');
+});
+
+test('a message with its proof is delivered, and no runner is asked about it', async () => {
+  const w = world(async () => ({
+    claimed: new Set(),
+    delivered: new Map([['a', { evidence, aliases: ['old-proof-key'] }]]),
+  }));
+  w.rows.set('a', row('a'));
+  const asked: string[] = [];
+  Object.assign(w.ports.terminal, { neverSent: async (_id: string, sendId: string) => asked.push(sendId) > 0 });
+  await w.tracker.check(id);
+  expect(w.rows.get('a')?.fate).toBe('delivered');
+  expect(asked).toEqual([]);
 });
 
 test('a revive whose final pane read fails remains uncertain and is never relaunched or retyped', async () => {

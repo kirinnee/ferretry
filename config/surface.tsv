@@ -1170,6 +1170,7 @@ flag	ps --all
 flag	ps --json
 flag	ps --label
 flag	ps --pack
+flag	ps --tag
 flag	ps -a
 flag	ps -l
 flag	purge --json
@@ -1383,6 +1384,7 @@ flag	runtime set --login
 flag	runtime set --profile
 flag	runtime set --yes
 flag	runtime set -y
+flag	runtime settle --pid
 flag	runtime show --json
 flag	runtimes --json
 flag	search --all
@@ -1546,6 +1548,15 @@ flag	stop orphan -r
 flag	stop orphan -y
 flag	stream --after
 flag	stream --json
+flag	tag add --json
+flag	tag add --session
+flag	tag add -s
+flag	tag ls --json
+flag	tag ls --session
+flag	tag ls -s
+flag	tag rm --json
+flag	tag rm --session
+flag	tag rm -s
 flag	task adopt --json
 flag	task adopt --reason
 flag	task adopt --session
@@ -1862,6 +1873,7 @@ flag	transcript --tail
 flag	transcript --through
 flag	tunnel --json
 flag	tunnel status --json
+flag	ul show --json
 flag	update --check
 flag	update --json
 flag	update --major
@@ -2163,6 +2175,7 @@ route	GET /v1/devices/:worker/:phone/stream
 route	GET /v1/devices/:worker/:phone/tree
 route	GET /v1/diagnostics/profile/:id
 route	GET /v1/doctor
+route	GET /v1/dora/tasks/:taskId
 route	GET /v1/events
 route	GET /v1/feed
 route	GET /v1/ferrets
@@ -2311,6 +2324,7 @@ route	GET /v1/onboarding/tools
 route	GET /v1/pack
 route	GET /v1/pack/inventory
 route	GET /v1/pack/routing/jobs/:jobId
+route	GET /v1/pair/asks
 route	GET /v1/pair/code/:pairingId
 route	GET /v1/pair/devices
 route	GET /v1/pair/identity
@@ -2444,6 +2458,7 @@ route	GET /v1/topics
 route	GET /v1/topics/:id
 route	GET /v1/topics/:id/previous
 route	GET /v1/tunnel
+route	GET /v1/ul/words/:kind/:id
 route	GET /v1/update-door
 route	GET /v1/usage
 route	GET /v1/usage/budgets
@@ -2475,6 +2490,7 @@ route	GET /v1/writing
 route	input_wait
 route	instructions
 route	lessons_suggest
+route	pair_ask
 route	PATCH /v1/:pluginId/*rest
 route	PATCH /v1/accounts/:id/factors/:factor
 route	PATCH /v1/daemon/update/settings
@@ -2747,6 +2763,7 @@ route	POST /v1/pack/recommend
 route	POST /v1/pack/routing/accept
 route	POST /v1/pack/routing/clean-up
 route	POST /v1/pack/routing/undo
+route	POST /v1/pair/asks/answer
 route	POST /v1/pair/code
 route	POST /v1/pair/redirect
 route	POST /v1/passkeys
@@ -2847,6 +2864,7 @@ route	POST /v1/runtimes/machine/tools/install
 route	POST /v1/runtimes/profiles/preview
 route	POST /v1/runtimes/proposals
 route	POST /v1/runtimes/proposals/:proposalId/apply
+route	POST /v1/runtimes/settle
 route	POST /v1/search/related
 route	POST /v1/secrets
 route	POST /v1/secrets/:name/keep
@@ -2966,6 +2984,7 @@ route	PUT /v1/secrets/:name/every-terminal
 route	PUT /v1/secrets/:name/limits
 route	PUT /v1/topics/:id
 route	PUT /v1/tunnel
+route	PUT /v1/ul/words/:kind/:id
 route	PUT /v1/web-search/setup
 route	PUT /v1/writing
 route	search_work
@@ -3420,6 +3439,7 @@ verb	runtime rename
 verb	runtime rm
 verb	runtime scan
 verb	runtime set
+verb	runtime settle
 verb	runtime show
 verb	runtimes
 verb	search
@@ -3463,6 +3483,9 @@ verb	stop children
 verb	stop label
 verb	stop orphan
 verb	stream
+verb	tag add
+verb	tag ls
+verb	tag rm
 verb	task adopt
 verb	task answer
 verb	task approve
@@ -3546,6 +3569,9 @@ verb	tunnel
 verb	tunnel off
 verb	tunnel on
 verb	tunnel status
+verb	ul remove
+verb	ul set
+verb	ul show
 verb	update
 verb	update check
 verb	usage

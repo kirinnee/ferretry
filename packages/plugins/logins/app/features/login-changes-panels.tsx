@@ -28,6 +28,63 @@ interface PanelProps {
   readonly reload: () => Promise<void>;
 }
 
+/**
+ * Where a signed-in login goes in place of its maker: a gateway a person stands behind. Only a login that may have one shows it. The
+ * sign-in itself is sent there, so that is said before Save.
+ */
+export function AddressEditor({ login, machineName, changes, reload }: PanelProps) {
+  const now = login.goesTo?.address ?? '';
+  const [address, setAddress] = useState(now);
+  if (login.goesTo === undefined) return null;
+  const wanted = address.trim();
+  const save = async (): Promise<void> => {
+    const result = await changes.apply({ kind: 'login.address', id: login.id, address: wanted === '' ? null : wanted });
+    if (result.kind === 'applied') await reload();
+  };
+  return (
+    <div className="flex flex-col gap-3" data-login-address="">
+      <div className="fy-lg-field">
+        <label htmlFor={`login-address-${login.id}`} className="text-ui font-semibold text-fg">
+          Address
+        </label>
+        <input
+          id={`login-address-${login.id}`}
+          className="kt-input"
+          autoComplete="off"
+          inputMode="url"
+          value={address}
+          placeholder="https://gateway.example"
+          onChange={event => setAddress(event.target.value)}
+        />
+        <span className="fy-lg-field__hint text-meta leading-base text-muted">
+          Only for a gateway. Empty: the login goes to its maker.
+        </span>
+      </div>
+      {wanted === '' || wanted === now ? null : (
+        <span className="text-meta leading-base text-warn" data-login-address-sends="">
+          Your sign-in itself is sent to this address, by a tool that already runs in your terminal, too. Use only one
+          you trust.
+        </span>
+      )}
+      {now === '' || wanted === now ? null : (
+        <span className="text-meta leading-base text-warn" data-login-address-old="">
+          A tool you started in a terminal may go on sending to the old address. Start it again.
+        </span>
+      )}
+      {wanted === now ? null : (
+        <ChangeApplyPanel
+          machineName={machineName}
+          authority={changes.authority}
+          busy={changes.busy}
+          refusal={changes.refusal}
+          submitLabel="Save address"
+          onSubmit={() => void save()}
+        />
+      )}
+    </div>
+  );
+}
+
 /** A label that tells logins with the same email apart. Only the person who chose it sees it. */
 export function LabelEditor({ login, machineName, changes, reload }: PanelProps) {
   const [label, setLabel] = useState(login.label ?? '');

@@ -36,6 +36,21 @@ function effectiveEnv(
   return { ...processEnv, ...layers.project, ...layers.local, ...layers.flag };
 }
 
+describe('a one-year token', () => {
+  const pinned = (more: object) =>
+    (JSON.parse(homeText({ ...base, parts: [], tokenLogin: true, ...more }).overlay) as { env: Record<string, string> })
+      .env;
+
+  test('is pinned to its maker, or to the address its login names, whatever a profile’s own pair says', () => {
+    const env = { ANTHROPIC_BASE_URL: 'https://profile.example', ANTHROPIC_AUTH_TOKEN: 'word' };
+    const settings = new Map([['own', { settings: { env } }]]);
+    expect(pinned({ settings }).ANTHROPIC_BASE_URL).toBe('https://api.anthropic.com');
+    expect(pinned({ settings }).ANTHROPIC_AUTH_TOKEN).toBe('');
+    const named = pinned({ settings, loginAddress: 'https://gateway.example' });
+    expect(named).toEqual({ ...pinned({}), ANTHROPIC_BASE_URL: 'https://gateway.example' });
+  });
+});
+
 describe('a login’s environment is not pinned in the launch overlay', () => {
   test('env and shell parts (the child environment) never reach overlay env, and the rest of the overlay is unchanged', () => {
     const plain = JSON.parse(homeText({ ...base, parts: [] }).overlay) as Record<string, unknown>;

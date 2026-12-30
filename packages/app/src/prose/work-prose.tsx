@@ -7,6 +7,7 @@ import {
 import { useViewPlace } from '../shell/view-place.tsx';
 import { PENDING_PROSE_ATTRIBUTE } from './pending-prose.ts';
 import { type ProseProps, type ProseTerm, ProseView } from './prose-view.tsx';
+import { useShownWords } from './shown-words.tsx';
 import { deviceHeights, heightKey, type RenderedHeights, textKey } from './rendered-height.ts';
 
 /**
@@ -80,6 +81,10 @@ export function WorkProse({
   readonly postProcessing?: ProseProps['postProcessing'];
 }) {
   const asks = illustrations !== undefined && illustrations !== false;
+  // THE WORDS OF WHAT THE PAGE SHOWS (`shown-words.tsx`), never for a text of strangers or a file: those may bring any words, and a meaning
+  // is the page's own voice. The page's own terms stand first.
+  const explained = useShownWords(terms);
+  const words = fileKey !== undefined || illustrations === 'diagrams' ? terms : explained;
   const inherited = useReferenceSurface();
   const daemon = useViewPlace()?.daemon;
   const surface = useMemo<ReferenceSurface>(() => {
@@ -106,7 +111,7 @@ export function WorkProse({
         <ReferenceSurfaceProvider surface={surface}>
           <ProseView
             className={`fy-work-prose min-w-0 max-w-full break-words ${className ?? ''}`.trim()}
-            {...(terms === undefined ? {} : { terms })}
+            {...(words === undefined ? {} : { terms: words })}
             {...(postProcessing === undefined ? {} : { postProcessing })}
             {...(fileKey === undefined ? {} : { fileKey })}
             {...(asks ? { illustrations } : {})}

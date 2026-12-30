@@ -1,7 +1,7 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import type { FerretId, FerretSummary } from '../../contract/index.ts';
-import { pinMarker } from '../lib/agent-pins/view.ts';
+import { type FerretMarks, ferretMarker } from '../lib/agent-pins/view.ts';
 import { FerretSyncSources } from '../lib/sync/sources.ts';
 import { hiddenFromLiveList } from './archive.ts';
 
@@ -22,19 +22,22 @@ export interface FerretSyncWiring {
   /** Its reading when the sources are built is the epoch: when the daemon began this history of its records. */
   readonly clock: Pick<Clock, 'nowMs' | 'after'>;
   /** The owner's pins (ferret id → when pinned), as `GET /v1/ferrets` stamps them. First asked when an object is first read. */
-  readonly pinnedAt: () => Promise<ReadonlyMap<string, string>>;
+  readonly pinnedAt: () => Promise<FerretMarks['pinned']>;
+  /** What a reader is told of each ferret's tags, as the same read stamps them. It never rejects: unreadable is none. */
+  readonly tags: () => Promise<FerretMarks['tags']>;
   /** A ferret on a machine that cannot be reached carries its link chip, as `GET /v1/ferrets` stamps it; every other summary comes back as it is. */
   readonly linkMark: (summary: FerretSummary) => FerretSummary;
   /** Told once when the pins cannot be read: the last good ones stay in force. */
   readonly warn: (message: string) => void;
 }
 
-/** The sources and the one change the registry does not carry: a pin (read the pins again, then say the ferret changed). */
+/** The sources and the one change the registry does not carry: a pin or a tag (read both again, then say the ferret changed). */
 export type PinnedFerretSyncSources = FerretSyncSources & { readonly pinChanged: (ferret: string) => void };
 
 /**
  * Ferrets' Device Sync objects over the registry: the live ones only, the same set `GET /v1/ferrets` lists, each with the
- * owner's pin stamped by the same marker `withPinned` uses (one way to stamp, identity kept per summary and pin).
+ * owner's pin and its tags stamped by the same marker `withPinned` uses (one way to stamp, identity kept per summary and mark).
+ * What is said of the pins below holds for the tags: they are read together.
  *
  * THE PINS ARE READ AT THE FIRST USE, and the kernel asks nothing of these objects until they are in (`ready`): not an empty
  * fleet, not a ferret that is "gone", so the first row a device gets after a start never says "not pinned" for a ferret that is.
@@ -43,8 +46,8 @@ export type PinnedFerretSyncSources = FerretSyncSources & { readonly pinChanged:
  */
 export function ferretSyncSources(wiring: FerretSyncWiring): PinnedFerretSyncSources {
   const live = (summary: FerretSummary): boolean => !hiddenFromLiveList(summary.state, wiring.isArchived(summary.id));
-  const mark = pinMarker();
-  let pins: ReadonlyMap<string, string> | undefined;
+  const mark = ferretMarker();
+  let pins: FerretMarks | undefined;
   let asked = 0;
   let current = 0;
   let warned = false;
@@ -56,13 +59,13 @@ export function ferretSyncSources(wiring: FerretSyncWiring): PinnedFerretSyncSou
   });
   let retryAfter = RETRY_FIRST_MS;
   const stamped = (summary: FerretSummary): FerretSummary =>
-    wiring.linkMark(mark(summary, pins ?? new Map()) as FerretSummary);
+    wiring.linkMark(pins === undefined ? summary : (mark(summary, pins) as FerretSummary));
   const load = (ferret?: string): void => {
     if (ferret !== undefined) waiting.add(ferret);
     asked += 1;
     const mine = asked;
-    void wiring.pinnedAt().then(
-      next => settle(mine, next),
+    void Promise.all([wiring.pinnedAt(), wiring.tags()]).then(
+      ([pinned, tags]) => settle(mine, { pinned, tags }),
       () => {
         if (pins === undefined) {
           // Never read yet: nothing is answered (the kernel waits on `ready`), and it is tried again, not settled on none.
@@ -83,7 +86,7 @@ export function ferretSyncSources(wiring: FerretSyncWiring): PinnedFerretSyncSou
       },
     );
   };
-  const settle = (mine: number, next: ReadonlyMap<string, string>): void => {
+  const settle = (mine: number, next: FerretMarks): void => {
     // A read that began before the one that answered last is older news.
     if (mine < current) return;
     current = mine;

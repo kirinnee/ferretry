@@ -9,6 +9,9 @@
     [
       {
         "available": true
+        "beside":
+          "leftOut": []
+          "place": "own-address"
         "defaultModel": "claude-opus-5-5"
         "displayName": "claude-golden"
         "home": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
@@ -97,172 +100,29 @@
       "path": "/fy/fleet/ids.json"
     }
     {
-      "kind": "directory"
-      "mode": 448
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
-    }
-    {
-      "kind": "directory"
-      "mode": 448
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
-    }
-    {
-      "keep":
-        [
-          "materialised.json"
-          "fixed.json"
-        ]
-      "kind": "prune-directory"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-      "recordedAs": ".fy"
-    }
-    {
-      "keep": []
-      "kind": "prune-directory"
-      "only":
-        [
-          "hooks"
-        ]
-      "ownLinksUnder": "/fy/fleet/assets"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "kind": "symlink"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/CLAUDE.md"
-      "source": "/fy/fleet/assets/components/instructions/main.md"
-      "unlessUnrecorded":
-        "key": "CLAUDE.md"
-        "ownLinksUnder": "/fy/fleet/assets"
-        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "kind": "directory"
-      "mode": 448
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
-    }
-    {
-      "kind": "symlink"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills/review"
-      "source": "/fy/fleet/assets/skills/review"
-      "unlessUnrecorded":
-        "key": "skills/review"
-        "ownLinksUnder": "/fy/fleet/assets"
-        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "keep":
-        [
-          "review"
-        ]
-      "kind": "prune-directory"
-      "ownLinksUnder": "/fy/fleet/assets/skills"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-      "recordedAs": "skills"
-    }
-    {
-      "format": "json"
-      "kind": "settings"
-      "layers":
-        [
-          {
-            "from": "inline"
-            "settings":
-              "statusLine":
-                "command": "'fy' statusline"
-                "type": "command"
-          }
-        ]
-      "mode": 384
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/settings.json"
-      "preserveExisting": true
-    }
-    {
-      "format": "json"
-      "kind": "settings"
-      "layers":
-        [
-          {
-            "from": "inline"
-            "settings":
-              "mcpServers":
-                "docs":
-                  "type": "http"
-                  "url": "https://docs.example.test/mcp"
-                "feed":
-                  "type": "sse"
-                  "url": "https://feed.example.test/sse"
-                "files":
-                  "args":
-                    [
-                      "server-files"
-                      "--root"
-                      "/srv/files"
-                    ]
-                  "command": "npx"
-                  "env":
-                    "FILES_MODE": "read"
-                    "FILES_TOKEN": "${FILES_TOKEN}"
-                  "type": "stdio"
-                "notes":
-                  "headers": "Authorization": "Bearer ${FY_MCP_NOTES_7866F28AAAFD7E54_TOKEN}"
-                  "type": "http"
-                  "url": "https://notes.example.test/mcp"
-          }
-        ]
-      "mode": 384
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.claude.json"
-      "preserveExisting": true
-      "priorMembers": "mcpServers": {}
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-      "replaceKeys":
-        [
-          "mcpServers"
-        ]
-    }
-    {
-      "content":
-        <<<
-          {
-            "permissions": {
-              "defaultMode": "bypassPermissions",
-              "deny": [
-                "Bash(pkill:*)",
-                "Bash(killall:*)"
-              ]
-            },
-            "remoteControlAtStartup": false,
-            "skipDangerousModePermissionPrompt": true
-          }
-
-        >>>
-      "kind": "file"
-      "mode": 384
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/fixed.json"
-      "unlessUnrecorded":
-        "byName": true
-        "key": ".fy/fixed.json"
-        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "content":
-        <<<
-          {"version":1,"entries":[".fy/fixed.json","CLAUDE.md","skills/review"]}
-
-        >>>
-      "kind": "file"
-      "mode": 384
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-      "recordsMaterialised": true
-    }
-    {
       "content":
         <<<
           #!/bin/sh
           # ferretry-managed — regenerated when this machine's runtimes change; edits are overwritten
           # runtime claude-golden 00000000-0000-4000-8000-00000000000a (claude)
+
+          # A login goes to one address. This process shows its home first, so that no line of its settings changes under it.
+          if [ "${FY_LAUNCH_HOME:-}" != "$$" ]; then export CLAUDE_CONFIG_DIR='/fy/fleet/homes/00000000-0000-4000-8000-00000000000a'; export FY_LAUNCH_HOME=$$; exec '/fy/fleet/bin/claude-golden' "$@"; fi
+          if [ -e '/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/settle-first' ]; then
+            (unset CLAUDE_CONFIG_DIR FY_URL FY_TOKEN FY_LAUNCH_HOME FY_LAUNCH_SETTLED; FY_HOME='/fy'; export FY_HOME; exec '/opt/ferretry/bin/fy' runtime settle 'claude-golden' --pid "$$")
+            case $? in
+              0) ;;
+              3)
+                [ "${FY_LAUNCH_SETTLED:-}" = "$$" ] || { export FY_LAUNCH_SETTLED=$$; exec '/fy/fleet/bin/claude-golden' "$@"; }
+                echo 'ferretry: claude-golden was not started: its settings changed twice while it started. Start it again.' >&2
+                exit 1 ;;
+              4) exit 1 ;;
+              *)
+                echo 'ferretry: claude-golden was not started: only Ferretry can say whether this login may go to the address in its settings, and it did not answer. Start Ferretry first, or start this one from Ferretry.' >&2
+                exit 1 ;;
+            esac
+          fi
+          unset FY_LAUNCH_HOME FY_LAUNCH_SETTLED
 
           if [ -z "${ANTHROPIC_API_KEY:-}" ]; then printf '%s\n' 'ferretry: ANTHROPIC_API_KEY is not set — this account takes it from Ferretry'\''s secret store (secret GOLDEN_KEY). Launch it through the daemon, or run: fy secret set GOLDEN_KEY' >&2; exit 1; fi
           if [ -z "${FILES_TOKEN:-}" ]; then printf '%s\n' 'ferretry: FILES_TOKEN is not set — this account takes it from Ferretry'\''s secret store (secret GOLDEN_FILES). Launch it through the daemon, or run: fy secret set GOLDEN_FILES' >&2; exit 1; fi
@@ -437,6 +297,174 @@
       "kind": "file"
       "mode": 493
       "path": "/fy/fleet/bin/claude-golden"
+    }
+    {
+      "kind": "directory"
+      "mode": 448
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
+    }
+    {
+      "kind": "directory"
+      "mode": 448
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
+    }
+    {
+      "keep":
+        [
+          "materialised.json"
+          "fixed.json"
+        ]
+      "kind": "prune-directory"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+      "recordedAs": ".fy"
+    }
+    {
+      "keep": []
+      "kind": "prune-directory"
+      "only":
+        [
+          "hooks"
+        ]
+      "ownLinksUnder": "/fy/fleet/assets"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "kind": "symlink"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/CLAUDE.md"
+      "source": "/fy/fleet/assets/components/instructions/main.md"
+      "unlessUnrecorded":
+        "key": "CLAUDE.md"
+        "ownLinksUnder": "/fy/fleet/assets"
+        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "kind": "directory"
+      "mode": 448
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
+    }
+    {
+      "kind": "symlink"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills/review"
+      "source": "/fy/fleet/assets/skills/review"
+      "unlessUnrecorded":
+        "key": "skills/review"
+        "ownLinksUnder": "/fy/fleet/assets"
+        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "keep":
+        [
+          "review"
+        ]
+      "kind": "prune-directory"
+      "ownLinksUnder": "/fy/fleet/assets/skills"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+      "recordedAs": "skills"
+    }
+    {
+      "format": "json"
+      "kind": "settings"
+      "layers":
+        [
+          {
+            "from": "inline"
+            "settings":
+              "statusLine":
+                "command": "'fy' statusline"
+                "type": "command"
+          }
+        ]
+      "mode": 384
+      "onePair":
+        "flags": []
+        "harness": "claude"
+        "home": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
+        "place": "own-address"
+        "wrapper": "/fy/fleet/bin/claude-golden"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/settings.json"
+      "preserveExisting": true
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "format": "json"
+      "kind": "settings"
+      "layers":
+        [
+          {
+            "from": "inline"
+            "settings":
+              "mcpServers":
+                "docs":
+                  "type": "http"
+                  "url": "https://docs.example.test/mcp"
+                "feed":
+                  "type": "sse"
+                  "url": "https://feed.example.test/sse"
+                "files":
+                  "args":
+                    [
+                      "server-files"
+                      "--root"
+                      "/srv/files"
+                    ]
+                  "command": "npx"
+                  "env":
+                    "FILES_MODE": "read"
+                    "FILES_TOKEN": "${FILES_TOKEN}"
+                  "type": "stdio"
+                "notes":
+                  "headers": "Authorization": "Bearer ${FY_MCP_NOTES_7866F28AAAFD7E54_TOKEN}"
+                  "type": "http"
+                  "url": "https://notes.example.test/mcp"
+          }
+        ]
+      "mode": 384
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.claude.json"
+      "preserveExisting": true
+      "priorMembers": "mcpServers": {}
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+      "replaceKeys":
+        [
+          "mcpServers"
+        ]
+    }
+    {
+      "content":
+        <<<
+          {
+            "permissions": {
+              "defaultMode": "bypassPermissions",
+              "deny": [
+                "Bash(pkill:*)",
+                "Bash(killall:*)"
+              ]
+            },
+            "remoteControlAtStartup": false,
+            "skipDangerousModePermissionPrompt": true
+          }
+
+        >>>
+      "kind": "file"
+      "mode": 384
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/fixed.json"
+      "unlessUnrecorded":
+        "byName": true
+        "key": ".fy/fixed.json"
+        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "content":
+        <<<
+          {"version":1,"entries":[".fy/fixed.json","CLAUDE.md","skills/review"]}
+
+        >>>
+      "kind": "file"
+      "mode": 384
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+      "recordsMaterialised": true
     }
     {
       "keep":

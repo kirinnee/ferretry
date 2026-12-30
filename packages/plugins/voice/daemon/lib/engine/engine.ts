@@ -100,6 +100,7 @@ export interface EngineParts {
     open(): Promise<KeywordPort | undefined>;
     lacking(): Promise<VoiceStopWords | undefined>;
     fetchAgain(): void;
+    leaveWithHearing(why?: LetGo): Promise<void>;
   };
   /** The native engine's voice detector on a speech thread of its own (`detector-engine.ts`): absent or failing, the engine's own thread detects as before. */
   readonly detector?: Pick<DetectorEngine, 'detect' | 'unload'>;
@@ -1281,16 +1282,22 @@ export class SpeechEngine implements VoiceEngineApi {
     this.thread = undefined;
     this.loadedAt = undefined;
     this.loading = undefined;
+    // The two beside it go with it, and the next load waits for them as well: the host, and what the models left in it, goes only with the last one.
+    const beside = [this.parts.detector?.unload(why), this.parts.keywords?.leaveWithHearing(why)];
     const ending = (async (): Promise<void> => {
       // A native engine is asked to free its models first: a thread that is only ended keeps them (see `collectNative`).
       if (thread !== undefined && native) await this.release(thread);
-      await Promise.all([thread?.terminate(why), google === undefined ? undefined : this.endGoogle(google, ask, why)]);
+      await Promise.all([
+        thread?.terminate(why),
+        google === undefined ? undefined : this.endGoogle(google, ask, why),
+        ...beside,
+      ]);
     })();
     // A child stuck in a call is not waited for: the next turn never pays for a call that will not come back (see `GoogleTurns`).
     if (ask && (google !== undefined || native)) this.retire(ending);
     // A load that is still under way cannot be ended here: it frees and ends itself when it lands, and the next one waits for that too.
     if (landing !== undefined) this.retire(this.atMost(landing));
-    await Promise.all([ending, ask ? before : undefined, this.parts.detector?.unload(why)]);
+    await Promise.all([ending, ask ? before : undefined]);
   }
 
   /** Holds the next load (and Remove) back until `ending` is through: a free or a landing, {@link RELEASE_WAIT} at most, and the end of its thread. */

@@ -1,5 +1,6 @@
 import { dirname, resolve } from 'node:path';
 import type { Area, ImportEdge } from '../gen/lib/imports.ts';
+import { acpFerretsDoorExemption } from './acp-ferrets-door-exemption.ts';
 import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
@@ -26,6 +27,7 @@ import { wardenWorktreeTrashExemption } from './warden-worktree-trash-exemption.
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
 import { packStartPrinterExemption } from './pack-start-printer-exemption.ts';
 import { queuedLaunchExemption } from './queued-launch-exemption.ts';
+import { ulRealAsksExemption } from './ul-real-asks-exemption.ts';
 import { usageArchivedExemption } from './usage-archived-exemption.ts';
 import { valueWindowExemption } from './value-window-exemption.ts';
 
@@ -456,12 +458,14 @@ const ROWS: readonly Row[] = [
   ({ edge }) => copilotDeliveryExemption(edge), // the eleventh exemption
   ({ edge }) => kiroLoginExemption(edge), // Kiro's launch SIT login
   ({ edge }) => acpSeamExemption(edge), // the fy acp slim root's seam
+  ({ edge }) => acpFerretsDoorExemption(edge), // the id of a message through Ferrets' real door to the real ACP runner
   ({ edge }) => mcpCodexRealExemption(edge), // MCP's real-Codex proof
   ({ edge }) => tailBrokenIdExemption(edge), // A broken transcript id through the real Claude translator, runtime and log writer
   ({ edge }) => durianSceneExemption(edge), // The shell's Durian build proofs read the one pin and the one Bun seam of Conversation
   ({ edge }) => tailFenceExemption(edge), // The Tail host fences its own harness homes with the kernel's pinner
   ({ edge }) => tailHostExemption(edge), // The Tail link's daemon end and the Tail host's own database, named in its own file
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half
+  ({ edge }) => ulRealAsksExemption(edge), // UL's one integration file over the real Asks
   ({ edge }) => wardenMoveApprovalExemption(edge), // One real Asks/Warden approval-race integration test
   ({ edge }) => wardenBootRecoveryExemption(edge), // Warden's boot handoff proof drives core's real boot job
   ({ edge }) => streamingRealRedactionExemption(edge), // Live replies' real-redaction test

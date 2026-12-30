@@ -110,7 +110,11 @@ describe('the composed catalogue and setup', () => {
     const world = await fleetWorld();
     const { kernel } = kernelOver(world);
     const needs = {
-      logins: { list: async () => ({ logins: [] }), environmentTemplates: async () => [] },
+      logins: {
+        list: async () => ({ logins: [] }),
+        environmentTemplates: async () => [],
+        signInKinds: async () => ({}),
+      },
       loginChanges: {},
       ferrets: { list: async () => [] },
     } as never;
@@ -126,7 +130,11 @@ describe('the composed catalogue and setup', () => {
     const depsOf = async (ferrets: object): Promise<FleetCatalogServiceDeps> => {
       const world = await fleetWorld();
       const needs = {
-        logins: { list: async () => ({ logins: [] }), environmentTemplates: async () => [] },
+        logins: {
+          list: async () => ({ logins: [] }),
+          environmentTemplates: async () => [],
+          signInKinds: async () => ({}),
+        },
         loginChanges: {},
         ferrets,
       } as never;
@@ -323,7 +331,11 @@ describe('the setup service knows which daemon it is (the copy bundle names its 
     const world = await fleetWorld();
     const { kernel } = kernelOver(world);
     const needs = {
-      logins: { list: async () => ({ logins: [] }), environmentTemplates: async () => [] },
+      logins: {
+        list: async () => ({ logins: [] }),
+        environmentTemplates: async () => [],
+        signInKinds: async () => ({}),
+      },
       loginChanges: {},
       ferrets: { list: async () => [] },
     } as never;

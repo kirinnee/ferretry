@@ -7,13 +7,14 @@ import {
   isSignInOrigin,
   type InputRequestField,
   type InputTarget,
+  type PageFacts,
   type SignInRun,
   type SignInRunAsk,
   type SignInSaveBody,
   type SignInSaveResult,
 } from '../../../contract/index.ts';
-import { matchedSignIns, suggestedNewAccount, type PlaceKey } from '../inputs/borrowed.ts';
-import { someoneElse } from '../inputs/saved-logins.ts';
+import { automaticKeysInOfferOrder, matchedSignIns, suggestedNewAccount, type PlaceKey } from '../inputs/borrowed.ts';
+import { someoneElse, type SavedListing } from '../inputs/saved-logins.ts';
 import { scriptedSince } from '../inputs/borrowed-grants.ts';
 import { InputRequestError } from '../inputs/errors.ts';
 import type { SetHost } from '../inputs/secret-set.ts';
@@ -30,7 +31,7 @@ import {
   type InputRequest,
 } from '../inputs/wire.ts';
 import { SignInHolder, type KeptAccount } from './holder.ts';
-import { boxIdsOf, fitOf, RUN_SENTENCES, VaultSignInRun, type RunSettle } from './run.ts';
+import { boxIdsOf, fitOf, RUN_SENTENCES, VaultSignInRun, type RunSaved, type RunSettle } from './run.ts';
 
 /**
  * THE SIGN-IN RUNS OF ONE INPUT SERVICE (docs/input-requests.md, "A sign-in is one request"): it opens a run when Browsers
@@ -57,6 +58,7 @@ export const OPEN_REFUSALS = {
   scripted: 'A page script ran on this site, so the sign-in was not started as one request.',
   noSharedProfile: 'This page is not on the machine’s shared browser profile, so the sign-in was not started.',
   savedHere: SIGN_IN_SAVED_HERE,
+  savedNotUsable: 'The saved account cannot sign in here, so the sign-in was not started as one request.',
   cannotLook: 'Ferretry could not look at the page, so the sign-in was not started.',
   cannotRecord: 'Ferretry could not record the request, so it did not ask the owner.',
 } as const;
@@ -66,10 +68,20 @@ const SAVE_SENTENCES = {
   nothing: 'Nothing was saved.',
   saved: 'Saved. Ferretry will ask you before it signs in with it.',
   failed: 'Ferretry could not save it, so nothing was saved.',
+  thereNow: 'An account of this name is there now, so nothing was saved.',
   noQuestion: 'There is no question about saving open now.',
 } as const;
 
 const NOT_ASKING = 'The sign-in is not asking for anything now. Look at the request again.';
+
+/** The saved account `sign_in` chose, as the Vault read it from the listing. */
+interface Chosen {
+  readonly signIn: string;
+  readonly account: string;
+  readonly label: string;
+  readonly username?: string;
+  readonly makesCode: boolean;
+}
 
 interface Active {
   run: VaultSignInRun;
@@ -81,12 +93,16 @@ interface Active {
   /** When the run ended as worked (ms): what the signed-in report says, since the Save question may stand a while after. */
   endedAt?: number;
   readonly sessionId: string;
+  /** The sign-in the saved account is offered for, when one is (its id): a press must name no other. */
+  signIn?: string;
   /** `frozen`: nothing typed yet, writes refused as under any card. `closed`: from the first typed value, every act refused. `open`: given back. */
   tab: 'frozen' | 'closed' | 'open';
   /** What the ferret reads while the tab is open to it and it must look or press (`yours`). */
   yours: string | undefined;
   /** Who pressed Send last, for the outcome the ferret reads. */
   by: InputActor | undefined;
+  /** Who ticked "Save for next time, if the sign-in works": the save is written down in this name. Set once, by the first card. */
+  ticked?: InputActor;
   /** The ferret was already told it worked (the Save question is still open), so the end does not tell it again. */
   told: boolean;
   scheduled: boolean;
@@ -163,9 +179,14 @@ export class SignInRuns {
     if (fitOf(ask.first, seen.facts) !== 'fits') return err(OPEN_REFUSALS.notTyped);
     const listing = await deps.logins.listing().catch(() => undefined);
     // Fails closed: a store that cannot tell is a store that may hold an account for this place.
-    if (listing === undefined || matchedSignIns(hostKey as PlaceKey, listing.signIns).length > 0)
+    if (listing === undefined) return err(OPEN_REFUSALS.savedHere);
+    // `sign_in` chose ONE saved account (Ask first) and the owner's one press signs in with it; the Vault checks it by its own
+    // listing. Without that choice, a saved account that signs in here means today's way.
+    const chosen = ask.signIn === undefined ? undefined : this.#chosen(listing, ask.signIn, hostKey);
+    if (ask.signIn !== undefined && chosen === undefined) return err(OPEN_REFUSALS.savedNotUsable);
+    if (ask.signIn === undefined && matchedSignIns(hostKey as PlaceKey, listing.signIns).length > 0)
       return err(OPEN_REFUSALS.savedHere);
-    return ok(await this.#raise(sessionId, ask, seen.facts.pageLifetime ?? '', now));
+    return ok(await this.#raise(sessionId, ask, seen.facts.pageLifetime ?? '', now, chosen));
   }
 
   /** Whether a page script ever ran on `origin`'s site, or one runs now. Asked at the start and at every step. */
@@ -180,7 +201,78 @@ export class SignInRuns {
     }
   }
 
-  async #raise(sessionId: string, ask: SignInRunAsk, lifetime: string, now: number): Promise<SignInRun> {
+  /**
+   * The saved account a press may sign in with: the sign-in is a PASSWORD sign-in on a page, not through another account, it matches
+   * the host the sign-in begins at, and the account holds a password. `undefined`: not all true. Read from the listing every time.
+   */
+  #chosen(listing: SavedListing, signInId: string, hostKey: string): Chosen | undefined {
+    const signIn = listing.signIns.find(each => each.id === signInId);
+    if (signIn === undefined || signIn.place.kind !== 'site' || signIn.method.kind !== 'password') return undefined;
+    if (signIn.method.via !== undefined || signIn.via !== undefined) return undefined;
+    if (matchedSignIns(hostKey as PlaceKey, [signIn]).length === 0) return undefined;
+    const account = listing.accounts.find(each => each.id === signIn.account);
+    if (account === undefined || !account.fields.password) return undefined;
+    return {
+      signIn: signIn.id,
+      account: account.id,
+      label: account.label,
+      ...(account.username === undefined ? {} : { username: account.username }),
+      makesCode: automaticKeysInOfferOrder(account.factors).length > 0,
+    };
+  }
+
+  /** The saved account of a run, with every call reading the account AGAIN: removed, or no longer signing in there, is "gone". */
+  #savedOf(chosen: Chosen, active: Active): RunSaved {
+    const { deps } = this.host;
+    const still = async (origin: string): Promise<Chosen | undefined> => {
+      const listing = await deps.logins?.listing().catch(() => undefined);
+      return listing === undefined
+        ? undefined
+        : this.#chosen(listing, chosen.signIn, new URL(origin).host.toLowerCase());
+    };
+    return {
+      offer: {
+        entry: chosen.account,
+        label: chosen.label,
+        ...(chosen.username === undefined ? {} : { username: chosen.username }),
+        makesCode: chosen.makesCode,
+      },
+      signIn: chosen.signIn,
+      usable: async origin => (await still(origin))?.account === chosen.account,
+      fill: async (role, origin) => {
+        const mine = await still(origin);
+        if (mine === undefined || mine.account !== chosen.account) return 'gone';
+        if (role === 'code' && !mine.makesCode) return 'none';
+        const text = await deps.logins
+          ?.fill(chosen.account as never, role === 'code' ? 'totp' : role, deps.clock.now())
+          .catch(() => undefined);
+        // A value that is not one line, or empty, is never typed: the account is treated as not usable.
+        const problem = text === undefined ? 'none' : inputValueProblem(text, role === 'password' ? 'secret' : 'plain');
+        return text === undefined || problem !== undefined ? 'gone' : { text };
+      },
+      shown: async forms => await this.#formsShown(forms, each => each.id === chosen.signIn),
+      signedIn: async hosts => {
+        for (const host of hosts)
+          await deps.logins
+            ?.signedIn?.({
+              account: chosen.account as never,
+              page: active.page,
+              lifetime: active.lifetime,
+              host,
+              at: new Date(deps.clock.now()).toISOString(),
+            })
+            .catch(() => undefined);
+      },
+    };
+  }
+
+  async #raise(
+    sessionId: string,
+    ask: SignInRunAsk,
+    lifetime: string,
+    now: number,
+    chosen: Chosen | undefined,
+  ): Promise<SignInRun> {
     const { host } = this;
     const { deps } = host;
     const requestId = deps.ids.requestId();
@@ -239,6 +331,7 @@ export class SignInRuns {
       lifetime,
       sessionId,
       tab: 'frozen',
+      ...(chosen === undefined ? {} : { signIn: chosen.signIn }),
       yours: undefined,
       by: undefined,
       told: false,
@@ -272,6 +365,18 @@ export class SignInRuns {
           ]),
         scripted: origin => this.#scriptedAt(origin),
       },
+      ...(chosen === undefined ? {} : { saved: this.#savedOf(chosen, active) }),
+      // The save the mark asks for is the Save answer's own `#keep`, run by the holder with the values.
+      keeper: {
+        taken: async (username, origin) =>
+          this.#signsInAt(await deps.logins?.listing().catch(() => undefined), new URL(origin).host, username),
+        // Written down in the name of whoever ticked, not of whoever pressed last (an email code may come from another device).
+        save: async account => {
+          return (
+            await this.#keep(active, account, { choice: 'save' }, active.ticked ?? active.by ?? { kind: 'host' }, true)
+          ).saved;
+        },
+      },
       // The way of a site is Accounts' (`input.saved`): none kept, or a provider without it, is simply no way.
       ways: {
         get: async start => await deps.logins?.way?.(start),
@@ -280,6 +385,7 @@ export class SignInRuns {
       board: {
         show: async view => {
           held.request = this.#shown(held.request, view);
+          host.moved();
           await host.journal(held.request, 'requested').catch(() => undefined);
         },
         settle: async (end, final) => await this.#settle(active, end, final),
@@ -308,6 +414,8 @@ export class SignInRuns {
     this.#active.set(requestId, active);
     host.held.set(requestId, held);
     host.noteRaise(sessionId, now);
+    // Now, not at the ask: the ask was announced before the list held this request, so a page that read then found nothing.
+    host.moved();
     await host.record(request, 'input.requested', { kind: 'agent' }, host.auditOf(request));
     // Nobody types for 15 minutes: the run ends. (Once a value is held, its own end is the holder's, scheduled at the first press.)
     void deps.timers
@@ -330,7 +438,7 @@ export class SignInRuns {
   async deliver(held: Held, body: InputDeliverBody, by: InputActor): Promise<InputDeliverResult> {
     const active = this.#active.get(held.request.id);
     if (active === undefined) throw new InputRequestError('gone', 'the sign-in has ended', INPUT_ERROR_CODES.gone);
-    if (body.padded !== undefined || body.entry !== undefined || body.sealed === true || body.save !== undefined)
+    if (body.padded !== undefined || body.sealed === true || body.save !== undefined)
       throw new InputRequestError('bad_request', 'this request takes only the values it asks for');
     if (body.observedDigest !== held.request.observedDigest)
       throw new InputRequestError(
@@ -338,6 +446,7 @@ export class SignInRuns {
         'the sign-in moved on; look at the request again and press Send',
         INPUT_ERROR_CODES.targetRebound,
       );
+    if (body.entry !== undefined) return await this.#pressSaved(active, held, body, by);
     const typed = new Map<string, string>();
     for (const each of body.fields ?? []) {
       const field = held.request.fields.find(candidate => candidate.id === each.field);
@@ -348,14 +457,44 @@ export class SignInRuns {
       if (problem !== undefined) throw new InputRequestError('bad_request', problem);
       typed.set(field.id, value);
     }
-    const taken = active.run.answer(typed);
+    const taken = active.run.answer(typed, body.keepIfWorked === true);
+    if (taken === 'bad_mark')
+      throw new InputRequestError('bad_request', 'only the request that asks every box at once takes this mark');
     if (taken === 'not_asked') throw new InputRequestError('conflict', NOT_ASKING);
     if (taken === 'wrong_boxes')
       throw new InputRequestError('bad_request', 'send exactly the values the request asks for');
     if (taken === 'wrong_length')
       throw new InputRequestError('bad_request', `The site asks for ${String(active.run.codeLength)} digits.`);
     active.by = by;
+    if (body.keepIfWorked === true) active.ticked ??= by;
     this.#scheduleEnd(active);
+    await active.run.shown();
+    return { id: held.request.id, deliveryId: body.deliveryId, state: 'pending', submitted: false };
+  }
+
+  /**
+   * THE OWNER'S ONE PRESS ON THE SAVED ACCOUNT: `entry` alone, the account the request offers, no value. Nothing is read here; the run
+   * reads each value at its own step. A press with boxes, a mark or another account takes nothing.
+   */
+  async #pressSaved(active: Active, held: Held, body: InputDeliverBody, by: InputActor): Promise<InputDeliverResult> {
+    if (
+      (body.fields?.length ?? 0) > 0 ||
+      body.keepIfWorked !== undefined ||
+      (body.signIn !== undefined && body.signIn !== active.signIn)
+    )
+      throw new InputRequestError('bad_request', 'the saved account is pressed alone, with no value');
+    const taken = active.run.pressSaved(body.entry as string);
+    if (taken === 'not_asked') throw new InputRequestError('conflict', NOT_ASKING);
+    if (taken === 'wrong_entry') throw new InputRequestError('bad_request', 'this request does not offer that account');
+    active.by = by;
+    // Nothing is held yet, so the holder's own end is not scheduled: the sign-in ends 15 minutes after this press at the latest.
+    if (!active.scheduled) {
+      active.scheduled = true;
+      void this.host.deps.timers
+        .after(SIGN_IN_HOLD_SECONDS * 1000)
+        .then(async () => await active.run.abort('time'))
+        .catch(() => undefined);
+    }
     await active.run.shown();
     return { id: held.request.id, deliveryId: body.deliveryId, state: 'pending', submitted: false };
   }
@@ -380,7 +519,11 @@ export class SignInRuns {
    */
   async save(sessionId: string, requestId: string, body: SignInSaveBody, by: InputActor): Promise<SignInSaveResult> {
     const active = this.#active.get(requestId);
-    if (active === undefined || active.sessionId !== sessionId || !active.run.saving)
+    const failed = active?.run.failedSave === true;
+    // A save the tick asked for that did not work is no question: only "Not now" closes it.
+    if (active === undefined || active.sessionId !== sessionId || !(active.run.saving || failed))
+      throw new InputRequestError('conflict', SAVE_SENTENCES.noQuestion, INPUT_ERROR_CODES.gone);
+    if (failed && body.choice === 'save')
       throw new InputRequestError('conflict', SAVE_SENTENCES.noQuestion, INPUT_ERROR_CODES.gone);
     // Where a code comes from is said once and kept with the way, whether or not the account is saved.
     if (body.codeFrom !== undefined) await active.run.chooseCodeFrom(body.codeFrom);
@@ -396,6 +539,44 @@ export class SignInRuns {
   }
 
   /**
+   * Whether an account already signs in at `here`: one of this username, or ANY when no username was typed (a site that knows the
+   * name asks the password alone, and a nameless save would sit beside it). A listing that cannot be read counts as one there.
+   */
+  #signsInAt(listing: SavedListing | undefined, here: string, username: string | undefined): boolean {
+    if (listing === undefined) return true;
+    if (username !== undefined) return this.#accountAt(listing, here, username) !== undefined;
+    return listing.signIns.some(each => matchedSignIns(here as PlaceKey, [each]).length > 0);
+  }
+
+  /** The account of this username that already signs in at `here` (a host), if any: what the Save answer would update. */
+  #accountAt(listing: SavedListing | undefined, here: string, username: string | undefined) {
+    if (listing === undefined || username === undefined) return undefined;
+    const signedInHere = listing.signIns.filter(each => matchedSignIns(here as PlaceKey, [each]).length > 0);
+    return listing.accounts.find(
+      each => signedInHere.some(place => place.account === each.id) && !someoneElse(username, each),
+    );
+  }
+
+  /**
+   * THE RUN WORKED (W1-12c): each form it typed into is kept in the history of the sign-in that covers its address, as shown, so a
+   * standing rule does not ask for that form's picture again. A form at an address the sign-in does not cover keeps nothing.
+   */
+  async #formsShown(
+    forms: readonly PageFacts[],
+    wanted: (each: SavedListing['signIns'][number]) => boolean,
+  ): Promise<void> {
+    const { deps } = this.host;
+    if (deps.observer === undefined || forms.length === 0) return;
+    const listing = await deps.logins?.listing().catch(() => undefined);
+    if (listing === undefined) return;
+    for (const form of forms) {
+      const key = new URL(form.origin).host.toLowerCase() as PlaceKey;
+      for (const signIn of matchedSignIns(key, listing.signIns.filter(wanted)))
+        await deps.observer.shown(signIn.id, form, undefined).catch(() => undefined);
+    }
+  }
+
+  /**
    * Keeps the account: a NEW one, or an UPDATE of the one with this username that already signs in at the password's address.
    * The account signs in at the password's address. It signs in at the username's address too ONLY when the run was told every
    * address is one site (a second `update` that adds the place and no value): a name typed at a shop must not make a
@@ -403,7 +584,13 @@ export class SignInRuns {
    * password's address, so no second place is added. The store matches by host and port; the scheme is not part of what it
    * keeps (https, or http on this machine only).
    */
-  async #keep(active: Active, account: KeptAccount, body: SignInSaveBody, by: InputActor): Promise<SignInSaveResult> {
+  async #keep(
+    active: Active,
+    account: KeptAccount,
+    body: SignInSaveBody,
+    by: InputActor,
+    onlyNew = false,
+  ): Promise<SignInSaveResult> {
     const { deps } = this.host;
     const failed: SignInSaveResult = { saved: false, sentence: SAVE_SENTENCES.failed };
     const logins = deps.logins;
@@ -412,13 +599,9 @@ export class SignInRuns {
     if (listing === undefined) return failed;
     const here = new URL(account.password.origin).host;
     const username = account.username?.value;
-    const signedInHere = listing.signIns.filter(each => matchedSignIns(here as PlaceKey, [each]).length > 0);
-    const existing =
-      username === undefined
-        ? undefined
-        : listing.accounts.find(
-            each => signedInHere.some(place => place.account === each.id) && !someoneElse(username, each),
-          );
+    const existing = this.#accountAt(listing, here, username);
+    // The mark makes a NEW account or nothing: one that came in since the question was skipped is never changed.
+    if (onlyNew && existing !== undefined) return { saved: false, sentence: SAVE_SENTENCES.thereNow };
     const id = existing?.id ?? suggestedNewAccount(here, username, new Set(listing.accounts.map(each => each.id))).id;
     const label = existing?.label ?? body.name ?? suggestedNewAccount(here, username, new Set()).label;
     const mode = existing === undefined ? 'new' : 'update';
@@ -441,6 +624,7 @@ export class SignInRuns {
         .saved({ sessionId: active.sessionId, requestId: active.held.request.id, actor: by, entry: id, field })
         .catch(() => undefined);
     }
+    await this.#formsShown(active.run.typedForms(), each => (each.account as string) === id);
     // The run proved the page is signed in; the account is saved, so Accounts learns it for every host the save covers.
     if (active.endedAt !== undefined)
       for (const covered of onlyHere || nameHere === undefined || nameHere === here ? [here] : [here, nameHere])
@@ -499,6 +683,7 @@ export class SignInRuns {
       by: InputActor | undefined,
       sentence: string | undefined,
       told: boolean,
+      saved?: { readonly entry: string; readonly signIn: string },
     ): Promise<void> => {
       if (sentence !== undefined) this.#sentences.set(request.id, sentence);
       this.#active.delete(request.id);
@@ -509,6 +694,7 @@ export class SignInRuns {
         closeCard: true,
         tellAgent: false,
         submitted: state === 'delivered',
+        ...(saved === undefined ? {} : { entry: saved.entry as never, signIn: saved.signIn as never }),
       });
       if (!told && sentence !== undefined) await tell(`${id}: ${sentence}`);
     };
@@ -526,7 +712,7 @@ export class SignInRuns {
         await tell(`${id} was answered and the sign-in on ${page} worked. Read the page to continue.`);
         return;
       }
-      await finish('delivered', undefined, active.by, undefined, active.told);
+      await finish('delivered', undefined, active.by, undefined, active.told, end.saved);
       if (!active.told) await tell(`${id} was answered and the sign-in on ${page} worked. Read the page to continue.`);
       return;
     }

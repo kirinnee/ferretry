@@ -152,4 +152,41 @@ describe('PairPhoneSheet', () => {
     // The surface — and with it any code on screen — is gone the moment the sheet is dismissed.
     expect(document.querySelector('[data-pair-phone-body]')).toBeNull();
   });
+
+  it('A11 opened for a second ask, the screen is a new one: the rights picked for the first never carry over', async () => {
+    const FIRST = { id: 'ask1', name: 'anna’s phone', askedRights: 'full' } as const;
+    const SECOND = { id: 'ask2', name: 'the old tablet', askedRights: 'limited' } as const;
+    function AskHost() {
+      const [ask, setAsk] = useState<typeof FIRST | typeof SECOND>(FIRST);
+      return (
+        <>
+          <button data-next-ask="" onClick={() => setAsk(SECOND)} type="button">
+            next
+          </button>
+          <PairPhoneSheet
+            ask={ask}
+            connection={connection(ALPHA)}
+            createClient={pairingClient}
+            machineName="studio"
+            now={() => Date.parse('2026-01-01T00:00:00.000Z')}
+            onClose={() => undefined}
+            open
+            presentation="dialog"
+          />
+        </>
+      );
+    }
+    view = await mount(<AskHost />);
+    await settle();
+    const radio = (value: string) =>
+      must(document.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`), `the ${value} choice`);
+    expect(radio('limited').checked).toBe(true);
+    await interact(() => radio('full').click());
+    expect(radio('full').checked).toBe(true);
+    await interact(() => must(document.querySelector<HTMLButtonElement>('[data-next-ask]'), 'next').click());
+    await settle();
+    expect(radio('limited').checked).toBe(true);
+    expect(document.querySelector('[data-pair-ask-note]')?.textContent).toContain('the old tablet');
+    expect(document.querySelector('[data-pair-code]')).toBeNull();
+  });
 });

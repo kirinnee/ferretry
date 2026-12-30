@@ -78,6 +78,7 @@ import {
 } from './lib/usage/index.ts';
 import { buildContext } from './routes/context.ts';
 import { buildTime } from './routes/time.ts';
+import { helpersUnder } from './lib/time/between.ts';
 import { indexedPacks } from './lib/context/indexed-packs.ts';
 import { performanceHandlers } from './routes/performance.ts';
 import { systemHandler } from './routes/system.ts';
@@ -753,6 +754,13 @@ export default implementDaemon(manifest, {
             return spentToday(read.rows, request, read.now, row => ingestion.highestCostOf(row));
           },
           sessionSpend: context.sessionSpend,
+          timeBetween: async requests => await time.between.read(requests),
+          helpersUnder: async (ferrets, window) =>
+            helpersUnder(
+              ferrets,
+              [...opened.store.rows().map(({ raw }) => raw), ...(await needs.ferrets.list())],
+              window,
+            ),
           pricing: async () => await pricing.view(),
           patchPricing: async patch => await pricing.patch(patch),
           previewPricing: async request => await pricing.preview(request),

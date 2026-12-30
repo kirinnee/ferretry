@@ -279,6 +279,8 @@ const PIECE_LEDGER: Readonly<Record<string, string>> = {
   'packages/core/ferrets/daemon/lib/session/filesystem/redacted-file.ts':
     'the Files page: file bodies, own reading (hide)',
   'packages/core/kernel/host/config/check.ts': 'the write rule: refuses a file that holds a raw secret',
+  'packages/core/kernel/host/config/ferret-ask-settings.ts':
+    'a ferret’s ask: refuses a long text that holds a secret (each of its lines is judged as a setting too)',
   'packages/core/kernel/host/config/held-requests.ts':
     'registered: a held sentence (asks hiddenValue besides the line rule)',
   'packages/core/kernel/host/config/held-for-agents.ts':

@@ -4,9 +4,11 @@ import {
   deviceHeights,
   heightKey,
   PENDING_PROSE_ATTRIBUTE,
+  PROSE_WORDS_HOOK,
   provideToShell,
   registerComposerQuoteTarget,
   setForegroundPinScope,
+  ShownTextProvider,
 } from '@ferretry/app';
 import {
   ensureDom,
@@ -26,6 +28,7 @@ import { type ReactElement, type ReactNode, useState } from 'react';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
+import { ApprovedProse } from '../../../app/views/prose.tsx';
 import { boardTask, fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
 
 ensureDom();
@@ -95,7 +98,7 @@ const shell = (child: ReactNode, daemon: string, provided: boolean): ReactElemen
     surfaces,
     standing: () => ({ state: 'allowed' }),
     subscribe: () => () => undefined,
-    appHook: () => undefined,
+    appHook: (_daemon: string, name: string): unknown => hooks[name],
   };
   return (
     <ShellContext.Provider value={{ runtime, plan: { panels: () => [], named: () => undefined } } as never}>
@@ -104,6 +107,8 @@ const shell = (child: ReactNode, daemon: string, provided: boolean): ReactElemen
   );
 };
 
+/** The app hooks some plugin gives on this machine in a test (by name). */
+let hooks: Record<string, unknown> = {};
 let view: Mounted | null = null;
 let restore: () => void = () => undefined;
 /** What the daemon serves for the task now, and the store the open detail reads it through. */
@@ -113,6 +118,7 @@ afterEach(async () => {
   await view?.unmount();
   view = null;
   gate.held = false;
+  hooks = {};
   restore();
 });
 
@@ -135,6 +141,7 @@ const freshStorage = (): Map<string, string> => {
   return data;
 };
 
+let closes = 0;
 const detail = async (task: ReturnType<typeof boardTask>, daemon: string, provided = false): Promise<HTMLElement> => {
   served = task;
   const store = new DaemonBoardStore(fakePort({ card: async () => ({ card: served }) }), fakeEnvironment());
@@ -145,7 +152,9 @@ const detail = async (task: ReturnType<typeof boardTask>, daemon: string, provid
         machine={{ connection: laptop, name: 'Laptop' }}
         names={ferretNamer(new Map())}
         now={0}
-        onClose={() => undefined}
+        onClose={() => {
+          closes += 1;
+        }}
         onNavigate={() => undefined}
         projectName={id => id}
         store={store}
@@ -338,5 +347,80 @@ describe('a term the reader is on survives a task refresh', () => {
     } finally {
       other.remove();
     }
+  });
+});
+
+describe('Escape on a task page', () => {
+  it('closes the meaning of a word that stands open first, and the page with the next one', async () => {
+    freshStorage();
+    closes = 0;
+    const root = await detail(boardTask('F1', { brief: 'Upgrade the cache.' }), 'garden');
+    const page = root.querySelector('article.fy-board-detail');
+    const word = document.createElement('button');
+    word.setAttribute('aria-haspopup', 'dialog');
+    word.setAttribute('aria-expanded', 'true');
+    page?.append(word);
+    const press = () =>
+      interact(() =>
+        word.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })),
+      );
+    await press();
+    expect(closes).toBe(0);
+    word.setAttribute('aria-expanded', 'false');
+    await press();
+    expect(closes).toBe(1);
+  });
+});
+
+describe('the words that explain a task’s texts come from the place that keeps them, behind the task’s own', () => {
+  const termsIn = (root: ParentNode): (string | null)[] =>
+    [...root.querySelectorAll('section[data-terms]')].map(item => item.getAttribute('data-terms'));
+  const OWN = [{ term: 'Lane', meaning: 'A column of the board.' }];
+  // The same list every time, as the plugin gives it while nothing changed (a new one each time would never settle).
+  const WORDS = [{ term: 'cache', meaning: 'work kept for later', from: 'From the project' }];
+
+  it('asks once for the task it shows, and its own terms stand first in every text', async () => {
+    freshStorage();
+    const asked: unknown[] = [];
+    hooks = {
+      [PROSE_WORDS_HOOK]: {
+        read: () => WORDS,
+        watch: (shown: unknown) => {
+          asked.push(shown);
+          return () => undefined;
+        },
+      },
+    };
+    const root = await detail(boardTask('F1', { brief: 'Upgrade the cache.', terms: OWN }), 'garden', true);
+    expect(asked).toEqual([{ task: 'F1' }]);
+    const seen = termsIn(root);
+    expect(seen).toContain('Lane,cache');
+    expect(seen).not.toContain('Lane');
+  });
+
+  it('says no word of the place that keeps them in an approved plan: only the task’s own terms stand there', async () => {
+    freshStorage();
+    hooks = {
+      [PROSE_WORDS_HOOK]: { read: () => WORDS, watch: () => () => undefined },
+    };
+    view = await mount(
+      shell(
+        <ShownTextProvider shown={{ task: 'F1' }}>
+          <ApprovedProse terms={OWN} text="Upgrade the cache." />
+        </ShownTextProvider>,
+        'garden',
+        true,
+      ),
+    );
+    await flush();
+    expect(termsIn(view.container)).toEqual(['Lane']);
+  });
+
+  it('asks nothing and draws only the task’s own terms where no plugin gives words', async () => {
+    freshStorage();
+    const root = await detail(boardTask('F1', { brief: 'Upgrade the cache.', terms: OWN }), 'garden', true);
+    const seen = termsIn(root);
+    expect(seen).toContain('Lane');
+    expect(seen).not.toContain('Lane,cache');
   });
 });

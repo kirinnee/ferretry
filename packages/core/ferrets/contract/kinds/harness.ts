@@ -656,8 +656,12 @@ export interface Harness extends HarnessBackground {
    * already have been accepted, so the message may still land and must NEVER be typed or handed again: Ferrets answers
    * it as an unconfirmed delivery. Total: never throws, and never carries the message back in any answer or log. Absent
    * (Claude Code): every message is typed.
+   *
+   * `sendId` is the send this message belongs to, when it came with one. A harness that holds a handed message back for
+   * itself may keep it, so a message it lets go unsent (an agent that ended first) can be told apart from one that may have
+   * arrived (`Runner.neverSent`). A harness that does not hold anything ignores it.
    */
-  inject?(ferret: FerretId, text: string): Promise<'handed' | 'unavailable' | 'uncertain'>;
+  inject?(ferret: FerretId, text: string, sendId?: string): Promise<'handed' | 'unavailable' | 'uncertain'>;
   /**
    * The same send path as inject, retaining the harness's proof key for the Tail ledger. Codex uses its per-message
    * client id, so a queued message can be proved when its own UserMessage appears in the rollout. Never types.

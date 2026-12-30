@@ -52,6 +52,7 @@ import {
   CardSwitch,
   AutoMoveControl,
   DisableControl,
+  AddressEditor,
   LabelEditor,
   RemoveZone,
   SignOutZone,
@@ -382,6 +383,7 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
 
       <div className="fy-lg-group">
         <LabelEditor login={login} machineName={machineName} changes={changes} reload={reload} />
+        <AddressEditor login={login} machineName={machineName} changes={changes} reload={reload} />
         <DisableControl login={login} machineName={machineName} changes={changes} reload={reload} now={clock} />
         <AutoMoveControl login={login} changes={changes} reload={reload} />
       </div>

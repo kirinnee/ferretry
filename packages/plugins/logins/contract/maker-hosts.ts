@@ -5,7 +5,7 @@
  * or a region's name), never more. A unit row walks every built-in preset: one that gives OpenCode a key it reads must have its row here,
  * and must stand at it as it is made. Pure.
  */
-import { isBaseAddressName } from '@ferretry/std';
+import { isAwsModelAddressName, isBaseAddressName } from '@ferretry/std';
 import { hostOfAddress, plainValuesOf } from './maker-address.ts';
 import type { LoginEnvironmentVariable } from './wire.ts';
 
@@ -88,12 +88,6 @@ export const hasMaker = (preset: string | undefined): boolean => rowOf(preset) !
 const TOOL_WORDS: readonly string[] = ['ANTHROPIC', 'CLAUDE', 'OPENAI', 'CODEX', 'COPILOT'];
 
 /**
- * Amazon's own names for another address: for every service, or for the one that answers a model (AWS SDK reference, "Service-specific
- * endpoints"). One for another service (`AWS_ENDPOINT_URL_S3`) takes no model key.
- */
-const AWS_ENDPOINT = /^AWS_ENDPOINT_URL(?:_BEDROCK(?:_RUNTIME)?)?$/u;
-
-/**
  * Whether a variable of a login holds an address its key is sent to. By its shape (`…BASE_URL`, `…API_BASE`), and at a maker of the
  * table also by its first word: only a name a tool or this maker reads counts, so a `DATABASE_URL` or a `JIRA_BASE_URL` for the commands
  * a ferret runs is none. A login of no maker says where it stands by any such name. A proxy or a telemetry address is never one.
@@ -102,7 +96,7 @@ export const holdsAddress = (name: string, preset: string | undefined): boolean 
   if (
     !isBaseAddressName(name) &&
     !/API_BASE$/iu.test(name) &&
-    !(rowOf(preset) !== undefined && AWS_ENDPOINT.test(name))
+    !(rowOf(preset) !== undefined && isAwsModelAddressName(name))
   )
     return false;
   const maker = rowOf(preset);

@@ -175,6 +175,23 @@ export class JustInTimeGrants {
     return this.#serial(key, async () => await this.#need(key, ferret, chain, valid));
   }
 
+  /**
+   * Whether the owner is asked for THIS sign-in and answers with one press: the account's switch is Ask first, the strength is the
+   * app's, and no live grant of this ferret in this profile covers it (a grant fills as it always did). Never or Use automatically, a
+   * passkey or no strength, a grant: no. A reading that fails is no.
+   */
+  async askedFirst(ferret: string, profile: string, signIn: SignInId, account: AccountId): Promise<boolean> {
+    if (this.deps.strength() !== 'app') return false;
+    if ((await this.deps.switchOf(account)) !== 'ask-first') return false;
+    return !this.deps.ledger.covers(ferret, profile, signIn, this.deps.nowMs());
+  }
+
+  /** Whether a live grant already covers EVERY sign-in of this chain for this ferret and profile. A read: nothing is raised or spent. */
+  covers(ferret: string, chain: SignInChain): boolean {
+    const now = this.deps.nowMs();
+    return chain.nodes.every(node => this.deps.ledger.covers(ferret, chain.profile, node.signIn, now, chain.registry));
+  }
+
   /** A use's generation and live grant. A revoke/stop invalidates it synchronously, even if a new grant arrives. */
   lease(ferret: string, chain: SignInChain): () => boolean {
     const valid = this.#stamp(ferret, chain.profile, cardKey(ferret, chain.profile, chain.root));

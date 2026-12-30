@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { RouterProvider, WithAppHooks } from '@ferretry/app/testing';
+import { isPageInUse } from '@ferretry/app/testing/shell';
 import { OverlayOwnChatProvider, PageCoveredProvider } from '@ferretry/app/testing/router';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { PageStripPlace, ScreenHrefProvider } from '@ferretry/app';
@@ -306,6 +307,22 @@ const onCall = async (ferret = A, facts?: Record<string, unknown>) => {
   await settle();
   return r;
 };
+
+describe('the page while a call is on', () => {
+  test('is held from the first moment of the call to its end, on every page, and free before and after', async () => {
+    const r = rig();
+    mounted = await mount(r.app(A));
+    expect(isPageInUse()).toBe(false);
+    await interact(() => r.store.start(A, 'desk'));
+    await interact(() => r.listeners().onOpen?.());
+    expect(isPageInUse()).toBe(true);
+    await mounted.render(r.app(null));
+    expect(isPageInUse()).toBe(true);
+    await interact(() => r.store.end(A));
+    await settle();
+    expect(isPageInUse()).toBe(false);
+  });
+});
 
 describe('the call host as the shell mounts it (the view the voice index gives the shell)', () => {
   const startOf = (r: ReturnType<typeof rig>, nth = 0): Record<string, unknown> => {

@@ -16,7 +16,7 @@ import { StatePairingRepository } from '../../../../../plugins/access/daemon/ada
 import { DeviceGrantService } from '../../../../../plugins/access/daemon/lib/grants/devices.ts';
 import { DeviceUnlockService } from '../../../../../plugins/access/daemon/lib/grants/unlock.ts';
 import { PairingDeviceRegistry, PairingService } from '../../../../../plugins/access/daemon/lib/pairing/index.ts';
-import { pairingRoutes } from '../../../../../plugins/access/daemon/lib/routes/pairing.ts';
+import { NO_PAIR_ASKS, pairingRoutes } from '../../../../../plugins/access/daemon/lib/routes/pairing.ts';
 import { DevicesFile } from '../../../../../plugins/access/daemon/lib/wire.ts';
 import { DEFAULT_GATE_CONFIG, FULL_DEVICE_GRANTS, STEP_UP_ACTS } from '../../../contract/index.ts';
 import { FakeDeviceProvider, FakeFerretBearers, holder } from '../../../contract/testing/index.ts';
@@ -126,6 +126,7 @@ async function machine() {
     pairing as any,
     grants,
     new DeviceUnlockService({ devices: pairing, audit, clock: { nowMs: () => NOW } } as any),
+    NO_PAIR_ASKS,
   );
   // The real provider's answer: the LIVE registry, asked at admission.
   const fake = new FakeDeviceProvider();

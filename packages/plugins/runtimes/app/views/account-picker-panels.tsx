@@ -129,29 +129,37 @@ function AccountField({ client, store, slot, moving }: FieldProps): ReactNode {
   const settled = useRef(slot.onSettled);
   settled.current = slot.onSettled;
   const onSettled = useCallback(() => settled.current?.(), []);
+  const leftOut = chosen?.account.leftOut;
   return (
-    <RuntimeSelect
-      client={{ subscribe: client.subscribe ?? noSubscribe }}
-      fallbackId={slot.fallbackId}
-      labelId={slot.labelId}
-      fallbackPlaceholder={slot.fallbackPlaceholder}
-      noAccounts={slot.noAccounts as ReactNode}
-      now={now}
-      onChosen={onChosen}
-      onOffered={onOffered}
-      onSettled={onSettled}
-      onValueChange={slot.onValueChange}
-      store={store}
-      usage={rows}
-      usageAt={at}
-      usageSettled={usageSettled}
-      usageError={error}
-      value={slot.value}
-      tiles={!moving}
-      {...(preferred === undefined ? {} : { preferred })}
-      {...(move === null ? {} : { harness: move.harness, offerHealthCheck: true })}
-      {...(move === null && slot.harness !== undefined ? { harness: slot.harness } : {})}
-    />
+    <>
+      <RuntimeSelect
+        client={{ subscribe: client.subscribe ?? noSubscribe }}
+        fallbackId={slot.fallbackId}
+        labelId={slot.labelId}
+        fallbackPlaceholder={slot.fallbackPlaceholder}
+        noAccounts={slot.noAccounts as ReactNode}
+        now={now}
+        onChosen={onChosen}
+        onOffered={onOffered}
+        onSettled={onSettled}
+        onValueChange={slot.onValueChange}
+        store={store}
+        usage={rows}
+        usageAt={at}
+        usageSettled={usageSettled}
+        usageError={error}
+        value={slot.value}
+        tiles={!moving}
+        {...(preferred === undefined ? {} : { preferred })}
+        {...(move === null ? {} : { harness: move.harness, offerHealthCheck: true })}
+        {...(move === null && slot.harness !== undefined ? { harness: slot.harness } : {})}
+      />
+      {leftOut === undefined ? null : (
+        <p className="m-0 mt-2 break-words text-meta leading-base text-muted" data-account-left-out="">
+          {leftOut}
+        </p>
+      )}
+    </>
   );
 }
 

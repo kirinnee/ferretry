@@ -105,6 +105,8 @@ function stub(overrides: Partial<CatalogStub> = {}): { assembly: RuntimesAssembl
       return DRAFT;
     },
     runtimes: async () => ({ format: 'present', runtimes: [] }),
+    settle: async (name, pid) =>
+      pid === 4711 ? { outcome: 'settled' } : { outcome: 'refused', reason: `${name} waits` },
     propose: async (change, caller) => {
       calls.proposed.push(change);
       calls.callers.push(caller);
@@ -173,6 +175,24 @@ describe('the fleet catalogue mount', () => {
     should(json(ferretApplied).code).equal('owner_only');
     should(calls.applied).be.empty();
     should(calls.callers.map(caller => caller?.agent)).deepEqual([true]);
+  });
+
+  it('should tell a launch file whether to start, never cached, and refuse a question that names no program', async () => {
+    const { assembly } = stub();
+    const hosted = await hostRuntimes(assembly);
+    const ask = async (body: unknown) => await post(hosted, '/v1/runtimes/settle', body);
+    const settled = await ask({ name: 'work', pid: 4711 });
+    should(settled.status).equal(200);
+    should(settled.headers.get('cache-control')).equal('no-store');
+    should(json(settled)).eql({ outcome: 'settled' });
+    should(json(await ask({ name: 'work', pid: 12 }))).eql({ outcome: 'refused', reason: 'work waits' });
+    for (const body of [
+      { name: 'work' },
+      { name: '', pid: 1 },
+      { name: 'work', pid: 0 },
+      { name: 'work', pid: 1, more: 1 },
+    ])
+      should((await ask(body)).status).equal(400);
   });
 
   it('should hand the machine read the caller governance, so its authority is this caller', async () => {

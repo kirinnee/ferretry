@@ -71,8 +71,24 @@ test('a start body with an unknown field is refused', () => {
 
 test('a rename needs a name or a title', () => {
   const error = refused(() => parseRenameBody({}));
-  expect(error.validationIssues).toEqual([{ path: [], message: 'name or title is required' }]);
+  expect(error.validationIssues).toEqual([{ path: [], message: 'name, title or tags is required' }]);
   expect(parseRenameBody({ title: 'Fix the thing' })).toEqual({ title: 'Fix the thing' });
+});
+
+test('tags are read in their one spelling, on their own, and a change that says nothing is refused', () => {
+  expect(parseRenameBody({ tags: { add: ['  Garden  Shed ', 'GRÖSSE'], remove: ['Shop'] } })).toEqual({
+    tags: { add: ['garden-shed', 'grösse'], remove: ['shop'] },
+  });
+  for (const tags of [
+    {},
+    { add: [] },
+    { add: ['a/b'] },
+    { add: [''] },
+    { add: ['x'.repeat(25)] },
+    { add: ['a'], remove: ['A'] },
+  ])
+    expect(refused(() => parseRenameBody({ tags })).code).toBe('invalid_request');
+  expect(refused(() => parseRenameBody({ tags: { add: ['garden'] }, title: 'x' })).code).toBe('invalid_request');
 });
 
 test('V-0443 a start body carries initialAttachments into the request options exactly as v4 shaped them, and refuses a malformed one', () => {

@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import {
   HARNESS_HOME_VARIABLES,
+  isAwsModelAddressName,
+  isClaudeAddressName,
+  isClaudeCloudSwitchName,
+  isClaudeKeyName,
   isBaseAddressName,
   isConnectionVariableName,
   isKeyVariableName,
@@ -176,5 +180,51 @@ describe('the name rules', () => {
       expect(keyAddressesIn({ [name]: 'a-made-up-value' })[0]?.setting).toBe(name);
     expect(keyAddressesIn({ OPENAI_API_BASE: 'https://x.example.test/v1' })[0]?.host).toBe('x.example.test');
     expect(keyAddressesIn({ GIT_AUTHOR_NAME: 'Ada' })).toEqual([]);
+  });
+});
+
+describe('the names Claude Code takes an address, a cloud or a key from', () => {
+  const ADDRESSES = [
+    'ANTHROPIC_BASE_URL',
+    'ANTHROPIC_BEDROCK_BASE_URL',
+    'ANTHROPIC_VERTEX_BASE_URL',
+    'ANTHROPIC_FOUNDRY_BASE_URL',
+    'ANTHROPIC_FOUNDRY_RESOURCE',
+    'ANTHROPIC_UNIX_SOCKET',
+    'AWS_ENDPOINT_URL',
+    'AWS_ENDPOINT_URL_BEDROCK_RUNTIME',
+  ];
+  const KEYS = [
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_AUTH_TOKEN',
+    'ANTHROPIC_FOUNDRY_API_KEY',
+    'CLAUDE_CODE_OAUTH_TOKEN',
+    'ANTHROPIC_CUSTOM_HEADERS',
+    'AWS_BEARER_TOKEN_BEDROCK',
+  ];
+
+  test('each name is in the one list it belongs to', () => {
+    expect(ADDRESSES.filter(name => !isClaudeAddressName(name))).toEqual([]);
+    expect(KEYS.filter(name => !isClaudeKeyName(name))).toEqual([]);
+    expect([...ADDRESSES, ...KEYS].filter(isClaudeCloudSwitchName)).toEqual([]);
+    expect(isClaudeCloudSwitchName('CLAUDE_CODE_USE_BEDROCK')).toBe(true);
+  });
+
+  test('every one of them is held by the wide lists as well', () => {
+    const held = (name: string): boolean => isConnectionVariableName(name) || isKeyVariableName(name);
+    expect([...ADDRESSES, ...KEYS, 'CLAUDE_CODE_USE_BEDROCK'].filter(name => !held(name))).toEqual([]);
+  });
+
+  test.each([
+    'ANTHROPIC_MODEL',
+    'HTTPS_PROXY',
+    'NODE_EXTRA_CA_CERTS',
+    'GITHUB_TOKEN',
+    'AWS_ENDPOINT_URL_S3',
+    'AWS_REGION',
+    'OPENAI_BASE_URL',
+  ])('%s is none of them', name => {
+    expect(isClaudeAddressName(name) || isClaudeKeyName(name) || isClaudeCloudSwitchName(name)).toBe(false);
+    expect(isAwsModelAddressName(name)).toBe(false);
   });
 });

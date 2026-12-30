@@ -1,14 +1,17 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
 import type { TransportRequest } from '../../../src/client/transport.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
 import { App } from '../../../src/shell/app.tsx';
+import { browserAppSite, LOOK_EVERY_MS, type SiteApp } from '../../../src/shell/newer-app.ts';
+import { useHoldsPage } from '../../../src/shell/page-in-use.ts';
 import { useRequestKinds } from '../../../src/shell/request-kinds.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
+import { installManualClock } from '../../../src/testing/manual-clock.ts';
 import { interact, type Mounted, mount, must } from '../../support/dom.ts';
 import { CORE, FakeTransport, inventoryOf, json, surface } from '../client/fixtures.ts';
 import { entryOf, manifestOf, settle } from './frame-fixtures.tsx';
@@ -38,11 +41,14 @@ const Kinds = () => {
 };
 const manifest = manifestOf('notes', { ui: { screens: [{ id: 'page', path: 'page' }] } });
 const half = implementApp(manifest, { build: () => ({ screens: { page: Kinds } }) });
+/** An item that stands over a page, like the agenda's. */
+const over = manifestOf('sheets', { ui: { screens: [{ id: 'sheet', path: 'sheet', layer: 'overlay' }] } });
 const surfaces = [
   ...CORE,
   surface('updates', { routes: ['GET /v1/update-door', 'POST /v1/update-door'] }),
   surface('accounts'),
   entryOf(manifest, half),
+  entryOf(over, implementApp(over, { build: () => ({ screens: { sheet: () => <p>an item</p> } }) })),
 ];
 const DOOR = { door: 1, can: 'press', way: 'nix', behind: true, running: false, last: null };
 
@@ -57,8 +63,9 @@ async function open(
   contracts: Record<string, { contract?: string; on?: boolean }>,
   builds = { app: 2, daemon: 1 },
   door: object = DOOR,
+  at = '/d/d1/page',
 ) {
-  window.history.replaceState({}, '', '/d/d1/page');
+  window.history.replaceState({}, '', at);
   const transport = new FakeTransport((request: TransportRequest) => {
     if (request.path === '/v1/plugins') return json(inventoryOf(surfaces, contracts));
     if (request.path === '/v1/health') return json({ protocol: 1, version: '5.0.0', build: builds.daemon });
@@ -163,6 +170,138 @@ describe('one part of a computer is closed', () => {
     expect(bar()?.dataset.behindBar).toBe('reload');
     expect(bar()?.textContent).toContain('Some parts are closed until you reload.');
     expect(transport.paths().filter(path => path.endsWith('/v1/update-door'))).toEqual([]);
+  });
+
+  test('Reload has the worker fetch the new app first: busy meanwhile, a second press asks nothing more, then one load', async () => {
+    const asked: { readonly type: unknown; readonly port: MessagePort }[] = [];
+    const before = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        controller: {},
+        ready: new Promise(() => undefined),
+        getRegistration: async () => ({
+          active: {
+            postMessage: (message: { type: unknown }, [port]: [MessagePort]) =>
+              void asked.push({ type: message.type, port }),
+          },
+        }),
+      },
+    });
+    const loads = spyOn(window.location, 'reload').mockImplementation(() => undefined);
+    try {
+      await open({ accounts: { contract: 'newer' } }, { app: 1, daemon: 2 });
+      const found = [...must(bar(), 'the line').querySelectorAll('button')].find(b => b.textContent === 'Reload');
+      const button = must(found, 'the button');
+      // On a slow line it takes a while, so the button says what it waits for.
+      expect(button.querySelector<HTMLElement>('[data-ghost]')?.dataset.ghost).toBe('Getting it…');
+      await interact(() => button.click());
+      await settle();
+      await interact(() => button.click());
+      await settle();
+      expect(asked.map(one => one.type)).toEqual(['fy-release-check']);
+      expect(button.getAttribute('aria-busy')).toBe('true');
+      expect(loads).not.toHaveBeenCalled();
+      const heard = Promise.withResolvers<void>();
+      loads.mockImplementation(() => heard.resolve());
+      asked[0]?.port.postMessage({ type: 'fy-release-outcome', outcome: { status: 'updated' } });
+      await interact(() => heard.promise);
+      expect(loads).toHaveBeenCalledTimes(1);
+      asked[0]?.port.close();
+    } finally {
+      loads.mockRestore();
+      if (before === undefined) Reflect.deleteProperty(navigator, 'serviceWorker');
+      else Object.defineProperty(navigator, 'serviceWorker', before);
+    }
+  });
+
+  describe('the page in front is a closed part', () => {
+    const NEW = '/assets/app-new.js';
+    /** The site as the page would find it, and every load the page asked for by itself. */
+    const siteSays = (found: SiteApp) => {
+      const look = spyOn(browserAppSite, 'look').mockImplementation(async () => found);
+      const load = spyOn(browserAppSite, 'reloadFor').mockImplementation(() => true);
+      const clock = installManualClock();
+      return {
+        /** Past the time of the next look. */
+        later: async () => {
+          await interact(() => clock.advance(LOOK_EVERY_MS + 1_000));
+          await settle();
+        },
+        looks: () => look.mock.calls.length,
+        loads: () => load.mock.calls.map(([script]) => script),
+        left: () => look.mock.calls[0]?.[0].aborted,
+        [Symbol.dispose]: () => {
+          look.mockRestore();
+          load.mockRestore();
+          clock.restore();
+        },
+      };
+    };
+
+    test('the computer is newer: the page looks for the new app and loads it by itself, once; the line stays meanwhile', async () => {
+      using site = siteSays({ kind: 'other', script: NEW });
+      await open({ notes: { contract: 'newer' } }, { app: 1, daemon: 2 });
+      expect([site.looks(), site.loads()]).toEqual([1, [NEW]]);
+      expect(bar()?.dataset.behindBar).toBe('reload');
+      await site.later();
+      expect(site.loads()).toEqual([NEW]);
+    });
+
+    test('the site has no other app yet: no load, and it looks again; not any more once the page is left', async () => {
+      using site = siteSays({ kind: 'same' });
+      await open({ notes: { contract: 'newer' } }, { app: 1, daemon: 2 });
+      await site.later();
+      expect([site.looks(), site.loads()]).toEqual([2, []]);
+      await view?.unmount();
+      view = undefined;
+      expect(site.left()).toBe(true);
+      await site.later();
+      expect(site.looks()).toBe(2);
+    });
+
+    test('something runs that a load would end: it waits, and loads at the next look after that has ended', async () => {
+      using site = siteSays({ kind: 'other', script: NEW });
+      const Call = () => {
+        useHoldsPage(true);
+        return null;
+      };
+      const call = await mount(<Call />);
+      await open({ notes: { contract: 'newer' } }, { app: 1, daemon: 2 });
+      await site.later();
+      expect([site.looks(), site.loads()]).toEqual([2, []]);
+      await call.unmount();
+      await site.later();
+      expect(site.loads()).toEqual([NEW]);
+    });
+
+    test('an item over the page: the same, for it is what stands in front', async () => {
+      using site = siteSays({ kind: 'other', script: NEW });
+      await open({ sheets: { contract: 'newer' } }, { app: 1, daemon: 2 }, DOOR, '/d/d1/sheet');
+      expect(site.loads()).toEqual([NEW]);
+    });
+
+    test('its settings: the same', async () => {
+      using site = siteSays({ kind: 'other', script: NEW });
+      await open({ accounts: { contract: 'newer' } }, { app: 1, daemon: 2 }, DOOR, '/d/d1/settings/accounts');
+      expect(site.loads()).toEqual([NEW]);
+    });
+
+    test('never when the closed part is out of sight, the computer is the older side, or nothing says which is older', async () => {
+      using site = siteSays({ kind: 'other', script: NEW });
+      await open({ accounts: { contract: 'newer' } }, { app: 1, daemon: 2 });
+      expect(bar()?.dataset.behindBar).toBe('reload');
+      await view?.unmount();
+      await open({ notes: { contract: 'older' } });
+      expect(bar()?.dataset.behindBar).toBe('update');
+      await view?.unmount();
+      await open({ notes: { contract: 'other' } }, { app: 0, daemon: 0 });
+      expect(bar()).not.toBeNull();
+      await view?.unmount();
+      await open({ notes: { contract: 'other' } }, { app: 2, daemon: 2 });
+      expect(bar()).not.toBeNull();
+      expect([site.looks(), site.loads()]).toEqual([0, []]);
+    });
   });
 
   test('nothing is closed, a part is only switched off, or everything is closed (that is a page of its own): no line', async () => {

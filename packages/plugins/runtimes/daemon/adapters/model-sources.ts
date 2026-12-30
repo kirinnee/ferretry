@@ -4,7 +4,7 @@
  * a key. A Logins that fails to answer leaves runtimes with their model set only (said once per failure, never thrown into
  * a catalogue read).
  */
-import type { LoginLaunchStore, LoginsApi } from '@ferretry/plugin-logins/contract';
+import type { LoginLaunchStore, LoginsApi, StoreKind } from '@ferretry/plugin-logins/contract';
 import { supportedKinds } from '../lib/harness-kind.ts';
 import type { ModelCatalogSources, ModelSourcePreset } from '../lib/models/catalog.ts';
 
@@ -39,6 +39,15 @@ export function loginsModelCatalogs(
     }
   };
 }
+
+/**
+ * What the store of each signed-in login holds, read live (`LoginsApi.signInKinds`). When Logins cannot answer, no login has a word, which
+ * is a store nobody can read: what hangs on it waits, and everything else is published.
+ */
+export const loginsStoreKinds =
+  (logins: Pick<LoginsApi, 'signInKinds'>): (() => Promise<Readonly<Record<string, StoreKind>>>) =>
+  async () =>
+    await logins.signInKinds().catch(() => ({}));
 
 /**
  * Where Logins keeps each Ferretry-kept login, read live for a publish (`LoginsApi.launchStores`): the stores a runtime's

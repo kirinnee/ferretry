@@ -20,7 +20,11 @@ function slot(installed: () => boolean): HarnessProgramSource {
   const built = daemon.build?.({
     manifest,
     needs: {},
-    uses: { runtimes: { current: () => undefined }, projects: { current: () => undefined } },
+    uses: {
+      runtimes: { current: () => undefined },
+      projects: { current: () => undefined },
+      logins: { current: () => undefined },
+    },
     hooks: {},
     kernel: {
       roots: { root: () => downloads },

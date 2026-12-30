@@ -58,6 +58,7 @@ import { ferretTitles } from '../../lib/ferret-title.ts';
 import { FerretRow } from './ferret-row.tsx';
 import {
   emptyMessage,
+  isStopped,
   type FerretListFilter,
   type FerretNode,
   ferretListView,
@@ -68,6 +69,7 @@ import {
   openingFilter,
   scopeIsStale,
   showAllOffer,
+  tagTallies,
 } from './list-model.ts';
 import { STALE_LIST, useFerretList } from './use-ferret-list.ts';
 
@@ -169,15 +171,20 @@ export function FerretListBody({
       </div>
     );
 
+  const onlyTag = device.listTag;
+  const held =
+    onlyTag === null
+      ? ferrets
+      : ferrets.filter(ferret => ferret.id === openFerret || ferret.tags?.includes(onlyTag) === true);
   const filter: FerretListFilter = openingFilter(
     device.sessionsMode,
     showStopped,
-    ferrets,
+    held,
     ferret => ferret.id === openFerret,
     needing,
   );
   const view = ferretListView(
-    ferrets,
+    held,
     filter,
     ferret => ferret.id === openFerret,
     { needing, group: device.groupNeedsYou },
@@ -222,6 +229,7 @@ export function FerretListBody({
           daemon={daemon}
           ferret={ferret}
           key={ferret.id}
+          onlyTag={onlyTag}
           {...(groupPath === undefined ? {} : { groupPath })}
           {...(startedBy === undefined ? {} : { helperOf: startedBy })}
           onPin={pin(ferret)}
@@ -278,8 +286,21 @@ export function FerretListBody({
             groupNeedsYou: device.groupNeedsYou,
             onGroupNeedsYou: on => set({ groupNeedsYou: on }),
           }}
+          tags={{
+            offered: tagTallies(showStopped ? ferrets : ferrets.filter(ferret => !isStopped(ferret))),
+            only: onlyTag,
+            onOnly: tag => set({ listTag: tag }),
+          }}
         />
       </div>
+      {onlyTag === null ? null : (
+        <div className="fy-sbar__scope" data-sbar-only-tag={onlyTag}>
+          <span className="truncate">Only {onlyTag}</span>
+          <button className="kt-btn" data-sbar-only-tag-exit="" onClick={() => set({ listTag: null })} type="button">
+            Show all
+          </button>
+        </div>
+      )}
       {scope === undefined || focused === null ? null : (
         <div className="fy-sbar__scope" data-sbar-scope="">
           <span className="truncate">{scope.snapshot.groupOf(focused)?.name ?? folderBaseName(focused)}</span>
@@ -293,7 +314,7 @@ export function FerretListBody({
           <div className="fy-sbar__empty fy-room" data-with-ferret="">
             {/* Asleep only when nothing runs: with other ferrets live behind the filter, the line stands alone. */}
             {showAllOffer(filter, view) === 0 ? <EmptyFerret aside pose="sleep" /> : null}
-            <p className="m-0">{emptyMessage(filter, view.hiddenStopped)}</p>
+            <p className="m-0">{emptyMessage(filter, view.hiddenStopped, onlyTag)}</p>
             {showAllOffer(filter, view) === 0 ? null : (
               <button
                 className="kt-btn mt-2"

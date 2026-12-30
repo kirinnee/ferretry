@@ -10,6 +10,9 @@ export interface TestProcess {
   readonly commandLine: string;
   /** Its environment. */
   readonly environment?: Readonly<Record<string, string>>;
+  /** Nobody may read its environment. */
+  readonly hidden?: true;
+  readonly openForSeconds?: number;
 }
 
 export interface TestProcessTableSpec {
@@ -26,6 +29,10 @@ export interface TestProcessTableSpec {
 export interface TestProcessTable extends ProcessTable {
   /** Every signal sent, in order (only ever `SIGTERM`). */
   readonly signals: readonly { readonly pid: number; readonly signal: 'SIGTERM' }[];
+  /** A process begins, or becomes another one under its number. */
+  start(process: TestProcess): void;
+  /** A process ends by itself. */
+  end(pid: number): void;
 }
 
 /** The uid the test daemon runs as. */
@@ -52,6 +59,25 @@ export function testProcessTable(spec: TestProcessTableSpec): TestProcessTable {
         const environment = ours(pid)?.environment ?? {};
         return Object.entries(environment).some(([name, value]) => entries.includes(`${name}=${value}`));
       });
+    },
+    start: process => void live.set(process.pid, process),
+    end: pid => void live.delete(pid),
+    list: async () =>
+      spec.listable === false
+        ? undefined
+        : [...live.keys()].flatMap(pid => {
+            const found = ours(pid);
+            if (found === undefined) return [];
+            const { commandLine, openForSeconds } = found;
+            return [
+              { pid, words: commandLine.split(' '), ...(openForSeconds === undefined ? {} : { openForSeconds }) },
+            ];
+          }),
+    folderIn: async (pid, variable) => {
+      const found = ours(pid);
+      if (found?.hidden === true) return 'hidden';
+      const value = found?.environment?.[variable];
+      return value === undefined ? 'none' : { real: value.length > 1 ? value.replace(/\/+$/u, '') : value };
     },
     sigterm: async (pid): Promise<ProcessSignalOutcome> => {
       if (ours(pid) === undefined) return 'gone';

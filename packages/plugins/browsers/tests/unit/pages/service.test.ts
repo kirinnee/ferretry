@@ -1382,6 +1382,51 @@ describe('the machine agent browser — its life', () => {
     should(tabs.calls).containEql('close');
     should(await service.status('s1')).match({ state: 'stopped', idleTimeoutSeconds: 600 });
   });
+
+  it('should keep the browser for the ferret’s next page when its last page asked for that, and stop it on the idle clock', async () => {
+    // Arrange — a timer the test fires by hand.
+    const timers: (() => void)[] = [];
+    const idle: BrowserIdlePolicy = {
+      timeoutMs: 600_000,
+      after: (_milliseconds, action) => {
+        timers.push(action);
+        return { cancel: () => undefined };
+      },
+    };
+    const { tabs, service, launches } = harness(new Tabs(), idle);
+
+    // Act, assert — the same browser takes the next page, so a session that lives as long as the browser is still there.
+    await service.openPage('s1', 'window');
+    await service.closePage('s1', 'window', undefined, true);
+    should(tabs.calls).not.containEql('close');
+    await service.openPage('s1', 'own');
+    should(launches()).equal(1);
+
+    // It is asked for once: with the ferret's own last page the browser stops at once, as ever.
+    await service.closePage('s1', 'own');
+    should(tabs.calls.filter(call => call === 'close')).have.length(1);
+    timers.length = 0;
+
+    // Nobody opens a page: the idle clock ends it.
+    await service.openPage('s1', 'window');
+    await service.closePage('s1', 'window', undefined, true);
+    should(tabs.calls.filter(call => call === 'close')).have.length(1);
+    (timers.at(-1) as () => void)();
+    await Bun.sleep(0);
+    should(tabs.calls.filter(call => call === 'close')).have.length(2);
+    should(await service.status('s1')).match({ state: 'stopped' });
+  });
+
+  it('should stop a browser kept without a page as soon as somebody asks it to stop', async () => {
+    const { tabs, service } = harness();
+    await service.openPage('s1', 'window');
+    await service.closePage('s1', 'window', undefined, true);
+    should(tabs.calls).not.containEql('close');
+
+    await service.act('s1', { action: 'stop' });
+
+    should(tabs.calls).containEql('close');
+  });
 });
 
 /** The page a running status says its person is viewing. */

@@ -4,9 +4,16 @@
  * read", one nobody recorded "none recorded" or "not known". Nothing is guessed to fill a gap.
  */
 import type { TimelineBar, TimelineLane } from '@ferretry/app/ui';
-import { type TaskEvent, type WorkLaneId, workLaneCategory, workLaneName } from '@ferretry/plugin-board/contract';
+import {
+  assignedSpans,
+  type LaneSegment,
+  replayLanes,
+  type TaskEvent,
+  type WorkLaneId,
+  workLaneCategory,
+  workLaneName,
+} from '@ferretry/plugin-board/contract';
 import { clockText, durationText, sharesOf } from './format.ts';
-import { assignedSpans, type LaneSegment, replayLanes } from './lanes.ts';
 
 /** What one read brought back. */
 export type Got<T> =

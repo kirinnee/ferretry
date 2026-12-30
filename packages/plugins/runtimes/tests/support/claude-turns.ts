@@ -7,6 +7,8 @@
  *     stdin: `SessionStart` once, `UserPromptSubmit` when a message arrives, `Stop` when a turn ends, with the two lists
  *     (`background_tasks`, `session_crons`) the daemon reads there;
  *   - it shows a working line while a turn runs and a ready prompt (`> `) when it is over;
+ *   - what is typed stands in its box until a key sends it, a pasted text of several lines as one message (`typed-box.ts`), and is drawn again
+ *     with every new screen;
  *   - it writes both sides into the transcript at the path of this launch;
  *   - work it left in the background starts a turn of its own when it ends. No `UserPromptSubmit` is run for that turn: nobody
  *     submitted anything (what the real one does there is not measured).
@@ -19,6 +21,7 @@
  */
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { ASK_FOR_PASTE_MARKS, TypedBox } from './typed-box.ts';
 
 /** What the test's model answers: words that end the turn, or a command to run first. */
 export type Reply = { readonly say: string } | { readonly run: string; readonly background?: boolean };
@@ -71,10 +74,17 @@ async function runHooks(event: string, about: Record<string, unknown>, source?: 
 
 /** Whether the first screen still moves ({@link moves}). The next whole draw ends it: moving on would push that draw off the screen. */
 let moving = false;
+let screen = '';
 const draw = (text: string): void => {
   moving = false;
-  process.stdout.write(`\u001B[2J\u001B[H${text}`);
+  screen = text;
+  process.stdout.write(`\u001B[2J\u001B[H${text}${box.drawn()}`);
 };
+const box: TypedBox = new TypedBox(
+  text => process.stdout.write(text),
+  () => draw(screen),
+  message => next(message, true),
+);
 
 async function turn(message: string, submitted: boolean): Promise<void> {
   messages.push(message);
@@ -117,13 +127,11 @@ function leave(command: string): void {
   });
 }
 
-// The terminal shows what is typed, as Claude's own input box does: the daemon looks for its words there before it presses Enter. It sends to
-// a busy pane with Ctrl+X Ctrl+S; on a plain terminal Ctrl+S stops all output, so here it ends the line, as Enter does.
-await Bun.spawn(['stty', '-ixon', 'eol', '^S'], { stdin: 'inherit' }).exited;
+// Every key is heard at once and shown by this program itself, as Claude does: the daemon looks for its words in the box before it presses a
+// key that sends. It sends to a busy pane with Ctrl+X Ctrl+S; on a plain terminal Ctrl+S stops all output (`-ixon`: not here).
+await Bun.spawn(['stty', '-ixon', '-icanon', '-echo'], { stdin: 'inherit' }).exited;
 const asksRestless = await fetch(`http://127.0.0.1:${port}/restless`).catch(() => undefined);
 let restless = asksRestless?.ok === true && (await asksRestless.text()) === 'yes';
-// So the first letter is heard at once; the terminal still shows it.
-if (restless) await Bun.spawn(['stty', '-icanon'], { stdin: 'inherit' }).exited;
 
 /** Rows come in at the top and go again, one at a time: what is typed stays where it is on its own row, and that row moves. */
 async function moves(): Promise<void> {
@@ -139,16 +147,12 @@ async function moves(): Promise<void> {
 
 await runHooks('SessionStart', { source: 'startup' }, 'startup');
 draw('Fake Claude ready\n> ');
-let begun = '';
+process.stdout.write(ASK_FOR_PASTE_MARKS);
+const letters = new TextDecoder();
 for await (const typed of process.stdin) {
   if (restless) {
     restless = false;
     void moves();
   }
-  const lines = `${begun}${String(typed)}`.replaceAll('\u0013', '\n').split('\n');
-  begun = lines.pop() ?? '';
-  for (const line of lines) {
-    const message = line.replaceAll('\u0018', '').trim();
-    if (message !== '') next(message, true);
-  }
+  box.type(letters.decode(typed as Uint8Array, { stream: true }));
 }

@@ -32,6 +32,9 @@ import { sayUnsure, UnsureLines } from './unsure-line.tsx';
 /** A card older than this was observed a while ago: opening it reads the request again at once. */
 export const STALE_CARD_MS = 60_000;
 
+/** The Save question, once answered, says what came of it and leaves by itself after this long (the window is never left standing on a question that is answered). */
+export const SAVE_ANSWERED_STAYS_MS = 2_500;
+
 /** What the card warns of, in one line. */
 const warnings = (request: InputRequest): string =>
   [request.risk, ...(request.risks ?? [])].map(risk => risk?.reason ?? '').join('\n');
@@ -65,6 +68,7 @@ export function inputCard(
     raisedAt: request.raisedAt,
     title: titleWords(request, agentName ?? 'The ferret'),
     staleAfterMs: STALE_CARD_MS,
+    ...(request.signIn?.phase === 'save' ? { leaveAfterMs: SAVE_ANSWERED_STAYS_MS } : {}),
     observe: () => observeInput(client, request),
     render: ({ onDone, onRefresh }) => (
       <RequestAnswer>

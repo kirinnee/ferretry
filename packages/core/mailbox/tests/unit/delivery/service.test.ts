@@ -7,8 +7,10 @@ import type { LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import {
   type ComposerClearOutcome,
   type ComposerSubmitOutcome,
+  defaultSendTrackerSettings,
   defaultSessionSendSettings,
   type InboundMessage,
+  KeyedSerialExecutor,
   type OutboundMessage,
   type PeerWaitEnder,
   ReviveRefusedForSend,
@@ -47,7 +49,12 @@ import {
   sendRecordFor,
   sendRecordView,
 } from '../../../contract/index.ts';
-import { nextTurnNumber, SessionSendService, STRANDED_ENTER_LIMIT } from '../../../daemon/lib/delivery/index.ts';
+import {
+  nextTurnNumber,
+  SendTracker,
+  SessionSendService,
+  STRANDED_ENTER_LIMIT,
+} from '../../../daemon/lib/delivery/index.ts';
 import { at } from '../../support/instant.ts';
 
 /**
@@ -381,6 +388,7 @@ function parts(
   pause?: (ms: number) => Promise<void>,
   retraction?: SendRetractionProof,
   interruptCauses?: SendInterruptCauses,
+  alsoTrack?: (id: SessionId) => void,
 ): Parts {
   const repository = new FakeRepository(current ?? undefined, senders);
   const ledger = new FakeLedger();
@@ -392,7 +400,12 @@ function parts(
   const peerWaits = new FakePeerWaits();
   const serial = new RecordingSerial();
   const tracked: string[] = [];
-  const tracking: SendTracking = { track: id => void tracked.push(id) };
+  const tracking: SendTracking = {
+    track: id => {
+      tracked.push(id);
+      alsoTrack?.(id);
+    },
+  };
   const service = new SessionSendService(
     {
       repository,
@@ -2435,9 +2448,77 @@ describe('the tracker nudging a pointer of ours with one more Enter', () => {
       attemptAt: at('2026-08-01T11:59:50.000Z'),
     });
     should(built.repository.transitions).be.empty();
+    should(built.tracked).eql([ID]);
   });
 
-  it('presses nothing for a send that is not a stranded pointer, or a pane that does not show it idle', async () => {
+  it('is asked once a minute, not every few seconds, for words of ours seen late while the agent works on', async () => {
+    // The real service under the real tracker: every refused Enter once asked for a look, and that look for an Enter again.
+    const delays: number[] = [];
+    let nowMs = Date.parse(NOW);
+    const held: { tracker?: SendTracker } = {};
+    const built = parts(
+      target({ turnState: 'working' }),
+      [pane({ draft: POINTER, activeWork: true })],
+      {},
+      undefined,
+      undefined,
+      undefined,
+      id => held.tracker?.track(id),
+    );
+    built.ledger.records.set('send-0', {
+      sendId: 'send-0',
+      acceptedAt: at('2026-08-01T11:58:00.000Z'),
+      acceptedTurn: 3,
+      path: 'turn-file',
+      message: 'the long message',
+      matchText: POINTER,
+      turn: 4,
+      fate: 'unaccounted',
+      unaccountedReason: 'landing_unconfirmed',
+      fateAt: at('2026-08-01T11:58:06.000Z'),
+      attempt: 1,
+      attemptAt: at('2026-08-01T11:58:00.000Z'),
+    });
+    held.tracker = new SendTracker(
+      {
+        ledger: built.ledger,
+        evidence: { read: async () => ({ readable: true, inputs: [] }) },
+        terminal: { observe: async () => await built.terminal.observe(), heldAt: async () => 'composer' },
+        repository: built.repository,
+        attempts: {
+          reattempt: async () => await Promise.reject(new Error('never typed again here')),
+          resubmit: async (id, sendId) => await built.service.resubmit(id, sendId),
+        },
+        notifier: { notify: async () => undefined, arrived: async () => undefined },
+        alarm: { stuck: async () => undefined },
+        channel: {
+          claimedAt: () => undefined,
+          writeBudgetMs: 0,
+          bootedAt: 0,
+          received: () => undefined,
+          broken: () => false,
+          fallBackToTyping: async () => undefined,
+        },
+        scheduler: { schedule: (_id, delayMs) => void delays.push(delayMs), cancelAll: () => undefined },
+        roster: { sessions: () => [] },
+        serial: new KeyedSerialExecutor(),
+        clock: { now: () => new Date(nowMs).toISOString() as typeof NOW },
+        after: () => () => undefined,
+      },
+      defaultSendTrackerSettings,
+    );
+
+    for (let look = 0; look < 3; look += 1) {
+      await held.tracker.check(ID);
+      nowMs += delays.at(-1) as number;
+    }
+
+    should(delays).eql([60_000, 60_000, 60_000]);
+    should(built.terminal.calls).not.containEql('submitComposer');
+    should(built.ledger.records.get('send-0')).match({ fate: 'unaccounted', typedNotSent: true });
+  });
+
+  it('presses nothing, and asks for no look, for a send that is not a stranded pointer or a pane that does not show it idle', async () => {
     const cases = [
       typed({ fate: 'delivered' }),
       typed({ path: 'direct', matchText: 'ship it' }),
@@ -2451,6 +2532,7 @@ describe('the tracker nudging a pointer of ours with one more Enter', () => {
       const before = built.ledger.records.get('send-0');
       should(await built.service.resubmit(ID, 'send-0')).equal(before);
       should(built.terminal.calls).not.containEql('submitComposer');
+      should(built.tracked).be.empty();
     }
     should(await typed().service.resubmit(ID, 'send-9')).be.undefined();
   });
