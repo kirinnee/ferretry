@@ -398,7 +398,11 @@ export function QuestionForm({
     return { words, held, alongside: held === undefined ? words : '' };
   };
   const { held: boxHeld, alongside } = readBox();
-  /** An arrow key is moving between the options: the browser picks (and clicks) each one it lands on, and none of those is an answer. */
+  /**
+   * An arrow key is moving between the options: the browser picks (and clicks) each one it lands on, and none of those is an
+   * answer. The flag outlives the focus change the arrow causes (the click comes after it, on the next option) and ends with
+   * the key coming up.
+   */
   const arrowing = useRef(false);
   const sendRef = useRef((): void => undefined);
   sendRef.current = () => {
@@ -499,10 +503,11 @@ export function QuestionForm({
                   checked={checked}
                   disabled={locked}
                   name={`${formId}-${index}`}
-                  onBlur={() => {
+                  onChange={pickOnly}
+                  // A pointer press is never an arrow key: whatever a lost key-up left behind is let go here.
+                  onPointerDown={() => {
                     arrowing.current = false;
                   }}
-                  onChange={pickOnly}
                   onClick={() => {
                     if (quick && !arrowing.current && !locked) pickOption();
                   }}

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { type ComposerQuoteTarget, daemonFerretScope, registerComposerQuoteTarget } from '@ferretry/app';
-import { render, run, runUntil } from '@ferretry/app/testing';
+import { render, run, runAsync, runUntil } from '@ferretry/app/testing';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import type { ConversationItemAtBox } from '../../../../contract/index.ts';
 import { QuestionDraftStore } from '../../../../app/questions/question-form-model.ts';
@@ -35,7 +35,15 @@ const hints = (form: ReactTestRenderer): string =>
 const buttons = (form: ReactTestRenderer): string[] => form.root.findAllByType('button').map(textOf);
 
 const boxes: (() => void)[] = [];
+/** The forms a row drew: a form that stays mounted keeps looking at the box every half second, into the rows after it. */
+const drawnForms: ReactTestRenderer[] = [];
 afterEach(() => {
+  for (const form of drawnForms.splice(0))
+    try {
+      run(() => form.unmount());
+    } catch {
+      // already unmounted by its own row
+    }
   for (const off of boxes.splice(0)) off();
 });
 /** The chat's message box with these words in it; `over` adds what a real box may hold (a file). */
@@ -87,6 +95,7 @@ const drawn = (
       question={question}
     />,
   );
+  drawnForms.push(form);
   return { form, answers, said, atBox, lent: () => atBox.filter(item => item !== undefined).at(-1) };
 };
 
@@ -132,10 +141,12 @@ describe('one question with one choice, the box answering', () => {
     const options = () => form.root.findAllByType('input');
     // ArrowDown lands on the second option: the browser changes AND clicks it, and neither is an answer.
     run(() => options()[0]?.props.onKeyDown(key('ArrowDown')));
+    // The focus has moved on before the click comes (a real browser: key down, blur, change, click, key up).
+    run(() => options()[0]?.props.onBlur?.());
     run(() => options()[1]?.props.onChange());
     run(() => options()[1]?.props.onClick());
     run(() => options()[1]?.props.onKeyUp());
-    await run(async () => undefined);
+    await runAsync(async () => undefined);
     expect(answers).toHaveLength(0);
     expect(options()[1]?.props.checked).toBe(true);
     // Space (a click with no arrow key down) sends the picked one.
