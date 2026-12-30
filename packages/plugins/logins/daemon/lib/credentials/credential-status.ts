@@ -784,11 +784,13 @@ export function chooseCredentialUsage(readings: readonly (CredentialUsageReading
 export const HOST_FILE_READ_MS = 10 * 60 * 1_000;
 
 /**
- * How often one login's usage may be read on behalf of a move (the Warden, just before it moves a ferret off a login near its
- * limit, wants the target's number): at most once a minute for each login. Never by a timer; the caller asks, the read is the one
- * free usage read, and nothing but the number is kept. The terminal's own sign-in is never read for it.
+ * THE ONE RULE FOR ASKING THE MAKER: a login whose free read was asked for less than this long ago is not asked again, whoever
+ * wishes it (a move, Check now, a pass, a new sign-in): the wish is answered from what is kept. Ten wishes in one moment are one
+ * request (the per-login flight), and ten in the next half minute are none. A login that was removed, or signed in again, is asked
+ * at once ({@link CredentialStatusService.forgetRecord}). Only the terminal's own sign-in has a rule of its own
+ * ({@link HOST_FILE_READ_MS}), because a ferret can write its file.
  */
-const MOVE_READ_MS = 60 * 1_000;
+export const ASK_AGAIN_MS = 30 * 1_000;
 
 /** How long each window lasts, for a reading whose company named no reset. */
 const WINDOW_MS = { fiveHour: 5 * 60 * 60 * 1_000, weekly: 7 * 24 * 60 * 60 * 1_000 } as const;
@@ -1179,21 +1181,17 @@ export class CredentialStatusService {
   /** How many times each login's number was forgotten: a free read that began before one does not keep what it found. */
   readonly #forgotten = new Map<string, number>();
 
-  /** When each login was last read on behalf of a move: what {@link readForMove} limits a login by. */
-  readonly #moveAskedAt = new Map<string, number>();
+  /** When the maker was last asked about each login: what {@link ASK_AGAIN_MS} limits a login by. */
+  readonly #askedAt = new Map<string, number>();
 
   /**
    * The free usage read of one login, asked for by a move that is about to be made (the number of a target). On demand only,
-   * at most once a minute for each login. It never refreshes a token (a Codex login is read, not renewed) and keeps nothing but
+   * under the one rule of {@link ASK_AGAIN_MS}. It never refreshes a token (a Codex login is read, not renewed) and keeps nothing but
    * the number. The terminal's own sign-in is NEVER read here: the owner allowed that read for a login added, signed in or checked
    * by a person, and for nothing else.
    */
   async readForMove(subject: CredentialSubject): Promise<CredentialStatusView> {
     if (subject.resolution.store === 'host') return await this.#view(subject, false);
-    const asked = this.#moveAskedAt.get(subject.id);
-    if (asked !== undefined && this.ports.now() - asked < MOVE_READ_MS) return await this.#view(subject, false);
-    // Marked before anything waits, so two asks together are one read.
-    this.#moveAskedAt.set(subject.id, this.ports.now());
     return await this.#flight.run(subject.id, async () => {
       const resolution = stored(subject.resolution);
       const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
@@ -1241,6 +1239,10 @@ export class CredentialStatusService {
     resolution: StoredCredentialResolution,
   ): Promise<LocalCredentialFacts | undefined> {
     const id = subject.id;
+    // The one rule: a login asked about a moment ago is not asked again. Marked before anything waits.
+    const asked = this.#askedAt.get(id);
+    if (asked !== undefined && this.ports.now() - asked < ASK_AGAIN_MS) return undefined;
+    this.#askedAt.set(id, this.ports.now());
     const forgotten = this.#forgotten.get(id) ?? 0;
     let read: ActiveUsageRead | undefined;
     try {
@@ -1476,6 +1478,7 @@ export class CredentialStatusService {
    */
   async forgetRecord(id: string): Promise<void> {
     this.#forgotten.set(id, (this.#forgotten.get(id) ?? 0) + 1);
+    this.#askedAt.delete(id);
     await this.ports.record?.forget(id).catch(() => undefined);
     try {
       const { activeUsage, ...rest } = (await this.ports.heads.read(id)) ?? {};
