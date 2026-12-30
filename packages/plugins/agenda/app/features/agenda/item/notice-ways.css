@@ -1,0 +1,17 @@
+/* THE WAYS BESIDE A PROGRAM'S NOTICE (notice-ways.tsx): the app's quiet outlined button (`kt-btn`, as "Not now"), one per page, 44 px high; side by side where they fit, under each other where the width is short. */
+.fy-notice-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0;
+}
+.fy-notice-ways__link {
+  min-height: 2.75rem;
+  max-width: 100%;
+}
+@media (max-width: 30rem) {
+  .fy-notice-ways {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
