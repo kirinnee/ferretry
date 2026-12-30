@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 /**
- * THE SIT TIER IN HALVES. SIT (every `packages/**\/tests/sit/*.test.ts(x)`: the black-box tests of the SHIPPED binaries) is one bun process
- * that runs its files one after another, ~225-235 s on a 2x4 (GitHub's own numbers of three rounds). CI runs it as two jobs, `SIT (a)` and
- * `SIT (b)`, each one half of the files, so the compile chain is one half long instead of the whole.
+ * THE SIT TIER IN THREE PARTS (a, b, c; the file and its words keep the old name, "halves"). SIT (every `packages/**\/tests/sit/*.test.ts(x)`: the black-box tests of the SHIPPED binaries) is one bun process
+ * that runs its files one after another, ~225-235 s on a 2x4 (GitHub's own numbers of three rounds). CI runs it as three jobs, `SIT (a)`, `SIT (b)`
+ * and `SIT (c)`, each one third of the seconds, so the chain is a third long instead of the whole (two parts had reached the limit of 15 minutes: 14:50 with the pair of 64, and SIT (b) was cut at 15:06 on 62).
  *
- *   sit-halves.ts <a|b>     the files of that half, one `./path` per line (what `test.sh sit <half>` runs)
- *   sit-halves.ts <a|b>-tail   the files of that half that run EACH IN A PROCESS OF ITS OWN (ISOLATED), after the first process; `<a|b>` then prints the others
+ *   sit-halves.ts <a|b|c>     the files of that half, one `./path` per line (what `test.sh sit <half>` runs)
+ *   sit-halves.ts <a|b|c>-tail   the files of that half that run EACH IN A PROCESS OF ITS OWN (ISOLATED), after the first process; `<a|b>` then prints the others
  *   sit-halves.ts list      every SIT file, one `./path` per line (what a whole-tier run, `test.sh sit`, runs)
  *   sit-halves.ts check     the halves together are exactly the list and share no file; exit 1 and say which, if not
  *
@@ -19,7 +19,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const HALVES = ['a', 'b'] as const;
+export const HALVES = ['a', 'b', 'c'] as const;
 type Half = (typeof HALVES)[number];
 export const TABLE = 'config/sit-seconds.tsv';
 export const HEAVY_TABLE = 'config/sit-heavy.tsv';
@@ -86,19 +86,24 @@ export const deal = (
   const known = files.map(file => seconds.get(file)).filter((value): value is number => value !== undefined);
   const mean = known.length === 0 ? 0 : known.reduce((a, b) => a + b, 0) / known.length;
   const weight = (file: string): number => seconds.get(file) ?? mean;
-  const halves: Record<Half, string[]> = { a: [], b: [] };
-  const load: Record<Half, number> = { a: 0, b: 0 };
-  const count: Record<Half, number> = { a: 0, b: 0 };
+  const halves: Record<Half, string[]> = { a: [], b: [], c: [] };
+  const load: Record<Half, number> = { a: 0, b: 0, c: 0 };
+  const count: Record<Half, number> = { a: 0, b: 0, c: 0 };
+  /** The part with the least `by`, the first of them (a, then b, then c) on a tie. */
+  const lightest = (by: (half: Half) => number): Half =>
+    HALVES.reduce((best, half) => (by(half) < by(best) ? half : best));
   const byWeight = (x: string, y: string): number => weight(y) - weight(x) || x.localeCompare(y);
   // THE HEAVY FILES FIRST, to the half holding fewer of them (ties: the lighter half), so no half holds more than half of them.
   for (const file of files.filter(name => heavy.includes(name)).sort(byWeight)) {
-    const half: Half = count.b < count.a || (count.b === count.a && load.b < load.a) ? 'b' : 'a';
+    const half = HALVES.reduce((best, each) =>
+      count[each] < count[best] || (count[each] === count[best] && load[each] < load[best]) ? each : best,
+    );
     halves[half].push(file);
     count[half] += 1;
     load[half] += weight(file);
   }
   for (const file of files.filter(name => !heavy.includes(name)).sort(byWeight)) {
-    const half: Half = load.b < load.a ? 'b' : 'a';
+    const half = lightest(each => load[each]);
     halves[half].push(file);
     load[half] += weight(file);
   }
@@ -172,13 +177,15 @@ export const problems = (
       );
   for (const half of HALVES) {
     const held = halves[half].filter(file => heavy.includes(file)).length;
-    if (held > Math.ceil(heavy.length / 2))
+    if (held > Math.ceil(heavy.length / HALVES.length))
       out.push(
-        `half ${half} holds ${held} of the ${heavy.length} memory-heavy files (${HEAVY_TABLE}); no half may hold more than ${Math.ceil(heavy.length / 2)}. WHAT TO DO: the deal in sit-halves.ts gives them out alternately, so this means the deal or the table was changed by hand: restore the deal, or fix ${HEAVY_TABLE}. A 4 GB runner was killed with all of them in one process`,
+        `half ${half} holds ${held} of the ${heavy.length} memory-heavy files (${HEAVY_TABLE}); no half may hold more than ${Math.ceil(heavy.length / HALVES.length)}. WHAT TO DO: the deal in sit-halves.ts gives them out alternately, so this means the deal or the table was changed by hand: restore the deal, or fix ${HEAVY_TABLE}. A 4 GB runner was killed with all of them in one process`,
       );
   }
   return out;
 };
+
+const isHalf = (name: string | undefined): name is Half => HALVES.some(half => half === name);
 
 const main = (): number => {
   const [command] = process.argv.slice(2);
@@ -198,17 +205,17 @@ const main = (): number => {
   }
   if (command === 'check') {
     const wrong = wrongDeal();
-    for (const line of wrong) console.error(`❌ SIT halves: ${line}`);
+    for (const line of wrong) console.error(`❌ SIT parts: ${line}`);
     if (wrong.length === 0)
       console.log(
-        `✅ SIT halves: a ${halves.a.length} files, b ${halves.b.length} files, together the ${whole.length} SIT files`,
+        `✅ SIT parts: ${HALVES.map(half => `${half} ${halves[half].length} files`).join(', ')}, together the ${whole.length} SIT files`,
       );
     return wrong.length === 0 ? 0 : 1;
   }
-  if (command === 'a' || command === 'b') {
+  if (isHalf(command)) {
     const wrong = wrongDeal();
     if (wrong.length > 0) {
-      for (const line of wrong) console.error(`❌ SIT halves: ${line}`);
+      for (const line of wrong) console.error(`❌ SIT parts: ${line}`);
       return 1;
     }
     console.log(
@@ -219,18 +226,17 @@ const main = (): number => {
     );
     return 0;
   }
-  if (command === 'a-tail' || command === 'b-tail') {
+  if (command?.endsWith('-tail') === true && isHalf(command.slice(0, -5))) {
     const wrong = wrongDeal();
     if (wrong.length > 0) {
-      for (const line of wrong) console.error(`❌ SIT halves: ${line}`);
+      for (const line of wrong) console.error(`❌ SIT parts: ${line}`);
       return 1;
     }
-    const half = command === 'a-tail' ? 'a' : 'b';
-    const tail = halves[half].filter(isolated);
+    const tail = halves[command.slice(0, -5) as Half].filter(isolated);
     if (tail.length > 0) console.log(tail.map(file => `./${file}`).join('\n'));
     return 0;
   }
-  console.error('usage: sit-halves.ts a | b | a-tail | b-tail | list | check');
+  console.error('usage: sit-halves.ts a | b | c | a-tail | b-tail | c-tail | list | check');
   return 2;
 };
 

@@ -1379,7 +1379,8 @@ export default definePlugin({
         ],
       }),
       verb('task bring-back', {
-        summary: 'bring a dropped task back where it was (yours alone, no ferret can)',
+        summary:
+          'bring a dropped task back where it was (who dropped it, a lead of the task, or the owner; one the owner dropped: the owner alone)',
         args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },

@@ -188,10 +188,10 @@ export interface ComposerProps {
    */
   readonly onFormSend?: (() => void) | undefined;
   /**
-   * The calls these words go through as a message, where they are none for the form (a command, more than an answer holds); `undefined`: the form's.
-   * Words sent with an interrupt are always a message, through {@link ComposerProps.api}.
+   * The calls these words go through as a message, where they are none for the form (a command, more than an answer holds, an interrupt); `undefined`:
+   * the form's, and with no form or with an interrupt {@link ComposerProps.api}.
    */
-  readonly formLeaves?: ((words: string) => ComposerApi | undefined) | undefined;
+  readonly formLeaves?: ((words: string, interrupt?: boolean) => ComposerApi | undefined) | undefined;
   /** The item's own fields: `filled` or `before` (nothing touched yet) wakes Send with an empty box; `before` sends by a press, not by Enter. */
   readonly formFields?: FormFields | undefined;
   /** A count the host bumps when the thing an error was about changed: the error line goes away with it. */
@@ -858,6 +858,15 @@ export function Composer({
   draftRef.current = draft;
   // Every file the box shows, the ones another of the owner's devices put in it included.
   const extras = useAnswerExtras(sharedItems, location, setLocation);
+  /** When the words in the empty box of this session were begun by hand here; see `ComposerQuoteTarget.begunAt`. */
+  const begun = useRef<{ readonly key: string; readonly at: number } | undefined>(undefined);
+  const beganBy = (next: string): void => {
+    if (draftRef.current.trim() === '' && next.trim() !== '' && !extras.holds)
+      begun.current = { key: scopeKey, at: performance.now() };
+  };
+  useEffect(() => {
+    if (draft.trim() === '') begun.current = undefined;
+  }, [draft]);
   useSayWaiting(scopeKey, !isDetached && (draft.trim() !== '' || extras.holds));
 
   const appNote = useAppDraftNote(draft, setDraft);
@@ -869,6 +878,7 @@ export function Composer({
         : registerComposerQuoteTarget({
             ...scope,
             draft: () => draftRef.current,
+            begunAt: () => (begun.current?.key === scopeKeyNow.current ? begun.current.at : undefined),
             ...extras.target,
             replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to TYPE: in normal mode their next letter would be a command,
@@ -1039,7 +1049,8 @@ export function Composer({
   const submit = async (interrupt = false, byKey = false) => {
     // An interrupt is for the agent at work: with anything in the box it is a message, whatever item is in sight.
     const worded = draft.trim() !== '';
-    const asMessage = interrupt ? (worded || extras.holds ? api : undefined) : worded ? formLeaves?.(draft) : undefined;
+    const leaves = formLeaves?.(draft, interrupt);
+    const asMessage = interrupt ? (worded || extras.holds ? (leaves ?? api) : undefined) : leaves;
     const formSend = asMessage === undefined ? onFormSend : undefined;
     const via = asMessage ?? api;
     if (!canSubmit || submitLock.current || (formSend === undefined && sentFrom.current === draft)) return;
@@ -1566,6 +1577,7 @@ export function Composer({
   const fieldEvents = {
     onChange: (event: { readonly currentTarget: ComposerFieldSelection & { readonly value: string } }) => {
       const input = event.currentTarget;
+      beganBy(input.value);
       // `#2` followed by a space is the mark of picture 2 (when the box holds a file with that number).
       const marked = markFromHash(input.value, input.selectionStart, heldNumbers());
       if (marked !== undefined) {

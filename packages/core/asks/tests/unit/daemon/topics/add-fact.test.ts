@@ -130,6 +130,14 @@ describe('a fact on the item a ferret told its result in', () => {
     expect((await w.read()).agenda.whereWeAre).toBe('One seed reader\n\nCommit it now, or leave it?');
   });
 
+  test('the line "You asked:" at the end of the Got it stays above the offer, which is the need', async () => {
+    const w = await world({ need: 'You asked: how does the bus go?' });
+    expect(await w.add()).toBe(true);
+    expect((await w.read()).agenda.whereWeAre).toBe(
+      `${LINE}\n\nBoth scripts read them through one file.\n\nYou asked: how does the bus go?\n\nCommit it now, or leave it?`,
+    );
+  });
+
   test('what the ferret needed besides the Got it stays', async () => {
     const where = 'word '.repeat(60).trim();
     const w = await world({ where, need: 'Look at the page once. Then press Got it.' });
