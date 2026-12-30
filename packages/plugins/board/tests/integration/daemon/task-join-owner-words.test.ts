@@ -26,10 +26,11 @@ const withoutFacts = (dump: Dump): Dump => {
   }
   return next as unknown as Dump;
 };
+/** What differs, but for the search index and the counter of its rows: copies, made anew by themselves. */
 const left = (before: Dump, after: Dump): readonly string[] =>
   compareDumps(withoutFacts(before), withoutFacts(after), { ignore: ofStory })
     .map(each => inWords(each, { before, after }))
-    .filter(line => !adds(line) && !/_(?:data|idx|content|docsize|config)\b|_fts\b/u.test(line));
+    .filter(line => !adds(line) && !/^board\.(?:sqlite_sequence|tasks_fts\w*)\b/u.test(line));
 
 const post = async (w: OwnerWordsWorld, path: string, body: object): Promise<void> => {
   const answer = await w.board.host.request('POST', `/v1/board/tasks/${path}`, { body, headers: as('owner') });
