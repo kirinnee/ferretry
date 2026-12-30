@@ -2,6 +2,7 @@ import type { LeadCause } from './lead-report.ts';
 import type { WardenAction, WardenAutoMoveTrigger, WardenConfig } from './protocol.ts';
 import type { AgentJob, PackFleetFacts } from './foreign.ts';
 import type { AutoMoveMemory, AutoMoveSessionMemory } from './auto-move.ts';
+import type { AskedWhy } from './auto-move-allowed.ts';
 import type { WardenSessionView } from './types.ts';
 import type { MoveProposal } from './move-proposal.ts';
 import type { TellLead } from './lead-teller.ts';
@@ -139,6 +140,8 @@ export interface WardenAutoMovePorts {
     standing?: number,
     /** For a question that follows a Yes which ran out: what the owner reads first ("your earlier Yes ran out after 60 minutes: …"). */
     ranOut?: string,
+    /** Why it is asked although both logins have the switch on (`askedWhy`). */
+    why?: AskedWhy,
   ): Promise<'raised' | { readonly refused: string }>;
   /**
    * Put the ferret on the ONE machine notice of ferrets that wait for a login or could not move (never a notice of its own).
@@ -170,9 +173,10 @@ export interface WardenAutoMovePorts {
   readonly stops?: LimitStopPort;
   /**
    * Closes the open question "Move X to Y?" about a ferret's ENDED login (the login works again before the owner answered). Absent, or a
-   * failure: the question stays and a Yes then says the login works again, so nothing is moved.
+   * failure: the question stays and a Yes then says the login works again, so nothing is moved. With `askId`: exactly that question, whatever asked it,
+   * while it is open; one he answered in the meantime stays answered.
    */
-  withdraw?(sessionId: string, from: string): Promise<void>;
+  withdraw?(sessionId: string, from: string, askId?: string): Promise<void>;
   /** Exact approvals and original raise times on this source login, including archived owner answers. Throws on unknown. */
   approvals(
     sessionId: string,

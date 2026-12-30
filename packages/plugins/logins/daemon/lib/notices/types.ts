@@ -6,6 +6,10 @@ export interface LoginNoticeRow {
   readonly id: string;
   /** The person's own label, shown instead of the id when there is one. */
   readonly label?: string;
+  /** Where its ferrets can go at all (`movePlace`): two logins with the same word can swap them. */
+  readonly place?: string;
+  /** Its ferrets may move by themselves: `set` where its file says so, `unset` where nobody said anything. Absent: they may not. */
+  readonly moves?: 'set' | 'unset';
   readonly signInCounter?: number;
   readonly ended?: LoginEnded;
   /** The login is the one kept in the person's own terminal: signed in again there with `claude`, not from Settings. */
