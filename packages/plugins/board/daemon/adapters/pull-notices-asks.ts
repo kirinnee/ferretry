@@ -53,10 +53,11 @@ export class PullNoticesAsks {
     const lines = item.lines.map(each => `- ${clipAtWord(each.line, 300)}`);
     if (latest !== undefined && latest.state !== 'open' && wasRead(latest, lines)) return;
     const hidden = lines.length - LISTED;
+    const listed = [...lines.slice(0, LISTED), ...(hidden > 0 ? [`…and ${String(hidden)} more.`] : [])];
     const input = {
       kind: 'notice' as const,
       ...wordsOf(item),
-      context: [...lines.slice(0, LISTED), ...(hidden > 0 ? [`…and ${String(hidden)} more.`] : [])].join('\n'),
+      context: listed.join('\n'),
       raisedBy: 'daemon' as const,
       urgency: URGENCY,
       about: item.lead === undefined ? { kind: 'machine' as const } : { kind: 'ferret' as const, ref: item.lead },
