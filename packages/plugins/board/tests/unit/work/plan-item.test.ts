@@ -239,7 +239,7 @@ describe('the words of "Approve the spec"', () => {
     const asks = (row: string) =>
       whoApproves(approvalInputOf({ ...input, crossedBound: false, mitigation: false }, `## Decisions\n\n- ${row}\n`))
         .approver;
-    should(asks('rule: one page')).equal('owner');
+    should(asks('rule: one page')).equal('lead');
     should(asks('one page (rule)')).equal('none');
   });
 

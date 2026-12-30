@@ -66,7 +66,7 @@ const world = (rows: Readonly<Record<string, string>> = {}, consumed = true, clo
 };
 
 test.each([
-  ['make', 'shows you that before work starts'],
+  ['make', 'Its ferret writes the spec from it.'],
   ['find-out', 'the design is its result'],
 ] as const)('the item of a %s: short, plain, and what Approve does', async (kind, does) => {
   const { raised, adapter } = world();

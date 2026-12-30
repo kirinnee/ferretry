@@ -47,9 +47,10 @@ describe('the Board instruction', () => {
       'A PR wakes you: `fy task on-merge F12 built`, `fy notice follow <PR>`.',
       '**No fixed road:** choose it for this wish, and again when something new turns up.',
       'Cause or way unknown: a **Discovery** first. It changes nothing, and ends with an answer',
-      'a design the owner approves, and the next tasks, or none.',
+      'for a large one also a design, and the next tasks, or none.',
       '**Make** changes something that stays. **Act** does something once. **Watch** looks again and again ("watch this", "tell me when"), also what you watch already; it needs no yes.',
-      "**Small or larger:** a spec first, and the owner's yes.",
+      // The owner, 30 Dec 2026: who says the yes is up to the ferret.
+      '**Small or larger:** a spec first. You decide who says yes: yourself, a ferret that read it, or the owner when the choice is really theirs.',
     ])
       expect(BOARD_RULE).toContain(word);
   });
@@ -59,7 +60,7 @@ describe('the Board instruction', () => {
       '**Triage** as above, for one that exists `fy task triage F12 …`.',
       // The program knows it only from the ferret; without these words such a job is tiny and gets no yes.
       'Hard to undo: add `--no easyToUndo --tag hard-to-undo`: never tiny.',
-      'goes on without, never one of the four. Work nobody asked for: ask first.',
+      "One yes for spec and plan: `fy task approve F12`, or the owner's when it is theirs. Work nobody asked for: ask first.",
       '`fy task answer F12 --text "<answer>" --next "<kind> | <title> | <what it changes>"`',
       // A cure asked for after the answer comes out of that Discovery too, so the work still says why it is done.
       'a `--next` for each task, also a later one.',
@@ -81,12 +82,11 @@ describe('the Board instruction', () => {
       `It turns out larger (tests aside: over ${TINY_FILES} file and ${TINY_FILES_LINES} lines, or over ${TINY_LINES} lines; or another way than you meant): triage it again before you go on.`,
     );
     expect(BOARD_RULE).toContain(
-      "Never tiny: sign-in, money, deleting, going live. These always get a spec and the owner's yes, also when the idea is yours",
+      "Never tiny, always a spec and the owner's yes: sign-in (all that decides who gets in: a code, a pass, a key), money, deleting, going live.",
     );
     // A ferret called a new entry code small and low risk, and changed the files before any plan or yes.
-    expect(BOARD_RULE).toContain('Sign-in is all that decides who gets in: a code, a pass, a key.');
     expect(BOARD_RULE).toContain(
-      'The board stops nothing: in these four change nothing before the yes, unless the owner says to just do it: triage as its own command and read its whole answer.',
+      'The board stops nothing: change nothing there before the yes, unless the owner says to just do it: triage as its own command and read its whole answer.',
     );
   });
 
@@ -97,9 +97,9 @@ describe('the Board instruction', () => {
     expect(BOARD_RULE).toContain('You may start helpers, a builder and a reviewer, each with a sub-task');
   });
 
-  test('with the agenda off the Board asks for the yes, and the ferret asks nothing about it', () => {
-    expect(WITHOUT_ITEMS).toContain('is asked for by the Board itself');
-    expect(WITHOUT_ITEMS).toContain('Ask nothing about it yourself.');
+  test('with the agenda off a yes that is the owner's waits on the task's page, and the ferret asks nothing about it', () => {
+    expect(WITHOUT_ITEMS).toContain("A plan whose yes is the owner's waits on the task's page");
+    expect(WITHOUT_ITEMS).toContain('ask nothing about it yourself.');
     expect(WITHOUT_ITEMS).not.toMatch(/agenda|\bitems?\b/iu);
   });
 
@@ -123,7 +123,8 @@ describe('the Board instruction', () => {
     expect(WITH_TOPICS).toContain(
       'The wish fits your topic, or names one: add `--topic T12` to its triage. What stays true after the work goes into the topic. A Watch without an end belongs to the topic.',
     );
-    expect(WITH_TOPICS).toContain('Ask once per topic, before work other than Discovery');
+    // Who says yes is the ferret's to decide: nobody is asked how a topic should run.
+    expect(WITH_TOPICS).not.toContain('run on its own');
   });
 
   test('a helper never triages: it reads the flow in short and then exactly this for its task lines', () => {

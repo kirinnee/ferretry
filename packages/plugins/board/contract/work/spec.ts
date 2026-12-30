@@ -74,7 +74,7 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
     {
       name: 'Decisions',
       from: 'standard',
-      hint: 'Every choice between options, each marked owner, lead, rule or new (new: the owner is asked, or only told when he pressed "Build it"). What the wish did not ask for is no new: leave it out and tell the owner. The mark stands at the END, in brackets: "- Sort by month, not by name (new)"',
+      hint: 'Every choice between options, each marked owner, lead, rule or new (new: nobody asked for it, so look twice before the yes). What the wish did not ask for is no new: leave it out and tell the owner. The mark stands at the END, in brackets: "- Sort by month, not by name (new)"',
     },
     { name: 'Not doing', from: 'standard', hint: 'What is out of scope, so nobody wonders.' },
     {
@@ -347,6 +347,17 @@ export const withoutTemplateRemarks = (markdown: string): string => {
 export const specSection = (markdown: string, name: string): string | undefined => {
   const lines = readSectionLines(markdown).get(name.toLowerCase());
   return lines === undefined ? undefined : lines.join('\n').trim();
+};
+
+/** A spec without the sections named in `skipped` (in small letters): every other line as it stands, one before the first heading too. */
+export const specWithout = (markdown: string, skipped: ReadonlySet<string>): string => {
+  const gone = new Set(
+    [...readSectionEntries(markdown)].filter(([name]) => skipped.has(name)).flatMap(([, lines]) => lines.map(line => line.index)),
+  );
+  return markdown
+    .split(/\r?\n/)
+    .filter((_, at) => !gone.has(at))
+    .join('\n');
 };
 
 /**

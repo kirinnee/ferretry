@@ -267,13 +267,15 @@ describe('WorkController.triage', () => {
     should(said).containEql('a task at triage cannot move to done');
     should(said).containEql('fy task stage F7 spec --reason "the plan comes before the code"');
     should(said).containEql('fy task spec F7 --file /tmp/plan-F7.md');
-    // At spec there is no stage to go to and a written plan waits for the owner: the words say so, and never "stage F7 spec".
+    // At spec there is no stage to go to and a written plan needs its yes: the words say so, and never "stage F7 spec".
     gateway.failure = Object.assign(new Error('a task at spec cannot move to done'), { code: 'blocked-by' });
     const atSpec = await refusal(work.stage('F7', 'done', STAGE_FLAGS));
     should(atSpec).containEql('a task at spec cannot move to done');
     should(atSpec).not.containEql('task stage F7 spec');
     should(atSpec).not.containEql('Write it now');
-    should(atSpec).containEql("it waits for the owner's yes; do not write it again, end your turn");
+    should(atSpec).containEql(
+      "do not write it again. Is the yes yours to say: `fy task approve F7`. Is it the owner's: end your turn.",
+    );
     // Something thrown that is no Error comes out as it was, with no next command added.
     gateway.failure = 'plain words' as never;
     let thrown: unknown;
@@ -291,7 +293,7 @@ describe('WorkController.triage', () => {
     });
     should(await refusal(work.stage('F7', 'done', STAGE_FLAGS))).containEql('Write it now');
     gateway.failure = Object.assign(new Error(none), { code: 'blocked-by' });
-    should(await refusal(work.stage('F7', 'done', STAGE_FLAGS))).containEql('do not write it again, end your turn');
+    should(await refusal(work.stage('F7', 'done', STAGE_FLAGS))).containEql('do not write it again.');
     // A refusal that is not this one stays as it was.
     gateway.failure = Object.assign(new Error('a make task is built first, then done'), { code: 'blocked-by' });
     should(await refusal(work.stage('F7', 'done', STAGE_FLAGS))).not.containEql('Write it now');

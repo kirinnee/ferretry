@@ -714,16 +714,16 @@ describe('"Build it" is the yes to a small plan', () => {
     ['the plan decides a new price', undefined, {}, '- the badge has a price of 7 [new]'],
     ['it is bigger', undefined, { triage: triage({ size: 'medium' }) }, '- as it was [rule]'],
     ['the task has a topic of its own', undefined, { topic: TOPIC }, '- as it was [rule]'],
-  ])('he is asked as ever when %s', async (_what, choice, work, decision) => {
+  ])('his press is no yes to the plan when %s: its lead decides who says one', async (_what, choice, work, decision) => {
     const w = await at(choice, work);
     const sent = await writePlan(w, decision);
     expect(`${String(sent.status)} ${sent.body}`).toStartWith('200');
     expect((await w.store.get(w.id as never))?.work.stage).toBe('spec');
-    expect((JSON.parse(sent.body) as { approval: { state: string } }).approval.state).toBe('waiting-owner');
+    expect((JSON.parse(sent.body) as { approval: { state: string } }).approval.state).toBe('waiting-lead');
     await w.host.stop();
   });
 
-  test('a message of his after the press may change what he wants, and a chat that cannot be read is no yes: he is asked', async () => {
+  test('a message of his after the press may change what he wants, and a chat that cannot be read is no yes: the plan waits for one', async () => {
     const w = await at();
     await w.talk.send(LEAD, { kind: 'owner' }, { message: 'on second thought, the date too' });
     await writePlan(w);

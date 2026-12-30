@@ -157,7 +157,7 @@ describe('specView: where the yes stands is the daemon’s answer, the history i
     expect(none?.stateText).toBe('needs no yes');
     expect(none?.boundCrossed).toBe(true);
     const lead = specView(specTask(), state({ state: 'waiting-lead', approver: 'lead', canApprove: false }), NOW);
-    expect(lead?.stateText).toBe('waiting for the lead’s yes');
+    expect(lead?.stateText).toBe('waiting for a yes: its ferret decides, and you can say it too');
     expect(lead?.canApprove).toBe(false);
     const byLead = specView(
       specTask(
