@@ -1432,11 +1432,11 @@ Their prompt carries no Agenda mode section even when the switch is on
   the old item, never as an answer to this one. When it does not fit (20,000 characters a tab, 8 tabs, 64,000 in the plain text) the tab says where the words are, or the page names the old
   item; no word is cut. An item without pages gets the same words as a section of its context.
 - **What waits for the owner stays open.** A Request, a question of the program, an item such a question stands on, and an item that is open and not answered (whoever has the turn) are only TIED: they move to
-  the other's topic when that is another open one, the two name each other (`beside` on both reads), and the answer of the command says so. Their version does not move, so a press on its way still
+  the other's topic when that is another open one (a ferret's own item only when it names its task and the owner has said nothing on it yet, so no word of theirs counts for other work), the two name each other (`beside` on both reads), and the answer of the command says so. Their version does not move, so a press on its way still
   counts. `--same` says that both ask the same: then an open question of the ferret's own closes as withdrawn, never as answered, and stands whole in the tab; only while the other still waits for
   the owner, else it stays open.
 - **Writing on the old number.** A ferret is told where to write now. A reply or a line of the owner goes to the end of the chain and to its ferret, once: the ferret gets the ordinary
-  reply about the OLD item, whose title says where it went (`… (joined into ^A3)`), and on the other item only what the owner typed stands as the owner’s. The ferret that asked there hears of it too. What the owner
+  reply about the OLD item, whose title says where it went (`… (joined into ^A3)`), and on the other item only what the owner typed stands as the owner’s, and the Board does not count it for that item's task. The ferret that asked there hears of it too. What the owner
   types beside "Not needed" on a page from before the join goes the same way.
 - **Undo, for 30 days**: open, answered or closed as it was, on its own topic again; the tab comes off unless it was written on since (then it stays, and the answer says so). What came in after
   the join stays with the other. Chains go backwards: `undo ^A3 into ^A2 first`.

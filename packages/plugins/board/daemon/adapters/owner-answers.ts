@@ -6,6 +6,7 @@ import {
   type AsksApiV2,
   isOwner,
   isProgramsItem,
+  withoutSaidOnJoined,
 } from '@ferretry/core-asks/contract/v2';
 import type { Task } from '../../contract/index.ts';
 import { isOnNamedTopic, putOnTopicAt } from '../lib/work/threads.ts';
@@ -201,7 +202,8 @@ export class OwnerAnswers {
     const old =
       agenda === undefined && his(ask.answeredBy, ask.closedAt) ? AnswerInputSchema.safeParse(ask.answer) : undefined;
     // What he typed is a line of the item's talk, with his name and the time. A press is one too: with the option's id on an agenda.
-    const typed = (await this.talk(id)).filter(
+    // What he said on the number of an item that was joined into this one stands here too, and is about that other item: it opens nothing here.
+    const typed = withoutSaidOnJoined(await this.talk(id)).filter(
       line => his(line.who, line.at) && !options.some(option => option.id === line.text),
     );
     return [...replied, ...(old?.success === true ? valuesOf(old.data.values) : []), ...typed.map(line => line.text)];

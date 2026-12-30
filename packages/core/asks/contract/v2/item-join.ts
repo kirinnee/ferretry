@@ -48,3 +48,22 @@ export const ItemUnjoinResultSchema = z.object({
   notes: z.array(z.string()),
 });
 export type ItemUnjoinResult = z.infer<typeof ItemUnjoinResultSchema>;
+
+/**
+ * What the owner says on the number of a joined item stands on the item it went to: this line of the program, then only what they typed, at the same
+ * instant. One shape for who writes it (Asks) and who must not take those words for words about THAT item (the Board): they were said about another.
+ */
+export const saidOnJoinedHead = (reference: string, pressed?: string): string =>
+  pressed === undefined
+    ? `The owner wrote on ${reference}, which was joined into this item:`
+    : `The owner answered ${reference}, which was joined into this item (no answer to this one): ${pressed}`;
+const SAID_ON_JOINED = /^The owner (?:wrote on|answered) \^A[1-9]\d*, which was joined into this item\b/u;
+
+/** The lines of an item without the ones that were said on the number of an item joined into it. */
+export const withoutSaidOnJoined = <T extends { readonly who: string; readonly text: string; readonly at: string }>(
+  lines: readonly T[],
+): readonly T[] => {
+  const heads = lines.filter(line => line.who === 'daemon' && SAID_ON_JOINED.test(line.text));
+  const at = new Set(heads.map(line => line.at));
+  return lines.filter(line => !at.has(line.at));
+};

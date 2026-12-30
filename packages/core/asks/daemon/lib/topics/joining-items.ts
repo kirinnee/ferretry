@@ -38,6 +38,7 @@ import {
   MAX_CONTEXT,
   MAX_ITEM_TABS,
   moreSendId,
+  saidOnJoinedHead,
   type RequestMeta,
   topicReference,
 } from '../../../contract/v2/index.ts';
@@ -418,7 +419,18 @@ async function whyItStays(ctx: TopicsContext, from: Side, into: Side, same: bool
   return undefined;
 }
 
-/** The topic an open item goes to: the other's, when that is an open topic and not its own already. */
+/** Whether the owner said anything on it: a reply to a round or a line. More lines than are read count as yes. */
+async function ownerSpoke(ctx: TopicsContext, { row, stored }: Side): Promise<boolean> {
+  if (stored.rounds.some(round => round.reply !== undefined && isOwner(round.reply.by))) return true;
+  const lines = await linesOf(ctx, row.id);
+  return lines === undefined || lines.some(line => isOwner(line.who));
+}
+
+/**
+ * The topic an open item goes to: the other's, when that is an open topic and not its own already. What the owner says on an item that names no task
+ * counts for the work of its TOPIC (docs/board.md), so a ferret's own item moves only when it names its task and the owner said nothing on it yet:
+ * a join never makes a word of theirs count for more. The program's own questions are no such word and move.
+ */
 async function topicMove(
   ctx: TopicsContext,
   from: Side,
@@ -426,6 +438,8 @@ async function topicMove(
 ): Promise<{ was: number; set: number } | undefined> {
   const [was, set] = [from.object.topic_id, into.object.topic_id];
   if (was === null || set === null || was === set || set === into.row.id) return undefined;
+  const names = from.stored.links.tasks.length > 0 || from.row.about_kind === 'task';
+  if (from.row.raised_by !== 'daemon' && (!names || (await ownerSpoke(ctx, from)))) return undefined;
   const topic = await ctx.deps.store.ask(set);
   return topic?.kind === 'topic' && topic.state === 'open' ? { was, set } : undefined;
 }
@@ -796,11 +810,10 @@ function linesAfterJoin(from: Side, into: Side, by: string, said: Said, at: stri
   const answer = 'answer' in said ? said.answer : undefined;
   const typed = 'answer' in said ? said.answer.text : said.words;
   const { text: _typed, ...pressed } = answer ?? { effect: 'clarify' as const };
-  const where = `${refOf(from.row.id)}, which was joined into this item`;
-  const head =
-    pressed.effect === 'clarify'
-      ? `The owner wrote on ${where}:`
-      : `The owner answered ${where} (no answer to this one): ${replyWords(pressed, from.stored.rounds.at(-1)?.action)}`;
+  const head = saidOnJoinedHead(
+    refOf(from.row.id),
+    pressed.effect === 'clarify' ? undefined : replyWords(pressed, from.stored.rounds.at(-1)?.action),
+  );
   return [
     insertMessage(into.row.id, 'daemon', head, at),
     ...(typed === undefined || typed === '' ? [] : [insertMessage(into.row.id, by, typed, at)]),

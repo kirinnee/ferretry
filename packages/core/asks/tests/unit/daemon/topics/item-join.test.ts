@@ -1264,3 +1264,41 @@ describe('the door of a ferret’s agenda, on the number of a joined item', () =
     expect(await stateOf(from)).toBe('archived');
   });
 });
+
+describe('a join moves no word of the owner to other work', () => {
+  const placeOf = async (id: string) => (await read(id)).topic;
+
+  test('an open item that names no task, or that the owner spoke on, keeps its topic; both still name each other', async () => {
+    const [one, two] = [await topic(), await topic()];
+    const into = await item(one);
+    const nameless = await item(two, choice({ links: { tasks: [], artifacts: [] } }));
+    expect(await join('ferret-a', into, nameless)).toMatchObject({ open: [nameless] });
+    expect(await placeOf(nameless)).toBe(two);
+    expect(await read(nameless)).toMatchObject({ beside: [into] });
+
+    const spoken = await item(two);
+    await answer(spoken);
+    const { etag, agenda } = await read(spoken);
+    tick += 1;
+    await topics.replaceItem(
+      'asks',
+      spoken as AskId,
+      {
+        etag,
+        item: {
+          ...choice({ now: 'One more thing came up.\n\nPick again.' }),
+          topic: two,
+          title: agenda.title,
+          tabs: 'not-needed',
+          after: 'Then.',
+          links: { tasks: ['F12'], artifacts: [] },
+        },
+      } as never,
+      meta('ferret-a'),
+    );
+    expect(await join('ferret-a', into, spoken)).toMatchObject({ open: [spoken] });
+    expect(await placeOf(spoken)).toBe(two);
+    await undo('ferret-a', spoken);
+    expect(await placeOf(spoken)).toBe(two);
+  });
+});
