@@ -8,7 +8,7 @@
  *
  *   First time: install skipped -> pair (fake code) -> Express or Advanced? (Advanced) -> Which AI tools -> Sign in (one page, one row per tool) -> Bring your setup
  *   over? (Bring everything is the default; Choose opens the checklist inline; Next imports both tools) -> the closing page,
- *   where the steps nobody was asked (name, Warden, Lessons, Shells, Appearance, Layout, Voice) answer themselves.
+ *   where the steps nobody was asked (name, Lessons, Shells, Appearance, Layout, Voice) answer themselves.
  *   Then a SECOND machine: the "Only on <machine>" chip shows, and the Pair journey skips what this device already set.
  *
  * AT EVERY PAGE: no sidebar or app chrome, no sideways scroll, the living background is moving, Back and Next work (Back
@@ -650,7 +650,6 @@ describe('the first run, end to end', () => {
         });
         for (const key of [
           'onboarding.name',
-          'warden.warden',
           'lessons.lessons',
           'onboarding.appearance',
           'layouts.layout',
@@ -661,11 +660,6 @@ describe('the first run, end to end', () => {
           Object.keys(await ledgerOf(tab)),
           'the three device defaults are on this device after the closing page',
         ).toEqual(expect.arrayContaining(['onboarding.appearance', 'layouts.layout', 'voice.voice']));
-        expect(await recorded(tab, A, 'warden.warden')).toBe('done');
-        expect(
-          (await daemonOf(tab, A)).mutations.filter(mutation => mutation.route === 'PATCH /v1/warden/config'),
-          'the Warden is done because its default was written, once',
-        ).toHaveLength(1);
         expect(await recorded(tab, A, 'shells.nix'), 'Shells recorded as found or skipped').toMatch(/found|skipped/u);
         // The Voice default is OFF: the hidden settle must not turn dictation on for a person who never pressed a card.
         const sttSettings = await tab.evaluate(() => window.localStorage.getItem('fy:voice:stt-settings'));
@@ -683,7 +677,6 @@ describe('the first run, end to end', () => {
         expect(defaultRows, 'every default is listed').toEqual(
           expect.arrayContaining([
             'onboarding.name',
-            'warden.warden',
             'lessons.lessons',
             'onboarding.appearance',
             'layouts.layout',
