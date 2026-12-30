@@ -75,15 +75,21 @@ describe('the row beside the drop says it', () => {
   });
 
   test.each([
-    ['a ferret below it', ferret('grandchild')],
-    ['a ferret nobody leads', ferret('stranger')],
-  ])('%s is refused, and the sentence says who may', async (_who, caller) => {
+    [
+      'a ferret below it: the one above it is asked by name',
+      ferret('grandchild'),
+      '&F1 was dropped by child, a lead above you: ask child',
+    ],
+    [
+      'a ferret nobody leads',
+      ferret('stranger'),
+      '&F1 was dropped by child: only child, a lead above them, a lead of the task or the owner brings it back',
+    ],
+  ])('%s is refused, and the sentence says who may', async (_who, caller, sentence) => {
     const { said, task } = await bring(dropped(ferretActor('child')), caller, {
       row: { kind: 'ferret', ferret: 'child' },
     });
-    expect(said).toBe(
-      '&F1 was dropped by child: only child, a lead above them, a lead of the task or the owner brings it back',
-    );
+    expect(said).toBe(sentence);
     expect(task.dropped).not.toBeNull();
   });
 
@@ -135,7 +141,7 @@ describe('an OLD drop, with nothing written beside it', () => {
     const handed = { ...dropped(ferretActor('child')), owner: 'stranger', assignee: 'stranger' } as Task;
     expect((await bring(handed, ferret('stranger'), { row })).said).toBe('back');
     expect((await bring(handed, ferret('grandchild'), { row })).said).toBe(
-      '&F1 was dropped by child: only child, a lead above them, a lead of the task or the owner brings it back',
+      '&F1 was dropped by child, a lead above you: ask child',
     );
     // A lead ABOVE the caller dropped it: that one is asked, even by the ferret that holds the task.
     const above = { kind: 'ferret', ferret: 'lead' } as const;
