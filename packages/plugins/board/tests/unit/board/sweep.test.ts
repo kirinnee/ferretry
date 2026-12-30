@@ -386,6 +386,31 @@ describe('the sweep plan: a time its lead named has come', () => {
   });
 });
 
+describe('a time that has come, told by the tick', () => {
+  const asleep = { kind: 'snoozed', on: null, freedBy: 'by-hand', since: ago(HOUR), note: 'later', nudgeAt: EARLIER };
+  const swept = board(leadTask, view(childTask([], { worldBlocks: [asleep] } as Partial<Task>)));
+
+  it('should be said once, and kept as said', async () => {
+    const { sweep, sent, store, warnings } = tickWorld(swept, sawChild());
+    const first = await sweep.tick();
+    const second = await sweep.tick();
+    should([first.due, second.due]).eql([['F2'], []]);
+    should(sent).eql(['F2 -> lead: &F2 was snoozed until now: later (next: fy task unblock F2 --kind snoozed).']);
+    should((await store.read()).nudged).eql({ [`F2:due:snoozed:${EARLIER}`]: NOW });
+    should(warnings).eql([]);
+  });
+
+  it('should be tried again at the next look when its lead could not be told', async () => {
+    const failing = new Set(['lead']);
+    const { sweep, sent, warnings } = tickWorld(swept, sawChild(), failing);
+    should((await sweep.tick()).due).eql([]);
+    should(warnings).eql(['could not tell lead that a time of &F2 has come: composer busy']);
+    failing.clear();
+    should((await sweep.tick()).due).eql(['F2']);
+    should(sent).have.length(1);
+  });
+});
+
 describe('a look at once', () => {
   const freed = view(childTask([], { dependsOn: [{ task: { id: 'F9' }, until: 'shipped' }] }));
   const swept = board(leadTask, freed, view({ id: 'F9', laneId: 'built' }));
