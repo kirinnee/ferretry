@@ -1575,15 +1575,17 @@ describe('a loop that stopped is begun again by its lead alone', () => {
     },
   );
 
-  test('a task whose loop stops now stays at work, and no ferret is started on it', async () => {
+  test('no ferret is started on a task whose loop stops now, however often the plan is made and with a slot free', async () => {
     const r = rig(
       [named('F1', { kind: 'make' })],
       { capacity: { defaultProject: { maxRunning: 4 } } },
       { dispatching: true },
     );
-    const report = await r.planner.tick();
-    expect(report.intents ?? []).toEqual([]);
-    expect(r.writes).toEqual([]);
-    expect(stageOf(r, 'F1')).toBe('work');
+    for (let tick = 0; tick < 3; tick += 1) {
+      const report = await r.planner.tick();
+      expect(report.intents ?? []).toEqual([]);
+      expect(report.resumed).toEqual([]);
+    }
+    expect(intentOf(r, 'F1')).toBeUndefined();
   });
 });

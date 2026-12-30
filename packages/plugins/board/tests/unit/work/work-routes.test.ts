@@ -127,7 +127,7 @@ describe('workSubsystem', () => {
         return answer as never;
       };
     const wired = workSubsystem(
-      { triage: to('work.triage'), move: to('work.move'), hold: to('work.hold') },
+      { triage: to('work.triage'), move: to('work.move') },
       {
         write: to('spec.write'),
         approve: to('spec.approve'),

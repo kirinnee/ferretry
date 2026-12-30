@@ -11,7 +11,7 @@
  *    watch's creator) is told FIRST under a fixed send id and the item closes AFTER: the open item is the marker, so a crash between the
  *    two sends no second message. A lead that could not be told for a reason other than being gone keeps the item open for the next pass.
  *  - OLD ITEMS: an open question of an earlier build about a stopped loop. That build told the lead to wait for the answer, so the lead is
- *    told FIRST that nobody is asked any more, and the item closes AFTER (`superseded`). With no lead there it stays until the owner puts it away.
+ *    told FIRST that nobody is asked any more, and the item closes AFTER (`superseded`). With no live lead there (one that ended is not started for it) it stays until the owner puts it away.
  *
  * It runs at boot, after a watch starts, is approved or stops, and every 15 seconds. One pass at a time; a failed pass is retried by
  * the next one and never throws.
@@ -97,6 +97,8 @@ export interface ItemsDeps {
   /** Tells a ferret once per `sendId`; `false` when it could not be delivered now. */
   readonly tell: (ferret: string, sendId: string, message: string) => Promise<boolean>;
   readonly leadStanding: (ferret: string) => Promise<LeadStanding>;
+  /** Whether that ferret's session lives now: a message to one that ended would start it. */
+  readonly leadAlive: (ferret: string) => Promise<'alive' | 'ended' | 'waiting' | 'unknown'>;
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
 
@@ -197,11 +199,11 @@ export class OwnerItems {
         });
   }
 
-  /** Tells the lead of a stopped loop's task that the question is over. `false` while no lead is there to hear it; a task that is over needs none. */
+  /** Tells the lead of a stopped loop's task that the question is over. `false` while no lead is there to hear it (one that ended is not started for this); a task that is over needs none. */
   private async leadHeard(task: string, sendId: string): Promise<boolean> {
     const about = await this.deps.board.about(task);
     if (about === undefined || OVER.has(about.stage ?? '')) return true;
-    if (about.lead === undefined || (await this.deps.leadStanding(about.lead)) !== 'live') return false;
+    if (about.lead === undefined || (await this.deps.leadAlive(about.lead)) !== 'alive') return false;
     return await this.deps.tell(about.lead, `${sendId}:${about.lead}`, stopAskOverWords(task));
   }
 

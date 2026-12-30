@@ -217,12 +217,28 @@ describe('adapters', () => {
 
   test('what an item says of a task is read from its card: stage, title and purpose; a missing task is undefined; a Board that is off throws', async () => {
     const cards = new Map<string, unknown>([
-      ['F12', { work: { stage: 'work' }, title: 'The gate', premise: ' ', summary: 'The gate falls shut.' }],
-      ['F13', { work: { stage: 'spec' }, title: 'The gate', premise: 'It fell twice.', summary: 'Shut.' }],
+      [
+        'F12',
+        { owner: 'fy-a', work: { stage: 'work' }, title: 'The gate', premise: ' ', summary: 'The gate falls shut.' },
+      ],
+      [
+        'F13',
+        { owner: 'fy-a', work: { stage: 'spec' }, title: 'The gate', premise: 'It fell twice.', summary: 'Shut.' },
+      ],
     ]);
     const board = boardAdapter(() => ({ card: async (task: string) => cards.get(task) }) as never);
-    expect(await board.about('F12')).toEqual({ stage: 'work', title: 'The gate', purpose: 'The gate falls shut.' });
-    expect(await board.about('F13')).toEqual({ stage: 'spec', title: 'The gate', purpose: 'It fell twice.' });
+    expect(await board.about('F12')).toEqual({
+      stage: 'work',
+      lead: 'fy-a',
+      title: 'The gate',
+      purpose: 'The gate falls shut.',
+    });
+    expect(await board.about('F13')).toEqual({
+      stage: 'spec',
+      lead: 'fy-a',
+      title: 'The gate',
+      purpose: 'It fell twice.',
+    });
     expect(await board.about('F99')).toBeUndefined();
     await expect(boardAdapter(() => undefined).about('F12')).rejects.toThrow('not running');
   });

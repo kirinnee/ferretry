@@ -23,8 +23,8 @@ const build = (conversation: () => unknown) => {
       startAlone: async () => false,
       turnedAway: async () => undefined,
     },
-    board: { about: async () => ({ stage: 'work' }) },
-    ferrets: { leadStanding: async () => 'live' as const },
+    board: { about: async () => ({ stage: 'work', lead: 'fy-lead' }) },
+    ferrets: { leadStanding: async () => 'live' as const, leadAlive: async () => 'alive' as const },
     asks: () => rig.port as never,
     conversation: conversation as never,
   });

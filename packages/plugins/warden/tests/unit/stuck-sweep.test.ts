@@ -135,6 +135,30 @@ describe('one look at stuck work', () => {
     should(subject.logs).be.empty();
   });
 
+  it('should tell the lead in the place of a ferret that cannot be typed to, and list the task only with no lead there', async () => {
+    // Arrange
+    const typed: string[] = [];
+    const nudge = async (ferret: string) => {
+      typed.push(ferret);
+      if (ferret === 'worker') throw new Error('a dialog is open');
+    };
+    const led = rig({ nudge });
+    const alone = rig({ nudge, fleet: async () => [session({ id: 'worker', status: 'running' })] });
+    for (const subject of [led, alone]) {
+      await subject.sweep.look();
+      subject.clock = DUE;
+
+      // Act
+      await subject.sweep.look();
+    }
+
+    // Assert
+    should(typed).eql(['worker', 'lead', 'worker']);
+    should(led.items.at(-1)).eql({ item: undefined, announce: false });
+    should(led.stored?.things['task:F1']).containEql({ lead: at(DUE), told: 'lead' });
+    should(alone.items.at(-1)?.item?.howToResolve).containEql('&F1');
+  });
+
   it('should keep that the lower lead was told when the one above it could not be reached', async () => {
     // Arrange
     const lower = { since: at(0), lead: at(DUE), told: 'lead' };
@@ -181,9 +205,11 @@ describe('one look at stuck work', () => {
     await subject.sweep.look();
     subject.clock = DUE + 120;
     await subject.sweep.look();
+    subject.clock = DUE + 240;
+    await subject.sweep.look();
     should(subject.items.at(-1)?.item?.howToResolve).containEql('&F1');
     const joinedAt = subject.stored?.things['task:F1']?.listed;
-    subject.clock = DUE + 125;
+    subject.clock = DUE + 245;
 
     // Act
     await subject.sweep.look();
@@ -195,7 +221,7 @@ describe('one look at stuck work', () => {
     // Act: the task moves
     const moved = rig({ tasks: [] });
     moved.stored = subject.stored;
-    moved.clock = DUE + 130;
+    moved.clock = DUE + 250;
     await moved.sweep.look();
     should(moved.items.at(-1)).eql({ item: undefined, announce: false });
     should(moved.stored?.things).eql({});
@@ -371,18 +397,20 @@ describe('what a look says to leads and to the item', () => {
     await subject.sweep.look();
     subject.clock = DUE + 120;
     await subject.sweep.look();
+    subject.clock = DUE + 240;
+    await subject.sweep.look();
     should(subject.items.at(-1)?.announce).be.true();
 
     // Act: off closes the item and forgets that the row was listed
     on = false;
-    subject.clock = DUE + 125;
+    subject.clock = DUE + 245;
     await subject.sweep.look();
     should(subject.items.at(-1)).eql({ item: undefined, announce: false });
     should(subject.stored?.things['task:F1']?.listed).be.undefined();
 
     // Act: on again
     on = true;
-    subject.clock = DUE + 130;
+    subject.clock = DUE + 250;
     await subject.sweep.look();
 
     // Assert

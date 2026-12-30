@@ -87,7 +87,7 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     const memory = memoryOf({ 'task:F1': { since: at(0) }, 'task:F2': { since: at(0) } });
     const tasks = [stale(), stale('F2')];
 
-    for (const fleet of [[withParent('lead'), lead], [session({ id: 'worker' })]]) {
+    for (const fleet of [[withParent('lead'), lead], [session({ id: 'worker', mode: 'interactive' })]]) {
       // Act
       const soon = plan({ minutes: 2 * PERIOD - 1, tasks, memory, fleet });
       const due = plan({ minutes: 2 * PERIOD, tasks, memory, fleet });
@@ -103,11 +103,31 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     }
   });
 
+  it('should say nothing and list nothing while the ferret waits or works by its own word, and begin with it after that', () => {
+    // Arrange
+    const until = at(9 * PERIOD);
+    const memory = memoryOf({ 'task:F1': { since: at(0) } });
+    const told = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), told: 'worker' } });
+
+    for (const state of [{ waiting: { until } }, { working: { until } }]) {
+      const fleet = [session({ id: 'worker', state })];
+      const look = (minutes: number, from: StuckMemory) => plan({ minutes, tasks: [stale()], memory: from, fleet });
+
+      // Act
+      const before = [look(9 * PERIOD - 1, memory), look(9 * PERIOD - 1, told)];
+      const after = look(9 * PERIOD, memory);
+
+      // Assert
+      should(before.flatMap(each => [...each.tell, ...each.list])).eql([]);
+      should(after.tell.map(each => each.sessionId)).eql(['worker']);
+    }
+  });
+
   it('should list the task of a ferret nobody leads one period after that ferret was told, and say so', () => {
     // Arrange
     const told = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), told: 'worker' } });
     const look = (minutes: number) =>
-      plan({ minutes, tasks: [stale()], memory: told, fleet: [session({ id: 'worker' })] });
+      plan({ minutes, tasks: [stale()], memory: told, fleet: [session({ id: 'worker', mode: 'interactive' })] });
 
     // Act
     const waiting = look(3 * PERIOD - 1);
@@ -199,18 +219,19 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(moved.memory.things).eql({});
   });
 
-  it('should list a task at once when nobody can be told (the owner drives its ferret himself), and again at the next look if the item was refused', () => {
+  it('should list a task at once when nobody can be told (the Warden may not type alone), and again at the next look if the item was refused', () => {
     // Arrange
-    const loner = session({ id: 'worker', status: 'running', mode: 'interactive' });
+    const loner = session({ id: 'worker', status: 'running' });
     const memory = memoryOf({ 'task:F1': { since: at(0) } });
 
     // Act
-    const stepped = plan({ minutes: 2 * PERIOD, tasks: [stale()], memory, fleet: [loner] });
+    const stepped = plan({ minutes: 2 * PERIOD, tasks: [stale()], memory, fleet: [loner], mayNudge: false });
     const retried = plan({
       minutes: 2 * PERIOD + 5,
       tasks: [stale()],
       memory: stepped.memory,
       fleet: [loner],
+      mayNudge: false,
     });
 
     // Assert
@@ -573,10 +594,11 @@ describe('stuck work: what a lead is told, and what the owner reads', () => {
     const memory = memoryOf({ 'task:F1': { since: at(0) }, 'task:F2': { since: at(0) } }, at(-600));
     const tasks = [stale('F1', { title: long }), stale('F2', { title: long })];
     const who = (status: 'stopped' | 'awaiting_user', name?: string) => {
-      const view = session({ id: 'worker', status, mode: 'interactive' });
+      const view = session({ id: 'worker', status });
       return name === undefined ? view : named(view, name);
     };
-    const titled = (view: WardenSessionView) => plan({ minutes: 5 * PERIOD, tasks, memory, fleet: [view] }).list;
+    const titled = (view: WardenSessionView) =>
+      plan({ minutes: 5 * PERIOD, tasks, memory, fleet: [view], mayNudge: false }).list;
 
     // Act
     const working = titled(who('awaiting_user', 'alvina'));

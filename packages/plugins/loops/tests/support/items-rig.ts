@@ -83,6 +83,8 @@ export const itemsRig = () => {
     /** The Ferrets records are not all loaded: a lead not found then is NOT known to be gone. */
     rosterComplete: true,
     tellOk: true,
+    /** What the session of every lead is, when a test says so. */
+    leadState: undefined as 'alive' | 'ended' | 'waiting' | 'unknown' | undefined,
     asksOff: false,
     /** A waiting watch that starts by itself: the test sets what happens to the row. */
     startAlone: undefined as ((task: string) => Promise<boolean>) | undefined,
@@ -108,6 +110,7 @@ export const itemsRig = () => {
       if (!told.some(each => each.ferret === ferret && each.sendId === sendId)) told.push({ ferret, sendId, message });
       return true;
     },
+    leadAlive: async ferret => world.leadState ?? (world.alive.has(ferret) ? 'alive' : 'ended'),
     leadStanding: async ferret =>
       world.alive.has(ferret) ? ('live' as const) : world.rosterComplete ? ('gone' as const) : ('unknown' as const),
     warn: what => warnings.push(what),
