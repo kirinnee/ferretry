@@ -120,10 +120,31 @@ describe('interrupt (the harness stop, behind the session layer’s own refusals
     should(repository.transitions[0]?.status).equal('interrupted');
   });
 
-  it('records the interrupt when the harness pressed nothing at an idle auto pane, and says so', async () => {
-    const { service, repository } = parts(target(), { pressed: false, working: false });
-    await service.interrupt(ID);
-    should(repository.transitions[0]).match({ status: 'interrupted', data: { pressed: false } });
+  it('writes nothing down as stopped where no key was pressed, or where the turn had come to its own end', async () => {
+    for (const [mode, stopped] of [
+      ['auto', { pressed: false, working: false }],
+      ['interactive', { pressed: false, working: false }],
+      ['auto', { pressed: true, working: false, turn: 'ended' }],
+    ] as const) {
+      const { service, repository } = parts(target({ mode }), stopped);
+      should(await service.interrupt(ID)).match({ pressed: stopped.pressed, stopped: false, status: target().status });
+      should(repository.transitions).be.empty();
+    }
+  });
+
+  it('is a stop when the harness’s own log says so, and a refusal that names the reason when the turn goes on', async () => {
+    const done = parts(target(), { pressed: true, working: false, turn: 'stopped' });
+    should((await done.service.interrupt(ID)).stopped).be.true();
+    should(done.repository.transitions).have.length(1);
+    for (const [pressed, words] of [
+      [true, /still goes on with its turn. Press Stop again/u],
+      [false, /shows a prompt that Stop would answer, so nothing was pressed/u],
+    ] as const) {
+      const { service, repository } = parts(target(), { pressed, working: false, turn: 'runs' });
+      await should(service.interrupt(ID)).be.rejectedWith(SendUnavailable);
+      await should(service.interrupt(ID)).be.rejectedWith(words);
+      should(repository.transitions).be.empty();
+    }
   });
 
   it('refuses to abandon a rendered structured question by accident, BEFORE the harness is asked to press', async () => {

@@ -4,7 +4,7 @@
  * start and late), in a closed shadow. By wheel and by finger, at several paces and scales, each in a browser of its own.
  *
  * Every field is filled and green; a covered one is black, so one green picture is one leak. The first page shows the same green with no field in
- * it: it must be seen, or the eye of this test is blind. Two of the cases run on every pull request (tests/integration/worker/device-scale-chrome.test.ts).
+ * it: it must be seen, or the eye of this test is blind. How many pictures come is the machine's speed and not asked; at least one must come after the field. Two of the cases run on every pull request (tests/integration/worker/device-scale-chrome.test.ts).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -23,34 +23,37 @@ const GREEN = '#00d000';
 const field = (top: number, type = 'password', colour = GREEN): string =>
   `<input type=${type} value="made-up-words" style="position:fixed;left:30px;top:${String(top)}px;width:240px;height:40px;border:0;padding:0;background:${colour};color:#000">`;
 const put = (html: string): string => `document.body.insertAdjacentHTML('beforeend',${JSON.stringify(html)});`;
+/** The page's own word that its field is there now. */
+const CAME = 'globalThis.came=true;';
 const frameOf = (address: string): string =>
   `<iframe src="${address}" style="position:fixed;left:0;top:50px;width:390px;height:200px;border:0"></iframe>`;
 const rows = Array.from({ length: 300 }, (_, n) => `<p style="margin:0;height:40px">Bed ${String(n)} is watered</p>`);
 const page = (script: string, above = ''): string =>
   `<!doctype html><body style="margin:0;background:#fff">${above}${rows.join('')}<script>${script}</script></body>`;
 const onScroll = (n: number, work: string): string =>
-  page(`let n=0;addEventListener('scroll',()=>{n+=1;if(n===${String(n)}){${work}}})`);
+  page(`let n=0;addEventListener('scroll',()=>{n+=1;if(n===${String(n)}){${work};${CAME}}})`);
 
 const PAGES: Readonly<Record<string, (other: string) => string>> = {
   'green, and no field': () =>
-    page('', `<div style="position:fixed;left:30px;top:60px;width:240px;height:40px;background:${GREEN}"></div>`),
+    page(CAME, `<div style="position:fixed;left:30px;top:60px;width:240px;height:40px;background:${GREEN}"></div>`),
   'a scroll puts one in': () => onScroll(12, put(field(60))),
   'a scroll puts one in deep in a block that is gone after 40 ms, again and again': () =>
     page(
-      `let n=0;addEventListener('scroll',()=>{n+=1;if(n%12===0){${put(`<section id=gone><div><form>${field(60)}</form></div></section>`)}setTimeout(()=>document.querySelector('#gone')?.remove(),40)}})`,
+      `let n=0;addEventListener('scroll',()=>{n+=1;if(n%12===0){${CAME}${put(`<section id=gone><div><form>${field(60)}</form></div></section>`)}setTimeout(()=>document.querySelector('#gone')?.remove(),40)}})`,
     ),
   'the pointer opens a box with one': () =>
     page(
-      `let n=0;const box=document.querySelector('#box');box.addEventListener('mousemove',()=>{n+=1;if(n===12)box.innerHTML=${JSON.stringify(`<div><label>${field(60)}</label></div>`)}})`,
+      `let n=0;const box=document.querySelector('#box');box.addEventListener('mousemove',()=>{n+=1;if(n===12){box.innerHTML=${JSON.stringify(`<div><label>${field(60)}</label></div>`)};${CAME}}})`,
       '<div id=box style="position:fixed;left:0;top:200px;width:390px;height:300px;background:#eee"></div>',
     ),
   'a scroll makes a plain one secret': () =>
     page(
-      `let n=0;addEventListener('scroll',()=>{n+=1;if(n===12){const field=document.querySelector('input');field.type='password';field.style.background='${GREEN}'}})`,
+      `let n=0;addEventListener('scroll',()=>{n+=1;if(n===12){const field=document.querySelector('input');field.type='password';field.style.background='${GREEN}';${CAME}}})`,
       field(60, 'text', '#fff'),
     ),
   'a scroll puts in a frame of another address with one': other => onScroll(12, put(frameOf(`${other}/there`))),
-  'a frame of another address gets one late': other => page('', frameOf(`${other}/late`)),
+  'a frame of another address gets one late': other =>
+    page(`addEventListener('message',()=>{${CAME}})`, frameOf(`${other}/late`)),
   'a scroll puts one in a closed shadow': () =>
     onScroll(
       12,
@@ -99,8 +102,14 @@ const showing = async (frames: readonly BrowserScreencastFrame[]): Promise<numbe
     frames.map(frame => frame.dataBase64),
   );
 
-/** Two seconds of a person who scrolls (or moves the pointer) over the page, through the viewer's own stream; every picture they are sent. */
-async function picturesOf(name: string, way: (typeof WAYS)[number]): Promise<readonly BrowserScreencastFrame[]> {
+/**
+ * Two seconds of a person who scrolls (or moves the pointer) over the page, through the viewer's own stream; every picture they are sent, and
+ * how many of them were sent once the field was there.
+ */
+async function picturesOf(
+  name: string,
+  way: (typeof WAYS)[number],
+): Promise<{ readonly frames: readonly BrowserScreencastFrame[]; readonly after: number }> {
   const root = await mkdtemp(join(tmpdir(), 'scroll-brings-'));
   const context = await chromium.launchPersistentContext(join(root, 'profile'), {
     executablePath,
@@ -119,8 +128,16 @@ async function picturesOf(name: string, way: (typeof WAYS)[number]): Promise<rea
   try {
     const url = `http://127.0.0.1:${String(site.port)}/${String(NAMES.indexOf(name))}`;
     const pageId = (await client.newPage({ url })).actedPageId;
-    await context.pages().at(-1)?.bringToFront();
+    const tab = context.pages().at(-1);
+    await tab?.bringToFront();
     const frames: BrowserScreencastFrame[] = [];
+    let before: number | undefined;
+    void tab?.waitForFunction('globalThis.came', undefined, { polling: 100, timeout: 30_000 }).then(
+      () => {
+        before = frames.length;
+      },
+      () => undefined,
+    );
     const listener = (frame: BrowserScreencastFrame): void => void frames.push(frame);
     await client.startScreencast(pageId, { width: 390, height: 700, scale: way.scale }, listener);
     client.setScreencastPace(pageId, listener, way.castMs, way.crisp);
@@ -142,7 +159,7 @@ async function picturesOf(name: string, way: (typeof WAYS)[number]): Promise<rea
     }
     await viewer.settled;
     await Bun.sleep(900);
-    return frames;
+    return { frames, after: before === undefined ? 0 : frames.length - before };
   } finally {
     await client.close();
     await context.close();
@@ -159,7 +176,7 @@ describe('a page somebody scrolls', () => {
         html(
           new URL(request.url).pathname === '/there'
             ? `<!doctype html><body style="margin:0">${field(10)}</body>`
-            : `<!doctype html><body style="margin:0"><script>setTimeout(()=>{${put(field(10))}},900)</script></body>`,
+            : `<!doctype html><body style="margin:0"><script>setTimeout(()=>{${put(field(10))}parent.postMessage(1,'*')},900)</script></body>`,
         ),
     });
     site = Bun.serve({
@@ -183,12 +200,12 @@ describe('a page somebody scrolls', () => {
   for (const [at, name] of NAMES.entries())
     it(`${name}: ${at === 0 ? 'every picture shows it' : 'no picture shows it'}`, async () => {
       for (const way of WAYS) {
-        const frames = await picturesOf(name, way);
+        const { frames, after } = await picturesOf(name, way);
         const shown = await showing(frames);
         console.log(
-          `${name} | ${way.finger ? 'finger' : 'wheel'} ${String(way.castMs)} ms x${String(way.scale)}${way.crisp ? ' crisp' : ''}: ${String(frames.length)} pictures, ${String(shown)} show it`,
+          `${name} | ${way.finger ? 'finger' : 'wheel'} ${String(way.castMs)} ms x${String(way.scale)}${way.crisp ? ' crisp' : ''}: ${String(frames.length)} pictures, ${String(after)} since the field came, ${String(shown)} show it`,
         );
-        expect(frames.length).toBeGreaterThan(3);
+        expect(after).toBeGreaterThan(0);
         expect(shown).toBe(at === 0 ? frames.length : 0);
       }
     }, 120_000);

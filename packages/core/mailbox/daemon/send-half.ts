@@ -83,6 +83,7 @@ import {
   type HarnessGate,
   INTERRUPT_UNAVAILABLE,
   MaybeTyped,
+  NO_TURN_TO_STOP,
   authorizeOrAwaitQuestion,
   PaneBusy,
   SEND_PATH_UNWIRED,
@@ -555,12 +556,17 @@ export function buildSendHalf(deps: SendHalfDeps) {
       stops.restore(id, before);
       return sendRefusal(error);
     });
-    // One that pressed nothing (a second Stop at a ferret that rests already) takes nothing from the owner's stop before it.
-    stops.stopped(id, at, cause, after.pressed ? ownerAt : before?.ownerAtMs);
+    // One that stopped nothing (a second Stop at a ferret that rests already) is no stop: the one before it stands.
+    if (after.stopped) stops.stopped(id, at, cause, ownerAt);
+    else stops.restore(id, before);
     return { view: { id: after.id, status: after.status, turn: after.turn, health: 'idle' }, pressed: after.pressed };
   };
-  const interruptFerret = async (ferret: string, cause?: InterruptCause, byOwner = false): Promise<SessionView> =>
-    (await interruptOutcome(ferret, cause, undefined, byOwner)).view;
+  /** A person's Stop (and voice's): one that pressed nothing says so, never the 200 that a page reads as "Stopped". */
+  const interruptFerret = async (ferret: string, cause?: InterruptCause, byOwner = false): Promise<SessionView> => {
+    const { view, pressed } = await interruptOutcome(ferret, cause, undefined, byOwner);
+    if (!pressed) throw new SessionSendError('refused', NO_TURN_TO_STOP);
+    return view;
+  };
   /**
    * Whether a send may be typed at all, before its text is prepared, opened or kept (a repeat of a kept id is answered
    * without it). A closed gate refuses it. A send-now is refused while the interrupt gate is closed, as it presses a stop
@@ -744,7 +750,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * TODAY'S SEND-NOW STOP (`locked`: `request.now === true && first.activeWork`, after `observe` and `refuseWhileParked`).
    * The pane is READ before any key, and the stop key is pressed only for a pane that is busy and nothing else:
    *  - a pane Codex holds a submission on until startup ends is PENDING (nothing pressed, nothing typed);
-   *  - an idle pane is not pressed: nothing is running, and the pane may be parked on a prompt the stop would answer;
+   *  - an idle pane is not pressed, unless the harness's own log says that its turn runs (Codex shows no work while it writes the answer):
+   *    otherwise nothing is running, and the pane may be parked on a prompt the stop would answer;
    *  - a pane behind a blocking prompt (a permission, a picker) is not pressed: Escape would answer it for the person;
    * Where it does not press, the send goes on as any send does, and the delivery decides (type, queue, or refuse).
    * A ferret holding a pending structured question never reaches here: {@link refuseWhileAsking} refuses every send to it
@@ -760,7 +767,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
     const pane = await lookAtPane.observe(ferret);
     // Pending, as the route and the port answer a launch still in flight (503 `session_launching`).
     if (pane.startupParked === true) throw new SessionSendError('pending', startupParkedPending(ferret).message);
-    if (!mayCut || !pane.activeWork || pane.blockingPrompt !== undefined) return false;
+    if (!mayCut || pane.blockingPrompt !== undefined) return false;
+    if (!pane.activeWork && (await lookAtPane.queueGate?.(ferret)) !== 'after-turn') return false;
     // A send-now is a person (or a ferret) choosing to stop the turn: what it rewinds is never finished for them.
     stops.stopped(ferret, Date.parse(clock.now()), undefined);
     await bound.stopActive();

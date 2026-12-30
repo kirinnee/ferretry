@@ -11,7 +11,7 @@ import { HarnessTranscriptReplaced, type LaunchSpec } from '@ferretry/core-ferre
 import type { FencedPath, FerretId, KernelPorts } from '@ferretry/kernel/contract';
 import { nodeFs, rootsPortFor, state } from '@ferretry/kernel/host';
 import { instantFromEpochMs } from '@ferretry/std';
-import { CODEX_ROLLOUTS } from '../../contract/index.ts';
+import { CODEX_LAUNCH_SETTINGS, CODEX_ROLLOUTS } from '../../contract/index.ts';
 import { CodexRollouts } from '../../daemon/adapters/rollouts.ts';
 
 const parents: string[] = [];
@@ -22,6 +22,7 @@ afterEach(async () => {
   for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
 });
 
+const HASH = '0'.repeat(64);
 const line = (type: string, payload: unknown) =>
   `${JSON.stringify({ timestamp: '2026-10-20T09:00:00.000Z', type, payload })}\n`;
 const header = (id: string, home: string, cwd = '/work/project') =>
@@ -46,7 +47,7 @@ async function world(secret?: string) {
   const port = state.createStatePort({
     home,
     pluginId: 'codex',
-    files: [CODEX_ROLLOUTS],
+    files: [CODEX_ROLLOUTS, CODEX_LAUNCH_SETTINGS],
     fs: state.createNodeHostFs(),
   });
   const time = {
@@ -459,6 +460,38 @@ describe('G162 Codex rollouts: transcriptBytes is a windowed, unmasked byte hand
     expect(await at(event('task_started'), event('turn_aborted'))).toBe('shut');
     // A turn that wrote more than the window since it began: no word of a turn is in reach, and it still runs.
     expect(await at(event('task_started'), said('x'.repeat(700 * 1024)))).toBe('after-turn');
+  });
+
+  test('a turn that began before this launch died with its process, so its start does not say that a turn runs', async () => {
+    const w = await world();
+    await w.rollouts.launched(w.specOf('f1'));
+    const target = join(w.agent('f1'), 'sessions', 'rollout-a.jsonl');
+    const event = (type: string): string => line('event_msg', { type });
+    const before = `${header('native-a', w.agent('f1'))}${event('task_started')}${said('é')}`;
+    const resumed = async (conversation: string) =>
+      await w.port.write(
+        CODEX_LAUNCH_SETTINGS,
+        {
+          format: 1,
+          rollout: { conversation, position: Buffer.byteLength(before) },
+          sections: { 'permission-mode': HASH, 'fixed-layer': HASH, settings: HASH, hooks: HASH },
+        },
+        F1,
+      );
+    const at = async (...rows: string[]) => {
+      await writeFile(target, `${before}${rows.join('')}`);
+      return await w.rollouts.queueGate(F1);
+    };
+    expect(await at()).toBe('after-turn');
+    await resumed('native-a');
+    expect(await at()).toBeUndefined();
+    expect(await at(said('words'))).toBeUndefined();
+    expect(await at(event('task_started'))).toBe('after-turn');
+    expect(await at(event('task_started'), event('turn_aborted'))).toBe('shut');
+    expect(await at(event('task_started'), said('x'.repeat(700 * 1024)))).toBe('after-turn');
+    // The place belongs to one conversation: for another one the whole file is judged.
+    await resumed('native-b');
+    expect(await at()).toBe('after-turn');
   });
 
   test('the last turn is named from the rollout, and nothing is said once the file or its ownership record cannot be read', async () => {
