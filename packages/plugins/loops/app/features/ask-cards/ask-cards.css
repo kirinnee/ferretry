@@ -6,6 +6,10 @@
   gap: var(--gap-sm);
   padding: var(--gap-md);
 }
+/* Inside a request's card, whose own frame and padding stand round it. */
+.fy-ask-card--bare {
+  padding: 0;
+}
 .fy-ask-card__title {
   margin: 0;
   font-size: var(--text-md);
@@ -113,7 +117,7 @@
   flex-basis: 100%;
 }
 .fy-ask-card__button {
-  min-height: var(--control-h);
+  min-height: max(44px, var(--control-h));
 }
 .fy-ask-card__refused {
   margin: 0;

@@ -4,8 +4,11 @@
  * target wrapped and never cut with hidden characters made visible, the folder, how often, the time limit, until when, what
  * wakes it and who is woken. Approve sends the digest of the row that is SHOWN; Not needed stops the watch. When another command stands there
  * after a read, nothing can be pressed under what was read: the new one is drawn, with its buttons, only after a press asks for it.
+ *
+ * It is a REQUEST: the Requests window, a chat, a list and the ferret's own item draw this same card (the Agenda's kind of card hands it over). There the
+ * place says the title and draws the frame, and the two answers stand where the place keeps its answers (`RequestButtons`).
  */
-import { viewerMoment } from '@ferretry/app';
+import { RequestButtons, useGuardedHere, useStillReading, viewerMoment } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -51,6 +54,9 @@ const settledOf = (row: WatchRow): keyof typeof SETTLED | undefined =>
           : 'approved'
         : undefined;
 
+/** In a request's card the place draws the frame, and says the title. */
+const frameOf = (inRequest: boolean): string => `${inRequest ? 'fy-ask-card--bare' : 'kt-panel'} fy-ask-card`;
+
 function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }): ReactNode {
   return (
     <div className="fy-ask-card__fact">
@@ -62,10 +68,11 @@ function Fact({ label, children }: { readonly label: string; readonly children: 
 
 /** The read failed: say so plainly and give the commands that do the same, never an empty card. */
 function WatchUnreadable({ task, why }: { readonly task: string; readonly why: string }): ReactNode {
+  const inRequest = useGuardedHere();
   return (
     <section
       aria-label="Watch approval"
-      className="kt-panel fy-ask-card"
+      className={frameOf(inRequest)}
       data-ask-card="watch"
       data-watch-state="unreadable"
     >
@@ -151,6 +158,7 @@ function WatchBody({
   showNew,
   refusal,
   setRefusal,
+  onAnswered,
 }: {
   readonly client: Client;
   readonly card: WatchAsk;
@@ -163,7 +171,9 @@ function WatchBody({
   readonly showNew: () => void;
   readonly refusal: string | null;
   readonly setRefusal: (refusal: string | null) => void;
+  readonly onAnswered: (() => void) | undefined;
 }): ReactNode {
+  const inRequest = useGuardedHere();
   const [sending, setSending] = useState<'approve' | 'reject' | null>(null);
   const settled = settledOf(row);
   const { target, kind } = row.spec.probe;
@@ -190,6 +200,8 @@ function WatchBody({
           // Not needed names the start that was SEEN: a card out of date is refused, read again, and its new digest shown, not sent.
           body: { digest: row.digest },
         });
+      // The place that draws the request is told only of an act that went through.
+      onAnswered?.();
     } catch (failure) {
       setRefusal(refusalWords(failure));
     } finally {
@@ -198,17 +210,27 @@ function WatchBody({
     }
   };
 
+  const refused =
+    refusal === null ? null : (
+      <p className="fy-ask-card__refused" data-refused="" role="alert">
+        {refusal}
+      </p>
+    );
+  const answers = !changed && waiting;
+
   return (
     <section
       aria-label="Watch approval"
-      className="kt-panel fy-ask-card"
+      className={frameOf(inRequest)}
       data-ask-card="watch"
       data-digest={row.digest}
       data-watch-state={settled ?? 'waiting'}
     >
-      <h3 className="fy-ask-card__title">
-        <VisibleText text={waiting ? `Approve ${name}` : `T${name.slice(1)}`} />
-      </h3>
+      {inRequest ? null : (
+        <h3 className="fy-ask-card__title">
+          <VisibleText text={waiting ? `Approve ${name}` : `T${name.slice(1)}`} />
+        </h3>
+      )}
       <p className="fy-ask-card__line">
         {kind === 'github'
           ? 'Once approved, it reads this on GitHub through your account every time it is due, with no further ask.'
@@ -244,41 +266,49 @@ function WatchBody({
         </p>
       )}
       {changed ? null : waiting ? (
-        <div className="fy-ask-card__actions">
+        <>
           <p className="fy-ask-card__line" data-look-first="">
             {LOOK_FIRST[kind]}
           </p>
-          {unreadableFolder ? null : (
-            <Button
-              busy={sending === 'approve'}
-              busyLabel="Approving…"
-              className="fy-ask-card__button"
-              data-ask-approve=""
-              disabled={sending !== null}
-              onClick={() => void act('approve')}
-              type="button"
-              variant="primary"
-            >
-              Approve
-            </Button>
-          )}
-          <Button
-            busy={sending === 'reject'}
-            busyLabel="Stopping…"
-            className="fy-ask-card__button"
-            data-ask-reject=""
-            disabled={sending !== null}
-            onClick={() => void act('reject')}
-            type="button"
-          >
-            Not needed
-          </Button>
           {unreadableFolder ? (
             <p className="fy-ask-card__line" data-no-approve="">
               There is no Approve here: the folder it would run in cannot be read, so nothing could be approved safely.
             </p>
           ) : null}
-        </div>
+          <RequestButtons says={refused}>
+            {look => (
+              <div className="fy-ask-card__actions">
+                {look}
+                {unreadableFolder || look !== undefined ? null : (
+                  <Button
+                    busy={sending === 'approve'}
+                    busyLabel="Approving…"
+                    className="fy-ask-card__button"
+                    data-ask-approve=""
+                    disabled={sending !== null}
+                    onClick={() => void act('approve')}
+                    type="button"
+                    variant="primary"
+                  >
+                    Approve
+                  </Button>
+                )}
+                <Button
+                  busy={sending === 'reject'}
+                  busyLabel="Stopping…"
+                  className="fy-ask-card__button"
+                  data-ask-reject=""
+                  data-request-at-once=""
+                  disabled={sending !== null}
+                  onClick={() => void act('reject')}
+                  type="button"
+                >
+                  Not needed
+                </Button>
+              </div>
+            )}
+          </RequestButtons>
+        </>
       ) : (
         <>
           <p className="fy-ask-card__line" data-settled={settled} role="status">
@@ -301,11 +331,7 @@ function WatchBody({
           ) : null}
         </>
       )}
-      {refusal === null ? null : (
-        <p className="fy-ask-card__refused" data-refused="" role="alert">
-          {refusal}
-        </p>
-      )}
+      {answers ? null : refused}
     </section>
   );
 }
@@ -314,10 +340,13 @@ export function WatchCard({
   client,
   card,
   name,
+  onAnswered,
 }: {
   readonly client: Client;
   readonly card: WatchAsk;
   readonly name: string;
+  /** The act went through: the place that draws the request lets it go. */
+  readonly onAnswered?: (() => void) | undefined;
 }): ReactNode {
   const { state, reload } = useLiveRead(
     () => endpointsClient(WatchEndpoints, client).watch({ params: { task: card.task }, quiet: true }),
@@ -329,6 +358,8 @@ export function WatchCard({
   const live = state.kind === 'ready' ? state.value : null;
   const same = live !== null && (read === null || read.digest === live.digest);
   const drawn = same ? live : read;
+  // Until the watch stands here nobody has seen what a yes allows, however short the card is.
+  useStillReading(state.kind === 'reading');
   useEffect(() => {
     if (same) setRead(live);
   }, [same, live]);
@@ -354,6 +385,7 @@ export function WatchCard({
     <WatchBody
       card={card}
       name={name}
+      onAnswered={onAnswered}
       changed={!same}
       client={client}
       refusal={refusal}

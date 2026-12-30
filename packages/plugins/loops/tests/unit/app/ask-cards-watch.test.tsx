@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { viewerMoment } from '@ferretry/app';
-import { ensureDom, installManualClock, interact, mount, type Mounted } from '@ferretry/app/testing';
+import { RequestBody, type RequestCard, viewerMoment } from '@ferretry/app';
+import { ensureDom, installManualClock, interact, mount, type Mounted, unseenFoot } from '@ferretry/app/testing';
 import { watchAskKey } from '../../../contract/ask-keys.ts';
 import { loopsAskRenderer } from '../../../app/features/ask-cards/renderer.tsx';
 import { DIGEST, fakeClient, flush, OTHER_DIGEST, press, refused, watchRow } from './ask-cards-rig.ts';
@@ -239,6 +239,53 @@ describe('the watch card of ask:loops', () => {
     expect(sent(STOP).map(call => call.init)).toEqual([{ params: { task: 'F12' }, body: { digest: DIGEST } }]);
     expect(sent(APPROVE).length).toBe(0);
     expect(root.querySelector('[data-settled="stopped"]')).not.toBeNull();
+  });
+
+  test('as a request it leaves frame and title to the place, keeps Approve back until it was seen, and tells only of an act that went through', async () => {
+    let turn: 'refuse' | 'take' = 'refuse';
+    const { client, sent } = fakeClient({
+      [WATCH]: () => watchRow(),
+      [APPROVE]: () => {
+        if (turn === 'refuse') throw refused(409, 'the watch changed since you read it');
+        return watchRow({ approval: 'approved' });
+      },
+    });
+    const Card = loopsAskRenderer(client);
+    let done = 0;
+    const card: RequestCard = {
+      key: 'A5',
+      ask: 'A5',
+      anywhere: true,
+      pending: true,
+      raisedAt: '2026-12-23T18:00:00.000Z',
+      title: 'Approve a watch: The oak stands',
+      render: ({ onDone }) => (
+        <Card value={{ raiseKey: watchAskKey('F12', DIGEST), subject: 'The oak stands', onAnswered: onDone }} />
+      ),
+    };
+    // Unseen: the way to it and the answer that allows nothing.
+    expect(await unseenFoot(card)).toEqual({ look: true, atOnce: ['Not needed'], other: [] });
+    const clock = installManualClock();
+    try {
+      mounted = await mount(
+        <RequestBody card={card} onDone={() => void (done += 1)} onRefresh={() => undefined} surface="chat" />,
+      );
+      await flush();
+      const root = mounted.container;
+      expect([root.querySelector('h3'), root.querySelector('.kt-panel')]).toEqual([null, null]);
+      const approve = async () => {
+        await interact(() => clock.advance(2_000));
+        await press(root, '[data-ask-approve]');
+      };
+      await approve();
+      expect(root.querySelector('[data-refused]')?.textContent).toContain('the watch changed since you read it');
+      expect(done).toBe(0);
+      turn = 'take';
+      await approve();
+      expect([sent(APPROVE).length, done]).toEqual([2, 1]);
+    } finally {
+      clock.restore();
+    }
   });
 
   test('Not needed names the start that was shown: after a refusal the new one is not sent', async () => {

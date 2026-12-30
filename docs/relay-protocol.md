@@ -2302,8 +2302,8 @@ The rules, each of which is a reason it can be trusted:
   work-item titles, states and the people's own work text), `GET /v1/board/ids` (the task ids alone) and the three agenda
   reads — `GET /v1/ferrets/:ferretId/agenda` (a ferret's board), `GET /v1/agenda/open` (every ferret's open asks, paged) and
   `GET /v1/machine/agenda` (the daemon's own notices): ask words a ferret, the daemon or the owner wrote, and each ask's
-  status. An `input` ask's subject and reason in these three are one fixed sentence, because the ask's own words name
-  the secret a paste replaces and how long it is; the full words stay on the one-item read, which is never compressed,
+  status. An `input` ask's subject and reason in these three are fixed sentences, because the ask's own words name
+  the secret a paste replaces and how long it is (the subject is one of two: a value that is not secret keeps the one title the machine gives it, "A ferret needs an answer"); the full words stay on the one-item read, which is never compressed,
   and the input form. Opaque ids, the owner's own answer and reply words and the digest of a held configuration change
   are in these bodies and are accepted, each with its reason, in [agenda-answer-size.md](security/agenda-answer-size.md). Every other route — passkeys, secrets, the
   security settings, pairing codes and devices, fleet credentials and MCP authorisation, the tunnel,
