@@ -61,7 +61,7 @@ probe() {
 }
 probe
 ( while [ ! -e ${root}/helper-dir ]; do sleep 1; done
-  if mkdir ${root}/helper-started 2>/dev/null; then fy new --runtime claude-starter --cwd "$(cat ${root}/helper-dir)" --name helper go >> ${results}.new 2>&1; fi ) &
+  if mkdir ${root}/helper-started 2>/dev/null; then fy new --runtime claude-starter --cwd "$(cat ${root}/helper-dir)" --allow-scratch --name helper go >> ${results}.new 2>&1; fi ) &
 exec sh ${fake} "$@"
 `.replaceAll('@ARG@', '${1:-}');
       await writeFile(path.join(where.bin, 'claude'), script, { mode: 0o755 });
@@ -107,8 +107,16 @@ const register = async (dir: string): Promise<string> => {
   const made = await daemon.call('POST', '/v1/projects', { kind: 'existing-folder', path: dir });
   return (made.json.project?.id ?? made.json.id) as string;
 };
-const ids = async (): Promise<string[]> =>
-  (await readdir(path.join(daemon.home, 'state/ferrets'))).filter(name => /^[a-z0-9]{8}-[a-f0-9]{8}$/u.test(name));
+// A ferret is a folder that holds a `ferret.json` (the state folder also holds others, such as `conversation-leases`).
+const ids = async (): Promise<string[]> => {
+  const base = path.join(daemon.home, 'state/ferrets');
+  const held = await Promise.all(
+    (await readdir(base)).map(async name =>
+      (await Bun.file(path.join(base, name, 'ferret.json')).exists()) ? [name] : [],
+    ),
+  );
+  return held.flat();
+};
 
 it('a ferret of the real start gets its own project’s secrets, a helper told another project’s folder only its lead’s', async () => {
   const p1dir = daemon.project;
@@ -158,7 +166,7 @@ it('a ferret of the real start gets its own project’s secrets, a helper told a
   const helper = (await ids()).find(id => id !== a);
   // On a red, say what the helper's own `fy new` printed.
   const newOut = await readFile(`${results}.new`, 'utf8').catch(() => '(nothing)');
-  expect({ helper: helper !== undefined, said: newOut.slice(0, 500) }).toMatchObject({ helper: true });
+  if (helper === undefined) throw new Error(`the helper was not started: ${newOut.slice(0, 500)}`);
   if (helper === undefined) return;
   const held = await record(helper);
   expect(held.parent).toBe(a);
