@@ -209,7 +209,7 @@ export interface AskPageProps {
   readonly onAnswering?: (() => Onward) | undefined;
   /** Sort quickly: the deck this page is a card of (`features/deck`). Without it the page is exactly the page. */
   readonly deck?: AskDeckSeam | undefined;
-  /** Sort quickly: Skip goes on to the next item and sends nothing. On its own the page's Skip is the way back. */
+  /** Skip goes on to the next item and sends nothing: in Answer quickly, and in the chat of one ferret. Without it the page's Skip is the way back. */
   readonly onSkip?: (() => void) | undefined;
   /** What the X is called: where it goes ("Back to the chat"). */
   readonly closeLabel?: string;
@@ -1283,7 +1283,11 @@ export function AskPage({
         }
         onOwnTime={() => setOwn(true)}
         // A notice on its own page has no Skip (the X does the same); in a deck Skip stays, or the menu mode would have no way on.
-        onSkip={shown.type === 'notice' && deck === undefined ? undefined : (onSkip ?? onBack)}
+        onSkip={
+          shown.type === 'notice' && deck === undefined
+            ? undefined
+            : ((request === undefined ? onSkip : undefined) ?? onBack)
+        }
       />
     ) : hasChanges ? (
       // A closed item is only read: what changed before it closed, and its link.
