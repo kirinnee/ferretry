@@ -131,17 +131,6 @@ export default definePlugin({
         capability: ANSWER_RIGHT,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
       }),
-      // A ferret joins agenda items of its own into one (the owner any) and takes a join back (docs/agenda.md, "Joining items").
-      route('POST /v1/agendas/:id/merge', {
-        ...read,
-        capability: ANSWER_RIGHT,
-        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
-      }),
-      route('POST /v1/agendas/:id/unmerge', {
-        ...read,
-        capability: ANSWER_RIGHT,
-        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
-      }),
       // Requests (Work wiring E24): the stack (the owner's), a lead's one-time promotion of a ferret's raise, and the end of a Request whose cause ended.
       route('GET /v1/requests', read),
       // The Requests page's list: the owner's Requests, open and lately ended, each once (the core's own, so it works with the Agenda off).

@@ -27,6 +27,8 @@ import {
   TopicReplaceSchema,
   TopicCloseSchema,
   TopicJoinSchema,
+  ITEM_JOIN_ROUTE_KEYS,
+  type ItemJoinRouteKey,
   ItemJoinSchema,
   TOPIC_OWNER_WRITE_HEADER,
   TOPIC_ROUTE_KEYS,
@@ -395,17 +397,23 @@ export function topicRoutes(
 }
 
 /**
- * The routes of {@link topicRoutes} cut in two: the five of the topic object (`/v1/topics…`), which the Topics plugin declares and
- * mounts, and the rest (the agenda's), which Asks still mounts. The handlers are the same ones; only who mounts them differs.
+ * The routes of {@link topicRoutes} cut in three: the ones of the topic object (`/v1/topics…`), which the Topics plugin declares and mounts, the two
+ * that join items, which the Agenda plugin does, and the rest (the agenda's), which Asks still mounts. The handlers are the same ones; only who mounts
+ * them differs.
  */
-export function splitObjectRoutes<R extends { readonly [K in TopicRouteKey]: RouteHandler }>(
+export function splitObjectRoutes<R extends { readonly [K in TopicRouteKey | ItemJoinRouteKey]: RouteHandler }>(
   all: R,
-): { readonly topics: { readonly [K in TopicRouteKey]: RouteHandler }; readonly rest: Omit<R, TopicRouteKey> } {
-  const topics = Object.fromEntries(TOPIC_ROUTE_KEYS.map(key => [key, all[key]])) as {
-    readonly [K in TopicRouteKey]: RouteHandler;
-  };
-  const rest = Object.fromEntries(
-    Object.entries(all).filter(([key]) => !(TOPIC_ROUTE_KEYS as readonly string[]).includes(key)),
-  ) as Omit<R, TopicRouteKey>;
-  return { topics, rest };
+): {
+  readonly topics: { readonly [K in TopicRouteKey]: RouteHandler };
+  readonly itemJoins: { readonly [K in ItemJoinRouteKey]: RouteHandler };
+  readonly rest: Omit<R, TopicRouteKey | ItemJoinRouteKey>;
+} {
+  const some = <K extends TopicRouteKey | ItemJoinRouteKey>(keys: readonly K[]) =>
+    Object.fromEntries(keys.map(key => [key, all[key]])) as { readonly [each in K]: RouteHandler };
+  const given: readonly string[] = [...TOPIC_ROUTE_KEYS, ...ITEM_JOIN_ROUTE_KEYS];
+  const rest = Object.fromEntries(Object.entries(all).filter(([key]) => !given.includes(key))) as Omit<
+    R,
+    TopicRouteKey | ItemJoinRouteKey
+  >;
+  return { topics: some(TOPIC_ROUTE_KEYS), itemJoins: some(ITEM_JOIN_ROUTE_KEYS), rest };
 }

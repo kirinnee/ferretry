@@ -1775,7 +1775,7 @@ describe('his answers on the agenda, as Asks stored them', () => {
     expect(during.pressOnA).toBeUndefined();
     // The item stands on the topic it joined.
     const named = await topics.readAgenda(made.id, { existing: false });
-    expect(named?.topic).toBe(a);
+    expect(named?.topic).toBe(a as never);
 
     await topics.unjoinTopic('host', b as never);
     expect(await verdicts()).toEqual(before);

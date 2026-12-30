@@ -4,6 +4,7 @@ import {
   AskForbiddenError,
   AskNotFoundError,
   type AsksApiV2,
+  ITEM_JOIN_ROUTE_KEYS,
   type OwnerAction,
   type RequestMeta,
 } from '@ferretry/core-asks/contract/v2';
@@ -20,6 +21,7 @@ import {
 import { AgendaRollup } from '../../../daemon/lib/rollup.ts';
 import { MachineAgendaView } from '../../../daemon/lib/machine-agenda.ts';
 import { agendaRoutes, type AgendaRouteParts } from '../../../daemon/routes.ts';
+import manifest from '../../../manifest.ts';
 import { raiseAsk } from './support.ts';
 
 test('Agenda’s app half is bound: no half of it is pending, and what is still open is named by GAP', async () => {
@@ -384,4 +386,19 @@ test('the roll-up answers an etag, a held page is a 304, and view=summary leaves
   const summary = AgendaOpenPageSchema.parse(JSON.parse((await read([['view', ['summary']]])).body));
   for (const item of summary.sessions[0]?.items ?? [])
     for (const field of AGENDA_SUMMARY_OMITS) expect(field in item).toBe(false);
+});
+
+test('joining items: declared here and mounted with the very handlers Asks gave; an Asks without them answers 503, never a throw at build', async () => {
+  const declared = manifest.actions.routes.map(route => route.key);
+  for (const key of ITEM_JOIN_ROUTE_KEYS) expect(declared).toContain(key);
+  const given = Object.fromEntries(ITEM_JOIN_ROUTE_KEYS.map(key => [key, async () => ({ marker: key })])) as never;
+  const built = agendaRoutes({ joins: given } as AgendaRouteParts);
+  for (const key of ITEM_JOIN_ROUTE_KEYS) expect(built[key] as unknown).toBe((given as Record<string, unknown>)[key]);
+  const bare = agendaRoutes({} as AgendaRouteParts);
+  for (const key of ITEM_JOIN_ROUTE_KEYS) {
+    const refused = await (bare[key] as unknown as (call: never) => Promise<unknown>)({} as never).catch(
+      (error: unknown) => error,
+    );
+    expect(refused).toMatchObject({ status: 503, message: 'joining items is not available on this build' });
+  }
 });

@@ -177,9 +177,10 @@ describe('a word of the owner counts for no other work after a join (the Board r
         } as unknown as Task),
       /** The same through the chat's record: what Asks really put in its outbox for the ferret, as the send ledger names it. */
       heard: async (topic: string, id: string) => {
-        const rows = await world.asks.rig
-          .store()
-          .rows<{ effect_id: string; payload: string }>({ sql: 'SELECT effect_id, payload FROM outbox', params: [] });
+        const rows = await world.asks.rig.store().rows<{ effect_id: string; payload: string }>({
+          sql: 'SELECT effect_id, payload FROM outbox LIMIT 200',
+          params: [],
+        });
         const sends = rows
           .map(row => ({
             sendId: row.effect_id,
@@ -386,7 +387,7 @@ describe('a word of the owner counts for no other work after a join (the Board r
       expect(await carried(below, from)).toBe(there);
 
       expect(await t.join(into, from)).toMatchObject({ open: [from] });
-      expect((await t.read(from)).topic).toBe(here);
+      expect((await t.read(from)).topic).toBe(here as never);
       // What the owner said on that topic was said to the lead above: a new task of the ferret below stands on none.
       expect(await carried(below, from)).toBeUndefined();
       // The topic's own lead goes on as before.

@@ -1430,7 +1430,9 @@ Their prompt carries no Agenda mode section even when the switch is on
 ### Joining items
 
 `fy agenda merge A7 [A9 …] --into A3 --why "…" [--same]` joins items into one (`POST /v1/agendas/:id/merge`, `:id` is the item they go into);
-`fy agenda merge --undo A7` takes a join back (`POST /v1/agendas/:id/unmerge`). The code is `daemon/lib/topics/joining-items.ts`; the shape is the one of
+`fy agenda merge --undo A7` takes a join back (`POST /v1/agendas/:id/unmerge`). The code is Asks' (`daemon/lib/topics/joining-items.ts`); the Agenda plugin declares the two
+addresses and the command and mounts Asks' handlers (`AsksApiV2.itemJoinRoutes`), as Topics does for topics, so with the Agenda off neither is there, and an item joined before still
+leads to the other. The shape is the one of
 [joining topics](topics.md#joining-topics).
 
 - **Who.** The owner any items. A lead its own and those of the ferrets below it, a helper only its own; a ferret always says why, and leaves a line with Undo

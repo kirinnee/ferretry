@@ -41,6 +41,9 @@ const ledger = (rows: readonly Row[], answers: readonly string[] = [], owned?: r
 const task = (text = 'Show the time first on the small cards'): Task =>
   ({ ...workTask({ stage: 'triage' }), createdAt: '2026-12-24T11:00:00.000Z', ask: { text } }) as unknown as Task;
 const GO = 'just do it, no plan';
+/** Long enough to be the words a task was made from: a shorter sentence is never taken for them (`MIN_OWNER_MATCH`). */
+const LONG_GO = 'just paint the garden fence, no plan for it';
+const LONG_WISH = 'make the small badge blue on every page';
 
 describe('what the owner wrote about a task', () => {
   test('his own message since the task was made, and the one it was made from', async () => {
@@ -91,7 +94,8 @@ describe('what the owner wrote about a task', () => {
     expect(await ledger([line]).ownerOn('f1', its)).toEqual([]);
     expect(await ledger([{ ...line, message: `^A5 &F1 ${GO}` }]).ownerFor('f1', its)).toEqual([]);
     // Nor as the words the task was made from: they stand on the item alone.
-    expect(await ledger([line]).ownerOn('f1', task(GO))).toEqual([]);
+    expect(await ledger([{ ...line, message: LONG_GO }]).ownerOn('f1', task(LONG_GO))).toEqual([]);
+    expect(await ledger([{ message: LONG_GO }]).ownerOn('f1', task(LONG_GO))).toEqual([LONG_GO]);
     // What the item says for this task counts, and so does the same sentence typed in the chat.
     expect(await ledger([line], ['make it small']).ownerOn('f1', its)).toEqual(['make it small']);
     expect(await ledger([line, { message: GO }]).ownerOn('f1', its)).toEqual([GO]);
@@ -114,12 +118,14 @@ describe('what the owner wrote about a task', () => {
     const behind = ledger([{ message: `${onJoined}\n\nmake it blue`, by }], [], ['make it blue', GO]);
     expect(await behind.ownerOn('f1', task())).toEqual(['make it blue']);
     // Nor does it as the words a task was made from; the other message of the turn does.
-    expect(await behind.ownerOn('f1', task(GO))).toEqual(['make it blue']);
-    expect(await ledger([{ message: onJoined, by }], [], [GO]).ownerOn('f1', task(GO))).toEqual([]);
-    const old = { at: '2026-12-24T10:00:00.000Z', by };
-    const before = ledger([{ message: `${onJoined}\n\nmake it blue`, ...old }], [], ['make it blue', GO]);
-    expect(await before.ownerOn('f1', task('make it blue'))).toEqual(['make it blue']);
-    expect(await before.ownerOn('f1', task(GO))).toEqual([]);
+    const longOnJoined = onJoined.replace(GO, LONG_GO);
+    for (const at of ['2026-12-24T12:00:00.000Z', '2026-12-24T10:00:00.000Z']) {
+      const alone = ledger([{ message: longOnJoined, at, by }], [], [LONG_GO]);
+      expect(await alone.ownerOn('f1', task(LONG_GO))).toEqual([]);
+      const two = ledger([{ message: `${longOnJoined}\n\n${LONG_WISH}`, at, by }], [], [LONG_WISH, LONG_GO]);
+      expect(await two.ownerOn('f1', task(LONG_WISH))).toEqual([LONG_WISH]);
+      expect(await two.ownerOn('f1', task(LONG_GO))).toEqual(at.includes('T12') ? [LONG_WISH] : []);
+    }
     // An answer pressed there with words beside it, which stand on a line of their own behind the box marker.
     const pressed = deliveryText(
       '^A7',

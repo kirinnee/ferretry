@@ -6,7 +6,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
  * where to go, and takes the join back; another lead and a helper of its own are told no in one sentence, and nothing is written.
  */
 
-setDefaultTimeout(120_000);
+setDefaultTimeout(240_000);
 
 let daemon: RealDaemon;
 beforeAll(async () => {
@@ -17,7 +17,7 @@ beforeAll(async () => {
       { id: 'j3', mode: 'auto', parent: 'j1' },
     ],
     {},
-    { workOn: true },
+    { workOn: true, restartable: true },
   );
 });
 afterAll(async () => await daemon?.dispose());
@@ -132,5 +132,43 @@ describe('fy agenda merge, as two leads, a helper and the owner', () => {
     expect(no.code).toBe(1);
     expect(no.err).toContain('only the owner takes it back');
     expect((await daemon.fy('owner', ['agenda', 'merge', '--undo', theirs])).code).toBe(0);
+  });
+
+  it('with the Agenda off the command says so in one sentence, the old number still leads to the other, and once it is on again Undo works', async () => {
+    const [into, from] = [await add('j1', 'mint box'), await add('j1', 'fig tub')];
+    const answered = await daemon.call(
+      'POST',
+      `/v1/agendas/${from}/answer`,
+      { etag: (await read(from)).etag, reply: { type: 'choice', choice: 'beans', text: 'the quick ones' } },
+      { 'x-fy-request-id': crypto.randomUUID() },
+    );
+    expect(answered.status, answered.text).toBe(200);
+    const join = ['agenda', 'merge', from, '--into', into, '--why', 'one garden'];
+    expect((await daemon.fy('j1', join)).code).toBe(0);
+
+    const off = await daemon.fy('owner', ['plugin', 'off', 'agenda']);
+    expect(off.code, off.err).toBe(0);
+    const undo = ['agenda', 'merge', '--undo', from];
+    for (const [who, args] of [
+      ['owner', join],
+      ['owner', undo],
+      ['j1', undo],
+    ] as const) {
+      const no = await daemon.fy(who, [...args]);
+      expect(no.code, no.out).not.toBe(0);
+      expect(no.out).toBe('');
+      expect(no.err).toContain('Agenda is turned off');
+      expect(no.err.trim().split('\n')).toHaveLength(1);
+    }
+    expect(await read(from)).toMatchObject({ state: 'archived', joinedInto: into });
+    expect((await read(into)).page?.tabs[0]?.body).toContain('the quick ones');
+
+    const on = await daemon.fy('owner', ['plugin', 'on', 'agenda']);
+    expect(on.code, on.err).toBe(0);
+    expect(await read(from)).toMatchObject({ state: 'archived', joinedInto: into });
+    const back = await daemon.fy('j1', undo);
+    expect(back.code, back.err).toBe(0);
+    expect((await read(from)).state).toBe('answered');
+    expect((await read(from)).joinedInto).toBeUndefined();
   });
 });

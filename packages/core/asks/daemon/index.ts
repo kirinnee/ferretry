@@ -352,7 +352,7 @@ export default implementDaemon(manifest, {
       },
     });
     // The topic object's six routes are the Topics plugin's to mount (its manifest declares them); the handlers are built here, over the one
-    // service, and given to that plugin's view alone. The agenda's routes stay Asks'.
+    // service, and given to that plugin's view alone; the two that join items go to the Agenda plugin's the same way. The agenda's other routes stay Asks'.
     const objectRoutes = splitObjectRoutes(
       topicRoutes(
         topics,
@@ -429,6 +429,7 @@ export default implementDaemon(manifest, {
           leadsNow: (raiseKey, leads) => v2.leadsNow(needer.id, raiseKey, leads),
           touchTopic: topic => topics.touch(topic),
           ...(needer.id === 'topics' ? { topicRoutes: objectRoutes.topics } : {}),
+          ...(needer.id === 'agenda' ? { itemJoinRoutes: objectRoutes.itemJoins } : {}),
           readTopic: topic => topics.readTopic(topic, { existing: false }),
           readAgenda: agenda => topics.readAgenda(agenda, { existing: false }),
           openTaskLinks: async (after, limit) => {
