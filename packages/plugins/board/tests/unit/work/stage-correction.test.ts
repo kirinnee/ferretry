@@ -295,7 +295,9 @@ describe('a lead is refused nothing', () => {
       { seq: 2, at: NOW, actor: { kind: 'ferret', name: 'lead', ferret: 'lead' }, type: 'dropped', reason: 'no' },
     ] as never;
     const w = world({ stage: 'dropped', spec: APPROVED_SPEC }, { dropped: { reason: 'no', at: NOW }, history });
-    expect(await w.no('work')).toContain('&F1 was dropped, and what was agreed about it is over');
+    // For a helper that is over: said by the rule itself, because its move goes by the plan first.
+    const helper = correctedWork(w.task(), { stage: 'work', reason: WHY }, NOW, {});
+    expect(helper.ok ? '' : helper.error.message).toContain('was dropped, and what was agreed about it is over');
     expect((await w.say('work')).next).toContain('Moved without a new yes from the owner');
     expect(w.task()).toMatchObject({ dropped: null, work: { stage: 'work' } });
     expect(w.task().work.spec?.approved).toBeUndefined();
