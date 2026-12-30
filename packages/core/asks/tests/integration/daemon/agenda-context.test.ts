@@ -114,6 +114,72 @@ describe('the agenda context Asks binds from agenda.context, over real lineage',
     expect(await bind({}).projectOf('started')).toBeUndefined();
   });
 
+  test('the project of a ferret whose record names none: the Board’s answer, for a helper its root lead’s and only when its own is the same', async () => {
+    const chain = (length: number): Record<string, object> =>
+      Object.fromEntries(Array.from({ length }, (_, at) => [`link-${at}`, { parent: `link-${at + 1}` }]));
+    const known: Record<string, object> = {
+      amber: {},
+      kale: { parent: 'amber' },
+      lime: { parent: 'kale' },
+      stray: { parent: 'amber' },
+      loose: {},
+      silent: {},
+      orphan: { parent: 'ghost' },
+      torn: { parent: 'unread' },
+      ring: { parent: 'ring' },
+      ...chain(200),
+      watcher: { origin: 'warden' },
+      wren: { parent: 'watcher' },
+    };
+    const projects: Record<string, string> = { loose: 'unfiled', stray: 'orchard' };
+    const get: AgendaFerretsContext['get'] = async id => {
+      if (id === 'unread') throw new Error('its record cannot be read');
+      return id in known ? ({ id, mode: 'auto', updatedAt: '1', ...known[id] } as never) : undefined;
+    };
+    const projectOf = async (id: string) => {
+      if (id === 'silent') throw new Error('git did not say');
+      return projects[id] ?? 'garden';
+    };
+    const ctx = bind({ ferrets: { ...ferrets, get }, board: { ...board, projectOf } });
+    const answers = Object.fromEntries(
+      await Promise.all(
+        [
+          'amber',
+          'kale',
+          'lime',
+          'stray',
+          'loose',
+          'silent',
+          'orphan',
+          'torn',
+          'ring',
+          'link-0',
+          'watcher',
+          'wren',
+        ].map(async id => [id, (await ctx.projectOf(id)) ?? 'none']),
+      ),
+    );
+    expect(answers).toEqual({
+      amber: 'garden',
+      kale: 'garden',
+      lime: 'garden',
+      stray: 'none',
+      loose: 'none',
+      silent: 'none',
+      orphan: 'none',
+      torn: 'none',
+      ring: 'none',
+      'link-0': 'none',
+      watcher: 'none',
+      wren: 'none',
+    });
+    // The facts of a ferret stand without a project when nobody can say which: it is known, and in none.
+    expect(await ctx.facts?.('torn')).toEqual({ ended: false, parent: 'unread' });
+    expect(await ctx.facts?.('kale')).toEqual({ ended: false, project: 'garden', parent: 'amber' });
+    // With Board off nobody can say it for a record that names none.
+    expect(await bind({ ferrets: { ...ferrets, get } }).projectOf('amber')).toBeUndefined();
+  });
+
   test('a focus task comes from Board; with Board off a ferret has none', async () => {
     expect(await bind({ board }).focus.focusOf('lead')).toEqual({ id: 'F12' });
     expect(await bind({ board }).focus.focusOf('child')).toBeNull();
