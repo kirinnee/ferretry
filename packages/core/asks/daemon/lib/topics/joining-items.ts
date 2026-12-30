@@ -827,8 +827,9 @@ async function sayAtEnd(
     const ferret = into.row.from_ferret ?? from.row.from_ferret;
     const text = await ctx.deps.asks.replyText(from.row, said, by, titleAfterJoin(from.row.title, end));
     const send = moreSendId(ref, stamp.requestId);
+    const sent: Sent = { told: ferret, ...(ferret === null ? {} : { send }) };
     const done = await ctx.deps.store.commit({
-      request: { caller: by, requestId: stamp.key, digest: stamp.digest, result: '{}' },
+      request: { caller: by, requestId: stamp.key, digest: stamp.digest, result: JSON.stringify(sent) },
       statements: [holds(from), standsAt(into.row), ...linesAfterJoin(from, into, by, said, at)],
       changes: [mark(into.row.id)],
       outbox:
@@ -843,8 +844,9 @@ async function sayAtEnd(
             ],
     });
     if (!done.ok && done.error.kind === 'stale') continue;
-    const sent: Sent = { told: ferret, ...(ferret === null ? {} : { send }) };
-    if (unwrap(done).replayed) return sent;
+    const stored = unwrap(done);
+    // Sent again: the answer it first had, whatever the chain says now.
+    if (stored.replayed) return JSON.parse(stored.result) as Sent;
     ctx.deps.publish.changed({ ask: end });
     // The ferret that asked there hears of it too, where it is another one.
     if (from.row.from_ferret !== ferret)

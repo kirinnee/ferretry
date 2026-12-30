@@ -4,10 +4,13 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { type AskId, type ItemDocument, readOwnerReply } from '../../../../contract/v2/index.ts';
+import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
+import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { titleAfterJoin } from '../../../../daemon/lib/topics/joining-items.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { planVerifyPending } from '../../../../daemon/lib/topics/statements.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
 
 let rig: AsksRig;
 let topics: TopicsService;
@@ -947,11 +950,14 @@ describe('what the tab holds of every kind of item', () => {
       type: 'form',
       now: 'The bed needs a size.\n\nFill it in.',
       fields: [
-        { type: 'text', label: 'How long' },
-        { type: 'one', label: 'Which side', options: [{ label: 'East' }, { label: 'West' }] },
+        { id: 'long', type: 'text', label: 'How long' },
+        { id: 'side', type: 'one', label: 'Which side', options: [{ label: 'East' }, { label: 'West' }] },
       ],
       overview: [{ label: 'You wanted', text: 'A new bed.', more: '> a long one, please' }],
-      links: { tasks: ['F12'], artifacts: [{ title: 'The drawing', ref: 'https://example.com/drawing' }] },
+      links: {
+        tasks: ['F12'],
+        artifacts: [{ kind: 'plan', title: 'The drawing', ref: 'https://example.com/drawing' }],
+      },
     } as never);
     const action = (await read(from)).agenda.rounds[0]?.action;
     if (action?.type !== 'form') throw new Error('no form');
@@ -1198,5 +1204,61 @@ describe('a tab that comes on or off opens nothing and takes no line with Undo',
     expect(await line()).toEqual(kept);
     expect(await undo('ferret-a', middle)).toMatchObject({ undone: true });
     expect(await stateOf(middle)).toBe('answered');
+  });
+});
+
+describe('the door of a ferret’s agenda, on the number of a joined item', () => {
+  const door = () =>
+    routeDispatcher(
+      askRoutes(
+        rig.service(),
+        {
+          sessions: { has: async () => true },
+          subFerrets: { ...NO_SUB_FERRETS, leadOf: async () => undefined, addressOf: async id => `callsign-${id}` },
+          focus: { focusOf: async () => null },
+          near: false,
+          reach: { mayTouch: async (caller, target) => caller === target, startedByWarden: async () => false },
+          joinedItem: {
+            sentence: async ref => await topics.joinedItemSentence(ref),
+            say: async (ref, words, by) => await topics.addWords('asks', ref, words, by),
+          },
+        },
+        clock,
+      ),
+    );
+  const act = async (who: object, body: object) =>
+    await door()({
+      method: 'POST',
+      path: '/v1/ferrets/ferret-a/agenda',
+      headers: who as never,
+      body: JSON.stringify(body),
+    });
+
+  test('its ferret is told where to write, a stranger learns nothing, and what the owner typed beside Not needed is not lost', async () => {
+    const on = await topic();
+    const [into, from] = [await item(on), await item(on, gotIt())];
+    await answer(from, { type: 'got-it' });
+    await join('ferret-a', into, from);
+
+    const late = await act(agentIn('ferret-a'), { action: 'resolve', id: from, result: 'The peas are bought.' });
+    expect(late.status).toBe(409);
+    expect(String(late.body)).toContain(`^${from} was joined into ^${into}: write there`);
+    const stranger = await act(agentIn('ferret-b'), { action: 'dismiss', id: from });
+    expect(stranger.status).toBe(404);
+    expect(String(stranger.body)).not.toContain(into);
+
+    const before = await linesOn(into);
+    expect((await act(human, { action: 'dismiss', id: from })).status).toBe(409);
+    expect(await linesOn(into)).toEqual(before);
+    const typed = await act(human, { action: 'dismiss', id: from, note: 'not this year, the soil is tired' });
+    expect(typed.status).toBe(200);
+    expect(String(jsonBody(typed).send)).toStartWith(`more:${from}/`);
+    expect(await linesOn(into)).toEqual([
+      ...before,
+      `The owner wrote on ^${from}, which was joined into this item:`,
+      'not this year, the soil is tired',
+    ]);
+    expect((await sentWith('not this year, the soil is tired')).map(each => each.ferret)).toEqual(['ferret-a']);
+    expect(await stateOf(from)).toBe('archived');
   });
 });
