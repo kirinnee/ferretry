@@ -246,16 +246,16 @@ export class ConversationLedger {
     // What he typed, once, at the door: nothing below reads a ferret's sentence as his.
     const words = said.value.words.map(ownWords).filter(each => each !== '');
     const since = Date.parse(from ?? task.createdAt);
-    const his = sends.filter(mayOpen);
-    const later = his
-      .filter(sent => Date.parse(sent.acceptedAt) >= since)
-      // A turn of several messages: what was said on the number of a joined item is about that item.
-      .map(sent => (isSeveral(sent) ? { ...sent, message: withoutRepliesOnJoined(sent.message) } : sent))
-      .flatMap(sent => partOf(words, sent) ?? []);
+    // A turn of several messages: what was said on the number of a joined item is about that item, so it is taken out before anything is looked up.
+    const his = sends
+      .filter(mayOpen)
+      .map(sent => (isSeveral(sent) ? { ...sent, message: withoutRepliesOnJoined(sent.message) } : sent));
+    const later = his.filter(sent => Date.parse(sent.acceptedAt) >= since).flatMap(sent => partOf(words, sent) ?? []);
     const standsIn = (each: string, among: readonly Sent[]): boolean =>
       among.some(sent => folded(sent.message).includes(folded(each)));
     // Words that stand only in a message another wrote (or in his line on an item) are read there, whatever the task was made from.
-    const others = sends.filter(sent => !mayOpen(sent));
+    // A turn of several messages is looked at whole here, so a word taken out above is not free again; one that stayed is found in `his` first.
+    const others = sends.filter(sent => !mayOpen(sent) || isSeveral(sent));
     // What the task was made from has no time of its own: it is as old as the task.
     const asked = (from === undefined ? words : []).filter(
       each => (standsIn(each, his) || !standsIn(each, others)) && ownerWordsMatch(task.ask.text, [each]),
