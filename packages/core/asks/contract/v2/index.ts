@@ -19,6 +19,7 @@ export * from './page.ts';
 export * from './item-page.ts';
 export * from './item-talk.ts';
 export * from './item-words.ts';
+export * from './open-beside.ts';
 export * from './links.ts';
 export * from './receipts.ts';
 export * from './right-questions.ts';
