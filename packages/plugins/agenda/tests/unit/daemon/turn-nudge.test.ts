@@ -814,6 +814,54 @@ describe('an answer that stands only in the chat', () => {
     expect(ordered.sent).toHaveLength(1);
   });
 
+  test('an item the ferret writes in the very turn the owner’s words began is no reason for a nudge, however the command is typed', async () => {
+    const ORDER = 'Go on with it, please: the closed day.';
+    const WROTE = 'The item is made. It stands on the agenda.';
+    const typed: [string, TranscriptEvent[]][] = [
+      [
+        'heredoc and pipe',
+        [call('Bash', { command: "cat <<'EOF' | fy agenda add --file -\ntype: got-it\nEOF" }), result()],
+      ],
+      [
+        'cd, then add with --new and a reason',
+        [call('Bash', { command: "cd /work && fy agenda add --file item.yaml --new --reason 'a new day'" }), result()],
+      ],
+      [
+        'the binary by its path, with a variable before it',
+        [call('Bash', { command: 'FY_HOME=/x /home/f/.local/bin/fy agenda add --file f' }), result()],
+      ],
+      [
+        'an argv array, as another harness types it',
+        [call('shell', { command: ['bash', '-lc', 'fy agenda add --file f'] }), result()],
+      ],
+      [
+        'a first add that was refused, then the one that went in',
+        [
+          call('Bash', { command: 'fy agenda add --file f' }, 'c1'),
+          result('c1', true),
+          call('Bash', { command: 'fy agenda add --file f' }, 'c2'),
+          result('c2'),
+        ],
+      ],
+      [
+        'an add, then a read of it, then the words',
+        [
+          call('Bash', { command: 'fy agenda add --file f' }, 'c1'),
+          result('c1'),
+          call('Bash', { command: 'fy agenda show A3' }, 'c2'),
+          result('c2'),
+        ],
+      ],
+    ];
+    for (const [how, between] of typed) {
+      const { sent } = await run({
+        events: [said('user', ORDER), ...between, said('assistant', WROTE)],
+        sends: [ownerSend(ORDER)],
+      });
+      expect(sent, how).toEqual([]);
+    }
+  });
+
   test('the sentence about a topic stands only while topics are on', async () => {
     const on = await run({ topicsLive: () => true });
     expect(on.sent[0]).toContain('goes on its topic');
