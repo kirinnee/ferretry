@@ -38,7 +38,7 @@ const createBoardRuntime = (client: PluginClient): BoardRuntime => {
     for (const listener of [...changed]) listener();
   });
   // The machine's asks changed (raised, answered, closed, retitled): the open card's Agenda asks follow it, live.
-  client.subscribe(AsksChangedV2, change => store.noteAsksChanged(THIS_MACHINE.daemonId, change?.ask));
+  client.subscribe(AsksChangedV2, () => store.noteAsksChanged(THIS_MACHINE.daemonId));
   const read = async (): Promise<readonly FerretRow[]> => {
     try {
       const rows =
