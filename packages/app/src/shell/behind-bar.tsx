@@ -202,7 +202,7 @@ export function BehindBar() {
           calls={client.forPackage('updates')}
           daemon={daemon}
           key={daemon}
-          onUpdated={() => void client.refresh()}
+          onUpdated={() => void client.refreshBuild()}
           why={why}
         />
       ) : (

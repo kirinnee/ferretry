@@ -491,6 +491,15 @@ export class DaemonClient {
     this.#sockets.clear();
   }
 
+  /**
+   * Asks again only WHICH VERSION AND BUILD the daemon is (`GET /v1/health`), for a page that knows the computer was changed under it. Nothing held is
+   * dropped and no call waits, so an answer that is lost costs nothing: the last known stays, the list of parts stays, and a chat that is open stays open.
+   * (`refresh` asks for the list too, and throws the held list away before it does.)
+   */
+  refreshBuild(): Promise<void> {
+    return this.#readHealth(this.#readCount);
+  }
+
   /** Re-reads the inventory. Calls made meanwhile wait; nothing else is sent until it answers. */
   refresh(): Promise<void> {
     return this.#reread(false);
