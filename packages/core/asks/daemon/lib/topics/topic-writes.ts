@@ -111,7 +111,7 @@ export const topicRefusal = async (
     door,
   );
 
-const TELLS_SQL = `SELECT ${TOLD_SQL} AS tells FROM ask_objects o WHERE o.ask_id = ?`;
+const TELLS_SQL = `SELECT ${TOLD_SQL} AS tells FROM ask_objects o WHERE o.ask_id = ? LIMIT 1`;
 
 /** The open ones of another living ferret that a new item of this `type` could stand with: of its kind, and none the join refuses. */
 const withJoins = async (
