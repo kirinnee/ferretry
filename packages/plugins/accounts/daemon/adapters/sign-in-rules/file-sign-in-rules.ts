@@ -1,7 +1,7 @@
 import {
   type SignInRulesDocument,
   SignInRulesDocumentSchema,
-  LegacySignInRulesDocumentSchema,
+  OriginalSignInRulesDocumentSchema,
   ProjectSignInRulesDocumentSchema,
   SIGN_IN_RULE_MAX,
   type SignInRuleRecord,
@@ -14,9 +14,9 @@ import type { StateDocument } from '../state-document.ts';
  * project fills and durable refusals go in the second file. A read never writes or migrates anything.
  */
 export class FileSignInRuleStore implements SignInRuleStore {
-  #legacy: SignInRulesDocument | undefined;
+  #original: SignInRulesDocument | undefined;
   #project: SignInRulesDocument | undefined;
-  #legacyDamaged = false;
+  #originalDamaged = false;
   #projectDamaged = false;
   #hiddenProjects = new Set<string>();
   #warnedOmissions = new Set<string>();
@@ -32,20 +32,20 @@ export class FileSignInRuleStore implements SignInRuleStore {
     // The single-file constructor remains the original store, useful wherever only the old format is being driven.
     if (this.projectDocument === undefined) {
       const raw = await this.document.read();
-      return raw === undefined ? undefined : LegacySignInRulesDocumentSchema.parse(raw);
+      return raw === undefined ? undefined : OriginalSignInRulesDocumentSchema.parse(raw);
     }
-    let legacyFailed = false;
+    let originalFailed = false;
     let projectFailed = false;
     try {
       const raw = await this.document.read();
-      this.#legacy = raw === undefined ? undefined : LegacySignInRulesDocumentSchema.parse(raw);
-      this.#legacyDamaged = false;
+      this.#original = raw === undefined ? undefined : OriginalSignInRulesDocumentSchema.parse(raw);
+      this.#originalDamaged = false;
     } catch {
-      legacyFailed = true;
-      if (!this.#legacyDamaged)
+      originalFailed = true;
+      if (!this.#originalDamaged)
         this.warn('The original standing-rule file could not be read; its rules ask each time.');
-      this.#legacyDamaged = true;
-      this.#legacy = undefined;
+      this.#originalDamaged = true;
+      this.#original = undefined;
     }
     try {
       const raw = await this.projectDocument.read();
@@ -58,12 +58,13 @@ export class FileSignInRuleStore implements SignInRuleStore {
       this.#projectDamaged = true;
       this.#project = undefined;
     }
-    if (legacyFailed && projectFailed) throw new Error('The standing-rule files could not be read.');
+    if (originalFailed && projectFailed) throw new Error('The standing-rule files could not be read.');
     // Partial damage still keeps the existing security audit, while the healthy file remains available.
-    if (legacyFailed || projectFailed) await this.damaged?.().catch(() => undefined);
-    if (this.#legacy === undefined && this.#project === undefined && !legacyFailed && !projectFailed) return undefined;
+    if (originalFailed || projectFailed) await this.damaged?.().catch(() => undefined);
+    if (this.#original === undefined && this.#project === undefined && !originalFailed && !projectFailed)
+      return undefined;
     const byId = new Map<string, SignInRuleRecord>();
-    for (const record of this.#legacy?.rules ?? []) byId.set(record.body.id, record);
+    for (const record of this.#original?.rules ?? []) byId.set(record.body.id, record);
     for (const record of this.#project?.rules ?? []) {
       const previous = byId.get(record.body.id);
       if (previous === undefined || record.body.revision > previous.body.revision) byId.set(record.body.id, record);
@@ -98,7 +99,7 @@ export class FileSignInRuleStore implements SignInRuleStore {
         );
     }
     this.#warnedOmissions = omissions;
-    const codesOff = [...(this.#legacy?.codesOff ?? []), ...(this.#project?.codesOff ?? [])].filter(
+    const codesOff = [...(this.#original?.codesOff ?? []), ...(this.#project?.codesOff ?? [])].filter(
       mark => selected.get(mark.id) === mark.revision,
     );
     const projectFillDeclined = (this.#project?.projectFillDeclined ?? []).filter(
@@ -114,7 +115,7 @@ export class FileSignInRuleStore implements SignInRuleStore {
 
   async write(document: SignInRulesDocument): Promise<void> {
     if (this.projectDocument === undefined) {
-      await this.document.write(LegacySignInRulesDocumentSchema.parse(document));
+      await this.document.write(OriginalSignInRulesDocumentSchema.parse(document));
       return;
     }
     const checked = SignInRulesDocumentSchema.parse(document);
@@ -135,18 +136,18 @@ export class FileSignInRuleStore implements SignInRuleStore {
       );
       this.#hiddenProjects.clear();
     }
-    const legacyRules = checked.rules.filter(rule => rule.body.projectFill !== true);
+    const originalRules = checked.rules.filter(rule => rule.body.projectFill !== true);
     const projectRules = checked.rules.filter(rule => rule.body.projectFill === true);
     const codesFor = (rules: readonly SignInRuleRecord[]) =>
       (checked.codesOff ?? []).filter(mark =>
         rules.some(rule => rule.body.id === mark.id && rule.body.revision === mark.revision),
       );
-    const legacyCodes = codesFor(legacyRules);
+    const originalCodes = codesFor(originalRules);
     const projectCodes = codesFor(projectRules);
-    const legacy = LegacySignInRulesDocumentSchema.parse({
+    const original = OriginalSignInRulesDocumentSchema.parse({
       v: 1,
-      rules: legacyRules,
-      ...(legacyCodes.length === 0 ? {} : { codesOff: legacyCodes }),
+      rules: originalRules,
+      ...(originalCodes.length === 0 ? {} : { codesOff: originalCodes }),
     });
     const project = ProjectSignInRulesDocumentSchema.parse({
       v: 1,
@@ -158,7 +159,7 @@ export class FileSignInRuleStore implements SignInRuleStore {
     });
     const promotion = projectRules.some(
       rule =>
-        this.#legacy?.rules.some(old => old.body.id === rule.body.id && old.body.revision < rule.body.revision) ===
+        this.#original?.rules.some(old => old.body.id === rule.body.id && old.body.revision < rule.body.revision) ===
           true &&
         this.#project?.rules.some(held => held.body.id === rule.body.id && held.body.revision >= rule.body.revision) !==
           true,
@@ -166,23 +167,23 @@ export class FileSignInRuleStore implements SignInRuleStore {
     // An Allow must exist before its old copy is removed. Every narrowing/revoke removes a stale old copy FIRST.
     if (promotion) {
       await this.#writeProject(project);
-      await this.#writeLegacy(legacy);
+      await this.#writeOriginal(original);
     } else {
-      await this.#writeLegacy(legacy);
+      await this.#writeOriginal(original);
       await this.#writeProject(project);
     }
   }
 
-  async #writeLegacy(next: SignInRulesDocument): Promise<void> {
+  async #writeOriginal(next: SignInRulesDocument): Promise<void> {
     if (
-      JSON.stringify(next) === JSON.stringify(this.#legacy) ||
-      (this.#legacy === undefined && next.rules.length === 0 && next.codesOff === undefined)
+      JSON.stringify(next) === JSON.stringify(this.#original) ||
+      (this.#original === undefined && next.rules.length === 0 && next.codesOff === undefined)
     )
       return;
-    if (this.#legacyDamaged) await this.document.setAside('damaged-standing-rules');
+    if (this.#originalDamaged) await this.document.setAside('damaged-standing-rules');
     await this.document.write(next);
-    this.#legacy = next;
-    this.#legacyDamaged = false;
+    this.#original = next;
+    this.#originalDamaged = false;
   }
 
   async #writeProject(next: SignInRulesDocument): Promise<void> {
@@ -203,6 +204,6 @@ export class FileSignInRuleStore implements SignInRuleStore {
   async setAside(stamp: string): Promise<void> {
     const suffix = `damaged-${stamp.replaceAll(/[^0-9A-Za-z-]/gu, '-')}`;
     if (this.#projectDamaged) await this.projectDocument?.setAside(suffix);
-    if (this.#legacyDamaged || !this.#projectDamaged) await this.document.setAside(suffix);
+    if (this.#originalDamaged || !this.#projectDamaged) await this.document.setAside(suffix);
   }
 }

@@ -1864,7 +1864,7 @@ or nothing is typed:
 ### Standing rule fills: a sign-in the owner approved for any ferret
 
 An older rule for one project asks once before it can fill for newly started ferrets of that project. The Request names
-the site and project; until you answer and confirm Allow with your passkey, the ordinary sign-in card still asks each
+the site and project; until you answer and confirm Allow with your passkey, the ordinary sign-in request still asks each
 time. Allow signs the same rule again, with the same fields, pins, limits and end date. If less than an hour remains,
 renew it in Accounts instead; renewal gives it a new end date. No is kept for that revision: Accounts says “Asks each
 time for new ferrets of <project>” and offers “Allow it” to open the same passkey step later. An unanswered Request lasts

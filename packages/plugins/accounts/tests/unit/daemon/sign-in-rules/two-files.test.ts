@@ -73,15 +73,15 @@ async function records(codes = false) {
 test('an Allow writes the new file first; a crash leaves one higher revision on the next read', async () => {
   const { old, fresh } = await records();
   const order: string[] = [];
-  const legacy = new File(doc(old), 'old', order);
+  const original = new File(doc(old), 'old', order);
   const project = new File(undefined, 'new', order);
-  const store = new FileSignInRuleStore(legacy, project);
+  const store = new FileSignInRuleStore(original, project);
   await store.read();
-  legacy.fail = true;
+  original.fail = true;
   await expect(store.write({ v: 1, rules: [fresh] })).rejects.toThrow('write stopped');
   expect(order).toEqual(['new']);
-  expect(JSON.parse(legacy.text!).rules[0].body.revision).toBe(1);
-  expect((await new FileSignInRuleStore(legacy, project).read())!.rules).toEqual([fresh]);
+  expect(JSON.parse(original.text!).rules[0].body.revision).toBe(1);
+  expect((await new FileSignInRuleStore(original, project).read())!.rules).toEqual([fresh]);
 });
 
 /** Distinct, synthetic approvals for adapter conflicts: keep each changed body covered by its fixture proof. */
@@ -101,29 +101,29 @@ test('different ids for one sign-in keep the old-file rule, leave other project 
   const { old, fresh } = await records();
   const winner = renamed(old, 90);
   const other = renamed(fresh, 91, SUDO);
-  const legacy = new File(doc(winner), 'old', []);
+  const original = new File(doc(winner), 'old', []);
   const project = new File(JSON.stringify({ v: 1, rules: [fresh, other] }), 'new', []);
   const warnings: string[] = [];
-  const store = new FileSignInRuleStore(legacy, project, word => warnings.push(word));
+  const store = new FileSignInRuleStore(original, project, word => warnings.push(word));
   expect((await store.read())!.rules).toEqual([winner, other]);
   expect((await store.read())!.rules).toEqual([winner, other]);
   expect(warnings).toHaveLength(1);
   expect(warnings[0]).toContain('next');
-  expect(legacy.writes + project.writes).toBe(0);
+  expect(original.writes + project.writes).toBe(0);
 });
 
 test('revoking an old-file winner removes its hidden project copy FIRST, even if the daemon ends after the old write', async () => {
   const { old, fresh } = await records();
   const winner = renamed(old, 92);
   const order: string[] = [];
-  const legacy = new File(doc(winner), 'old', order);
+  const original = new File(doc(winner), 'old', order);
   const project = new File(doc(fresh), 'new', order);
-  const store = new FileSignInRuleStore(legacy, project);
+  const store = new FileSignInRuleStore(original, project);
   expect((await store.read())!.rules).toEqual([winner]);
-  legacy.stopAfterWrite = true;
+  original.stopAfterWrite = true;
   await expect(store.write({ v: 1, rules: [] })).rejects.toThrow('ended after write');
   expect(order).toEqual(['new', 'old']);
-  expect((await new FileSignInRuleStore(legacy, project).read())!.rules).toEqual([]);
+  expect((await new FileSignInRuleStore(original, project).read())!.rules).toEqual([]);
 });
 
 test('the merged cap keeps old-file rules first, warns once, and removes omitted project rules on the next write', async () => {
@@ -131,10 +131,10 @@ test('the merged cap keeps old-file rules first, warns once, and removes omitted
   const oldRules = Array.from({ length: 64 }, (_, index) =>
     renamed(old, index + 100, `si_${(index + 1000).toString(16).padStart(16, '0')}` as typeof GITHUB),
   );
-  const legacy = new File(JSON.stringify({ v: 1, rules: oldRules }), 'old', []);
+  const original = new File(JSON.stringify({ v: 1, rules: oldRules }), 'old', []);
   const project = new File(doc(fresh), 'new', []);
   const warnings: string[] = [];
-  const store = new FileSignInRuleStore(legacy, project, word => warnings.push(word));
+  const store = new FileSignInRuleStore(original, project, word => warnings.push(word));
   const merged = (await store.read())!;
   expect(merged.rules).toEqual(oldRules);
   await store.read();
@@ -148,37 +148,37 @@ test('the merged cap keeps old-file rules first, warns once, and removes omitted
 test('revoke removes a stale old copy before the new one, so it cannot return after a partial write', async () => {
   const { old, fresh } = await records();
   const order: string[] = [];
-  const legacy = new File(doc(old), 'old', order);
+  const original = new File(doc(old), 'old', order);
   const project = new File(doc(fresh), 'new', order);
-  const store = new FileSignInRuleStore(legacy, project);
+  const store = new FileSignInRuleStore(original, project);
   await store.read();
-  legacy.fail = true;
+  original.fail = true;
   await expect(store.write({ v: 1, rules: [] })).rejects.toThrow('write stopped');
   expect(project.writes).toBe(0);
-  legacy.fail = false;
+  original.fail = false;
   await store.write({ v: 1, rules: [] });
   expect(order).toEqual(['old', 'new']);
-  expect((await new FileSignInRuleStore(legacy, project).read())!.rules).toEqual([]);
+  expect((await new FileSignInRuleStore(original, project).read())!.rules).toEqual([]);
 });
 
 test('codesOff and narrowing remove the stale old copy first and follow their rule into the new file', async () => {
   const { old, fresh } = await records(true);
   const order: string[] = [];
-  const legacy = new File(doc(old), 'old', order);
+  const original = new File(doc(old), 'old', order);
   const project = new File(doc(fresh), 'new', order);
-  const store = new FileSignInRuleStore(legacy, project);
+  const store = new FileSignInRuleStore(original, project);
   await store.read();
   const narrowed = { ...fresh, narrowed: { dropTotp: true as const, uses: 2 } };
-  legacy.fail = true;
+  original.fail = true;
   await expect(
     store.write({ v: 1, rules: [narrowed], codesOff: [{ id: fresh.body.id, revision: fresh.body.revision }] }),
   ).rejects.toThrow();
   expect(project.writes).toBe(0);
-  legacy.fail = false;
+  original.fail = false;
   await store.write({ v: 1, rules: [narrowed], codesOff: [{ id: fresh.body.id, revision: fresh.body.revision }] });
   expect(order).toEqual(['old', 'new']);
-  expect(JSON.parse(legacy.text!).rules).toEqual([]);
-  const read = (await new FileSignInRuleStore(legacy, project).read())!;
+  expect(JSON.parse(original.text!).rules).toEqual([]);
+  const read = (await new FileSignInRuleStore(original, project).read())!;
   expect(read.rules).toEqual([narrowed]);
   expect(read.codesOff).toEqual([{ id: fresh.body.id, revision: fresh.body.revision }]);
 });
@@ -186,9 +186,9 @@ test('codesOff and narrowing remove the stale old copy first and follow their ru
 test('an older build can write its own file without losing the new file’s rules on coming forward again', async () => {
   const { old, fresh } = await records();
   const order: string[] = [];
-  const legacy = new File(doc(old), 'old', order);
+  const original = new File(doc(old), 'old', order);
   const project = new File(undefined, 'new', order);
-  const store = new FileSignInRuleStore(legacy, project);
+  const store = new FileSignInRuleStore(original, project);
   await store.read();
   await store.write({ v: 1, rules: [fresh] });
   const plain = await world();
@@ -197,8 +197,8 @@ test('an older build can write its own file without losing the new file’s rule
   await approved(plain, { signIn: SUDO, fields: ['password'] });
   await plain.service.revoke(deviceOwner(), first.body.id);
   // The old writer knows only its original strict schema and cannot open or overwrite the new file.
-  await new FileSignInRuleStore(legacy).write(plain.store.document!);
-  const read = (await new FileSignInRuleStore(legacy, project).read())!;
+  await new FileSignInRuleStore(original).write(plain.store.document!);
+  const read = (await new FileSignInRuleStore(original, project).read())!;
   expect(read.rules).toHaveLength(2);
   expect(read.rules.some(rule => rule.body.id === fresh.body.id && rule.body.revision === fresh.body.revision)).toBe(
     true,
@@ -208,12 +208,12 @@ test('an older build can write its own file without losing the new file’s rule
 test('damage in one file leaves the other readable and writable, preserving the damaged original', async () => {
   const { old, fresh } = await records();
   const order: string[] = [];
-  const legacy = new File('{bad', 'old', order);
+  const original = new File('{bad', 'old', order);
   const project = new File(doc(fresh), 'new', order);
   const warnings: string[] = [];
   let audits = 0;
   const store = new FileSignInRuleStore(
-    legacy,
+    original,
     project,
     word => warnings.push(word),
     async () => {
@@ -224,7 +224,7 @@ test('damage in one file leaves the other readable and writable, preserving the 
   expect(audits).toBe(1);
   const used = { ...fresh, usage: { count: 1 } };
   await store.write({ v: 1, rules: [used] });
-  expect(legacy.text).toBe('{bad');
+  expect(original.text).toBe('{bad');
   expect(warnings).toHaveLength(1);
   const other = new FileSignInRuleStore(new File(doc(old), 'old', []), new File('{bad', 'new', []));
   expect((await other.read())!.rules).toEqual([old]);

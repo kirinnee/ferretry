@@ -222,7 +222,7 @@ const cases: SchemaCase[] = [
   { name: 'record', schema: SignInRuleRecordSchema, value: record() },
   {
     name: 'the original rules file',
-    schema: rules.LegacySignInRulesDocumentSchema,
+    schema: rules.OriginalSignInRulesDocumentSchema,
     value: { v: 1, rules: [record()] },
   },
   {

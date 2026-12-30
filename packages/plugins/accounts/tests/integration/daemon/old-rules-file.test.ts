@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { state } from '@ferretry/kernel/host';
 import manifest from '../../../manifest.ts';
-import { LegacySignInRulesDocumentSchema } from '../../../contract/routes/index.ts';
+import { OriginalSignInRulesDocumentSchema } from '../../../contract/routes/index.ts';
 import { FileSignInRuleStore } from '../../../daemon/adapters/sign-in-rules/file-sign-in-rules.ts';
 import { kernelStateDocument } from '../../../daemon/adapters/state-document.ts';
 import { SignInRuleService } from '../../../daemon/lib/sign-in-rules/service.ts';
@@ -87,7 +87,7 @@ test('the real base file keeps every approval and its original bytes through loa
     expect(records).toHaveLength(3);
     const original = JSON.parse(raw);
     const { format: _format, ...body } = original;
-    expect(records).toEqual(LegacySignInRulesDocumentSchema.parse(body).rules);
+    expect(records).toEqual(OriginalSignInRulesDocumentSchema.parse(body).rules);
     for (const record of records) expect(await checkRuleProof(record, proofs)).toBe('ok');
     const source = new RuleSignInGrants({
       rules,
