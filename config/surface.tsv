@@ -1083,6 +1083,11 @@ flag	new --teammate-fallback
 flag	new --turn-timeout
 flag	new -a
 flag	new -f
+flag	notice follow --json
+flag	notice follow --on
+flag	notice follow --session
+flag	notice unfollow --json
+flag	notice unfollow --session
 flag	notify --body
 flag	notify --buzz
 flag	notify --ferret
@@ -1672,6 +1677,11 @@ flag	task new -k
 flag	task new -t
 flag	task note --json
 flag	task note --session
+flag	task on-merge --from
+flag	task on-merge --json
+flag	task on-merge --off
+flag	task on-merge --pr
+flag	task on-merge --session
 flag	task order --json
 flag	task order --none
 flag	task order --session
@@ -3329,6 +3339,8 @@ verb	model-set rm
 verb	model-set show
 verb	name
 verb	new
+verb	notice follow
+verb	notice unfollow
 verb	notify
 verb	onboard
 verb	onboard mcp import
@@ -3507,6 +3519,7 @@ verb	task merge-gate
 verb	task mode
 verb	task new
 verb	task note
+verb	task on-merge
 verb	task order
 verb	task patch
 verb	task progress
