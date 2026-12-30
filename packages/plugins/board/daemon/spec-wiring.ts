@@ -55,7 +55,11 @@ export interface SpecWiringPorts {
   readonly host: WorkHost;
   readonly asks: Pick<
     AsksApiV2,
-    'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision' | 'topicFields' | 'setTopicAutonomy' | 'standingTopic'
+    | 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'
+    | 'readAgenda'
+    | 'topicFields'
+    | 'setTopicAutonomy'
+    | 'standingTopic'
   >;
   /** The leads above a ferret: the question for a yes may be seen on their items too. */
   readonly above?: LeadsAbove;

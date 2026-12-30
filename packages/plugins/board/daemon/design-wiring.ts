@@ -49,7 +49,7 @@ export interface DesignWiringPorts {
   readonly host: WorkHost;
   readonly spec: Pick<SpecService, 'judgeDesign' | 'topicFor'>;
   readonly work: Pick<WorkService, 'move' | 'discoveryHolds'>;
-  readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>;
+  readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'>;
   /** The leads above a ferret: the question for a yes may be seen on their items too. */
   readonly above?: LeadsAbove;
   /** Whether a ferret can have an item now (the Agenda is on); with it off the question stands alone. */
