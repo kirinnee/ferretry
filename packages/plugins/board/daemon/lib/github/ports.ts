@@ -6,7 +6,7 @@
  * holds because there is nothing here that could read one.
  */
 import type { BoardProjectId, Task, TaskActionRequest, TaskId, TaskResponse } from '../../../contract/index.ts';
-import type { BoardCaller, PrAlertReason, PrBatch, PrUpdate, PrUpdateOutcome } from '../board/index.ts';
+import type { BoardCaller, PrBatch, PrUpdate, PrUpdateOutcome } from '../board/index.ts';
 
 /**
  * What one `gh` run came to. `missing` and `unauthenticated` say the host cannot reach GitHub at all, so
@@ -54,11 +54,6 @@ export interface WatchedBoard {
    */
   batch?<T>(work: (batch: PrBatch) => Promise<T>): Promise<T>;
   act(id: TaskId, request: TaskActionRequest, caller: BoardCaller): Promise<TaskResponse>;
-}
-
-/** Queues one message about a task to the ferret that answers for it, through the ordinary send path. */
-export interface PrNudgeSender {
-  send(task: Pick<Task, 'id' | 'owner' | 'assignee'>, message: string, reason: PrAlertReason): Promise<void>;
 }
 
 export interface WatcherClock {

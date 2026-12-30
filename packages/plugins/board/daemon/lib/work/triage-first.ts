@@ -167,7 +167,7 @@ export const heldInNew = (task: Task, chain: readonly Task[]): NewHold | undefin
   if (!chain.some(isHisAsk)) return undefined;
   return {
     kind: 'spec',
-    sentence: `${formatTaskRef(task)} is triaged but not at work: it needs its spec and a yes before work starts, so a PR or a done does not move it.`,
+    sentence: `${formatTaskRef(task)} is triaged but not at work: it needs its spec and a yes before work starts.`,
   };
 };
 
@@ -214,7 +214,8 @@ export const heldInNewIn = async (store: Pick<BoardStore, 'many'>, task: Task): 
 
 /**
  * The admission of a start or claim on `task` (`admitQuickStart`): `held` when nobody triaged it, so it stays in Triage; else the triaged task it is a
- * part of, when it is one. A ferret is REFUSED with the sentence instead of being let by; the owner's own start goes on (a throw there would stop the ferret).
+ * part of, when it is one. A HELPER is refused with the sentence, for a triage is its lead's; a lead is held back by nothing (docs/board.md "Only a lead moves
+ * a task"), nor is the owner's own start: the task then stays where it is.
  */
 export const triageFirstHold = (
   task: Task,
@@ -231,7 +232,7 @@ export const triageFirstHold = (
     const part = partOf(chain);
     return { held: false, ...(part === undefined ? {} : { part }) };
   }
-  if (context.actor.kind === 'ferret') throw new BoardError('invalid', sentence);
+  if (context.actor.kind === 'ferret' && context.helper === true) throw new BoardError('invalid', sentence);
   return { held: true };
 };
 

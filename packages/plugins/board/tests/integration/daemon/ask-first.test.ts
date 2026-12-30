@@ -158,11 +158,12 @@ describe('every wish gets its task', () => {
     expect(flowOf(await w.get(old)).triage).toBeDefined();
   });
 
-  test('a lead starts no helper before its wish is triaged; a helper and a ferret of a schedule are never held', async () => {
+  test('a lead starts a helper also before its wish is triaged, and its own commit still waits; a helper and a ferret of a schedule are never held', async () => {
     const { w, says, handOver } = await birds();
     await says(SEARCH);
     const start = { by: 'ferret', parent: 'f1' } as const;
-    expect(await w.admits(start)).toMatchObject({ allow: false, reason: expect.stringContaining('--new') });
+    expect(await w.admits(start)).toMatchObject({ allow: true });
+    expect(await handOver()).toContain('--new');
     await typed(w, `${NEW} --kind make --title "Bird Search"`);
     expect(await w.admits(start)).toMatchObject({ allow: true });
     expect([await handOver('h1'), await handOver('s1'), await handOver('nobody')]).toEqual([

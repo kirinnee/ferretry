@@ -283,6 +283,8 @@ describe('the sign-in card: what stands where', () => {
     const send = q(root, '[data-input-send]');
     const sees = q(root, '[data-sign-in-never-sees]');
     expect(root.querySelectorAll('[data-sign-in-row="next"]').length).toBe(1);
+    // The password's own button is no Send: the words a person types never go to a message box.
+    expect(send.textContent).toBe('Enter it');
     // document order: the box's sentence, then Send, then the sleeping line
     expect(sees.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(send.compareDocumentPosition(sleeps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

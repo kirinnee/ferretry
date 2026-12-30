@@ -17,7 +17,7 @@
  * - Never onto the login that ran out — a second runtime on the same login shares its quota and its budget.
  * - Never to another provider unless the owner named that login: "any ready login" stays within the provider
  *   ({@link providerOf}, which reads the login's DECLARED provider first).
- * - A move to a DIFFERENT login is made by the Warden alone ONLY when the owner marked BOTH logins "allowed for automatic
+ * - A move to a DIFFERENT login is made by the Warden alone ONLY when BOTH logins are "allowed for automatic
  *   moves" (`auto-move-allowed.ts`); any other pair is PROPOSED to the owner as an approval (`auto-move-service.ts`), and
  *   made only once they approve.
  * - `login_ended` ferrets are SPREAD over the logins that can take them ({@link pickSpread}), never onto a login that has
@@ -568,7 +568,7 @@ export interface AutoMoveMemory {
 
 /** The key of {@link AutoMoveMemory.loginYes}: the login the ferret stands on and the end it is in (its episode without a stay suffix). */
 export const loginYesKey = (from: string, episode: string): string =>
-  `${from}|${episode.replace(/(-s\d+)?(-w\d+)?$/, '')}`;
+  `${from}|${episode.replace(/(-s\d+)?(-hour)?(-w\d+)?$/, '')}`;
 
 export const withLoginNo = (memory: AutoMoveMemory, key: string, nowMs: number): AutoMoveMemory =>
   memory.loginNo?.[key] !== undefined

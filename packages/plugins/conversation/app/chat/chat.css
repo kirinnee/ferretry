@@ -49,6 +49,39 @@
 }
 /* The bottom padding is the one gap between the conversation's last line and the composer, 12px: the height of the transcript's soft edge
    (the mask below), so the newest message, the live row and the box under them never touch and no more room is spent. */
+/* THE LIFT: a Request card with an Undo stands here, at the foot of the box over the composer and under what the page holds over the chat, so the
+   follow-up message that the chat follows cannot take it, or its Keep, out of sight for the seconds it is open. Empty = no room taken. */
+.fy-transcript-lift {
+  background: var(--surface);
+  border-top: var(--stroke) solid var(--border);
+  bottom: 0;
+  left: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: var(--flow-3) var(--flow-4);
+  position: absolute;
+  right: 0;
+  z-index: 3;
+}
+.fy-transcript-lift:empty {
+  display: none;
+}
+/* In a low chat the strip rolls, so what must stay whole stands still: the row of buttons is held at the strip's foot (its own surface behind it, the strip's
+   own padding under it), the line with the seconds stays first, and only the longer words between them roll. */
+.fy-transcript-lift [data-ferret-undo-foot] {
+  background: var(--surface);
+  bottom: 0;
+  margin-bottom: calc(-1 * var(--flow-3));
+  padding-bottom: var(--flow-3);
+  position: sticky;
+  z-index: 1;
+}
+/* After a failed press the reason stands ABOVE the buttons inside the held row, never over them: the row grows upward, a long reason rolls inside its own few lines so it never pushes the buttons or the line with the seconds out of the strip. */
+.fy-transcript-lift [data-ferret-undo-foot] [data-ferret-ask-failed] {
+  max-height: 6rem;
+  order: -1;
+  overflow-y: auto;
+}
 .fy-transcript-content {
   display: flex;
   flex-direction: column;
@@ -378,24 +411,36 @@ button.fy-receipt {
 /* AN ANSWER TO AN ITEM IS ONE ROW (D13 1): the card's row (what, title, number) and the time and ticks share it, the ticks at the
    end. The row that holds a failure or "Not sure" keeps it in the open: the receipt's chip and mark are never hidden. */
 .fy-message-user:has(> .fy-agenda-msg) {
-  align-items: flex-start;
+  align-items: start;
   column-gap: 8px;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  /* The foot is ALWAYS the second column of the first row, so the time stands on the card's first line at every width and never drops under it. */
+  grid-template-columns: minmax(0, 1fr) fit-content(12rem);
 }
 .fy-message-user:has(> .fy-agenda-msg) > .fy-agenda-msg {
-  flex: 1 1 14rem;
+  grid-column: 1;
+  grid-row: 1;
   min-width: 0;
 }
-/* The line gives way: beside a long reason ("it reads this when its turn ends") it drops under the card instead of squeezing it. */
+/* The foot is the second column of the first row: the time stands on the card's first line. */
 .fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-line {
-  flex: 0 1 auto;
+  grid-column: 2;
+  grid-row: 1;
   margin-top: 0;
   max-width: 100%;
 }
+/* The foot gives way beside a REASON ("waiting for connection · Queued on this phone", "it reads this when its turn ends"): a foot that holds a
+   chip goes under the card across the whole width, so a long reason never squeezes the card into a strip. It comes back beside the time
+   when the chip goes (the message landed). */
+.fy-message-user:has(> .fy-agenda-msg):has(> .fy-receipt-line > .fy-receipt-chip) > .fy-receipt-line {
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-content: flex-end;
+}
 .fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-detail,
 .fy-message-user:has(> .fy-agenda-msg) > .fy-message-panels {
-  flex: 1 0 100%;
+  grid-column: 1 / -1;
 }
 /* The dots leave the bubble at rest. They come back on hover, and for the keyboard the moment anything in the row has focus; a long
    press or a right-click opens the same menu (`message-menu.tsx`). Out of sight, not out of the page: they stay focusable. */
@@ -1772,6 +1817,32 @@ button.fy-receipt {
 .fy-chat-input [data-dock-place]:empty {
   display: none;
 }
+/* THE CARD ROLLS, THE BOX DOES NOT. Without the Agenda (off, or closed until the app and the computer match) an open question stands in full over the
+   box. The foot may then give way, and only the card in it does: whatever else stands on a low window, the message box and its Send stay in sight. */
+.fy-chat-input__column > * {
+  flex: none;
+}
+.fy-chat-input:has([data-ferret-asks]),
+.fy-chat-input:has([data-ferret-asks]) > .fy-chat-input__column,
+.fy-chat-input__column > [data-slot='conversation.above-composer']:has([data-ferret-asks]),
+.fy-chat-input .fy-panel:has(> [data-ferret-asks]) {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+/* On a low phone window a long draft leaves the card too little for its own answers: the box stops at six lines there, the height it has over an
+   open keyboard, and rolls. The box sets its height and its overflow on the element itself, so these two are the only ones that win over it. */
+@media (max-height: 760px) {
+  .fy-chat-input:has([data-ferret-asks]) .fy-composer[data-composer-layout='phone'] .fy-composer-input-layer textarea,
+  .fy-chat-input:has([data-ferret-asks])
+    .fy-composer[data-composer-layout='phone']
+    .fy-composer-input-layer
+    .fy-live-editor {
+    max-height: 144px !important;
+    overflow-y: auto !important;
+  }
+}
 .fy-dock-work {
   align-items: center;
   container-type: inline-size;
@@ -2715,7 +2786,6 @@ button.fy-context-ring::after {
   }
 }
 
-/* WHAT A MESSAGE UNDER AN OPEN ASK IS ABOUT (`about-ask-chip.tsx`): a small chip on the message box; a long topic is cut at a word, on two lines at most. */
 /* ONE MESSAGE BOX (item-box.ts): the chat's and the item's stand in the same place, one of them on the screen. The other keeps its width and its
    heights, so it comes back as it was, and takes no room. */
 .kt-chat-surface:has(> .fy-item-box) {
@@ -2736,115 +2806,4 @@ button.fy-context-ring::after {
 /* The element the item's box is drawn in, wherever it stands: no box of its own in the layout. */
 .fy-item-box__own {
   display: contents;
-}
-.fy-box-to {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--gap-sm);
-  min-width: 0;
-  min-height: 2rem;
-  padding-inline: var(--gap-xs);
-  color: var(--muted);
-  font-size: var(--text-sm);
-}
-/* ON A PHONE the line takes the room of the row under the box (model, thinking, limits) while an item is open: the foot is as high as without it, so the
-   item keeps its height and its answers stay in sight. What a person switches in that row (Vim, New line) keeps it. */
-@media (max-width: 767.98px) {
-  .kt-chat-surface:has(> .fy-item-box[data-ask-reply])
-    .fy-composer-actions:not(:has(.fy-composer-vim, .fy-composer-chip)) {
-    display: none;
-  }
-}
-.fy-box-to__who {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fy-box-to__who > b {
-  color: var(--fg);
-  font-weight: var(--weight-medium);
-}
-:root button.fy-box-to__switch {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  min-height: 2rem;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-/* A finger's worth of room around a small word. */
-.fy-box-to__switch::after {
-  position: absolute;
-  inset: -6px -8px;
-  content: '';
-}
-.fy-box-to__switch:focus-visible {
-  outline: var(--focus-width) solid var(--focus-color);
-}
-.fy-about-ask {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--gap-xs);
-  width: fit-content;
-  max-width: 100%;
-  min-width: 0;
-  min-height: 1.75rem;
-  margin-block-end: var(--gap-xs);
-  color: var(--muted);
-  font-size: var(--text-sm);
-}
-div.fy-about-ask {
-  padding-block: 2px;
-  padding-inline-start: var(--gap-sm);
-  border-radius: var(--radius-input);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.fy-about-ask > svg {
-  flex: none;
-}
-.fy-about-ask__topic {
-  display: -webkit-box;
-  min-width: 0;
-  overflow: hidden;
-  overflow-wrap: break-word;
-  text-overflow: ellipsis;
-  white-space: normal;
-  line-height: 1.25;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-:root button.fy-about-ask__off {
-  position: relative;
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  min-width: 0;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: none;
-  color: inherit;
-  cursor: pointer;
-}
-/* The chip is small; what a finger can hit is not. */
-.fy-about-ask__off::after {
-  position: absolute;
-  inset: -0.5rem;
-  content: '';
-}
-.fy-about-ask__off:focus-visible {
-  outline: var(--focus-width) solid var(--focus-color);
 }

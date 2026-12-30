@@ -243,7 +243,12 @@ describe('fy agenda all over the real routes', () => {
     });
     expect(page).toContain('6 open topics');
     for (const title of TOPICS) expect(page).toContain(title);
-    expect(page).not.toContain('Not mine');
+    // Another ferret's topic is named on the one line of the others, and nothing of it stands anywhere else.
+    expect(page.split('\n').filter(line => line.includes('Not mine'))).toEqual([
+      expect.stringMatching(
+        /^Other ferrets have 1 open topic here \(titles only; your item may go on one that fits\): T\d+ «Not mine» \(all: fy topic ls\)$/u,
+      ),
+    ]);
     expect(page).not.toContain('Foreign question');
     expect(page).toContain(`${answered[0]}  [choice]  ANSWERED by him, your turn`);
     expect(page).toContain('his answer: choose "yes"');
@@ -345,7 +350,8 @@ describe('fy agenda all over the real routes', () => {
     });
     const ids: string[] = [];
     for (const body of [choice, todo]) {
-      const made = await call('POST', '/v1/agendas', lead, { item: body });
+      // The other tests of this file have open items about a fence too, by other ferrets.
+      const made = await call('POST', '/v1/agendas', lead, { item: body, newItem: { reason: 'a fence of its own' } });
       expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
       ids.push((json(made) as { id: string }).id);
     }

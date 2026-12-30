@@ -30,10 +30,12 @@ interface RowProps {
   /** What a press on the words shows. */
   readonly more: ReactNode;
   readonly isOpen: boolean;
+  /** Something stands under the row though nobody opened it: what the press does now, or that nothing is known yet. */
+  readonly tells?: boolean;
   readonly onOpen: () => void;
 }
 
-function Row({ words, act, more, isOpen, onOpen }: RowProps) {
+function Row({ words, act, more, isOpen, tells = false, onOpen }: RowProps) {
   const id = useId();
   return (
     <>
@@ -44,7 +46,7 @@ function Row({ words, act, more, isOpen, onOpen }: RowProps) {
         </button>
         {act}
       </div>
-      <div className="fy-behind__more" hidden={!isOpen} id={id}>
+      <div className="fy-behind__more" hidden={!isOpen && !tells} id={id}>
         {more}
       </div>
     </>
@@ -72,7 +74,6 @@ function ComputerBehind({
   const command = (!press && view.phase !== 'looking') || sendsToTerminal(view);
   // What the press does now has to be seen, whoever pressed it.
   const tells = press && (view.phase !== 'open' || view.door?.behind !== true || view.note !== undefined);
-  const isOpen = opened || tells;
   const open = (): void => setOpened(now => !now);
   return (
     <Row
@@ -85,7 +86,7 @@ function ComputerBehind({
           </Button>
         ) : null
       }
-      isOpen={isOpen}
+      isOpen={opened}
       more={
         <>
           {press ? (
@@ -105,10 +106,12 @@ function ComputerBehind({
               <CopyButton label="Copy command" text={UPDATE_DAEMON_COMMAND} write={browserClipboardWriter()} />
             </div>
           ) : null}
-          {why}
+          {/* The names of the closed parts are for who asks: they took a phone's height from the chat for as long as the press had something to tell. */}
+          {opened ? why : null}
         </>
       }
       onOpen={open}
+      tells={tells}
       words={press ? 'Some parts are closed. Updating takes a minute.' : 'Some parts are closed until an update.'}
     />
   );

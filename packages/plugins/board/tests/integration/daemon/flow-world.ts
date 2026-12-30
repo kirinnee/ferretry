@@ -74,8 +74,11 @@ const through = (view: AsksApiV2, told: Told | undefined): AsksApiV2 =>
     }),
   );
 
-/** A lead `f1` with its helper `h1`, and another lead `f2`, on a board that is on. */
-export const world = async (told?: Told) => {
+type Spawn = NonNullable<NonNullable<Parameters<typeof boot>[0]>['spawn']>;
+const NO_GIT: Spawn = () => ({ stdout: '', stderr: 'fatal: not a git repository', exitCode: 128, signal: null });
+
+/** A lead `f1` with its helper `h1`, and another lead `f2`, on a board that is on. `spawn`: the programs of the machine; no git and no GitHub when omitted. */
+export const world = async (told?: Told, spawn: Spawn = NO_GIT) => {
   const time = { now: () => '2026-11-06T09:00:00.000Z' as Instant };
   const talk = fakeConversation({ now: () => time.now() });
   const base = await boot({
@@ -89,7 +92,7 @@ export const world = async (told?: Told) => {
         settings: async () => undefined,
       },
     },
-    spawn: () => ({ stdout: '', stderr: 'fatal: not a git repository', exitCode: 128, signal: null }),
+    spawn,
   });
   base.ferrets.add({ id: ferretId('h1'), parent: ferretId('f1') });
   base.ferrets.add({ id: ferretId('f2') });

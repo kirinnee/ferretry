@@ -86,18 +86,7 @@ describe('fy agenda: an unknown sub-verb after flags is refused, a known one is 
 describe('fy agenda: the v4 verbs 5.0 removed are no verb at all', () => {
   it('should exit 2 for each of them and change nothing', async () => {
     const before = await openIds('f4');
-    for (const gone of [
-      'edit',
-      'rest',
-      'log',
-      'merge',
-      'split',
-      'step',
-      'needs-info',
-      'discuss',
-      'surface',
-      'send-now',
-    ]) {
+    for (const gone of ['edit', 'rest', 'log', 'split', 'step', 'needs-info', 'discuss', 'surface', 'send-now']) {
       const ran = await daemon.fy('f4', ['agenda', gone, 'A1']);
       should([gone, ran.code]).deepEqual([gone, 2]);
       should(ran.err).containEql(`"${gone}" is not a sub-verb of agenda`);

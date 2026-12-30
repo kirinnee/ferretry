@@ -465,6 +465,8 @@ export interface TopicRead {
   readonly previous?: PreviousVersion;
   readonly state: 'open' | 'archived';
   readonly lead?: string;
+  /** Set on a topic that was joined into another and still counts: the topic its number now leads to (the END of the chain). Its own words stay whole here. */
+  readonly joinedInto?: AskId;
   /** What the topic is for. It stands BESIDE `topic`: an app of before reads `topic` strictly and would refuse the whole read for a key it does not know. */
   readonly goal?: string;
   readonly topic: Omit<TopicBody, 'goal'>;
@@ -520,6 +522,8 @@ export interface AgendaSummary {
   readonly closedAt?: string;
   /** Why it closed without an answer (`approved`, `refused`, `withdrawn`…); absent while it is open and when the owner answered it. */
   readonly closeReason?: CloseReason;
+  /** The ferret whose item it is, when that is not the topic's lead: it waits on that ferret, never on the lead. */
+  readonly from?: string;
 }
 
 export interface AgendaRead {
@@ -532,6 +536,12 @@ export interface AgendaRead {
   /** Set while the raiser is applying the owner's reply to the current round: no whole write of the agenda is taken until it is recorded. */
   readonly answering?: true;
   readonly lead?: string;
+  /** Set on an item that was joined into another and still counts: the item its number now leads to (the END of the chain). Its own words stay whole here. */
+  readonly joinedInto?: AskId;
+  /** The items that closed into this one. Absent: none. */
+  readonly joinedHere?: readonly AskId[];
+  /** The items this one was joined with that wait for the owner by themselves: each stays as it is, and they name each other. Absent: none. */
+  readonly beside?: readonly AskId[];
   /** Whose topic this is: the one it names (an existing item names itself). */
   readonly topic: AskId;
   readonly agenda: Omit<AgendaBody, 'rounds'> & { readonly rounds: readonly AgendaRound[] };
@@ -549,6 +559,8 @@ export interface AgendaRead {
   readonly requests?: readonly ShownRequest[];
   /** It is an act itself, and this is the item it stands on. */
   readonly on?: AskId;
+  /** It is an act that is seen on an item only (`RaiseMeta.onItemOnly`): without {@link on} nobody sees it now. */
+  readonly onItemOnly?: true;
   /**
    * It is an act itself, and it rests, also where it stands alone now: a yes is refused until its button is shown (`POST /v1/agendas/:id/show-button`), so a page
    * draws that in its place.

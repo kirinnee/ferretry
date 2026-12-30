@@ -1,0 +1,162 @@
+import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { bootShop, steps } from './support/ddd-steps.ts';
+import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
+
+/**
+ * A PLAN IS SEEN ON AN ITEM OF ITS FERRET, over a real daemon and the real `fy`: until one shows it the owner's list has no row for it, the task's page has its
+ * Approve all the same, and an item that closes unanswered takes the question out of sight again, never away.
+ */
+setDefaultTimeout(120_000);
+let daemon: RealDaemon;
+/** `f1` is a helper of `f0` here, and has the task all the same. */
+let family: RealDaemon;
+beforeAll(async () => {
+  daemon = await bootShop('');
+  family = await bootRealDaemon(
+    [
+      { id: 'f0', mode: 'auto', folder: 'shop' },
+      { id: 'f1', mode: 'auto', folder: 'shop', parent: 'f0' },
+    ],
+    {},
+    { workOn: 'work: on\n' },
+  );
+  mkdirSync(join(dirname(family.home), 'shop'), { recursive: true });
+});
+afterAll(async () => {
+  await daemon?.dispose();
+  await family?.dispose();
+});
+
+interface Row {
+  readonly id: string;
+  readonly title: string;
+  readonly state: string;
+}
+const json = async <T>(path: string, on = daemon): Promise<T> => JSON.parse((await on.call('GET', path)).text) as T;
+const list = async (on = daemon): Promise<readonly string[]> =>
+  (await json<{ readonly rows: readonly Row[] }>('/v1/agenda/asks?in=me', on)).rows
+    .filter(row => row.state === 'open')
+    .map(row => row.title);
+const itemOf = async (title: string): Promise<string> =>
+  (await json<{ readonly rows: readonly Row[] }>('/v1/agenda/asks?in=me')).rows.find(row => row.title === title)?.id ??
+  '';
+
+/** `mover`: who triages it and hands the plan in. A helper may not, its lead does. */
+const planned = async (wish: string, on = daemon, mover = 'f1'): Promise<string> => {
+  const as = Object.assign(Object.create(on), {
+    fy: async (who: string, args: string[]) => await on.fy(who === 'f1' ? mover : who, args),
+  }) as RealDaemon;
+  const shop = steps(as);
+  const made = await shop.ran(
+    ...(['owner', 'task', 'new', wish, '--kind', 'feature', '--ask', `Please do this: ${wish}.`] as const),
+    ...(['--ask-source', 'the owner', '--assignee', 'f1', '--json'] as const),
+  );
+  const { id } = (made.json as { task: { id: string } }).task;
+  await shop.triage(id);
+  await shop.plan(id);
+  return id;
+};
+const show = async (title: string, id: string, who = 'f1', on = daemon) => {
+  const file = join(mkdtempSync(join(tmpdir(), 'item-')), 'item.yaml');
+  writeFileSync(
+    file,
+    [
+      `title: "${title}"`,
+      `newTopic: "${title} topic"`,
+      'overview: [{label: "Context", text: "Your shop."}]',
+      'after: "I build it after your yes."',
+      'type: got-it',
+      'now: "Your guests asked about it last week, so I looked at how it works today, and I wrote down what I will change."',
+      'tabs: not-needed',
+      `links: {tasks: [${id}]}`,
+    ].join('\n'),
+  );
+  return await on.fy(who, ['agenda', 'add', '--file', file]);
+};
+const spec = async (id: string) =>
+  await json<{ readonly state: string; readonly agenda?: string }>(`/v1/board/tasks/${id}/spec`);
+
+it('no row until an item names the task; then one row, the ferret’s own; its close hides the question and keeps it', async () => {
+  const id = await planned('Garden bench');
+  expect(await list()).toEqual([]);
+  const { agenda, state } = await spec(id);
+  expect([state, agenda]).toEqual(['waiting-owner', expect.stringMatching(/^A\d+$/u)]);
+  expect(await json(`/v1/agendas/${String(agenda)}`)).toMatchObject({ onItemOnly: true });
+
+  expect((await show('Garden bench', id)).code).toBe(0);
+  expect(await list()).toEqual(['Garden bench']);
+  const item = await itemOf('Garden bench');
+  expect(await json(`/v1/agendas/${String(agenda)}`)).toMatchObject({ on: item });
+
+  const done = await daemon.fy('f1', ['agenda', 'done', item, '--note', 'It is told elsewhere.']);
+  expect(done.code === 0 ? 'ok' : done.out + done.err).toBe('ok');
+  expect(await list()).toEqual([]);
+  expect((await spec(id)).agenda).toBe(agenda);
+});
+
+it('the owner approves it on the task’s page while no item shows it: the plan has the yes, and no question is left', async () => {
+  const id = await planned('Rain barrel');
+  expect(await list()).toEqual([]);
+  const yes = await daemon.fy('owner', ['task', 'approve', id]);
+  expect(yes.code === 0 ? 'ok' : yes.out + yes.err).toBe('ok');
+  expect(await spec(id)).toMatchObject({ state: 'approved' });
+  expect(await list()).toEqual([]);
+});
+
+it('the answer of the command that writes a plan says whether the owner sees it now, and what puts it up', async () => {
+  const id = await planned('Rose arch');
+  const hidden = (await steps(daemon).plan(id)).out;
+  expect(hidden).toContain(`The owner does NOT see it yet: no open item of yours names &${id}.`);
+  expect(hidden).toContain(`links: {tasks: [${id}]}`);
+  expect(hidden).toContain('fy agenda put <id> --file f');
+  expect((await show('Rose arch', id)).code).toBe(0);
+  const item = await itemOf('Rose arch');
+  expect((await steps(daemon).plan(id)).out).toContain(`The owner sees it now, with Approve, on the item ^${item}`);
+});
+
+it('its ferret has ended and another one took the task over: the plan leaves the old item and stands on the item of the new lead', async () => {
+  const id = await planned('Tool shed');
+  expect((await show('Tool shed', id)).code).toBe(0);
+  const old = await itemOf('Tool shed');
+  const hungOn = async (item: string) =>
+    (await json<{ readonly hung?: readonly { readonly thing: string }[] }>(`/v1/agendas/${item}`)).hung?.map(
+      act => act.thing,
+    ) ?? [];
+  expect(await hungOn(old)).toEqual([id]);
+  const ended = await daemon.fy('f1', ['signal', 'done', 'It is written down.']);
+  expect(ended.code === 0 ? 'ok' : ended.out + ended.err).toBe('ok');
+  // The end of a ferret is written down a moment after its word: until then its task is nobody else's to take.
+  const adopt = async () => await daemon.fy('f2', ['task', 'adopt', id, '--reason', 'its ferret has ended']);
+  let taken = await adopt();
+  const until = Date.now() + 60_000;
+  while (taken.err.includes('has not ended') && Date.now() < until) {
+    await Bun.sleep(250);
+    taken = await adopt();
+  }
+  expect(taken.code === 0 ? 'ok' : taken.out + taken.err).toBe('ok');
+  expect(await hungOn(old)).toEqual([]);
+  const said = await show('Rakes and spades', id, 'f2');
+  expect(said.code === 0 ? 'ok' : said.out + said.err).toBe('ok');
+  expect(await hungOn(await itemOf('Rakes and spades'))).toEqual([id]);
+  expect((await spec(id)).state).toBe('waiting-owner');
+});
+
+it('a helper has the task and the owner talks to its lead: the item of the lead shows the plan', async () => {
+  const id = await planned('Bird house', family, 'f0');
+  expect(await list(family)).toEqual([]);
+  expect((await json<{ readonly task: { readonly owner: string } }>(`/v1/board/tasks/${id}`, family)).task.owner).toBe(
+    'f1',
+  );
+  const said = await show('Bird house', id, 'f0', family);
+  expect(said.code === 0 ? 'ok' : said.out + said.err).toBe('ok');
+  expect(await list(family)).toEqual(['Bird house']);
+  const [row] = (await json<{ readonly rows: readonly Row[] }>('/v1/agenda/asks?in=me', family)).rows;
+  const read = await json<{ readonly hung?: readonly { readonly thing: string }[] }>(
+    `/v1/agendas/${row?.id ?? ''}`,
+    family,
+  );
+  expect(read.hung?.map(act => act.thing)).toEqual([id]);
+});

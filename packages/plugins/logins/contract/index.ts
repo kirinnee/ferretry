@@ -56,6 +56,7 @@ import {
   type ProviderPresetCatalog,
   LOGIN_NAME,
 } from './wire.ts';
+import { type AutoMoveAnswers, allowsAutoMove } from './auto-move.ts';
 
 export * from './email-door.ts';
 export * from './login-names.ts';
@@ -72,6 +73,7 @@ export * from './sign-ins-address.ts';
 export * from './sign-in-asked.ts';
 export * from './harness-programs.ts';
 export * from './renewal-sources.ts';
+export { type AutoMoveAnswers, allowsAutoMove } from './auto-move.ts';
 export * from './renewal-wire.ts';
 export * from './renew-now.ts';
 export * from './renewal-words.ts';
@@ -185,6 +187,8 @@ export interface LoginsApi {
    * or a file with a second name, is refused by the account's name.
    */
   toolLoginCredential?(id: string): Promise<ToolLoginCredential>;
+  /** What was said about the automatic moves of each allowed login, and from when one nobody answered for may be moved (Warden). Read live. */
+  autoMoveAnswers(): Promise<AutoMoveAnswers>;
   /** The login's rate-limit windows and provider quota, as last read. Never reads on an idle timer. */
   quota(id: z.output<typeof LoginIdSchema>): Promise<LoginUsage | undefined>;
   /** The provider presets this machine offers (`endpoints/*.yaml` and the built-in catalogue). */
@@ -481,10 +485,13 @@ export function loginLoosening(
   after: Pick<LoginFile, 'budget' | 'allowAutoMove'> | undefined,
 ): readonly string[] {
   const who = id === undefined ? 'this login' : `login "${id}"`;
-  // The mark "allowed for automatic moves" widens what the Warden does on its own: turning it on (absent or false → true)
-  // waits for the owner, a NEW file that carries it included. Turning it off only tightens.
+  // A login is allowed for automatic moves until the owner takes it out (`false`). Letting it in again (`true`, or the key gone) widens what the
+  // Warden does on its own and waits for the owner. So does a yes in words where none was, in a NEW file too: it counts at once, before the hour after
+  // the notice is over, and lets a ferret go to a login with another address. Taking one out only tightens.
+  const saysYes = after?.allowAutoMove === true && before?.allowAutoMove !== true;
+  const letInAgain = before !== undefined && after !== undefined && !allowsAutoMove(before) && allowsAutoMove(after);
   const marked =
-    after?.allowAutoMove === true && before?.allowAutoMove !== true
+    saysYes || letInAgain
       ? [`${who} is allowed for automatic moves (the Warden may move ferrets to and from it by itself)`]
       : [];
   const removed =

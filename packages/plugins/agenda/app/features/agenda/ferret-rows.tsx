@@ -5,6 +5,7 @@
 
 import type { ReactNode } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
+import { useItemWaits } from '../../hooks/use-item-waits.ts';
 import { useListAnswers } from '../../hooks/use-row-answers.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { ferretOf } from '../../lib/ask-answer.ts';
@@ -40,6 +41,7 @@ export function useFerretRows({
     answerOf: row => (offered(row) === undefined ? inPlaceAnswer(row) : undefined),
     rowsTell: true,
   });
+  const { waits } = useItemWaits(runtime);
   const other = (row: AskRow): string | undefined => {
     const who = ferretOf(row);
     return names === undefined || who === ferret ? undefined : ferretLabel(names, who);
@@ -50,6 +52,9 @@ export function useFerretRows({
         {some.map(row => (
           <InboxRow
             answer={offered(row)}
+            waitsFor={
+              row.snoozedUntil === undefined ? undefined : waits.waits.find(each => each.ask === row.id)?.on.short
+            }
             from={other(row)}
             held={held}
             key={row.id}

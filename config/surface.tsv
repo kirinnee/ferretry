@@ -183,6 +183,10 @@ flag	agenda history -s
 flag	agenda ls --json
 flag	agenda ls --session
 flag	agenda ls -s
+flag	agenda merge --into
+flag	agenda merge --same
+flag	agenda merge --undo
+flag	agenda merge --why
 flag	agenda mode --ferret
 flag	agenda mode --json
 flag	agenda open --after
@@ -1083,6 +1087,16 @@ flag	new --teammate-fallback
 flag	new --turn-timeout
 flag	new -a
 flag	new -f
+flag	notice follow --json
+flag	notice follow --on
+flag	notice follow --session
+flag	notice ls --json
+flag	notice take --json
+flag	notice unfollow --json
+flag	notice unfollow --session
+flag	notice wait --json
+flag	notice wait --until
+flag	notice wait --why
 flag	notify --body
 flag	notify --buzz
 flag	notify --ferret
@@ -1638,6 +1652,11 @@ flag	task loop --json
 flag	task loop --said
 flag	task loop --session
 flag	task loop --why
+flag	task merge --into
+flag	task merge --json
+flag	task merge --session
+flag	task merge --undo
+flag	task merge --why
 flag	task mode --ferret
 flag	task new --approval
 flag	task new --ask
@@ -1672,6 +1691,11 @@ flag	task new -k
 flag	task new -t
 flag	task note --json
 flag	task note --session
+flag	task on-merge --from
+flag	task on-merge --json
+flag	task on-merge --off
+flag	task on-merge --pr
+flag	task on-merge --session
 flag	task order --json
 flag	task order --none
 flag	task order --session
@@ -1693,6 +1717,7 @@ flag	task reparent --none
 flag	task reparent --parent
 flag	task reparent --reason
 flag	task reparent --session
+flag	task show --itself
 flag	task show --json
 flag	task show --session
 flag	task show --yaml
@@ -1715,6 +1740,7 @@ flag	task supersede --json
 flag	task supersede --session
 flag	task supersede --words
 flag	task supersede -f
+flag	task triage --another
 flag	task triage --ask
 flag	task triage --assume
 flag	task triage --assume-blocking
@@ -1848,8 +1874,12 @@ flag	topic agenda put -f
 flag	topic agenda show --changes
 flag	topic agenda show --yaml
 flag	topic close --why
+flag	topic delete --why
 flag	topic items --before
 flag	topic items --state
+flag	topic merge --into
+flag	topic merge --undo
+flag	topic merge --why
 flag	topic mode --ferret
 flag	topic move --agenda
 flag	topic move --json
@@ -2111,6 +2141,8 @@ route	GET /v1/agenda/asks
 route	GET /v1/agenda/asks/:ask
 route	GET /v1/agenda/asks/:ask/:child
 route	GET /v1/agenda/open
+route	GET /v1/agenda/waits
+route	GET /v1/agenda/waits/:ask
 route	GET /v1/agendas
 route	GET /v1/agendas/:id
 route	GET /v1/agendas/:id/previous
@@ -2126,9 +2158,11 @@ route	GET /v1/board/cards/:cardId
 route	GET /v1/board/cards/:cardId/history
 route	GET /v1/board/counts
 route	GET /v1/board/find
+route	GET /v1/board/follows
 route	GET /v1/board/history
 route	GET /v1/board/ids
 route	GET /v1/board/merge-gate
+route	GET /v1/board/notices
 route	GET /v1/board/projects
 route	GET /v1/board/projects/:projectId/needs
 route	GET /v1/board/projects/:projectId/switch
@@ -2177,6 +2211,7 @@ route	GET /v1/devices/:worker/:phone/tree
 route	GET /v1/diagnostics/profile/:id
 route	GET /v1/doctor
 route	GET /v1/dora/tasks/:taskId
+route	GET /v1/dora/tasks/:taskId/weeks
 route	GET /v1/events
 route	GET /v1/feed
 route	GET /v1/ferrets
@@ -2447,6 +2482,7 @@ route	GET /v1/speedups
 route	GET /v1/ssh-grants
 route	GET /v1/sync
 route	GET /v1/terminals
+route	GET /v1/tidy
 route	GET /v1/tidy/worktrees/:project
 route	GET /v1/tools
 route	GET /v1/tools/:tool
@@ -2565,8 +2601,10 @@ route	POST /v1/agenda/clear-agents
 route	POST /v1/agenda/notices
 route	POST /v1/agendas
 route	POST /v1/agendas/:id/answer
+route	POST /v1/agendas/:id/merge
 route	POST /v1/agendas/:id/promote
 route	POST /v1/agendas/:id/show-button
+route	POST /v1/agendas/:id/unmerge
 route	POST /v1/agent/config
 route	POST /v1/agent/tools
 route	POST /v1/antigravity/sign-in
@@ -2577,6 +2615,9 @@ route	POST /v1/archived-ferrets/let-go
 route	POST /v1/board/cards
 route	POST /v1/board/cards/:cardId
 route	POST /v1/board/cards/:cardId/start
+route	POST /v1/board/follows
+route	POST /v1/board/follows/end
+route	POST /v1/board/notices/take
 route	POST /v1/board/skip
 route	POST /v1/board/tasks
 route	POST /v1/board/tasks/:taskId
@@ -2592,6 +2633,9 @@ route	POST /v1/board/tasks/:taskId/design/missing
 route	POST /v1/board/tasks/:taskId/design/read
 route	POST /v1/board/tasks/:taskId/design/withdraw
 route	POST /v1/board/tasks/:taskId/hold
+route	POST /v1/board/tasks/:taskId/merge
+route	POST /v1/board/tasks/:taskId/merge/undo
+route	POST /v1/board/tasks/:taskId/on-merge
 route	POST /v1/board/tasks/:taskId/spec/approve
 route	POST /v1/board/tasks/:taskId/stage
 route	POST /v1/board/tasks/:taskId/start
@@ -2610,6 +2654,7 @@ route	POST /v1/chatgpt-signin/sign-in/:flowId
 route	POST /v1/claude-code/update
 route	POST /v1/codex/update
 route	POST /v1/config/asks/answer
+route	POST /v1/config/asks/undo
 route	POST /v1/config/confirm
 route	POST /v1/config/confirm-set
 route	POST /v1/config/discard
@@ -2913,7 +2958,10 @@ route	POST /v1/tools/update
 route	POST /v1/tools/use
 route	POST /v1/topics
 route	POST /v1/topics/:id/close
+route	POST /v1/topics/:id/delete
+route	POST /v1/topics/:id/merge
 route	POST /v1/topics/:id/open
+route	POST /v1/topics/:id/unmerge
 route	POST /v1/unlock
 route	POST /v1/unlock/options
 route	POST /v1/update-door
@@ -2956,6 +3004,7 @@ route	PUT /v1/accounts/:id/switch
 route	PUT /v1/accounts/defaults
 route	PUT /v1/accounts/docker-sign-in
 route	PUT /v1/accounts/sign-ins/:signIn
+route	PUT /v1/agenda/waits/:ask
 route	PUT /v1/agendas/:id
 route	PUT /v1/agendas/:id/ticks
 route	PUT /v1/board/projects/:projectId/switch
@@ -3054,6 +3103,7 @@ verb	agenda done
 verb	agenda guide
 verb	agenda history
 verb	agenda ls
+verb	agenda merge
 verb	agenda mode
 verb	agenda open
 verb	agenda patch
@@ -3333,6 +3383,11 @@ verb	model-set rm
 verb	model-set show
 verb	name
 verb	new
+verb	notice follow
+verb	notice ls
+verb	notice take
+verb	notice unfollow
+verb	notice wait
 verb	notify
 verb	onboard
 verb	onboard mcp import
@@ -3507,10 +3562,12 @@ verb	task file
 verb	task focus
 verb	task link
 verb	task loop
+verb	task merge
 verb	task merge-gate
 verb	task mode
 verb	task new
 verb	task note
+verb	task on-merge
 verb	task order
 verb	task patch
 verb	task progress
@@ -3556,8 +3613,10 @@ verb	topic agenda put
 verb	topic agenda show
 verb	topic autonomy
 verb	topic close
+verb	topic delete
 verb	topic items
 verb	topic ls
+verb	topic merge
 verb	topic mode
 verb	topic move
 verb	topic new

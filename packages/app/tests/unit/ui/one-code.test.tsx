@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { SignInCode } from '../../../src/ui/one-code.tsx';
 import { interact, mount, must } from '../../support/dom.ts';
 
@@ -48,15 +49,72 @@ const said = (container: HTMLElement): string =>
   must(container.querySelector('[data-sign-in-code-said]'), 'the sentence').textContent ?? '';
 
 const mountCode = (send: (value: string) => Promise<unknown>, problem?: string) =>
-  mount(<SignInCode id="code" label="Code from Claude" kind="code" link={LINK} send={send} problem={problem} />);
+  mount(
+    <SignInCode
+      id="code"
+      label="Code from Claude"
+      kind="code"
+      link={LINK}
+      send={send}
+      asks="Claude"
+      problem={problem}
+    />,
+  );
+/** The locked row that stands in the field's place while a value is out. */
+const row = (container: HTMLElement): string | undefined =>
+  container.querySelector('[data-sent-value]')?.textContent ?? undefined;
 
 describe('SignInCode', () => {
-  it('sends a whole pasted code by itself, once, and empties the field at once', async () => {
+  it('sends a whole pasted code by itself, once, empties the field at once and shows that it was taken', async () => {
     const m = machine();
     const view = await mountCode(m.send);
-    await paste(field(view.container), WHOLE);
+    const input = field(view.container);
+    await paste(input, WHOLE);
     expect(m.sent).toEqual([WHOLE]);
+    expect(input.value).toBe('');
+    // Never an empty box: the filled, locked row stands where the field was.
+    expect(view.container.querySelector('input')).toBeNull();
+    expect(row(view.container)).toContain('Code from Claude');
+    expect(row(view.container)).toContain('Got it. Asking Claude, this usually takes a few seconds.');
+    await interact(() => m.answer());
+    expect(row(view.container)).toBeUndefined();
     expect(field(view.container).value).toBe('');
+    await view.unmount();
+  });
+
+  it('keeps the row while the machine still has the code, whoever sent it', async () => {
+    const panel = (taken: boolean) => (
+      <SignInCode
+        id="code"
+        label="Code"
+        kind="code"
+        link={LINK}
+        send={async () => undefined}
+        asks="Claude"
+        taken={taken}
+      />
+    );
+    const view = await mount(panel(true));
+    expect(row(view.container)).toContain('Got it.');
+    expect(view.container.querySelector('input')).toBeNull();
+    await view.render(panel(false));
+    expect(row(view.container)).toBeUndefined();
+    expect(field(view.container).value).toBe('');
+    await view.unmount();
+  });
+
+  it('says why the field is empty when the page was left with something in it, and only then', async () => {
+    const m = machine();
+    const view = await mountCode(m.send);
+    const putBack = rememberOwn(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    await interact(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(said(view.container)).toBe('');
+    await typeInto(field(view.container), 'abc');
+    await interact(() => document.dispatchEvent(new Event('visibilitychange')));
+    putBack();
+    expect(field(view.container).value).toBe('');
+    expect(said(view.container)).toBe('You left this page, so the field was emptied. Copy it again and paste it here.');
     await view.unmount();
   });
 
@@ -80,8 +138,11 @@ describe('SignInCode', () => {
     const view = await mountCode(m.send);
     const input = field(view.container);
     await typeInto(input, WHOLE);
-    await press(check(view.container));
-    await press(check(view.container));
+    const button = check(view.container);
+    await interact(() => {
+      button.click();
+      button.click();
+    });
     await paste(input, 'zzz999#mine');
     expect(m.sent).toEqual([WHOLE]);
     await interact(() => m.answer());
@@ -155,8 +216,9 @@ describe('SignInCode', () => {
   it('does not treat Enter as an extra request after a paste that already went', async () => {
     const m = machine();
     const view = await mountCode(m.send);
-    await paste(field(view.container), WHOLE);
-    await enter(field(view.container));
+    const input = field(view.container);
+    await paste(input, WHOLE);
+    await enter(input);
     expect(m.sent).toEqual([WHOLE]);
     await interact(() => m.answer());
     await view.unmount();

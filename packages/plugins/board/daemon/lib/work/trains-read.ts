@@ -9,8 +9,8 @@
  *   a person's waits and the stack rows), keyed by the gate's own identity of a PR (repository and number, any spelling).
  * - THE STACK: the keeper's own reconcile (`StackKeeper.reconcile`, hydration, add / remove / replace and its refusals), run
  *   against the snapshot with a write port that applies the board's own action rule (`applyAction`) to the copy and writes nothing.
- * - WHAT A MERGE FREES: the board's own transitions, applied to the copy (`applyPrUpdate` for the merge, `githubMoved` for the build
- *   a green merge makes when the spec asks for it). A `built` wait is freed only when the rules build the task; a release or a proof never.
+ * - WHAT A MERGE FREES: the board's own transitions, applied to the copy (`applyPrUpdate` for the merge, `leadDone` for a task whose lead said done
+ *   already). A merge moves no task by itself, so a `built` wait on any other one holds until its lead says where it stands; a release or a proof never frees here.
  * - READY: the board's head-bound checks evidence (green checks on a named head): a green with no head to belong to is no evidence.
  * - UNREADABLE tasks: the gate cannot be answered while the board holds one, so the read refuses and offers no train.
  * - W2's work units stay the PLANNING grouping (one agent, one branch): here they only say when a unit is too big for one train.
@@ -31,7 +31,8 @@ import type { BoardStore, ProjectBoards } from '../board/ports.ts';
 import { applyPrUpdate, type PrUpdate } from '../board/pr-cache.ts';
 import { applyAction, cachedElsewhere, type TaskContext } from '../board/task-actions.ts';
 import { openWorking } from '../board/working-index.ts';
-import { githubMoved } from './github-moves.ts';
+import { isDoneDue, leadDone } from './lead-done.ts';
+import { backAtWork } from './slot-wait.ts';
 import { StackKeeper } from './stack-keeper.ts';
 import { composeTrains, type GateVerdict, type TrainBoard, type TrainPr } from './trains.ts';
 import { deriveUnits, isEligible, UNIT_READ_STAGES, unitTasksOf } from './units.ts';
@@ -281,16 +282,12 @@ class BoardCopy implements TrainBoard {
       this.replace(this.merged(task, link, seen));
       touched.push(task.id);
     }
-    // The build a green merge makes, asked of each task as the board holds it once every task of the PR has merged.
+    // A done that was kept until the merge, asked of each task as the board holds it once every task of the PR has merged.
     for (const id of touched) {
       const task = this.tasks.get(id) as Task;
-      const moved = await githubMoved(
-        task,
-        { task: null, nudges: [] },
-        { now: this.board.now, actor: { kind: 'daemon' } },
-        async held => blockedBy(held, this.view()).map(ref => ({ ref })),
-      );
-      if (moved.task !== null) this.replace(moved.task);
+      if (!isDoneDue(task)) continue;
+      const waiting = blockedBy(task, this.view()).map(ref => ({ ref }));
+      this.replace(await leadDone(backAtWork(task), { now: this.board.now, actor: { kind: 'daemon' } }, waiting, {}));
     }
   }
 }

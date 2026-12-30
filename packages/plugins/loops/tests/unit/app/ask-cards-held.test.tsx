@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ensureDom, mount, type Mounted, noteClientDaemon, ShellContext } from '@ferretry/app/testing';
 import { heldAskKey } from '../../../contract/ask-keys.ts';
+import { MAX_HOLD_WORDS } from '../../../app/lib/hold-request.ts';
 import { loopsAskRenderer } from '../../../app/features/ask-cards/renderer.tsx';
-import { fakeClient, flush, heldTask, HOLD, press, refused, typeInto } from './ask-cards-rig.ts';
+import { dropBoxes, fakeClient, flush, heldTask, HOLD, inBox, press, refused } from './ask-cards-rig.ts';
 
 ensureDom();
 let mounted: Mounted | null = null;
 afterEach(async () => {
+  dropBoxes();
   await mounted?.unmount();
   mounted = null;
 });
@@ -14,9 +16,17 @@ afterEach(async () => {
 const TASK = 'GET /v1/board/tasks/:taskId';
 const HOLD_ROUTE = 'POST /v1/board/tasks/:taskId/hold';
 
+/** Lets go of the card on the page, so the next draw starts clean (a row that draws twice). */
+const reset = async (): Promise<void> => {
+  await mounted?.unmount();
+  mounted = null;
+};
+
 const draw = async (client: ReturnType<typeof fakeClient>['client'], raiseKey = heldAskKey('F12', 1, 3)) => {
   const Card = loopsAskRenderer(client);
-  mounted = await mount(<Card value={{ raiseKey, subject: 'A loop stopped', ask: 'A6' }} />);
+  mounted = await mount(
+    <Card value={{ raiseKey, subject: 'A loop stopped', ask: 'A6', daemon: 'machine', ferret: 'f1' }} />,
+  );
   await flush();
   return mounted.container;
 };
@@ -88,11 +98,13 @@ describe('the stopped-loop card of ask:loops', () => {
       const { client, sent } = fakeClient({ [TASK]: () => ({ task: heldTask() }), [HOLD_ROUTE]: () => ({}) });
       const root = await draw(client);
       expect(root.querySelector(`[data-held-choice="${choice}"]`)?.textContent).toContain(label);
-      await typeInto(root, '[data-held-words]', '  keep the pine ledger test  ');
+      const box = inBox('  keep the pine ledger test  ');
       await press(root, `[data-held-choice="${choice}"]`);
       expect(sent(HOLD_ROUTE).map(call => call.init)).toEqual([
         { params: { taskId: 'F12' }, body: { ask: HOLD, choice, words: 'keep the pine ledger test' } },
       ]);
+      // The machine said yes: the words left the box with the choice.
+      expect(box.draft()).toBe('');
       expect(root.querySelector('[data-answered]')?.getAttribute('data-answered')).toBe(choice);
       await mounted?.unmount();
       mounted = null;
@@ -123,6 +135,65 @@ describe('the stopped-loop card of ask:loops', () => {
     expect(sent(HOLD_ROUTE)[0]?.init?.body).toEqual({ ask: HOLD, choice: 'more-rounds' });
   });
 
+  test('the card has no field and no Send of its own: it says before the press that the message box goes with the choice', async () => {
+    const { client } = fakeClient({ [TASK]: () => ({ task: heldTask() }) });
+    const root = await draw(client);
+    expect(root.querySelector('textarea')).toBeNull();
+    expect(root.querySelector('[data-held-box]')?.getAttribute('data-held-box')).toBe('none');
+    expect(root.querySelector('[data-held-box]')?.textContent).toBe(
+      'No message box is open here, so a choice goes without words.',
+    );
+    inBox('');
+    await reset();
+    const again = await draw(client);
+    expect(again.querySelector('[data-held-box="empty"]')?.textContent).toBe(
+      'Words you type in the message box go with your choice.',
+    );
+    dropBoxes();
+    inBox('go on, but keep the pine tests');
+    await reset();
+    const filled = await draw(client);
+    expect(filled.querySelector('[data-held-box="words"]')?.textContent).toBe(
+      'The words in the message box go with your choice.',
+    );
+  });
+
+  test('a file or a place in the box cannot go with a choice: said before the press, nothing is sent, nothing leaves the box', async () => {
+    const { client, sent } = fakeClient({ [TASK]: () => ({ task: heldTask() }), [HOLD_ROUTE]: () => ({}) });
+    const box = inBox('see the attached ledger', { holdsMore: () => true });
+    const root = await draw(client);
+    expect(root.querySelector('[data-held-box="held"]')?.textContent).toContain('takes no file and no place');
+    await press(root, '[data-held-choice="more-rounds"]');
+    expect(sent(HOLD_ROUTE).length).toBe(0);
+    expect(box.draft()).toBe('see the attached ledger');
+    // Said once, not twice: the refusal of the press is the same sentence that already stands there.
+    expect((root.textContent ?? '').split('takes no file and no place').length).toBe(2);
+  });
+
+  test('words too long for a choice: said before the press, never cut, never sent', async () => {
+    const { client, sent } = fakeClient({ [TASK]: () => ({ task: heldTask() }), [HOLD_ROUTE]: () => ({}) });
+    const long = 'x'.repeat(MAX_HOLD_WORDS + 7);
+    const box = inBox(long);
+    const root = await draw(client);
+    expect(root.querySelector('[data-held-box="held"]')?.textContent).toContain('7 characters too long');
+    await press(root, '[data-held-choice="new-spec"]');
+    expect(sent(HOLD_ROUTE).length).toBe(0);
+    expect(box.draft()).toBe(long);
+  });
+
+  test('words typed after the card was drawn still go: the box is read again at the press, and a change meanwhile stays', async () => {
+    const { client, sent } = fakeClient({ [TASK]: () => ({ task: heldTask() }), [HOLD_ROUTE]: () => ({}) });
+    const root = await draw(client);
+    const box = inBox('typed after the card came');
+    await press(root, '[data-held-choice="more-rounds"]');
+    expect(sent(HOLD_ROUTE)[0]?.init?.body).toEqual({
+      ask: HOLD,
+      choice: 'more-rounds',
+      words: 'typed after the card came',
+    });
+    expect(box.draft()).toBe('');
+  });
+
   test('Drop it needs a second tap: the first sends nothing and asks, Keep it backs out', async () => {
     const { client, sent } = fakeClient({ [TASK]: () => ({ task: heldTask() }), [HOLD_ROUTE]: () => ({}) });
     const root = await draw(client);
@@ -151,11 +222,11 @@ describe('the stopped-loop card of ask:loops', () => {
       },
     });
     const root = await draw(client);
-    await typeInto(root, '[data-held-words]', 'please try once more');
+    const box = inBox('please try once more');
     await press(root, '[data-held-choice="more-rounds"]');
     expect(root.querySelector('[data-refused]')?.textContent).toContain('two open waits must be settled first');
     expect(sent(TASK).length).toBe(2);
-    expect((root.querySelector('[data-held-words]') as HTMLTextAreaElement).value).toBe('please try once more');
+    expect(box.draft()).toBe('please try once more');
     expect(root.querySelectorAll('[data-held-choice]').length).toBe(3);
   });
 
@@ -170,7 +241,7 @@ describe('the stopped-loop card of ask:loops', () => {
       },
     });
     const root = await draw(client);
-    await typeInto(root, '[data-held-words]', 'please try once more');
+    inBox('please try once more');
     await press(root, '[data-held-choice="more-rounds"]');
     const card = root.querySelector('[data-held-state="unreadable"]');
     expect(card).not.toBeNull();
@@ -188,7 +259,7 @@ describe('the stopped-loop card of ask:loops', () => {
       [HOLD_ROUTE]: () => ({}),
     });
     const root = await draw(client);
-    await typeInto(root, '[data-held-words]', 'go again with the maple notes');
+    inBox('go again with the maple notes');
     await press(root, '[data-held-choice="more-rounds"]');
     const card = root.querySelector('[data-held-state="unreadable"]');
     expect(card).not.toBeNull();
@@ -211,7 +282,7 @@ describe('the stopped-loop card of ask:loops', () => {
       },
     });
     const root = await draw(client);
-    await typeInto(root, '[data-held-words]', 'try the cedar plan');
+    inBox('try the cedar plan');
     await press(root, '[data-held-choice="new-spec"]');
     const card = root.querySelector('[data-held-state="unreadable"]');
     expect(card?.textContent).toContain('Not sent.');
@@ -233,7 +304,7 @@ describe('the stopped-loop card of ask:loops', () => {
       },
     });
     const root = await draw(client);
-    await typeInto(root, '[data-held-words]', 'plant the fern idea');
+    const box = inBox('plant the fern idea');
     await press(root, '[data-held-choice="more-rounds"]');
     const card = root.querySelector('[data-held-state="unreadable"]');
     expect(card?.textContent).toContain('We do not know if this arrived.');
@@ -248,7 +319,7 @@ describe('the stopped-loop card of ask:loops', () => {
     expect(sent(TASK).length).toBe(4);
     expect(root.querySelector('[data-held-state="waiting"]')).not.toBeNull();
     expect(root.textContent).toContain('We do not know if this arrived.');
-    expect((root.querySelector('[data-held-words]') as HTMLTextAreaElement).value).toBe('plant the fern idea');
+    expect(box.draft()).toBe('plant the fern idea');
   });
 
   test('a task that ended with the hold still on it shows the stop is over and no buttons, a parked or stalled one still asks', async () => {
@@ -288,7 +359,7 @@ describe('the stopped-loop card of ask:loops', () => {
       },
     });
     const root = await draw(client);
-    await typeInto(root, '[data-held-words]', 'my reasons in my words');
+    inBox('my reasons in my words');
     await press(root, '[data-held-choice]');
     expect(root.textContent).toContain('Already answered');
     expect(root.textContent).toContain('already answered');

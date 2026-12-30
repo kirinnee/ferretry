@@ -7,14 +7,23 @@ import type { PluginClient, RendererProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { loopsAskCardOf } from '../../../contract/ask-keys.ts';
 import { watchNameOf } from '../../lib/ask-words.ts';
+import type { HeldWhere } from '../../lib/held-box.ts';
 import { AloneCard } from './alone-card.tsx';
 import { HeldCard } from './held-card.tsx';
 import { WatchCard } from './watch-card.tsx';
 
 /** One text out of what the Agenda handed over (`RendererValue`), or `undefined` for anything else. */
-const textOf = (value: unknown, name: 'raiseKey' | 'subject'): string | undefined => {
+const textOf = (value: unknown, name: 'raiseKey' | 'subject' | 'daemon' | 'ferret' | 'ask'): string | undefined => {
   const text = (value as Readonly<Record<string, unknown>> | null)?.[name];
   return typeof text === 'string' ? text : undefined;
+};
+
+/** Whose message box the words of a choice come from: the item's own page, by its machine, its ferret and its number. */
+const whereOf = (value: unknown): HeldWhere | undefined => {
+  const daemon = textOf(value, 'daemon');
+  const ferret = textOf(value, 'ferret');
+  const ask = textOf(value, 'ask');
+  return daemon === undefined || ferret === undefined || ask === undefined ? undefined : { daemon, ferret, ask };
 };
 
 export function loopsAskRenderer(client: Pick<PluginClient, 'call'>) {
@@ -39,7 +48,7 @@ export function loopsAskRenderer(client: Pick<PluginClient, 'call'>) {
         name={watchNameOf(textOf(value, 'subject'))}
       />
     ) : (
-      <HeldCard card={card} client={client} key={card.hold} />
+      <HeldCard card={card} client={client} key={card.hold} where={whereOf(value)} />
     );
   };
 }

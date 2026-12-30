@@ -16,6 +16,7 @@ import {
   requireTopicId,
   topicReference,
 } from '@ferretry/core-asks/contract/v2';
+import { joinWords } from './join-words.ts';
 import { documentYaml, lostWordsIn, readConfigText } from '@ferretry/std/yaml';
 import { z } from 'zod';
 import { FILL_IN } from './old-add.ts';
@@ -233,6 +234,8 @@ export class AgendaDocController {
           topic: string;
           agenda: Parameters<typeof itemOfRead>[0]['agenda'];
           page?: ItemPage;
+          joinedInto?: string;
+          beside?: readonly string[];
         }
       | undefined;
     if (read?.page === undefined) return false;
@@ -242,6 +245,7 @@ export class AgendaDocController {
         `${id} as one file: edit it, then \`fy agenda put ${id} --file <this file>\`.`,
         `Say every part every time. overview: up to 3 boxes, or left out. now: about 80 words, and its last paragraph says what they do. No tabs this time: write ${NOT_NEEDED}.`,
         ...ticksComment(read.page),
+        ...joinWords(id, read),
         'Never write ticks: they are his.',
       ]),
     );

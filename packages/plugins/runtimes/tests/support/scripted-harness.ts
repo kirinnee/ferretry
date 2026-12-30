@@ -13,6 +13,8 @@ export interface ScriptedHarness {
   readonly stop: () => Promise<void>;
   /** Its next starts move their prompt while they are typed to (`claude-turns.ts`); absent: the program is the real one and does as it likes. */
   readonly restless?: (on: boolean) => void;
+  /** Its next start draws nothing until `release`; `started`: the program runs and is held. Absent: the program is the real one, nothing can hold it. */
+  readonly holdFirstScreen?: () => { readonly started: () => boolean; readonly release: () => void };
 }
 
 /**
@@ -124,12 +126,20 @@ const CLAUDE = path.resolve(import.meta.dir, 'claude-turns.ts');
 
 export function scriptedClaude(model: ScriptedModel): ScriptedHarness {
   let restless = false;
+  let held: { readonly until: Promise<void>; started: boolean } | undefined;
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     idleTimeout: 120,
     async fetch(request) {
-      if (request.method === 'GET') return new Response(restless ? 'yes' : 'no');
+      if (request.method === 'GET') {
+        // The stand-in asks this before it draws anything, and waits for the answer.
+        if (held !== undefined) {
+          held.started = true;
+          await held.until;
+        }
+        return new Response(restless ? 'yes' : 'no');
+      }
       const { messages, called } = (await request.json()) as { messages: string[]; called: boolean };
       return Response.json(await model.answer(messages, called));
     },
@@ -154,6 +164,18 @@ export function scriptedClaude(model: ScriptedModel): ScriptedHarness {
     stop: async () => await server.stop(true),
     restless: on => {
       restless = on;
+    },
+    holdFirstScreen: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const hold = { until: promise, started: false };
+      held = hold;
+      return {
+        started: () => hold.started,
+        release: () => {
+          held = undefined;
+          resolve();
+        },
+      };
     },
   };
 }

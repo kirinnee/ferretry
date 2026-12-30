@@ -27,7 +27,7 @@ const world = async (ferretsOf: (task: string) => Promise<readonly string[]> = a
   halves.push(half);
   const asks = half.asksV2For('board');
   const topic = (await asks.standingTopic?.({ key: 'shop', title: 'Shop', premise: 'The made-up shop.' })) as AskId;
-  const raise = async (key: string, action: Action, tasks: string[] = ['F12']) =>
+  const raise = async (key: string, action: Action, tasks: string[] = ['F12'], onItemOf?: string) =>
     (await asks.raiseAgenda?.(
       {
         agenda: {
@@ -41,7 +41,10 @@ const world = async (ferretsOf: (task: string) => Promise<readonly string[]> = a
         },
         urgency: 1,
       },
-      { requestId: `r-${key}`, raiseKey: `board.test:${key}` },
+      onItemOf === undefined
+        ? { requestId: `r-${key}`, raiseKey: `board.test:${key}` }
+        : { requestId: `r-${key}`, raiseKey: `board.spec:${tasks[0]}:v1`, onItemOnly: true },
+      onItemOf,
     )) as AskId;
   return { asks, topic, raise };
 };
@@ -56,6 +59,13 @@ describe('decisionOf: whether work waits for the owner to decide', () => {
     const w = await world();
     const form: Action = { type: 'form', fields: [{ id: 'colour', label: 'Which colour?', type: 'text' }] } as never;
     expect(await w.asks.decisionOf?.(await w.raise('form', form))).toEqual({ ferret: 'f3' });
+  });
+
+  it('is not a question that is seen on an item of its ferret only: that item calls him', async () => {
+    const w = await world();
+    const plan = await w.raise('plan', PICK, ['F12'], 'f3');
+    expect(await w.asks.readAgenda?.(plan)).toMatchObject({ state: 'open', waiting: 'owner', onItemOnly: true });
+    expect(await w.asks.decisionOf?.(plan)).toBeUndefined();
   });
 
   it('is said with no ferret where the board cannot name one', async () => {

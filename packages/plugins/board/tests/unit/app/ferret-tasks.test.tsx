@@ -6,6 +6,7 @@ import { ensureDom, interact, type Mounted, mount, must, settleUntil } from '@fe
 import { RouterProvider, WorkspaceInstances, WorkspaceInstancesProvider } from '@ferretry/app/testing';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import type { FunctionComponent } from 'react';
+import { inTableOrder } from '../../../app/lib/task-table.ts';
 import { createSurfaces } from '../../../app/views/surfaces.tsx';
 import { boardTask, COUNTS, PROJECT } from './board-support.ts';
 import { specTask } from './work-detail-support.ts';
@@ -138,6 +139,36 @@ describe('a task opened beside the chat', () => {
     expect(must(root.querySelector<HTMLElement>('[data-board-side]')?.parentElement, 'the list').style.display).toBe(
       '',
     );
+  });
+
+  it('draws the same tasks as Board, List and Table; the Table has the Board page’s lines, and is remembered for this tab alone', async () => {
+    const { root } = await draw(new WorkspaceInstances());
+    await until(() => root.querySelector('[data-board-side] [data-task]') !== null, 'the list');
+    const options = [...root.querySelectorAll<HTMLButtonElement>('[data-board-side-views] button')];
+    expect(options.map(option => option.textContent)).toEqual(['Board', 'List', 'Table']);
+    const drawn = (): string[] =>
+      [...root.querySelectorAll('[data-board-side] [data-task]')].map(each => each.getAttribute('data-task') ?? '');
+    const listed = new Set(drawn());
+    try {
+      await interact(() => must(options[2], 'Table').click());
+      expect(options.map(option => option.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true']);
+      expect(new Set(drawn())).toEqual(listed);
+      const inOrder = cards.filter(card => listed.has(card.id)).sort(inTableOrder);
+      expect(drawn()).toEqual(inOrder.map(card => card.id));
+      const line = must(root.querySelector('[data-board-side-table] [data-task="F1"] a'), 'its line');
+      expect(line.querySelector('.fy-table__name')?.textContent).toBe('Paint the garden door');
+      expect(line.querySelector('.fy-table__facts')?.textContent).not.toBe('');
+      expect(line.getAttribute('href')).toContain('/task/F1');
+      expect(root.querySelector('.fy-table__choices')).toBeNull();
+      // Drawn anew it is the Table still; the key it is kept under, apart from the Board page's, is `board-side-view.test.ts`'s. Read there and
+      // not here: the page's own store finds the browser's storage when its module loads, which is before this file has made a window.
+      await view?.unmount();
+      const { root: again } = await draw(new WorkspaceInstances());
+      await until(() => again.querySelector('[data-board-side-table]') !== null, 'the Table again');
+      options.splice(0, 3, ...again.querySelectorAll<HTMLButtonElement>('[data-board-side-views] button'));
+    } finally {
+      await interact(() => must(options[1], 'List').click());
+    }
   });
 
   it('leaves the list at its place: the column a short task shared with it scrolls back when the list is on show again', async () => {

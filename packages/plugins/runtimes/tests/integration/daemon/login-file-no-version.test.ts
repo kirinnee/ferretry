@@ -27,7 +27,7 @@ afterAll(async () => {
 
 describe('login Z has NO version in effect (its first file never checked) and a runtime file names it', () => {
   it('that runtime is set aside alone: every change on the other logins is written, now and after a restart', async () => {
-    await Bun.write(`${daemon.home}/config/logins/z.yaml`, `${CLEAN}${BAD.broken.add}`);
+    await Bun.write(`${daemon.home}/config/logins/z.yaml`, BAD.broken.of(CLEAN));
     await t.put('runtimes/z-one.yaml', 'login: z\nprofile: claude-starter\n');
     expect(
       await t.eventually(
