@@ -60,6 +60,36 @@ export const isLook = (spec: Pick<WatchSpec, 'probe'>, folder: string): boolean 
 export const standsAlone = (mode: LeadMode, spec: Pick<WatchSpec, 'probe'>, folder: string): AloneStanding =>
   mode !== 'free' && isLook(spec, folder) ? 'look' : mode;
 
+/** New addresses one ferret may have read in a day with nobody asked. */
+const NEW_PAGES_A_DAY = 5;
+const PAGE_DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * HOW MANY PAGES A FERRET OPENS WITH NOBODY ASKED, counted by ADDRESS and not by the watches that stand: words can leave in a path, so stopping one watch and starting the
+ * next with another path must not go on for ever. An address it had in the last 24 hours takes no new place; the sixth new one asks. Held in memory: a restart of the daemon
+ * is nothing a ferret that must ask can do.
+ */
+export class NewPages {
+  private readonly opened = new Map<string, Map<string, number>>();
+
+  constructor(private readonly nowMs: () => number) {}
+
+  /** Takes a place for this address, or answers that none is left. Never awaits, so two starts at once cannot take the same last place. */
+  take(ferret: string, target: string): boolean {
+    const now = this.nowMs();
+    for (const [who, pages] of this.opened) {
+      for (const [page, at] of pages) if (at <= now - PAGE_DAY_MS) pages.delete(page);
+      if (pages.size === 0) this.opened.delete(who);
+    }
+    const mine = this.opened.get(ferret) ?? new Map<string, number>();
+    const page = new URL(target).href;
+    if (mine.has(page)) return true;
+    if (mine.size >= NEW_PAGES_A_DAY) return false;
+    this.opened.set(ferret, mine.set(page, now));
+    return true;
+  }
+}
+
 /** What a ferret is told whose command waits only because nobody knows how it was launched. */
 export const RESTART_HINT =
   'Nobody can say how this ferret was launched, so its command asks the owner. Once the ferret was restarted, such a watch starts by itself.';

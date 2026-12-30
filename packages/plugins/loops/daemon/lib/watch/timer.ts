@@ -447,7 +447,7 @@ export class WatchTimer {
     if (approved === undefined || approved.folder === undefined) return undefined;
     if (row.approvedBy === 'self' && (await this.deps.leadAlive(row.lead as FerretId)) !== 'alive') return undefined;
     const run = await this.deps.runner.run(approved, control.signal);
-    if (control.signal.aborted) return undefined;
+    if (control.signal.aborted || run.noRoom === true) return undefined;
     const finishedMs = epochMs(run.observation.at);
     // A probe that ran past its time does not count, but its tick is spent: running it again at once would be a loop.
     if (!countsForTick(row.spec, run.startedAtMs, finishedMs)) {

@@ -14,6 +14,9 @@ export interface PublicWebLimits {
   readonly allowedHosts?: readonly string[];
 }
 
+/** All reads of this machine are taken just now: nothing was asked and nothing is wrong with the address, so try again later. */
+export class PublicWebBusyError extends Error {}
+
 export interface PublicWebResponse {
   readonly url: string;
   readonly status: number;

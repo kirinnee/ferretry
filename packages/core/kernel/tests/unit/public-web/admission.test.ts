@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { PublicWebBusyError } from '../../../contract/ports/public-web.ts';
 import { PublicWebAdmission } from '../../../host/public-web/lib/admission.ts';
 import { publicWeb } from '../../../host/public-web/lib/get.ts';
 import { fixedClock } from '../../../testing/clock.ts';
@@ -69,7 +70,7 @@ test('100 reads with physically stalled DNS keep only four lookups alive after c
   const requests = Array.from({ length: 100 }, () =>
     port.get('https://host.example/', limits).then(
       () => 'ok',
-      error => (error as Error).message,
+      error => `${error instanceof PublicWebBusyError ? 'busy: ' : ''}${(error as Error).message}`,
     ),
   );
   await tick();
@@ -78,6 +79,8 @@ test('100 reads with physically stalled DNS keep only four lookups alive after c
   await clock.advance(101);
   const results = await Promise.all(requests);
   expect(results.filter(text => text.includes('too many reads'))).toHaveLength(80);
+  // Only what found no room says so by its kind: a read that ran out of time is no such case.
+  expect(results.filter(text => text.startsWith('busy: '))).toHaveLength(80);
   expect(alive).toBe(4); // A caller timeout did not release physically stalled DNS work.
   const queued = Array.from({ length: 16 }, () => port.get('https://host.example/', limits).catch(() => undefined));
   await tick();
