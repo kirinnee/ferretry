@@ -44,12 +44,11 @@ const newestFirst = (left: BoardListRow, right: BoardListRow): number =>
   touchedAt(right).localeCompare(touchedAt(left));
 
 /**
- * Whether a task waits for the owner: it stands in the lane the owner tests in, or an open ask on it waits for the owner (the daemon's own
- * `needs-you` badge: the one rule, never a second). A finished task never does.
+ * Whether a task waits for the owner: it stands in the lane the owner tests in, or the daemon says so with its own `needs-you` badge (the one rule, never
+ * a second): an open ask on it, or a result on it nobody told the owner. That one is the only thing a finished task waits with.
  */
 const waitsForOwner = (row: BoardListRow): boolean =>
-  isActionCategory(row.category) ||
-  (row.category !== 'closed' && row.card.task.badges.includes('needs-you') && row.card.task.dropped === null);
+  isActionCategory(row.category) || (row.card.task.badges.includes('needs-you') && row.card.task.dropped === null);
 
 /** The group a row stands in: waits for the owner (once, not in its stage as well), or its own stage. (A stage this build does not know never gets here: the model holds such a task back and the page names it.) */
 const groupIdOf = (row: BoardListRow): string => (waitsForOwner(row) ? WAITS_FOR_YOU : row.laneId);
@@ -96,7 +95,7 @@ export const listGroups = (models: readonly BoardModel[]): readonly ListGroup[] 
     totals.set(WAITS_FOR_YOU, (totals.get(WAITS_FOR_YOU) ?? 0) + 1);
     totals.set(row.laneId, (totals.get(row.laneId) ?? 0) - 1);
   }
-  // A closed task never waits, so only a page of an open stage can hold one that is not read yet.
+  // A finished task that waits is on the first page of its lane, so only a further page of an open stage can hold one that is not here yet.
   const moreOpen = models.some(model =>
     model.groups.some(group => group.lanes.some(lane => lane.more && lane.category !== 'closed')),
   );
