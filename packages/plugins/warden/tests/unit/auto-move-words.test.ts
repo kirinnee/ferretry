@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { moveNote, notMovedWords } from '../../daemon/lib/auto-move-words.ts';
+import { jobList, moveNote, notMovedWords } from '../../daemon/lib/auto-move-words.ts';
 
 const move = (...commands: string[]): string =>
   moveNote(
@@ -9,6 +9,40 @@ const move = (...commands: string[]): string =>
     'claude-a hit its usage limit',
     commands.map((command, at) => ({ pid: 40 + at, command })),
   );
+
+describe('a job in the words others read', () => {
+  const named = (command: string) => /\((.*)\)$/u.exec(jobList([{ pid: 7, command }]))?.[1];
+
+  it.each([
+    ['/usr/bin/bun test', 'bun'],
+    ["cd '/w/my app' && cd b; ./gradlew.sh build", 'gradlew.sh'],
+    ['cd /w\nmake', 'make'],
+    ['env A=1 B="x y" make', 'make'],
+    [
+      "/bin/zsh -c source /h/.claude/shell-snapshots/s.sh 2>/dev/null || true && eval 'cd /w && make a' < /dev/null && pwd -P >| /tmp/claude-5a4d-cwd",
+      'make',
+    ],
+  ])('should be named by its program, not by the shell or the folder before it: %s', (command, program) => {
+    should(named(command)).equal(program);
+  });
+
+  it.each([
+    'KEY=hunter2',
+    'KEY="hunter2 and',
+    'KEY=hunter2;make',
+    'KEY=$(echo hunter2 | tr a b) make',
+    'KEY=`echo hunter2 | tr a b` make',
+    '$KEY make',
+    '',
+  ])('should never show a value that stands before the program: %s', command => {
+    should(named(command)).equal('?');
+  });
+
+  it('should leave a value out and still name the program', () => {
+    for (const command of ['KEY=hunter2 make', "KEY='hunter2 x' make", 'KEY=hunter2\\ x make'])
+      should(named(command)).equal('make');
+  });
+});
 
 describe('what a moved ferret is told of the jobs that were stopped for it', () => {
   it('should say nothing of jobs when none was stopped', () => {

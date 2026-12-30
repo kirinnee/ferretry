@@ -4074,6 +4074,24 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
       should(others).containEql('pid 77 (feeder)').and.not.containEql('--key');
     });
 
+    it.each([
+      ['stopped', true],
+      ['not ended by the stop', false],
+    ])('should show nobody a value that stands before the program, which no vault knows: %s', async (_name, ends) => {
+      const secret: AgentJob = { pid: 78, command: 'cd /w && KEY=made-up-word /usr/bin/feeder --watch' };
+      const { recorded, ledger, sweep } = stubborn(ends ? {} : { stop: () => ({ stopped: [], survivors: [secret] }) }, {
+        current: [secret],
+      });
+      const results = [await sweep(NOW, config()), await sweep(at(5), config())];
+
+      const { leads, notices, events, journal, proposed } = recorded;
+      const others = JSON.stringify([results, leads, notices, events, journal, proposed, ledger()]);
+      should(others).containEql('pid 78 (feeder)').and.not.containEql('made-up-word');
+      // The ferret wrote it itself, and starts it again with it.
+      if (ends)
+        should(String(recorded.moves[0]?.note)).containEql("fy job run --name feeder -- 'cd /w && KEY=made-up-word");
+    });
+
     it('should stop nothing when a check of the move says no: every check comes before the first stop', async () => {
       // The target fills up during the wait: at the last look no login can take the ferret.
       let full = false;
