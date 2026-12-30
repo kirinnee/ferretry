@@ -19,7 +19,7 @@ export const goesOnWords = (task: Ended): string | null => {
   if (doneAndAsks(task))
     return openNonCardBlocks(task).some(block => block.freedBy === DESIGN_YES)
       ? 'Done, its design still waits for your yes'
-      : 'Done, a question on it waits for you';
+      : 'Done, something on it waits for you';
   const { goesOn, work } = task;
   if (goesOn === undefined || goesOn.open === 0) return null;
   const [only, ...more] = work.next ?? [];

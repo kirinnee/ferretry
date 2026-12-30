@@ -105,8 +105,8 @@ const answerLine = (told: DesignTold): string => {
   const ref = formatTaskRef({ id });
   const design = `the design of ${ref} (version ${String(told.version)})`;
   const done = told.task.work.stage === 'done';
-  if (told.verb === 'park' && done && told.later !== true)
-    return `The owner does not decide on ${design} now: ${ref} stays done, and there is nothing to do.`;
+  if (told.verb === 'park' && done)
+    return `The owner does not decide on ${design} now: ${told.later === true ? 'the version before it counts, ' : ''}${ref} stays done, and there is nothing to do.`;
   if (told.verb === 'park')
     return told.later === true
       ? `The owner does not decide on ${design} now: the version before it counts, go on with that one.`

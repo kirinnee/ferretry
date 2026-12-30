@@ -240,7 +240,7 @@ describe('the List: one line a task, grouped by stage, folds', () => {
     expect(root.querySelector('[data-group="spec"] [data-task="F2"]')).not.toBeNull();
     // Done answers no question of theirs: a finished task with an open one waits too, and says why.
     expect(root.querySelector('[data-group="waits"] [data-task="F3"]')?.textContent).toContain(
-      'Done, a question on it waits for you',
+      'Done, something on it waits for you',
     );
   });
 

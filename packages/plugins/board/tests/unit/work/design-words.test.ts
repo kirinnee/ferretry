@@ -123,7 +123,10 @@ describe('the line its ferret gets', () => {
     [{ verb: 'park' }, 'put &C12 aside'],
     [{ verb: 'park', later: true }, 'the version before it counts'],
     [{ verb: 'park', task: DONE }, '&C12 stays done, and there is nothing to do.'],
-    [{ verb: 'park', later: true, task: DONE }, 'the version before it counts'],
+    [
+      { verb: 'park', later: true, task: DONE },
+      'now: the version before it counts, &C12 stays done, and there is nothing to do.',
+    ],
     [
       { verb: 'change', words: 'less water', task: DONE },
       'then hand over a new version (fy task design C12 --from <folder>). &C12 is done: take it out of Done first (fy task stage C12 discovery --reason "<why>").',
