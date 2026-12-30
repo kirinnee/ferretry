@@ -64,9 +64,18 @@ function jobVerb(values: readonly string[], binaryName: string): string | undefi
   return asProgram && values[at + 1] === 'job' ? values[at + 2] : undefined;
 }
 
-/** Whether a command line is the call that STARTS a kept job. One that only attaches starts nothing. */
-export function isJobRunCommand(argv: string, binaryName: string): boolean {
-  return jobVerb(argv.split(/\s+/u).filter(Boolean), binaryName) === 'run';
+/**
+ * Which kept job a command line STARTS: its `--name`, or the job's own command where it gives none; `undefined` when it starts none (one that
+ * only attaches). A call as it was typed and the process it became answer the same: blanks and quotes, which the process has lost, do not count.
+ */
+export function startedJob(argv: string, binaryName: string): string | undefined {
+  const values = argv.split(/\s+/u).filter(Boolean);
+  if (jobVerb(values, binaryName) !== 'run') return undefined;
+  const end = values.indexOf('--');
+  const own = values.slice(0, end === -1 ? undefined : end).join(' ');
+  const name = /\s--name[\s=](\S+)/u.exec(own)?.[1];
+  const plain = (words: string): string => words.replaceAll(/[\s'"\\]/gu, '');
+  return name === undefined ? `-- ${plain(values.slice(end + 1).join(''))}` : plain(name);
 }
 
 /** {@link isJobAttachWords} for a command line as one string. */

@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { isJobAttachCommand, isJobRunCommand } from '@ferretry/std';
+import { isJobAttachCommand, startedJob } from '@ferretry/std';
 import { classifyAroundMoveRequest } from '../../../../daemon/lib/moves/command-classifier.ts';
 import { claudeShell } from '../../../support/daemon/claude-shell.ts';
 
@@ -11,8 +11,8 @@ interface MadeUp {
   readonly text: string;
   /** Something of the ferret's stands beside the kept job. */
   readonly more: boolean;
-  /** How many `fy job run` run now: the kept job's own call, unless it only attaches. */
-  readonly running: number;
+  /** The command lines of the calls that start a job and run now, as a process has them: without the quotes. */
+  readonly running: readonly string[];
 }
 
 let seed = 20_261_230;
@@ -30,12 +30,23 @@ const QUOTED = [
 const JOBS = ['make', 'cd /w && make', 'a; b', 'one\ntwo', "echo 'x' && y", 'echo "q; r"', 'a # b', 'x || y'];
 const JOINED = ['; ', ' && ', ' || ', ' & ', '\n', ' ;', '&&', '\n\n', '\r\n', ' \\\n && '];
 
+function kept(call: string): MadeUp {
+  const job = pick(JOBS);
+  return { more: false, running: [`${call} ${job}`], text: `${call} ${pick(QUOTED)(job)}` };
+}
+
 function madeUp(depth: number): MadeUp {
   const kind = next();
   if (depth === 0 || kind < 0.3)
-    return next() < 0.5
-      ? { more: false, running: 0, text: 'fy job attach b' }
-      : { more: false, running: 1, text: `fy job run --name b -- ${pick(QUOTED)(pick(JOBS))}` };
+    return pick<() => MadeUp>([
+      () => ({ more: false, running: [], text: 'fy job attach b' }),
+      () => kept('fy job run --name b --'),
+      () => kept('fy job run --'),
+      () => {
+        const [one, other] = [kept('fy job run --name b --'), kept('fy job run --name p --')];
+        return { more: false, running: [...one.running, ...other.running], text: `${one.text} | ${other.text}` };
+      },
+    ])();
   const { text, ...rest } = madeUp(depth - 1);
   if (kind < 0.55)
     return { ...rest, text: `${pick(['bash -c', '/bin/bash -lc', 'sh -c', 'zsh -c'])} ${pick(QUOTED)(text)}` };
@@ -55,10 +66,11 @@ it('should never take a shell that has more to do for one that only carries the 
   const lost: string[] = [];
   for (let count = 0; count < 3_000; count += 1) {
     const { text, more, running } = madeUp(3);
+    const starts = (command: string) => startedJob(command, 'fy');
     const verdict = classifyAroundMoveRequest(pick(shells)(text), 'exact', {
       isCall: command => isJobAttachCommand(command, 'fy'),
-      begins: command => isJobRunCommand(command, 'fy'),
-      running,
+      starts,
+      running: running.map(starts).filter(name => name !== undefined),
     });
     if (more) seen.more += 1;
     else seen.alone += 1;
