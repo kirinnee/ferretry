@@ -93,6 +93,40 @@ describe('an item that asks says first what it is about', () => {
     expect(sentence(refused)).toContain('fy agenda guide');
   });
 
+  test('a new item that names no task goes back once while a plan of this ferret waits on no item; both reasons in one answer', async () => {
+    const WHO = agentIn('ctx-planner');
+    await topics.raiseAgenda(
+      'board',
+      {
+        agenda: {
+          ...{ title: 'Approve the spec: the door', premise: 'A new door.', context: '', whereWeAre: 'Nothing is built.' },
+          rounds: [
+            {
+              action: { type: 'choice', options: [{ id: 'approve', label: 'Approve' }], recommended: 'approve', why: 'It fits.' },
+              after: 'Work starts.',
+            },
+          ],
+          links: { tasks: ['F12'], artifacts: [] },
+        },
+        urgency: 1,
+      },
+      { requestId: crypto.randomUUID(), raiseKey: 'board.spec:F12:v1' },
+      'ctx-planner',
+    );
+    const lone = choice({ now: 'As discussed.\n\nPick one.' });
+    const back = await add(lone, WHO);
+    expect(back.status).toBe(400);
+    expect(sentence(back)).toContain('now is too thin');
+    expect(sentence(back)).toContain('links: {tasks: [F12]}');
+    expect((await add(lone, WHO)).status).toBe(200);
+    // One that names a task says itself what it is about; another ferret has no plan that waits.
+    expect((await add(choice({ links: { tasks: ['F9'] } }), WHO)).status).toBe(200);
+    expect((await add(choice())).status).toBe(200);
+    // On an item it waits alone no more, so nothing goes back.
+    expect((await add(choice({ links: { tasks: ['F12'] } }), WHO)).status).toBe(200);
+    expect((await add(choice(), WHO)).status).toBe(200);
+  });
+
   test('a poor context goes back once with what is missing, the same item again goes through; an urgent one is never held', async () => {
     const thin = 'P95 on r3 still over the gate, B did not help.';
     const poor = choice({ now: `${thin}\n\nPick one.`, newTopic: 'Poor context shed' });

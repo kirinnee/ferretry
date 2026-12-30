@@ -16,6 +16,8 @@ import {
 type Together = (plans: readonly Plan[]) => Promise<readonly (readonly unknown[])[]>;
 
 const MOST_LOOKED_UP = 24;
+/** A document or a title that may name a task: in a tab, in its links or in its words. */
+const NAMES_WORK = /"fromWork"|"tasks"|&[BFIC]\d/u;
 
 const ids = (rows: readonly unknown[] | undefined): readonly number[] =>
   ((rows ?? []) as readonly { readonly id: number }[]).map(row => row.id);
@@ -43,7 +45,7 @@ export async function withActs(
   const freed = touched.map((_id, at) => ids(rest[at * 3]));
   const hosts = touched.flatMap((_id, at) => [...ids(rest[at * 3 + 1]), ...ids(rest[at * 3 + 2])]);
   const words = mutation.statements.flatMap(each =>
-    (each.params ?? []).filter(param => typeof param === 'string' && param.includes('"fromWork"')),
+    (each.params ?? []).filter(param => typeof param === 'string' && NAMES_WORK.test(param)),
   ) as string[];
   const made = offersIn(mutation.statements);
   const moving = [...made, ...known.filter(each => freed.some(list => list.includes(each.id)))];
@@ -53,7 +55,10 @@ export async function withActs(
       ? []
       : (await together(moving.slice(0, MOST_LOOKED_UP).map(each => planShowing(each.key)))).flatMap(ids);
   const shownNow = known
-    .filter(each => words.some(text => text.includes(`"${each.key.split('/').at(-1) ?? ''}"`)))
+    .filter(each => {
+      const task = each.key.split('/').at(-1) ?? '';
+      return words.some(text => text.includes(`"${task}"`) || text.includes(`&${task}`));
+    })
     .map(each => each.id);
   // An older question about the same thing gives way.
   const elder = known.filter(each => made.some(one => one.key === each.key && one.id !== each.id)).map(each => each.id);

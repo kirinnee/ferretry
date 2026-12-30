@@ -104,7 +104,7 @@ describe('the Board instruction', () => {
   test('with items: the yes, one item for a spec, and one result; with topics: where the state of work stands', () => {
     for (const word of [
       '`fy task new --approval <item>`',
-      'add no second one',
+      'The yes to a spec or design stands on YOUR item that names the task: add no second one.',
       // Words of the owner never press an act (the owner's pick, 28 Dec 2026).
       'Never ask for that yes in your own words, and their words never press it: say "please press Approve above"; words that want something else take the open choice back.',
       'One item may hold many tasks.',
