@@ -266,6 +266,17 @@ describe('the end of one ferret’s items', () => {
     expect(shown(root)).toBe('A1');
   });
 
+  it('says that nothing more comes once the one he skipped is answered over the box', async () => {
+    const { root } = await open([mine(6)]);
+    await skip(root);
+    expect(end(root)).toBeNull();
+    const [blue] = [...root.querySelectorAll('[data-chat-answers] .fy-dock-answer__label')];
+    expect(blue?.textContent).toBe('Blue');
+    await click(root, '[data-chat-answers] .fy-dock-answer__label');
+    await spin();
+    expect(end(root)?.textContent).toBe('Nothing more from Nova.');
+  });
+
   it('asks about the one skipped item whose answers do not stand there', async () => {
     const { root } = await open([mine(1, { type: 'form' })]);
     await skip(root);
