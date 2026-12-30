@@ -166,6 +166,7 @@ describe('registerNotices', () => {
     let stored: NoticesState = EMPTY;
     const context = {
       kernel: {
+        identity: { daemonId: 'machine-1' },
         clock: { nowMs: () => T0 },
         jobs: { add: (job: (typeof jobs)[number]) => void jobs.push(job) },
         log: { warn: () => {} },
@@ -199,6 +200,7 @@ describe('registerNotices', () => {
     const held: { state: NoticesState; agenda: boolean } = { state: EMPTY, agenda: true };
     const context = {
       kernel: {
+        identity: { daemonId: 'machine-1' },
         clock: {
           nowMs: () => T0,
           after: (_delay: unknown, fn: () => void) => {
@@ -225,7 +227,7 @@ describe('registerNotices', () => {
       { noLoginEver: async () => false, noticesShown: () => held.agenda },
     );
     return {
-      ...{ held, kicked, late, jobsUnderMoves },
+      ...{ asks, held, kicked, late, jobsUnderMoves },
       look: async () => await jobs[0]?.run(new AbortController().signal),
     };
   };
@@ -250,6 +252,16 @@ describe('registerNotices', () => {
     w.held.agenda = true;
     await w.look();
     expect(w.held.state.raised).toEqual({ 'moves:allowed': T0, 'moves:jobs': T0 });
+  });
+
+  it('links the pages of Settings it names to this computer: the id comes from the kernel the plugin is given', async () => {
+    const w = twoLogins();
+    w.jobsUnderMoves(async () => ({ says: 'no', minutes: 5 }));
+    await w.look();
+    const [line] = (await w.asks.find({ in: 'machine-own', type: ['notice'], state: ['open'] })).rows;
+    const context = (await w.asks.show(line?.id as never))?.context ?? '';
+    expect(context).toContain('[Settings › Logins](/d/machine-1/settings/logins/logins)');
+    expect(context).toContain('[Settings › Warden](/d/machine-1/settings/warden)');
   });
 
   it('stands at the second look when nobody brings an answer, and at the end of a short wait when the answer never comes', async () => {
