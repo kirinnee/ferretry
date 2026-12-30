@@ -768,10 +768,16 @@ export function buildSendHalf(deps: SendHalfDeps) {
     // Pending, as the route and the port answer a launch still in flight (503 `session_launching`).
     if (pane.startupParked === true) throw new SessionSendError('pending', startupParkedPending(ferret).message);
     if (!mayCut || pane.blockingPrompt !== undefined) return false;
-    if (!pane.activeWork && (await lookAtPane.queueGate?.(ferret)) !== 'after-turn') return false;
+    if (!pane.activeWork && (await lookAtPane.turnLog?.(ferret))?.runs !== true) return false;
     // A send-now is a person (or a ferret) choosing to stop the turn: what it rewinds is never finished for them.
-    stops.stopped(ferret, Date.parse(clock.now()), undefined);
-    await bound.stopActive();
+    const before = stops.stopped(ferret, Date.parse(clock.now()), undefined);
+    try {
+      await bound.stopActive();
+    } catch (error) {
+      // Refused: nothing was stopped, so the stop recorded before it stands.
+      stops.restore(ferret, before);
+      throw error;
+    }
     return true;
   };
   /** What the ferret is told under the words after its step was cut: who did it (a ferret, the owner or Ferretry itself), as a carried note. */

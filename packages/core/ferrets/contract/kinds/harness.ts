@@ -456,6 +456,17 @@ export type HarnessLaunchSettings =
 /** What a harness's own queue does with a message handed to it now ({@link Harness.queueGate}). */
 export type HarnessQueueGate = 'after-turn' | 'shut';
 
+/** What a harness's own log says of its turn now ({@link Harness.turnLog}); an empty one says nothing. */
+export interface HarnessTurnLog {
+  readonly gate?: HarnessQueueGate;
+  /** The log alone proves that a turn runs, whatever the screen shows: this launch wrote its start and no end, and still writes. */
+  readonly runs?: true;
+  /** Names the last turn that was cut off, so a cut that is NEW since a key was pressed is told from an older one. */
+  readonly cut?: string;
+  /** How long the log is, so a log that grows is told from a silent one. */
+  readonly written?: number;
+}
+
 /** The value of `harnesses:<key>` (§4.3). */
 export interface Harness extends HarnessBackground {
   /** Registered native reader, also used when adopting a persisted pane after a restart. */
@@ -692,6 +703,8 @@ export interface Harness extends HarnessBackground {
    * `undefined`: neither, or the log could not be read. Absent: the harness has no such queue. Total: never throws.
    */
   queueGate?(ferret: FerretId): Promise<HarnessQueueGate | undefined>;
+  /** Additive: `queueGate`'s answer with the last cut-off turn, in one read. Absent: `queueGate` alone speaks. Total: never throws. */
+  turnLog?(ferret: FerretId): Promise<HarnessTurnLog>;
   /**
    * Additive (burst send): the chord that sends a message to a BUSY pane now (Claude Code: `C-x C-s`, `chat:sendNow`: cut the
    * running turn and submit), in place of the harness's own queue. The harness pins it where it reads its key bindings, so a
