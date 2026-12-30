@@ -16,7 +16,7 @@ const LOGINS = { 'config/logins/home.yaml': login, 'config/logins/work.yaml': lo
 let daemon: RealDaemon;
 const open: RealDaemon[] = [];
 const boot = async (files: Readonly<Record<string, string>>): Promise<void> => {
-  daemon = await bootRealDaemon([], { ...LOGINS, ...files }, { workOn: true });
+  daemon = await bootRealDaemon([], { ...LOGINS, ...files }, { restartable: true, workOn: true });
   open.push(daemon);
 };
 afterEach(async () => {
@@ -45,14 +45,20 @@ const stopsJobs = async (): Promise<boolean> => {
 const MOVES_WORDS = /Ferrets may now move|Background jobs still hold a move|Background jobs no longer hold a move/u;
 
 describe('a file that says nothing of background jobs', () => {
-  it('has no item about it either and no memory of one, and the setting stays the one that stops them', async () => {
+  it('has no item about it either and no memory of one, and the setting stays the one that stops them, over a restart too', async () => {
     await boot({});
     expect(await stopsJobs()).toBe(true);
-    await Bun.sleep(2_000);
+    await Bun.sleep(3_000);
     expect(
       (await titles()).filter(title => MOVES_WORDS.test(title)),
       await daemon.warnings(),
     ).toEqual([]);
     expect(Object.keys(await memory()).filter(key => key.startsWith('moves:'))).toEqual([]);
+
+    const restarted = await daemon.fy('owner', ['daemon', 'restart']);
+    expect(restarted.code, restarted.err).toBe(0);
+    await Bun.sleep(1_500);
+    expect(await stopsJobs()).toBe(true);
+    expect((await titles()).filter(title => MOVES_WORDS.test(title))).toEqual([]);
   });
 });
