@@ -207,4 +207,61 @@ describe('registerNotices', () => {
     await notices.reconcile();
     expect(stored.raised).toEqual({ 'claude-4': 3 });
   });
+
+  /** An item of the three the older build raised once about automatic moves, as it left them: the program's own standing notice under the exact key. */
+  const OLD_KEYS = ['logins.moves-allowed', 'logins.moves-jobs', 'logins.moves-stop-jobs'] as const;
+  const raiseOld = async (asks: AsksApiV2) => {
+    for (const key of OLD_KEYS)
+      await asks.raise(
+        {
+          kind: 'notice',
+          title: 'An old line',
+          why: 'Nothing to do.',
+          urgency: 1,
+          about: { kind: 'machine' },
+          raisedBy: 'daemon',
+        },
+        { requestId: `old:${key}`, raiseKey: key as never, mode: 'standing' },
+      );
+  };
+  const oldOpen = async (asks: AsksApiV2) =>
+    (await asks.find({ keyPrefix: 'logins.moves-', state: ['open'] })).rows.length;
+
+  it('closes an open item under each of the three old keys as withdrawn in one pass, and a second pass closes nothing', async () => {
+    const asks = freshAsks();
+    await raiseOld(asks);
+    expect(await oldOpen(asks)).toBe(3);
+    const { notices, warnings } = build(asks, () => [alive], { read: async () => EMPTY, write: async () => {} });
+    expect(await notices.reconcile()).toEqual({ raised: 0, closed: 3, reminded: 0 });
+    expect(await oldOpen(asks)).toBe(0);
+    const every = (await asks.find({ keyPrefix: 'logins.moves-', state: ['answered', 'dismissed', 'archived'] })).rows;
+    expect(every.map(row => row.raiseKey).sort()).toEqual([...OLD_KEYS].sort());
+    expect(await notices.reconcile()).toEqual({ raised: 0, closed: 0, reminded: 0 });
+    expect(warnings).toEqual([]);
+  });
+
+  it('says a close that fails once, in one line, tries again at the next pass, and then closes all three', async () => {
+    const asks = freshAsks();
+    await raiseOld(asks);
+    const close = asks.close.bind(asks);
+    let refused = 0;
+    (asks as { close: AsksApiV2['close'] }).close = async (...args) => {
+      if (refused < 2) {
+        refused += 1;
+        throw new Error('board refused');
+      }
+      return await close(...args);
+    };
+    const { notices, warnings } = build(asks, () => [alive], { read: async () => EMPTY, write: async () => {} });
+    expect((await notices.reconcile()).closed).toBe(0);
+    expect(warnings).toEqual(['the old line about automatic moves could not be closed']);
+    expect(await oldOpen(asks)).toBe(3);
+    // The next pass tries again, is refused again, and does not say it a second time.
+    expect((await notices.reconcile()).closed).toBe(0);
+    expect(warnings).toHaveLength(1);
+    expect(refused).toBe(2);
+    expect(await notices.reconcile()).toEqual({ raised: 0, closed: 3, reminded: 0 });
+    expect(await oldOpen(asks)).toBe(0);
+    expect(warnings).toHaveLength(1);
+  });
 });
