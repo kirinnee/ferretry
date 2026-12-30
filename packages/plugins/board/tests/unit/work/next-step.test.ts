@@ -10,6 +10,7 @@ import { roundsByHand } from '../../../daemon/lib/work/rounds-by-hand.ts';
 import { specWiring } from '../../../daemon/spec-wiring.ts';
 import { boardTask, NOW } from '../../support/board.ts';
 import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
+import { doorTo } from '../../support/old-item.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -73,8 +74,8 @@ const written = async (input: Case, caller: BoardCaller = LEAD, over: Partial<Ta
       loops,
     } as never,
     host: world.board,
+    door: doorTo({ raiseAgenda: async () => 'A9' as never }),
     asks: {
-      raiseAgenda: async () => 'A9' as never,
       find: async () => ({ rows: [] }) as never,
       show: async () => undefined,
       close: async () => undefined,

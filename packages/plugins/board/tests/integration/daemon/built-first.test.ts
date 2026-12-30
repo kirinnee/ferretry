@@ -6,7 +6,7 @@ import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { queuedMessageInstruction } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { Instant } from '@ferretry/std';
-import { requiredSections, RoundRoles, triageDepth } from '../../../contract/index.ts';
+import { requiredSections, RoundRoles, toReadOf, triageDepth } from '../../../contract/index.ts';
 import { onHisLeave } from '../../../daemon/lib/work/his-yes.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
@@ -257,7 +257,7 @@ describe('a lead that builds before its task is at work', () => {
     await w.host.stop();
   });
 
-  test('a lead that signalled done before the Board could send it back: one question at once, nothing typed into it, and none by the owner’s own stop', async () => {
+  test('a lead that signalled done before the Board could send it back: it stands on the task at once, nothing is typed into it, and nothing after the owner’s own stop', async () => {
     const ended = {
       ...{ id: LEAD, name: 'nova', folder: FOLDER, runtime: 'haiku-one' as never },
       state: 'stopped' as const,
@@ -271,11 +271,12 @@ describe('a lead that builds before its task is at work', () => {
     } as never);
     await byItself.turn(WISH, [edit(`${FOLDER}/src/card.ts`)]);
     expect(await byItself.read()).toEqual([]);
-    expect(byItself.items()).toHaveLength(1);
-    expect(byItself.items()[0]?.state).toBe('open');
-    // A second look at the same end asks nothing more.
+    const toRead = async (w: typeof byItself) => toReadOf((await w.store.get(w.id as never)) as never);
+    expect(await toRead(byItself)).toEqual([expect.stringContaining('the task has no plan')]);
+    // A second look at the same end says nothing more.
     await byItself.again();
-    expect(byItself.items()).toHaveLength(1);
+    expect(await toRead(byItself)).toHaveLength(1);
+    expect(byItself.items()).toEqual([]);
     await byItself.host.stop();
 
     const byOwner = await world({ stage: 'triage', triage: triage() });
@@ -285,7 +286,7 @@ describe('a lead that builds before its task is at work', () => {
       causes: [{ at: '2026-11-06T08:00:00.000Z', act: 'stop', actor: { kind: 'owner' }, bootId: 'b1' }],
     } as never);
     await byOwner.turn(WISH, [edit(`${FOLDER}/src/card.ts`)]);
-    expect(byOwner.items()).toHaveLength(0);
+    expect([await toRead(byOwner), byOwner.items()]).toEqual([[], []]);
     await byOwner.host.stop();
   });
 
@@ -411,7 +412,7 @@ describe('a lead that builds before its task is at work', () => {
   test('an item of an ended lead stays while it is stopped, closes when its lead runs again, and closes once a plan is there', async () => {
     const running = await world();
     endsByItself(running);
-    await running.turn(WISH, [edit('src/card.ts')]);
+    await running.oldItem();
     expect(running.items()[0]?.state).toBe('open');
     await running.jobs.get('board-sweep')?.run(new AbortController().signal);
     expect(running.items()[0]?.state).toBe('open');
@@ -422,7 +423,7 @@ describe('a lead that builds before its task is at work', () => {
 
     const w = await world();
     endsByItself(w);
-    await w.turn(WISH, [edit('src/card.ts')]);
+    await w.oldItem();
     expect(w.items()[0]?.state).toBe('open');
     await w.jobs.get('board-sweep')?.run(new AbortController().signal);
     expect(w.items()[0]?.state).toBe('open');

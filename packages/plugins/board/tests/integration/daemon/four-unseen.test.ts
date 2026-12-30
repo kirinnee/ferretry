@@ -4,7 +4,7 @@ import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
 import type { PrLink, Task } from '../../../contract/index.ts';
 import { targetEvents } from '../../../daemon/lib/board/graph.ts';
-import { UnreviewedAsks } from '../../../daemon/adapters/unreviewed-asks.ts';
+import { raiseOld } from '../../support/old-item.ts';
 import { ACCEPT, LEAVE_OPEN } from '../../../daemon/lib/work/no-review-service.ts';
 import { onHisLeave } from '../../../daemon/lib/work/his-yes.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
@@ -86,19 +86,15 @@ const world = async (work: Record<string, unknown> = {}, title = 'Change the pai
 /** The question an older Board asked about such a task. */
 const old = async (w: Awaited<ReturnType<typeof world>>): Promise<void> => {
   const task = (await w.store.get(w.id as never)) as Task;
-  await new UnreviewedAsks(withAgendas(w.asks.view('board'))).raise(`no-review:${w.id}:v1:unseen:unread`, {
+  await raiseOld(withAgendas(w.asks.view('board')), `no-review:${w.id}:v1:unseen:unread`, {
     task,
-    topic: undefined,
-    about: 'Needs your look',
+    title: 'Needs your look: the badge',
     premise: 'Nobody else has looked at this yet.',
     context: '- It is about money.',
-    whereWeAre: 'It waits at work until you accept it.',
     presses: [
-      { id: ACCEPT, label: 'Accept it', detail: 'It moves to Built on your word.' },
       { id: LEAVE_OPEN, label: 'Leave it open', detail: 'Nothing moves.' },
+      { id: ACCEPT, label: 'Accept it', detail: 'It moves to Built on your word.' },
     ],
-    recommended: LEAVE_OPEN,
-    why: 'Only the ferret that did it has seen it.',
     after: 'Accept moves the task to Built.',
   });
 };

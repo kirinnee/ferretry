@@ -2,7 +2,7 @@
  * How "built before the task is at work" meets the board's ports (docs/board.md). It lives here and not in `wiring.ts`, which a
  * feature does not grow: that file calls this once and hands it the turn ends, its clock and the owner's answers.
  */
-import { type ApplyingAnswer, type AsksApiV2, isOwner } from '@ferretry/core-asks/contract/v2';
+import { type ApplyingAnswer, isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
@@ -43,7 +43,9 @@ import { askedAbout, type ResultNeeds, resultWiring } from './job-result-wiring.
 import type { LeadNewsWiring } from './lead-news-wiring.ts';
 import { begunLine, endedLine, toldLine } from './lib/lead-news/words.ts';
 import type { OutgrownService } from './lib/work/outgrown-service.ts';
-import { changeOf, inWords } from './unreviewed-wiring.ts';
+import type { BoardAsks, BoardDoor } from './board-door.ts';
+import { builtFirstLeft, builtFirstWord } from './lib/work/built-first-left.ts';
+import { changeOf } from './unreviewed-wiring.ts';
 
 /** How much of a task's history is read to count in. */
 const HISTORY = 200;
@@ -51,7 +53,7 @@ const HISTORY = 200;
 export interface BuiltFirstNeeds {
   /** The one question to a tiny task that grew. */
   readonly outgrown: Pick<OutgrownService, 'asks'>;
-  readonly asks: AsksApiV2;
+  readonly asks: BoardAsks;
   readonly kernel: Pick<KernelPorts, 'spawn' | 'roots' | 'clock'>;
   readonly ferrets: Pick<FerretsApi, 'get' | 'workFolder' | 'list' | 'causes' | 'rosterComplete'>;
   readonly store: Pick<WorkPorts['store'], 'workAt'> & {
@@ -78,10 +80,9 @@ export interface BuiltFirstNeeds {
   readonly roundRoles: () => readonly RoundRolesSource[];
   /** The tasks something still runs on (`board.course`); it throws when a source cannot say. */
   readonly openOn: () => Promise<readonly string[]>;
-  /** The other rule about work nobody looked at: its item, its topic, its look at the rounds, and its step before a move. */
+  /** The other rule about work nobody looked at: its items of before, its look at the rounds, and its step before a move. */
   readonly unreviewed: {
-    readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'openUnder'>;
-    readonly topicOf: (task: Task) => Promise<string | undefined>;
+    readonly asks: Pick<UnreviewedAsks, 'state' | 'openUnder'>;
     readonly rounds: (task: Task) => Promise<RoundsHere>;
   };
   /** What is seen of a task is told to its lead, and moves nothing. */
@@ -92,6 +93,10 @@ export interface BuiltFirstNeeds {
   /** Whether the ferret was stopped, so the words were not delivered: `'stopped'`. */
   readonly tell: (ferret: string, text: string, key: string, about?: AlertAbout) => Promise<'stopped' | undefined>;
   readonly deaf?: ResultNeeds['deaf'];
+  /** The one door of what the Board has to say, the leads it goes to, and what the owner has not read. */
+  readonly door: BoardDoor;
+  readonly above: ResultNeeds['above'];
+  readonly unread: ResultNeeds['unread'];
   /** Whether a ferret can have an item of its own (the Agenda is on); absent: it can. */
   readonly itemsOn?: () => boolean;
   readonly warn: (message: string) => void;
@@ -190,7 +195,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     const press = await pressOn(task, ferret);
     return press === undefined || (await ledger.wroteSince(ferret, press.at)) ? undefined : press;
   };
-  const plans = new AsksSpecAsks(needs.asks);
+  const plans = new AsksSpecAsks(needs.asks, needs.door);
 
   /** Once the task has begun on his word: his sentence goes into its history, and a plan that still waited for his yes asks nothing more. The move stands whatever fails here. */
   const begun = async (task: Task, leave: string): Promise<void> => {
@@ -255,47 +260,26 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
         .replace('<reviewer-runtime>', placeholder => reviewer ?? placeholder);
     },
     items: {
-      /**
-       * A PLAIN NOTICE, raised only for a lead that has stopped (one that runs is told, never asked): there is nothing to press, since a lead is
-       * held back by nothing and its owner has nothing to decide for it. It says what stands, and where the owner can look.
-       */
-      raise: async (entry, task, kind, name, facts) => {
-        const plan = kind === 'before';
-        // Loops off: what is missing is a plan, and nothing here may say a second look is possible.
-        const off = facts.noRounds === 'off';
-        await needs.unreviewed.asks.raise(entry, {
-          task,
-          topic: await needs.unreviewed.topicOf(task),
-          about: off ? 'Built with no plan' : 'Built, nobody looked',
-          premise: `${name} built something ${off ? 'with no plan you said yes to' : 'that nobody reviewed'}.`,
-          context: [
-            plan
-              ? `${name} changed files in its folder, but the task has no plan${off ? ' yet' : ' you said yes to'}.`
-              : 'Your yes to the plan stands, but its rounds were never started.',
-            `${name} has stopped, so the Board could not send it back. What was written is still there.`,
-          ]
-            // As a list: the page runs plain lines together.
-            .map(line => `- ${line}`)
-            .join('\n'),
-          whereWeAre: `${inWords(task)} stands where it was${off ? '' : ', and nobody else is looking at it'}.`,
-          presses: [],
-          recommended: '',
-          why: '',
-          after: `Nothing is asked of you. Start ${name} again from its page, or ask another ferret to take the task over.`,
-        });
-      },
       state: async entry => await needs.unreviewed.asks.state(entry),
       openUnder: async prefix => await needs.unreviewed.asks.openUnder(prefix),
     },
+    leave: async (entry, task, kind, name, facts) =>
+      await needs.door.hand('built-first', {
+        ...builtFirstWord(entry, task, kind, name, facts),
+        leave: async () => {
+          const { line, toRead } = builtFirstLeft(kind, name, facts);
+          await needs.unread.put(task.id, line, toRead, entry);
+        },
+      }),
     note: needs.note,
     tell: needs.tell,
     warn: needs.warn,
   });
 
-  /** The other end of a job: the one item that tells the owner it is finished. */
+  /** The other end of a job: the owner hears that it is finished. */
   const results = resultWiring({
     ...{ store: needs.store, ferrets: needs.ferrets, tail: needs.tail, warn: needs.warn },
-    tell: needs.tell,
+    ...{ door: needs.door, above: needs.above, unread: needs.unread },
     ...(needs.deaf === undefined ? {} : { deaf: needs.deaf }),
     now: () => needs.kernel.clock.nowMs(),
     standing: needs.standing,
@@ -309,7 +293,6 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       watched: needs.openOn,
     },
     asks: needs.unreviewed.asks,
-    topicOf: needs.unreviewed.topicOf,
     ...(needs.withoutLoop === undefined ? {} : { withoutLoop: needs.withoutLoop }),
     loopsOff: () => true,
     ...(needs.itemsOn === undefined ? {} : { itemsOn: needs.itemsOn }),

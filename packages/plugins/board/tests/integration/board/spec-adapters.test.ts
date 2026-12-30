@@ -2,15 +2,11 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { agendaTexts, checkItemWords, checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { ROUNDS_STOPS } from '../../../contract/index.ts';
-import {
-  AUTONOMY_ASK,
-  AUTONOMY_OWN,
-  AsksSpecAsks,
-  SPEC_APPROVE,
-  SPEC_CHANGE,
-  SPEC_NOT_NOW,
-} from '../../../daemon/adapters/spec-asks.ts';
+import { AsksSpecAsks, SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW } from '../../../daemon/adapters/spec-asks.ts';
 import { AsksSpecTopics } from '../../../daemon/adapters/spec-topics.ts';
+import { boardTask } from '../../support/board.ts';
+import { doorTo } from '../../support/old-item.ts';
+import { roadRig } from '../../support/road.ts';
 
 const TASK = { id: 'F1', title: 'Badge colour' } as never;
 const PLAN = '## Goal\n\nShip it.\n\n## Done when\n\n- G1: the badge is green';
@@ -50,7 +46,7 @@ describe('AsksSpecAsks', () => {
       close: async (id: string, input: { reason: string; note?: string }) =>
         void closed.push({ id, reason: input.reason, ...(input.note === undefined ? {} : { note: input.note }) }),
     } as unknown as ConstructorParameters<typeof AsksSpecAsks>[0];
-    return { raised, closed, queries, adapter: new AsksSpecAsks(asks) };
+    return { raised, closed, queries, adapter: new AsksSpecAsks(asks, doorTo(asks as never)) };
   };
   const TOPIC = { ferret: 'lead', id: 'A7' };
 
@@ -203,51 +199,26 @@ describe('AsksSpecAsks', () => {
     checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
   });
 
-  it('should raise the topic’s word once with its two option ids, in words that name no task', async () => {
-    const { raised, adapter } = view();
-
-    await adapter.autonomy({ topic: TOPIC, title: 'Apples' });
-    await adapter.autonomy({ topic: TOPIC, title: 'Apples' });
-
-    should(raised).have.length(1);
-    should(raised[0]?.meta.raiseKey).equal('board.autonomy:A7');
-    const agenda = (raised[0] as Raised).input.agenda;
-    should(agenda.rounds[0]?.action.options.map((option: { id: string }) => option.id)).eql([
-      AUTONOMY_OWN,
-      AUTONOMY_ASK,
-    ]);
-    should(agenda.links.tasks).eql([]);
-    should(JSON.stringify(agenda)).not.containEql('F1');
-  });
-
-  it('should name its topic in its own words, a name that does not fit left out, never cut; a topic with no name read is “this topic”', async () => {
-    const said = async (title: string | undefined): Promise<string> => {
-      const { raised, adapter } = view();
-      await adapter.autonomy({ topic: TOPIC, title });
-      const { title: head, premise, context } = (raised[0] as Raised).input.agenda;
-      checkNoticeWords({ title: head, why: premise, context });
-      return premise;
-    };
-
-    should(await said('Apples')).equal(
-      'Work on the topic “Apples” needs one answer, once.\nShould its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
-    );
-    should(await said('apples and pears '.repeat(14).trim())).startWith('Work on this topic needs one answer, once.\n');
-    should(await said('apples and pears '.repeat(4).trim())).startWith('Work on the topic “apples and pears apples');
-    should(await said(undefined)).startWith('Work on this topic needs one answer, once.\n');
-  });
-
-  it('should recommend asking every time, and say with the topic’s word that each spec needs a yes', async () => {
-    const { raised, adapter } = view();
-
-    await adapter.autonomy({ topic: TOPIC, title: 'Apples' });
-
-    const agenda = (raised[0] as Raised).input.agenda;
-    const round = agenda.rounds[0] as unknown as { after: string; action: { recommended: string; why: string } };
-    should(round.action.recommended).equal(AUTONOMY_ASK);
-    should(round.action.why).equal('Choose whether each spec needs your yes.');
-    should(round.after).containEql(ROUNDS_STOPS);
-    checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
+  it('should say the word about a topic along the road, raise nothing for it, and find in any story of the topic that it was said', async () => {
+    const { raised } = view();
+    const road = roadRig({
+      now: Date.parse('2026-10-30T10:00:00.000Z'),
+      hears: new Set(['lead']),
+      above: {},
+      names: {},
+      warned: [],
+    });
+    const adapter = new AsksSpecAsks({} as never, road.door());
+    const task = boardTask({ id: 'F1' as never, owner: 'lead' as never, createdAt: '2026-10-30T09:00:00.000Z' });
+    const other = boardTask({ id: 'F2' as never, createdAt: '2026-10-30T09:00:00.000Z' });
+    const draft = { topic: TOPIC as never, title: 'Apples', task, tasks: [other, task], put: async () => undefined };
+    should(await adapter.autonomySaid(draft)).be.false();
+    await adapter.autonomy(draft);
+    await adapter.autonomy(draft);
+    should(road.sent.map(each => each.to)).eql(['lead']);
+    should(raised).eql([]);
+    should(await adapter.autonomySaid(draft)).be.true();
+    should(await adapter.autonomySaid({ topic: TOPIC as never, tasks: [other] })).be.false();
   });
 
   it('should say no word of a loop, of rounds or of another ferret on any item while Loops is off', async () => {
@@ -256,7 +227,6 @@ describe('AsksSpecAsks', () => {
       const { raised, adapter } = view();
       const draft = { task: make, topic: TOPIC, version: 1, markdown: PLAN, reasons: [], ...byMerge };
       await adapter.approval({ ...draft, loopsOff: true });
-      await adapter.autonomy({ topic: TOPIC, title: undefined, loopsOff: true });
       const said = JSON.stringify(raised.map(each => each.input.agenda));
       should(said).not.match(/\bloops?\b|another ferret|other ferret|Rounds|may run rounds|what rounds cost/u);
       should(said).containEql(
@@ -264,7 +234,6 @@ describe('AsksSpecAsks', () => {
           ? 'Work starts. It is done when it is merged and the tests are green.'
           : '"detail":"Work starts."',
       );
-      should(said).containEql('may be built without asking you.');
 
       const on = view();
       await on.adapter.approval(draft);
@@ -282,14 +251,16 @@ describe('AsksSpecAsks', () => {
   });
 
   it('should say so when there is no agenda to raise a question on, never drop it without a word', async () => {
-    const adapter = new AsksSpecAsks({ find: async () => ({ rows: [] }), close: async () => undefined } as never);
+    const adapter = new AsksSpecAsks(
+      { find: async () => ({ rows: [] }), close: async () => undefined } as never,
+      doorTo({} as never),
+    );
 
     should(await adapter.takeBack('spec:F1:v1', 'it changed')).be.undefined();
     const none = 'this build has no agenda to raise it on';
     await should(adapter.approval({ task: TASK, topic: TOPIC, version: 1, markdown: '', reasons: [] })).be.rejectedWith(
       none,
     );
-    await should(adapter.autonomy({ topic: TOPIC, title: 'Apples' })).be.rejectedWith(none);
   });
 
   it('should close the open ask of an entry and nothing for an entry with none', async () => {
