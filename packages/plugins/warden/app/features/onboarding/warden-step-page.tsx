@@ -58,7 +58,9 @@ export interface WardenStepDeps {
   readonly readAnswer: () => Promise<SetupAnswerRead | 'unreadable'>;
   readonly writeAnswer: (answer: WardenSetupAnswer) => Promise<void>;
   /** Whether a save that turns something on will ask this device for a passkey now (read when a paid choice is picked). Absent: nothing is said before the press. */
-  readonly readPasskeyAsked?: (() => Promise<{ readonly asked: boolean; readonly seen: string }>) | undefined;
+  readonly readPasskeyAsked?:
+    | (() => Promise<{ readonly asked: boolean; readonly hasPasskey?: boolean | undefined; readonly seen: string }>)
+    | undefined;
   /** How long a save may wait for the machine before the page says so and gives Next back (a passkey tap takes a while). Tests shorten it. */
   readonly saveWaitMs?: number | undefined;
   /** How soon a save that has not answered says what it may be waiting for. Tests shorten it. */
@@ -75,8 +77,11 @@ const SAVE_BUSY = 'Waiting for the machine. If it asks for your passkey, confirm
 /** The one line on the page after a passkey was not given (Cancel, or no passkey): what is true now and what to press. */
 const NOTHING_SAVED = 'Nothing is saved yet. Press Next to try again, or Skip for now.';
 
-const PASSKEY_AHEAD =
-  'Saving this asks for your passkey. If this device has none, add one in Settings first, or press Skip for now.';
+const PASSKEY_AHEAD_NONE =
+  'This device has no passkey yet. Saving this may ask you to add one: press Next, then Add a passkey. Or press Skip for now.';
+const PASSKEY_AHEAD_HAS = 'Saving this may ask you to confirm with your passkey.';
+const PASSKEY_AHEAD_UNKNOWN =
+  'Saving this may ask for your passkey. If this device has none, add one in Settings first, or press Skip for now.';
 
 const SAVE_WAITING =
   'Waiting for the machine. If it asks for your passkey, confirm it there. A device with no passkey cannot confirm: press Skip for now, or add a passkey in Settings.';
@@ -149,6 +154,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
   const [waiting, setWaiting] = useState<string | null>(null);
   const [passkeyAsked, setPasskeyAsked] = useState(false);
   const [passkeySeen, setPasskeySeen] = useState<string | null>(null);
+  const [passkeyHeld, setPasskeyHeld] = useState<boolean | undefined>(undefined);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const asked = useRef(false);
   const heldSaid = useRef(false);
@@ -203,6 +209,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       ahead => {
         if (!live) return;
         setPasskeyAsked(ahead.asked);
+        setPasskeyHeld(ahead.hasPasskey);
         setPasskeySeen(ahead.seen);
       },
       () => undefined,
@@ -372,16 +379,14 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
     skipping.current = true;
     heldSaid.current = false;
     asked.current = true;
+    // A save that is still open (waiting for a passkey, in or past the 30 s) is ended, never waited for, and Skip then does what it does
+    // everywhere: a machine with a file keeps it (the record alone), a machine without one gets the rules, by a request of its own.
+    const open = inflight.current !== null || sendAbort.current !== null;
     sendAbort.current?.abort();
-    if (inflight.current !== null) {
-      void (async () => {
-        await deps.writeAnswer('skipped').catch(() => undefined);
-        step?.busy(null);
-        step?.done();
-        step?.next();
-        offer?.onClose();
-      })();
-      return;
+    inflight.current = null;
+    if (open) {
+      step?.busy(null);
+      setWaiting(null);
     }
     if (loaded !== null && !loaded.fresh) {
       void (async () => {
@@ -486,7 +491,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       {passkeySeen === null ? null : <span hidden data-warden-grants={passkeySeen} />}
       {passkeyAsked && choiceSpends(choice) ? (
         <p role="status" className="wd-step__line" data-warden-passkey-ahead="">
-          {PASSKEY_AHEAD}
+          {passkeyHeld === undefined ? PASSKEY_AHEAD_UNKNOWN : passkeyHeld ? PASSKEY_AHEAD_HAS : PASSKEY_AHEAD_NONE}
         </p>
       ) : null}
       {waiting === null ? null : (

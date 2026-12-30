@@ -93,7 +93,7 @@ const TITLE: Readonly<Record<WardenChoice, string>> = {
 export const dollars = (value: number): string => (Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`);
 
 /** What the settings in effect already spell: the highest layer that is on (the same reading as the page's). */
-export const choiceNow = (layers: { readonly jev: boolean; readonly llm: boolean }): WardenChoice =>
+const choiceNow = (layers: { readonly jev: boolean; readonly llm: boolean }): WardenChoice =>
   layers.llm ? 'llm' : layers.jev ? 'jev' : 'rules';
 
 const NUMBER: Readonly<Record<WardenChoice, string>> = { rules: '1', jev: '2', llm: '3' };

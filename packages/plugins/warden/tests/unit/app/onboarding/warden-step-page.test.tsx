@@ -73,14 +73,14 @@ interface Scene {
   readonly keyUrl?: string;
   /** The machine never answers the save: the page's own wait is shortened to `saveWaitMs`. */
   readonly hang?: boolean;
-  /** The key read answers only when this settles (the save is still reading it when Skip is pressed). */
-  readonly keySlow?: Promise<void>;
   /** The save answers only when this settles. */
   readonly slow?: Promise<void>;
   readonly saveWaitMs?: number;
   readonly noticeMs?: number;
   /** What the machine says about the passkey before a press; absent: the page asks nothing. */
   readonly passkeyAsked?: boolean;
+  /** Whether the device holds a passkey (absent: unknown). */
+  readonly hasPasskey?: boolean;
 }
 
 const open = async (scene: Scene = {}) => {
@@ -89,6 +89,8 @@ const open = async (scene: Scene = {}) => {
   const keys: string[] = [];
   const answers: WardenSetupAnswer[] = [];
   let stored: JevStored = scene.stored ?? 'missing';
+  /** The key read answers only when this settles (set after the page has loaded: the save is still reading it when Skip is pressed). */
+  let keyHold: Promise<void> | undefined;
   let refusals = 0;
   const closes: number[] = [];
   let config = wardenConfig({ accounts: [], ...(scene.config ?? {}) });
@@ -104,7 +106,8 @@ const open = async (scene: Scene = {}) => {
       config: async () => view(),
       updateConfig: async (patch, opts) => {
         if (scene.hang === true) return new Promise<never>(() => undefined);
-        if (scene.slow !== undefined) await scene.slow;
+        // Only a turning-on waits for the passkey; the rules never do.
+        if (scene.slow !== undefined && (patch.layers?.jev === true || patch.layers?.llm === true)) await scene.slow;
         // As the real client: a request whose signal aborted while the passkey was awaited is not sent when the yes comes.
         opts?.signal?.throwIfAborted();
         if (scene.refuse !== undefined && !(scene.stepUpOnce === true && refusals > 0)) {
@@ -123,7 +126,7 @@ const open = async (scene: Scene = {}) => {
       return fileReply(scene.exists ?? false);
     },
     readKey: async () => {
-      if (scene.keySlow !== undefined) await scene.keySlow;
+      if (keyHold !== undefined) await keyHold;
       return stored;
     },
     putKey: async value => {
@@ -138,6 +141,7 @@ const open = async (scene: Scene = {}) => {
       : {
           readPasskeyAsked: async () => ({
             asked: scene.passkeyAsked === true,
+            hasPasskey: scene.hasPasskey,
             seen: 'governed=true host=false steppedUp=false',
           }),
         }),
@@ -163,6 +167,9 @@ const open = async (scene: Scene = {}) => {
     keys,
     answers,
     closed: () => closes.length,
+    holdKey: (hold: Promise<void>) => {
+      keyHold = hold;
+    },
     setStored: (next: JevStored) => {
       stored = next;
     },
@@ -555,11 +562,24 @@ describe('the passkey is said BEFORE the press', () => {
     await pick(page, 'jev');
     await settle();
     const said = page.container.querySelector('[data-warden-passkey-ahead]')?.textContent ?? '';
-    expect(said).toContain('asks for your passkey');
+    expect(said).toContain('ask for your passkey');
     expect(said).toContain('add one in Settings');
     expect(said).toContain('Skip for now');
     await pick(page, 'rules');
     expect(page.container.querySelector('[data-warden-passkey-ahead]')).toBeNull();
+  });
+
+  it('says which sentence fits: no passkey yet (the way is Next, then Add a passkey), or a passkey to confirm with', async () => {
+    const none = await open({ passkeyAsked: true, hasPasskey: false });
+    await pick(none.page, 'jev');
+    await settle();
+    expect(none.page.container.querySelector('[data-warden-passkey-ahead]')?.textContent).toContain('no passkey yet');
+    const has = await open({ passkeyAsked: true, hasPasskey: true });
+    await pick(has.page, 'jev');
+    await settle();
+    expect(has.page.container.querySelector('[data-warden-passkey-ahead]')?.textContent).toContain(
+      'confirm with your passkey',
+    );
   });
 
   it('says nothing when no passkey will be asked, or when that cannot be read', async () => {
@@ -652,12 +672,9 @@ describe('Skip is never a dead end', () => {
 
   it('(a) pressed while the save still reads the key: nothing is sent, so no passkey is asked for what was skipped', async () => {
     let release: () => void = () => undefined;
-    const { page, run, patches, answers } = await open({
-      exists: true,
-      stored: 'set',
-      keySlow: new Promise<void>(resolve => (release = resolve)),
-    });
+    const { page, run, patches, answers, holdKey } = await open({ exists: true, stored: 'set' });
     await pick(page, 'jev');
+    holdKey(new Promise<void>(resolve => (release = resolve)));
     const pending = run.runCommit().catch(() => undefined);
     await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
     await press(page, 'Skip');
@@ -723,6 +740,28 @@ describe('Skip is never a dead end', () => {
     await interact(() => second);
     await settle();
     expect(patches).toEqual([{ layers: { jev: true, llm: false } }]);
+  });
+
+  it('Skip with no file and a save still open writes the rules once, the same before and after the 30 s, and never the paid layers', async () => {
+    for (const saveWaitMs of [5000, 30]) {
+      let release: () => void = () => undefined;
+      const { page, run, patches, answers } = await open({
+        stored: 'set',
+        saveWaitMs,
+        slow: new Promise<void>(resolve => (release = resolve)),
+      });
+      await pick(page, 'jev');
+      const pending = run.runCommit().catch(() => undefined);
+      await interact(() => new Promise(resolve => setTimeout(resolve, 80)));
+      await press(page, 'Skip');
+      await settle();
+      expect(answers).toEqual(['skipped']);
+      release();
+      await interact(() => pending);
+      await settle();
+      expect(patches.every(patch => patch.layers?.jev !== true && patch.layers?.llm !== true)).toBe(true);
+      expect(answers).toEqual(['skipped']);
+    }
   });
 
   it('(c) leaving the page is no no: a Save pressed and the page closed still lands, and nothing is undone', async () => {
