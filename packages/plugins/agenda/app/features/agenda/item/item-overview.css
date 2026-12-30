@@ -1,14 +1,21 @@
-/* THE CARDS OVER THE TABS (item-overview.tsx): one under the other, a colour by the card's name for its edge and its ground. The words keep the full text colour. */
+/* THE CARDS OVER THE TABS (item-overview.tsx): one under the other, a colour by the card's name for its edge and its ground. The words keep the full text colour.
+   ROOM, NOT A FOLD (owner, 28 Dec: "dont cut off with elipsis, we want to read the full thing"): a card's name stands on the line of its first words, "More" at the end
+   of its last words, and little air is left in and between the cards, so the text under them is in the first screen of a phone. Nothing is cut. */
 .fy-item-cards {
   display: grid;
-  gap: 6px;
-  margin-bottom: 4px;
+  gap: 4px;
   max-width: var(--ask-measure, 75rem);
+}
+/* The line of the topic ("On the topic ...", its own words and look) comes closer to the cards; nothing of it changes. */
+.fy-item-cards + .fy-item__line {
+  margin-top: -4px;
 }
 .fy-item-card {
   --card: var(--seg-around);
   min-width: 0;
-  padding: 7px 12px 8px;
+  /* The name is a float, and the words flow around it: the card holds it. */
+  display: flow-root;
+  padding: 4px 12px 5px;
   border: 1px solid color-mix(in srgb, var(--card) 62%, transparent);
   border-radius: 12px;
   background: color-mix(in srgb, var(--card) 14%, var(--surface));
@@ -32,7 +39,8 @@
   --card: var(--err);
 }
 .fy-item-card__name {
-  margin: 0;
+  float: left;
+  margin: 0 0.45em 0 0;
   color: var(--fg);
   font-family: var(--font-ui);
   font-size: 14px;
@@ -43,11 +51,28 @@
 .fy-item-cards .fy-item-card .fy-work-prose p {
   margin: 0;
   font-size: 15px;
-  line-height: 1.45;
+  line-height: 1.4;
 }
-/* A target may be a finger tall; the card is not taller for it. */
+/* The words of the card stand in the card's own flow, so the name beside them and the "More" after them are one line with them. */
+.fy-item-cards .fy-item-card > div,
+.fy-item-cards .fy-item-card .fy-work-prose {
+  display: contents;
+}
+.fy-item-cards .fy-item-card .fy-work-prose > p:last-child {
+  display: inline;
+}
+/* "More" ends the last words. A target may be a finger tall (44 px); the line is not taller for it: the press area is the button's own pseudo-element. */
 .fy-item-card > .fy-ask-part__more {
-  margin-block: -12px;
+  position: relative;
+  display: inline;
+  min-width: 0;
+  min-height: 0;
+  margin: 0 0 0 0.4em;
+}
+.fy-item-card > .fy-ask-part__more::after {
+  content: '';
+  position: absolute;
+  inset: -12px -6px;
 }
 .fy-item-card__more {
   margin: 4px 0 0;
