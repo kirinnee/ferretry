@@ -145,6 +145,8 @@ interface Word {
   readonly kind: WordKind;
   readonly text: string;
   readonly source: string;
+  /** A short token (a task number) is only looked for in this table: it stands, as a key, in a hundred other rows. */
+  readonly inTable?: string;
 }
 
 const NOT_WORDS = new Set(['effect', 'type', 'kind', 'by', 'at', 'id', 'answerId', 'version', 'etag', 'fromBefore']);
@@ -185,8 +187,9 @@ export function ownersWords(dump: Dump): readonly Word[] {
     for (const [table, content] of Object.entries(tables)) {
       for (const [row, cells] of Object.entries(content.rows)) {
         const at = (column: string): string => `${store}.${table} row ${row} ${column}`;
-        const add = (kind: WordKind, text: unknown, column: string): void => {
-          if (typeof text === 'string' && text !== '') words.push({ kind, text, source: at(column) });
+        const add = (kind: WordKind, text: unknown, column: string, inTable?: string): void => {
+          if (typeof text === 'string' && text !== '')
+            words.push({ kind, text, source: at(column), ...(inTable === undefined ? {} : { inTable }) });
         };
         const answer = (value: unknown, column: string): void => {
           for (const text of answerLeaves(value)) add('answer', text, column);
@@ -208,7 +211,7 @@ export function ownersWords(dump: Dump): readonly Word[] {
             for (const round of list(body.rounds)) answer(record(round).reply, 'body_json rounds reply');
             const links = record(body.links);
             for (const name of ['tasks', 'artifacts'])
-              for (const link of list(links[name])) add('link', link, `body_json links.${name}`);
+              for (const link of list(links[name])) add('link', link, `body_json links.${name}`, 'ask_objects');
           }
         }
         if (store === 'board') {
@@ -238,8 +241,8 @@ export function ownersWords(dump: Dump): readonly Word[] {
 }
 
 /** The places in a dump where a text can stand: the plain cells and the string leaves of the JSON cells. */
-function atomsOf(dump: Dump): readonly string[] {
-  const atoms: string[] = [];
+function atomsOf(dump: Dump): readonly Atom[] {
+  const atoms: Atom[] = [];
   for (const tables of Object.values(dump))
     for (const [table, content] of Object.entries(tables)) {
       if (content.derived || KERNEL_LOGS.has(table)) continue;
@@ -247,15 +250,29 @@ function atomsOf(dump: Dump): readonly string[] {
         for (const cell of Object.values(cells)) {
           if (typeof cell !== 'string') continue;
           const json = parsed(cell);
-          if (json === undefined) atoms.push(cell);
-          else for (const leaf of leaves(json)) atoms.push(leaf.text);
+          if (json === undefined) atoms.push({ table, text: cell });
+          else for (const leaf of leaves(json)) atoms.push({ table, text: leaf.text });
         }
     }
   return atoms;
 }
 
-const occurrences = (atoms: readonly string[], text: string): number =>
-  atoms.reduce((count, atom) => count + (atom.includes(text) ? atom.split(text).length - 1 : 0), 0);
+interface Atom {
+  readonly table: string;
+  readonly text: string;
+}
+
+/** A short plain token (a task number) counts only as a whole token: `F1` is not in `F12`. */
+const isToken = (text: string): boolean => text.length <= 12 && /^[A-Za-z0-9]+$/u.test(text);
+
+const occurrences = (atoms: readonly Atom[], text: string, inTable?: string): number => {
+  const pattern = isToken(text) ? new RegExp(`(?<![A-Za-z0-9])${text}(?![A-Za-z0-9])`, 'gu') : undefined;
+  return atoms.reduce((count, atom) => {
+    if (inTable !== undefined && atom.table !== inTable) return count;
+    if (pattern !== undefined) return count + (atom.text.match(pattern)?.length ?? 0);
+    return count + (atom.text.includes(text) ? atom.text.split(text).length - 1 : 0);
+  }, 0);
+};
 
 /**
  * Every text of the owner's in `before` that is not in `after` as often as it was: the answers, links, tabs, pinned words and
@@ -263,13 +280,17 @@ const occurrences = (atoms: readonly string[], text: string): number =>
  */
 export function ownersWordsKept(before: Dump, after: Dump): readonly Missing[] {
   const first = new Map<string, Word>();
-  for (const word of ownersWords(before)) if (!first.has(word.text)) first.set(word.text, word);
+  for (const word of ownersWords(before)) {
+    const key = `${word.inTable ?? ''}|${word.text}`;
+    if (!first.has(key)) first.set(key, word);
+  }
   const then = atomsOf(before);
   const now = atomsOf(after);
   const missing: Missing[] = [];
-  for (const [text, word] of first) {
-    const was = occurrences(then, text);
-    const is = occurrences(now, text);
+  for (const word of first.values()) {
+    const { text } = word;
+    const was = occurrences(then, text, word.inTable);
+    const is = occurrences(now, text, word.inTable);
     if (is >= was) continue;
     missing.push({
       kind: word.kind,
