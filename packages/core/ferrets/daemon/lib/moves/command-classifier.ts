@@ -447,22 +447,29 @@ export function isMoveRequest(command: string): boolean {
   return moveVerb.every((word, index) => values[position + index] === word);
 }
 
-/** The program a shell is running: the command in a Claude tool shell, or what follows `-c`; `undefined` for a script file. */
+/**
+ * The text behind `-c` as the shell's program. Quotes go only when the same one opens and closes the whole of it; a text that begins with one
+ * and does not end so is not read (`undefined`): words may stand behind the program.
+ */
+function programText(text: string): string | undefined {
+  // A single quote inside a single-quoted word is spelled in one of two ways.
+  const single = /^'((?:[^']|'"'"'|'\\'')*)'$/u.exec(text)?.[1];
+  if (single !== undefined) return single.replaceAll(/'"'"'|'\\''/gu, "'");
+  const double = /^"((?:[^"\\]|\\[\s\S])*)"$/u.exec(text)?.[1];
+  if (double !== undefined) return double.replaceAll(/\\(["\\$`])/gu, '$1');
+  return /^['"]/u.test(text) ? undefined : text;
+}
+
+/** The program a shell is running: the command in a Claude tool shell, or the TEXT behind `-c`, line for line; `undefined` for a script file. */
 function shellProgram(argv: string): string | undefined {
   const payload = claudeCommandUnderWay(argv);
   if (payload !== undefined) return payload;
-  const values = tokens(argv.trim());
-  const head = basename(unquote(values[0] ?? ''));
-  if (!shellHeads.has(head)) return undefined;
-  const flag = values.findIndex(value => shellCommandFlags.has(value));
-  return flag === -1
-    ? undefined
-    : unquote(
-        values
-          .slice(flag + 1)
-          .join(' ')
-          .trim(),
-      );
+  const [head, ...words] = argv.matchAll(/\S+/gu);
+  if (head === undefined || !shellHeads.has(basename(unquote(head[0])))) return undefined;
+  // Only options may stand before it: behind a script file `-c` is the script's own.
+  const flag = words.find(([word]) => shellCommandFlags.has(word) || !/^[-+]/u.test(word));
+  if (flag === undefined || !shellCommandFlags.has(flag[0])) return undefined;
+  return programText(argv.slice(flag.index + flag[0].length).trim());
 }
 
 /**
