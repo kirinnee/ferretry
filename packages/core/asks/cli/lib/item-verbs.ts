@@ -3,6 +3,13 @@ import type { AsksController } from './controller.ts';
 import { milliseconds } from '@ferretry/std';
 import { RouteAgendaGateway } from './gateway.ts';
 import { type Flags, type GrammarName, readVerb } from './verb-flags.ts';
+import { wordsTaker } from '@ferretry/std/words-from-input';
+
+/** The flags of an item verb that carry somebody's words: a single `-` there reads them from standard input. */
+const WORD_FLAGS: Readonly<Partial<Record<GrammarName, readonly string[]>>> = {
+  done: ['note', 'reason', 'result', 'clarify', 'answer', 'other'],
+  dismiss: ['note'],
+};
 
 /** What the item verbs read of the shell: the plugin client, the terminal, the environment, files, the clock and a yes. */
 type ItemVerbContext<M extends Manifest> = Pick<
@@ -21,6 +28,7 @@ export function itemVerbs<M extends Manifest, C extends AsksController>(
   make: (...args: ConstructorParameters<typeof AsksController>) => C,
 ) {
   const { client, io, env, readText, clock, sleep } = ctx;
+  const words = wordsTaker({ io, readText });
   const own = env?.FY_SESSION_ID?.trim() || undefined;
   const controller = (): C =>
     make(
@@ -49,7 +57,8 @@ export function itemVerbs<M extends Manifest, C extends AsksController>(
       const read = readVerb(verb, invocation);
       if (!read.ok) return refused(read.message);
       try {
-        await run(controller(), read.args, read.flags);
+        const taken = await words.flags(read.flags, WORD_FLAGS[verb] ?? [], `fy agenda ${verb} ${read.args.join(' ')}`);
+        await run(controller(), read.args, taken ?? read.flags);
       } catch (error) {
         io.err(`${error instanceof Error ? error.message : String(error)}\n`);
         return 1;

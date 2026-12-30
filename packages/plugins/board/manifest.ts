@@ -840,7 +840,7 @@ export default definePlugin({
             help: 'Keep the task title to 5 words or fewer; move scope and implementation detail into the description.',
           },
           { flag: '--summary <line>', help: 'one line for the task face' },
-          { flag: '--ask <text>', help: "the human's words, verbatim" },
+          { flag: '--ask <text>', help: "the human's words, verbatim (- reads it from standard input)" },
           { flag: '--ask-source <link>', help: 'where those words came from' },
           {
             flag: '--premise <point>',
@@ -912,7 +912,10 @@ export default definePlugin({
         args: [{ name: 'id', optional: true, help: 'the task id: &F21 (or F21); none with --new' }],
         options: [
           { flag: '--new', help: 'make the task from the owner’s newest message to you and triage it, in one step' },
-          { flag: '--ask <words>', help: 'with --new: the words of the wish, copied from a message of the owner’s' },
+          {
+            flag: '--ask <words>',
+            help: 'with --new: the words of the wish, copied from a message of the owner’s (- reads it from standard input)',
+          },
           {
             flag: '--another <why>',
             help: 'with --new: why it is another thing than the open task it was told to look like',
@@ -982,7 +985,10 @@ export default definePlugin({
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--text <answer>', help: 'what was found, in plain words (Markdown)' },
+          {
+            flag: '--text <answer>',
+            help: 'what was found, in plain words (Markdown) (- reads it from standard input)',
+          },
           {
             flag: '--next <task>',
             help: 'a next task: "<discovery | make | act | watch> | <title of 2 to 5 words> | <what it changes, one line>" (repeatable) (default: [])',
@@ -1015,7 +1021,7 @@ export default definePlugin({
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--reason <why>', help: 'why it moved; the history keeps this' },
+          { flag: '--reason <why>', help: 'why it moved; the history keeps this (- reads it from standard input)' },
           { flag: '--clear', help: 'while in discovery: it ended clear (every blocking assumption settled)' },
           {
             flag: '--settle <assumption>',
@@ -1049,7 +1055,11 @@ export default definePlugin({
         summary: 'read what the owner wrote on the pages of a design, or answer one comment',
         args: [
           { name: 'id', help: 'the task id: &F21 (or F21)' },
-          { name: 'words', help: 'with --answer: what you did, or why not', optional: true },
+          {
+            name: 'words',
+            help: 'with --answer: what you did, or why not (- reads it from standard input)',
+            optional: true,
+          },
         ],
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
@@ -1087,7 +1097,10 @@ export default definePlugin({
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--words <text>', help: 'the new words that contradict the approved spec' },
+          {
+            flag: '--words <text>',
+            help: 'the new words that contradict the approved spec (- reads it from standard input)',
+          },
           { flag: '-f, --file <path>', help: 'the new spec as Markdown (the old text is kept when left out)' },
         ],
       }),
@@ -1116,7 +1129,13 @@ export default definePlugin({
       }),
       verb('task skip', {
         summary: 'say this ferret needs no task, with a reason',
-        args: [{ name: 'why', help: 'why: chit-chat, or the owner said not to track it', variadic: true }],
+        args: [
+          {
+            name: 'why',
+            help: 'why: chit-chat, or the owner said not to track it (- reads it from standard input)',
+            variadic: true,
+          },
+        ],
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
@@ -1189,7 +1208,10 @@ export default definePlugin({
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--reason <why>', help: 'why it is dropped; the history keeps this' },
+          {
+            flag: '--reason <why>',
+            help: 'why it is dropped; the history keeps this (- reads it from standard input)',
+          },
         ],
       }),
       verb('task bring-back', {
@@ -1198,14 +1220,14 @@ export default definePlugin({
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--reason <why>', help: 'why it is back; the history keeps this' },
+          { flag: '--reason <why>', help: 'why it is back; the history keeps this (- reads it from standard input)' },
         ],
       }),
       verb('task clarify', {
         summary: 'add a clarification to a task',
         args: [
           { name: 'id', help: 'the task id: &F21 (or F21)' },
-          { name: 'text', help: 'the clarification, verbatim', variadic: true },
+          { name: 'text', help: 'the clarification, verbatim (- reads it from standard input)', variadic: true },
         ],
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
@@ -1258,7 +1280,7 @@ export default definePlugin({
         summary: 'add a note to a task’s transcript',
         args: [
           { name: 'id', help: 'the task id: &F21 (or F21)' },
-          { name: 'text', help: 'what to record', variadic: true },
+          { name: 'text', help: 'what to record (- reads it from standard input)', variadic: true },
         ],
         options: [
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },

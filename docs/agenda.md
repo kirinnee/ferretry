@@ -2292,7 +2292,7 @@ and items and are not kept twice. A ferret writes it down so that it is read aga
 
 - **Store:** one small file per ferret, `state/asks/rules/<ferret>.json` (format 1, `0600`, atomic). 20 in force at most; of the ended ones the
   newest 100 stay; `R1`, `R2` … are never used twice. A damaged file reads as no rules, is said so, and is never written over.
-- **Verbs** (the ferret's own rules, decided by its credential): `fy agenda rule add "<words>"`, `fy agenda rule replace R2 "<words>"`,
+- **Verbs** (the ferret's own rules, decided by its credential): `fy agenda rule add "<words>"` (or `add -`: the words are read from standard input), `fy agenda rule replace R2 "<words>"`,
   `fy agenda rule drop R2`, `fy agenda rules [--all]`. (`fy rules` is about sign-ins and is not this.) The same words again (spaces and
   capitals ignored) make nothing new. `add` answers with every rule in force, so the ferret compares at that moment: same subject =
   `replace`; unclear = ask on the agenda.

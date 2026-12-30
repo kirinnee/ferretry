@@ -511,7 +511,7 @@ something new turns up; that there IS a triaged task before the work is not. Thr
    ended after the owner's last wish let it go ("commit it and push", a yes and a plain question are no new wish). Reading, writing files and every other command are never held.
 
 - **One command makes and triages**: `fy task triage --new --kind … --size … --risk … --title "…"` (`POST /v1/board/triage`, `daemon/lib/ask-first/new-task.ts`). The ask is the
-  owner's newest message that asks for something; `--ask "<words>"` names another one, and is refused when the words (three at least, or a whole message) stand in no message of the owner's.
+  owner's newest message that asks for something; `--ask "<words>"` (or `--ask -`: the words are read from standard input) names another one, and is refused when the words (three at least, or a whole message) stand in no message of the owner's.
   A task that waits untriaged with the same words is triaged, so the command run twice makes one. A ferret nobody wrote to makes a task whose ask is its own.
 - **An open task that looks like the same thing is named once, before anything is made** (`daemon/lib/ask-first/alike-tasks.ts`): at most three, the ferret's own first, each with its
   title, the first line of its ask and the one way on: `fy task clarify F8 …` on its own task, `fy send <ferret>` for another ferret's. The same command with `--another "<why>"`
