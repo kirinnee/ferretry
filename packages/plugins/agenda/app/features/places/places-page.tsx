@@ -154,6 +154,12 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
             setDeck(null);
             setDeckNote(note ?? null);
           }}
+          later={[...inboxRows(open.list.rows, 'later'), ...requests.parked]}
+          onLater={() => {
+            setDeck(null);
+            setDeckNote(null);
+            setFilter('later');
+          }}
           elsewhere={elsewhereOf(open.list.rows, requests.rows, deck.filter, mayBeMore(open.list, requests.list))}
           place={deck.place}
           rows={inboxRows(open.list.rows, deck.filter)}
@@ -178,6 +184,7 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
         ? searchable(
             <InboxPlace
               filter={filter}
+              onLater={() => setFilter('later')}
               onSortable={setSortable}
               onOpen={openAsk}
               onOpenTopic={openTopic}

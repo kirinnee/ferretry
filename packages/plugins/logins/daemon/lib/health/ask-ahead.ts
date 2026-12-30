@@ -241,14 +241,12 @@ export class AskAhead implements RenewalGroup {
   async #replace(asks: AskAheadAsks, plan: ReturnType<typeof planAsk>, now: number): Promise<void> {
     if (this.#open !== undefined && !(await this.#endOpen(asks, 'cleared'))) return;
     const words = askWords(plan.items, pacific(plan.expiresAt as number));
-    const machine = encodeURIComponent(this.ports.daemonId);
-    const lines = plan.items.map(item => {
-      const action =
-        item.loginId === undefined
-          ? GROUP_WORDS[item.group]
-          : `[Open this sign-in](/d/${machine}/settings/logins/logins#machines/${machine}/sign-ins/${encodeURIComponent(item.loginId)})`;
-      return `- ${item.label}: ends about ${pacific(item.expiresAt)}. ${action}.`;
-    });
+    // A login's line says only when it ends: the last line says where to go, and the item page draws the way beside the words (an address written in a text is dropped).
+    const lines = plan.items.map(item =>
+      item.loginId === undefined
+        ? `- ${item.label}: ends about ${pacific(item.expiresAt)}. ${GROUP_WORDS[item.group]}.`
+        : `- ${item.label}: ends about ${pacific(item.expiresAt)}.`,
+    );
     const context = [
       ...lines,
       '',

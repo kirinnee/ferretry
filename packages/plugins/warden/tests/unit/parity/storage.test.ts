@@ -31,6 +31,7 @@ describe('storage parity', () => {
       ['one-press', 'one-press.json', 'json', 1],
       ['stops', 'stops.json', 'json', 1],
       ['stop-chains', 'stop-chains.json', 'json', 1],
+      ['setup-answer', 'setup-answer.json', 'json', 1],
     ]);
     expect([WARDEN_STATE.path, WARDEN_REPORTS.path, WARDEN_JEV_CHECKS.path]).toEqual([
       'state.json',

@@ -1,9 +1,14 @@
+import { decidedLine, isToldLine } from '../chat/decided-line.ts';
 import type { LedgerSendRecord } from '../chat/send-ledger.ts';
 
-/** Which part of Ferretry sent this, when the sender says it is Ferretry itself — as metadata, never read from the words. */
+/**
+ * Which part of Ferretry sent this, when the sender says it is Ferretry itself — as metadata, never read from the words. A line Ferretry worded
+ * for the owner is one too: only what they decided ({@link decidedLine}) stands on their side.
+ */
 export const ferretryFeatureOf = (record: LedgerSendRecord | undefined): string | undefined => {
   const by = record?.queue?.by ?? record?.by;
-  return by?.kind === 'ferretry' ? by.feature : undefined;
+  if (by?.kind === 'ferretry') return by.feature;
+  return record !== undefined && isToldLine(record) && decidedLine(record) === undefined ? 'Agenda' : undefined;
 };
 
 /** The one line a person reads of a Ferretry message, and whether more words sit behind "Show". */

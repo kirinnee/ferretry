@@ -1,0 +1,37 @@
+/* WHAT THE END SAYS in the Inbox's list and over a ferret's message box: one quiet line like the answered one above it, no box and no fill. */
+.fy-ferret-end,
+.fy-put-off {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-ferret-end {
+  padding: var(--gap-xs) 4px;
+}
+/* Alone under the Inbox's "All done": in the middle like those words, its press below them where the line is too narrow for both. */
+.fy-put-off {
+  flex-wrap: wrap;
+  justify-content: center;
+  text-align: center;
+}
+.fy-ferret-end .fy-put-off {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  text-align: start;
+}
+.fy-ferret-end span,
+.fy-put-off span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A thumb presses these. */
+.fy-ferret-end .kt-btn,
+.fy-put-off .kt-btn {
+  flex: none;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}

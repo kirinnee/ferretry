@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'bun:test';
 import { itemWordFaults } from '@ferretry/core-asks/contract/v2/testing';
 import type { Task } from '../../../contract/index.ts';
@@ -129,6 +130,31 @@ describe('the line its ferret gets', () => {
       'The yes is to version 3 as they saw it, so where their words ask for more than it holds, write a new version and ask again before you do that part.\n> Embedded.\n> Not live.',
     );
   });
+});
+
+/** The sentences as they are really sent, and what the chat makes of each: its own rows read this same file, so another wording here is seen there. */
+const LINES = JSON.parse(
+  readFileSync(new URL('../../../../conversation/tests/support/told-lines.json', import.meta.url), 'utf8'),
+) as Record<string, { readonly message: string }>;
+
+test('the line its ferret gets is the sentence the chat’s rows are written over', () => {
+  const says = (words: string) => [{ by: 'owner', at: '2026-12-28T10:00:00.000Z', words }];
+  const comments = [
+    { number: 1, page: 'start', quote: 'the red door', says: says('Paint it green.\nAnd the frame.') },
+    { number: 2, page: 'end', says: says('Too long.') },
+  ] as never;
+  const at = { task: { ...task, id: 'F1' } as Task, version: 2 };
+  const real: Record<string, DesignTold> = {
+    'a yes to a design': { ...at, verb: 'approve' },
+    'a yes to a design with words and comments': { ...at, verb: 'approve', note: 'In red', comments },
+    'a yes to a design whose task stays': { ...at, verb: 'approve', holds: 'one question is open' },
+    'a change of a design with comments': { ...at, verb: 'change', words: 'Bigger', comments },
+    'a change of a design with no words': { ...at, verb: 'change' },
+    'a design put aside': { ...at, verb: 'park' },
+    'a design left open': { ...at, verb: 'park', later: true },
+    'comments on a design': { ...at, verb: 'comments', comments },
+  };
+  for (const [name, told] of Object.entries(real)) expect(designLine(told)).toBe(LINES[name]?.message ?? '');
 });
 
 describe('the rules', () => {

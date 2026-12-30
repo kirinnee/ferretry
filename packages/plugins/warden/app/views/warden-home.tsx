@@ -22,6 +22,7 @@ import { titledNeed, wardenFootFact, wardenHomeNeeds } from '../features/warden/
 import { useFerretHomeTitles } from '../lib/ferret-home-titles.ts';
 import { type WardenHomeRead, useWardenHomeRead, wardenHomeStore } from '../lib/warden-home-read.ts';
 import { wardenWaitingNotices } from '../features/warden/warden-status-model.ts';
+import { useWardenOffer, WardenOfferLine, withOffer } from './warden-offer.tsx';
 
 /** Where the Warden page is: the shell's address for it, else the plain path. */
 function useWardenPageHref(daemon: string): string {
@@ -85,9 +86,11 @@ export function createWardenNeedsPanel(client: PluginClient) {
       client,
       needs.flatMap(need => ('ferret' in need ? [need.ferret] : [])),
     );
-    useNeeds('warden.warden-needs', wardenNeedsAnswer(read, needs.length));
+    const offer = useWardenOffer(client);
+    useNeeds('warden.warden-needs', withOffer(wardenNeedsAnswer(read, needs.length), offer.state));
     return (
       <>
+        {offer.state === 'shown' ? <WardenOfferLine client={client} onClose={offer.close} /> : null}
         {needs.map(each => {
           const need = titledNeed(each, titles);
           const to =
