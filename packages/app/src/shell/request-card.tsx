@@ -525,7 +525,7 @@ export function RequestHere({
   ask,
   surface,
   buttonsAt,
-  over,
+  over: overWanted,
   onPage,
   onPressed,
   onAnswered,
@@ -533,7 +533,9 @@ export function RequestHere({
 }: RequestHereProps) {
   const feed = useRequestFeed(daemon);
   const locked = useLockedDaemons().includes(daemon);
-  const listed = feed?.cards.find(card => card.ask === ask && card.pending);
+  const listed = feed?.cards.find(card => card.ask === ask && (card.pending || card.afterwards === true));
+  // A card with a press of its own after its Request was answered (an Undo) stands in place of the line that says how the Request ended.
+  const over = listed?.afterwards === true ? undefined : overWanted;
   // The machine tells its list before it answers a press, so the card stands as it was last read until the record says how it ended.
   const [kept, setKept] = useState<RequestCard | undefined>(listed);
   if (listed !== undefined && listed !== kept) setKept(listed);
@@ -546,7 +548,8 @@ export function RequestHere({
   const stands = over === undefined && listed !== undefined && whole && !done;
   const version = card === undefined ? undefined : requestVersion(card);
   if (version !== undefined && first.current?.ask !== ask) first.current = { ask, version };
-  const changed = version !== undefined && first.current?.version !== version;
+  // The card that comes after the answer (an Undo) is the same Request going on, not another one in its place: no warning for it.
+  const changed = version !== undefined && first.current?.version !== version && card?.afterwards !== true;
   /** The machine lists it no more and has not said yet how it ended: nothing can be pressed, and soon the way to it stands in its place. */
   const left = card !== undefined && listed === undefined;
   const gone = useTooLong(left, REQUEST_WAITS.gone);

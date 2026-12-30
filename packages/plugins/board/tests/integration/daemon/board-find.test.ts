@@ -20,6 +20,7 @@ import {
   archivedAmongSql,
   cardsByIdSql,
   childPageSql,
+  donePageSql,
   ferretPageSql,
   LANE_COUNTS_SQL,
   lanePageSql,
@@ -361,6 +362,11 @@ describe('EXPLAIN QUERY PLAN', () => {
       ['children', childPageSql(true, 26), ['F1', 'F2']],
       ['children, first', childPageSql(false, 26), ['F1']],
       ['ferrets', ferretPageSql(2, true, 26), ['a', 'b', 'F1', 'a', 'b', 'F1']],
+      [
+        'done page',
+        donePageSql(true, 26),
+        ['2026', PROJECT, '2026', '2026', 'F1', '2026', '2026', PROJECT, '2026', '2026', 'F1'],
+      ],
       ['children, gone too', childPageSql(true, 26, true), ['F1', 'F2']],
       ['ferrets, gone too', ferretPageSql(1, true, 26, true), ['a', 'F1', 'a', 'F1', '2026', '2027', 'a', 'a', 'F1']],
       ['ferret task ids', FERRET_TASK_IDS_SQL, ['a']],
@@ -386,6 +392,7 @@ describe('EXPLAIN QUERY PLAN', () => {
     should(used.children).containEql('tasks_parent');
     should(used.ferrets).containEql('tasks_owner');
     should(used.ferrets).containEql('tasks_assignee');
+    should(used['done page']).containEql('tasks_archive (').and.containEql('tasks_archived (');
     should(used['children, gone too']).containEql('tasks_parent');
     should(used['ferrets, gone too']).containEql('tasks_archived');
     should(used['ferret task ids']).containEql('INDEX tasks_owner').and.containEql('INDEX tasks_assignee');

@@ -134,6 +134,8 @@ export function Transcript({
 
   // ---- STAGING: an older page stays hidden until its rows are their final height (`transcript-staging.ts`) ----------
   // Decided during the render that brings the page, so no frame ever lays the rows out before they are hidden.
+  /** The strip at the foot where a Request card with an Undo stands (see `chat-requests-view.tsx`). */
+  const [lift, setLift] = useState<HTMLElement | null>(null);
   const [staging, setStaging] = useState<{ readonly before: string; readonly since: number } | null>(null);
   const [seenFirstId, setSeenFirstId] = useState(firstId);
   if (firstId !== seenFirstId) {
@@ -233,6 +235,7 @@ export function Transcript({
       ferretName={agentName}
       plan={requestPlan}
       refresh={requests?.refresh ?? NO_REFRESH}
+      lift={lift}
     >
       <section
         aria-label={label}
@@ -283,6 +286,7 @@ export function Transcript({
           </div>
         </div>
         {quote.menu}
+        <div className="fy-transcript-lift" data-chat-request-lift="" ref={setLift} />
         <JumpToLatest count={newCount} host={jumpHost} onJump={jumpToLatest} shown={jumpShown} />
       </section>
     </ChatRequestsProvider>

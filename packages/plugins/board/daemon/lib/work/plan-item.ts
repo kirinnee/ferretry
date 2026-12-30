@@ -10,6 +10,7 @@ import { clipAtWord, clipText, MAX_ITEM_TAB_BODY } from '@ferretry/core-asks/con
 import { everySignSeen } from '@ferretry/std';
 import { quotedWhole, wholeName } from './whole-words.ts';
 import {
+  ADDED_SECTION,
   addedIn,
   type ApprovalReason,
   asWritten,
@@ -236,10 +237,26 @@ const begunLine = (pulls: PlanItemInput['pulls'] = []): readonly string[] => {
   return [`Work on it has begun already and is not merged: ${links.join(', ')}${more}.`];
 };
 
+/** The most letters other plugins' plain lines take on the item's first page; the rest are counted, and stand in the spec whole. */
+const ADDED_ROOM = 600;
+
 /** What other plugins added to the plan, one line each, but for its decisions: those are read under "Before you say yes". */
 const addedLines = (markdown: string): readonly string[] => {
   const lines = addedIn(markdown).filter(line => line.decision !== true);
-  return lines.length === 0 ? [] : [lines.map(line => asWritten(line.text)).join('\n\n')];
+  let room = ADDED_ROOM;
+  const shown = lines.filter(line => {
+    room -= line.text.length;
+    return room >= 0;
+  });
+  const more = lines.length - shown.length;
+  return lines.length === 0
+    ? []
+    : [
+        [
+          ...shown.map(line => asWritten(line.text)),
+          ...(more === 0 ? [] : [`${String(more)} more under "${ADDED_SECTION}" in the spec.`]),
+        ].join('\n\n'),
+      ];
 };
 
 export const planItemWords = (input: PlanItemInput): PlanItemWords => {

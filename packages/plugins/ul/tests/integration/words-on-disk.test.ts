@@ -7,7 +7,7 @@ import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { ApiError } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon, type PluginClient } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
-import { type ShownWord, WORDS } from '../../contract/index.ts';
+import { type ShownWord, UlSpaces, WORDS } from '../../contract/index.ts';
 import topics from '@ferretry/plugin-topics/daemon';
 import cli from '../../cli/index.ts';
 import ul from '../../daemon/index.ts';
@@ -173,6 +173,122 @@ describe('fy ul through the real Asks, Topics and UL', () => {
     expect(await fy.run('ul show', [`^${item}`])).toBe(0);
     expect(fy.out.at(-1)).toBe('WORD: meaning\n');
     expect(host.state('ul').raw(WORDS, `item-${item}`)).toContain('WORD');
+    await host.stop();
+  });
+});
+
+/** A plugin that knows the parts of a project, as ddd does, without being it: it contributes names to `ul.spaces` and counts the questions. */
+const contributor = (names: () => readonly string[], asked: { kind: string; id: string }[]) =>
+  implementDaemon(
+    definePlugin({
+      id: 'contexts',
+      title: 'Contexts',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: UlSpaces }] },
+    }),
+    {
+      build: () => ({
+        hooks: {
+          'ul.spaces': () => [
+            {
+              id: 'contexts',
+              item: {
+                names: async (thing: { kind: string; id: string }) => {
+                  asked.push(thing);
+                  return names();
+                },
+              },
+            },
+          ],
+        } as never,
+      }),
+    },
+  );
+
+const GARDEN = {
+  id: 'garden',
+  path: '/work/garden',
+  repos: [{ path: 'api', commonDirectories: ['/work/garden/api/.git'] }],
+};
+const projectsPort = {
+  ownershipOfFolder: async (folder: string) =>
+    folder === '/work/garden/api'
+      ? { project: GARDEN, commonDirectory: '/work/garden/api/.git' }
+      : { project: undefined, commonDirectory: undefined },
+  find: async (id: string) => (id === 'garden' ? GARDEN : undefined),
+};
+/**
+ * The real Asks, Topics and UL on one host, a ferret of the garden project's api repository, and Projects answering as a machine with
+ * one project would. The test host's `project-files` twin opens no file by bytes (the real root does), so no word is read from a file
+ * here: what the file says is proved by the project-words rows (the reader, over its handle) and the book rows (the order); these rows
+ * prove the door: who is asked, when, and that nobody is asked where UL is off or the caller may not read.
+ */
+const partsWorld = async (plugins: readonly unknown[]) => {
+  const ferrets = new FakeFerrets();
+  ferrets.add({ id: FERRET as never, folder: '/work/garden/api' });
+  ferrets.add({ id: 'f-other' as never, folder: '/elsewhere' });
+  return await testHost({
+    plugins: plugins as never,
+    gate: gateStanding,
+    fakes: { gate: new FakeGate(), ferrets },
+    uses: { projects: projectsPort },
+    everyDirectory: true,
+  });
+};
+const wordsOf = async (host: Awaited<ReturnType<typeof partsWorld>>, id: string, by = FERRET) =>
+  await host.request('GET', `/v1/ul/words/item/${id}`, { ...as(`ferret/${by}`) });
+
+describe('the door of the parts of a project, through the real host', () => {
+  test('UL and a plugin that names parts, both on: the item is read and the contributor is asked once, for that item', async () => {
+    const asked: { kind: string; id: string }[] = [];
+    const host = await partsWorld([asks, topics, standIn, ul, contributor(() => ['Orders'], asked)]);
+    const id = await raise(host, 'Which disk do we buy?');
+    expect((await wordsOf(host, id)).status).toBe(200);
+    expect(asked).toEqual([{ kind: 'item', id }]);
+    await host.stop();
+  });
+
+  test('UL alone: a read is what it was, and answers', async () => {
+    const host = await partsWorld([asks, topics, standIn, ul]);
+    const id = await raise(host, 'Which disk do we buy?');
+    const answer = await wordsOf(host, id);
+    expect(answer.status).toBe(200);
+    expect(answer.json<{ words: ShownWord[] }>().words).toEqual([]);
+    await host.stop();
+  });
+
+  test('the plugin that names parts, alone: UL is off, nothing answers, and nobody is asked', async () => {
+    const asked: { kind: string; id: string }[] = [];
+    const host = await partsWorld([asks, standIn, contributor(() => ['Orders'], asked)]);
+    const id = await raise(host, 'Which disk do we buy?');
+    expect((await wordsOf(host, id)).status).toBe(404);
+    expect(asked).toEqual([]);
+    await host.stop();
+  });
+
+  test('rights first: a ferret with no right to the item hears "not there" and the contributor is never asked', async () => {
+    const asked: { kind: string; id: string }[] = [];
+    const host = await partsWorld([asks, topics, standIn, ul, contributor(() => ['Orders'], asked)]);
+    const id = await raise(host, 'Which disk do we buy?');
+    expect((await wordsOf(host, id, 'f-other')).status).toBe(404);
+    expect(asked).toEqual([]);
+    expect((await wordsOf(host, id)).status).toBe(200);
+    expect(asked).toHaveLength(1);
+    await host.stop();
+  });
+
+  test('a contributor that begins to name a part later is asked at every read, so it is heard at the next one', async () => {
+    const asked: { kind: string; id: string }[] = [];
+    let names: readonly string[] = [];
+    const host = await partsWorld([asks, topics, standIn, ul, contributor(() => names, asked)]);
+    const id = await raise(host, 'Which disk do we buy?');
+    expect((await wordsOf(host, id)).status).toBe(200);
+    names = ['Orders'];
+    expect((await wordsOf(host, id)).status).toBe(200);
+    expect(asked).toHaveLength(2);
     await host.stop();
   });
 });

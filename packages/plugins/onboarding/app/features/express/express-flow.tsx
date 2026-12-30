@@ -46,7 +46,17 @@ import {
   wordsOf,
 } from './express-ops.ts';
 import { ConnectGithubPage } from './github-panel.tsx';
-import { keepTry, leaveTry, noteTry, startTry, tidyUp } from './express-tidy.ts';
+import {
+  type CutOff,
+  holdCutOff,
+  keepTry,
+  leaveTry,
+  noteLeft,
+  noteTry,
+  savedBy,
+  startTry,
+  tidyUp,
+} from './express-tidy.ts';
 import {
   HavePage,
   KeyPage,
@@ -80,6 +90,8 @@ import './express.css';
 
 /** How long the last page waits for the permission files before it says it could not read them. */
 const STANDING_WAIT_MS = 10_000;
+/** How long the page waits before it looks again for the login of a sign-in a reload cut off, while the machine does not answer. */
+const LOOK_AGAIN_MS = 3_000;
 /** The longest each step may hold the page when the machine goes silent: then it says so, and Back and Try again are there. */
 const KEY_MS = 90_000;
 const TOOL_MS = 600_000;
@@ -171,13 +183,41 @@ function Pages({
 }: ExpressFlowProps & { readonly stays: (login: string) => void }): ReactNode {
   const daemon = daemonOfClient(client) ?? '';
   const [place, setPlace] = useState<Place>(() => keptPlace(daemon));
+  /** The sign-in a reload cut off on the page this tab opened with, until somebody knows whether its login is there. */
+  const cutOff = useRef<(CutOff & { readonly have: string; readonly tool: ExpressTool }) | undefined>(undefined);
+  /** The page went on from such a sign-in: nothing that waited for the look goes on beside it. */
+  const wentOn = useRef(false);
   const go = useCallback(
     (next: Place): void => {
+      const cut = cutOff.current;
+      cutOff.current = undefined;
+      wentOn.current = false;
+      if (cut !== undefined) {
+        // The person walks away before anybody could look: it is taken away like any try that is left.
+        noteLeft(daemon, cut.id);
+        leaveTry(cut.id);
+      }
       keep(daemon, next);
       setPlace(next);
     },
     [daemon],
   );
+  /** Looks for the login of the cut-off sign-in: there, the page goes on where Next would have led. Throws where nobody could look. */
+  const resume = useCallback(async (): Promise<void> => {
+    const cut = cutOff.current;
+    if (cut === undefined) return;
+    const login = await savedBy(client, cut);
+    if (cutOff.current !== cut) return;
+    cutOff.current = undefined;
+    if (login === undefined) {
+      leaveTry(cut.id);
+      return;
+    }
+    keepTry(daemon, cut.id);
+    go({ at: 'ready', have: cut.have, tool: cut.tool, login });
+    wentOn.current = true;
+  }, [client, daemon, go]);
+  const [missed, setMissed] = useState(0);
   const back = useCallback((): void => {
     const to = backFrom(place);
     if (to !== undefined) go(to);
@@ -186,14 +226,34 @@ function Pages({
   const tidying = useRef<Promise<unknown>>(Promise.resolve());
   const tidy = useCallback<Tidy>(
     left => {
+      if (left !== undefined) noteLeft(daemon, left.id);
       const before = left === undefined ? undefined : left.run.settled.then(() => leaveTry(left.id));
-      const now = tidying.current.then(() => before).then(() => tidyUp(client, daemon, stays));
+      const now = tidying.current
+        .then(() => before)
+        .then(resume)
+        .catch(() => setMissed(count => count + 1))
+        .then(() => tidyUp(client, daemon, stays));
       tidying.current = now;
       return now;
     },
-    [client, daemon, stays],
+    [client, daemon, resume, stays],
   );
-  useEffect(() => void tidy(), [tidy]);
+  /** Where a reload found this tab. */
+  const opened = useRef(place);
+  useEffect(() => {
+    const at = opened.current;
+    opened.current = START;
+    const tool = at.at === 'plan' ? haveOf(at.have)?.plan?.tool : undefined;
+    const cut = tool === undefined ? undefined : holdCutOff(daemon, tool);
+    if (cut !== undefined && tool !== undefined && at.at === 'plan') cutOff.current = { ...cut, have: at.have, tool };
+    void tidy();
+  }, [daemon, tidy]);
+  // A page is loaded anew exactly when the line is bad: it looks again until it knows, or the person goes elsewhere.
+  useEffect(() => {
+    if (missed === 0) return;
+    const again = setTimeout(() => void (cutOff.current === undefined ? undefined : tidy()), LOOK_AGAIN_MS);
+    return () => clearTimeout(again);
+  }, [missed, tidy]);
   // Read quietly and early; a paste waits for it. Without it a key is simply taken for the company that was picked.
   const prefixes = useMemo(() => readPrefixes(client).catch((): readonly KeyPrefixes[] => []), [client]);
 
@@ -292,7 +352,21 @@ function Pages({
         />
       );
     if (place.at === 'plan')
-      return <Plan key={have.id} client={client} daemon={daemon} place={place} go={go} back={back} tidy={tidy} />;
+      return (
+        <Plan
+          key={have.id}
+          client={client}
+          daemon={daemon}
+          place={place}
+          go={go}
+          back={back}
+          tidy={tidy}
+          free={async () => {
+            await resume();
+            return !wentOn.current;
+          }}
+        />
+      );
     if (place.at === 'key')
       return (
         <Key
@@ -515,7 +589,18 @@ function useInstalled(client: PluginClient, tool: ExpressTool): boolean | undefi
   return known?.tool === tool ? known.here : undefined;
 }
 
-function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode {
+function Plan({
+  client,
+  daemon,
+  place,
+  go,
+  back,
+  tidy,
+  free,
+}: At<'plan'> & {
+  /** No cut-off sign-in stands here any more, so a new one may start. False: the page went on from it. Throws where nobody could look. */
+  readonly free: () => Promise<boolean>;
+}): ReactNode {
   const have = haveOf(place.have);
   const tool = have?.plan?.tool ?? 'claude-code';
   const installed = useInstalled(client, tool);
@@ -595,9 +680,10 @@ function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode 
     });
     const id = crypto.randomUUID();
     const cleared = tidy();
-    startTry(daemon, { id });
+    startTry(daemon, { id, tool });
     const run = runFor(client, TOOL_MS, async line => {
       await cleared;
+      if (!(await free())) throw new Error('The page went on from the login that was saved.');
       await getTool(line, tool);
       const name = await signInLogin(line, tool, names => noteTry(daemon, { id, ...names }));
       login.current = name;
@@ -655,8 +741,11 @@ function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode 
       problem={problem}
       onBack={() => {
         // Back from a sign-in that was taken: nothing of it stays behind.
-        if (attempt.current !== undefined) leave();
+        const mine = attempt.current !== undefined;
+        if (mine) leave();
         back();
+        // One a reload cut off was still being looked for: the person walks away from it too.
+        if (!mine) void tidy();
       }}
       onSignIn={start}
       onOpened={() => setState(now => (now.kind === 'open' ? { ...now, opened: true } : now))}

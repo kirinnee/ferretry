@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from 'playwright-core';
 import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
 import type { BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
-import { REAL_WORKER } from '../process-workers.ts';
+import { type ProcessWorkers, REAL_WORKER } from '../process-workers.ts';
 import { wallClock } from '../wall-clock.ts';
 import { cdpTap } from '../cdp-tap.ts';
 
@@ -156,9 +156,9 @@ async function open(path = '/scale'): Promise<void> {
 }
 
 /** A worker of its own: what one has learned of the browser's fields stays with it. */
-const connectWorker = async (): Promise<BrowserWorkerClient> =>
+const connectWorker = async (workers: ProcessWorkers = REAL_WORKER()): Promise<BrowserWorkerClient> =>
   await BrowserWorkerClient.connect({
-    start: REAL_WORKER().start,
+    start: workers.start,
     clock: wallClock(),
     endpoint: wire.endpoint,
     stageDirectory: join(root, 'stage'),
@@ -317,11 +317,14 @@ export async function lookedAgain(seen: { arrivals: unknown[] }): Promise<void> 
 /** Runs `work` with a worker that has learned nothing of the browser yet. */
 export async function withAnotherWorker(work: () => Promise<void>): Promise<void> {
   const shared = client;
-  client = await connectWorker();
+  const workers = REAL_WORKER();
+  client = await connectWorker(workers);
   try {
     await work();
   } finally {
-    await client.close();
+    // The worker's own close asks Chrome to end; this Chrome is the file's, shared with the other worker, so this one is only let go.
+    workers.crash(0, 'SIGKILL');
+    await Bun.sleep(200);
     client = shared;
   }
 }
