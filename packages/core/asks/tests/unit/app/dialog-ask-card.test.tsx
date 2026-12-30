@@ -5,7 +5,18 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { reportHarnessPromptCard } from '@ferretry/app';
-import { WithAppHooks, interact, type Mounted, mount, must, noteClientDaemon } from '@ferretry/app/testing';
+import {
+  WithAppHooks,
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  mount,
+  must,
+  noteClientDaemon,
+} from '@ferretry/app/testing';
+import type { ReactElement } from 'react';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
 import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
 import { headingOf, headlineOf } from '../../../app/features/asks/asks-model.ts';
@@ -22,9 +33,15 @@ import {
 import { CHOICE, world } from './support.ts';
 
 let mounted: Mounted | undefined;
+let clock: ManualClock | undefined;
 const reports: (() => void)[] = [];
 afterEach(async () => {
-  await mounted?.unmount();
+  try {
+    await mounted?.unmount();
+  } finally {
+    clock?.restore();
+    clock = undefined;
+  }
   mounted = undefined;
   for (const clear of reports.splice(0)) clear();
 });
@@ -34,6 +51,16 @@ const cardShown = (ferret: string, kind: string, id = ID): (() => void) => {
   const clear = reportHarnessPromptCard(ferret, kind, id);
   reports.push(clear);
   return clear;
+};
+
+/**
+ * Draws a card on a made-up clock that nobody moves: the page's watch of its buttons (an interval of 100 ms) is not a real wait, which a full
+ * machine would outlast and the unit guard would refuse. The DOM stands first, or registering it puts the real timers over the made-up ones.
+ */
+const show = async (tree: ReactElement): Promise<Mounted> => {
+  ensureDom();
+  clock = installManualClock();
+  return await mount(tree);
 };
 
 const settle = async (): Promise<void> => {
@@ -184,7 +211,7 @@ describe('the heading and the header', () => {
 
 /** The chat's panel for f1, mounted over the real Asks half. */
 async function drawPanel(w: Awaited<ReturnType<typeof world>>): Promise<void> {
-  mounted = await mount(
+  mounted = await show(
     <WithAppHooks provided={{}}>
       <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
     </WithAppHooks>,
@@ -307,7 +334,7 @@ describe('the Inbox card of a dialog wait', () => {
     await raisePrompt(w, 'permission', title);
     noteClientDaemon(w.client, 'alpha');
 
-    mounted = await mount(
+    mounted = await show(
       <WithAppHooks provided={{}}>
         <WaitingScreen client={w.client} daemon="alpha" />
       </WithAppHooks>,
