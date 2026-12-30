@@ -172,6 +172,9 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   'packages/plugins/accounts/daemon/lib/secure-copy/account-saves.ts': {
     tests: ['packages/plugins/accounts/tests/unit/daemon/secure-copy/account-saves.test.ts'],
   },
+  'packages/plugins/access/daemon/lib/pair-asks/service.ts': {
+    tests: ['packages/plugins/access/tests/unit/daemon/pair-asks/words.test.ts'],
+  },
   'packages/plugins/accounts/daemon/lib/sign-in-approval/asks.ts': {
     tests: ['packages/plugins/accounts/tests/unit/daemon/sign-in-tool.test.ts'],
   },
