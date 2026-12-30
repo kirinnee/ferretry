@@ -5,6 +5,7 @@ import type { StructuredQuestionAnswer } from '../../seams/protocol.ts';
 import {
   type BoundQuestionForm,
   formFrame,
+  formScrollsInside,
   freeFormPageShown,
   numberedFormShown,
   bindQuestionForm,
@@ -15,6 +16,7 @@ import {
   questionScreen,
   type RenderedQuestion,
   reviewShowsAnswer,
+  standingWords,
   surfaceOf,
   type TypedRow,
 } from '../lib/rendered-form.ts';
@@ -181,7 +183,22 @@ export class HarnessQuestionDriver implements StructuredQuestionDriver {
           paneAlive: before.alive,
           paneDead: before.dead,
         });
-      const form = bindQuestionForm(screenOf(before), question);
+      // Words an earlier try typed on the free-form row and left there stand on it: they are read, never typed a second time.
+      const standing =
+        answer.kind === 'other' && bindQuestionForm(screenOf(before), question) === undefined
+          ? standingWords(screenOf(before), question, answer.text)
+          : undefined;
+      if (formScrollsInside(screenOf(before)))
+        throw atQuestion(
+          pending,
+          index,
+          new StructuredQuestionDriveError(
+            'the terminal window is too low to show the whole question: the form scrolls inside itself and hides some of its rows. Nothing was typed. Make the window taller, or answer the question in the terminal',
+            'none',
+            { phase: 'preflight', questionIndex: index, reason: 'form-scrolls' },
+          ),
+        );
+      const form = bindQuestionForm(screenOf(before), question, standing?.index);
       if (form === undefined)
         throw atQuestion(
           pending,
@@ -192,7 +209,7 @@ export class HarnessQuestionDriver implements StructuredQuestionDriver {
             { phase: 'preflight', questionIndex: index, reason: 'question-unbound' },
           ),
         );
-      await this.choose(session, pending, index, question, answer, form, keys);
+      await this.choose(session, pending, index, question, answer, form, keys, standing);
       const last = index === pending.questions.length - 1;
       const advanced = await this.waitForAdvance(session, pending, index, before.visible, last);
       await this.step(id, { step: 'answered', questionIndex: index });
@@ -380,6 +397,8 @@ export class HarnessQuestionDriver implements StructuredQuestionDriver {
     answer: StructuredQuestionAnswer,
     form: BoundQuestionForm,
     keys: Keys,
+    /** The row that already draws the words this answer is made of: it is only confirmed, nothing is typed. */
+    standing?: TypedRow,
   ): Promise<void> {
     if (form.cursor === undefined)
       throw atQuestion(
@@ -421,6 +440,13 @@ export class HarnessQuestionDriver implements StructuredQuestionDriver {
         cursor.at += key === 'Down' ? 1 : -1;
       }
     };
+    if (answer.kind === 'other' && standing !== undefined) {
+      cursor.typed = standing;
+      await moveTo(standing.index);
+      if (question.multiSelect === true && form.submit !== undefined) await moveTo(form.submit);
+      await keys.sendKey('Enter', here());
+      return;
+    }
     if (answer.kind === 'other') {
       if (form.freeForm === undefined) throw refusal();
       await this.enterFreeForm(session, pending, index, form, form.freeForm, answer.text, moveTo, here, cursor, keys);

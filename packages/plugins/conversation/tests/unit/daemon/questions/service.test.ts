@@ -257,6 +257,54 @@ describe('structured question service', () => {
     should((failure as Error).message).match(/Nothing was cancelled or released/u);
   });
 
+  it('presses no Escape once own words may have been typed: the form stays open, the question stays, and it says why', async () => {
+    const lost = new StructuredQuestionDriveFailure('the answer keys were sent, but the form did not move on', 'none', {
+      phase: 'drive',
+    });
+    const { service, repository, recovery } = subject(pending, new Driver(Promise.reject(lost)));
+
+    const failure = await service
+      .answer({
+        id: ID,
+        toolUseId: 'question-1',
+        labels: [],
+        answers: [
+          { kind: 'selection', labels: ['Yes'] },
+          { kind: 'other', text: 'a dark red, like the old barn' },
+        ],
+      })
+      .catch((error: unknown) => error);
+
+    should(failure).be.instanceOf(StructuredQuestionAttemptUnreadable);
+    should(recovery.cancellations).deepEqual([]);
+    should(repository.failures).deepEqual([]);
+    should(repository.retentions).have.length(1);
+    should((failure as Error).message).match(/Escape was not pressed/u);
+    should((failure as Error).message).match(/every later message to the ferret would wait/u);
+  });
+
+  it('still releases the form with Escape when nothing was typed on it: a failure of the preflight with own words asked for', async () => {
+    const early = new StructuredQuestionDriveFailure('the rendered form is not the exact pending question', 'none', {
+      phase: 'preflight',
+      reason: 'question-unbound',
+    });
+    const { service, recovery } = subject(pending, new Driver(Promise.reject(early)));
+
+    await service
+      .answer({
+        id: ID,
+        toolUseId: 'question-1',
+        labels: [],
+        answers: [
+          { kind: 'selection', labels: ['Yes'] },
+          { kind: 'other', text: 'a dark red' },
+        ],
+      })
+      .catch((error: unknown) => error);
+
+    should(recovery.cancellations).have.length(1);
+  });
+
   it('keeps an unreadable cursor met AFTER a key may have landed accepted, and still sends no Escape', async () => {
     const unreadable = new StructuredQuestionDriveFailure('the form cursor is not visible', 'ambiguous', {
       phase: 'drive',

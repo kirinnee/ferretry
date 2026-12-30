@@ -1,0 +1,24 @@
+● Answered Claude's questions:
+  ⎿  · Which tools shall go into the shed? → Rake, Watering can
+
+● Done.
+
+✻ Sautéed for 0s · done 3:31 PM
+
+❯ Ask me number 3 now
+
+────────────────────────────────────────────────────────────────────────────────
+  Ask  Part 1 ✔   Part 2 ✔   Part 3   Submit
+
+  Which day suits you?
+  ❯ 1. Monday
+       The monday way
+    2. Friday
+       The friday way
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+
+
+
+

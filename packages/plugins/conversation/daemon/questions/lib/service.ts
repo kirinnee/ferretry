@@ -306,6 +306,23 @@ export class StructuredQuestionService {
           failure,
         );
       }
+      // Words typed on the form's own row are not given up by Escape: the program declines every question and puts them,
+      // unsent, into its own input line, where they hold back every later message to the ferret. So once own words may have
+      // been typed (any failure after the preflight), no Escape is pressed; the form stays open, the question stays pending.
+      if (
+        failure.diagnostics.phase !== 'preflight' &&
+        !(failure instanceof StructuredQuestionDrivePaused) &&
+        answers.some(answer => answer.kind === 'other')
+      ) {
+        await this.repository.retained(input.id, pending, answers, {
+          failure,
+          ...('pane' in snapshot ? { snapshot: snapshot.pane } : { snapshotError: snapshot.error }),
+        });
+        throw new StructuredQuestionAttemptUnreadable(
+          `${failure.message}\n\nWords were typed on the form, so Escape was not pressed: it would leave them unsent in the program's own input line, and every later message to the ferret would wait behind them. The form is still open and the question still waits; answer it in the terminal.\nPending question:\n${questionText}`,
+          failure,
+        );
+      }
       if (failure instanceof StructuredQuestionDrivePaused) {
         // Nothing was submitted and the form is still open with whatever was answered so far. Escape
         // would discard those answers; the form stays pending, to be resumed or finished in the Console.

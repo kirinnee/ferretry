@@ -112,7 +112,8 @@ const NUMBERED_ROW = new RegExp(
   `^(?<lead> *)(?<cursor>${CURSOR} ?)?(?<pad> *)(?<number>\\d{1,2})\\.\\s+(?<rest>.*)$`,
   'u',
 );
-const SUBMIT_ROW = new RegExp(`^\\s*(?<cursor>${CURSOR})?\\s*Submit\\s*$`, 'u');
+/** The unnumbered row that ends a page of several answers: `Submit`, or `Next` while more questions follow (2.1.358). */
+const SUBMIT_ROW = new RegExp(`^\\s*(?<cursor>${CURSOR})?\\s*(?:Submit|Next)\\s*$`, 'u');
 const CHECKBOX = /^\[(?<mark>.)\]\s+/u;
 /** A full-width horizontal rule: the border Claude draws above and inside a form. */
 const RULE = /^\s*[─━═]{8,}\s*$/u;
@@ -124,15 +125,31 @@ const CODEX_FORM_HEADER = /^ {2}Question \d+\/\d+(?: \(\d+ unanswered\))?\s*$/u;
 const GUTTER = /^\s*[│┃▏▎▍]\s?/u;
 /** How far above its rows a form's header may be searched for, scrollback included. */
 const HEADER_REACH = 200;
+/**
+ * The signs of a form too tall for its pane, which scrolls INSIDE itself (2.1.358): an arrow `↑` or `↓` where the cursor sign
+ * stands on the row at the edge, and the line `+1 more option`. The rows it hides are not in the scrollback either.
+ */
+const SCROLL_SIGN = /^\s*[↑↓]\s+\d{1,2}\.|\+\d+ more options?\b/u;
+/** The key hints under a form, which end on what Esc does: `↑/↓ to navigate · enter to select · esc to cancel`. */
+const FORM_HINTS = /\besc to cancel\s*$/iu;
 /** The arrows around a strip. Whether the line IS Claude's strip is {@link stripTabs}: the arrows alone are also a question. */
 const TAB_STRIP = /^\s*←\s+(?<tabs>.+?)\s+→\s*$/u;
 const TAB = /^(?<mark>[☐☒])\s+(?<label>.+)$/u;
+/**
+ * Claude Code 2.1.358's strip: `Ask  Part 1 ✔   Part 2   Submit` — it begins with `Ask`, has no arrows and no box marks, and a
+ * tab is ticked with `✔` after its name. Read as the older strip's tabs (`☒ Part 1`, `☐ Part 2`, `✔ Submit`), so everything
+ * built on those reads both. A tab is ticked at its FIRST tick, so the mark says a tab holds something, not that it is done.
+ */
+const ASK_STRIP = /^\s*Ask\s{2,}(?<tabs>\S.*?)\s*$/u;
+const ASK_TAB = /^(?<label>.+?)(?<done>\s+✔)?$/u;
+/** 2.1.358's chip over a single question: `Ask · Part 1`, where the older form drew `☐ Header`. */
+const ASK_CHIP = /^Ask · (?<label>.+)$/u;
 const SUBMIT_TAB = /^✔\s+Submit$/u;
 /** The mark a revisited tab puts after the row it was answered with. */
 const CHOSEN = /\s+✔$/u;
 
 const FREE_FORM_ROWS: readonly { readonly pattern: RegExp; readonly entry: FreeFormEntry }[] = [
-  { pattern: /^type something\.?$/iu, entry: 'inline' },
+  { pattern: /^type something(?: else)?\.?$/iu, entry: 'inline' },
   { pattern: /^none of the above$/iu, entry: 'notes' },
   { pattern: /^other(?:…|\.\.\.)?$/iu, entry: 'page' },
 ];
@@ -200,8 +217,11 @@ function lastBlock(screen: QuestionScreen): Block | undefined {
   let rows: Row[] = [];
   let submit: Block['submit'];
   let open = false;
+  let scrolled = false;
   const close = (): void => {
-    if (rows.length > 0 && (rows[0]?.line ?? -1) >= screen.visibleFrom)
+    // A form that scrolls inside itself shows some rows and hides the rest: it is not read, so nothing is typed into it.
+    if (scrolled) found = undefined;
+    else if (rows.length > 0 && (rows[0]?.line ?? -1) >= screen.visibleFrom)
       found = {
         rows,
         ...(submit === undefined ? {} : { submit }),
@@ -211,6 +231,7 @@ function lastBlock(screen: QuestionScreen): Block | undefined {
     rows = [];
     submit = undefined;
     open = false;
+    scrolled = false;
   };
   for (let index = 0; index < screen.lines.length; index++) {
     const line = screen.lines[index] ?? '';
@@ -232,10 +253,12 @@ function lastBlock(screen: QuestionScreen): Block | undefined {
       continue;
     }
     if (!open) continue;
-    if (row.number > 0 || RULE.test(line)) {
+    // The footer under a form ends it: 2.1.358 draws no rule between the rows and their hints, so it is not a row's description.
+    if (row.number > 0 || RULE.test(line) || FORM_HINTS.test(line)) {
       close();
       continue;
     }
+    if (SCROLL_SIGN.test(line)) scrolled = true;
     const submitRow = SUBMIT_ROW.exec(line);
     if (submitRow !== null && submit === undefined) {
       submit = { line: index, cursor: submitRow.groups?.cursor !== undefined };
@@ -249,12 +272,37 @@ function lastBlock(screen: QuestionScreen): Block | undefined {
   return found;
 }
 
+function askStripTabs(line: string): readonly string[] | undefined {
+  const tabs = ASK_STRIP.exec(line)?.groups?.tabs?.split(/\s{2,}/u);
+  if (tabs === undefined || tabs.length < 2 || tabs.at(-1) !== 'Submit') return undefined;
+  const named = tabs.slice(0, -1).map(tab => ASK_TAB.exec(tab)?.groups);
+  if (named.some(tab => tab?.label === undefined)) return undefined;
+  return [...named.map(tab => `${tab?.done === undefined ? '☐' : '☒'} ${tab?.label}`), '✔ Submit'];
+}
+
+/** The name a chip over a question carries — `☐ Header` (2.1.281) or `Ask · Header` (2.1.358) — or `undefined` for any other line. */
+function chipLabel(line: string): string | undefined {
+  const text = line.trim();
+  return TAB.exec(text)?.groups?.label ?? ASK_CHIP.exec(text)?.groups?.label;
+}
+
+/**
+ * Whether the visible screen shows a question form that scrolls inside itself: its own footer, and an arrow in the place of the
+ * cursor or a `+N more option` line. Such a form is refused, and this is how the refusal says why.
+ */
+export function formScrollsInside(screen: QuestionScreen): boolean {
+  const visible = screen.lines.slice(screen.visibleFrom);
+  return visible.some(line => SCROLL_SIGN.test(line)) && visible.some(line => FORM_HINTS.test(line));
+}
+
 /**
  * Claude's tab strip, positively read: the arrows around ticked-or-not tabs that END on `✔ Submit`. The tabs, or
  * `undefined` for any other line — a question that merely sits between arrows is its text, not a strip.
  */
 function stripTabs(line: string): readonly string[] | undefined {
   if (GUTTER.test(line)) return undefined;
+  const asked = askStripTabs(line);
+  if (asked !== undefined) return asked;
   const tabs = TAB_STRIP.exec(line)
     ?.groups?.tabs?.trim()
     .split(/\s{2,}/u);
@@ -339,8 +387,8 @@ function headerIs(form: readonly string[] | undefined, question: RenderedQuestio
   };
   const isCodex = (line: string): boolean => !GUTTER.test(line) && CODEX_HEADER.test(line);
   const isChip = (line: string): boolean => {
-    const chip = GUTTER.test(line) ? undefined : TAB.exec(line.trim())?.groups;
-    return chip !== undefined && named !== undefined && tabNames(chip.label ?? '', named);
+    const chip = GUTTER.test(line) ? undefined : chipLabel(line);
+    return chip !== undefined && named !== undefined && tabNames(chip, named);
   };
   const decorations: readonly ((line: string) => boolean)[] = [isStrip, isCodex, isChip];
   const body = (from: number): boolean =>
@@ -446,6 +494,18 @@ export function bindQuestionForm(
     ...(chosen < 0 ? {} : { chosen }),
     ...(heldRow === undefined ? {} : { heldRow }),
   };
+}
+
+/**
+ * The free-form row of this question's form when it already draws exactly this text — words typed by an earlier try that
+ * stopped before Enter — or `undefined`. The row stands where the free-form row of the stored question would: right after
+ * its options. It is read, never assumed: the form must bind with that row as the typed one, and the row must draw the whole text.
+ */
+export function standingWords(screen: QuestionScreen, question: RenderedQuestion, text: string): TypedRow | undefined {
+  const index = (question.options ?? []).filter(option => compact(option.label) !== FREE_FORM_LABEL).length;
+  const row = lastBlock(screen)?.rows[index];
+  if (row === undefined || bindQuestionForm(screen, question, index) === undefined) return undefined;
+  return drawsTyped([row.full, ...row.continuation.slice(0, 2)].join(' '), text) ? { index, text } : undefined;
 }
 
 /**
@@ -600,7 +660,8 @@ function tabNames(label: string, header: string | undefined): boolean {
  */
 export function bindReviewPage(screen: QuestionScreen, questions: readonly RenderedQuestion[]): ReviewPage | undefined {
   const block = lastBlock(screen);
-  if (block === undefined || !block.header.some(line => /review your answers/iu.test(line))) return undefined;
+  if (block === undefined) return undefined;
+  if (!block.header.some(line => /review your answers/iu.test(line))) return bindListedReview(screen, block, questions);
   if (
     !questions.every(question => shows(block.header, question.question)) &&
     bindTabStrip(screen, questions) === undefined
@@ -619,6 +680,43 @@ export function bindReviewPage(screen: QuestionScreen, questions: readonly Rende
     submit,
     shown: questions.map((_, index) => items.find(item => indexOf(item) === index)?.answer),
   };
+}
+
+/** What the last page lists for a part that holds no answer. A typed answer may read the same, so the strip's tick decides. */
+const NOT_ANSWERED = 'Not answered';
+
+/**
+ * 2.1.358's last page: no title and no warning, only the strip, one `Part 1:  Blue` line for EVERY part and the rows
+ * `1. Submit answers` and `2. Cancel`. It is known by what it LISTS — the tab strip binds exactly these questions, every
+ * one has a header, each question has its line, in order, and the rows are those two — never by what it lacks. A part
+ * with no answer is listed as `Not answered` and its tab carries no tick; those two must agree. A part whose tab IS ticked
+ * lists what it holds, and a typed answer that reads `Not answered` is that answer, not an empty part. Enter on
+ * `Submit answers` sends the form with such a part empty, so a page that disagrees with its own strip is not read.
+ */
+function bindListedReview(
+  screen: QuestionScreen,
+  block: Block,
+  questions: readonly RenderedQuestion[],
+): ReviewPage | undefined {
+  const strip = bindTabStrip(screen, questions);
+  if (strip === undefined || questions.some(question => question.header === undefined)) return undefined;
+  if (block.rows.length !== 2 || !/^submit answers$/iu.test(block.rows[0]?.text ?? '')) return undefined;
+  if (!/^cancel$/iu.test(block.rows[1]?.text ?? '')) return undefined;
+  const top = block.header.findLastIndex(line => stripTabs(line) !== undefined);
+  const shown: (string | undefined)[] = [];
+  for (const line of block.header.slice(top + 1)) {
+    const text = line.trim();
+    if (text === '') continue;
+    const part = /^(?<part>.+?):\s{2,}(?<answer>\S.*)$/u.exec(text)?.groups;
+    const index = shown.length;
+    if (part === undefined || !tabNames(part.part ?? '', questions[index]?.header)) return undefined;
+    const ticked = strip.answered[index] === true;
+    if (!ticked && part.answer !== NOT_ANSWERED) return undefined;
+    shown.push(ticked ? part.answer : undefined);
+  }
+  if (shown.length !== questions.length) return undefined;
+  const cursor = block.rows.findIndex(row => row.cursor);
+  return { cursor: cursor >= 0 ? cursor : undefined, submit: 0, shown };
 }
 
 interface ReviewItem {
@@ -762,7 +860,7 @@ export interface OpenForm {
 }
 
 /** Claude's own footer under a question form: a permission prompt or a numbered list in prose never draws both hints. */
-const QUESTION_FOOTER = [/enter to select/iu, /esc to cancel/iu] as const;
+const QUESTION_FOOTER = [/enter to (?:select|submit|confirm)|space to toggle/iu, /esc to cancel/iu] as const;
 /** How far below its last row a form's footer may sit (a `Chat about this` row, a rule and a blank line come first). */
 const FOOTER_REACH = 12;
 
@@ -786,9 +884,9 @@ export function readOpenForm(screen: QuestionScreen): OpenForm | undefined {
   const form = block.form.filter(line => line.trim() !== '');
   const first = form[0] ?? '';
   const strip = stripTabs(first);
-  const chip = strip === undefined && !GUTTER.test(first) ? TAB.exec(first.trim())?.groups : undefined;
+  const chip = strip === undefined && !GUTTER.test(first) ? chipLabel(first) : undefined;
   if (strip === undefined && chip === undefined) return undefined;
-  const tab = strip?.length === 2 ? TAB.exec(strip[0] ?? '')?.groups : chip;
+  const header = strip?.length === 2 ? TAB.exec(strip[0] ?? '')?.groups?.label : chip;
   const question = compact(
     form
       .slice(1)
@@ -803,7 +901,7 @@ export function readOpenForm(screen: QuestionScreen): OpenForm | undefined {
     });
   if (question === '' || options.length === 0) return undefined;
   return {
-    ...(tab?.label === undefined ? {} : { header: tab.label }),
+    ...(header === undefined ? {} : { header }),
     question,
     options,
     multiple: block.rows.some(row => row.checked !== undefined),
