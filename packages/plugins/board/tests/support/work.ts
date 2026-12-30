@@ -231,6 +231,7 @@ export const workWorld = (
   const standingMade: string[] = [];
   const topics: SpecTopics = {
     off: () => options.topicsOff === true,
+    saidOn: async topic => options.topics?.[topic.id]?.autonomy,
     fieldsOf: async topic => (options.topicsOff === true ? undefined : options.topics?.[topic.id]),
     endOf: async topic => {
       const end = options.endsAt?.[topic.id];
