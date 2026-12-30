@@ -26,6 +26,12 @@ const whereOf = (value: unknown): HeldWhere | undefined => {
   return daemon === undefined || ferret === undefined || ask === undefined ? undefined : { daemon, ferret, ask };
 };
 
+/** What the place that draws the card as a REQUEST wants to hear: the answer went through. */
+const answeredOf = (value: unknown): (() => void) | undefined => {
+  const told = (value as { readonly onAnswered?: unknown } | null)?.onAnswered;
+  return typeof told === 'function' ? () => void told() : undefined;
+};
+
 export function loopsAskRenderer(client: Pick<PluginClient, 'call'>) {
   return function LoopsAsk({ value }: RendererProps): ReactNode {
     const card = loopsAskCardOf(textOf(value, 'raiseKey'));
@@ -46,6 +52,7 @@ export function loopsAskRenderer(client: Pick<PluginClient, 'call'>) {
         client={client}
         key={`${card.task}:${card.digest}`}
         name={watchNameOf(textOf(value, 'subject'))}
+        onAnswered={answeredOf(value)}
       />
     ) : (
       <HeldCard card={card} client={client} key={card.hold} where={whereOf(value)} />

@@ -111,7 +111,14 @@ export {
 } from './buzz-words.ts';
 export { AGENDA_PUSH_TITLE_LENGTH, AgendaIdSchema, MAX_AGENDA_SUBJECT_LENGTH } from '../snapshot/agenda.ts';
 export { clipAtWord } from '../snapshot/agenda-task.ts';
-export { INPUT_LIST_SUBJECT, INPUT_LIST_WHY, listedItem, listedBoard } from '../snapshot/agenda-list.ts';
+export {
+  INPUT_LIST_SUBJECT,
+  INPUT_LIST_WHY,
+  inputListSubject,
+  listedBoard,
+  listedItem,
+  PLAIN_INPUT_SUBJECT,
+} from '../snapshot/agenda-list.ts';
 
 // G1 DEBT: the v4 per-ferret agenda snapshot, under the names the board app and Agenda read it by. It is v1 data (not v2), so
 // it is not moved into v2: G1 deletes these lines with the snapshot. Kept on their own lines so another PR's edit above merges cleanly.

@@ -11,6 +11,9 @@
  *
  * A MERGE is pressed on the box of Pull requests, as on the question's own page and by the same rules (`merge-question.tsx`): Merge or Yes, never
  * both offered at once from the start, never neither. A push has no box and keeps its words with Yes and No.
+ *
+ * A WATCH THAT WAITS FOR A YES is listed here too, for it is a question of the same list, but Loops draws its card and takes its press
+ * (`watch-request.tsx`): what a yes allows is the live watch, and no answer door of the Agenda can approve it.
  */
 import {
   type BackgroundViewProps,
@@ -47,7 +50,9 @@ import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import { daemonId } from '../../lib/machine.ts';
 import { yesWords } from '../../lib/yes-end.ts';
 import { yesSays } from '../../lib/yes-says.ts';
+import { isWatchAsk } from '../agenda/ask-renderers.tsx';
 import { mergeWordsBeside, useMergeQuestion } from '../agenda/merge-question.tsx';
+import { WatchRequest } from './watch-request.tsx';
 
 /** A decided card stays this long to say what was sent, then the window leaves by itself when nothing else waits. */
 const DECIDED_STAYS_MS = 3_000;
@@ -323,7 +328,9 @@ export function rightQuestionKind(
     list: async () => {
       // Asks for as many rows as it lists: the default page of 25 would make MOST_CARDS only a word.
       const { page } = await readAskPage(client, { ...ME_REQUESTS_QUERY, limit: MOST_CARDS });
-      const rows = page.rows.filter(row => row.waiting === 'owner' && isRightQuestionRow(row)).slice(0, MOST_CARDS);
+      const rows = page.rows
+        .filter(row => row.waiting === 'owner' && (isRightQuestionRow(row) || isWatchAsk(row)))
+        .slice(0, MOST_CARDS);
       const keptNow = new Map<string, readonly AskTabText[]>();
       const cards = await inGroups(rows, READ_AT_ONCE, async (row): Promise<RequestCard | null> => {
         const unread = (): RequestCard => ({
@@ -348,6 +355,21 @@ export function rightQuestionKind(
           return failure instanceof DaemonResponseError && failure.status === 404 ? null : unread();
         }
         if (ask.state !== 'open') return null;
+        if (isWatchAsk(ask))
+          return {
+            key: ask.id,
+            ask: ask.id,
+            pending: true,
+            // Loops' card has words and two buttons, no field, so it may stand whole in a chat and on an item too.
+            anywhere: true,
+            ...(ferretOf(ask) === undefined ? {} : { from: ferretOf(ask) as string }),
+            ...(mayAnswer ? {} : { notHere: true as const }),
+            raisedAt: ask.at,
+            version: String(ask.version),
+            title: plainTitle(ask.title),
+            leaveAfterMs: DECIDED_STAYS_MS,
+            render: hooks => <WatchRequest ask={ask} daemon={daemon} onDone={hooks.onDone} />,
+          };
         const held = tabsKept.get(`${ask.id}@${String(ask.version)}`);
         let tabs: readonly AskTabText[] = held ?? [];
         let tabsRead = held !== undefined;

@@ -71,7 +71,7 @@ export interface HeldRequestInput {
   };
   /** The key this Request is raised under, so a restart finds it again (per raiser: `kernel`). */
   readonly raiseKey: string;
-  /** The ferret that waits on it: its chat then draws the Request where it was asked. */
+  /** The ferret that waits on it: its chat then draws the Request where it was asked, and an item of it may show it. */
   readonly waiting?: string;
 }
 
@@ -346,6 +346,7 @@ export function heldRequestOf(
       unlocks: `Puts the change to ${file ?? 'the settings file'} into effect.`,
     },
     raiseKey: key,
+    ...(author.ferret === undefined ? {} : { waiting: author.ferret }),
   };
 }
 
@@ -401,6 +402,7 @@ function setRequestOf(
       unlocks: `Puts ${String(changes)} ${noun} into effect.`,
     },
     raiseKey: key,
+    ...(author.ferret === undefined ? {} : { waiting: author.ferret }),
   };
 }
 
