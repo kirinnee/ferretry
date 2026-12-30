@@ -265,7 +265,7 @@ test('the item was given back to its ferret with a question: the clock does not 
   await plan();
   const id = await write();
   // No button of today does this: it is what `needs-info` leaves, set by hand.
-  const question = await plan();
+  const question = String((await read(id)).hung?.[0]?.id);
   await rig.db().mutate({
     request: { caller: 'old', requestId: crypto.randomUUID(), digest: 'x', result: '{}' },
     statements: [
@@ -317,7 +317,7 @@ test('a press on its way when the question goes is refused as old, says no yes t
   expect(await late.catch((error: { code?: string }) => error.code)).toBe('ask_changed');
   expect([(await read(question)).state, (await read(id)).hung?.[0]?.state]).toEqual(['open', 'open']);
   await answer(id, { type: 'words', text: 'with a list' });
-  expect(JSON.stringify((await topics.talk(id)) ?? '')).toContain('with a list');
+  expect((await read(id)).agenda.rounds.at(-1)?.reply?.answer.text).toBe('with a list');
 });
 
 test('never the other way: "Build it" pressed first leaves the plan waiting', async () => {
