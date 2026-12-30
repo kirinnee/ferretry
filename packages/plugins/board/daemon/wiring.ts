@@ -31,6 +31,7 @@ import {
   type AnswersFile,
   type HeldLinesFile,
   type LeadNewsFile,
+  type PullNoticesFile,
 } from '../contract/index.ts';
 import { milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
@@ -112,6 +113,8 @@ import { isLineEntry } from './adapters/line-asks.ts';
 import { type DayLimitWiring, dayLimitWiring } from './day-limit-wiring.ts';
 import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
 import { type LeadNewsWiring, leadNewsWiring } from './lead-news-wiring.ts';
+import type { Notices } from './lib/notices/service.ts';
+import { noticesWiring } from './notices-wiring.ts';
 import { specWiring } from './spec-wiring.ts';
 import { designStoreOf, designWiring } from './design-wiring.ts';
 import { startWiring } from './start-wiring.ts';
@@ -145,6 +148,7 @@ export interface BoardDefs {
   readonly answers: StateFileDef<string, AnswersFile>;
   readonly heldLines: StateFileDef<string, HeldLinesFile>;
   readonly leadNews: StateFileDef<string, LeadNewsFile>;
+  readonly pullNotices: StateFileDef<string, PullNoticesFile>;
   readonly reviews: StateFileDef<string, ReviewsFile>;
   readonly loops: StateFileDef<string, LoopsFile>;
   readonly config: ConfigFileDef<BoardConfig>;
@@ -204,6 +208,7 @@ export interface BoardWorld {
   /** What the owner decided while a task's ferret was stopped. */
   readonly leadLines: Pick<LeadLinesWiring, 'look'>;
   readonly leadNews: LeadNewsWiring;
+  readonly notices: Notices;
   readonly dayLimit: DayLimitWiring;
   /** What the end of a watch window (E14) and of a round run does to a task. */
   readonly outcomes: WorkOutcomes;
@@ -543,6 +548,13 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     ...{ kernel, ferrets, parents, store, serial, diagnostics },
     file: defs.leadNews,
     noteOnce: async (id, text, requestId) => await noteOnce(id, text, requestId),
+  });
+  const notices = noticesWiring({
+    ...{ kernel, ferrets, parents, store, serial, diagnostics, helpers, messages },
+    file: defs.pullNotices,
+    asks,
+    takeWithin: () => kernel.config.file(defs.config)?.github.takeWithinMinutes ?? 10,
+    conversation: needs.conversation,
   });
   const leadNow = async (ferret: string) => await stoppedLead(ferrets, ferret);
   const boardStarts = (): boolean => kernel.config.file(defs.config)?.work.dispatch === 'on';
@@ -1016,6 +1028,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const relane = async (task: string): Promise<void> => await service.relane(task as TaskId);
   return {
     leadNews,
+    notices,
     loopNow,
     relane,
     topics: assembleTopics({

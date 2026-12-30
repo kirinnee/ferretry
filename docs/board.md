@@ -473,6 +473,28 @@ The board is the ferret's tool. **Who moves a task is who leads it**: the ferret
 - **It starts no ferret on a task with no yes** (`daemon/lib/work/start-authority.ts`). A yes is the owner's approval of the plan, their own "no plan", a tiny task, or the harm of an emergency that is stopped first and is not hard to undo (`yesThatCounts`, so a yes to a deed serves once). A Discovery and a Watch change nothing and need none; a task nobody triaged has none. A part has no yes of its own: it stands on the one of the task it is a part of. A task a lead moved on without one waits, and its lead reads why in one such line, never on an item.
 - **`fy new` under a wish nobody triaged**, and `fy new --task` on the wish itself, go through; one such line tells the lead what is left to do for it. So does a hand-over of a part that waits for another task: it stays in Triage, and the line says which move comes after the wait. A commit, a push and a pull request of that ferret still wait for the triage ([Every wish gets its task](#every-wish-gets-its-task)).
 
+### A pull request waits for nobody
+
+What is TRUE of a pull request and needs somebody is a **notice** with a number. It is kept in `state/board/pull-notices.json` (`daemon/lib/notices/`) and stands until it is no longer true. Nothing hangs on having seen the moment
+it became true: every look at GitHub hands over the whole truth again (`PullNotices.reconcile`, `daemon/lib/pulls/types.ts`), so an event that was lost, doubled or late, a stop of the daemon and an outage of GitHub all come to the same answer.
+
+- **Once.** What a look finds again is the same notice. One that is no longer true is over; if the same comes back, it is a new notice with a new number, and is told again.
+- **Who hears it**: the ferret that owns the task; where that one ended for good, its lead, and so on up; for a pull request somebody follows, that ferret. An interactive lead is woken like any other, by a message from Ferretry's Board, never as the
+  owner. A ferret that ended by itself is started again for it, one that somebody stopped is not.
+- **One message for everything.** A new notice waits a minute for others of the same ferret.
+- **Told is not taken.** `fy notice take 41` says "I have it"; doing it (moving the task, pushing, merging) ends the notice by itself. A take lasts an hour: what is still true then is open and told again. `fy notice wait 41 --until 2h --why "…"` waits on purpose,
+  at most 24 hours. What only the owner can end is asked about again after a day. News (`once`) ends with one take. `fy notice ls` shows what waits for the caller and for the ferrets below it; a person sees everything.
+- **Who may take**: the ferret it waits for or was told to, those above it, and a person. Any other gets "no notice of yours".
+- **Not taken in time goes one step further** (`daemon/lib/notices/way-up.ts`). The time is `github.takeWithinMinutes` in `config/board.yaml` (10), counted from the delivery, for a ferret at work from the end of its turn, and never longer than two hours.
+  The steps: the same ferret once more; its lead, who reads which ferret did not take it; at the very end one row for the owner. A second message that would wake nobody is left out: a ferret that never got the first one, that is stopped, or whose account is
+  spent or signed out goes straight to its lead, and where nobody is left above, to the owner. News nobody reads ends there without the owner.
+- **The Warden says the step** (`packages/plugins/warden/daemon/lib/pull-notices.ts`): each minute it asks the Board whose time is over (`BoardApi.pullNotices`), looks at that ferret without asking a model, and the Board sends. What is left for the owner is a
+  row of its one item "Stuck work". **A Warden that is off, or did not ask for three minutes, stops nothing**: the Board takes the same steps by itself and keeps one item of its own, which closes when nothing is left or the Warden is back.
+- **At most six messages an hour** go to one ferret, all its notices in each. What is held back is open, its time has not begun, and it goes with the next free place.
+- **What was true before this machine began to look** is listed and told to nobody, so an update wakes no ferret about old tasks.
+- **Written first, then said.** The telling is in the file, with the id of its message, before the message goes out. A stop in between is repaired by the next beat (every 20 seconds): the same id is one message, and one that nobody has a record of is sent again.
+- **A damaged file** is never written over: the notices are then held in memory alone, with new numbers from 100,000 on, and are told as before.
+
 ### A done while the task waits for a slot
 
 In a full project the planner puts a task nobody works on into "waiting for a slot" (`stalled`, on its way back to `work`), and it may do that in the seconds

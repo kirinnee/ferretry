@@ -1187,7 +1187,13 @@ export const GithubFileSchema = z.strictObject({
 
 /** `config/board.yaml`: the GitHub watch, and the Work limits (`work-config.ts`: raising one is held for the owner). */
 export const BoardConfigSchema = z.strictObject({
-  github: z.strictObject({ watch: z.boolean().default(true) }).default({ watch: true }),
+  github: z
+    .strictObject({
+      watch: z.boolean().default(true),
+      /** How long a ferret at rest may leave a notice about a pull request untaken before it goes one step further. */
+      takeWithinMinutes: z.number().int().min(2).max(240).default(10),
+    })
+    .default({ watch: true, takeWithinMinutes: 10 }),
   /**
    * The folders a ferret's repository is registered from when its first task is made on the Unfiled board
    * (`~` is the home folder). A repository outside every one of them stays Unfiled.
