@@ -469,14 +469,14 @@ describe('a list whose names carry a geography', () => {
   it('should be read by a login that says an American region, and by no other', () => {
     for (const region of ['us-east-1', 'us-west-2']) should(read({ AWS_REGION: region })?.id).equal('bedrock');
     // Another region, the government's own, one kept in the secret store, or the profile's own that nobody read.
-    for (const env of [
+    const others: readonly (Record<string, string> | undefined)[] = [
       { AWS_REGION: 'eu-west-1' },
       { AWS_REGION: 'us-gov-west-1' },
       { AWS_REGION: '${secret:REGION}' },
       { AWS_PROFILE: 'acme' },
       undefined,
-    ])
-      should(read(env)).equal(undefined);
+    ];
+    for (const env of others) should(read(env)).equal(undefined);
   });
 
   it('should be read everywhere once its names are the owner’s own', () => {

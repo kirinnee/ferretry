@@ -714,8 +714,11 @@ when a stored list differs from the one before it.
 - **Mantle, Vertex regional and Azure Data Zone premiums** are not in the prices (`unverified:` says which).
 - **A browser tab older than this daemon cannot read its pricing view.** The view is strict and now carries
   `modelCatalogRates`; the hosted app deploys before any release does, so this is a stale tab — reload it.
-- **Bedrock ids are the US inference profiles** (`us.anthropic.…`). A login whose `AWS_REGION` is outside
-  the US needs the `eu.`, `au.`, `jp.` or `global.` ids, in `config/models/amazon-bedrock.yaml`.
+- **Bedrock ids are the US inference profiles** (`us.anthropic.…`), so the shipped list is read only by a login
+  whose own `AWS_REGION` is an American one. A login that says another region, or none (its AWS profile's region
+  counts then, and nobody reads that here), gets no list and no pinned names: Claude Code picks the names of its own
+  region. To offer a list there, write the `eu.`, `au.`, `jp.` or `global.` ids in
+  `config/models/amazon-bedrock.yaml`.
 
 ## Third-party ids in a model set
 

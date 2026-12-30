@@ -10,7 +10,9 @@
  */
 import { describe, expect, test } from 'bun:test';
 import {
+  findRawSecrets,
   HIDDEN_VALUE_TEXT,
+  looksLikeRawSecret,
   looksSecret,
   looksSecretShown,
   rawTextMayHold,
@@ -212,5 +214,36 @@ describe('valueMayHoldCredential (a parsed document, judged by its values)', () 
 
   test('a pointer and plain settings are not', () => {
     expect(valueMayHoldCredential({ env: { API_KEY: '${secret:FIXTURE_KEY}', LOG_LEVEL: 'debug' } })).toBe(false);
+  });
+});
+
+describe('the name of a cloud sign-in', () => {
+  const NAMES = [
+    'aws-profile:acme',
+    'aws-profile:default',
+    'aws-profile:AdministratorAccess-123456789012',
+    'gcloud-adc:/home/you/.config/gcloud/application_default_credentials.json',
+    'gcloud-adc:~/keys/service-account-7f3a9b.json',
+  ];
+
+  test('should be taken where a login names one, and nowhere else', () => {
+    for (const value of NAMES) {
+      expect(looksLikeRawSecret('cloudCredential', value)).toBe(false);
+      expect(findRawSecrets({ store: 'environment', cloudCredential: value })).toEqual([]);
+    }
+    expect(looksLikeRawSecret('credential', 'aws-profile:AdministratorAccess-123456789012')).toBe(true);
+    expect(looksLikeRawSecret('api_key', 'aws-profile:AdministratorAccess-123456789012')).toBe(true);
+  });
+
+  test('should still refuse a key put there: bare, behind the word, or with more behind the name', () => {
+    const random = 'q7Zp2Lw9Xc4Vb8Nm1Kd6Rt3Y';
+    for (const value of [
+      random,
+      `aws-profile:acme ${random}`.replace(' ', '/'),
+      `aws-profile:${'AKIA'}ABCDEFGHIJKLMNOP`,
+      `gcloud-adc:${random}`,
+      `aws-profile:${random.repeat(3)}`,
+    ])
+      expect(looksLikeRawSecret('cloudCredential', value)).toBe(true);
   });
 });

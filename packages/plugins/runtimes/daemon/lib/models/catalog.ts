@@ -57,11 +57,16 @@ export interface ModelCatalogSources {
  * region. One that says another region, or none (the AWS profile's own region counts then, which nobody reads here), gets no list: Claude
  * Code knows the names of its own region (https://code.claude.com/docs/en/amazon-bedrock). A list the owner wrote with other names stands.
  */
-function servesTheRegion(catalog: ModelCatalog, credential: CatalogLogin): boolean {
+function servesTheRegion(catalog: ModelCatalog, credential: CatalogLogin, harness: HarnessKind): boolean {
   const american = [...(catalog.claude?.models ?? []), ...(catalog.codex?.models ?? [])].some(model =>
     model.id.startsWith('us.'),
   );
-  return !american || /^us-(?!gov-)/u.test(credentialVariables(credential).AWS_REGION ?? '');
+  return (
+    !american ||
+    /^us-(?!gov-)/u.test(
+      credentialVariables({ ...credential, harness: credential.harness ?? harness }).AWS_REGION ?? '',
+    )
+  );
 }
 
 /**
@@ -80,7 +85,7 @@ export function loginModelCatalog(
 } {
   const id = loginModelCatalogId(credential, harness, sources.presets);
   const named = id === undefined ? undefined : sources.catalogs[id];
-  const catalog = named !== undefined && servesTheRegion(named, credential) ? named : undefined;
+  const catalog = named !== undefined && servesTheRegion(named, credential, harness) ? named : undefined;
   const preset =
     credential.store === 'environment' ? sources.presets.find(entry => entry.id === credential.preset) : undefined;
   const personOwned = new Set(Object.keys(preset?.halves[harness]?.env ?? {}));

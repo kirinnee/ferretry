@@ -1068,6 +1068,13 @@ A ferret started on a login launches with that login's environment, and an agent
 - **Not pinned in a file.** A project's own `.claude` settings win over the login's environment (see "A login's variables and a
   repository's own Claude settings"): the login's values are in the child's environment only, and the `launch-settings.json` the harness
   writes into the agent home carries no `env`.
+- **A Claude Code that runs on a provider is taken over as a login of variables.** Where the host's own settings send it
+  to Amazon Bedrock, a gateway or a key (recognised by the presets' own `detect` clues, never by a guess), the scan names it
+  ("Amazon Bedrock", "profile acme"; the profile's name only for a caller who may read a login's email) and the import makes
+  one `store: environment` login with that preset instead of sharing the terminal's sign-in. Such a login says **Not tried
+  yet**, never Ready, until a model answered a ferret on it or its Test passed (`state/logins/untried.json`, ids only), and
+  **Needs a key** where its provider takes one and the settings held none. An AWS profile is named, never read or copied. What
+  stands only in a person's shell files is not looked for: they enter it themselves.
 - **An import puts the host's own `env` here, as references.** The setup import moves a secret-looking value of a harness's own
   `env` into the Vault (create-only, "A key an import files"); Logins then adds the variable to the login that apply selected
   or created, as `${secret:NAME}`, through its own config write (`daemon/features/host-import`), so a `${secret:}` is resolved at

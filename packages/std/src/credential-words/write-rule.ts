@@ -95,6 +95,16 @@ export function knownShapeRanges(text: string): readonly { readonly start: numbe
  */
 const PLACE = /^(?:[a-z][a-z0-9+.-]*:\/\/|[/~.])/iu;
 
+/** The one setting that NAMES a cloud's own sign-in on this machine and never holds it. */
+const CLOUD_REFERENCE_KEY = 'cloudCredential';
+
+/**
+ * What stands there: `aws-profile:<name>` or `gcloud-adc:<file>`. A profile's name is often long and holds an account's number
+ * (`AdministratorAccess-123456789012`), so read as a value it looked random. Only under that very key, only the whole reference, and
+ * only after the known key shapes were tried on it. Linear: anchored, one fixed word, one bounded run.
+ */
+const CLOUD_REFERENCE = /^(?:aws-profile:[A-Za-z0-9_.+=,@-]{1,64}|gcloud-adc:~?\/[^\s$`"'\\]{1,480})$/u;
+
 /** One whitespace character. Linear: a single class, tested one window at a time. */
 const WHITESPACE = /\s/u;
 
@@ -163,6 +173,7 @@ function holdsWhitespace(text: string): boolean {
 export function looksLikeRawSecret(key: string | number | undefined, value: string): boolean {
   if (holdsKnownShape(value)) return true;
   if (typeof key !== 'string' || !endsInCredentialWord(key)) return false;
+  if (key === CLOUD_REFERENCE_KEY && value.length <= SCAN_WINDOW && CLOUD_REFERENCE.test(value)) return false;
   const whole = value.trim();
   // A shell reference is read for what it holds (shell-reference.ts): a pointer or an error message holds nothing, and a
   // default (`${X:-lit}`) holds its LITERAL, which is judged ALONE — a long plain NAME must not dilute it, and an empty

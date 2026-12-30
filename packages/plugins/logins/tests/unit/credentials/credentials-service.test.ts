@@ -1122,7 +1122,13 @@ describe('FleetCredentialsService — a login taken over that nothing answered o
         environment: {
           catalog: async () => ({ presets: [] }) as ProviderPresetCatalog,
           presets: async () => [
-            { id: 'zai-glm', label: 'Z.ai GLM', env: presetEnv, quota: { source: 'none', note: 'n' } } as never,
+            {
+              id: 'zai-glm',
+              label: 'Z.ai GLM',
+              env: presetEnv,
+              quota: { source: 'none', note: 'n' },
+              test: { kind: 'none', reason: 'n' },
+            } as never,
           ],
           secretNames: async () => new Set<string>(['ZAI_API_KEY']),
           test: async () => ({}) as never,
