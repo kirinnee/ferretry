@@ -540,6 +540,26 @@ describe('what is written on the target after the join is kept', () => {
     expect(await topicOfItem(arrived)).toBe(number(into));
   });
 
+  test('a target with no room for even one more tab gains none, says so, and the join and its Undo stand', async () => {
+    const full = Array.from({ length: 24 }, (_, index) => ({
+      id: `t${String(index)}`,
+      title: `Tab ${String(index)}`,
+      type: 'notes',
+      body: `Words of tab ${String(index)}.`,
+    }));
+    const into = await made('ferret-a', full);
+    const from = await made('ferret-a');
+    tick += 1;
+    const result = await topics.joinTopics('host', into, { from: [from] });
+    expect(result.tabs).toBe(0);
+    expect(result.notes.join(' ')).toContain('none was made');
+    expect(((await bodyOf(into)).tabs ?? []).map(tab => tab.id)).toEqual(full.map(tab => tab.id));
+    expect(await topics.topicEnd(number(from))).toBe(number(into));
+    tick += 1;
+    await topics.unjoinTopic('host', from);
+    expect(await stateOf(from)).toBe('open');
+  });
+
   test('words too big for one topic: one tab says where they are, no word is cut, and the joined topic is whole', async () => {
     const into = await made('ferret-a', [
       { id: 'big', title: 'Big', type: 'notes', body: 'y'.repeat(190_000) },
