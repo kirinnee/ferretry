@@ -527,7 +527,10 @@ describe('what is written on the target after the join is kept', () => {
   });
 
   test('words too big for one topic: one tab says where they are, no word is cut, and the joined topic is whole', async () => {
-    const into = await made('ferret-a', [{ id: 'big', title: 'Big', type: 'notes', body: 'y'.repeat(230_000) }]);
+    const into = await made('ferret-a', [
+      { id: 'big', title: 'Big', type: 'notes', body: 'y'.repeat(190_000) },
+      { id: 'more', title: 'More', type: 'notes', body: 'v'.repeat(40_000) },
+    ]);
     const from = await made('ferret-a', [
       { id: 'one', title: 'One', type: 'notes', body: 'z'.repeat(90_000) },
       { id: 'two', title: 'Two', type: 'notes', body: 'w'.repeat(90_000) },
@@ -538,11 +541,11 @@ describe('what is written on the target after the join is kept', () => {
     expect(result.tabs).toBe(1);
     expect(result.notes.join(' ')).toContain('did not fit as tabs');
     const tabs = (await bodyOf(into)).tabs ?? [];
-    expect(tabs.map(tab => tab.id)).toEqual(['big', `from-t${String(number(from))}`]);
+    expect(tabs.map(tab => tab.id)).toEqual(['big', 'more', `from-t${String(number(from))}`]);
     expect(tabs[1]?.body).toContain(`#T${String(number(from))}`);
     expect(await bodyOf(from)).toEqual(before);
     await topics.unjoinTopic('host', from);
-    expect((await bodyOf(into)).tabs?.map(tab => tab.id)).toEqual(['big']);
+    expect((await bodyOf(into)).tabs?.map(tab => tab.id)).toEqual(['big', 'more']);
   });
 });
 

@@ -680,8 +680,10 @@ export async function unjoinTopic(ctx: TopicsContext, by: string, ref: AskRef): 
   if (moved.word !== undefined && !unchanged)
     notes.push(`${text(target.id)} keeps the word it has now: it was changed after the join`);
   const tabsChanged = kept.length !== (body.tabs ?? []).length;
-  const { autonomy: _autonomy, ...rest } = body;
-  const document = { ...rest, tabs: kept, ...(wordNow === null ? {} : { autonomy: wordNow }) };
+  // The document keeps its own order of keys: a word put back stands where it stood.
+  const document: Record<string, unknown> = { ...body, tabs: kept };
+  if (wordNow === null) delete document.autonomy;
+  else document.autonomy = wordNow;
   const rewrite = tabsChanged || restore ? rewriteTarget(target, document, ferret ?? 'owner', now) : undefined;
   const itemsBack = await store.one<{ n: number }>({
     sql: `SELECT count(*) AS n FROM ask_objects WHERE topic_id = ? AND ask_id IN (SELECT value FROM json_each(?))`,
@@ -706,7 +708,7 @@ export async function unjoinTopic(ctx: TopicsContext, by: string, ref: AskRef): 
       {
         sql: `UPDATE asks SET state = ?, closed_at = ?, version = version + 1
               WHERE id = ? AND kind = 'topic' AND version = ? AND state = 'archived'`,
-        params: [moved.was, moved.was === 'open' ? now : (moved.closedAt ?? null), from.id, from.version],
+        params: [moved.was, moved.closedAt ?? null, from.id, from.version],
         expectChanges: 1,
       },
     ],
