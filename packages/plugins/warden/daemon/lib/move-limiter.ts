@@ -14,7 +14,7 @@ export const MOVES_PER_LOOK = 3;
 
 export class MoveLimiter {
   private placedTotal = 0;
-  private readonly onTarget = new Map<string, number>();
+  private readonly onLogin = new Map<string, number>();
   private readonly asked = new Set<string>();
 
   constructor(private readonly perLook: number = MOVES_PER_LOOK) {}
@@ -22,7 +22,7 @@ export class MoveLimiter {
   /** A new look: nothing placed yet, nobody asked. */
   begin(): void {
     this.placedTotal = 0;
-    this.onTarget.clear();
+    this.onLogin.clear();
     this.asked.clear();
   }
 
@@ -31,15 +31,15 @@ export class MoveLimiter {
     return this.placedTotal < this.perLook;
   }
 
-  /** How many ferrets this look already sent to the login behind `target` (its wrapper name). */
-  placed(target: string): number {
-    return this.onTarget.get(target) ?? 0;
+  /** How many ferrets this look already sent to `login` (its credential's id: a login can have several runtimes). */
+  placed(login: string): number {
+    return this.onLogin.get(login) ?? 0;
   }
 
-  /** A ferret moved to `target` in this look. */
-  take(target: string): void {
+  /** A ferret moved to `login` in this look. */
+  take(login: string): void {
     this.placedTotal += 1;
-    this.onTarget.set(target, this.placed(target) + 1);
+    this.onLogin.set(login, this.placed(login) + 1);
   }
 
   /**
