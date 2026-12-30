@@ -185,11 +185,14 @@ describe('looks alike: what is compared', () => {
   test('what somebody does with a thing is not what it is about', () => {
     expect(aboutOf('Please approve the new plan for the old sheds')).toEqual(['shed']);
     expect(looksAlike({ title: 'Approve it?', ask: 'x' }, { title: 'Approve it?', ask: 'x' })).toBe(false);
+    expect(looksAlike({ title: 'The shed', ask: '' }, { title: 'Approve it?', ask: 'the shed' })).toBe(false);
   });
 
   test('one word in common is a subject; the very same one word is the same thing', () => {
     expect(looksAlike({ title: 'The hedge', ask: '' }, { title: 'Hedge height', ask: '' })).toBe(false);
     expect(looksAlike({ title: 'The hedge', ask: '' }, { title: 'Check the hedges', ask: '' })).toBe(true);
+    expect(looksAlike({ title: 'Big hedge', ask: '' }, { title: 'Small hedge', ask: '' })).toBe(false);
+    expect(looksAlike({ title: 'Approve the hedge', ask: '' }, { title: 'Review the hedge', ask: '' })).toBe(false);
   });
 
   test('two that name other numbers are two things, whatever words they share', () => {

@@ -90,3 +90,69 @@ describe('what a new topic is compared with is read by an index', () => {
     expect(own + others).not.toMatch(/SCAN|TEMP B-TREE/u);
   });
 });
+
+describe('while a ferret’s topics or its agenda are off, nothing is compared', () => {
+  const PLACES = { topics: false, agenda: false };
+  const read: string[] = [];
+  const add = async (path: string, body: object) => {
+    read.length = 0;
+    const store = rig.store();
+    const watched = new Proxy(store, {
+      get: (target, key) => {
+        const value = Reflect.get(target, key) as unknown;
+        if (typeof value !== 'function') return value;
+        return key === 'rows'
+          ? async (statement: { sql: string }) => {
+              read.push(statement.sql);
+              return await target.rows(statement as never);
+            }
+          : value.bind(target);
+      },
+    });
+    const service = new TopicsService({
+      store: watched,
+      asks: rig.service(),
+      clock: { now: NOW },
+      publish: { changed: () => undefined },
+      activity: idle,
+    });
+    const on = (place: 'topics' | 'agenda') => async () => PLACES[place];
+    return await routeDispatcher(topicRoutes(service, undefined, true, undefined, on('agenda'), on('topics')))({
+      method: 'POST',
+      path,
+      headers: agentIn('f-near-9') as never,
+      body: JSON.stringify(body),
+    });
+  };
+  const compared = (): boolean => read.some(sql => sql === OTHER_TOPICS_SQL || sql.includes('LIMIT 50'));
+  const topic = { topic: { title: 'Orchard gate hinges', premise: 'Why it exists.', tabs: [] } };
+  const item = {
+    item: {
+      newTopic: 'Orchard gate hinges',
+      title: 'Oil for the hinges',
+      type: 'got-it',
+      overview: [{ label: 'Context', text: 'The gate of the orchard squeaks.' }],
+      now: 'Oiled.',
+      tabs: 'not-needed',
+      after: 'Nothing more.',
+    },
+  };
+
+  test('topics off: a topic is refused unread, an item makes none and looks at no topic', async () => {
+    expect((await create(agentIn('f-near-8'), 'Hinges of the orchard gate')).status).toBe(200);
+    Object.assign(PLACES, { topics: false, agenda: true });
+    expect((await add('/v1/topics', topic)).status).toBe(409);
+    expect(compared()).toBe(false);
+    expect((await add('/v1/agendas', item)).status).toBe(200);
+    expect(read).not.toContain(OTHER_TOPICS_SQL);
+    PLACES.topics = true;
+    expect((await add('/v1/topics', topic)).status).toBe(400);
+    expect(read).toContain(OTHER_TOPICS_SQL);
+  });
+
+  test('agenda off: an item is refused unread', async () => {
+    Object.assign(PLACES, { topics: true, agenda: false });
+    expect((await add('/v1/agendas', item)).status).toBe(409);
+    expect(compared()).toBe(false);
+  });
+});

@@ -76,24 +76,25 @@ const LIGHT = new Set(
     .map(stemOf),
 );
 
+const stemsOf = (text: string): readonly string[] => [...new Set(wordsOf(text).map(stemOf))];
+const within = (few: readonly string[], many: readonly string[]): boolean => few.every(word => many.includes(word));
+
 /** What a text is about: the stems of its meaningful words, the light ones left out. */
 export const aboutOf = (text: string): readonly string[] => [
-  ...new Set(
-    wordsOf(text)
-      .map(stemOf)
-      .filter(stem => stem.length > 1 && !LIGHT.has(stem)),
-  ),
+  ...stemsOf(text).filter(stem => stem.length > 1 && !LIGHT.has(stem)),
 ];
 
 /**
  * How much other things are about the same as this one, 0 to 1: of the words each title is about, the share the other one has too, in its
  * title or in the start of its ask, the two shares averaged. The words of the two asks are never compared with each other: they share a
- * way of speaking, not a thing. 0 with fewer than two words in common (unless both titles are about the very same word) and when both
+ * way of speaking, not a thing. 0 with fewer than two words in common (unless one title is the other with light words beside it: "The hedge"
+ * and "Check the hedges", never "Big hedge" and "Small hedge") and when both
  * titles name something (a number, a version, an id) and nothing the same: "Merge 51" and "Merge 52" are two things.
  * The words of this one are read once, however many it is compared with.
  */
 export function alikeTo(one: AlikeText): (other: AlikeText) => number {
   const mine = aboutOf(one.title);
+  const whole = stemsOf(one.title);
   const names = namesOf(one.title);
   const inOne = new Set([...mine, ...aboutOf(one.ask.slice(0, ALIKE_ASK_CHARS))]);
   return other => {
@@ -105,8 +106,11 @@ export function alikeTo(one: AlikeText): (other: AlikeText) => number {
     const inOther = new Set([...theirs, ...aboutOf(other.ask.slice(0, ALIKE_ASK_CHARS))]);
     const found = mine.filter(word => inOther.has(word));
     const foundBack = theirs.filter(word => inOne.has(word));
-    const same = mine.length === theirs.length && mine.every(word => theirs.includes(word));
-    if (!same && new Set([...found, ...foundBack]).size < ALIKE_SHARED) return 0;
+    if (new Set([...found, ...foundBack]).size < ALIKE_SHARED) {
+      const theirWhole = stemsOf(other.title);
+      const same = mine.length === theirs.length && within(mine, theirs);
+      if (!same || !(within(whole, theirWhole) || within(theirWhole, whole))) return 0;
+    }
     return (found.length / mine.length + foundBack.length / theirs.length) / 2;
   };
 }
