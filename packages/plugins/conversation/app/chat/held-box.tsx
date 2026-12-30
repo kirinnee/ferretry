@@ -71,7 +71,7 @@ export function HeldBoxPanel({ sendId }: { readonly sendId: string }) {
   return box?.under === sendId ? <TextInTheWay box={box} /> : null;
 }
 
-function TextInTheWay({ box, everyMs = LOOK_EVERY_MS }: { readonly box: HeldBox; readonly everyMs?: number }) {
+function TextInTheWay({ box }: { readonly box: HeldBox }) {
   const [text, setText] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | undefined>(undefined);
@@ -92,12 +92,12 @@ function TextInTheWay({ box, everyMs = LOOK_EVERY_MS }: { readonly box: HeldBox;
     void look();
     const timer = setInterval(() => {
       if (!held.current) void look();
-    }, everyMs);
+    }, LOOK_EVERY_MS);
     return () => {
       looks.current += 1;
       clearInterval(timer);
     };
-  }, [everyMs]);
+  }, []);
   if (text === undefined) return null;
   const press = async (action: 'submit' | 'clear'): Promise<void> => {
     // A ref, not the state: a second tap in the same frame reads the state from before the first.
