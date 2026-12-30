@@ -594,9 +594,14 @@ describe('the voice stream: when it sends, and when it must not', () => {
       await r.talk(4_000);
       expect(r.closes).toEqual([]);
       expect(r.sent).toHaveLength(1);
-      return { words: r.sent[0]?.message, samples: r.transcribed.at(-1) };
+      return { words: r.sent[0]?.message, samples: r.transcribed.at(-1) ?? 0 };
     };
-    expect(await heardBy(true)).toEqual(await heardBy(false));
+    const late = await heardBy(true);
+    const atOnce = await heardBy(false);
+    expect(late.words).toBe(atOnce.words);
+    // The second of voice is in both; where the pause behind it is cut depends on when it was looked at, to one step of the detector (32 ms).
+    expect(late.samples).toBeGreaterThan(16_000);
+    expect(Math.abs(late.samples - atOnce.samples)).toBeLessThan(512);
   });
 
   test('sound that waits for a codec that never comes is bounded: the stream ends with the sentence after more than two minutes', async () => {

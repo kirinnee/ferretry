@@ -55,7 +55,7 @@ const speak = (text: string): Call => ({ kind: 'speak', text, speaker: 0 });
 
 const hostOf = (parts: Partial<VoiceHostParts> = {}) =>
   new VoiceHost({ spawn: spawns, clock: fixedClock(), command: fake, ...parts });
-const open = (host: VoiceHost, program: 'reply' | 'speech' = 'reply') =>
+const open = (host: VoiceHost, program: 'reply' | 'speech' | 'google' = 'reply') =>
   host.channel<Call, Reply>(program, program === 'reply' ? 'reply voice' : 'speech engine');
 /** One channel in a host of its own; `end` ends the channel and then the host, so a test can watch the process go. */
 function thread(parts: Partial<VoiceHostParts> = {}) {
@@ -480,60 +480,79 @@ describe('deadlines', () => {
     },
   );
 
-  test('a call whose hearing needs the room of a voice that only rests: its sound codec does not keep the used program', async () => {
-    const GB = 1e9;
-    const clock = fixedClock();
-    const host = hostOf({ clock, idleMs: 5_000 });
-    const resting = open(host, 'reply');
-    const { pid: used } = await resting.call(speak('of the last call'));
-    const keeper = new RoomKeeper({
-      clock,
-      hostPid: () => host.pid,
-      programs: () => host.programs(),
-      settled: async () => await host.settled(),
-      // What the used program holds is only free once it is gone, whatever has left it.
-      room: async pid => ({
-        cores: 1,
-        hard: true,
-        ...(pid === used ? { bytes: 1.7 * GB, held: 0.9 * GB } : { bytes: 2.6 * GB }),
-      }),
-      end: () => undefined,
-      streams: () => 1,
-      giveWay: async () => {
-        await resting.terminate('pick');
-        return true;
-      },
-      log: { info: () => undefined },
-    });
-    keeper.opens(0);
-    // The person's first sound is there before the models are asked for.
-    let codecIn: number | undefined;
-    const codec = codecOverThread(
-      () => {
-        const channel = host.channel<Call, Reply>('opus', 'sound codec');
-        return {
-          call: async () => {
-            codecIn = (await channel.call(speak('a unit'))).pid;
-            return { id: 1, ok: true, kind: 'opus.decode', samples: new Uint8Array(0) };
-          },
-          terminate: async () => await channel.terminate(),
-          onEnd: () => undefined,
-        } as OpusThread;
-      },
-      'clean',
-      async () => await keeper.hearingAnswered(),
-    );
-    const heard = codec.decode([Uint8Array.of(1)]);
-    const loaded = await keeper.take('google');
-    const hearing = await open(host, 'speech').call(speak('hearing'));
-    loaded();
-    await heard;
-    expect(alive(used)).toBe(false);
-    expect(hearing.pid).not.toBe(used);
-    expect(codecIn).toBe(hearing.pid);
-    codec.close();
-    await host.terminate();
-  });
+  test.each(['before hearing is asked for', 'while the voice is leaving'])(
+    'after a fresh pick, hearing needs the room of a voice that only rests: the first sound comes %s, and its codec does not keep the used program',
+    async when => {
+      const GB = 1e9;
+      const clock = fixedClock();
+      const host = hostOf({ clock, idleMs: 5_000 });
+      const resting = open(host, 'reply');
+      const { pid: used } = await resting.call(speak('of the last call'));
+      const small = open(host, 'google');
+      let read = { bytes: 2.6 * GB, held: 0 };
+      const keeper = new RoomKeeper({
+        clock,
+        hostPid: () => host.pid,
+        programs: () => host.programs(),
+        settled: async () => await host.settled(),
+        // What the used program holds is only free once it is gone, whatever has left it.
+        room: async pid => ({
+          cores: 1,
+          hard: true,
+          ...(pid === used ? read : { bytes: 2.6 * GB }),
+        }),
+        end: () => undefined,
+        streams: () => 1,
+        giveWay: async () => {
+          const left = resting.terminate('pick');
+          if (when === 'while the voice is leaving') firstSound();
+          await left;
+          return true;
+        },
+        log: { info: () => undefined },
+      });
+      // The last call heard with the small Google.
+      (await keeper.take('google-small'))();
+      await small.call(speak('of the last call'));
+      read = { bytes: 1.7 * GB, held: 0.9 * GB };
+      let codecIn: number | undefined;
+      const codec = codecOverThread(
+        () => {
+          const channel = host.channel<Call, Reply>('opus', 'sound codec');
+          return {
+            call: async () => {
+              codecIn = (await channel.call(speak('a unit'))).pid;
+              return { id: 1, ok: true, kind: 'opus.decode', samples: new Uint8Array(0) };
+            },
+            terminate: async () => await channel.terminate(),
+            onEnd: () => undefined,
+          } as OpusThread;
+        },
+        'clean',
+        async () => await keeper.hearingAnswered(),
+      );
+      let heard: Promise<unknown> | undefined;
+      const firstSound = (): void => {
+        heard = codec.decode([Uint8Array.of(1)]);
+      };
+      // The larger one was picked: the small one is still on its way out when the call opens.
+      const old = small.terminate('pick');
+      keeper.opens(0);
+      if (when === 'before hearing is asked for') firstSound();
+      await old;
+      await Bun.sleep(20);
+      expect(codecIn).toBeUndefined();
+      const loaded = await keeper.take('google');
+      const hearing = await open(host, 'google').call(speak('hearing'));
+      loaded();
+      await heard;
+      expect(alive(used)).toBe(false);
+      expect(hearing.pid).not.toBe(used);
+      expect(codecIn).toBe(hearing.pid);
+      codec.close();
+      await host.terminate();
+    },
+  );
 
   test.each(['install', 'removed', 'stuck'] as const)(
     'a last engine let go for another reason (%s) leaves the host its idle time',

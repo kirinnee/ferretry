@@ -691,9 +691,9 @@ export class VoiceHost {
     return this.process?.pid;
   }
 
-  /** What it holds open now. */
+  /** What it holds open now; an engine that is on its way out is not there any more. */
   programs(): ReadonlySet<HostProgram> {
-    return new Set([...this.channels.values()].map(state => state.program));
+    return new Set([...this.channels.values()].filter(state => !state.wanted).map(state => state.program));
   }
 
   /** Ends the host that runs now, in order, and every model with it; the next use starts another. `forFerrets`: said to an Install under way. */
