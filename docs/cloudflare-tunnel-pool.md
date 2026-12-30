@@ -179,9 +179,12 @@ through the same injected fetch as the other hosted reads, so a suite never dial
 
 **What a device checks.** Choosing "Tunnel only" opens the tunnel's carrier address from that device first (4 s cap) and keeps
 the choice only if the socket opens; otherwise nothing changes, the page keeps the way it has, and the words say which side
-fails ("this device cannot open <name>: the computer may be off or asleep, or something on this device’s network may block the tunnel
-it"). A browser reports a missing name, a refused connection and a block alike (close code 1006, no reason), so the words do not
-claim a cause. A socket that opens is not a whole session: a session that then fails is the escape's to offer ("Back to Relay").
+fails ("this device cannot open <name>: something on this device’s network may block the tunnel" — the page is talking to
+the computer at that very moment, so only the network is left). A walk or an outage that cannot open it later says "this device
+cannot open <name>: the computer may be off or asleep, or something on this device’s network may block the tunnel", because then
+nobody knows which. A browser reports a missing name, a refused connection and a block alike (close code 1006, no reason), so the
+words do not claim a cause. A socket that opens is not a whole session: a session that then fails is the escape's to offer ("Back
+to Relay").
 
 ## Turning it off
 

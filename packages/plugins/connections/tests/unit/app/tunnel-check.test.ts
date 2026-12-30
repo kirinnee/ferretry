@@ -61,8 +61,7 @@ test('an address that is refused or has no such name fails at once, in the words
   const result = await checkTunnelFromHere(refused.deps, TUNNEL, DAEMON);
   expect(result).toEqual({
     ok: false,
-    reason:
-      'this device cannot open abc.tunnel.example: the computer may be off or asleep, or something on this device’s network may block the tunnel',
+    reason: 'this device cannot open abc.tunnel.example: something on this device’s network may block the tunnel',
   });
   const errored = world(socket => {
     socket.onerror?.();

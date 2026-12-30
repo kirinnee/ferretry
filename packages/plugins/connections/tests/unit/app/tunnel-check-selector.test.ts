@@ -10,7 +10,7 @@ import {
   TUNNEL_CHECKING,
 } from '../../../app/features/carrier/carrier-preference-selector.tsx';
 import type { CarrierSetting } from '../../../app/lib/carrier-preference.ts';
-import { type TunnelCheck, tunnelCannotOpen } from '../../../app/lib/tunnel-blocked.ts';
+import { type TunnelCheck, tunnelCheckCannotOpen } from '../../../app/lib/tunnel-blocked.ts';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -59,7 +59,7 @@ test('a tunnel this device can open is kept, after the check', async () => {
 });
 
 test('a tunnel this device cannot open is NOT kept: the way stays as it was, and the words say which side fails', async () => {
-  const { view, chosen } = await selector(async () => ({ ok: false, reason: tunnelCannotOpen(ADDRESS) }));
+  const { view, chosen } = await selector(async () => ({ ok: false, reason: tunnelCheckCannotOpen(ADDRESS) }));
 
   await choose(view, 'tunnel');
   await settle();

@@ -9,7 +9,7 @@
  */
 import type { BrowserSocket } from '../adapters/browser-relay-dial.ts';
 import { carrierSocketUrl } from '../carriers/router.ts';
-import { type TunnelCheck, tunnelCannotOpen } from './tunnel-blocked.ts';
+import { type TunnelCheck, tunnelCheckCannotOpen } from './tunnel-blocked.ts';
 import type { TunnelCarrier } from './tunnel-switch.ts';
 
 /** How long the tunnel is given to open: a filter that drops packets gives no event, so the check says when it stops waiting. */
@@ -46,7 +46,7 @@ export function checkTunnelFromHere(
       }
       resolve(result);
     };
-    const failed: TunnelCheck = { ok: false, reason: tunnelCannotOpen(tunnel.tunnelUrl) };
+    const failed: TunnelCheck = { ok: false, reason: tunnelCheckCannotOpen(tunnel.tunnelUrl) };
     let socket: BrowserSocket;
     try {
       socket = deps.openSocket(url);

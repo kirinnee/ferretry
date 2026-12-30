@@ -23,6 +23,13 @@ export const tunnelCannotOpen = (tunnelUrl: string): string =>
   `this device cannot open ${tunnelHost(tunnelUrl)}: the computer may be off or asleep, ` +
   'or something on this device’s network may block the tunnel';
 
+/**
+ * Said when the check from this device could not open the address. The page is talking to that computer at this very moment, so
+ * "off or asleep" is left out: only the network is left.
+ */
+export const tunnelCheckCannotOpen = (tunnelUrl: string): string =>
+  `this device cannot open ${tunnelHost(tunnelUrl)}: something on this device’s network may block the tunnel`;
+
 /** What a check from this device found, before "Tunnel only" is kept. */
 export type TunnelCheck = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
