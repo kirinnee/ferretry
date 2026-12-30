@@ -102,6 +102,29 @@ export class StructuredQuestionAttemptUnreadable extends StructuredQuestionAttem
   }
 }
 
+/**
+ * Words typed on the form's own row stand there unsent: no Escape was pressed, and the person is told so in words of their own,
+ * with the key that sends them (`how`: Enter on the row, Submit then Enter for several answers, or the whole form).
+ */
+export class StructuredQuestionAttemptWordsTyped extends StructuredQuestionAttemptUnreadable {
+  constructor(
+    message: string,
+    failure: StructuredQuestionDriveFailure,
+    readonly how: 'enter' | 'submit' | 'form' | 'differs',
+  ) {
+    super(message, failure);
+    this.name = 'StructuredQuestionAttemptWordsTyped';
+  }
+}
+
+/** Other words stand on the form's own row, so the answer was not typed: nothing was pressed and the question stays. */
+export class StructuredQuestionAttemptWordsStand extends StructuredQuestionAttemptUnreadable {
+  constructor(message: string, failure: StructuredQuestionDriveFailure) {
+    super(message, failure);
+    this.name = 'StructuredQuestionAttemptWordsStand';
+  }
+}
+
 /** The pane evidence retained with a failed answer. */
 export interface StructuredQuestionDiagnosticPane {
   /** The runner's reading of the visible frame: a turn is running. */
@@ -294,7 +317,8 @@ export class StructuredQuestionService {
       // An unreadable cursor is decided BEFORE a tabbed drive's pause: a form whose selected row cannot be read cannot be
       // resumed (a retry reads the same pane), so "resume" would be a false remedy. Whatever the drive had answered so far
       // stays on the pane and is reported with the refusal; no key, paste or Escape is sent.
-      if (failure.diagnostics.reason === 'cursor-missing') {
+      // A form that scrolls inside itself is refused the same way: no key and no Escape is typed into a form that cannot be read whole.
+      if (failure.diagnostics.reason === 'cursor-missing' || failure.diagnostics.reason === 'form-scrolls') {
         // Lizzette's rule: a selection that cannot be read is never typed into, and Escape is a key too. The question is
         // kept exactly as it is; the owner is told the form could not be read safely and to answer it at the terminal.
         await this.repository.retained(input.id, pending, answers, {
@@ -304,6 +328,36 @@ export class StructuredQuestionService {
         throw new StructuredQuestionAttemptUnreadable(
           `${failure.message}\n\nNothing was cancelled or released; the structured form remains bound. Pending question:\n${questionText}`,
           failure,
+        );
+      }
+      // Words typed on the form's own row are not given up by Escape: the program declines every question and puts them,
+      // unsent, into its own input line, where they hold back every later message to the ferret. So once own words may have
+      // been typed (any failure after the preflight), no Escape is pressed; the form stays open, the question stays pending.
+      if (failure.diagnostics.reason === 'other-words-standing') {
+        await this.repository.retained(input.id, pending, answers, {
+          failure,
+          ...('pane' in snapshot ? { snapshot: snapshot.pane } : { snapshotError: snapshot.error }),
+        });
+        throw new StructuredQuestionAttemptWordsStand(
+          `${failure.message}\n\nNothing was pressed and no Escape was sent; the form is still open.\nPending question:\n${questionText}`,
+          failure,
+        );
+      }
+      if (failure.diagnostics.wordsTyped === true && !(failure instanceof StructuredQuestionDrivePaused)) {
+        await this.repository.retained(input.id, pending, answers, {
+          failure,
+          ...('pane' in snapshot ? { snapshot: snapshot.pane } : { snapshotError: snapshot.error }),
+        });
+        throw new StructuredQuestionAttemptWordsTyped(
+          `${failure.message}\n\nWords were typed on the form, so Escape was not pressed: it would leave them unsent in the program's own input line, and every later message to the ferret would wait behind them. The form may still be open and the question may still be waiting; look at it in the terminal and answer it there.\nPending question:\n${questionText}`,
+          failure,
+          failure.diagnostics.reason === 'text-differs'
+            ? 'differs'
+            : pending.questions.length > 1
+              ? 'form'
+              : pending.questions[0]?.multiSelect === true
+                ? 'submit'
+                : 'enter',
         );
       }
       if (failure instanceof StructuredQuestionDrivePaused) {

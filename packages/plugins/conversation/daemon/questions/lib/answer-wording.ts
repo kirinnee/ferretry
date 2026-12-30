@@ -17,6 +17,23 @@ export const ANSWER_NOT_DELIVERED =
 export const FORM_UNREADABLE =
   "Couldn't read this question's form safely, so nothing was sent. Answer it at the terminal (the Console tab).";
 
+/**
+ * For words typed on the question's own row that could not be sent: they were typed, they still stand there, and Escape was
+ * not pressed (it would leave them in the program's input line, where every later message waits behind them).
+ */
+export function wordsLeftOnForm(how: 'enter' | 'submit' | 'form' | 'differs'): string {
+  // Other words on the row are not the person's: Enter there would send what they did not write, so it is never offered.
+  if (how === 'differs')
+    return 'The question shows other words than yours, so nothing was sent. Open the Console tab, look at them and correct them before you send.';
+  const typed = 'Your answer is typed in the question, but not sent.';
+  if (how === 'form') return `${typed} Open the Console tab and finish the form there.`;
+  return `${typed} Open the Console tab, check it, and ${how === 'submit' ? 'go to Submit and ' : ''}press Enter to send it, or change it there.`;
+}
+
+/** For other words standing on the question's own row, which this answer was not typed behind. */
+export const OTHER_WORDS_STAND =
+  'The question already holds other words, so this answer was not typed. Open the Console tab to send or change them.';
+
 /** For an earlier attempt that may have reached the form: answering again could answer something else. */
 export const ANSWER_MAY_HAVE_LANDED =
   'An earlier answer may already have reached this question. Check the Console tab before answering again.';

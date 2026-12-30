@@ -137,7 +137,7 @@ describe('the input boundary: a key goes only to the form it was meant for', () 
 
     it('accepts a long typed answer the pane cut with an ellipsis, and refuses a different one', () => {
       expect(refusal(claude('Deploy?', ['Yes', 'No', 'Ask the on-…'], 2), typed)).toBeUndefined();
-      expect(refusal(claude('Deploy?', ['Yes', 'No', 'Something else'], 2), typed)).toBe('unbound');
+      expect(refusal(claude('Deploy?', ['Yes', 'No', 'Something else'], 2), typed)).toBe('text-differs');
     });
 
     it('still refuses a permission prompt, a different row count, a changed other row and an unreadable cursor', () => {

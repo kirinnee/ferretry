@@ -10,6 +10,8 @@ import {
   showsOnlyKnownRows,
   surfaceStillShown,
   type TypedRow,
+  rowShowsOtherWords,
+  typedTextPending,
 } from './rendered-form.ts';
 
 /**
@@ -67,8 +69,11 @@ export type InputExpectation =
    */
   | { readonly kind: 'page'; readonly index: number; readonly typed?: string | undefined };
 
-/** Why an input was refused. Only `cursor-moved` can heal by itself (a redraw that has not arrived yet). */
-type InputRefusal = 'unbound' | 'cursor-missing' | 'cursor-moved';
+/**
+ * Why an input was refused. Only `cursor-moved` and `text-not-drawn` can heal by themselves (a redraw that has not arrived
+ * yet: the last arrow, or the words just pasted).
+ */
+type InputRefusal = 'unbound' | 'cursor-missing' | 'cursor-moved' | 'text-not-drawn' | 'text-differs';
 
 export interface InputRefusalDetail {
   readonly refusal: InputRefusal;
@@ -125,7 +130,27 @@ export function refuseInput(
       expect.typed === undefined
         ? boundQuestionIndex(screen, questions, heldAt) === expect.index
         : formHeaderShows(screen, question);
-    if (!shown || !named) return unbound('the form of the pending question');
+    if (!shown || !named) {
+      // Words just pasted that the form has not drawn yet are the same form seen a moment early, not another form.
+      if (named && expect.typed !== undefined && expect.surface !== undefined)
+        if (typedTextPending(screen, question, expect.surface, expect.typed))
+          return {
+            refusal: 'text-not-drawn',
+            message: 'the words typed on the form are not drawn on their row yet; nothing further was typed',
+          };
+      // The row shows words that are not a beginning of ours: somebody else's, so nothing of ours may be sent after them.
+      if (
+        named &&
+        expect.typed !== undefined &&
+        expect.surface !== undefined &&
+        rowShowsOtherWords(screen, expect.typed)
+      )
+        return {
+          refusal: 'text-differs',
+          message: 'the row shows other words than the ones typed on it; nothing further was typed',
+        };
+      return unbound('the form of the pending question');
+    }
   }
   if (frame === undefined || frame.cursors !== 1 || frame.cursor === undefined)
     return {

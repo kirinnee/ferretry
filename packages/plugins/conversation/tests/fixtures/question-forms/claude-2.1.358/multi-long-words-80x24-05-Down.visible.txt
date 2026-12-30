@@ -1,0 +1,24 @@
+● Done.
+
+✻ Baked for 0s · done 4:29 PM
+
+❯ Ask me number 3 now
+
+────────────────────────────────────────────────────────────────────────────────
+  Ask · Part 1
+
+  Which tools shall go into the shed?
+    1. [ ] Rake
+           The rake way
+    2. [ ] Spade
+           The spade way
+    3. [ ] Watering can
+           The watering can way
+    4. [✔] a dark red like the old barn behind the pond, but with a thin white
+           line around the edge and around both hinges, and please leave the
+           small iron latch as it is, for it was made by hand and nobody can
+           repair it
+  ❯    Submit
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel
+

@@ -1,0 +1,14 @@
+────────────────────────────────────────────────────────────────────────────────
+  Ask · Part 1
+
+  Which tools shall go into the shed?
+  ❯ 1. [ ] Rake
+           The rake way
+    2. [ ] Spade
+           The spade way
+  ↓ 3. [ ] Watering can
+           The watering can way
+       Submit
+  +1 more option
+  ↑/↓ to navigate · space to toggle · esc to cancel
+

@@ -1277,3 +1277,273 @@ describe('no numbered surface is a success, whole, cursorless or cropped (rv5)',
     }
   });
 });
+
+describe('one question, drawn the way Claude Code 2.1.358 draws it', () => {
+  /** Whole panes taken with made-up words (`fixtures/question-forms/claude-2.1.358`): the visible screen and the scrollback of one instant. */
+  const WHOLE = join(FIXTURES, 'claude-2.1.358');
+  const whole = (name: string): QuestionPaneState =>
+    frame(readFileSync(join(WHOLE, `${name}.visible.txt`), 'utf8'), {
+      history: readFileSync(join(WHOLE, `${name}.history.txt`), 'utf8'),
+    });
+  /** A whole pane with a change made to its words, the visible screen and the scrollback alike. */
+  const wholeWith = (name: string, change: (shown: string) => string): QuestionPaneState => {
+    const shown = whole(name);
+    return { ...shown, visible: change(shown.visible), history: change(shown.history) };
+  };
+  const gate: PendingQuestion = {
+    toolUseId: 'gate-1',
+    questions: [
+      {
+        header: 'Part 1',
+        question: 'Which colour shall the garden gate have after the winter?',
+        options: [{ label: 'Green' }, { label: 'Blue' }, { label: 'Leave it as it is' }],
+      },
+    ],
+  };
+  const shed: PendingQuestion = {
+    toolUseId: 'shed-1',
+    questions: [
+      {
+        header: 'Part 1',
+        question: 'Which tools shall go into the shed?',
+        multiSelect: true,
+        options: [{ label: 'Rake' }, { label: 'Spade' }, { label: 'Watering can' }],
+      },
+    ],
+  };
+  const done = frame('> ', { promptReady: true });
+
+  it('presses the chosen row: Enter where the cursor stands, Down and Enter for the next', async () => {
+    const first = new ScriptedPane([whole('one-single-80x24-00-asked'), done]);
+    should(await driver(first).drive(ID, gate, [{ kind: 'selection', labels: ['Green'] }])).deepEqual({
+      confirmedBy: 'prompt-ready',
+    });
+    should(first.keys).deepEqual(['Enter']);
+    const second = new ScriptedPane([whole('one-single-160x45-00-asked'), done]);
+    await driver(second).drive(ID, gate, [{ kind: 'selection', labels: ['Blue'] }]);
+    should(second.keys).deepEqual(['Down', 'Enter']);
+  });
+
+  it('ticks each wanted row with Space and ends on the Submit row', async () => {
+    const pane = new ScriptedPane([whole('one-multi-80x24-00-asked'), done]);
+    await driver(pane).drive(ID, shed, [{ kind: 'selection', labels: ['Rake', 'Watering can'] }]);
+    should(pane.keys).deepEqual(['Space', 'Down', 'Down', 'Space', 'Down', 'Down', 'Enter']);
+  });
+
+  it('types its own words on the `Type something else` row, then Enter', async () => {
+    const pane = new ScriptedPane([whole('one-single-80x24-00-asked'), done]);
+    await driver(pane).drive(ID, gate, [{ kind: 'other', text: 'a dark red, like the old barn' }]);
+    should(pane.keys).deepEqual(['Down', 'Down', 'Down', 'Enter']);
+    should(pane.pasted).deepEqual(['a dark red, like the old barn']);
+  });
+
+  it('reads own words an earlier try left on the row and types nothing behind them: it only confirms them', async () => {
+    const single = new ScriptedPane([whole('one-other-80x24-04-ladarkre'), done]);
+    await driver(single).drive(ID, gate, [{ kind: 'other', text: 'a dark red, like the old barn' }]);
+    should(single.keys).deepEqual(['Enter']);
+    should(single.pasted).deepEqual([]);
+    const several = new ScriptedPane([
+      wholeWith('multi-own-words-80x24-05-lasmalll', shown => shown.replace('[✔] Rake', '[ ] Rake')),
+      done,
+    ]);
+    await driver(several).drive(ID, shed, [{ kind: 'other', text: 'a small ladder' }]);
+    should(several.keys).deepEqual(['Down', 'Enter']);
+    should(several.pasted).deepEqual([]);
+  });
+
+  it('frees every option ticked before it types its own words: the words are the answer alone', async () => {
+    // Rake is ticked and the cursor stands on it: Space frees it, then down to the words row, the words, down to Submit.
+    const pane = new ScriptedPane([whole('one-multi-80x24-01-Enter'), done]);
+    await driver(pane).drive(ID, shed, [{ kind: 'other', text: 'a small ladder' }]);
+    should(pane.keys).deepEqual(['Space', 'Down', 'Down', 'Down', 'Down', 'Enter']);
+    should(pane.pasted).deepEqual(['a small ladder']);
+  });
+
+  it('confirms standing words only when their own box is the only one ticked', async () => {
+    const ladder = [{ kind: 'other', text: 'a small ladder' }] as const;
+    // Rake ticked beside the words: the answer is the words alone, so nothing is pressed, and it says which box.
+    const beside = new ScriptedPane([whole('multi-own-words-80x24-05-lasmalll')]);
+    const refused = await failureOf(driver(beside).drive(ID, shed, ladder));
+    should(refused.message).match(/Rake is ticked beside the words that stand on the form/u);
+    should(beside.keys).deepEqual([]);
+    // The box of the words empty: nothing is pressed either.
+    const empty = new ScriptedPane([
+      wholeWith('multi-own-words-80x24-05-lasmalll', shown =>
+        shown.replace('[✔] Rake', '[ ] Rake').replace('[✔] a small ladder', '[ ] a small ladder'),
+      ),
+    ]);
+    await failureOf(driver(empty).drive(ID, shed, ladder));
+    should(empty.keys).deepEqual([]);
+    // Only the words' own box ticked: down to Submit, Enter, and nothing typed again.
+    const only = new ScriptedPane([
+      wholeWith('multi-own-words-80x24-05-lasmalll', shown => shown.replace('[✔] Rake', '[ ] Rake')),
+      done,
+    ]);
+    await driver(only).drive(ID, shed, ladder);
+    should(only.keys).deepEqual(['Down', 'Enter']);
+    should(only.pasted).deepEqual([]);
+  });
+
+  it('takes standing words for the answer only when the row draws them whole: a row cut with three dots is none', async () => {
+    const cut = new ScriptedPane([
+      wholeWith('one-other-80x24-04-ladarkre', shown =>
+        shown.replace('a dark red, like the old barn', 'a dark red, like the…'),
+      ),
+    ]);
+    await failureOf(driver(cut).drive(ID, gate, [{ kind: 'other', text: 'a dark red, like the old barn, but cheap' }]));
+    should(cut.keys).deepEqual([]);
+    should(cut.pasted).deepEqual([]);
+    const same = new ScriptedPane([
+      wholeWith('one-other-80x24-04-ladarkre', shown => shown.replace('a dark red, like the old barn', 'wait…')),
+      done,
+    ]);
+    await driver(same).drive(ID, gate, [{ kind: 'other', text: 'wait…' }]);
+    should(same.keys).deepEqual(['Enter']);
+    const other = new ScriptedPane([
+      wholeWith('one-other-80x24-04-ladarkre', shown => shown.replace('a dark red, like the old barn', 'wait…')),
+    ]);
+    await failureOf(driver(other).drive(ID, gate, [{ kind: 'other', text: 'wait for me' }]));
+    should(other.keys).deepEqual([]);
+  });
+
+  it('stops a tabbed drive the moment its pane is too low for the form, saying so', async () => {
+    const three: PendingQuestion = {
+      toolUseId: 'three-1',
+      questions: [
+        gate.questions[0] as never,
+        {
+          header: 'Part 2',
+          question: 'Which tools shall go into the shed?',
+          multiSelect: true,
+          options: [{ label: 'Rake' }],
+        },
+        { header: 'Part 3', question: 'Which day suits you?', options: [{ label: 'Monday' }, { label: 'Friday' }] },
+      ],
+    };
+    const pane = new ScriptedPane([
+      whole('three-review-80x24-00-asked'),
+      whole('three-review-80x24-02-Enter'),
+      whole('three-back-80x14-00-asked'),
+    ]);
+    const stopped = await driver(pane)
+      .drive(ID, three, [
+        { kind: 'selection', labels: ['Blue'] },
+        { kind: 'selection', labels: ['Rake'] },
+        { kind: 'selection', labels: ['Monday'] },
+      ])
+      .catch((error: unknown) => error);
+    should((stopped as Error).message).match(/window is too low to show the whole question/u);
+    should(pane.keys.includes('Escape')).equal(false);
+  });
+
+  it('confirms standing words of 209 letters that break over lines: one Enter, nothing typed again', async () => {
+    const long =
+      'a dark red like the old barn behind the pond, but with a thin white line around the edge and around both hinges, ' +
+      'and please leave the small iron latch as it is, for it was made by hand and nobody can repair it';
+    const pane = new ScriptedPane([whole('one-long-words-80x24-04-ladarkre'), done]);
+    await driver(pane).drive(ID, gate, [{ kind: 'other', text: long }]);
+    should(pane.keys).deepEqual(['Enter']);
+    should(pane.pasted).deepEqual([]);
+    const shorter = new ScriptedPane([whole('one-long-words-80x24-04-ladarkre')]);
+    await failureOf(driver(shorter).drive(ID, gate, [{ kind: 'other', text: long.slice(0, -3) }]));
+    should(shorter.keys).deepEqual([]);
+  });
+
+  it('does not take other words standing on the row for the answer asked for', async () => {
+    const pane = new ScriptedPane([whole('one-other-80x24-04-ladarkre')]);
+    await should(driver(pane).drive(ID, gate, [{ kind: 'other', text: 'a pale grey' }])).be.rejected();
+    should(pane.keys).deepEqual([]);
+    should(pane.pasted).deepEqual([]);
+  });
+
+  it('says whether words were really pasted: only after a paste, and not when other words stand there', async () => {
+    const lost = new ScriptedPane([whole('one-single-80x24-00-asked')]);
+    const typed = await failureOf(
+      driver(lost).drive(ID, gate, [{ kind: 'other', text: 'a dark red, like the old barn' }]),
+    );
+    should(typed.diagnostics).match({ wordsTyped: true });
+    should(lost.pasted).deepEqual(['a dark red, like the old barn']);
+    const stand = new ScriptedPane([whole('one-other-80x24-04-ladarkre')]);
+    const refused = await failureOf(driver(stand).drive(ID, gate, [{ kind: 'other', text: 'a pale grey' }]));
+    should(refused.diagnostics).match({ phase: 'preflight', reason: 'other-words-standing' });
+    should(refused.diagnostics.wordsTyped).equal(undefined);
+    should(stand.keys).deepEqual([]);
+    should(stand.pasted).deepEqual([]);
+    const picked = new ScriptedPane([whole('one-single-80x24-00-asked')]);
+    const pickFailure = await failureOf(driver(picked).drive(ID, gate, [{ kind: 'selection', labels: ['Green'] }]));
+    should(pickFailure.diagnostics.wordsTyped).equal(undefined);
+  });
+
+  it('refuses a pane too low for the form, saying so, and types nothing', async () => {
+    for (const shown of ['multi-own-words-80x14-00-asked', 'multi-own-words-80x14-05-lasmalll']) {
+      const pane = new ScriptedPane([whole(shown)]);
+      const failure = await failureOf(driver(pane).drive(ID, shed, [{ kind: 'selection', labels: ['Rake'] }]));
+      should(failure.message).match(/window is too low to show the whole question/u);
+      should(failure.diagnostics).match({ phase: 'preflight', reason: 'form-scrolls' });
+      should(pane.keys).deepEqual([]);
+      should(pane.pasted).deepEqual([]);
+    }
+    const cancel = new ScriptedPane([whole('multi-own-words-80x14-00-asked')]);
+    await should(driver(cancel).cancel(ID, shed)).be.rejectedWith(/positively bound/u);
+    should(cancel.keys).deepEqual([]);
+  });
+
+  it('presses no Escape on a form that holds own words: it is no longer the stored question, so it is not released', async () => {
+    for (const shown of ['one-other-80x24-04-ladarkre', 'three-own-back-80x24-06-Left']) {
+      const pane = new ScriptedPane([whole(shown)]);
+      await should(driver(pane).cancel(ID, gate)).be.rejectedWith(/positively bound/u);
+      should(pane.keys).deepEqual([]);
+    }
+    const ticks = new ScriptedPane([whole('multi-own-words-80x24-05-lasmalll')]);
+    await should(driver(ticks).cancel(ID, shed)).be.rejectedWith(/positively bound/u);
+    should(ticks.keys).deepEqual([]);
+  });
+
+  it('presses Escape once on a form that is still the stored question, as before', async () => {
+    const pane = new ScriptedPane([whole('one-single-80x24-00-asked'), done]);
+    should((await driver(pane).cancel(ID, gate)).confirmedBy).equal('prompt-ready');
+    should(pane.keys).deepEqual(['Escape']);
+  });
+
+  it('presses no Enter on a last page that lists a part as `Not answered`: it goes back to that part instead', async () => {
+    const days: PendingQuestion = {
+      toolUseId: 'three-1',
+      questions: [
+        gate.questions[0] as never,
+        {
+          header: 'Part 2',
+          question: 'Which tools shall go into the shed?',
+          multiSelect: true,
+          options: [{ label: 'Rake' }],
+        },
+        { header: 'Part 3', question: 'Which day suits you?', options: [{ label: 'Monday' }, { label: 'Friday' }] },
+      ],
+    };
+    const pane = new ScriptedPane([whole('three-unanswered-80x24-04-Right')]);
+    await should(
+      driver(pane).drive(ID, days, [
+        { kind: 'selection', labels: ['Blue'] },
+        { kind: 'selection', labels: ['Rake'] },
+        { kind: 'selection', labels: ['Monday'] },
+      ]),
+    ).be.rejected();
+    should(pane.keys.includes('Enter')).equal(false);
+    should(pane.keys[0]).equal('Left');
+  });
+
+  it('sends nothing to a form that is not this question', async () => {
+    const pane = new ScriptedPane([whole('one-single-80x24-00-asked')]);
+    const other: PendingQuestion = {
+      toolUseId: 'x',
+      questions: [
+        {
+          header: 'Part 9',
+          question: 'Which colour shall the garden gate have after the winter?',
+          options: [{ label: 'Green' }, { label: 'Blue' }, { label: 'Leave it as it is' }],
+        },
+      ],
+    };
+    await should(driver(pane).drive(ID, other, [{ kind: 'selection', labels: ['Green'] }])).be.rejected();
+    should(pane.keys).deepEqual([]);
+  });
+});

@@ -93,6 +93,143 @@ describe('an Agenda answer, as the answers the question form is driven with', ()
   });
 });
 
+describe('an Agenda answer in the numbered lines the card makes of a form', () => {
+  const ONE: Question = {
+    ...FORM,
+    header: 'Part 1',
+    text: 'Which colour shall the gate have?',
+    options: [option('Green'), option('Blue')],
+    more: undefined,
+  };
+  const SEVERAL: Question = {
+    ...FORM,
+    header: 'Part 1',
+    text: 'Which colour shall the gate have?',
+    options: [option('Green'), option('Blue')],
+    more: [{ header: 'Part 2', text: 'Which tools?', options: [option('Rake'), option('Spade')], multiple: true }],
+  };
+
+  test('words alone beside a skipped field are the answer, and the numbered lines are never typed as words', () => {
+    expect(agendaAnswers(ONE, { text: '1. Part 1: (skipped)\n\na dark red like the old barn 390' })).toEqual({
+      ok: true,
+      answers: [{ kind: 'other', text: 'a dark red like the old barn 390' }],
+    });
+    expect(agendaAnswers(ONE, { text: '1. Part 1: (skipped)\n\nline one\nline two' })).toEqual({
+      ok: true,
+      answers: [{ kind: 'other', text: 'line one\nline two' }],
+    });
+  });
+
+  test('a pick is the pick, several picks and a skipped part are read by the exact lines', () => {
+    expect(agendaAnswers(ONE, { text: '1. Part 1: Blue' })).toEqual({
+      ok: true,
+      answers: [{ kind: 'selection', labels: ['Blue'] }],
+    });
+    expect(agendaAnswers(SEVERAL, { text: '1. Part 1: Blue\n2. Part 2: Rake, Spade' })).toEqual({
+      ok: true,
+      answers: [
+        { kind: 'selection', labels: ['Blue'] },
+        { kind: 'selection', labels: ['Rake', 'Spade'] },
+      ],
+    });
+    expect(agendaAnswers(SEVERAL, { text: '1. Part 1: Blue\n2. Part 2: (skipped)' })).toEqual({
+      ok: true,
+      answers: [
+        { kind: 'selection', labels: ['Blue'] },
+        { kind: 'other', text: 'skipped' },
+      ],
+    });
+  });
+
+  test('words beside a pick, or beside several parts, are refused with the reason and nothing is dropped', () => {
+    expect(agendaAnswers(ONE, { text: '1. Part 1: Blue\n\nbut a darker one' })).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining('a pick and your own words cannot both go'),
+    });
+    expect(agendaAnswers(SEVERAL, { text: '1. Part 1: Blue\n2. Part 2: Rake\n\nand a ladder' })).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining('several parts'),
+    });
+  });
+
+  test('a reply that only begins like those lines is still a reply: another name, a missing line, a line out of order', () => {
+    expect(agendaAnswers(ONE, { text: '1. Colour: Blue' })).toEqual({
+      ok: true,
+      answers: [{ kind: 'other', text: '1. Colour: Blue' }],
+    });
+    // A card makes every line, so a reply with one missing is not the card's: it is a numbered reply, read as such as before.
+    expect(agendaAnswers(SEVERAL, { text: '1. Part 1: Blue' })).toEqual({
+      ok: true,
+      answers: [
+        { kind: 'other', text: 'Part 1: Blue' },
+        { kind: 'other', text: 'skipped' },
+      ],
+    });
+    expect(agendaAnswers(SEVERAL, { text: '2. Part 2: Rake\n1. Part 1: Blue' })).toMatchObject({ ok: false });
+  });
+
+  test('three parts with picks, a pick-many whose label holds a comma, and a part left empty in the middle', () => {
+    expect(agendaAnswers(FORM, { text: '1. Mode: Fast\n2. Channels: A, B, Mail\n3. Why: (skipped)' })).toEqual({
+      ok: true,
+      answers: [
+        { kind: 'selection', labels: ['Fast'] },
+        { kind: 'selection', labels: ['A, B', 'Mail'] },
+        { kind: 'other', text: 'skipped' },
+      ],
+    });
+    expect(
+      agendaAnswers(FORM, { text: '1. Mode: Slow\n2. Channels: Mail, Page\n3. Why: because it is useful' }),
+    ).toEqual({
+      ok: true,
+      answers: [
+        { kind: 'selection', labels: ['Slow'] },
+        { kind: 'selection', labels: ['Mail', 'Page'] },
+        { kind: 'other', text: 'because it is useful' },
+      ],
+    });
+  });
+
+  test('a name that holds a colon is read by its whole text, not cut at its first colon', () => {
+    const colon: Question = { ...ONE, header: 'Part: one' };
+    expect(agendaAnswers(colon, { text: '1. Part: one: Green' })).toEqual({
+      ok: true,
+      answers: [{ kind: 'selection', labels: ['Green'] }],
+    });
+    expect(agendaAnswers(colon, { text: '1. Part: one: (skipped)\n\nmy own colour' })).toEqual({
+      ok: true,
+      answers: [{ kind: 'other', text: 'my own colour' }],
+    });
+  });
+
+  test('own words that merely begin with a number are the words, not lines of the card', () => {
+    expect(agendaAnswers(ONE, { text: '1. the first thing I want is a dark red' })).toEqual({
+      ok: true,
+      answers: [{ kind: 'other', text: '1. the first thing I want is a dark red' }],
+    });
+    expect(agendaAnswers(ONE, { text: '1. Part 1: Blue and more words on the same line\nthen another' })).toMatchObject(
+      {
+        ok: true,
+      },
+    );
+    // A second line that names another part is not the card's second line: the numbered reply is read as before, as words.
+    expect(agendaAnswers(SEVERAL, { text: '1. Part 1: Blue\n2. Part 3: Rake' })).toEqual({
+      ok: true,
+      answers: [
+        { kind: 'other', text: 'Part 1: Blue' },
+        { kind: 'other', text: 'Part 3: Rake' },
+      ],
+    });
+  });
+
+  test('a question with no header is named by its text without the closing mark', () => {
+    const plain: Question = { ...ONE, header: undefined };
+    expect(agendaAnswers(plain, { text: '1. Which colour shall the gate have: Green' })).toEqual({
+      ok: true,
+      answers: [{ kind: 'selection', labels: ['Green'] }],
+    });
+  });
+});
+
 describe('which owner acts carry the owner’s words for a form', () => {
   test('a clarification, a choice or a form’s values are typed; a dismissal, done, rejection and the like are not', () => {
     for (const effect of ['clarify', 'choose']) expect(carriesFormWords({ effect })).toBe(true);
