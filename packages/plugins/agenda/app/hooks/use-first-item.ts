@@ -6,6 +6,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { AskRow } from '../../contract/index.ts';
+import { ferretPass } from '../lib/ferret-pass.ts';
 import { arriving, askMayOpen, leaving, markOpenedByItself, markSpoken } from '../lib/first-item.ts';
 
 /** What a person does when they act on the page, as the browser says it. A scroll alone is not one: the chat scrolls itself as it draws. */
@@ -40,7 +41,8 @@ export function useFirstItem(options: {
   readonly open: (row: AskRow) => void;
 }): void {
   // A page that comes for a ferret that already had its word a moment ago is the same opening (the chat's page was drawn anew under an item).
-  const done = useRef(arriving(options.ferret));
+  // So is one that comes at the end of his way through this ferret's items: he had opened the item by its own address, with no chat under it.
+  const done = useRef(arriving(options.ferret) || ferretPass.of(options.ferret)?.ended === true);
   const born = useRef(performance.now());
   const touched = useRef(false);
   const latest = useRef(options);
@@ -70,6 +72,8 @@ export function useFirstItem(options: {
   // biome-ignore lint/correctness/useExhaustiveDependencies: `decide` reads the latest options by ref, so the listeners are set once
   useEffect(() => {
     const came = performance.now();
+    // He comes to this ferret anew: what he skipped the last time stands in the row again.
+    if (!done.current && latest.current.off !== true) ferretPass.again(latest.current.ferret);
     const act = (event: Event): void => {
       if (event.type === 'wheel' && performance.now() - came < ROLLING_ON_MS) return;
       touched.current = true;
@@ -78,7 +82,9 @@ export function useFirstItem(options: {
     const seen = (): void => decide();
     document.addEventListener('visibilitychange', seen);
     return () => {
-      leaving(latest.current.ferret, latest.current.stillHere);
+      const { ferret, stillHere } = latest.current;
+      leaving(ferret, stillHere);
+      if (!stillHere()) ferretPass.again(ferret);
       for (const name of ACTS) document.removeEventListener(name, act, { capture: true });
       document.removeEventListener('visibilitychange', seen);
     };

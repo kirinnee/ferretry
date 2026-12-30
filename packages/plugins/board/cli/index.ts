@@ -97,6 +97,8 @@ export default implementCli(manifest, {
       output,
       files: filesOf(extras),
       binary: BINARY,
+      ownFerret: own,
+      nowMs: () => context.clock?.nowMs(),
       ...(pluginOff === undefined
         ? {}
         : {

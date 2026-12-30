@@ -9,6 +9,7 @@ import { AgendaClientContext } from '../../lib/agenda-client-context.tsx';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { boardOf } from '../../lib/ask-answer.ts';
 import { ferretQuery } from '../../lib/ask-find.ts';
+import { ferretOrder } from '../../lib/ferret-order.ts';
 import { groupAsks } from '../../lib/group-asks.ts';
 import { countLabel } from '../../lib/places.ts';
 import { useFerretRows } from './ferret-rows.tsx';
@@ -40,6 +41,8 @@ export function FerretAgendaList({
       </p>
     );
   const groups = groupAsks(list.rows);
+  const daemon = runtime.connection.daemonId;
+  const refusals = runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon);
   // More pages wait behind what was read: every number is a floor, and the list ends in the way to the rest.
   const cut = typeof list.next === 'string';
   if (groups.length === 0)
@@ -55,7 +58,7 @@ export function FerretAgendaList({
           <h2 className="fy-asks__group-title">
             {group.title} <span className="fy-asks__count">{countLabel(group.rows.length, cut)}</span>
           </h2>
-          {draw(group.rows)}
+          {draw(ferretOrder(group.rows, refusals))}
         </section>
       ))}
       {cut && !list.held ? (

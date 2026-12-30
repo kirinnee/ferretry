@@ -24,6 +24,7 @@ import { useOptionalRouter } from '../router/router.tsx';
 import { daemonHomeHref } from '../router/routes.ts';
 import { usePluginOff } from './app-hooks.ts';
 import { isStandingPanel, panelKey, STANDING_PANEL } from './ferret-workspace-model.ts';
+import { usePageCovered } from './overlay-layers.tsx';
 
 /** A tiny observable, shaped for `useSyncExternalStore`. */
 class Signal<T> {
@@ -124,8 +125,9 @@ const offered = (event: PanelAsk): boolean => {
 };
 
 /**
- * The person pressed a topic's name in this ferret's chat: its Topic tab shows that topic, and the chat stays. `false` where no such tab can
- * be shown now (no page of that ferret on screen, or Topics is switched off): the caller then goes to the topic's own address.
+ * The person pressed a topic's name in this ferret's chat: its Topic tab shows that topic, and the chat (or the item laid over it) stays. `false`
+ * where no such tab can be shown now (no page of that ferret on screen, an item over its chat with no column beside it, or Topics is switched off): the caller
+ * then goes to the topic's own address.
  */
 export const showTopicHere = (at: {
   readonly daemon: string;
@@ -147,7 +149,8 @@ const TASKS_PANEL = { plugin: 'board', id: 'cards-of-ferret' } as const;
 
 /**
  * The person pressed a task: it opens as a tab of the side column beside the chat on screen, whichever ferret's chat that is, and the chat (or
- * the item laid over it) stays. `false` where there is no such column: a phone, a page that is no chat, Board switched off. The caller then goes
+ * the item laid over it) stays. `false` where there is no such column: a phone, a page that is no chat, an item over a chat whose
+ * column stands below it, Board switched off. The caller then goes
  * to {@link taskPageAddress}. `tab`: the tab of the task it opens on (`spec`); absent, or not there: the task's own choice.
  */
 export const showTaskHere = (at: {
@@ -243,6 +246,8 @@ export interface PanelRevealOptions {
   readonly enabled: boolean;
   /** The panel key (`browsers.browser`) now on screen, or undefined: seeing it clears its mark. */
   readonly shown: string | undefined;
+  /** Whether the panels stand in a column BESIDE the chat now: not on a phone, nor where a narrow window puts them below it. */
+  readonly besideChat: () => boolean;
   /** Brings the panel on screen and hands it the intent. */
   readonly onShow: (panel: PanelRef, intent: Pick<PanelIntent, 'action' | 'target'>) => void;
 }
@@ -258,12 +263,24 @@ export const ownTabOf = (
       `${panelKey(panel)}:${action === 'show-task' ? target.split('/')[0] : target}`;
 
 /** Takes the announcements for this workspace's ferret and acts on them. */
-export function usePanelReveal({ daemon, subject, panels, phone, enabled, shown, onShow }: PanelRevealOptions): void {
+export function usePanelReveal({
+  daemon,
+  subject,
+  panels,
+  phone,
+  enabled,
+  shown,
+  besideChat,
+  onShow,
+}: PanelRevealOptions): void {
+  const covered = usePageCovered();
   useEffect(() => {
     if (!enabled) return undefined;
     const sink = (event: PanelAsk): boolean => {
       if (event.daemon !== daemon) return false;
       const panel = panels.find(candidate => panelKey(candidate) === event.panel);
+      // Pressed in an item laid over this chat: with no column beside it the thing would open out of sight, under the item.
+      if (covered && !besideChat() && (isPressed(event) || event.action === 'show-topic')) return false;
       if (isPressed(event)) {
         // A phone has no column beside the chat: the thing is a page of its own there.
         if (panel === undefined || phone) return false;
@@ -286,7 +303,7 @@ export function usePanelReveal({ daemon, subject, panels, phone, enabled, shown,
     return () => {
       sinks.delete(sink);
     };
-  }, [enabled, daemon, subject, phone, panels, onShow]);
+  }, [enabled, daemon, subject, phone, covered, panels, besideChat, onShow]);
   // An address that names a topic opens it beside this chat, once for each visit of the address.
   const router = useOptionalRouter();
   const entry = router?.entryKey ?? '';
