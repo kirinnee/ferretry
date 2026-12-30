@@ -37,9 +37,9 @@ const TO_FERRET = [
   },
   {
     name: 'task',
-    path: '/d/ws/task/F9?',
-    words: 'Migrate the ledger import jobs',
-    token: '&F9',
+    path: '/d/ws/task/F101?lead=hadi&',
+    words: 'a dropped charge is money',
+    token: '&F101',
   },
 ] as const;
 /** The ferret of the thing is not on the machine's list (gone or archived): there is no box to put it in, so it is copied. */
@@ -125,9 +125,6 @@ describe('quote on every surface', () => {
           scene.open({ width, height: 900, scheme }, async (page, run) => {
             await run.goto(`${place.path}${look}`);
             await settled(page, { within: 30_000 });
-            console.log(
-              `PROBE page ${place.name} ${JSON.stringify((await page.locator('body').innerText()).slice(0, 700))}`,
-            );
             await mark(page, place.words, phone);
             // The ferret's name comes from the machine's list, which may arrive a moment after the words are marked: the button follows it.
             const label = await page

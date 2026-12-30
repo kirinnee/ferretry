@@ -2599,12 +2599,18 @@ export const answerFor = (request: TransportRequest): TransportAnswer | undefine
   if (direct !== undefined) return json(direct(request));
   const task = request.method === 'GET' ? BOARD_TASK_PATH.exec(request.path) : null;
   if (task !== null) {
+    const lead = new URLSearchParams(globalThis.location?.search ?? '').get('lead');
     const found = CARDS.find(entry => entry.id === task[1]);
     if (found !== undefined) return json({ card: found, laneSet });
     const row = BOARD_ROWS.find(entry => entry.id === task[1]);
     if (row !== undefined)
       return json({
-        card: { ...row, premise: 'Customers pay through this queue, so a dropped charge is money chased by hand.' },
+        card: {
+          ...row,
+          premise: 'Customers pay through this queue, so a dropped charge is money chased by hand.',
+          // `?lead=<id>`: the ferret the task is handed to (the row's own lead is not on the machine's list).
+          ...(lead === null ? {} : { owner: lead, assignee: lead }),
+        },
         laneSet,
       });
     return json({ code: 'not-found', error: 'no such card on the fake board' }, 404);
