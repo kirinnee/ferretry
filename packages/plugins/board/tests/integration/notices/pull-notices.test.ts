@@ -368,6 +368,21 @@ describe('a pull request nobody takes, with no Warden there', () => {
       expect(left).toHaveLength(beside ? 0 : 1);
     });
 
+  it('should say that nobody holds a pull request with no task and no ferret left: its old item stays open', async () => {
+    const w = world();
+    ended(w);
+    expect(w.notices.nobodyHolds()).toBe(false);
+    await w.notices.reconcile([
+      look({ follower: String(LEAD) }, [seen('owner-merge', 'head-1', { waitsFor: 'owner' })], 5),
+    ]);
+    await w.pass(1);
+    expect(w.left).toEqual([]);
+    expect(w.notices.nobodyHolds()).toBe(true);
+    await w.notices.reconcile([look({ follower: String(LEAD) }, [], 5)]);
+    await w.pass(1);
+    expect(w.notices.nobodyHolds()).toBe(false);
+  });
+
   it('should be one line for each of many, none of them lost', async () => {
     const w = world();
     ended(w);

@@ -55,7 +55,9 @@ export const fateOfRow = (row: SendRow): NoticeFate => {
   return { kind: 'waiting' };
 };
 
-export const noticesWiring = (needs: NoticesNeeds): Notices => {
+export const noticesWiring = (needs: NoticesNeeds): Notices & { readonly nobodyHolds: () => boolean } => {
+  /** Pull requests with no task and no ferret: only the owner can hear of them. */
+  const holds = { nobody: 0 };
   const { clock } = needs.kernel;
   const kept = new PullNoticesStore(needs.kernel.state, needs.file, () => clock.nowMs(), needs.diagnostics);
   const items = new PullNoticesAsks(needs.asks);
@@ -75,7 +77,7 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
       return undefined;
     }
   };
-  return new Notices({
+  const notices = new Notices({
     serial: needs.serial,
     read: async () => await kept.read(),
     keep: async file => await kept.keep(file),
@@ -123,6 +125,9 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
         over: needs.over,
         tell: async (ferret, text, key) => void (await needs.messages.send(ferret, text, key)),
         leave: needs.leave,
+        nobody: count => {
+          holds.nobody = count;
+        },
         warn: message => {
           // Said once while it stays so: the next beat asks again.
           if (message !== lastWarned) needs.diagnostics.warn(message);
@@ -136,4 +141,5 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
     now: () => clock.now() as string,
     bin: 'fy',
   });
+  return Object.assign(notices, { nobodyHolds: (): boolean => holds.nobody > 0 });
 };

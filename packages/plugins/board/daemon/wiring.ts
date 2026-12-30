@@ -723,6 +723,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     road: async words => await door.look('not-shown', words),
     leave: unread.put,
     over: unread.over,
+    itemsOn: () => !agendaOff(),
     nowMs: () => kernel.clock.nowMs(),
   });
   // Two tasks about one thing become one, and can be parted again.

@@ -51,6 +51,7 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
     task: boardTask({ id: 'F3' as TaskId, owner: 'f1', ...task }) as Task | undefined,
     now: at(11),
     end: 'waiting' as RoadEnd,
+    itemsOn: true,
   };
   const looks: RoadWord[][] = [];
   const left: string[] = [];
@@ -77,6 +78,7 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
           'something else',
         ].filter(mine),
       }),
+    itemsOn: () => held.itemsOn,
     nowMs: () => held.now,
     warn: message => void warned.push(message),
   };
@@ -120,15 +122,20 @@ describe('the road for a plan nobody shows', () => {
     expect(w.looks[0]?.map(word => word.key)).toEqual([`not-shown.A12.${String(ASKED)}`]);
   });
 
-  test('is settled once the question stands on an item, and not before', async () => {
-    const w = world([QUESTION]);
+  test('ten hidden plans, one look: Asks is read once, and nothing again for a word', async () => {
+    const asked = Array.from({ length: 10 }, (_, index) => ({ ...QUESTION, id: `A${String(200 + index)}` }));
+    const w = world(asked);
+    let reads = 0;
+    const { open } = w.ports.questions;
+    Object.assign(w.ports.questions, {
+      open: async () => {
+        reads += 1;
+        return await open();
+      },
+    });
     await w.rule.look();
-    const [word] = w.looks[0] ?? [];
-    expect(await word?.settled()).toBe(false);
-    w.held.questions = [{ ...QUESTION, stands: 'seen' }];
-    expect(await word?.settled()).toBe(true);
-    w.held.questions = [];
-    expect(await word?.settled()).toBe(true);
+    for (const word of w.looks[0] ?? []) expect(await word.settled()).toBe(false);
+    expect(reads).toBe(1);
   });
 
   test('seen on an item and out of sight again is another occasion, counted from then', async () => {
@@ -253,5 +260,32 @@ describe('the road for a plan nobody shows', () => {
     const w = world([QUESTION]);
     await w.rule.look();
     expect(w.over.at(-1)?.marks).not.toContain('something else');
+  });
+
+  test('a plan out of sight for more than an hour starts nobody: whoever runs hears it; a new one starts as before', async () => {
+    const w = world([QUESTION, { ...QUESTION, id: 'A13', askedAt: at(70) }]);
+    w.held.now = at(75);
+    await w.rule.look();
+    const [old, fresh] = w.looks[0] ?? [];
+    expect(old).toMatchObject({ key: `not-shown:A12:${String(ASKED)}`, startsNobody: true });
+    expect(fresh?.startsNobody).toBeUndefined();
+    expect(fresh?.forNobody).toBeUndefined();
+  });
+
+  test('many ended ferrets, each with an old plan: not one is started for it', async () => {
+    const asked = Array.from({ length: 20 }, (_, index) => ({ ...QUESTION, id: `A${String(100 + index)}` }));
+    const w = world(asked, OVER);
+    w.held.now = at(60 * 24 * 14);
+    await w.rule.look();
+    expect(w.looks[0]).toHaveLength(20);
+    expect(w.looks[0]?.every(word => word.startsNobody === true)).toBe(true);
+  });
+
+  test('the Agenda is off: nobody can show it on an item, so it goes to the task at once and no ferret is told', async () => {
+    const w = world([QUESTION]);
+    w.held.itemsOn = false;
+    w.held.now = at(0.5);
+    await w.rule.look();
+    expect(w.looks[0]?.[0]).toMatchObject({ forNobody: true });
   });
 });

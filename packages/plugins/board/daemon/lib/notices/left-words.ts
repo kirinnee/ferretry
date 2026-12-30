@@ -26,6 +26,8 @@ export interface LeftPorts {
   readonly look: (words: readonly RoadWord[]) => Promise<ReadonlyMap<string, RoadEnd>>;
   /** Ends every mark of a task that says one line of `mine` and nothing else, unless the task is in `still`. */
   readonly over: (mine: (line: string) => boolean, still: ReadonlySet<string>, why: string) => Promise<void>;
+  /** How many pull requests have no task and no ferret at all: only the owner can hear of them, and their old item stays open. */
+  readonly nobody?: (count: number) => void;
   /** Tells a ferret once for this key, with no start. */
   readonly tell: (ferret: string, text: string, key: string) => Promise<void>;
   readonly warn: (message: string) => void;
@@ -79,6 +81,7 @@ export const leaveOnTasks = async (
   ports: LeftPorts,
 ): Promise<boolean> => {
   let through = true;
+  let nobodyHolds = 0;
   const handed: RoadWord[] = [];
   const looked: RoadWord[] = [];
   const still = new Set<string>();
@@ -93,10 +96,12 @@ export const leaveOnTasks = async (
             through = false;
             ports.warn(`a pull request that names no task could not be told to its ferret yet: ${String(error)}`);
           }
-        else
+        else {
+          nobodyHolds += 1;
           ports.warn(
-            `a pull request (${line.name}) names no task and no ferret: nothing of the Board holds what is left about it`,
+            `a pull request (${line.name}) names no task and no ferret: its old item stays open for the owner`,
           );
+        }
         continue;
       }
       still.add(line.task);
@@ -118,6 +123,7 @@ export const leaveOnTasks = async (
       through = false;
       ports.warn(`a pull request that waits for a merge could not be told yet: ${String(error)}`);
     }
+  ports.nobody?.(nobodyHolds);
   try {
     await ports.over(line => isMerge(line) || (!isEarly && isNobody(line)), still, 'it is true no more');
   } catch (error) {

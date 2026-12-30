@@ -45,6 +45,8 @@ export type LeadStands =
 /** A turn that ended without showing it will not show it: the ferret has a moment to begin the next one, no more. */
 const RESTED_MS = 60_000;
 const WAIT_MS = 10 * 60_000;
+/** A plan out of sight for longer starts nobody: after an update, old ferrets with long chats are not started in one minute, unasked, for plans nobody may want. */
+const STALE_MS = 60 * 60_000;
 
 /**
  * Whether the road for a question nobody sees begins now. `hiddenSince`: since when nobody sees it; `lead` is missing while nobody can tell. A ferret that
@@ -106,6 +108,8 @@ export interface NotShownPorts {
   readonly leave: (task: TaskId, line: string, toRead: string, key: string) => Promise<void>;
   /** Ends every mark that says one of these lines and nothing else, on every task but these. */
   readonly over: (mine: (line: string) => boolean, still: ReadonlySet<string>, why: string) => Promise<void>;
+  /** Whether the Agenda is on: where it is off no ferret has an item to show a plan on, so none is told to. */
+  readonly itemsOn: () => boolean;
   readonly nowMs: () => number;
   readonly warn: (message: string) => void;
 }
@@ -158,7 +162,11 @@ export class NotShown {
     }
     if (question.stands === 'seen') return undefined;
     const hiddenSince = Math.max(question.askedAt, this.lastSeen.get(question.id) ?? 0);
-    if (!beginsFor(hiddenSince, await this.ports.lead(task.owner), this.ports.nowMs())) return undefined;
+    // With the Agenda off nobody can show it on an item: it goes to the task at once.
+    const forNobody = !this.ports.itemsOn();
+    if (!forNobody && !beginsFor(hiddenSince, await this.ports.lead(task.owner), this.ports.nowMs())) return undefined;
+    // Out of sight for long: whoever runs hears it, and nobody is started for it.
+    const stale = this.ports.nowMs() - hiddenSince > STALE_MS;
     // Every time it goes out of sight is an occasion of its own.
     const key = `not-shown:${question.id}:${String(hiddenSince)}`;
     return {
@@ -169,10 +177,9 @@ export class NotShown {
       what: `the owner cannot see the ${question.of} of ${formatTaskRef(task)} (version ${String(question.version)})`,
       line: secondWord(task, question),
       leadLine: async name => leadWord(task, question, name),
-      settled: async () => {
-        const now = (await this.ports.questions.open()).find(each => each.id === question.id)?.stands;
-        return now !== 'alone' && now !== 'rests';
-      },
+      ...(forNobody ? { forNobody: true as const } : stale ? { startsNobody: true as const } : {}),
+      // A word is made only for a hidden question, and the road runs right after this look: nothing is read again for it.
+      settled: async () => false,
       leave: async () => await this.ports.leave(task.id, leftLine(question), leftText(question), key),
     };
   }
