@@ -4060,6 +4060,15 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
     should(recorded.moves).have.length(1);
   });
 
+  it('should take the full minute the screen shows for the reset the transcript names to the second: one limit, one wait', async () => {
+    const { recorded, sweep } = atWork();
+    await sweep(NOW, config(), full(RESET + 35_000));
+
+    await sweep(at(5), config(), full(RESET));
+
+    should(recorded.stoppedFor).deepEqual(['s1']);
+  });
+
   for (const [name, began, looks, back, first, second] of [
     ['it worked on for a while, though the reset is the same (credit was added)', 0, [2, 4, 6, 12], 13, RESET, RESET],
     ['it was found at work once, a while ago', 0, [2], 13, RESET, RESET],
