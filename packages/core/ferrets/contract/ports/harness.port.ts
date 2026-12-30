@@ -28,6 +28,9 @@ import type {
  */
 export type HarnessRefusal = { readonly refused: RefusalCode | 'no_pane' | 'plugin_unavailable' };
 
+/** Why a stop was not pressed: a {@link HarnessRefusal}, or the pane is there and its screen kept moving under the key (`pane_moved`). */
+export type HarnessStopRefusal = HarnessRefusal | { readonly refused: 'pane_moved' };
+
 /**
  * Why a delivery or queue typed NOTHING of the message, CLOSED, so the same message may go again (today's
  * `SendPaneNotReady`, `SendComposerOccupied` and `SendComposerUnreadable`): every {@link HarnessRefusal}, a pane that never
@@ -191,12 +194,13 @@ export interface FerretHarness {
    * `C-c`, which quits an idle Codex), pressed by the runner's `stopTurn` only under {@link shouldPressStopKey}: at a
    * pane that shows active work, or an interactive ferret whose harness's key is harmless when idle. Refused
    * `plugin_unavailable` when the harness names no stop or the runner cannot stop a turn; `no_pane` when the ferret has
-   * no live pane, or a pane that changed between the read and the press (nothing pressed); a hold as its `RefusalCode`,
+   * no live pane, or another one by the time of the press; `pane_moved` when its screen kept moving under the key for
+   * about a second (nothing pressed, it may be asked again); a hold as its `RefusalCode`,
    * pressing nothing. The caller owns the refusals only it can make, and makes them BEFORE this is called (today's
    * `interruptLocked`): a session whose last stop was never confirmed (`kill_failed`, the session layer's status), a
    * pending structured question (a stop would answer it by accident), and a session with no running turn.
    */
-  interrupt(options?: HarnessInterruptOptions): Promise<Result<HarnessInterrupted, HarnessRefusal>>;
+  interrupt(options?: HarnessInterruptOptions): Promise<Result<HarnessInterrupted, HarnessStopRefusal>>;
   /**
    * Additive (send path): ONE read of the ferret's pane for a send (the runner's `observe`). Reads only. `no_pane` when
    * the ferret has no live pane or nothing could be read; `plugin_unavailable` when the runner cannot observe.
@@ -227,7 +231,7 @@ export interface FerretHarness {
    * runner cannot. The pane read is `undefined` when it could not be read. The caller reads the pane first and presses
    * only for a send-now that is busy with a pane it proved free of a prompt and of a pending question.
    */
-  stopActive?(): Promise<Result<RunnerPaneObservation | undefined, HarnessRefusal>>;
+  stopActive?(): Promise<Result<RunnerPaneObservation | undefined, HarnessStopRefusal>>;
   /**
    * Additive (send path, attachments): hands files to THIS ferret by writing them into its own session folder's
    * `attachments/` folder (made `0700`; each file `0600`, published through a temporary name), the one place an agent

@@ -139,6 +139,7 @@ export function subject(
               record: act => acts.push(act),
             }),
             sleep: async ms => server.advance(ms),
+            nowMs: () => server.nowMs,
           },
   });
   // This fixture is a persisted Claude pane; establish its registered key before any operation.

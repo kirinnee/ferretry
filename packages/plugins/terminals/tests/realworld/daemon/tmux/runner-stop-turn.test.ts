@@ -80,6 +80,7 @@ async function workingPane(rows: number, program: string): Promise<{ runner: Tmu
         record: () => {},
       }),
       sleep: async ms => await Bun.sleep(ms),
+      nowMs: () => performance.now(),
     },
   });
   return { runner, handle };

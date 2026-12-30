@@ -460,6 +460,51 @@ describe('#23 pane-queue: a queued message is typed only through kernel.act and 
     ).toBe(true);
   });
 
+  /** Whether this write submits the message: Enter, or the send-now chord. */
+  const submits = (write: readonly string[]): boolean => write.at(-1) === 'Enter' || write.at(-1) === 'C-s';
+  for (const [what, options] of [
+    ['Enter', undefined],
+    ['the send-now chord', { sendNow: ['C-x', 'C-s'] }],
+  ] as const)
+    it(`a new line of the answer that comes in under ${what} only delays it: the message goes, once`, async () => {
+      const world = subject();
+      world.server.working = true;
+      let refusals = 0;
+      let sent = 0;
+      world.beforeGuard(write => {
+        if (!submits(write)) return;
+        if (refusals === 3) sent += 1;
+        else {
+          refusals += 1;
+          world.server.transcript = `${world.server.transcript}\nmore output`;
+        }
+      });
+
+      await world.runner.queue(world.handle, 'go on', undefined, options);
+
+      expect([refusals, sent]).toEqual([3, 1]);
+      expect(world.server.calls.filter(call => call.includes('-l'))).toHaveLength(1);
+    });
+
+  it('a person’s words that join the message while its key is held back get no key, and a screen that never holds still none either', async () => {
+    for (const joined of [true, false]) {
+      const world = subject();
+      world.server.working = true;
+      let tries = 0;
+      world.beforeGuard(write => {
+        if (!submits(write)) return;
+        tries += 1;
+        world.server.transcript = `${world.server.transcript}\nmore output`;
+        if (joined) world.server.composer = 'go on and my own words';
+      });
+
+      expect(await failureOf(world.runner.queue(world.handle, 'go on'))).toEqual({ kind: 'unconfirmed', stranded: false });
+      expect(tries).toBe(joined ? 1 : 13);
+      expect(world.server.calls.some(submits)).toBe(false);
+      expect(world.server.submitted).toEqual([]);
+    }
+  });
+
   it('#23 pane-queue: a held target types nothing, and the refusal quotes nothing of the message', async () => {
     const { runner, server, acts, handle, hold } = subject();
     hold();
@@ -807,16 +852,14 @@ describe('harness-refusals: each refusal kind at the tmux runner itself, with no
 describe('harness-refusals: stopTurn answers a failure before the press as not_ready/exited, with nothing pressed', () => {
   const pressed = (world: ReturnType<typeof subject>) => world.server.calls.filter(call => call[0] === 'send-keys');
 
-  for (const change of ['foreground', 'pid', 'owner', 'redraw'] as const) {
-    it(`harness-refusals a pane whose ${change === 'redraw' ? 'cursor row' : change} changed between the read and the press is not_ready/exited, and no key reaches it`, async () => {
+  for (const change of ['foreground', 'pid', 'owner'] as const) {
+    it(`harness-refusals a pane whose ${change} changed between the read and the press is not_ready/exited, and no key reaches it`, async () => {
       const world = subject();
       world.server.working = true;
       world.beforeGuard(() => {
         if (change === 'foreground') world.replace({ command: 'shell' });
         if (change === 'pid') world.replace({ pid: 9999 });
         if (change === 'owner') world.replace({ session: 'fy-webterm-person' });
-        // A working pane streaming output: its cursor row moves under the press, and the server guard refuses it.
-        if (change === 'redraw') world.server.transcript = `${world.server.transcript}\nmore output`;
       });
 
       expect(await failureOf(world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: true }))).toEqual({
@@ -827,6 +870,96 @@ describe('harness-refusals: stopTurn answers a failure before the press as not_r
       expect(world.guards).toHaveLength(1);
     });
   }
+
+  /** A working pane that writes on: `times` presses find a new line under them, and `then` happens with the last of those. */
+  const streaming = (world: ReturnType<typeof subject>, times: number, then?: () => void): void => {
+    world.server.working = true;
+    let lines = 0;
+    world.beforeGuard(() => {
+      if (lines === times) return;
+      lines += 1;
+      world.server.transcript = `${world.server.transcript}\nmore output`;
+      if (lines === times) then?.();
+    });
+  };
+
+  it('a new line of the answer that comes in under the stop key only delays it: the pane is read anew, and one key is pressed', async () => {
+    const world = subject();
+    streaming(world, 3);
+
+    expect(await world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: false })).toMatchObject({ pressed: true });
+    expect(pressed(world).map(call => call.at(-1))).toEqual(['Escape']);
+    expect(world.guards).toHaveLength(4);
+  });
+
+  it('a send-now’s stop looks again in the same way', async () => {
+    const world = subject();
+    streaming(world, 3);
+
+    await world.runner.stopActiveTurn(world.handle, { key: 'Escape', whenIdle: false });
+    expect(pressed(world).map(call => call.at(-1))).toEqual(['Escape']);
+  });
+
+  it('a screen that never holds still is given up on after about a second: busy, never a gone pane, and nothing pressed', async () => {
+    const world = subject();
+    streaming(world, Number.POSITIVE_INFINITY);
+
+    expect(await failureOf(world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: true }))).toEqual({
+      kind: 'not_ready',
+      why: 'busy',
+    });
+    expect(pressed(world)).toEqual([]);
+    expect(world.server.nowMs).toBeGreaterThanOrEqual(1_000);
+    expect(world.server.nowMs).toBeLessThan(1_100);
+  });
+
+  it('each new look is judged by the whole rule: a question, a finished turn or another pane that came meanwhile gets no key', async () => {
+    const question = subject();
+    streaming(question, 1, () => {
+      question.server.modal = 'Which colour?\n❯ 1. Red\n  2. Blue\nEnter to select · Tab/Arrow keys to navigate · Esc to cancel';
+      question.server.modalReplacesComposer = true;
+    });
+    expect(await question.runner.stopTurn(question.handle, { key: 'Escape', whenIdle: true })).toMatchObject({
+      pressed: false,
+      questionOpen: true,
+    });
+    const finished = subject();
+    streaming(finished, 1, () => {
+      finished.server.working = false;
+    });
+    expect(await finished.runner.stopTurn(finished.handle, { key: 'Escape', whenIdle: false })).toEqual({
+      pressed: false,
+      working: false,
+    });
+    const other = subject();
+    streaming(other, 1);
+    let reads = 0;
+    other.beforeGuard(() => {
+      reads += 1;
+      if (reads === 1) other.server.transcript = `${other.server.transcript}\nmore output`;
+      else other.replace({ pid: 9999 });
+    });
+    expect(await failureOf(other.runner.stopTurn(other.handle, { key: 'Escape', whenIdle: true }))).toEqual({
+      kind: 'not_ready',
+      why: 'exited',
+    });
+    for (const world of [question, finished, other]) expect(pressed(world)).toEqual([]);
+  });
+
+  it('a key tmux failed on, without saying that it sent none, is never tried again', async () => {
+    const world = subject();
+    world.server.working = true;
+    const real = world.server.execute.bind(world.server);
+    let tried = 0;
+    world.server.execute = async (argv, stdin) => {
+      if (argv[0] !== 'send-keys') return await real(argv, stdin);
+      tried += 1;
+      return { code: 1, stdout: '', stderr: 'lost server' };
+    };
+
+    await expect(world.runner.stopTurn(world.handle, { key: 'Escape', whenIdle: false })).rejects.toThrow('lost server');
+    expect(tried).toBe(1);
+  });
 
   it('harness-refusals a pane replaced before the press is refused by the binding itself, before the server guard', async () => {
     const world = subject();

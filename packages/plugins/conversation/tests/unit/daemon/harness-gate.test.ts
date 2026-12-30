@@ -34,6 +34,7 @@ describe('the harness gate is OPEN, and the mapping it opened on cannot drift fr
 
     for (const line of [
       "export type HarnessRefusal = { readonly refused: RefusalCode | 'no_pane' | 'plugin_unavailable' };",
+      "export type HarnessStopRefusal = HarnessRefusal | { readonly refused: 'pane_moved' };",
       [
         'export type HarnessDeliveryRefusal =',
         '  | HarnessRefusal',
@@ -58,7 +59,7 @@ describe('the harness gate is OPEN, and the mapping it opened on cannot drift fr
       ].join('\n'),
       '  deliver(delivery: HarnessPaneDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>>;',
       '  queue(text: string, options?: HarnessQueueOptions): Promise<Result<QueueOutcome, HarnessDeliveryFailure>>;',
-      '  interrupt(options?: HarnessInterruptOptions): Promise<Result<HarnessInterrupted, HarnessRefusal>>;',
+      '  interrupt(options?: HarnessInterruptOptions): Promise<Result<HarnessInterrupted, HarnessStopRefusal>>;',
     ])
       expect(port).toContain(line);
     expect(kinds).toContain("export type DeliveryOutcome = 'turn-started' | 'handled-local';");

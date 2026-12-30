@@ -19,6 +19,7 @@ import {
   type HarnessPaneDelivery,
   type HarnessQueueOptions,
   type HarnessRefusal,
+  type HarnessStopRefusal,
   type QueueOutcome,
   type Runner,
   type RunnerComposerCleared,
@@ -211,6 +212,14 @@ export async function openReading(
   }
   requireMayTouch(caller, ferret);
   return transcriptMembers(() => registry.get(ferret), ports, ferret);
+}
+
+/** Why a stop pressed nothing, or `undefined` for a failure nobody could classify. */
+function stopRefusal(error: unknown): HarnessStopRefusal | undefined {
+  const failure = runnerDeliveryFailure(error);
+  if (failure?.kind === 'held') return { refused: failure.code };
+  if (failure?.kind !== 'not_ready' || failure.why === 'dialog') return undefined;
+  return { refused: failure.why === 'exited' ? 'no_pane' : 'pane_moved' };
 }
 
 /**
@@ -413,7 +422,7 @@ export async function openHarness(
       if (queued.ok) ports.delivered?.(ferret, text);
       return queued;
     },
-    interrupt: async (options): Promise<Result<HarnessInterrupted, HarnessRefusal>> => {
+    interrupt: async (options): Promise<Result<HarnessInterrupted, HarnessStopRefusal>> => {
       const found = pane();
       if (!found.ok) return found;
       const { handle, runner } = found.value;
@@ -438,9 +447,8 @@ export async function openHarness(
           ),
         );
       } catch (error) {
-        const failure = runnerDeliveryFailure(error);
-        if (failure?.kind === 'held') return err({ refused: failure.code });
-        if (failure?.kind === 'not_ready' && failure.why === 'exited') return err({ refused: 'no_pane' });
+        const refusal = stopRefusal(error);
+        if (refusal !== undefined) return err(refusal);
         throw error;
       }
     },
@@ -486,7 +494,7 @@ export async function openHarness(
       if (submit === undefined) return err({ refused: 'plugin_unavailable' });
       return await written(async () => await submit(handle, text, strict, ferret));
     },
-    stopActive: async (): Promise<Result<RunnerPaneObservation | undefined, HarnessRefusal>> => {
+    stopActive: async (): Promise<Result<RunnerPaneObservation | undefined, HarnessStopRefusal>> => {
       const found = pane();
       if (!found.ok) return found;
       const { handle, runner } = found.value;
@@ -500,9 +508,8 @@ export async function openHarness(
       try {
         return ok(await stopActive(handle, { key: stop.key, whenIdle: false }, ferret));
       } catch (error) {
-        const failure = runnerDeliveryFailure(error);
-        if (failure?.kind === 'held') return err({ refused: failure.code });
-        if (failure?.kind === 'not_ready' && failure.why === 'exited') return err({ refused: 'no_pane' });
+        const refusal = stopRefusal(error);
+        if (refusal !== undefined) return err(refusal);
         throw error;
       }
     },
