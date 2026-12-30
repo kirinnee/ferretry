@@ -727,6 +727,32 @@ describe('the sign-in card: the Save question', () => {
     expect(held.at(-1)?.settled).toBe('Nothing was saved.');
   });
 
+  for (const [button, choice] of [
+    ['[data-sign-in-not-now]', 'not_now'],
+    ['[data-sign-in-save-button]', 'save'],
+  ] as const)
+    it(`should take the question and both buttons away the moment the answer ("${choice}") is taken, and keep only what came of it`, async () => {
+      const { root, calls, done } = await card(saving({}), {
+        answer: route =>
+          route === SAVE_ROUTE ? { saved: choice === 'save', sentence: 'What came of it.' } : undefined,
+      });
+      await click(q(root, button));
+      await settle();
+      expect(calls.some(call => call.route === SAVE_ROUTE)).toBe(true);
+      expect(done).toEqual(['done']);
+      expect(has(root, '[data-sign-in-save]')).toBe(false);
+      expect(has(root, '[data-sign-in-save-button]')).toBe(false);
+      expect(has(root, '[data-sign-in-not-now]')).toBe(false);
+      expect(text(root, '[data-sign-in-save-answered]')).toBe('What came of it.');
+    });
+
+  it('should mark the name it brought itself, and not the one the owner typed', async () => {
+    const { root } = await card(saving({}));
+    expect(has(root, '[data-sign-in-save-name][data-request-prefilled]')).toBe(true);
+    await typeInto(q(root, '[data-sign-in-save-name]'), 'Work account');
+    expect(has(root, '[data-sign-in-save-name][data-request-prefilled]')).toBe(false);
+  });
+
   it('should say it is too late when the time of the question is over, and offer no Save', async () => {
     const { root } = await card(saving({}), { now: Date.parse(SOON) + 1_000 });
     expect(text(root, '[data-sign-in-too-late]')).toBe('Too late: nothing was saved.');

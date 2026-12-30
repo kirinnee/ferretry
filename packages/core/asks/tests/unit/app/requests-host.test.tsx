@@ -462,6 +462,83 @@ describe('the Requests modal', () => {
     }
   });
 
+  describe('a question that is answered closes the window, whichever comes first, the answer or the list', () => {
+    /** The Save question of a sign-in: a name the card brought itself, and an answer that says what came of it. */
+    const question = (key: string): RequestCard =>
+      card(key, {
+        leaveAfterMs: 2_500,
+        render: ({ onDone }) => (
+          <div data-fake-card={key}>
+            <input data-request-prefilled="" defaultValue="login.example.com · sam" type="text" />
+            <button data-fake-press="" onClick={() => onDone()} type="button">
+              Save
+            </button>
+          </div>
+        ),
+      });
+
+    it('closes after the answer when the list drops the question after it', async () => {
+      setSystemTime(new Date(NOW));
+      const world = rig([question('a')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await openBar();
+        await click(document.body.querySelector('[data-fake-press]'));
+        await interact(() => clock.advance(1_000));
+        expect(shown()).toBe('a');
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(2_000));
+        await settle();
+        expect(dialogs()).toBe(0);
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('closes after the answer when the list dropped the question before it', async () => {
+      setSystemTime(new Date(NOW));
+      const world = rig([question('a')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await openBar();
+        await click(document.body.querySelector('[data-fake-press]'));
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(1_000));
+        expect(dialogs()).toBe(1);
+        await interact(() => world.drop('a'));
+        await settle();
+        expect(shown()).toBe('a');
+        await interact(() => clock.advance(2_600));
+        await settle();
+        expect(dialogs()).toBe(0);
+      } finally {
+        await mounted.unmount();
+      }
+    });
+
+    it('closes on a second open page, where nobody pressed, although the name it brought itself stands in its box', async () => {
+      const world = rig([question('a')]);
+      const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+      try {
+        await settle();
+        await interact(() => openRequest({ daemon: 'm', ask: 'A1' }));
+        await settle();
+        expect(shown()).toBe('a');
+        await interact(() => world.drop('a'));
+        await settle();
+        await interact(() => clock.advance(6_000));
+        await settle();
+        expect(dialogs()).toBe(0);
+      } finally {
+        await mounted.unmount();
+      }
+    });
+  });
+
   it('does not leave while Details is open, and leaves once it is closed', async () => {
     setSystemTime(new Date(NOW));
     const world = rig([
