@@ -391,6 +391,30 @@ export class AsksService {
     return this.#sources.get(raiser)?.wordsWith?.(raiseKey) ?? [];
   }
 
+  /** Hands an answer of the owner's to the raiser of a question that was withdrawn before it came ({@link AskSourceV2.late}). */
+  async lateAnswer(
+    caller: string,
+    ref: AskRef,
+    input: AnswerInput,
+    meta: RequestMeta,
+  ): Promise<'applied' | { readonly ask: AskRef; readonly version: number } | undefined> {
+    const by = actorOf(caller, meta.by, 'answer');
+    const row = await this.#deps.store.ask(idNumber(ref));
+    if (!isOwner(by) || row === undefined || row.state === 'open' || row.close_reason !== 'withdrawn') return undefined;
+    const taken = await this.#sources.get(row.raiser)?.late?.({
+      answerId: requestAnswerId(by, meta.requestId),
+      ask: ref,
+      by,
+      answer: input,
+      at: this.#deps.clock.now(),
+      ...(row.raise_key === null ? {} : { raiseKey: row.raise_key }),
+    });
+    if (taken === undefined || taken === 'applied') return taken;
+    const ask = AskIdSchema.parse(taken.ask);
+    const again = await this.#deps.store.ask(idNumber(ask));
+    return again?.state === 'open' ? { ask, version: again.version } : undefined;
+  }
+
   /** One caller's view of the machine: the id of the plugin (or transport) the kernel handed the port to. */
   view(caller: string): AsksApiV2 {
     const api: AsksApiV2 = {
