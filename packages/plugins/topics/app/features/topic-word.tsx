@@ -14,7 +14,7 @@ const WORDS: readonly { readonly word: TopicWord; readonly label: string; readon
   {
     word: 'ask',
     label: 'Ask me first',
-    means: 'Every plan to build something comes to you first, and the lead is told to ask before it merges.',
+    means: 'Every plan to build something comes to you first, and the lead is told to ask before it merges. With Keep going they do both without asking.',
   },
   {
     word: 'own',
