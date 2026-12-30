@@ -1263,7 +1263,7 @@ export class WorkService {
   }
 
   /** ONLY WHO LEADS A TASK MOVES IT ({@link leadsTask}; `fy task stage`), the owner aside: a helper that only holds it says what it did, and its lead says where the task stands. The Board holds a lead back with nothing. */
-  private async requireLeads(caller: BoardCaller, task: Task): Promise<void> {
+  async requireLeads(caller: BoardCaller, task: Task): Promise<void> {
     const standing = await this.host.standing(caller, task);
     requireStanding(caller.kind === 'ferret' ? 'correct' : 'move', standing, task);
     if (caller.kind !== 'ferret') return;

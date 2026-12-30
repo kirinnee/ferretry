@@ -33,6 +33,7 @@ import { StateModeStore, type ModesStateFile } from '@ferretry/plugin-conversati
 import { workModeRoutes, workModeService, workOnFor } from './work-mode.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
+import { followRoutes } from './routes/follows.ts';
 import { topicRoutes } from './routes/topics.ts';
 import { triageNewRoutes } from './routes/triage-new.ts';
 import { waitsLine } from './lib/lead-news/words.ts';
@@ -104,6 +105,7 @@ export default implementDaemon(manifest, {
       answers: stateOf('answers') as BoardDefs['answers'],
       heldLines: stateOf('held-lines') as BoardDefs['heldLines'],
       leadNews: stateOf('lead-news') as BoardDefs['leadNews'],
+      pulls: stateOf('pulls') as BoardDefs['pulls'],
       reviews: stateOf('reviews') as BoardDefs['reviews'],
       loops: stateOf('loops') as BoardDefs['loops'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
@@ -379,7 +381,7 @@ export default implementDaemon(manifest, {
       message => kernel.log.warn(message),
     );
 
-    const works = withPlaces(workSubsystem(world.work, world.spec, world.answers), places);
+    const works = withPlaces(workSubsystem(world.work, world.spec, world.answers, world.pulls.onMerge), places);
     const newTask = world.askFirst.newTask(works.triage);
 
     const writeProgress: ToolHandler = async (call, input) => {
@@ -398,6 +400,7 @@ export default implementDaemon(manifest, {
         ...boardRoutes(acting),
         ...workModeRoutes(workMode, ctx.needs.ferrets, () => undefined),
         ...workRoutes(works),
+        ...followRoutes(world.pulls.looks),
         ...triageNewRoutes(newTask),
         ...designRoutes(world.designs),
         ...designCommentRoutes(world.designComments),
