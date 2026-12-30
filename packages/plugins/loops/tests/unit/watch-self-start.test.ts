@@ -459,6 +459,32 @@ describe('a watch that cannot run says so once, and ends', () => {
     expect(r.woke).toHaveLength(1);
   });
 
+  test('a ferret whose runtime now has walls: its command is ended once and told, a look goes on', async () => {
+    const r = await rig();
+    await r.start('F1', within(), true, 0, 'self');
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+    r.setWalls('walls');
+    r.time.advance(60_000);
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+    expect((await r.store.get('F1'))?.state).toBe('stopped');
+    expect(r.woke).toHaveLength(1);
+    expect(r.woke[0]?.message).toContain('inside walls');
+    expect(r.woke[0]?.message).toContain("fy watch start F1 --probe 'command'");
+  });
+
+  test('walls that cannot be read now are no check this time for a command: nothing runs, nothing is written, nobody is told', async () => {
+    const r = await rig();
+    await r.start('F1', within(), true, 0, 'self');
+    r.setWalls('unknown');
+    r.time.advance(60_000);
+    await r.fire();
+    expect(r.ran).toEqual([]);
+    expect((await r.store.get('F1'))?.state).toBe('active');
+    expect(r.woke).toEqual([]);
+  });
+
   test('a line that was not taken leaves the watch standing, and the next pass tells it ONCE and ends it', async () => {
     const r = await rig();
     await r.start('F1', within(), true, 0, 'self');
