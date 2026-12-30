@@ -218,7 +218,7 @@ export default implementCli(manifest, {
               json: json(invocation),
             });
           },
-          { verb: 'task new', options: ['ask'] },
+          { verb: 'task new', options: ['ask'], files: ['briefFile', 'howToTestFile'] },
         ),
         'task show': verb(async invocation => {
           await board.show(first(invocation), {

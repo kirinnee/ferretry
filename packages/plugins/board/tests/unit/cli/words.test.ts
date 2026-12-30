@@ -69,6 +69,29 @@ describe('Board takes the owner’s words from standard input when a single "-" 
     await expect(broken(invocation(['F12', '-']), { verb: 'task clarify', from: 1 })).rejects.toThrow('the pipe broke');
   });
 
+  test('task new: a brief or a how-to-test that is "-" beside --ask "-" is refused, naming both, reading nothing', async () => {
+    for (const [file, flag] of [
+      ['briefFile', '--brief-file'],
+      ['howToTestFile', '--how-to-test-file'],
+    ] as const) {
+      const { taker, reads } = take('words');
+      const both = taker(invocation(['F1'], { ask: '-', [file]: '-' }), {
+        verb: 'task new',
+        options: ['ask'],
+        files: ['briefFile', 'howToTestFile'],
+      });
+      await expect(both).rejects.toThrow(`--ask and ${flag} both ask for standard input`);
+      expect(reads).toEqual([]);
+    }
+    // A brief named by path is no reader of standard input.
+    const named = await take('words').taker(invocation(['F1'], { ask: '-', briefFile: 'brief.md' }), {
+      verb: 'task new',
+      options: ['ask'],
+      files: ['briefFile', 'howToTestFile'],
+    });
+    expect(named.options).toEqual({ ask: 'words', briefFile: 'brief.md' });
+  });
+
   test('a file that is "-" reads standard input too: the words cannot also come from it', async () => {
     const { taker, reads } = take('words');
     const both = taker(invocation([], { ask: '-', file: '-' }), {
