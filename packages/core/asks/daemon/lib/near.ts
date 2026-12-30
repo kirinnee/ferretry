@@ -28,13 +28,19 @@ export interface NearCandidate extends NearText {
   readonly card: string | undefined;
   /** An agenda written as an item (it has a page): its sentences name the `fy agenda` verbs, not `fy agenda doc`. */
   readonly page?: boolean;
-  /** The owner answered it (it sleeps, with or without a result on it): near only when the new one is the very same question ({@link sameQuestion}). */
+  /** The owner answered it (it sleeps, with or without a result on it): no repeat but the very same question ({@link sameQuestion}). */
   readonly answered?: boolean;
+  /** The owner's answer was "Not needed". Such a one is `answered` too. */
+  readonly putAway?: boolean;
+  /** When they did. */
+  readonly answeredAt?: string | undefined;
 }
 
 /** The new item. */
 export interface NearNew extends NearText {
   readonly card: string | undefined;
+  /** It asks nothing: a result, a notice. */
+  readonly tells?: boolean;
 }
 
 export interface NearVerdict {
@@ -158,23 +164,59 @@ export function likenessTo(created: Quoting): (other: Quoting) => number {
 /** The most open ones one refusal names. */
 const NEAR_NAMED = 3;
 
+const everyWord = (item: NearText): readonly string[] =>
+  `${item.title} ${item.ask}`.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+/** Whether title and ask hold no word, a small one included, that was not in the other: the same question turned round. */
+const saysNothingNew = (created: NearText, item: NearText): boolean => {
+  const said = new Set(everyWord(item));
+  return everyWord(created).every(word => said.has(word));
+};
+
+/**
+ * The one of its own that the owner answered or put away and that a new question looks like, the likeliest. It is only TOLD ({@link likeSentence}) and never
+ * refused: the next step of the same work shares its words ("Merge the login fix?", "Release the login fix?"), and an old yes must not be read as one to it.
+ */
+export function answeredLike(created: NearNew, open: readonly NearCandidate[]): NearCandidate | undefined {
+  if (created.tells === true) return undefined;
+  const scoreOf = alikeTo(created);
+  let best: { readonly item: NearCandidate; readonly score: number } | undefined;
+  for (const item of open) {
+    if (item.answered !== true) continue;
+    const score = scoreOf(item);
+    if (score >= ALIKE_SCORE && (best === undefined || score > best.score)) best = { item, score };
+  }
+  return best?.item;
+}
+
 /**
  * The open ones a new one may be: what {@link nearItem} calls a repeat, and what only looks alike. The likely three at most, a repeat
- * before one that looks alike and then the best score. One the owner answered is never told for its likeness alone.
+ * before one that looks alike and then the best score. One the owner answered is never refused for its likeness alone ({@link answeredLike}); one they
+ * put away as not needed only when the new one says nothing new.
  */
 export function nearItems(created: NearNew, open: readonly NearCandidate[]): readonly NearVerdict[] {
   const found: NearVerdict[] = [];
   const scoreOf = alikeTo(created);
   for (const item of open) {
+    // What is told of something they did not need asks them nothing.
+    if (item.putAway === true && created.tells === true) continue;
     const repeat = nearItem(created, [item]);
     if (repeat !== undefined) found.push(repeat);
-    if (repeat !== undefined || item.answered === true) continue;
+    if (repeat !== undefined) continue;
+    const again = item.putAway === true && saysNothingNew(created, item);
+    if (item.answered === true && !again) continue;
     const score = scoreOf(item);
     if (score >= ALIKE_SCORE) found.push({ item, score, alike: true });
   }
   return found
     .sort((one, other) => Number(one.alike === true) - Number(other.alike === true) || other.score - one.score)
     .slice(0, NEAR_NAMED);
+}
+
+/** What a ferret reads under the line that says its question was made, when it looks like one of its own that the owner answered. */
+export function likeSentence(made: string, item: NearCandidate, binary = 'fy'): string {
+  const when = item.answeredAt === undefined ? '' : ` on ${item.answeredAt.slice(0, 16).replace('T', ' ')} UTC`;
+  const did = item.putAway === true ? `put away as not needed${when}` : `answered${when}`;
+  return `${made} looks like ^${item.id} «${oneLine(item.title)}», which the owner ${did}: that was about that question alone and says nothing for this one. If yours is the very same, take it back (${binary} agenda dismiss ${made}) and read theirs: ${binary} agenda show ${item.id}`;
 }
 
 export type NearNoun = 'item' | 'topic' | 'agenda';
@@ -223,7 +265,13 @@ export function nearSentence(verdict: NearVerdict, ref: string, words: NearWords
   const id = bare(ref);
   const answered = verdict.item.answered === true;
   const line = lineOf(verdict.item);
-  const what = `${ref} «${oneLine(verdict.item.title)}», which ${answered ? 'the owner already answered' : 'is open'}${line === '' ? '' : ` ("${line}")`}`;
+  const how =
+    verdict.item.putAway === true
+      ? 'the owner put away as not needed'
+      : answered
+        ? 'the owner already answered'
+        : 'is open';
+  const what = `${ref} «${oneLine(verdict.item.title)}», which ${how}${line === '' ? '' : ` ("${line}")`}`;
   const { read, write } = verbsOf(noun);
   const again = againWith(noun, door);
   const ontoIt =
@@ -231,8 +279,10 @@ export function nearSentence(verdict: NearVerdict, ref: string, words: NearWords
       ? ` (or put the item on that topic: \`topic: ${id}\` instead of \`newTopic:\`)`
       : '';
   const rewrite = `${binary} ${read} ${id} --yaml > f; edit f; ${binary} ${write} ${id} --file f`;
+  if (verdict.item.putAway === true)
+    return `This looks like ${what}. What they said: ${binary} ${read} ${id}. Do not ask it again. If something is new that they could not know then, or it is a different question: ${again} with --new --reason "<what is new>".`;
   if (answered)
-    return `This looks like ${what}. What came of it goes on it: ${binary} agenda done ${id} --result "<what came out>". Something NEW you need goes on it too, never beside it (${rewrite}). If it is a different question: ${again} with --new --reason "<why>".`;
+    return `This looks like ${what}. What they said, to that question alone: ${binary} ${read} ${id}. What came of it goes on it: ${binary} agenda done ${id} --result "<what came out>". Something NEW you need goes on it too, never beside it (${rewrite}). If it is a different question: ${again} with --new --reason "<why>".`;
   return `This looks like ${what}: rewrite it instead (${rewrite}). If it is a different ${noun === 'topic' ? 'topic' : 'question'}: ${again} with --new --reason "<why>"${ontoIt}.`;
 }
 
@@ -256,13 +306,15 @@ export function nearRefusal(
     const noun = nounOf(item);
     const { read, write } = verbsOf(noun);
     const line = lineOf(item);
-    const whose = `yours, ${item.answered === true ? 'answered by the owner' : 'open'}`;
+    const whose = `yours, ${item.putAway === true ? 'put away by the owner as not needed' : item.answered === true ? 'answered by the owner' : 'open'}`;
     const way =
-      item.answered === true
-        ? `what came of it goes on it: ${binary} agenda done ${id} --result "<what came out>"`
-        : door === 'item' && noun === 'topic'
-          ? `put the item on it: \`topic: ${id}\` instead of \`newTopic:\``
-          : `put it there: ${binary} ${read} ${id} --yaml > f; edit f; ${binary} ${write} ${id} --file f`;
+      item.putAway === true
+        ? `what they said: ${binary} ${read} ${id}; do not ask it again`
+        : item.answered === true
+          ? `what they said: ${binary} ${read} ${id}; what came of it goes on it: ${binary} agenda done ${id} --result "<what came out>"`
+          : door === 'item' && noun === 'topic'
+            ? `put the item on it: \`topic: ${id}\` instead of \`newTopic:\``
+            : `put it there: ${binary} ${read} ${id} --yaml > f; edit f; ${binary} ${write} ${id} --file f`;
     return `${String(at + 1)}. ${ref} «${oneLine(item.title)}» (${whose})${line === '' ? '' : `: ${line}`}\n   ${way}`;
   });
   return [
