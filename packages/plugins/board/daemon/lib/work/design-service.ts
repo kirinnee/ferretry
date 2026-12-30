@@ -72,8 +72,8 @@ export interface DesignServicePorts {
   readonly designs: DesignStore;
   readonly approvals: DesignApprovals;
   readonly asks: DesignAsks;
-  /** Moves the task by the stage service's own checks: after the yes to its spec (a find-out: to done), after "Not now" aside. */
-  readonly move: (task: Task, to: 'spec' | 'done' | 'parked', caller: BoardCaller, requestId: string) => Promise<void>;
+  /** Moves the task by the stage service's own checks: after the yes to its spec (a find-out: to done). */
+  readonly move: (task: Task, to: 'spec' | 'done', caller: BoardCaller, requestId: string) => Promise<void>;
   /** Why the task could not leave its Discovery now, a yes given or not; `undefined`: it could. */
   readonly holds: (task: Task) => Promise<string | undefined>;
   /** Tells the task's ferret what the owner decided. It rejects when that has to be tried again. */
@@ -415,16 +415,14 @@ export class DesignService {
     });
   }
 
-  /** "Not now": nothing is decided. The version waits on, and a task that has no approved design yet is put aside. */
+  /** "Not now": nothing is decided. The version may still get its yes on the task's page, and the task stays where it stands: its lead is told. */
   async park(id: TaskId, version: number, caller: BoardCaller, requestId: string): Promise<void> {
     await this.ports.work.serial.run(`board:design:${id}`, async () => {
       const task = await this.requireTask(id);
       this.requireOwner(task, caller);
       const standing = designStanding(await this.ports.designs.rows(id));
-      // A dropped task is not put aside: that would bring it back.
       if (standing?.waits?.version !== version || task.dropped !== null) throw this.notWaiting(task, version);
-      if (standing.inForce === undefined && task.work.stage !== 'parked')
-        await this.ports.move(task, 'parked', caller, requestId);
+      await this.freed(id, version, caller);
       await this.closeItem(id, version, 'not-now');
       await this.ports.told({
         verb: 'park',
@@ -434,6 +432,22 @@ export class DesignService {
         requestId,
       });
     });
+  }
+
+  /** The task no longer waits for the yes to this version, though nothing was decided about it. */
+  private async freed(id: TaskId, version: number, caller: BoardCaller): Promise<void> {
+    const after = await this.ports.host.write(id, async current => {
+      const held = this.requireRow(current, id);
+      const now = this.ports.work.clock.now();
+      const free = freeDesignBlock(held, now, version);
+      if (free === held) return { task: null, result: held };
+      const text = `the owner does not decide on design version ${String(version)} now`;
+      const next = this.ports.work.valid(
+        withEvent(free, { type: 'note', text }, { now, actor: await this.ports.work.actorOf(caller) }),
+      );
+      return { task: next, result: next };
+    });
+    await this.ports.host.afterWrite(caller, after, [after.projectId]);
   }
 
   /** `--withdraw`: its ferret takes back the version that waits or was sent back. What the owner never said yes to stays known: the spec asks. */

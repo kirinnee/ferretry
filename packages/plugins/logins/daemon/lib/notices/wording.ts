@@ -4,7 +4,7 @@ import type { LoginEndedReason } from '../../../contract/index.ts';
 import type { LoginNoticeRow } from './types.ts';
 
 /** The owner's zone for a day and time in these words: what every notice here already used. */
-export const ZONE = 'America/Los_Angeles';
+const ZONE = 'America/Los_Angeles';
 
 /** The whole name, as the first line of the details: two logins whose names differ only at the end stay apart. */
 const whole = (row: Pick<LoginNoticeRow, 'id' | 'label'>): string => `Sign-in: ${row.label ?? row.id}`;

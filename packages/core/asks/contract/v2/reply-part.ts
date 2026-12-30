@@ -27,6 +27,14 @@ const ASKED = 'What you asked: ';
 const CHOICES = 'The choices: ';
 export const NOTHING_ANSWERED = 'Nothing was answered';
 export const NEEDS_PRESS = ': only a press on the item counts.';
+/**
+ * What a ferret does with words that go along with the item, or the items, that waited while they were written. It stands in the head, behind the titles, so a
+ * computer that knows only the head of ONE item still reads every line of ours and takes none of it for the person's words.
+ */
+export const IF_THE_ANSWER =
+  'if the words clearly answer this item, act on them and settle it; if they may be meant for something else, ask';
+export const WHICH_ONE =
+  'these all wait: if the words clearly answer one of them, act on them and settle it; if it is not clear which, ask';
 const PICKED = ' (picked)';
 const CHOICE_SEPARATOR = ' | ';
 /** What stands where a ferret wrote nothing (or only signs that are taken out): the reader would give up on an empty line. */

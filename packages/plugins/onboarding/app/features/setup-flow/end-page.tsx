@@ -6,6 +6,8 @@
  * ONE width (`end-page.css`): a project, or a conversation without one. Those two buttons and the sentence about working
  * projectless are the Home card's (`../stepper/project-action.ts`), so the words never differ between the two places.
  * Either one missing (its plugin is paused) leaves the other; both missing leaves just the way to the machine's Home.
+ * ONE plain line, with no question and no switch, says that ferrets may move to the machine's logins by themselves and where it is turned off (the
+ * login's own page): it stands here, with no press, in place of a notice that used to come later.
  */
 import {
   daemonHomeHref,
@@ -19,6 +21,7 @@ import {
 import { Button } from '@ferretry/app/ui';
 import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
 import { PAST_CONVERSATIONS_LINE } from '@ferretry/plugin-runtimes/contract';
+import { MOVES_BY_THEMSELVES_LEAD, MOVES_BY_THEMSELVES_LINK, MOVES_BY_THEMSELVES_TAIL } from '../../lib/moves-line.ts';
 
 import './end-page.css';
 import type { Unsaved } from './use-answers.ts';
@@ -208,6 +211,13 @@ export function EndPage({
         <SetupSummary daemon={daemon} steps={summary} />
         <p className="fy-end__note" data-flow-end-conversations="">
           {PAST_CONVERSATIONS_LINE}
+        </p>
+        <p className="fy-end__note" data-flow-end-moves="">
+          {MOVES_BY_THEMSELVES_LEAD}
+          <RouterLink href={daemonSettingsHref(daemon, 'logins', 'logins')} data-flow-end-moves-link="">
+            {MOVES_BY_THEMSELVES_LINK}
+          </RouterLink>
+          {MOVES_BY_THEMSELVES_TAIL}
         </p>
         <DefaultsSummary
           daemon={daemon}

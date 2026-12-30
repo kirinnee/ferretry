@@ -20,7 +20,6 @@ export function ItemTodo({
   pressed,
   onAnswer,
   onWorking,
-  wordsStay,
   byArrow,
   onReply,
 }: {
@@ -35,8 +34,6 @@ export function ItemTodo({
   readonly onAnswer: (round: AgendaRound, reply: AgendaRoundReply) => void;
   /** Pressed (`true`): the host may refuse (`false` back); `false`: it came to nothing. */
   readonly onWorking?: ((on: boolean) => boolean) | undefined;
-  /** Words wait in the message box: they are not sent with this. */
-  readonly wordsStay: boolean;
   /** Something is typed or attached in the message box, whose arrow sends the ticks with it; absent: no box can send this. */
   readonly byArrow?: { readonly typed: boolean } | undefined;
   /** Told what the ticks answer now; nothing while none is set. */
@@ -105,11 +102,6 @@ export function ItemTodo({
         <p className="fy-item__count" data-item-count="" role="status">
           {doneCount(page.steps, ticks.isDone)}
         </p>
-        {wordsStay && canTick ? (
-          <p className="fy-item__line" data-item-words="">
-            Your words in the message box are not sent with a to-do. They stay there.
-          </p>
-        ) : null}
         {open && !arrowSends ? (
           <Button
             busy={working || pressed === 'form' || pressed === 'got-it'}

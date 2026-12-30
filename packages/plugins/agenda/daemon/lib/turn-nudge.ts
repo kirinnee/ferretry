@@ -15,8 +15,9 @@ import { parseHandoffPointer, type TranscriptEvent } from '@ferretry/plugin-conv
  * Every ferret is told that each thing the owner must do is its own Agenda item, never prose alone. A prose rule is
  * not reliable: a ferret ends a reply with "Next steps: You: …" and raises nothing, and the owner, who reads the board,
  * never learns there was something to do. So when a turn ends the daemon reads the ferret's final reply. If it asks the
- * owner to act (`ownerAsks`, a structural detector) and the turn raised fewer items than it asked for, the ferret gets
- * ONE short message saying which asks to raise, or to say why not.
+ * owner to act (`ownerAsks`, a structural detector) and the turn wrote nothing that can hold a question (an item, a topic, a plan, an
+ * ask tool: closing, resting or dismissing one holds none), the ferret gets ONE short message saying which asks to raise, or to say
+ * why not. Two things that belong together are ONE item, so the number of items is never counted against the number of asks.
  *
  * - **Never a loop.** A ferret is nudged at most ONCE until a message that is not Agenda's reaches it ({@link nudgeSpent},
  *   kept in Agenda's own state so a restart does not reset it). The send id is keyed on the reply, so a turn end observed
@@ -62,7 +63,7 @@ export interface FinishedTurn {
   readonly handled: readonly string[];
   /** The turn ran at least one tool call: it did something, whatever it said. */
   readonly worked: boolean;
-  /** A tool call of the turn moved a task to built or done: the Board tells the owner of that itself. */
+  /** A tool call of the turn moved a task to built or done: the Board asks for that result itself when no item tells it. */
   readonly staged: boolean;
 }
 
@@ -71,7 +72,7 @@ export interface FinishedTurn {
  * `topic agenda new` / `put` (or `agenda doc new` / `put`), a Ferretry `*_ask_owner` tool, or the harness's own question tool, which the daemon raises as a card itself.
  */
 const RAISING_COMMAND =
-  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer)|topic["',\s]+agenda["',\s]+(?:new|put)|agenda["',\s]+doc["',\s]+(?:new|put))\b/u;
+  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer|put)|topic["',\s]+(?:new|put|agenda["',\s]+(?:new|put))|agenda["',\s]+doc["',\s]+(?:new|put)|task["',\s]+spec)\b/u;
 /** `fy notify "…"`. Not `notify agenda on`, which is a switch. */
 const NOTIFYING_COMMAND = /\bnotify\b(?!["',\s]+agenda\b)/u;
 const RAISING_TOOL = /(?:^|_)ask_owner$|^AskUserQuestion$/u;
@@ -104,7 +105,7 @@ const handles = (event: TranscriptEvent, id: string): boolean =>
     'u',
   ).test(JSON.stringify(event.call.input));
 
-/** A command that moves a task to built or done: the Board tells the owner of that result itself, so the check leaves a silent turn of it alone. */
+/** A command that moves a task to built or done: the Board asks for that result itself when no item tells it, so the check leaves a silent turn of it alone. */
 const STAGING_COMMAND = /\btask\s+stage\s+\S+\s+(?:built|done)\b/u;
 const stagesTask = (event: TranscriptEvent): boolean =>
   event.kind === 'tool-call' && STAGING_COMMAND.test(JSON.stringify(event.call.input));
@@ -136,7 +137,8 @@ const discussedIn = (opener: string): string[] => {
   if (first?.kind === 're') return [...new Set(first.items.map(item => item.id))];
   // The box beside an item sends "The owner wrote about ^A5 (title):" with its words: the item was discussed as much as with `[re ^A5 …]`.
   const wrote = /^\s*The owner wrote about /u.test(opener) ? readOwnerReply(opener)?.parts[0] : undefined;
-  return wrote?.kind === 're' ? [...new Set(wrote.items.map(item => item.id))] : [];
+  // Words written while several items waited name them all: which they are for is the ferret's to find out, so none is one it must write.
+  return wrote?.kind === 're' && wrote.items.length === 1 ? wrote.items.map(item => item.id) : [];
 };
 
 /**
@@ -183,7 +185,9 @@ export function finishedTurn(
   return {
     opener,
     reply,
-    raised: turn.filter(raisesAgendaItem).length,
+    raised: turn.filter(
+      event => raisesAgendaItem(event) && !refused.has(event.kind === 'tool-call' ? event.call.id : ''),
+    ).length,
     noticed: turn.some(
       event =>
         event.kind === 'tool-call' &&
@@ -216,15 +220,13 @@ export interface NudgeSubject {
  */
 export function agendaNudgeMessage(
   asks: readonly string[],
-  raised: number,
   subject: Pick<NudgeSubject, 'mode'>,
   binary: string,
 ): string {
   const listed = asks.map(ask => `- ${ask}`).join('\n');
-  const already = raised > 0 ? ` You raised ${raised} this turn; raise the rest.` : '';
   const add = `\`${binary} agenda add --file f\` (\`type: todo\` with \`steps\`, or \`type: choice\` with \`options\`; \`${binary} agenda guide\` shows how)`;
   const how = subject.mode === 'interactive' ? `${add}, or your question tool` : add;
-  return `${AGENDA_NUDGE_MARK} Your last reply asked the owner to:\n${listed}\nOnly what stands on the agenda is guaranteed to reach the owner, not every reply.${already} Raise each as its own agenda item — ${how} — or, if an open item already covers it or it needs no owner, say why not in one line.`;
+  return `${AGENDA_NUDGE_MARK} Your last reply asked the owner to:\n${listed}\nOnly what stands on the agenda is guaranteed to reach the owner, not every reply. Raise each as its own agenda item — ${how} — or, if an open item already covers it or it needs no owner, say why not in one line.`;
 }
 
 /** Words of thanks and nothing else: the owner asked nothing, so nothing has to stand anywhere. Any other word makes it a message. */
@@ -378,6 +380,36 @@ const endedOnALimit = (reply: string): boolean => reply.length < 400 && ENDED_ON
 const terse = (opener: string, reply: string): boolean =>
   !opener.includes('?') && opener.trim().split(/\s+/u).length <= 2 && reply.length < 160;
 
+/**
+ * Words that ask nothing and order nothing: "Wait for work, please", "stand by", "hold on". The check is for a question of the owner's
+ * that has no item, so a message that only tells the ferret to wait gets none, whatever the ferret answers.
+ */
+const WAIT_START =
+  /^\W*(?:(?:ok(?:ay)?|then|now|please|just|and|so)\W+)*(?:wait|hold on|stand by|standby|idle|sit tight)\b/iu;
+/** The only words that may follow a word of waiting: any other word is an order or a question ("Wait, revert that"), and in doubt it asks. */
+const WAIT_REST: ReadonlySet<string> = new Set(
+  'wait hold sit stand tight by for work more now please here a moment while bit some something new task tasks further order orders instruction instructions until from on again there just few minute minutes second seconds thanks thank ok okay'.split(
+    ' ',
+  ),
+);
+/** What may follow "until": a plain end of the wait. Alone, "tell", "say" or "hear" begin an order ("Wait, tell me more"). */
+const UNTIL_ENDS = /\buntil i (?:am back|say so|say|tell you(?: so)?|hear (?:from you|back)|know)\b/gu;
+
+/** Whether the owner's words ask something or give an order: a question mark, or anything but a sentence that is wholly a wait. */
+export const askedSomething = (words: string): boolean => {
+  const said = words.trim();
+  if (said.includes('?')) return true;
+  const waiting = WAIT_START.exec(said);
+  if (waiting === null) return true;
+  const rest =
+    said
+      .slice(waiting[0].length)
+      .toLowerCase()
+      .replace(UNTIL_ENDS, ' until ')
+      .match(/[\p{L}\p{N}']+/gu) ?? [];
+  return !rest.every(word => WAIT_REST.has(word));
+};
+
 /** The words for an answer that stands only in the chat. */
 /** The sentence about a topic stands only while topics are on: with the plugin off nobody holds one to send a ferret to. */
 export const answerNudgeMessage = (binary: string, topics = true): string =>
@@ -442,7 +474,7 @@ async function answeredWithTypedWords(
 
 /**
  * The nudge for a finished turn, or `undefined` when there is nothing to say. Pure: a helper, a turn the nudge itself
- * started, a reply that asks nothing of the owner, and a turn that raised as many items as the reply asked for are all
+ * started, a reply that asks nothing of the owner, and a turn that wrote an item, a topic or a plan are all
  * left alone. One message at most: the discussed-item line first, then, only when the reply also asked the owner to
  * act, the raise line.
  */
@@ -453,6 +485,7 @@ export function attentionNudge(
   lastNudge?: string,
   byOwner = false,
   topics = true,
+  asked = true,
 ): { readonly asks: readonly string[]; readonly message: string } | undefined {
   // Agenda off for this ferret: it answers in its chat, and nothing reminds it of an agenda.
   if (subject.parent || !subject.agenda) return undefined;
@@ -460,15 +493,17 @@ export function attentionNudge(
   if (startedByNudge(turn.opener, lastNudge)) return undefined;
   const left = turn.discussed.filter(id => !turn.handled.includes(id));
   const asks = ownerAsks(turn.reply);
-  const toRaise = asks.length > 0 && turn.raised < asks.length;
-  const raise = toRaise ? agendaNudgeMessage(asks, turn.raised, subject, binary) : undefined;
+  // Two things that belong together are ONE item: a turn that wrote something that can hold a question is not asked to raise "the rest",
+  // whatever the reply lists. Closing, resting or dismissing an item holds none, so a question after `agenda done` still stands alone.
+  const toRaise = asks.length > 0 && turn.raised === 0;
+  const raise = toRaise ? agendaNudgeMessage(asks, subject, binary) : undefined;
   if (left.length === 0 && raise === undefined && turn.reply === '')
-    // No word at all: only a turn the owner opened, that wrote nothing on the agenda, sent no notice and moved no task to built or done (then the Board's own item comes).
-    return byOwner && turn.worked && turn.wrote === 0 && turn.raised === 0 && !turn.noticed && !turn.staged
+    // No word at all: only a turn the owner opened, that wrote nothing on the agenda, sent no notice and moved no task to built or done (then the Board asks for that result).
+    return byOwner && asked && turn.worked && turn.wrote === 0 && turn.raised === 0 && !turn.noticed && !turn.staged
       ? { asks: [], message: silentNudgeMessage(binary) }
       : undefined;
   if (left.length === 0 && raise === undefined)
-    return byOwner && turn.wrote === 0 && !endedOnALimit(turn.reply) && !terse(turn.opener, turn.reply)
+    return byOwner && asked && turn.wrote === 0 && !endedOnALimit(turn.reply) && !terse(turn.opener, turn.reply)
       ? { asks: [], message: answerNudgeMessage(binary, topics) }
       : undefined;
   if (left.length === 0) return { asks, message: raise as string };
@@ -684,6 +719,7 @@ export class AgendaTurnNudge {
       own.newest,
       byOwner,
       this.ports.topicsLive?.() ?? true,
+      askedSomething(turnWords(finished.opener, sends, documents)),
     );
     if (nudge === undefined) return false;
     const sendId = agendaNudgeSendId(ferret, finished.reply, own.count);

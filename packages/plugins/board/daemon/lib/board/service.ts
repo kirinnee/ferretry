@@ -26,9 +26,10 @@ import {
   type TaskKind,
   type TaskRef,
   UNFILED_PROJECT_ID,
+  unreadOf,
 } from '../../../contract/index.ts';
 import { helperRefusal, isHelper, NO_HELPERS, type HelperDirectory } from './helper-limits.ts';
-import type { FerretLivenessGuard, FerretRoster } from './activity.ts';
+import type { FerretLivenessGuard } from './activity.ts';
 import { type AdoptionHold, orphanedOwnerOf } from './orphaned-owner.ts';
 import {
   type BoardCaller,
@@ -59,7 +60,7 @@ import { type FollowUps, heldThenFollowed, leftOrRun } from './section-followups
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
 import { gateAfterReconcile, readMergeGate, type GateReads, type StackReconciler } from './merge-gate.ts';
 import { BoardError, BoardUnavailableError } from './errors.ts';
-import { blockedBy, BoardIndex, restCategory, taskCategory } from './graph.ts';
+import { blockedBy, BoardIndex, taskCategory } from './graph.ts';
 import { ancestorsOf } from './lineage.ts';
 import { dropperOf } from '../work/who-dropped.ts';
 import { requireLicence } from './licence.ts';
@@ -89,7 +90,6 @@ import { heldInNewIn, type NewHold } from '../work/triage-first.ts';
 import { githubUpdated, prUpdateRequestName } from '../work/github-moves.ts';
 import type { PrBatch, PrUpdate, PrUpdateOutcome } from './pr-cache.ts';
 import { countsOf, inScope, pageOf, passesFilters } from './query.ts';
-import { returnTask, returnLead } from './return-to-lead.ts';
 import { doneNote } from './signal-done.ts';
 import { isHeldReady, shown } from './held-ready.ts';
 import { isOnlyNoted } from './missed-done.ts';
@@ -226,6 +226,8 @@ export const DEPENDENCY_SECTION = 'board:dependencies';
 
 /** How many of a card's newest events its view carries; the rest are the child page. */
 const VIEW_EVENTS = 50;
+/** The same while something on the task waits to be read by the owner. */
+const UNREAD_EVENTS = 300;
 /**
  * The board actor a caller is recorded as: the owner (with `via: 'admin-token'` for the host's token with no
  * ferret's credential, so no surface shows it as the owner), a ferret by the name Ferrets knows it by now, or
@@ -423,49 +425,6 @@ export class BoardService {
 
   async orphanedCards() {
     return await this.reads.orphanedCards();
-  }
-
-  /**
-   * Hands a task whose ferret (`from`) ended to `lead`, the nearest live lead above that ferret (the board sweep found
-   * it): assigned as the daemon, with `returned to <lead>: <ferret> finished` in its history. The decision is made
-   * again INSIDE the task's write, against the task and the sessions as they are now: `settle` holds the standing of the
-   * sessions the return rests on (the ferret, the ended ones above it, the lead) and hands the write a roster of exactly
-   * those, read after the hold was taken, so none can end or resume before the task lands. A task that moved, was
-   * reassigned, dropped or closed, whose ferret is back, or whose nearest live lead is no longer `lead`, is left
-   * alone; the next sweep plans it afresh. The journal and notices run after the hold. `true` when it moved.
-   */
-  async returnToLead(
-    id: TaskId,
-    plan: { readonly lead: string; readonly from: string },
-    settle: <T>(work: (fresh: FerretRoster) => Promise<T>) => Promise<T>,
-    cause?: string,
-  ): Promise<boolean> {
-    const caller: BoardCaller = { kind: 'daemon' };
-    // archived: 'maintain' at the write; the decision itself still refuses an archived board below (Projects: the card stays with its ferret until unarchive).
-    const returned = await settle(
-      async fresh =>
-        await this.daemonWrite(
-          id,
-          cause === undefined ? undefined : `return-to-lead:${id}:${plan.from}>${plan.lead}:${cause}`,
-          null,
-          null,
-          async current => {
-            if (current === undefined || current.dropped !== null || effectiveAssignee(current) !== plan.from) {
-              return { task: null, result: null };
-            }
-            await refuseArchived(this.ports.archived, current.projectId);
-            const context = await this.context(current, caller);
-            const lead = returnLead(current, restCategory(current), fresh, this.schedulerOwns());
-            if (lead !== plan.lead) return { task: null, result: null };
-            const task = requireValidTask(returnTask(current, plan.lead, plan.from, context));
-            return { task, result: task };
-          },
-          'maintain',
-        ),
-    );
-    if (returned === null) return false;
-    await this.afterWrite(caller, returned, [returned.projectId]);
-    return true;
   }
 
   /** Every readable task id on this machine, closed and dropped included (archived ones are not read): one store scan, nothing derived. */
@@ -999,8 +958,8 @@ export class BoardService {
   /**
    * Runs an adoption's task write inside a hold on the sessions it rests on: the task's owner ferret, its assignee and the
    * adopter, named from the task as it is read now. The write re-judges them against the task as it is stored then
-   * (`orphanedOwner`), so a task that changed hands in the gap is refused rather than adopted. The order is the one
-   * `returnToLead` keeps: the sessions settle outside, the write inside. With no hold (no port, nothing to hold) it
+   * (`orphanedOwner`), so a task that changed hands in the gap is refused rather than adopted. The
+   * sessions settle outside, the write inside. With no hold (no port, nothing to hold) it
    * runs bare and `orphanedOwner` refuses.
    */
   private async holdingAdopters<T>(
@@ -1350,7 +1309,10 @@ export class BoardService {
 
   async view(id: TaskId, after: readonly Task[] = []): Promise<TaskResponse> {
     // `after` is what a write in flight will store: the view reads those tasks, not the rows they will replace.
-    const stored = await this.ports.store.neighbourhood(id, { tail: VIEW_EVENTS });
+    const read = await this.ports.store.neighbourhood(id, { tail: VIEW_EVENTS });
+    // What the owner has not read yet stands in the story, and is shown however much was written after it.
+    const unread = read.some(task => task.id === id && unreadOf(task) !== undefined);
+    const stored = unread ? await this.ports.store.neighbourhood(id, { tail: UNREAD_EVENTS }) : read;
     const around = [...stored.filter(task => !after.some(next => next.id === task.id)), ...after];
     const task = around.find(candidate => candidate.id === id);
     if (task === undefined) throw new BoardError('not-found', `there is no task &${id} on this machine`);

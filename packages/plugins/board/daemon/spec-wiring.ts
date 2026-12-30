@@ -26,8 +26,8 @@ import {
   SPEC_APPROVE,
   SPEC_CHANGE,
   SPEC_NOT_NOW,
+  type SpecDoor,
 } from './adapters/spec-asks.ts';
-import type { LeadsAbove } from './adapters/asks.ts';
 import { AsksSpecTopics } from './adapters/spec-topics.ts';
 import { BoardError, BoardUnavailableError } from './lib/board/index.ts';
 import {
@@ -55,7 +55,6 @@ export interface SpecWiringPorts {
   readonly host: WorkHost;
   readonly asks: Pick<
     AsksApiV2,
-    | 'raiseAgenda'
     | 'find'
     | 'show'
     | 'close'
@@ -67,9 +66,8 @@ export interface SpecWiringPorts {
     | 'setTopicAutonomy'
     | 'standingTopic'
   >;
-  /** The leads above a ferret: the question for a yes may be seen on their items too. */
-  readonly above?: LeadsAbove;
-  /** Whether a ferret can have an item now (the Agenda is on); with it off the question stands alone. */
+  readonly door: SpecDoor;
+  /** Whether a ferret can have an item now (the Agenda is on); with it off only the task's page has the question. */
   readonly items?: () => boolean;
   /** Sends a line to the task's ferret, as the owner; absent when Asks cannot. */
   readonly tell: TellLead | undefined;
@@ -165,7 +163,8 @@ const decisionLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noL
         : `The owner approved ${plan}: go on with it.`
     }${finish}${also}`;
   }
-  if (told.verb === 'park') return `The owner parked ${ref} for now: do not go on with it until the owner asks for it.`;
+  if (told.verb === 'park')
+    return `The owner said not now to ${plan}: do not go on with it until the owner asks for it, and put it aside (fy task stage ${told.task.id} parked).`;
   const words = (told.words ?? '').trim();
   return words === ''
     ? `The owner wants changes to ${plan} but wrote no words: ask the owner what to change, then write a new version.`
@@ -252,7 +251,7 @@ export function specWiring(wiring: SpecWiringPorts) {
     wiring.ports,
     wiring.host,
     new AsksSpecTopics(wiring.asks, wiring.projectName),
-    new AsksSpecAsks(wiring.asks, wiring.above, wiring.items),
+    new AsksSpecAsks(wiring.asks, wiring.door, wiring.items),
     {
       ...wiring.effects,
       told,
@@ -288,7 +287,7 @@ export function specWiring(wiring: SpecWiringPorts) {
   };
 
   /**
-   * The owner's choice on a spec: Approve says the yes, Change tells the task, Not now parks it. Each is one task write stamped with
+   * The owner's choice on a spec: Approve says the yes, Change tells the task, Not now tells the task. Each is one task write stamped with
    * the answer id, so the same answer from the hook, the feed or a retry is one write. Before the answer is recorded (the hook) it
    * writes nothing: it only says whether the version is still waiting for a yes.
    */

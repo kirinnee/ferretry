@@ -155,19 +155,14 @@ describe('a ferret that says "this is at work now"', () => {
 });
 
 describe('the triage of the task above', () => {
-  it('should begin the tiny piece its helper holds, which waited only for that', async () => {
+  it('should leave the tiny piece its helper holds where it stands: only a lead begins it', async () => {
     const world = workWorld([boardTask({ id: F1, assignee: 'lead' }), piece()]);
+    const before = stored(world, F2);
 
     await world.work.triage(F1, { triage: TINY }, OWNER);
 
     expect(stored(world, F1).work.stage).toBe('work');
-    expect(stored(world, F2).work).toMatchObject({ stage: 'work', triage: { size: 'tiny', quick: true } });
-    expect(stored(world, F2).history.at(-1)).toMatchObject({
-      type: 'staged',
-      to: 'work',
-      reason: 'the task above it is at work',
-      at: NOW,
-    });
+    expect(stored(world, F2)).toEqual(before);
   });
 });
 

@@ -4,7 +4,7 @@ import {
   turnFileInstruction,
   type TranscriptEvent,
 } from '@ferretry/plugin-conversation/contract';
-import { aboutItemText, type AgendaFormField, deliveryText } from '@ferretry/core-asks/contract/v2';
+import { aboutItemText, aboutWaitingText, type AgendaFormField, deliveryText } from '@ferretry/core-asks/contract/v2';
 import {
   AGENDA_NUDGE_MARK,
   AGENDA_NUDGE_SETTLE_MS,
@@ -24,6 +24,7 @@ import {
   sentByOwner,
   sentSeveral,
   silentNudgeMessage,
+  askedSomething,
   startedByNudge,
   writesOnAgenda,
   type FinishedTurn,
@@ -75,8 +76,15 @@ describe('what counts as a raised item', () => {
       'fy topic agenda put A13 --file a.yaml',
       'fy agenda doc new --file a.yaml',
       'fy agenda doc put A13 --file a.yaml',
+      'fy agenda put A5 --file f',
+      'fy topic new --file t.yaml',
+      'fy topic put T2 --file t.yaml',
+      'fy task spec F12 --file s.md',
     ])
       expect(raisesAgendaItem(call('Bash', { command }))).toBe(true);
+    // Closing, resting, dismissing or surfacing an item holds no question of its own.
+    for (const command of ['fy agenda done A5', 'fy agenda dismiss A5', 'fy agenda rest A5', 'fy agenda surface A5'])
+      expect(raisesAgendaItem(call('Bash', { command })), command).toBe(false);
     expect(raisesAgendaItem(call('Bash', { command: 'ls' }))).toBe(false);
     expect(raisesAgendaItem(call('Bash', { command: 'fy notify "x"' }))).toBe(false);
   });
@@ -86,6 +94,25 @@ describe('what counts as a raised item', () => {
     expect(raisesAgendaItem(call('AskUserQuestion', {}))).toBe(true);
     expect(raisesAgendaItem(call('mcp__ferretry__browser_open', { askOwner: 'log in' }))).toBe(true);
     expect(raisesAgendaItem(call('mcp__ferretry__browser_open', { url: 'x' }))).toBe(false);
+  });
+
+  test('a turn counts what can hold a question and leaves a refused call out: done is a write, never a raised item', () => {
+    const turnOf = (command: string, isError = false) =>
+      finishedTurn([
+        said('user', 'go'),
+        call('Bash', { command }),
+        result('c1', isError),
+        said('assistant', ASKING),
+      ]) as FinishedTurn;
+    expect(turnOf('fy agenda done A3 --result x')).toMatchObject({ raised: 0, wrote: 1 });
+    expect(turnOf('fy agenda put A5 --file f')).toMatchObject({ raised: 1, wrote: 1 });
+    expect(turnOf('fy agenda add --file f', true)).toMatchObject({ raised: 0, wrote: 0 });
+    // One question after a close stands in the chat alone: the check is still there.
+    expect(attentionNudge(turnOf('fy agenda done A3 --result x'), subject, 'fy')?.asks).toEqual([
+      'Approve the deploy',
+      'Pick a region',
+    ]);
+    expect(attentionNudge(turnOf('fy agenda put A5 --file f'), subject, 'fy')).toBeUndefined();
   });
 
   test('only a tool call counts', () => {
@@ -202,6 +229,15 @@ describe('the last finished turn of a transcript tail', () => {
     }
   });
 
+  test('words that name every waiting item are about none for certain: the ferret is held to no single one', () => {
+    const item = (id: string) => ({ item: { id, title: 'Which bed first', questions: [] } });
+    const turn = finishedTurn([
+      said('user', aboutWaitingText([item('A5'), item('A6')], 'the ferns')),
+      said('assistant', 'Noted.'),
+    ]);
+    expect(turn?.discussed).toEqual([]);
+  });
+
   test('a command that names no discussed item, or only mentions one, handles none', () => {
     const opener = agendaReMessage([{ id: 'A5', quote: 'Region' }], 'what is EU?');
     const turn = finishedTurn([
@@ -262,10 +298,44 @@ describe('the last finished turn of a transcript tail', () => {
   });
 });
 
+describe('what the owner asked or ordered', () => {
+  test('a plain wait asks nothing; a question mark, an order and any other words do', () => {
+    for (const waits of [
+      'Wait for work, please',
+      'wait',
+      'Ok, stand by.',
+      'please hold on',
+      'Just sit tight for now',
+      'Wait until I am back',
+      'Wait until I tell you',
+      'hold on until I say so',
+      'hold on, wait for further instructions',
+    ])
+      expect(askedSomething(waits), waits).toBe(false);
+    for (const asks of [
+      'Wait, tell me more',
+      'hold on, say what you found',
+      'Wait, why is the page slow?',
+      'Why is the first page slow today?',
+      'Fix the typo in the readme',
+      'Wait for the build to finish, then run the tests and tell me what failed.',
+      'Hold the release until I say so, and list what is left',
+      // A word of waiting with an order behind it is an order: the whole sentence must be known.
+      'Wait, revert that',
+      'hold on, use the old one instead',
+      'Wait until its green then merge it',
+      'pause the loop and tell me why',
+      'Pause the deploy',
+      'ok wait, dont deploy that',
+    ])
+      expect(askedSomething(asks), asks).toBe(true);
+  });
+});
+
 describe('the nudge words', () => {
   test('an agenda-mode interactive ferret may also use its question tool; an auto one may not', () => {
-    const interactive = agendaNudgeMessage(['Approve'], 0, { mode: 'interactive' }, 'fy');
-    const auto = agendaNudgeMessage(['Approve'], 0, { mode: 'auto' }, 'fy');
+    const interactive = agendaNudgeMessage(['Approve'], { mode: 'interactive' }, 'fy');
+    const auto = agendaNudgeMessage(['Approve'], { mode: 'auto' }, 'fy');
     expect(interactive.startsWith(AGENDA_NUDGE_MARK)).toBe(true);
     expect(interactive).toContain('- Approve');
     expect(interactive).toContain('or your question tool');
@@ -276,10 +346,8 @@ describe('the nudge words', () => {
     expect(auto).not.toMatch(/--(?!file)\w/u);
   });
 
-  test('what was already raised is said', () => {
-    expect(agendaNudgeMessage(['A', 'B'], 1, { mode: 'auto' }, 'fy')).toContain(
-      'You raised 1 this turn; raise the rest.',
-    );
+  test('it never says that something was raised: a turn that raised one gets no such line at all', () => {
+    expect(agendaNudgeMessage(['A', 'B'], { mode: 'auto' }, 'fy')).not.toContain('You raised');
   });
 
   test('nobody is sent to a notice; with its agenda off a ferret is reminded of nothing', () => {
@@ -323,9 +391,9 @@ describe('a turn that sent a notice', () => {
     expect(message).not.toContain('You raised');
   });
 
-  test('two questions, one item and one notice: one was raised', () => {
+  test('two questions, one item and one notice: the item holds them, so nothing is said', () => {
     const add = call('Bash', { command: 'fy agenda add --title x' });
-    expect(nudged(ended(ASKING, add, result(), call('Bash', NOTIFY), result()))).toContain('You raised 1 this turn');
+    expect(nudged(ended(ASKING, add, result(), call('Bash', NOTIFY), result()))).toBeUndefined();
   });
 
   test('no word but a notice: nothing is said, unless the notice was refused or only the switch was typed', () => {
@@ -381,14 +449,22 @@ describe('whether a finished turn gets a nudge', () => {
     ).toBeUndefined();
   });
 
-  test('a reply that asks the owner for more than the turn raised does', () => {
-    const nudge = attentionNudge(turn({ raised: 1 }), subject, 'fy');
+  test('a reply that lists two things for the owner and wrote nothing on the agenda gets one check', () => {
+    const nudge = attentionNudge(turn(), subject, 'fy');
     expect(nudge?.asks).toEqual(['Approve the deploy', 'Pick a region']);
-    expect(nudge?.message).toContain('You raised 1 this turn');
+    expect(nudge?.message).toContain('Your last reply asked the owner to:');
   });
 
-  test('a turn that raised as many as it asked, or a reply that asks nothing, does not', () => {
-    expect(attentionNudge(turn({ raised: 2 }), subject, 'fy')).toBeUndefined();
+  test('two things that belong together are one item: a turn that wrote one gets no check, however many things the reply lists', () => {
+    expect(attentionNudge(turn({ raised: 1, wrote: 1 }), subject, 'fy')).toBeUndefined();
+    expect(attentionNudge(turn({ raised: 2, wrote: 2 }), subject, 'fy')).toBeUndefined();
+    // A turn that only CLOSED something (done, dismiss, rest) put no words before him: his two questions stand in the chat alone.
+    const closed = attentionNudge(turn({ raised: 0, wrote: 1 }), subject, 'fy');
+    expect(closed?.asks).toEqual(['Approve the deploy', 'Pick a region']);
+    expect(closed?.message).not.toContain('You raised');
+  });
+
+  test('a reply that asks nothing gets none', () => {
     expect(attentionNudge(turn({ reply: 'All done, nothing needed.' }), subject, 'fy')).toBeUndefined();
   });
 
@@ -749,6 +825,77 @@ describe('an answer that stands only in the chat', () => {
     expect(sent[0]).toContain('stands only in this chat');
     expect(sent[0]).toContain('fy agenda put <id> --file f');
     expect(mark?.sendId).toStartWith('attention-nudge-f1-');
+  });
+
+  test('"Wait for work, please" asked nothing: the ferret that answers it gets no nudge; a question or an order does', async () => {
+    const WAIT = 'Wait for work, please';
+    const waiting = await run({
+      events: [
+        said('user', WAIT),
+        said('assistant', 'Understood, I will wait here until something comes. Nothing is open on my side.'),
+      ],
+      sends: [ownerSend(WAIT)],
+    });
+    expect(waiting.sent).toEqual([]);
+    // A turn that worked and ended with no word is left alone for the same reason.
+    const silent = await run({
+      events: [said('user', WAIT), call('Bash', { command: 'ls' }, 'c9'), result('c9')],
+      sends: [ownerSend(WAIT)],
+    });
+    expect(silent.sent).toEqual([]);
+    // The same ferret answering a real question gets its one nudge, and so does an order.
+    expect((await run()).sent).toHaveLength(1);
+    const ORDER = 'Check why the first page is slow and tell me.';
+    const ordered = await run({ events: [said('user', ORDER), said('assistant', ANSWER)], sends: [ownerSend(ORDER)] });
+    expect(ordered.sent).toHaveLength(1);
+  });
+
+  test('an item the ferret writes in the very turn the owner’s words began is no reason for a nudge, however the command is typed', async () => {
+    const ORDER = 'Go on with it, please: the closed day.';
+    const WROTE = 'The item is made. It stands on the agenda.';
+    const typed: [string, TranscriptEvent[]][] = [
+      [
+        'heredoc and pipe',
+        [call('Bash', { command: "cat <<'EOF' | fy agenda add --file -\ntype: got-it\nEOF" }), result()],
+      ],
+      [
+        'cd, then add with --new and a reason',
+        [call('Bash', { command: "cd /work && fy agenda add --file item.yaml --new --reason 'a new day'" }), result()],
+      ],
+      [
+        'the binary by its path, with a variable before it',
+        [call('Bash', { command: 'FY_HOME=/x /home/f/.local/bin/fy agenda add --file f' }), result()],
+      ],
+      [
+        'an argv array, as another harness types it',
+        [call('shell', { command: ['bash', '-lc', 'fy agenda add --file f'] }), result()],
+      ],
+      [
+        'a first add that was refused, then the one that went in',
+        [
+          call('Bash', { command: 'fy agenda add --file f' }, 'c1'),
+          result('c1', true),
+          call('Bash', { command: 'fy agenda add --file f' }, 'c2'),
+          result('c2'),
+        ],
+      ],
+      [
+        'an add, then a read of it, then the words',
+        [
+          call('Bash', { command: 'fy agenda add --file f' }, 'c1'),
+          result('c1'),
+          call('Bash', { command: 'fy agenda show A3' }, 'c2'),
+          result('c2'),
+        ],
+      ],
+    ];
+    for (const [how, between] of typed) {
+      const { sent } = await run({
+        events: [said('user', ORDER), ...between, said('assistant', WROTE)],
+        sends: [ownerSend(ORDER)],
+      });
+      expect(sent, how).toEqual([]);
+    }
   });
 
   test('the sentence about a topic stands only while topics are on', async () => {

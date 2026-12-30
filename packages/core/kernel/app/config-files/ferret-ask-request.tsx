@@ -496,7 +496,13 @@ export function FerretAskCard({
           Allowed. {titlesOf(pluginsOf(ask))} {pluginsOf(ask).length === 1 ? 'turns' : 'turn'} {ask.to} when this
           machine’s Ferretry restarts.
         </p>
-        <p className="m-0 break-words text-cell leading-base text-fg-muted">{RESTART_AND_FERRETS}</p>
+        <div className="flex min-w-0 flex-col gap-1 text-cell leading-base text-fg-muted">
+          <p className="m-0 break-words">A restart takes a moment. Some ferrets can lose the turn they are in.</p>
+          <details data-ferret-ask-which="">
+            <summary className="cursor-pointer py-1">Which ferrets?</summary>
+            <p className="m-0 break-words">{RESTART_AND_FERRETS}</p>
+          </details>
+        </div>
         <RequestButtons says={says}>
           <span className="flex min-w-0 flex-wrap items-center gap-2">
             <Button

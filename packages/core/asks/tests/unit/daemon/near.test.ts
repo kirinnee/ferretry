@@ -17,14 +17,12 @@ const open = (id: string, title: string, over: Partial<NearCandidate> = {}): Nea
   id,
   title,
   ask: '',
-  from: 'ann',
   card: undefined,
   ...over,
 });
 const made = (title: string, over: { ask?: string; card?: string } = {}) => ({
   title,
   ask: over.ask ?? '',
-  from: 'ann',
   card: over.card,
 });
 
@@ -106,12 +104,6 @@ describe('near items: the sentence', () => {
     const said = nearSentence(verdict as never, '^A12', { noun: 'item' });
     should(said).containEql('fy agenda put A12 --file f').and.containEql('--new --reason');
   });
-  it("another ferret's item: whose it is, never a command that is refused", () => {
-    const verdict = nearItem(made('Pick the relay plan'), [open('A12', 'Pick the relay plan', { from: 'bob' })]);
-    const said = nearSentence(verdict as never, '^A12', { noun: 'item' });
-    should(said).containEql("bob's").and.containEql('fy send bob');
-    should(said).not.containEql('agenda put');
-  });
 });
 
 describe('near items: one the owner already answered', () => {
@@ -166,12 +158,6 @@ describe('near items: one the owner already answered', () => {
       should(nearItem(again, [item])).not.be.undefined();
     });
   }
-  it("another ferret's: whose it is, never a command that is refused", () => {
-    const verdict = nearItem(made('Pick the relay plan'), [answered('Pick the relay plan', { from: 'bob' })]);
-    const said = nearSentence(verdict as never, '^A12', { noun: 'item' });
-    should(said).containEql('which the owner already answered').and.containEql('fy send bob');
-    should(said).not.containEql('agenda put').and.not.containEql('agenda done');
-  });
 });
 
 describe('near items: the numbers the thresholds rest on (computed here, not remembered)', () => {
@@ -220,28 +206,35 @@ describe('near items: the same thing in other words', () => {
 
   it('is no repeat, and is told as one that looks alike', () => {
     should(nearItem(wood, [fence('A1')])).be.undefined();
-    should(nearItems(wood, [fence('A1')])).containDeep([{ item: { id: 'A1' }, own: true, alike: true }]);
+    should(nearItems(wood, [fence('A1')])).containDeep([{ item: { id: 'A1' }, alike: true }]);
     should(nearItems(made('Paint for the shed'), [fence('A1')])).eql([]);
   });
 
-  it('one the owner answered is told only when it is the very same question', () => {
-    should(nearItems(wood, [fence('A1', { answered: true })])).eql([]);
+  it('one the owner answered is told only when it is the very same question; one put away also when the new one says nothing new', () => {
+    const title = 'Garden fence posts for spring';
+    const posts = made('Garden fence posts');
+    should(nearItems(posts, [fence('A1', { answered: true, title })])).eql([]);
+    const away = { answered: true, putAway: true, title } as const;
+    should(nearItems(posts, [fence('A1', away)])).have.length(1);
+    should(nearItems(made('Garden fence posts again'), [fence('A1', away)])).eql([]);
+    should(nearItems(made('Garden fence posts', { ask: 'Now?' }), [fence('A1', away)])).eql([]);
     should(nearItems(made('Garden fence posts?'), [fence('A1', { answered: true })])).have.length(1);
+    should(nearItems({ ...made(title), tells: true }, [fence('A1', away)])).eql([]);
   });
 
-  it('names three at most: a repeat first, then the best score, and of those the own ones first', () => {
+  it('names three at most: a repeat first, then the best score', () => {
     const found = nearItems(wood, [
-      open('A1', 'Fence paint, west side of the garden by the water', { from: 'bob' }),
-      open('A2', 'New wood for the garden fence', { from: 'bob' }),
+      open('A1', 'Fence paint, west side of the garden by the water'),
+      open('A2', 'New wood for the garden fence'),
       fence('A3'),
-      open('A4', 'Wood fence of the garden, west side by the water', { from: 'bob' }),
+      open('A4', 'Wood fence of the garden, west side by the water'),
       open('A5', 'Garden fence wood, oak'),
       open('A6', 'Compost heap'),
     ]);
-    should(found.map(each => [each.item.id, each.own, each.alike ?? false])).eql([
-      ['A5', true, true],
-      ['A3', true, true],
-      ['A2', false, false],
+    should(found).have.length(3);
+    should(found.map(each => [each.item.id, each.alike ?? false]).slice(0, 2)).eql([
+      ['A2', false],
+      ['A5', true],
     ]);
   });
 });
@@ -256,7 +249,7 @@ describe('near items: the refusal', () => {
     );
   const verdict = (id: string, title: string, over: Partial<NearCandidate> = {}): NearVerdict => {
     const item = open(id, title, over);
-    return { item, score: 1, own: item.from === 'ann' };
+    return { item, score: 1 };
   };
 
   it('nothing near: nothing is said', () => {
@@ -269,12 +262,12 @@ describe('near items: the refusal', () => {
     );
   });
 
-  it('several: each with its number, title, line, whose it is and its own way on', () => {
+  it('several: each with its number, title, line and its own way on', () => {
     should(
       said([
         verdict('A12', 'Fence posts', { ask: 'Which wood do we buy?' }),
         verdict('A9', 'Fence height', { answered: true }),
-        verdict('A20', 'Fence wood', { from: 'bob', ask: 'Fence wood', joins: 'asks' }),
+        verdict('A20', 'Fence wood', { ask: 'Fence wood' }),
       ]),
     ).equal(
       [
@@ -282,44 +275,17 @@ describe('near items: the refusal', () => {
         '1. ^A12 «Fence posts» (yours, open): Which wood do we buy?',
         '   put it there: fy agenda show A12 --yaml > f; edit f; fy agenda put A12 --file f',
         '2. ^A9 «Fence height» (yours, answered by the owner)',
-        '   what came of it goes on it: fy agenda done A9 --result "<what came out>"',
-        "3. ^A20 «Fence wood» (bob's, open)",
-        '   The same question? fy agenda add --file <the same file> --same-as A20 --reason "<why>": your words stand on ^A20 whole, and the answer reaches you too',
+        '   what they said: fy agenda show A9; what came of it goes on it: fy agenda done A9 --result "<what came out>"',
+        '3. ^A20 «Fence wood» (yours, open)',
+        '   put it there: fy agenda show A20 --yaml > f; edit f; fy agenda put A20 --file f',
         'If yours is another thing: add the item file again with --new --reason "<why it is another>".',
       ].join('\n'),
     );
   });
 
-  it('one the new one could stand with: the way to one answer for both; none where the join would refuse', () => {
-    const theirs = verdict('A20', 'Fence wood', { from: 'bob', ask: 'Which wood?', joins: 'asks' });
-    should(said([theirs])).equal(
-      'This looks like ^A20 «Fence wood», which is open ("Which wood?"), and it is bob\'s: you cannot rewrite it. The same question? fy agenda add --file <the same file> --same-as A20 --reason "<why>": your words stand on ^A20 whole, and the answer reaches you too. Another question? Add the item file again with --new --reason "<why>".',
-    );
-    // Two that only tell have no answer to share: they stand together so that the owner reads one place.
-    const told = verdict('A20', 'Fence wood', { from: 'bob', ask: 'It is oak.', joins: 'tells' });
-    should(said([told])).containEql(
-      'The same thing? fy agenda add --file <the same file> --same-as A20 --reason "<why>": your words stand on ^A20 whole, and what the owner says reaches you too. Another thing? Add',
-    );
-    should(said([told, verdict('A21', 'Fence nails')])).containEql(
-      '\n   The same thing? fy agenda add --file <the same file> --same-as A20 --reason "<why>"',
-    );
-    // What was found is brought to a question, when it is needed there.
-    should(said([verdict('A20', 'Fence wood', { from: 'bob', ask: 'Which wood?', joins: 'found' })])).containEql(
-      'Does what you found belong to that question, so that the owner needs it to answer there? fy agenda add --file <the same file> --same-as A20 --reason "<why>": your words stand on ^A20 whole, and what the owner says reaches you too. Another thing? Add the item file again with --new --reason',
-    );
-    const never = [
-      verdict('A21', 'Fence nails', { from: 'bob' }),
-      verdict('A22', 'Fence paint', { from: 'bob', gone: { how: 'has ended' } }),
-    ];
-    for (const each of never) should(said([each])).not.containEql('--same-as');
-    should(said(never.slice(0, 1))).containEql('Tell them (fy send bob "…")');
-    should(said(never)).not.containEql('--same-as');
-  });
-
   it('topics: an item file is put on the own one, a topic file is written into it', () => {
-    const two = [verdict('A4', 'Garden fence'), verdict('A5', 'Fence', { from: undefined })];
+    const two = [verdict('A4', 'Garden fence'), verdict('A5', 'Fence')];
     should(said(two, 'item', 'topic')).containEql('put the item on it: `topic: T4` instead of `newTopic:`');
-    should(said(two, 'item', 'topic')).containEql("(another ferret's, open)");
     const old = said(two, 'old', 'topic');
     should(old).containEql('put it there: fy topic show T4 --yaml > f; edit f; fy topic put T4 --file f');
     should(old).endWith('run topic new again with --new --reason "<why it is another>".');

@@ -619,6 +619,8 @@ A press puts every file touched back as it was, text for text.
   waits for that minute too (the passkey cancelled or never given: up to a minute more), and goes back when it is over, or is put back by the second press.
   The return by itself, a press of **Undo** and a press of **Keep** each leave a line in the Security log ([audit.md](audit.md)), the
   ask's id and the titles only, never text; the daemon also says it in its own log.
+  A return by itself writes the file, then its line, then tells the ferret, and only then forgets the change. A daemon that ends in between finishes it when it
+  starts: a file that already stands as before counts as returned, and the log keeps one line for an ask.
 - **Plugins are honest:** only `plugins.yaml` goes back. A switch takes hold at the next restart, so while none happened a put back
   means nothing ever ran differently; once the plugin runs so, the words say that going back takes a restart too, which is the person's.
   What a change already did (a limit that let ferrets spend, a run that started, what Tidy cleared) is not undone: the words say so.
@@ -1150,8 +1152,7 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   have "Allow automatic moves" on) **waits `waitMinutes`** (5 unless you write another): the wait starts at the first sweep that sees them
   (one line under Recent actions says so), each later sweep reads the jobs again, and a job that ends by itself lets the move go on at
   once. When the wait has run out the Warden **stops those jobs and moves the ferret**, and tells it each command with the line that starts it again
-  (`fy job run --name <name> -- '<command>'`). Where the file says nothing of it, that begins one hour after a quiet notice told you so ([auto-moves.md](auto-moves.md)); written `true`, at
-  once. A job is stopped from its shell down, so nothing that stood behind it on the same line is started. With `forceStopBackground: false` nothing is stopped: the ferret stays where it is, the lead is
+  (`fy job run --name <name> -- '<command>'`). Where the file says nothing of it, that is so from the start ([auto-moves.md](auto-moves.md)); written `true`, the same. A job is stopped from its shell down, so nothing that stood behind it on the same line is started. With `forceStopBackground: false` nothing is stopped: the ferret stays where it is, the lead is
   told once with the names of the jobs, and the Warden checks again at later sweeps. The wait is read again at every sweep. A move made BEFORE the limit
   stops nothing: it waits, without a word, until the jobs have ended or the login is full. **A move you
   approved waits too, for a fixed 60 minutes from your click** (not `waitMinutes`): the Yes is kept in `approved-waits.json`, every sweep reads the

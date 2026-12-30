@@ -9,6 +9,7 @@
 import { type LaneCategory, WORK_LANES, workLaneName } from '../../contract/index.ts';
 import type { BoardModel } from './board-model.ts';
 import { type BoardGroupOf, type BoardListRow, listRows } from './board-view.ts';
+import { doneAndAsks } from './discovery-links.ts';
 
 /** Whether a lane of this category is one where the OWNER acts (tries it): the verify lane. */
 const isActionCategory = (category: LaneCategory | null): boolean => category === 'verify';
@@ -45,10 +46,11 @@ const newestFirst = (left: BoardListRow, right: BoardListRow): number =>
 
 /**
  * Whether a task waits for the owner: it stands in the lane the owner tests in, or an open ask on it waits for the owner (the daemon's own
- * `needs-you` badge: the one rule, never a second). A finished task never does.
+ * `needs-you` badge: the one rule, never a second). A finished task does only when it is done and its design or a question on it is still open.
  */
 const waitsForOwner = (row: BoardListRow): boolean =>
   isActionCategory(row.category) ||
+  doneAndAsks(row.card.task) ||
   (row.category !== 'closed' && row.card.task.badges.includes('needs-you') && row.card.task.dropped === null);
 
 /** The group a row stands in: waits for the owner (once, not in its stage as well), or its own stage. (A stage this build does not know never gets here: the model holds such a task back and the page names it.) */
@@ -96,7 +98,7 @@ export const listGroups = (models: readonly BoardModel[]): readonly ListGroup[] 
     totals.set(WAITS_FOR_YOU, (totals.get(WAITS_FOR_YOU) ?? 0) + 1);
     totals.set(row.laneId, (totals.get(row.laneId) ?? 0) - 1);
   }
-  // A closed task never waits, so only a page of an open stage can hold one that is not read yet.
+  // A finished task that waits is on the first page of its lane or asks in Asks, so only a further page of an open stage is said to hold one that is not here yet.
   const moreOpen = models.some(model =>
     model.groups.some(group => group.lanes.some(lane => lane.more && lane.category !== 'closed')),
   );

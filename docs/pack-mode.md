@@ -645,9 +645,7 @@ to report back. Enforced by the daemon from the caller's session identity, not b
   out. Sizes with the default binary name: **lead 2910 characters** (4300 with Agenda mode on), **sub-ferret 2744** (it now also says a sub-ferret may `fy send <name>` a sibling, never stop or read one).
   `FY_SUB_FERRET=1` is derived from the record's `role` (a helper) at each launch; a running ferret is told the changed always-on section on the
   owner's next message like any other ([launch-settings.md](launch-settings.md#instructions-that-changed-since-the-launch)).
-- **Nudges** about a sub-ferret's task (the turn-check, a reopen, a go-ahead) go to its lead. The board's alerts (a stale
-  task, a red CI, a PR closed unmerged) go to the sub-ferret itself while it is alive, then its nearest live lead
-  ([board.md](board.md#who-a-board-alert-is-for)).
+- **Nudges** about a sub-ferret's task (the turn-check, a reopen, a go-ahead) go to its lead.
   The Warden's liveness checks on the sub-ferret itself are unchanged.
 
 Code: `packages/daemon/src/lib/sub-ferret/index.ts` (one directory for the board, the agenda and the lane route),

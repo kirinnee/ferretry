@@ -197,8 +197,6 @@ export const correctedWork = (
 
   const stands = standsAt(task);
   const back = isPhase(to) && rank(to) < rank(stands);
-  if (work.ownerHold !== undefined && isPhase(to))
-    without.push(`the owner’s answer to the stop of its loop (${work.ownerHold.words})`);
   if (lacksProof(task, to, known.hasProvenCheck)) without.push('the proof its plan asks for');
 
   const undone = isPhase(to) && isFinished(stands) && !isFinished(to);
@@ -250,7 +248,14 @@ export const correctedWork = (
     if (rank(to) >= rank('work') && !back && waiting.length > 0) notes.push(`it still waits on ${refs(waiting)}`);
   }
 
-  const { proof: _ends, resumeTo: _returned, milestones: had, doneSignalledAt: signalled, ownerHold, ...kept } = work;
+  const {
+    proof: _ends,
+    resumeTo: _returned,
+    milestones: had,
+    doneSignalledAt: signalled,
+    ownerHold: _held,
+    ...kept
+  } = work;
   const reached = (phase: 'built' | 'proven'): boolean => !isPhase(to) || rank(to) >= rank(phase);
   const builtAt = reached('built')
     ? (had?.builtAt ?? (to === 'built' || to === 'proven' ? now : undefined))
@@ -280,7 +285,6 @@ export const correctedWork = (
       : { doneSignalledAt: signalled }),
     ...(Object.keys(milestones).length === 0 ? {} : { milestones }),
     ...(side && stands !== 'done' ? { resumeTo: stands } : {}),
-    ...(side && ownerHold !== undefined ? { ownerHold } : {}),
   };
   return boardOk({ work: next, from, to, reason, notes, without });
 };

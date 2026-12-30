@@ -78,8 +78,6 @@ export const ownTabsDraw = (
   request: unknown,
 ): boolean => request === undefined && answeredInChat(ask);
 
-/** The ONE item of these that needs the owner; nothing when none does, or two: a chat then shows no answers, so nobody answers the wrong one. */
-export const onlyWaiting = (rows: readonly AskRow[]): AskRow | undefined => {
-  const waiting = groupAsks(rows).find(group => group.id === 'needs-you')?.rows ?? [];
-  return waiting.length === 1 ? waiting[0] : undefined;
-};
+/** The items of these that need the owner: what is typed in their ferret's message box is the reply to them. */
+export const waitingItems = (rows: readonly AskRow[]): readonly AskRow[] =>
+  groupAsks(rows).find(group => group.id === 'needs-you')?.rows ?? [];

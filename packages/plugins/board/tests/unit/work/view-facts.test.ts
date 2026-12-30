@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import type { Task } from '../../../contract/index.ts';
+import {
+  openNonCardBlocks,
+  type Task,
+  UNREAD_KIND,
+  waitsOnWorld,
+  waitsOnWorldNotOwner,
+} from '../../../contract/index.ts';
 import { BoardIndex } from '../../../daemon/lib/board/graph.ts';
 import { effectiveTopicOf, goesOnOf, workViewFacts } from '../../../daemon/lib/work/view-facts.ts';
 import { MACHINE, NOW, boardTask } from '../../support/board.ts';
@@ -108,6 +114,15 @@ describe('workViewFacts', () => {
       expect(workViewFacts(task, inputs(task, { ownerWaits: true })).badges).toEqual(['needs-you']);
     });
 
+    test('on a done task only a question that is open now does: the block of a design outlives one the owner put away', () => {
+      const task = workTask({ stage: 'done' }, { worldBlocks: [block('decision'), block('owner-action')] as never });
+      // No word from Asks (not read yet, or it failed) says nothing: an old done task never lights up for a moment.
+      expect(workViewFacts(task, inputs(task)).badges).toEqual([]);
+      expect(workViewFacts(task, inputs(task, { openAsks: [{ ferret: 'f1', id: 'A1' }] as never })).badges).toEqual([]);
+      expect(workViewFacts(task, inputs(task, { ownerWaits: false })).badges).toEqual([]);
+      expect(workViewFacts(task, inputs(task, { ownerWaits: true })).badges).toEqual(['needs-you']);
+    });
+
     test('an open owner-action wait always says "needs you", whatever Asks says', () => {
       const task = workTask({ stage: 'work' }, { worldBlocks: [block('owner-action')] as never });
       expect(workViewFacts(task, inputs(task, { ownerWaits: false })).badges).toEqual(['needs-you']);
@@ -135,6 +150,19 @@ describe('workViewFacts', () => {
     const task = workTask({ stage: 'stalled', deadline: NOW });
     const facts = workViewFacts(task, inputs(task, { blockedBy: [{ id: 'F2' }], openAsks: [TOPIC] }));
     expect(facts.badges).toEqual(['blocked', 'stalled', 'needs-you', 'deadline']);
+  });
+
+  test('a result he has not read waits for him on a finished task too, holds nothing back, and is gone with the task', () => {
+    const unread = { kind: UNREAD_KIND, on: null, freedBy: 'by-hand', since: NOW, note: 'x' };
+    for (const stage of ['built', 'done'] as const) {
+      const task = workTask({ stage }, { worldBlocks: [unread] as never });
+      expect(workViewFacts(task, inputs(task, { ownerWaits: false })).badges).toEqual(['needs-you']);
+      expect([openNonCardBlocks(task), waitsOnWorld(task), waitsOnWorldNotOwner(task)]).toEqual([[], false, false]);
+      const over = { ...task, dropped: { reason: 'x', at: NOW } } as typeof task;
+      expect(workViewFacts(over, inputs(over)).badges).toEqual(['dropped']);
+      const read = { ...task, worldBlocks: [{ ...unread, freedAt: NOW }] } as typeof task;
+      expect(workViewFacts(read, inputs(read)).badges).toEqual([]);
+    }
   });
 
   test('an external wait is a block', () => {

@@ -7,7 +7,7 @@ import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { DesignsDbFile } from '../contract/designs-db.ts';
 import { type DesignPage, formatTaskRef, MAX_HELD_LINE, type Task, type TaskId } from '../contract/index.ts';
-import type { LeadsAbove } from './adapters/asks.ts';
+import type { BoardDoor } from './board-door.ts';
 import { AsksDesignAsks } from './adapters/design-asks.ts';
 import { SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW } from './adapters/spec-asks.ts';
 import { SqliteDesignStore } from './adapters/store/design-store.ts';
@@ -49,10 +49,9 @@ export interface DesignWiringPorts {
   readonly host: WorkHost;
   readonly spec: Pick<SpecService, 'judgeDesign' | 'topicFor'>;
   readonly work: Pick<WorkService, 'move' | 'discoveryHolds'>;
-  readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'>;
-  /** The leads above a ferret: the question for a yes may be seen on their items too. */
-  readonly above?: LeadsAbove;
-  /** Whether a ferret can have an item now (the Agenda is on); with it off the question stands alone. */
+  readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'>;
+  readonly door: Pick<BoardDoor, 'raise'>;
+  /** Whether a ferret can have an item now (the Agenda is on); with it off only the task's page has the question. */
   readonly items?: () => boolean;
   readonly tell: TellLead | undefined;
   readonly lines: Pick<LeadLines, 'judge'>;
@@ -104,10 +103,13 @@ const answerLine = (told: DesignTold): string => {
   const { id } = told.task;
   const ref = formatTaskRef({ id });
   const design = `the design of ${ref} (version ${String(told.version)})`;
+  const done = told.task.work.stage === 'done';
+  if (told.verb === 'park' && done)
+    return `The owner does not decide on ${design} now: ${told.later === true ? 'the version before it counts, ' : ''}${ref} stays done, and there is nothing to do.`;
   if (told.verb === 'park')
     return told.later === true
       ? `The owner does not decide on ${design} now: the version before it counts, go on with that one.`
-      : `The owner put ${ref} aside for now: do not go on with it until the owner asks for it.`;
+      : `The owner said not now to ${design}: do not go on with it until the owner asks for it, and put it aside (fy task stage ${id} parked).`;
   if (told.verb === 'approve') {
     if (told.later === true)
       return `The owner approved ${design}: it counts from now on. Look at what the spec of ${ref} says about the changed pages, and change it where it no longer fits.`;
@@ -118,9 +120,15 @@ const answerLine = (told: DesignTold): string => {
     return `The owner approved ${design}: now write the spec from it (fy task spec ${id} --file <file>). ${namePages(id)}`;
   }
   const words = (told.words ?? '').trim();
+  const again = `hand over a new version (fy task design ${id} --from <folder>).`;
+  // A design is taken only from a task at its Discovery: the way out of Done is said with the wish, not first in a refusal. Behind the rest: the chat
+  // knows the owner's words by what stands after them.
+  const first = done
+    ? ` ${ref} is done: take it out of Done first (fy task stage ${id} ${told.task.work.kind === 'find-out' ? 'work' : 'discovery'} --reason "<why>").`
+    : '';
   return words === ''
-    ? `The owner wants changes to ${design} but wrote no words: ask what to change, then hand over a new version (fy task design ${id} --from <folder>).`
-    : `The owner wants changes to ${design}: ${sentence(words)} Find out what that needs, then hand over a new version (fy task design ${id} --from <folder>).`;
+    ? `The owner wants changes to ${design} but wrote no words: ask what to change, then ${again}${first}`
+    : `The owner wants changes to ${design}: ${sentence(words)} Find out what that needs, then ${again}${first}`;
 };
 
 export function designWiring(wiring: DesignWiringPorts) {
@@ -156,8 +164,11 @@ export function designWiring(wiring: DesignWiringPorts) {
         version: event.version,
         line,
         sendId,
-        // The design of a job that only finds out is its result: the task is done with the yes.
-        nothingToDo: event.verb === 'approve' && event.task.work.kind === 'find-out',
+        // The design of a job that only finds out is its result: the task is done with the yes. A "not now" to a later design leaves the one before it standing.
+        nothingToDo:
+          event.verb === 'approve'
+            ? event.task.work.kind === 'find-out'
+            : event.verb === 'park' && (event.later === true || event.task.work.stage === 'done'),
         // A comment asks for something to change, so it waits and is sent as such an answer does.
         verb: event.verb === 'comments' ? ('change' as const) : event.verb,
         ...(event.answeredAt === undefined ? {} : { answeredAt: event.answeredAt }),
@@ -196,13 +207,13 @@ export function designWiring(wiring: DesignWiringPorts) {
         await wiring.spec.judgeDesign(task, textsOf(pages, text), newDecisions),
       topicFor: async (task, caller) => await wiring.spec.topicFor(task, caller),
     },
-    asks: new AsksDesignAsks(wiring.asks, wiring.above, wiring.items),
+    asks: new AsksDesignAsks(wiring.asks, wiring.door, wiring.items),
     move: async (task: Task, to, caller: BoardCaller, requestId) => {
       await wiring.work.move(
         task.id,
         {
           stage: to,
-          reason: to === 'parked' ? 'the owner said not now to its design' : 'its design is approved',
+          reason: 'its design is approved',
           ...(to === 'spec' ? { discovery: { settle: [], add: [], outcome: { outcome: 'clear' as const } } } : {}),
         },
         caller,

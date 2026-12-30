@@ -6,7 +6,17 @@
  * what the daemon holds a moment later. What a ferret wrote (title, question, choices) goes in as one line each; the person's own words stay whole.
  * The grammar is `reply-part.ts`; the text of an answer is `deliveryText`; this file is the words that answer nothing and the way back to the person's words.
  */
-import { askedLines, fencedWords, lineOf, NEEDS_PRESS, NOTHING_ANSWERED, splitFileList } from './reply-part.ts';
+import { ASK_REFERENCE_SIGIL } from '../snapshot/ask-reference.ts';
+import {
+  askedLines,
+  fencedWords,
+  IF_THE_ANSWER,
+  lineOf,
+  NEEDS_PRESS,
+  NOTHING_ANSWERED,
+  splitFileList,
+  WHICH_ONE,
+} from './reply-part.ts';
 import { type ItemPageBody, optionIds } from './item-page.ts';
 import { itemWords, needOf } from './item-words.ts';
 import type { AgendaAction } from './topics.ts';
@@ -28,11 +38,76 @@ export interface ReplyItem {
   readonly questions: readonly ReplyQuestion[];
 }
 
-/** Words about an item that answer nothing. `needsPress`: only a press can allow it (permission, request, spec, design), and the text says so. */
-export function aboutItemText(item: ReplyItem, words: string, options?: { readonly needsPress?: boolean }): string {
-  const head = `The owner wrote about ^${item.id} (${lineOf(item.title)}):`;
+/** A title in the head of words about it. It never holds what stands between two items, so no title adds an item that was not sent. */
+const titleOf = (item: ReplyItem): string => lineOf(item.title).replaceAll('), ^', ') ^');
+
+/** The press on an item that words went with: the choice he pressed, where the item has choices. */
+export interface PressedWith {
+  readonly choice?: string | undefined;
+}
+
+/**
+ * Words about an item that answer nothing. `needsPress`: only a press can allow it (permission, request, spec, design), and the text says so.
+ * `pressed`: they went with the answer he pressed, so the choice is marked and nothing says that the item was not answered.
+ */
+export function aboutItemText(
+  item: ReplyItem,
+  words: string,
+  options?: { readonly needsPress?: boolean; readonly pressed?: PressedWith | undefined },
+): string {
+  const head = `The owner wrote about ^${item.id} (${titleOf(item)}):`;
+  const { pressed } = options ?? {};
+  if (pressed !== undefined) {
+    const asked = askedLines(item, pressed.choice === undefined ? [] : [pressed.choice]);
+    return [head, fencedWords(words), ...(asked.length === 0 ? [] : ['', ...asked])].join('\n');
+  }
   const nothing = `${NOTHING_ANSWERED}${options?.needsPress === true ? NEEDS_PRESS : '.'}`;
   return [head, fencedWords(words), '', ...askedLines(item), nothing].join('\n');
+}
+
+/** An item that waited while the person wrote. `needsPress`: words are never its yes. */
+export interface WaitingItem {
+  readonly item: ReplyItem;
+  readonly needsPress?: boolean | undefined;
+}
+
+/** The most letters the questions and choices of several items take in one message: every one of them is read by the ferret, which wrote them itself. */
+const WAITING_TEXT_ROOM = 6_000;
+
+/** What one of several items asked, each line with the item's sign; its title where it has no question this screen has read. */
+const askedOfEach = ({ item, needsPress }: WaitingItem): readonly string[] => {
+  const sign = `${ASK_REFERENCE_SIGIL}${item.id}${needsPress === true ? ' (only a press on it counts)' : ''}`;
+  const questions = item.questions.length === 0 ? [{ question: item.title, choices: [] }] : item.questions;
+  return askedLines({
+    ...item,
+    questions: questions.map(each => ({ ...each, question: `${sign}: ${lineOf(each.question)}` })),
+  });
+};
+
+/** What several items asked, in their order, until the room is full; from there on each by its sign and title alone. The first always stands whole. */
+function askedOfAll(items: readonly WaitingItem[]): readonly string[] {
+  let room = WAITING_TEXT_ROOM;
+  let full = false;
+  return items.flatMap((each, at) => {
+    const lines = askedOfEach(each);
+    room -= lines.join('\n').length + 1;
+    full ||= at > 0 && room < 0;
+    return full ? askedOfEach({ ...each, item: { ...each.item, questions: [] } }) : lines;
+  });
+}
+
+/**
+ * Words written while items wait, which this device does not take for the answer of one: a reply that names them all, each with its question and choices.
+ * None is answered by it; the ferret reads what the words are for ({@link IF_THE_ANSWER}, {@link WHICH_ONE}).
+ */
+export function aboutWaitingText(items: readonly [WaitingItem, ...WaitingItem[]], words: string): string {
+  const [first, ...others] = items;
+  const one = others.length === 0;
+  if (one && first.needsPress === true) return aboutItemText(first.item, words, { needsPress: true });
+  const named = items.map(({ item }) => `${ASK_REFERENCE_SIGIL}${item.id} (${titleOf(item)})`);
+  const head = `The owner wrote about ${named.join(', ')} (${one ? IF_THE_ANSWER : WHICH_ONE}):`;
+  const asked = one ? askedLines(first.item) : askedOfAll(items);
+  return [head, fencedWords(words), '', ...asked, `${NOTHING_ANSWERED}.`].join('\n');
 }
 
 /** The person's own words of a message alone (Edit, Take back): without the item, the question, the choices and our last lines. The text itself when it is no reply. */

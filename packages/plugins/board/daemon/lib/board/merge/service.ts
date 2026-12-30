@@ -31,7 +31,7 @@ import { shown } from '../held-ready.ts';
 import type { BoardClock, BoardStore, FerretFocus, FerretNames, WriteStamp } from '../ports.ts';
 import { actorOf, requireValidTask } from '../service.ts';
 import { workingIndex, writeStamp } from '../working-index.ts';
-import { type MergeAuthorityPorts, requireLead, requireMayJoin, requireOneProject } from './authority.ts';
+import { type MergeAuthorityPorts, requireLead, requireMayJoin, requireOneProject, requireRead } from './authority.ts';
 import { planMerge } from './plan-merge.ts';
 import { planUndo } from './plan-undo.ts';
 import type { MergeRecords, TogetherStore, TogetherWrite } from './ports.ts';
@@ -130,6 +130,7 @@ export class TaskMerges {
         const [target, ...olds] = named as [Task, ...Task[]];
         await this.requireStanding(named);
         for (const task of named) await requireMayJoin(this.ports, caller, task);
+        for (const old of olds) requireRead(caller, old);
         requireOneProject(caller, named);
         const asks = new Set<TaskId>();
         for (const old of olds) if (await this.ports.asks(old, target)) asks.add(old.id);

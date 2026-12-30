@@ -1,57 +1,18 @@
-import { createHash } from 'node:crypto';
-import { ASK_STATES, type AskFull, type AsksApiV2, clipAtWord } from '@ferretry/core-asks/contract/v2';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { prUrlParts } from '../../contract/index.ts';
-import type { NamedPull, OwnerItem } from '../lib/notices/service.ts';
-import { allRows, boardKeyOf, entryOfKey } from './asks.ts';
+import type { NamedPull } from '../lib/notices/service.ts';
+import { allRows } from './asks.ts';
 
 const ENTRY = 'pull-notices:';
 /** Whether an answer is to one of these items: "Got it" is all they offer, so there is nothing to apply. */
 export const isPullNoticeEntry = (entry: string): boolean => entry.startsWith(ENTRY);
 
-/** How many pull requests an item names. */
-const LISTED = 12;
-/** Room for the longest name of a repository, twice, and a title. */
-const LINE_LENGTH = 700;
-/** Quiet: it stands on the agenda and never buzzes a phone. */
-const URGENCY = 1;
-
-const entryOf = ({ about, lead }: OwnerItem): string => `${ENTRY}${about}:${lead ?? 'machine'}`;
-
-const wordsOf = ({ about, lines }: OwnerItem) => {
-  const count = lines.length === 1 ? 'A pull request' : `${String(lines.length)} pull requests`;
-  const waits = lines.length === 1 ? 'waits' : 'wait';
-  return about === 'merge'
-    ? {
-        title: `${count} ${waits} for your merge`,
-        why: 'The ferret has done its part, and nobody has merged yet.',
-        howToResolve: 'Open the pull request and merge it, or close it. A line goes away by itself.',
-      }
-    : {
-        title: `${count} ${lines.length === 1 ? 'does' : 'do'} not move on`,
-        why: 'Their ferrets were told. Each line says what became of it.',
-        howToResolve:
-          'Open the ferret of the task and ask it to go on, or give the task to another one. A line goes away by itself once it is taken or no longer true.',
-      };
-};
-
 /**
- * THE ITEMS OF THE OWNER about pull requests: one for each lead whose pull requests wait for the owner's merge, and one for what no ferret took. Each is one
- * standing item that says what is so now, and closes when nothing of it is left. One the owner closed comes back only when a line joins it.
+ * WHAT THE BOARD READS OF ASKS ABOUT PULL REQUESTS: which of them an open item of a ferret names already. It raises nothing (`left-words.ts`: what is left
+ * stands on the task).
  */
 export class PullNoticesAsks {
-  constructor(
-    private readonly asks: Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close' | 'readAgenda' | 'standingItems'>,
-  ) {}
-
-  /** `isEarly`: nobody can tell yet whether something is left that no ferret took, so that item stays. */
-  async keep(items: readonly OwnerItem[], isEarly: boolean): Promise<void> {
-    const wanted = new Set(items.map(entryOf));
-    if (isEarly) wanted.add(entryOf({ about: 'nobody', lines: [] }));
-    for (const { id } of await allRows(this.asks, { keyPrefix: boardKeyOf(ENTRY), state: ['open'] }))
-      if (!wanted.has(entryOfKey((await this.asks.show(id))?.raiseKey ?? '')))
-        await this.asks.close(id, { reason: 'source-gone' }, { requestId: `board.pull-notices-close.${id}` });
-    for (const item of items) await this.one(item);
-  }
+  constructor(private readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'readAgenda' | 'standingItems'>) {}
 
   /** The addresses of these pull requests that an open item of this ferret's own names already, or one that is asked with another ferret's open one. */
   async namedBy(ferret: string, pulls: readonly NamedPull[]): Promise<ReadonlySet<string>> {
@@ -70,52 +31,7 @@ export class PullNoticesAsks {
     }
     return named;
   }
-
-  private async one(item: OwnerItem): Promise<void> {
-    const key = boardKeyOf(entryOf(item));
-    const [row] = (await this.asks.find({ key, state: [...ASK_STATES], limit: 1 })).rows;
-    const latest = row === undefined ? undefined : await this.asks.show(row.id);
-    const lines = item.lines.map(each => `- ${clipAtWord(each.line, LINE_LENGTH)}`);
-    if (latest !== undefined && latest.state !== 'open' && wasRead(latest, item, lines)) return;
-    const hidden = lines.length - LISTED;
-    const listed = [...lines.slice(0, LISTED), ...(hidden > 0 ? [`…and ${String(hidden)} more.`] : [])];
-    const input = {
-      kind: 'notice' as const,
-      ...wordsOf(item),
-      context: listed.join('\n'),
-      raisedBy: 'daemon' as const,
-      urgency: URGENCY,
-      about: item.lead === undefined ? { kind: 'machine' as const } : { kind: 'ferret' as const, ref: item.lead },
-    };
-    const mark = createHash('sha256')
-      .update(JSON.stringify([key, latest?.id, latest?.state, latest?.version, input]))
-      .digest('hex');
-    await this.asks.raise(input, {
-      requestId: `board.pull-notices.${mark.slice(0, 40)}`,
-      raiseKey: key,
-      mode: 'standing',
-    });
-  }
 }
-
-/** A task that got another title is no new line. */
-const withoutTitle = (line: string): string => line.replace(/ for “.*”/u, '');
-
-/**
- * Whether the owner closed the last one with every line on it. One the Board closed itself was read by nobody, and a line that came later is news, also when it
- * says the same: the checks are red once more.
- */
-const wasRead = (
-  { context, closeReason, closedAt }: AskFull,
-  { lines }: OwnerItem,
-  said: readonly string[],
-): boolean => {
-  if (closeReason === 'source-gone' || closedAt === undefined) return false;
-  const read = new Set((context ?? '').split('\n').map(withoutTitle));
-  return lines
-    .slice(0, LISTED)
-    .every((line, index) => read.has(withoutTitle(said[index] ?? '')) && Date.parse(line.at) <= Date.parse(closedAt));
-};
 
 /** An item of a ferret: all it says, and the tasks it is about. */
 interface Said {

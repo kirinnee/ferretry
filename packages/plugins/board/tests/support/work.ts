@@ -1,3 +1,4 @@
+import type { AutonomyDraft } from '../../daemon/lib/work/autonomy-word.ts';
 import { type Task, type TaskId, type WorkBlock, workSpecOf } from '../../contract/index.ts';
 import type { CourseRead } from '../../daemon/lib/work/course.ts';
 import {
@@ -13,7 +14,6 @@ import {
   type SpecEffects,
   SpecService,
   type SpecApprovalDraft,
-  type AutonomyDraft,
   type SpecAsks,
   type SpecTopics,
   type TopicFields,
@@ -75,8 +75,8 @@ export const workWorld = (
     readonly endsAt?: Readonly<Record<string, string>>;
     /** What a pause does (E6's hook); absent: none. */
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
-    /** Told when a task a helper holds under his ask could not start after the triage (the holder and why). */
-    readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>;
+    /** Told of a task a ferret holds that may begin now, because the owner moved the task above it. */
+    readonly partFree?: (task: Task) => Promise<void>;
     /** Rounds are in use (Loops is on): a make spec they cannot read is refused when it is written. `false`: Loops is off. Absent: nobody says. */
     readonly roundsInUse?: boolean;
     /** Loops is on: a loop could be started on the task later. */
@@ -149,7 +149,7 @@ export const workWorld = (
   };
   const marked: { task: TaskId; runs: boolean }[] = [];
   Object.assign(workPorts, { markLoop: async (task: TaskId, runs: boolean) => void marked.push({ task, runs }) });
-  const prove = new ProveService(workPorts, board);
+  const prove = new ProveService(workPorts);
   const rounds = new RoundOutcomeService(workPorts, board);
   // The asks a spec raises are only recorded: what the owner answers is the wiring's, tested there.
   const raised: {
@@ -181,6 +181,7 @@ export const workWorld = (
         raised.approvals.push(draft);
       options.whileAsking?.();
     },
+    autonomySaid: async draft => raised.autonomy.some(each => each.topic.id === draft.topic.id),
     autonomy: async draft => {
       if (options.autonomyFails !== undefined) throw new Error(options.autonomyFails);
       everRaised.add(`autonomy:${draft.topic.id}`);
@@ -275,7 +276,7 @@ export const workWorld = (
     ...(options.designUnsettled === undefined ? {} : { designUnsettled: options.designUnsettled }),
   });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
-  const work = new WorkService(workPorts, board, options.startRefused, options.beforeMove, {
+  const work = new WorkService(workPorts, board, options.partFree, options.beforeMove, {
     leaving: (task, caller) => spec.leaving(task, caller),
     arrived: (id, caller) => spec.arrived(id, caller),
   });
@@ -330,8 +331,9 @@ export const roundWork = (world: { readonly rounds: RoundOutcomeService }) => {
   return {
     roundPassed: async (task: TaskId, pass: Parameters<RoundOutcomeService['passed']>[1]) =>
       await settle(async () => await world.rounds.passed(task, pass)),
-    roundTripped: async (task: TaskId, trip: Parameters<RoundOutcomeService['tripped']>[1]) =>
-      await settle(async () => await world.rounds.tripped(task, trip)),
     roundsRunning: async (tasks: readonly TaskId[]) => await world.rounds.running(tasks),
   };
 };
+
+/** The one door over a plain Asks and an item of before, for a rig of another package too. */
+export { doorTo, raiseOld } from './old-item.ts';

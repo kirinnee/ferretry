@@ -61,6 +61,10 @@ export interface PullNoticeDue {
 /** A notice nobody took: only the owner is left. */
 export interface PullNoticeLeft {
   readonly n: number;
+  /** The pull request and who does not answer, as a title. */
+  readonly title: string;
+  /** The pull request alone, for the title of a list. */
+  readonly name: string;
   readonly line: string;
   readonly since: string;
 }
@@ -74,6 +78,36 @@ export interface PullNoticesWay {
   go(steps: readonly Pick<PullNoticeDue, 'n' | 'next'>[]): Promise<void>;
   /** What is left for the owner now. */
   left(): Promise<readonly PullNoticeLeft[]>;
+}
+
+/**
+ * What another part of the program can have to say about a ferret's work (docs/board.md "The program raises nothing by itself"):
+ *
+ *   - `loop-result`: the result of a round waits for a lead that does not run;
+ *   - `loop-stuck`: a loop has not moved for a long time.
+ */
+export type WorkWordKind = 'loop-result' | 'loop-stuck';
+
+/** One thing to say about one task. It raises nothing: its ferret hears it once, else the one above it, else it stands on the task. */
+export interface WorkWord {
+  readonly task: TaskId;
+  /** Names the occasion among those of its kind: the same key twice is one thing said. */
+  readonly key: string;
+  /** When the occasion began, as an instant. */
+  readonly since: string;
+  /** Whose work it is about. */
+  readonly ferret: string;
+  /** What is wrong, as the task's story says it after "told Nova: ". */
+  readonly what: string;
+  /** What that ferret reads, and what any other one reads, which is told whose work it is. */
+  readonly line: string;
+  readonly leadLine: string;
+  /** What the owner reads on the task when no ferret did it. */
+  readonly toRead: string;
+  /** No ferret is started for it. */
+  readonly startsNobody?: true;
+  /** No ferret can do anything about it: it goes to the task at once. */
+  readonly forNobody?: true;
 }
 
 /** A ferret's focus task, as `GET /v1/board/cards/:id` answers. */
@@ -113,6 +147,11 @@ export interface BoardApi {
   remindedAt(): Promise<Readonly<Record<string, string>>>;
   /** Daemon-only, for the Warden; additive. */
   readonly pullNotices?: PullNoticesWay;
+  /**
+   * Says everything of one kind that is true NOW, asked again on the caller's clock: what is named goes one step on, and what stood on a task and is named no
+   * more ends there, but for one the caller knows nothing about now (`unread`). Daemon-only; additive.
+   */
+  readonly say?: (kind: WorkWordKind, words: readonly WorkWord[], unread?: (task: string) => boolean) => Promise<void>;
   /** Daemon-only wait-list read: every open card/target pair, without pagination that could falsely close a wait. */
   cardWaits(): Promise<readonly CardWait[]>;
   /**

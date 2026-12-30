@@ -12,6 +12,7 @@ import {
 import { insertInDeclaredOrder, type PanelRef, type ScreenRef } from '../layout/engine.ts';
 import { isRequiredPanel, REQUIRED_WHOLE_SLOTS } from '../layout/required-parts.ts';
 import { useRouter } from '../router/router.tsx';
+import { ActionButton } from '../ui/action-button.tsx';
 import { Loading, useHeldLoading } from '../ui/loading.tsx';
 import { Reported } from '../ui/reported.tsx';
 import { FetchedPanel, FetchedView, inListOrder, useWalledPanels } from '../loading/panels.tsx';
@@ -19,6 +20,8 @@ import { FrameViewSchema } from '../plugin-kit/frame-view.ts';
 import { useOptionalShell, useRuntimeVersion, useShell, WithoutShell } from './context.tsx';
 import { useDaemonChooser } from './daemon-chooser.tsx';
 import { LongWait } from './long-wait.tsx';
+import { reloadForNewest } from './newer-app.ts';
+import { isFileFailure } from './part-file.ts';
 import { identityOf, WithPluginIdentity } from './plugin-identity.tsx';
 import type { ShellRuntime } from './runtime.ts';
 import { UpdatesBehind } from './updates-behind.tsx';
@@ -90,6 +93,21 @@ function Waiting({
 }
 
 /**
+ * A PART THAT DID NOT LOAD: its file is one this page was not given, the way a page left open over two updates meets a part it never
+ * opened. A press brings the page the computer is on now (`reloadForNewest`, the one the line at the top uses); nothing reloads by itself.
+ */
+function PartDidNotLoad({ title }: { readonly title: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-sm">
+      <ShellLine tone="warn">{title} did not load.</ShellLine>
+      <ActionButton busyLabel="Getting it…" onAction={() => reloadForNewest()} variant="primary">
+        Reload to open this
+      </ActionButton>
+    </div>
+  );
+}
+
+/**
  * A view that throws while rendering is contained to its own box, and one that SUSPENDS (a lazy half's first draw) is
  * too: only its own box shows "Loading {title}…" until its chunk arrives, and the frame around it is never blanked (S10).
  */
@@ -105,23 +123,24 @@ export class ViewBoundary extends Component<
     /** Told once when the view throws, so a host that replaced the page can put it back. */
     readonly onFailed?: (reason: string) => void;
   },
-  { failed: boolean }
+  { failed: boolean; file: boolean }
 > {
-  override state = { failed: false };
+  override state = { failed: false, file: false };
 
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true };
+  static getDerivedStateFromError(error: unknown): { failed: boolean; file: boolean } {
+    return { failed: true, file: isFileFailure(error) };
   }
 
-  override componentDidCatch(_error: unknown, _info: ErrorInfo): void {
+  override componentDidCatch(error: unknown, _info: ErrorInfo): void {
     // Contained: the shell shows one line; the error is the plugin's to fix. A host that replaced the page is told.
-    this.props.onFailed?.(`${this.props.title} stopped working`);
+    this.props.onFailed?.(`${this.props.title} ${isFileFailure(error) ? 'did not load' : 'stopped working'}`);
   }
 
   override render(): ReactNode {
     const { fallback } = this.props;
     if (this.state.failed) {
       if (fallback !== undefined) return <>{fallback}</>;
+      if (this.state.file) return <PartDidNotLoad title={this.props.title} />;
       return <ShellLine tone="warn">{this.props.title} stopped working on this screen.</ShellLine>;
     }
     // A panel of a slot is drawn under the slot's own Suspense: the slot is one readiness gate, so no panel draws before the rest.

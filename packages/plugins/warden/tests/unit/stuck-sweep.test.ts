@@ -50,7 +50,6 @@ const rig = (over: Partial<StuckSweepPorts> & { tasks?: TaskView[]; restingItems
     staleTasks: async () => tasks,
     resting: async () => restingItems,
     unmoved: async () => [],
-    reminded: async () => ({}),
     fleet: async () => [withParent('worker', 'lead'), session({ id: 'lead', status: 'running' })],
     enabled: async () => true,
     mayNudge: async () => true,
@@ -130,10 +129,54 @@ describe('one look at stuck work', () => {
 
     // Assert
     const last = subject.items.at(-1);
-    should(last?.item?.context).containEql('&F1');
+    should(last?.item?.howToResolve).containEql('&F1');
     should(last?.announce).be.true();
     should(subject.stored?.things['task:F1']?.listed).equal(at(DUE));
     should(subject.logs).be.empty();
+  });
+
+  it('should type to the lead alone, never to its ferret, and list the task of a ferret nobody leads that cannot be typed to', async () => {
+    // Arrange
+    const typed: string[] = [];
+    const nudge = async (ferret: string) => {
+      typed.push(ferret);
+      if (ferret === 'worker') throw new Error('a dialog is open');
+    };
+    const led = rig({ nudge });
+    const alone = rig({ nudge, fleet: async () => [session({ id: 'worker', status: 'running' })] });
+    for (const subject of [led, alone]) {
+      await subject.sweep.look();
+      subject.clock = DUE;
+
+      // Act
+      await subject.sweep.look();
+    }
+
+    // Assert
+    should(typed).eql(['lead', 'worker']);
+    should(led.items.at(-1)).eql({ item: undefined, announce: false });
+    should(led.stored?.things['task:F1']).containEql({ lead: at(DUE), told: 'lead' });
+    should(alone.items.at(-1)?.item?.howToResolve).containEql('&F1');
+  });
+
+  it('should keep that the lower lead was told when the one above it could not be reached', async () => {
+    // Arrange
+    const lower = { since: at(0), lead: at(DUE), told: 'lead' };
+    const subject = rig({
+      fleet: async () => [withParent('worker', 'lead'), withParent('lead', 'top'), session({ id: 'top' })],
+      nudge: async () => {
+        throw new OfflineRefusedError();
+      },
+    });
+    subject.stored = { firstLook: at(0), things: { 'task:F1': lower } };
+    subject.clock = DUE + 120;
+
+    // Act
+    await subject.sweep.look();
+
+    // Assert
+    should(subject.stored?.things['task:F1']).eql(lower);
+    should(subject.items.at(-1)?.item).be.undefined();
   });
 
   it('should neither list nor count a message the gate refused because the internet went', async () => {
@@ -162,9 +205,11 @@ describe('one look at stuck work', () => {
     await subject.sweep.look();
     subject.clock = DUE + 120;
     await subject.sweep.look();
-    should(subject.items.at(-1)?.item?.context).containEql('&F1');
+    subject.clock = DUE + 240;
+    await subject.sweep.look();
+    should(subject.items.at(-1)?.item?.howToResolve).containEql('&F1');
     const joinedAt = subject.stored?.things['task:F1']?.listed;
-    subject.clock = DUE + 125;
+    subject.clock = DUE + 245;
 
     // Act
     await subject.sweep.look();
@@ -176,7 +221,7 @@ describe('one look at stuck work', () => {
     // Act: the task moves
     const moved = rig({ tasks: [] });
     moved.stored = subject.stored;
-    moved.clock = DUE + 130;
+    moved.clock = DUE + 250;
     await moved.sweep.look();
     should(moved.items.at(-1)).eql({ item: undefined, announce: false });
     should(moved.stored?.things).eql({});
@@ -289,13 +334,13 @@ describe('one look at stuck work', () => {
     await subject.sweep.look();
 
     // Assert
-    should(subject.items.at(-1)?.item?.context).containEql('^A1');
+    should(subject.items.at(-1)?.item?.howToResolve).containEql('^A1');
     should(subject.items.at(-1)?.announce).be.true();
   });
 });
 
 describe('what a look says to leads and to the item', () => {
-  it('should type ONE message to a lead for two things below it, and count both as told', async () => {
+  it('should type ONE message to a lead for two things under it, and count both as told', async () => {
     // Arrange
     const typed: string[] = [];
     const subject = rig({
@@ -356,18 +401,18 @@ describe('what a look says to leads and to the item', () => {
 
     // Act: off closes the item and forgets that the row was listed
     on = false;
-    subject.clock = DUE + 125;
+    subject.clock = DUE + 245;
     await subject.sweep.look();
     should(subject.items.at(-1)).eql({ item: undefined, announce: false });
     should(subject.stored?.things['task:F1']?.listed).be.undefined();
 
     // Act: on again
     on = true;
-    subject.clock = DUE + 130;
+    subject.clock = DUE + 250;
     await subject.sweep.look();
 
     // Assert
-    should(subject.items.at(-1)?.item?.context).containEql('&F1');
+    should(subject.items.at(-1)?.item?.howToResolve).containEql('&F1');
     should(subject.items.at(-1)?.announce).be.true();
   });
 });
@@ -414,7 +459,7 @@ describe('a remembered card the board stopped calling stale', () => {
     await subject.sweep.look();
 
     // Assert
-    should(subject.items.at(-1)?.item?.context).containEql('&F2');
+    should(subject.items.at(-1)?.item?.howToResolve).containEql('&F2');
     should(subject.stored?.things['task:F2']?.listed).equal(at(DUE));
   });
 
@@ -437,154 +482,42 @@ describe('a remembered card the board stopped calling stale', () => {
   });
 });
 
-describe('a task the board reminded that answered the reminder at once', () => {
-  const quietCard = (id: string) =>
-    taskView({ owner: 'worker', assignee: 'worker', id: id as never }, { activity: 'active' });
+describe('a remembered card whose ferret answered and moved nothing', () => {
+  const card = (activity: 'active' | 'orphaned') =>
+    taskView({ owner: 'worker', assignee: 'worker', id: 'F2' as never }, { activity });
 
-  it('should become a thing from now when its card has not moved since the board reminded it', async () => {
-    // Arrange
-    const asked: { key: string; since: string }[][] = [];
-    const subject = rig({
-      tasks: [],
-      reminded: async () => ({ F7: at(-30) }),
-      unmoved: async remembered => {
-        asked.push([...remembered]);
-        return remembered.map(task => quietCard(task.key.slice('task:'.length)));
-      },
-    });
-    subject.stored = { firstLook: at(0), things: {} };
-    subject.clock = 5;
-
-    // Act
-    await subject.sweep.look();
-
-    // Assert
-    should(asked).eql([[{ key: 'task:F7', since: at(-30) }]]);
-    should(subject.stored?.things['task:F7']).eql({ since: at(5) });
-    should(subject.items.at(-1)?.item).be.undefined();
-  });
-
-  it('should go on counting a remembered card the board reminded AGAIN that still has not moved, and only hold one it did not', async () => {
-    // Arrange
-    const subject = rig({
-      tasks: [],
-      reminded: async () => ({ F2: at(DUE - 5), F3: at(-30) }),
-      unmoved: async remembered => remembered.map(task => quietCard(task.key.slice('task:'.length))),
-    });
-    subject.stored = {
-      firstLook: at(0),
-      things: { 'task:F2': { since: at(0) }, 'task:F3': { since: at(0) } },
-    };
-    subject.clock = DUE;
-
-    // Act
-    await subject.sweep.look();
-
-    // Assert
-    should(subject.stored?.things['task:F2']?.lead).equal(at(DUE));
-    should(subject.stored?.things['task:F3']?.lead).be.undefined();
-  });
-
-  it('should tell nobody about a task reminded ONCE whose ferret then works for hours without a card event', async () => {
-    // Arrange
-    const subject = rig({
-      tasks: [],
-      reminded: async () => ({ F7: at(-30) }),
-      unmoved: async remembered => remembered.map(task => quietCard(task.key.slice('task:'.length))),
-    });
-    subject.stored = { firstLook: at(0), things: {} };
-    subject.clock = 5;
-    await subject.sweep.look();
-
-    // Act: five hours of looks, the board never reminds again
-    for (const minute of [65, 125, 185, 245, 305]) {
-      subject.clock = minute;
-      await subject.sweep.look();
-    }
-
-    // Assert
-    should(subject.events).not.containEql('nudge');
-    should(subject.stored?.things['task:F7']).eql({ since: at(5) });
-    should(subject.items.at(-1)?.item).be.undefined();
-  });
-
-  it('should tell nothing early and nothing twice when the sweep memory is lost: a remembered card is only held', async () => {
-    // Arrange
-    const subject = rig({
-      tasks: [],
-      reminded: async () => ({}),
-      unmoved: async remembered => remembered.map(task => quietCard(task.key.slice('task:'.length))),
-    });
-    subject.stored = { firstLook: at(0), things: { 'task:F2': { since: at(0), lead: at(DUE), told: 'lead' } } };
+  it('should be held as it was, and nobody is told again', async () => {
+    const told = { since: at(0), lead: at(DUE), told: 'lead' };
+    const subject = rig({ tasks: [], unmoved: async () => [card('active')] });
+    subject.stored = { firstLook: at(0), things: { 'task:F2': told } };
     subject.clock = DUE + 120;
 
-    // Act
     await subject.sweep.look();
 
-    // Assert
     should(subject.events).not.containEql('nudge');
-    should(subject.stored?.things['task:F2']).eql({ since: at(0), lead: at(DUE), told: 'lead' });
+    should(subject.stored?.things['task:F2']).eql(told);
   });
 
-  it('should leave a card the board calls orphaned to the older item: reminded or remembered, it is not taken up', async () => {
-    // Arrange
-    const orphan = (id: string) =>
-      taskView({ owner: 'worker', assignee: 'worker', id: id as never }, { activity: 'orphaned' });
-    const subject = rig({
-      tasks: [],
-      reminded: async () => ({ F7: at(-30), F2: at(DUE - 5) }),
-      unmoved: async remembered => remembered.map(task => orphan(task.key.slice('task:'.length))),
-    });
+  it('should be left to the older item when the board calls it orphaned', async () => {
+    const subject = rig({ tasks: [], unmoved: async () => [card('orphaned')] });
     subject.stored = { firstLook: at(0), things: { 'task:F2': { since: at(0) } } };
     subject.clock = DUE;
 
-    // Act
     await subject.sweep.look();
 
-    // Assert
     should(subject.stored?.things).eql({});
     should(subject.events).not.containEql('nudge');
-  });
-
-  it('should not ask about a reminded task the board still calls stale, or one already remembered', async () => {
-    // Arrange
-    const asked: string[][] = [];
-    const subject = rig({
-      tasks: [stale('F1')],
-      reminded: async () => ({ F1: at(-30), F2: at(-30) }),
-      unmoved: async remembered => {
-        asked.push(remembered.map(task => task.key));
-        return [];
-      },
-    });
-    subject.stored = { firstLook: at(0), things: { 'task:F2': { since: at(0) } } };
-
-    // Act
-    await subject.sweep.look();
-
-    // Assert
-    should(asked).eql([['task:F2']]);
-  });
-
-  it('should skip the whole look when the board cannot say whom it reminded', async () => {
-    // Arrange
-    const subject = rig({
-      reminded: async () => {
-        throw new Error('the board is down');
-      },
-    });
-
-    // Act
-    await subject.sweep.look();
-
-    // Assert
-    should(subject.events).be.empty();
-    should(subject.logs[0]?.data.reason).equal('the board is down');
   });
 });
 
 describe('rows other watchers hold on the same item', () => {
-  const idle = (key: string, since = at(0)) => ({ key, line: `${key} stopped without saying done.`, since });
+  const idle = (key: string, since = at(0)) => ({
+    key,
+    title: `${key} stopped and never said done`,
+    name: key,
+    line: `${key} stopped without saying done.`,
+    since,
+  });
 
   it('should list them beside the tasks, announce them once, and remember them while they stay', async () => {
     // Arrange
@@ -597,7 +530,7 @@ describe('rows other watchers hold on the same item', () => {
     await subject.sweep.look();
 
     // Assert
-    should(subject.items[0]?.item?.context).containEql('idle:a stopped without saying done.');
+    should(subject.items[0]?.item?.howToResolve).containEql('idle:a stopped without saying done.');
     should(subject.items[0]?.announce).be.true();
     should(subject.items[1]?.announce).be.false();
     should(subject.stored?.things['idle:a']?.listed).equal(at(0));

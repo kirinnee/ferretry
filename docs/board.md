@@ -52,13 +52,13 @@ Otherwise (the board is off) it asks first: one agenda yes/no, "Track this on th
 whatever the switch says. **The daemon enforces this** ([below](#the-daemon-refuses-a-task-nobody-asked-for)): words
 alone did not hold, because a person's own instructions that say "record every task" outvoted the Board rule.
 
-| Where the board is off                                    | What happens                                                                                                       |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `fy start`, the app's New session                         | no task is made, unless `--task` hands over an existing one                                                        |
-| `fy new`                                                  | a task only under a live task the lead holds on the child's board (brief or focus), or the one `--task` hands over |
-| `fy task new`, `fy task refile` to another board          | a ferret's task is refused unless it rests on a live parent it holds there or on the owner's Yes                   |
-| the [turn-end check](#the-turn-end-check)                 | silent                                                                                                             |
-| the sweep's stale and unblocked nudges, a PR or a release | unchanged: they only ever touch a task that exists, so only a ferret holding one hears them                        |
+| Where the board is off                           | What happens                                                                                                       |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `fy start`, the app's New session                | no task is made, unless `--task` hands over an existing one                                                        |
+| `fy new`                                         | a task only under a live task the lead holds on the child's board (brief or focus), or the one `--task` hands over |
+| `fy task new`, `fy task refile` to another board | a ferret's task is refused unless it rests on a live parent it holds there or on the owner's Yes                   |
+| the [turn-end check](#the-turn-end-check)        | silent                                                                                                             |
+| what the sweep says, a PR or a release           | unchanged: they only ever touch a task that exists, so only a ferret holding one hears them                        |
 
 ### The daemon refuses a task nobody asked for
 
@@ -259,9 +259,7 @@ Sub-ferret: you were started by a lead ferret. Never raise agenda items or notif
 Its task lines are Board's own, `instructions/board-helper.md` (role `helper`, section `board`), so they are given only while Board is on (the `work` switch).
 
 Nudges about a sub-ferret's task — the turn that closes without a PR, a reopen, a go-ahead — go to its **lead** instead
-(`nudgeTarget`, `packages/daemon/src/lib/sub-ferret/index.ts`). The **alert** that asks a task's people to act, a
-stale task, is routed by [who a board alert is for](#who-a-board-alert-is-for)
-instead, so the sub-ferret doing the task hears them first.
+(`nudgeTarget`, `packages/daemon/src/lib/sub-ferret/index.ts`).
 
 ## Which board a task is on, and how a project gets one
 
@@ -339,7 +337,8 @@ that sends it to its lead. Nothing else ever is: its lead hands it over (`fy new
   true record and the origin `part`. While that task is not at work itself (it waits for its yes, or is a Discovery) the part is a Discovery too: it reads and
   changes nothing. Under a task nobody triaged a helper gets no task at all, silently. A helper never triages.
 - **Never a part:** the owner's own ask, anything under their untriaged ask, and a task that came out of a Discovery, wherever it stands, with what is under it.
-- **A triaged tiny sub-task** waits in Triage until the task above it is at work, and begins with it. One that is done, or failed after it had begun, is
+- **Nothing under a task begins by itself.** When its triage or its move to work lets go of a task a ferret holds under it, the lead that gave the command reads the way on in its answer (`May begin now, under it: fy task stage F13 work`); after a press of the owner's the lead reads it with its next message.
+- **A triaged tiny sub-task** waits in Triage until the task above it is at work. One that is done, or failed after it had begun, is
   passed by, and the next one above counts. Under one that was **dropped or replaced** nothing begins: drop the piece too, or put it under another task.
 - **A wish that was put off** (parked or stalled before it began) goes back to Triage with its triage, in the same write.
 - **Its topic comes with the triage**: `fy task triage F12 … --topic T12` puts a top task that stands on no topic on one of the ferret's own open topics, judged as
@@ -383,17 +382,57 @@ takes the spec. Anything else takes the normal spec and his yes. Its intent stan
 A Watch of any size is never ended by a done: only by its window, its lead's `fy task stage`, or the owner. A **Discovery** of any size goes to work the same way, for it
 changes nothing ([The end of a Discovery](#the-end-of-a-discovery)). A task already at work before this rule keeps its mark and goes on to built and done as before.
 
-**A job ends on one result item** (`daemon/lib/work/job-result.ts`, `job-result-service.ts`). The ferret decides what is tiny, does it, checks it and tells the owner with one plain item. When it told him
-nothing, the Board does: "Done: <title>", "Finished without a loop.", "Nova says: …" and **Got it**. When a round passed it, it says "One other ferret reviewed it." instead (read from the review mark). The words are the ferret's own (what it said with its done, else its last line in the chat, else the
-reason of its move; none = no such line); the Board has not seen what the ferret says it checked, so it never says so itself, and it warns of nothing. The same item is made for a bigger task that was decided to need no loop: the port `withoutLoop` says so, and nothing answers it yet.
-It comes when the task is built or done, whichever is first, once its ferret has been quiet for half a minute since its turn ended (the agenda reminder may still send it to raise its own item; a new turn starts the wait again; or the ferret stopped, or five minutes went by, or thirty minutes after the finish whatever the ferret is doing), and **never twice**: an item of the ferret that names the task, or that it raised
-during this work, is the result. A job whose loop stopped and asks is not built, so it has only the item of the stopped loop. What the owner writes on the item reaches the ferret. A helper's task and one a ferret
-began for itself have none: their lead tells the owner. Nothing is stored; the item's raise key names the finish.
-**Whether the change is committed comes from git, never from the ferret** (`daemon/lib/work/not-committed.ts`). When the result is told, the Board asks git once: files were written in the folder since the task began and nothing was committed = "The change lies in the folder, not committed.", with **Commit it** and **Leave it**. A ferret that ended by itself is started again for "Commit it"; when the Board may not start it (the owner or the Warden stopped it, a limit), the press is refused with the reason and the item stays, and when a start fails after the press, one item "Not heard" comes back.
-The line goes first on the ferret's own item (its words stay; a Got it becomes the choice; one he had put away with Got it comes back once), or on the Board's item when the ferret told nothing. An item that offers a commit already is left alone, and a question of its own gets the line but keeps its presses. The Board never commits: the press reaches the ferret. It says nothing when git cannot tell,
+**A job's result reaches the owner by an item of a ferret; the Board raises none** (`daemon/lib/work/job-result.ts`, `job-result-service.ts`). The ferret decides what is tiny, does it, checks it and tells the owner with one plain item. When no item tells it, the Board asks the ferret for it, then the ferret above it, and at last leaves the result on the task ([The program raises nothing by itself](#the-program-raises-nothing-by-itself)).
+What stands on the task then: "It is finished.", or "Finished without a loop.", or "One other ferret reviewed it." (read from the review mark), and "Nova says: …" in the ferret's own words (what it said with its done, else its last line in the chat, else the reason of its move; none = no such line). The Board has not seen what the ferret says it checked, so it never says so itself. The same holds for a bigger task that was decided to need no loop: the port `withoutLoop` says so, and nothing answers it yet.
+The Board looks when the task is built or done, whichever is first, once its ferret has been quiet for half a minute since its turn ended (the agenda reminder may still send it to raise its own item; a new turn starts the wait again; or the ferret stopped, or five minutes went by, or thirty minutes after the finish whatever the ferret is doing). An item of the ferret that names the task, or that it raised
+during this work, is the result, and so is one of a ferret above it that names the task. A helper's task and one a ferret
+began for itself have none: their lead tells the owner. What the owner answered on an item the Board raised before this rule reaches the ferret, else the one above, else it stands on the task whole.
+**Whether the change is committed comes from git, never from the ferret** (`daemon/lib/work/not-committed.ts`). When the result is told, the Board asks git once: files were written in the folder since the task began and nothing was committed = "The change lies in the folder, not committed.", with **Commit it** and **Leave it**. A ferret that ended by itself is started again for "Commit it"; when the Board may not start it (the owner or the Warden stopped it, a limit), the press is refused with the reason and the item stays, and when a start fails after the press, the ferret above is told, else it stands on the task.
+The line goes first on the ferret's own item (its words stay; a Got it becomes the choice; one he had put away with Got it comes back once), or into the words to the ferret when it told nothing. An item that offers a commit already is left alone, and a question of its own gets the line but keeps its presses. The Board never commits: the press reaches the ferret. It says nothing when git cannot tell,
 when a commit was made too (a file beside it may be anybody's), for a find-out, and more than an hour after the finish. Declared gaps: an edit somebody else made in the same folder during the task counts as the task's; a change that only deletes files, or that lies in a worktree inside the folder, is not seen; a part left out of a commit is not told.
-A Got it from before the work began (the ferret built first and was sent back for its plan) is the result too, when git shows a change from before and none since, and the ferret holds no other open task. In doubt the Board's item comes.
+A Got it from before the work began (the ferret built first and was sent back for its plan) is the result too, when git shows a change from before and none since, and the ferret holds no other open task. In doubt the ferret is asked.
 Declared gap: a ferret that announces a start with a Got it item on the task has told the owner, as the Board reads it.
+
+### The program raises nothing by itself
+
+An agenda item is a ferret's. The Board opens none, and all it has to say goes through one door (`daemon/board-door.ts`), where every kind has a row that says which way it goes:
+
+| What there is to say                                                                     | Its way                                                                                                                                                                 |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `day-limit`: the owner's limit for one day cannot be checked                             | the one item the Board raises: it is about the owner's money, and no ferret may answer it                                                                               |
+| `spec`, `design`: a plan or a design waits for the owner's yes                           | a stored question, no item: seen on an item of the ferret that leads the task and on the task's page, never by itself, whoever leads the task, also with the Agenda off |
+| `result`, `said`: a job is finished and nobody told it; what the owner answered on one   | the road                                                                                                                                                                |
+| `built-first`: files were changed with no plan or no second look, and the ferret stopped | the road, and nobody is started for it                                                                                                                                  |
+| `lead-line`: what the owner decided about a plan reached nobody                          | the road, past that ferret: it may not be started by the answer, so the answer waits for it                                                                             |
+| `autonomy`: every plan of a topic comes to the owner                                     | the road, and nobody is started for it                                                                                                                                  |
+| `not-shown`: a plan or a design waits and no item shows it                               | the road                                                                                                                                                                |
+| `pull-notices`: pull requests that wait for a merge, or that no ferret took              | the road                                                                                                                                                                |
+| `loop-result`: the result of a round waits, and its lead has ended                       | the road                                                                                                                                                                |
+| `loop-stuck`: a loop has not moved for a long time                                       | the road, and nobody is started for it                                                                                                                                  |
+
+The two kinds of Loops come over the Board's port (`BoardApi.say`, `daemon/others-words.ts`): Loops names all that is true at each look, and what it names no more ends, also on the
+task. A loop that waits because this computer has no room for it is on its task at once, for no ferret can change that; a full disk is one item, for only the owner frees it.
+
+A kind without a row has no way at all, and nothing else of the Board is handed the means to raise something (`BoardAsks`).
+
+What goes **the road** (`daemon/lib/work/one-road.ts`) takes each step once:
+
+1. **The ferret whose task it is.** It is told once, and started for it when it ended by itself. A ferret that another one started never hears the Board: its lead is told for it. One a person or the Warden stopped, one stopped by a limit, and one that is gone are passed over. For a mere line (above) one that ended is passed over too.
+2. **The ferret above it**, when the first one could not be told, or has done nothing ten minutes after it could read the message. The ten minutes begin when the turn it was in ends; a turn of more than an hour is waited for no longer. Only one ferret above is told.
+3. **The task itself**, when nobody is left or that one did nothing in ten minutes either. The words stand whole at the top of the task's page under "For you to read". A project that is archived takes no lines: what is to be said waits until it is one again, and the log says so once.
+
+The road is over as soon as an item tells the owner, or what it is about is over. Words that are only to be read are through once a ferret has them. Every step is a line in the task's story (`told Nova: …`), written before the message goes out, so a restart or a second look tells nobody twice and starts nobody twice. Several things for one ferret go in one message with a line each. While not all ferrets are read (just after a start) nobody is judged to be gone.
+
+**What waits to be read** is the block kind `unread-result`: one per task, however much is behind it: where two different things wait it says "There is more than one thing to read.", and every text stands whole. The task then says that it needs the owner and stands under **Waits for you**, also when it is finished. It rings nothing and has no number on the agenda. It is no wait for anything else: the task is not opened again, nothing that depends on it is held, no topic is kept open, no ferret is kept or woken.
+
+- It ends when the owner has **read** it: the end of the words stood on the screen with the app in front, on a device that may act on the board. A device that may only look leaves it there. A ferret may neither set nor free it, nor drop or join away a task that has it.
+- It ends by itself when the task is dropped, joined by the owner or at work again, or, where it is a result nobody told and nothing else, when an item tells the owner after all. A plan that was not shown and a pull request that waited end there too as soon as that is no longer true.
+- A finished task with it is on the first page of its lane however old it is, and is not archived; one that was archived comes back.
+- Where the words are too far up in the story, or could not be written, the line alone counts as all there is to read.
+
+**What the Board raised before this rule** (`daemon/adapters/old-items.ts`): an open item about a result, about work built first or about words that reached nobody is put on its task, whole, and then closed by the Board as replaced, once. One that only says that a plan is not shown or that a pull request waits is closed without that: the road says it again. Each goes by itself, so one that cannot go holds back no other. An item the owner wrote on or is answering stays, and so does one no task can hold (its task is gone, dropped, or on an archived project), one that cannot be read, one put on Later until its time is over, a pull request with neither a task nor a ferret that hears it, and so does every question for a yes, about money, and about how a topic runs: a yes to it counts as ever.
+
+Declared gaps: a ferret stopped by a limit is passed over at once, so it may come back within the hour beside the one above that was asked meanwhile. A build from before this kind shows such a task as blocked. A job that finished while the program was off for more than an hour, with nobody told by then, is not looked at.
 
 **The owner has the result of a tiny task** (`daemon/lib/work/tiny-done.ts`, `tiny-done-service.ts`). Its ferret tells the result on an item and often says no more. When the ferret has been quiet for half a minute, the
 result stands on its item, nothing about the owner's own tiny `make` task is still open for the owner, and git shows the work (after **Commit it**: the commit), its lead reads one line beside its next message: "The owner has the result of &F1 (next: fy task stage F1 done)." The task stays where it is
@@ -454,7 +493,7 @@ The quick path, of a part and of a tiny task:
      write leaves a task of which a dependency event has happened (a spec approved, a build, a proof, a merge, a done, a release, a drop) or
      removes the dependency (`RecordedDones`, asked by `BoardService.afterWrite`; a finish is itself such a write, so a chain of them follows).
 
-   A question about its plan or its design that is open before the owner now keeps the task open too: a done is no answer to it. A task that is parked or that its rounds stopped for the owner stays there, and a Watch goes on until its window ends.
+   A question about its plan or its design that is open before the owner now keeps the task open too: a done is no answer to it. A task that is parked stays there, and a Watch is ended by its own command alone.
    Such a done is not kept, and never silent: the story and one line beside the lead's next message say why, and what moves the task ("&F2 is still open after your done: it is parked (next: fy task stage F2 done)").
    A done a helper left on a task before this rule still ends it when both holds clear.
 
@@ -482,7 +521,7 @@ middle or an outage changes nothing, for the next look comes to the same answer.
   check for 15 minutes where others of its repository have them. Where no other has any, one without checks counts like a green one, and the line says that it has none. The three times are `notices.greenAfter`, `hangsAfter` and `noChecksAfter` in `config/board.yaml`, in minutes. A new head begins every time anew, and the same state that was over and is back is told again. Only the changes a review asks for do not hang on the head: they are one thing until another review asks.
 - **One of several closed** is news for the lead (the others are still open): one take ends it. Linking another one ends a close too.
 - **A task that waits itself** (parked, stalled) hears nothing of its open ones until it goes on, but of a green one its lead has taken or waits with, for somebody has to merge that. Its merge and its close are told, and what the owner reads already goes on standing. A task that failed (its deadline passed) is over: nobody looks at its pull requests any more.
-- **A merge only the owner may make**: once the lead has taken a green one and it is still not merged 10 minutes later (`notices.greenAfter`), the lead is asked no more. (One it waits with on purpose, by `fy notice wait`, stays the lead's.) The owner reads it once, on the lead's own item, and it stands there until it is merged.
+- **A merge only the owner may make**: once the lead has taken a green one and it is still not merged 10 minutes later (`notices.greenAfter`), the lead is asked no more. (One it waits with on purpose, by `fy notice wait`, stays the lead's.) What only the owner can end goes on as below.
 - **Its own move ends a merge's notice**, and so does the owner's. One made after the merge and before the Board has seen it counts when it goes to built or further: any other says nothing of the merge. A move the machine makes by itself does not: its lead has not heard of it.
 - **Said before: `fy task on-merge <id> <stage>`** (`daemon/lib/work/on-merge.ts`). Once the last open pull request of the task is merged, the Board moves it there as the lead's own move, by the same call as `fy task stage`, with what it goes without in the story; it is never a yes of the owner's. It counts **from where the task stands** when it is
   said (or `--from`): one that stands elsewhere by then is not moved, and the lead reads why. `--pr <url>` waits for that one alone. A close moves nothing, and the word stays for the next one. Only who leads the task says it and takes it back (`--off`); a task that got another lead is moved in the name of that one. There is one word at a time, the
@@ -503,16 +542,16 @@ it became true: every look at GitHub hands over the whole truth again (`PullNoti
 - **Who hears it**: the ferret that owns the task; where that one ended for good, its lead, and so on up; for a pull request somebody follows, that ferret. An interactive lead is woken like any other, by a message from Ferretry's Board, never as the
   owner. A ferret that ended by itself is started again for it, one that somebody stopped is not.
 - **One message for everything.** A new notice waits a minute for others of the same ferret.
-- **Told is not taken.** `fy notice take 41` says "I have it"; doing it (moving the task, pushing, merging) ends the notice by itself. A take lasts an hour: what is still true then is open and told again. On the same state and the same head the next ones last 2, 4, 8 and then 24 hours, and from the fourth on the owner has a line that it is still so; a new push begins at an hour. `fy notice wait 41 --until 2h --why "…"` waits on purpose,
+- **Told is not taken.** `fy notice take 41` says "I have it"; doing it (moving the task, pushing, merging) ends the notice by itself. A take lasts an hour: what is still true then is open and told again. On the same state and the same head the next ones last 2, 4, 8 and then 24 hours, and from the fourth on the task says to the owner that it is still so; a new push begins at an hour. `fy notice wait 41 --until 2h --why "…"` waits on purpose,
   at most 24 hours. News (`once`) ends with one take. `fy notice ls` shows what waits for the caller and for the ferrets below it, and who has it now (told, told twice, its lead, the owner); a person sees everything.
 - **Who may take**: the ferret it waits for or was told to, those above it, and a person. Any other gets "no notice of yours".
 - **Not taken in time goes one step further** (`daemon/lib/notices/way-up.ts`). The time is `notices.takeWithin` in `config/board.yaml` (10 minutes), counted from the delivery, for a ferret at work from the end of its turn, and never longer than two hours.
-  The steps: the same ferret once more; its lead, who reads which ferret did not take it; at the very end one row for the owner. A second message that would wake nobody is left out: a ferret that never got the first one, that is stopped, or whose account is
+  The steps: the same ferret once more; its lead, who reads which ferret did not take it; at the very end a line on the task, for the owner to read. A second message that would wake nobody is left out: a ferret that never got the first one, that is stopped, or whose account is
   spent or signed out goes straight to its lead, and where nobody is left above, to the owner. News nobody reads ends there without the owner.
 - **The Warden says the step** (`packages/plugins/warden/daemon/lib/pull-notices.ts`): each minute it asks the Board whose time is over (`BoardApi.pullNotices`), looks at that ferret without asking a model, and the Board sends. What is left for the owner is a
-  row of its one item "Stuck work". **A Warden that is off, or did not ask for three minutes, stops nothing**: the Board takes the same steps by itself and keeps one item of its own, which closes when nothing is left or the Warden is back.
-- **What only the owner can end** (a merge nobody else may make) wakes no ferret and has no clock. It is one line on ONE item of the ferret that leads it (`daemon/adapters/pull-notices-asks.ts`), for all of them together, until it is over. An item the owner
-  closed comes back only when a line joins it; what was cured and is so again is a new line. A pull request that an open item of that ferret names already (its address, or "PR #12" where it is about the task or names the repository) has no line: the owner reads one thing once. The owner reads other words than the ferret (`ownerLine`): the pull request as a link and the task by its title, no id and no command.
+  row of its one item "Stuck work". Its title names the pull request and the ferret that was told last (of several, the oldest), so nobody answers it without knowing for what. **A Warden that is off, or did not ask for three minutes, stops nothing**: the Board takes the same steps by itself, and what is left stands on the pull request's task under "For you to read" ([The program raises nothing by itself](#the-program-raises-nothing-by-itself)) until it is taken or no longer true.
+- **What only the owner can end** (a merge nobody else may make) wakes no ferret and has no clock. Its ferret is told once, when it runs, that the owner's merge is what is missing; else the ferret above it is; else it stands on the task under "For you to read" until it is merged or closed (`daemon/lib/notices/left-words.ts`). A merge that an open item of that ferret names already (its address, or "PR #12" where it is about the task or names the repository) is not said again: the owner reads one thing once.
+  One that names no task has no page to stand on: its ferret hears it once. GAP: with no such ferret left it is a line in the log. The owner reads other words than the ferret (`ownerLine`): the pull request as a link and the task by its title, no id and no command.
 - **At most six messages an hour** go to one ferret, all its notices in each. What is held back is open, its time has not begun, and it goes with the next free place.
 - **What was true before this machine began to look** is listed and told to nobody, so an update wakes no ferret about old tasks.
 - **Written first, then said.** The telling is in the file, with the id of its message, before the message goes out. A stop in between is repaired by the next beat (every 20 seconds): the same id is one message, and one that nobody has a record of is sent again. The messages go out beside each other: a ferret that has to be started for its own holds up nobody else.
@@ -611,8 +650,9 @@ unknown that blocks it is refused at its triage with the command that makes it a
   tasks in one write (`answer-service.ts`). The same command again makes nothing twice: a title that is there stays as it is.
 - **A next task** is born in Triage beside the Discovery, never under it, and is triaged by itself. Project, topic, owner, visibility, the ask and whose ask it is come from the
   Discovery's own record. Its origin names the Discovery, the line "what it changes" and the wish's risk; a triage that says less is refused until `--less-risk "<why>"`.
-- **It ends only from work.** Refused: while its design waits for the yes, while a part of it is open, and when a pull request hangs on it (it changed something, so it takes a
-  plan and its yes). On one that is done a better text takes the place of the old one, which stays in the story; after a person's yes the first text stands and the new one is beside it (`answer.later`).
+- **It ends only from work.** What it ends without is said in its story and to its ferret, and holds nothing back: the yes to its design, or to the change its pull request makes.
+  A design that still waits is asked about all the same: the page and the lists say "Done, its design still waits for your yes", and the owner's answer counts and reaches the ferret.
+  So does any done task with something open for the owner on an item that names it ("let me look first", or a step they must do): "Done, something on it waits for you". A result that only wants a Got it is nothing open: the task is plain "Done". On one that is done a better text takes the place of the old one, which stays in the story; after a person's yes the first text stands and the new one is beside it (`answer.later`).
 - A plain `fy signal done "<words>"` of the ferret that leads it, or `fy task stage F12 done --reason`, ends it too: the words are the answer.
 - **It never looks done while work goes on:** `TaskView.goesOn` counts its next tasks that are open (done, dropped, failed and replaced ones are not).
 - `fy task unknown F12 "<question>"` (`POST …/unknown`): something unknown on the way. A Discovery under F12, triaged and at work, and F12 waits for it (`work.asks`, at most 8).
@@ -1186,18 +1226,18 @@ Every message the Board sends a ferret (an alert, a reminder, a notice that a st
 
 What becomes of a message to a ferret that is **stopped**:
 
-| What it is                                                                                                                 | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Words that hand work over (a lead's hand-over, "this task is still in Triage" to the ferret whose `done` ended its launch) | A ferret that **ended by itself** is started again WITHOUT words, in the Board's name, and the words follow as the Board's. A ferret **the owner or the Warden stopped**, or that **Loops (a round) or Usage (a money limit) stopped** (a limit that a message could lift would be no limit; the owner may overrule it, the Board may not), (or whose cause record is damaged or cannot be read) is never started: the words become **one note on the task**. If the start worked but the words are refused, one note under the same key, and no second start. |
-| A mere word (a refused start, a go-ahead, the failed-task note)                                                            | One note on the task. Nothing is started.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| A reminder, or a turn check (about no single task)                                                                         | Dropped, and said in the log. The next look makes a new one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| What it is                                                                                                                             | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Words that hand work over (a lead's hand-over, a go-ahead, "this task is still in Triage" to the ferret whose `done` ended its launch) | A ferret that **ended by itself** is started again WITHOUT words, in the Board's name, and the words follow as the Board's. A ferret **the owner or the Warden stopped**, or that **Loops (a round) or Usage (a money limit) stopped** (a limit that a message could lift would be no limit; the owner may overrule it, the Board may not), (or whose cause record is damaged or cannot be read) is never started: the words become **one note on the task**. If the start worked but the words are refused, one note under the same key, and no second start. |
+| A mere word (a refused start, the failed-task note)                                                                                    | One note on the task. Nothing is started.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| A turn check (about no single task)                                                                                                    | Dropped, and said in the log. The next look makes a new one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 **One start per set of words:** words that already reached the ferret once (a start, then the words) and find it ended again, with the task's stage unchanged, are one note on the task and never a second start (done, woken, done, woken would be a circle); the key of the words, which names the task and what it waits for, is what remembers it.
 
 **The words about work nobody else has looked at** follow the same table. Handing work over: a `done` the review gate leaves at work, "have it reviewed", what the owner wrote instead of pressing, "a review can run now",
 "more was committed since he was asked". A mere word: "accepted", "leave it", and what a ferret reads at the end of its own turn. A `done` about which the owner is asked instead starts nobody: it waits for him.
 
-Two alerts for one ended ferret at the same moment start it once; the second is an ordinary send. A reminder still finds the reminders of the task that were sent as the owner before this rule (it finds them by their send id). A message that is already queued when its ferret stops is refused by the queue and starts nobody; nobody is told yet (on the list).
+Two alerts for one ended ferret at the same moment start it once; the second is an ordinary send. A message that is already queued when its ferret stops is refused by the queue and starts nobody; nobody is told yet (on the list).
 
 ## Activity and staleness
 
@@ -1216,49 +1256,28 @@ A lane without its own `staleAfter` uses the category default: backlog 3 days, a
 shipped 3 days. Verify and closed never go stale. An unassigned child task still in a backlog lane is nobody's work yet, so it
 never keeps its parent from being `orphaned`; an assigned or started child does.
 A task whose triage put it in Spec, with no word of its plan written and no ferret on it, is nobody's work yet either: it rests
-as long as one in Triage, is never `orphaned`, is not handed back to a lead, and the owner's start gives it a ferret though its
+as long as one in Triage, is never `orphaned`, and the owner's start gives it a ferret though its
 lead is alive ([Start a ferret on a task](#start-a-ferret-on-a-task)). It stands in Spec all the same.
 
-The **sweep** (`packages/daemon/src/lib/board/sweep.ts`) ticks on its own and does three things. It hands a task of an ended ferret back to its lead. It nudges the ferret
-of a stale task ([who a board alert is for](#who-a-board-alert-is-for)), at most once per task per `staleAfter`
-however the recipient changes, never one that declared a wait, never for a task that is blocked or whose ask is open.
-It also queues quiet events: a child's move, block, drop or new blocking ask goes to its lead, and `&F20 unblocked`
-goes to a dependent's assignee. Quiet events ride the next message and never start a turn
-([ferret-messages.md](ferret-messages.md#board-events-that-ride-the-next-message)). The first sight of a task is a
+**The Board moves no task by itself and reminds nobody by the clock.** How long a task stood still is shown (`stale`), and the Board does nothing about it (the Warden tells the ferret whose task it is, or the nearest lead above the one that has it, then the ones above, and that ferret itself only where nobody leads it; not while that ferret said it waits, and not while it is at work, on whatever task: its others wait their turn, and their time counts from the end of its last turn. A task that stood for a day, or for its usual time where that is longer, is told all the same, once, though its ferret takes turn after turn: until then the silence is meant). **Two exceptions, both of a setting the owner makes:** where they set a limit (how many
+ferrets run at once, or what a day may cost), a task at work waits for a free slot and goes on by itself when there is one; and with `dispatch: on` (off by default) a make or watch task at work that nobody holds is written `stalled`, which starts nothing.
+
+The **sweep** (`packages/plugins/board/daemon/lib/board/sweep.ts`) reads the open board on its own tick and says two things, each once: that a task can go
+ahead (below), and that a helper has ended (below). The first sight of a task is a
 baseline, not news.
 
-A stale nudge is a **reminder with one key per task** (`board-reminder:<task>:` at the start of its send id). A new reminder
-for a task whose earlier one is still **waiting** in the same ferret's queue replaces its words and queues nothing, so a
-stuck ferret holds at most one per task however many sweeps pass. The sweep records where each reminder went
-(`reminded` in `state/board/sweep.json`) and, once the task is merged, dropped, closed or no longer stale, **takes back**
-the one still waiting; a reminder already typed or delivered is never edited or cancelled, and no message without that
-id prefix is ever touched. A reminder that moves to another ferret takes the old one's back first. Replace is read-then-edit,
-not atomic: when the old reminder is typed or delivered between the read and the edit, the edit is refused and nothing new
-is queued — a **missed** reminder, never a second one. Declared gap: a reminder queued before this change carries no key,
-so it is not replaced.
+### A helper has ended
 
-### Who a board alert is for
+A task that was handed to another ferret, is still being worked and whose ferret has been gone for two minutes **stays with it**. Its lead reads one line with its
+next message: `<helper> has ended and still has &F12 (next: fy task claim F12)`, and takes it or hands it on. A helper that said done has told its lead with
+that done, so nothing is said twice. The line is said once for each ferret that ends on the task (`nudged` in `state/board/sweep.json`), and again when it ran in between.
+While dispatch is on, the dispatcher looks after the holder of a task at work, and nothing is said. A task with no live lead above it is `orphaned`.
 
-The board raises one alert that asks a task's people to act: a **stale** task. (A pull request is no alert any more: [what is true of it](#a-merge-wakes-the-lead) goes to the lead of its task.) It used to go to the session that made the task, which is usually the owner's interactive chat
-even when a lead was doing the work. Now one function, `noticeRecipient`
-(`packages/daemon/src/lib/board/notice-route.ts`), picks the session from the task and one roster read:
+### When the last blocker is over
 
-1. the task's **assignee** (its owner when unassigned), while it is alive;
-2. else the **nearest live lead above the assignee** (`config.parent`, walked up);
-3. else the task's **owner** (its creator by default), and then the owner's leads, ONLY when nobody in that line is alive;
-4. an **interactive** session (the owner's own chat) only when no automatic session is alive anywhere in that order.
-   Such an alert is **never typed** into it: `BoardAlerts` (`packages/daemon/src/lib/board/alert-sends.ts`) reads the
-   recipient's `config.mode` at the send, whichever way it was picked — this route or a
-   sub-ferret's lead standing in — and journals an interactive one's alert on it as `board.alert-withheld` with its
-   words. A stale nudge is journalled only, because a note would count as its parent's activity. A mode that cannot be read
-   (the send document is damaged) is not a reason to hold an alert back: it is sent as before. An automatic session gets every alert as before. Folding them into the
-   owner's agenda is a declared GAP: the agenda is being redesigned, and a lead's turns are the cost this saves.
-
-A session that declared `fy signal waiting` is never nudged, and nobody is nudged in its place. An assignee that
-cannot be read (neither alive nor ended) gets the stale nudge withheld rather than passed to someone else. What is
-raised and how often does not change: the stale throttle is per task. With nobody alive anywhere it is not sent. An assignee that is busy (thinking or running a
-tool) is alive, so it is now nudged itself; it used to fall through to the owner. The go-ahead
-(`&F20 can go ahead`) is not an alert and keeps going to the assignee's lead.
+The lead of the task (the ferret that owns it; for a helper's own task, that helper's lead) is told **once**: `&F20 can go ahead: &F18 merged (next: fy task stage F20 work).`
+A lead that rests is woken for it, and one that ended by itself is started again ([a stopped ferret](#the-board-speaks-as-the-board-and-never-starts-a-stopped-ferret)). The
+work begins by the lead's word. A blocker that left without being finished (a wait taken off, a drop) is no news.
 
 ## PR facts move stages
 
@@ -1372,14 +1391,13 @@ Two writes give a task its Work shape and move it. Both call part A's rules and 
 (`daemon/lib/work/stage-rules.ts`), and both go through the board's one task write, so a retried request id answers the
 first write, the board's lane-move hook is asked of every lane change, and the change feed is told.
 
-| Write                         | CLI                                        | Route                                  |
-| ----------------------------- | ------------------------------------------ | -------------------------------------- |
-| write the triage record       | `fy task triage <id> --kind … \| --file f` | `POST /v1/board/tasks/:taskId/triage`  |
-| make a task and triage it     | `fy task triage --new --kind … [--ask …]`  | `POST /v1/board/triage`                |
-| end a Discovery               | `fy task answer <id> --text … [--next …]`  | `POST /v1/board/tasks/:taskId/answer`  |
-| ask something unknown         | `fy task unknown <id> "<question>"`        | `POST /v1/board/tasks/:taskId/unknown` |
-| move to another stage         | `fy task stage <id> <stage> [--reason]`    | `POST /v1/board/tasks/:taskId/stage`   |
-| answer a stop the rounds made | (the Loops item's buttons)                 | `POST /v1/board/tasks/:taskId/hold`    |
+| Write                     | CLI                                        | Route                                  |
+| ------------------------- | ------------------------------------------ | -------------------------------------- |
+| write the triage record   | `fy task triage <id> --kind … \| --file f` | `POST /v1/board/tasks/:taskId/triage`  |
+| make a task and triage it | `fy task triage --new --kind … [--ask …]`  | `POST /v1/board/triage`                |
+| end a Discovery           | `fy task answer <id> --text … [--next …]`  | `POST /v1/board/tasks/:taskId/answer`  |
+| ask something unknown     | `fy task unknown <id> "<question>"`        | `POST /v1/board/tasks/:taskId/unknown` |
+| move to another stage     | `fy task stage <id> <stage> [--reason]`    | `POST /v1/board/tasks/:taskId/stage`   |
 
 - **Who may.** The board's own `move` standings: the owner, the task's owner ferret, a lead above it, and the ferret holding
   it. A helper never triages (that is its lead's call); it moves only a task it holds.
@@ -1452,7 +1470,6 @@ first write, the board's lane-move hook is asked of every lane change, and the c
     **each of them serves once**: after it was built or done, going back means back to `spec`, the yes comes off, and the owner is asked anew. An older press or older words do not count a second time.
   - **After a step back from built or done** (`daemon/lib/work/step-back.ts`) only what is younger counts: a review, a merge, a yes to a deed. `parked` and `stalled` count as the stage they left.
     On the board the task says "Moved back by <name>: why" until the task is built again, and each open task that waits on it hears it in its story.
-  - **Held for the owner.** A task the rounds stopped keeps the hold while it is parked. Its lead may go on without the owner's answer, and the story says so.
   - **The question about its plan goes with it.** Back before `spec` it is taken back (while the owner is just answering, nothing moves); at `spec` again it is asked again, never about a version
     the owner did not say yes to. An approved plan is not rewritten on the side: that is `fy task supersede`.
     A task that is **dropped**, by whomever, takes its open question back too, about its plan and about its design (`daemon/adapters/dropped-asks.ts`): the item says that the task was dropped, and why. What a
@@ -1516,7 +1533,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
 - **A watch tells one thing once, and once a day while it goes on.** The wake names the way to say "I cured it, tell me again": `fy watch heard F12`
   (`POST /v1/watches/:task/heard`), for the lead it wakes or the owner. It forgets what was told and nothing else: no check is made, and the command, the approval and
   the end of the watch stay. The next check that finds something is heard at once, while messages are left today.
-- **A watch its ferret starts for itself begins at once (owner, 28 Dec 2026, 12:06 PM Pacific, point 176, verbatim: "also a watch tasks should be start-able without an approval -- else the user is too invovled").** It is the same approval, bound to the same digest, given by the start itself, and only when ALL of these hold: the ferret that starts it is the ferret it wakes, on a task that is the ferret's own; the ferret's own mode runs any command without asking (its runtime's agent permissions are `skip`); the watch ends within 30 days; and the ferret holds fewer than 5 such watches. A ferret that names no end gets one of 30 days, and the answer says so; a person may still start one that runs until it is stopped. Anything else (another ferret, a task of another, Auto or any mode that asks, a longer end, a sixth watch) asks the owner once, as before. The last line of `fy watch start` and `fy watch show` says WATCHING until when, or NOT WATCHING YET, and a watch that waits is called running nowhere; the command `fy task triage` prints names an end and the ferret itself, so it starts as it stands. Before EVERY check the ferret's mode and folder are read again: a ferret that was made stricter, or moved, takes the yes back and the owner is asked once; a ferret that was stopped or ended ends the watch and is never woken by it. The owner hears it without being asked: one quiet notice on the task (what it looks at, how often, until when) with Stop on it. The day's 10 messages are the FERRET's, over all such watches, and a new start does not clear them. A watch started this way never proves its task by being quiet; only a watch a person said yes to does. The waiting watches of before start by themselves under the same rules, unless their question was refused; their open question closes. Loops (which start ferrets) do not change.
+- **A watch its ferret starts for itself begins at once (owner, 28 Dec 2026, 12:06 PM Pacific, point 176, verbatim: "also a watch tasks should be start-able without an approval -- else the user is too invovled").** It is the same approval, bound to the same digest, given by the start itself, with nothing of ours asked beside it: a watch is a command of that ferret, and its own runtime asks for it or not as for any command it types (`fy watch start`). It starts, or it is refused in ONE sentence: the starter must be the ferret it wakes; the task is that ferret's own or one of a ferret below it; a person did not stop the watch of this task (a person's stop or No bars a ferret whatever came before it, kept by the write itself, and only a person starts it again); a look through the person's GitHub account is one the person's setting allows, on this project's own repository. The watch runs with the folder and rights of the ferret that started it, until its task ends, `--until` or a stop; no count of watches, no length of time, no word of `gh` in the command (the check runs with a closed GitHub login). A watch that began alone is looked at again before every check: its ferret must be alive and its folder the same; one whose folder moved, or whose ferret now runs inside walls, is ended once and its ferret is told FIRST, under a send id fixed for that start, the whole command to start it anew (every flag of the spec, each value in single quotes; the stop is written only after the line was taken, else it is tried again at the next pass). **A ferret whose runtime has walls** (Codex on Auto, or a launch nobody can read) keeps the question of before for a COMMAND: the watch is stored waiting and the owner is asked, until a later piece asks it once in true words at the start. An older watch that waits is left alone: nothing starts it, nobody is told, its question stands and his Yes or No decides; a ferret that starts the same task anew replaces it, and the old row and its question go in the same write. **A look** (`daemon/lib/watch/look.ts` in Loops) starts in every mode, also where nobody can say how the ferret was launched, because the daemon reads and nothing runs: a file of the ferret's own folder whose name, and the name the disk gives it, hold no secret by the shared rule (`isSecretPath`; looked at again at each check, so a link moved since leads nowhere), or a page on `https` with a public name, no port, no credentials, nothing after the path and a path of at most 120 letters. The page is read by `kernel.publicWeb`: every hop's name is resolved once, all its addresses must be public, and a name that leads into a private network is a failed check. It follows up to three redirects and says the last answer, where the look of a ferret that runs anything unasked follows none, so a page can read as changed when its ferret's mode changes. Four such reads run on the machine at once, the Registry's included; one that finds no room is no check and is tried again. Such a ferret opens at most 5 NEW addresses in 24 hours this way, counted by address and not by the watches that stand; an address it had in that time is free, the next new one asks. Everything else that only looks (`.env`, `http:`, this machine, an address with a query) asks only where the ferret has walls. A command of a ferret whose launch is not known asks and names the way out: start it again after the ferret was restarted. The last line of `fy watch start` and `fy watch show` says WATCHING until when, or NOT WATCHING YET, and a watch that waits is called running nowhere; the command `fy task triage` prints names an end and the ferret itself, so it starts as it stands. Before EVERY check the ferret's mode and folder are read again: a ferret that was made stricter (a look goes on), or moved, takes the yes back and the owner is asked once; a ferret that was stopped or ended ends the watch and is never woken by it. The owner hears it without being asked: one quiet notice on the task (what it looks at, how often, until when) with Stop on it. The day's 10 messages are the FERRET's, over all such watches, and a new start does not clear them. A watch started this way never proves its task by being quiet; only a watch a person said yes to does. A watch that waits already starts by itself only when its ferret runs any command unasked and its question was not refused; its open question then closes. One that is only a look waits on for the owner's yes: what is open with the owner is answered by the owner, and only a new start begins for being a look. Loops (which start ferrets) do not change.
 - **A watch asks for its yes on the agenda, and speaks at most 10 times in 24 hours.** A watch that waits raises one item to the owner: first which
   task and what for, in its ferret's own words and marked as such, then the whole command (or file) with its folder, or the address, how often, when it speaks and until when (the
   rest under "More about this watch"), then Approve and Not needed (which stops that watch). Approve is bound to the digest that was shown: when another
@@ -1525,31 +1542,25 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   The limit is what makes an easy yes safe: a broken probe counts, `fy watch heard` gives no new messages, and only a new start, which asks again, begins at none. What
   is found beyond it stays in the Log and is never sent later; the next message says how many wait there. The word that a watch is over always comes. The count
   is read from the Log's own lines (`TOLD`, `daemon/lib/watch/step.ts`), so a line that was a message outlives the Log's bound of 500 checks for a day.
-- **A quiet watch window proves a make task (Work wiring E14).** A watch is a `watch` task, usually a child of the `make` task it
+- **What a watch's window proves (Work wiring E14).** A watch is a `watch` task, usually a child of the `make` task it
   guards. When its window ends (the window passes, or somebody stops it) the loops daemon tells the board HOW it ended
-  (`BoardApi.work.windowEnded`: the state, Part D's `canProve`, the checks made and the checks the schedule held), and the BOARD decides
-  (`daemon/lib/work/prove-service.ts`; a watch never moves a task itself). It does at most two things: the watch task goes `work → done`,
-  and, only when the window **passed quiet and covered** (not one wake, and at least 80% of the grid's checks: `windowState`), the watch's
-  parent is a make task at `built` (or `proven`, a call that stopped half way) whose **approved** spec's `Proven check` names the watch as
-  `&F12`, the parent goes `built → proven → done` through the same stage table as any move (`stagedWork`), so a wait it still holds on another
-  task refuses it. The watch is finished first, so a wait the parent holds on its own watch is already freed. Every other end (a stop, a
-  wake, short coverage, a spec that names another watch, a parent not at `built`) proves nothing and the lead is told why in a sentence.
-  Each move is idempotent by the task's own stage, so a repeated call moves nothing twice. The end is written with the watch's own end
-  (loops table `window_ends`) and delivered until the board has answered, then the lead is messaged once (an hour of a board out of reach
-  is the limit; the lead is then told it could not be). `hasProvenCheck` for the stage table is read from the spec's `Proven check`
-  (a section that says only `none` has none). **One probe error voids the proof**: a failed or timed-out check always wakes (`probe-error`,
-  or `probe-broken` after `brokenAfter` in a row), and one wake makes the window `passed-with-wakes`, so a transient failure means no
-  proof even when the fix held. The lead can still move the task by hand.
-- **A round run's end is written by the Board (Work wiring, the round outcome).** The loops runner judges rounds and tells the board ONE of two facts
-  through `BoardApi.work`; the BOARD writes the stage (`daemon/lib/work/round-outcome-service.ts`, the board's own task write, never a second copy of the rules).
-  **`roundPassed(task, {sha, specVersion})`**: a judged pass moves a make task `work → built` through `stagedWork` (open waits refuse it like any move; a
-  deadline that passed refuses it), and the write checks the approved spec **version** the run was judged against, so a spec replaced since refuses the pass
-  with a sentence and the task stays at work. **`roundTripped(task, {stage, words, ask})`**: a breaker trip moves the task `work → stalled` and records
-  `work.ownerHold` (who: the rounds, the key of the owner's one Inbox question, when, the words). **The hold is cleared only by the owner's disposition**:
-  the scheduler never resumes a held task (it is read as kept, and a free slot is no disposition), a new round start is refused (the task is not at work), and a stage
-  move out of `stalled` or `parked` into a phase is the owner's or its lead's (a lead's says in the story that it went without the owner's answer); a drop closes the task
-  and the scheduler and the rounds ignore it. A trip for the deadline is the deadline sweep's to write (`failed`): the write answers it and writes
-  nothing. A pass is admitted by the stage service's own admission (the dependency section and the clash queue settled first), so it is refused like any move to built while a wait is owed. **A trip is idempotent by its own key** (`loops.trip:<task>:g<generation>:<round>`, kept on the task as `work.roundTrips`; its newest generation/round also rejects older keys after eviction): applying it twice is one effect, a replay after the owner's disposition changes nothing, and a task already stalled for capacity takes the owner hold for the current trip. A pass is idempotent by the task's own stage (`already`). **The owner's disposition arrives through `POST /v1/board/tasks/:taskId/hold`**, from the buttons of the Loops item for the stop (body `{ask, choice, words?}`; `choice` is `more-rounds`, `new-spec` or `drop`; the owner's, `caller: 'person'`, `fleet.use` like `/stage`; split is not offered). It is ONE guarded write: it acts only while the task is `stalled` or `parked` (a lead may park a held task and the hold stays: one rule for a park by the lead and by him) and `work.ownerHold.ask` equals the `ask` he saw, otherwise it is refused 409 "already answered" and writes nothing (a second device, an old item, any other stage, a task with no hold, a task that failed on its deadline). The same request id replays the first answer; the answer is the `/stage` answer. `more-rounds` moves the task to `work` through the same admission as a person's `/stage` to work (open waits refuse it with their reason and the hold stays); `new-spec` parks it (a task already parked stays parked), his words and "new spec" in the history, so the lead's `fy task supersede` works; `drop` drops it. Each clears the hold in that same write. `fy task stage <id> work` by the owner still lifts a hold, as before.
+  (`BoardApi.work.windowEnded`: the state, Part D's `canProve`, the checks made and the checks the schedule held), and the board **answers what that
+  proves and moves no task** (`daemon/lib/work/prove-service.ts`). It proves the watch's parent only when the window **passed quiet and covered**
+  (not one wake, and at least 80% of the grid's checks: `windowState`) and the parent is a make task at `built` (or `proven`) whose **approved**
+  spec's `Proven check` names the watch as `&F12`. Every other end (a stop, a wake, short coverage, a spec that names another watch, a parent not at
+  `built`) proves nothing, and the answer says why. The answer ends with the commands that are left for the lead: the watch first, then its parent
+  ("It proves &F9 (next: fy task stage F12 done, then fy task stage F9 proven, then fy task stage F9 done).").
+  The end is written with the watch's own end (loops table `window_ends`) and delivered until the board has answered, then the lead is messaged once
+  (an hour of a board out of reach is the limit; the lead is then told it could not be). `hasProvenCheck` for the stage table is read from the spec's
+  `Proven check` (a section that says only `none` has none). **One probe error voids the proof**: a failed or timed-out check always wakes
+  (`probe-error`, or `probe-broken` after `brokenAfter` in a row), and one wake makes the window `passed-with-wakes`.
+- **The end of a loop moves no task (Work wiring, the round outcome).** A run that passed is told to the board through `BoardApi.work.roundPassed(task,
+{sha, specVersion})`; the board keeps that somebody else looked at the work (`state/board/reviews.json`), and refuses a pass for a spec version the task
+  no longer holds, or for a plan nobody said yes to, in a sentence (`daemon/lib/work/round-outcome-service.ts`). The lead then hears it once, with
+  `fy task stage F12 built` as its next step. A run that stopped is told to the lead alone, with every reason: the task stays where it is, nobody is asked,
+  and the lead decides (more rounds, a new plan, or drop it). Both are a note on the task as well. A task an earlier build stopped (`stalled` with
+  `work.ownerHold`) is left alone until its lead moves it like any other, which takes the hold off: no free slot begins it. Its lead hears once that nobody is asked any more, and
+  then its old question closes; with no lead there it stays. The route `/hold` and the port's `roundTripped` still stand, answer that nothing is held, and change nothing.
   A run the Board's own Built ends from outside (a lead's move, the watcher) is `completed` in Loops, never `passed`: only the judge's recorded pass is
   proof for a merge (`judgePassed`).
 - **The four, with nobody to look** (`daemon/lib/work/unseen.ts`). A task about sign-in, money, deleting or going live (its wish says so, or, for this look alone, its triage says risk medium or high AND the approved plan's own Risk part does: `fourAtTheEnd`; there the deleting is known in other words too, "thrown away for good") that no passed loop has looked at, with Loops on or off: when its lead moves it to built or done, the answer and the story say that it went without a look by anybody else, and nobody is asked. The Board tells its lead nothing of "nothing left to prove" there. The owner's own "no loop" and "just do it" stand, and so does a merge. A helper's part of such a task is not judged beside the task itself. An item "Nobody else has looked at this yet." of before closes by itself, unanswered.
@@ -1572,7 +1583,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
 - **A ferret finishes its own task (`daemon/lib/work/review-gate.ts`).** `fy task stage <id> built --reason "<what you checked>"` moves a `make` task at work to built, whatever its size and with no pass of a
   round. Nothing refuses that move to a lead (above), and a helper's goes to its lead. The line after the owner's yes to a
   plan names that command (`daemon/lib/work/finish-line.ts`); a tiny task and a plan built by its merge keep their own way.
-  A pass is still kept in `state/board/reviews.json` (`{task: {specVersion, sha, at}}`, `contract/reviews-file.ts`, written by `roundPassed` BEFORE it moves the task) and still told; the lack of one, or a file
+  A pass is still kept in `state/board/reviews.json` (`{task: {specVersion, sha, at}}`, `contract/reviews-file.ts`, written by `roundPassed`) and still told; the lack of one, or a file
   that cannot be read, holds nothing. The older rule (a round had to pass first) and its items "Built, not reviewed" stand in the code, are reached by nothing, and go with the next piece.
 - **What the one item shows (`daemon/lib/work/no-review-service.ts`)** is read from git's own log of the folder (`daemon/adapters/change-read.ts`): the commits made there since the task (or its ferret) began, not
   those a pull brought; with commits linked to the task only those count. **Accept it** names the newest commit the owner was asked about: if the commits changed since the question, the press is refused and the ferret is
@@ -1652,8 +1663,8 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
 - **The owner's word on a plan is told to the task's lead, once.** When Approve, Change or Not now is RECORDED (the answers feed, after
   Asks recorded it; never the hook before it) or `fy task approve` is typed at the machine, the task's owner ferret gets one line through
   Asks' own `tell` (the Board is one of the plugins whose Asks view has it): "The owner approved the spec of &F12 (version 2): go on with
-  it." / "…wants changes to …: <the owner's words, whole>. Write a new version." / "The owner parked &F12 for now: do not go on with it until the
-  owner asks for it." (with `work.dispatch` on, an approval says "the board starts it").
+  it." / "…wants changes to …: <the owner's words, whole>. Write a new version." / "The owner said not now to the spec of &F12 (version 2): do not go on with it until the
+  owner asks for it, and put it aside (fy task stage F12 parked)." (with `work.dispatch` on, an approval says "the board starts it").
   With Loops on, the yes to a make task names the next step instead of "go on with it": start its rounds, with the command as Loops shows it, and build nothing yourself (`lib/work/rounds-by-hand.ts`).
   A quick task keeps "go on with it", and so does a task that another ferret holds, since only the holder may start its rounds. The send id is made from the answer's id (a typed approval: task,
   version and verb), so a replay, a retry or a restart is the same line; it is sent BEFORE the feed moves past the answer, a line that could not
@@ -1668,27 +1679,27 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
 - **A yes and a change start the stopped ferret again, once; "not now" starts nobody** (`lib/work/line-rule.ts`, `lead-stop.ts`). A line through `tell` speaks as the owner, and that starts a stopped
   ferret and lifts any stop. So the board looks first whether it runs, and who stopped it:
 
-  | The owner's answer                                    | It runs | It ended by itself, or the owner stopped it | Stopped by the Warden (a limit), or nobody can tell by whom |
-  | ----------------------------------------------------- | ------- | ------------------------------------------- | ----------------------------------------------------------- |
-  | yes, and the ferret goes on; changes; design comments | told    | told, and that starts it                    | the words wait, a note on the task, ONE question            |
-  | yes, with nothing left for that ferret to do          | told    | a note on the task                          | a note on the task                                          |
-  | yes to a spec whose task still waits on another one   | told    | kept until the task is free, then as a yes  | kept until the task is free, then as a yes                  |
-  | not now                                               | told    | kept, and read when it runs next            | kept, and read when it runs next                            |
+  | The owner's answer                                    | It runs | It ended by itself, or the owner stopped it | Stopped by the Warden (a limit), or nobody can tell by whom     |
+  | ----------------------------------------------------- | ------- | ------------------------------------------- | --------------------------------------------------------------- |
+  | yes, and the ferret goes on; changes; design comments | told    | told, and that starts it                    | the words wait, a note on the task, and it stands there to read |
+  | yes, with nothing left for that ferret to do          | told    | a note on the task                          | a note on the task                                              |
+  | yes to a spec whose task still waits on another one   | told    | kept until the task is free, then as a yes  | kept until the task is free, then as a yes                      |
+  | not now                                               | told    | kept, and read when it runs next            | kept, and read when it runs next                                |
 
   When the lead does not run and ANOTHER live ferret has the task (the one its page names), that one gets the words, and nobody is started or asked about: one yes is one start at most.
   Judged at the press, so one that ended since the page was read has nothing any more. While nobody can tell who has it, the words wait.
 
   A stop after the answer is the newer word, whether the answer is a second old or a yes that waited hours for another task: the owner's stop is compared by its own time, a terminal
-  closed by hand by the time its ferret ended. Then nobody is started: the words wait on and the one question comes.
+  closed by hand by the time its ferret ended. Then nobody is started: the words wait on and the task has it for the owner to read.
 
   "Nothing left to do": the board itself starts the approved work, or the design was the result of a job that only finds out. The words that wait
   (`state/board/held-lines.json`, `lib/work/lead-lines.ts`) go out once, as soon as the ferret runs again by whatever way; a newer plan, a newer answer or a task that is over
   drops them, and a kept "not now" is dropped once the task goes on. While the ferrets are not all read yet (right after a start, or with a damaged record) nobody is called gone: the words wait, and
-  then start a ferret the owner had stopped, as an answer given now does. The question starts nothing: it shows the way by the ferret's own page. One the owner closed does not come back
-  for the same stop; another answer of theirs asks again. If the file itself is damaged it stays as it is and nothing is kept: the
-  answer still counts, the note and the question say that it could not be kept, and the owner writes the ferret a line. Before the press the task's page says "Your yes starts Mara again.", and
-  the item says it over its buttons and over its message box, by the same rule (`wakes` in `GET /v1/board/tasks/:taskId/start`). GAP: a wait for a ferret that cannot be read has no question, however long it lasts;
-  and a change, or an answer to a design, keeps no time while it waits, so a ferret the owner stops while nobody can read whether it runs, or while the question cannot be asked, is started all the same;
+  then start a ferret the owner had stopped, as an answer given now does. What stands on the task starts nothing: it shows the way by the ferret's own page. Once the owner read it, it does not come back
+  for the same stop; another answer of theirs puts it there again. If the file itself is damaged it stays as it is and nothing is kept: the
+  answer still counts, the note and the task say that it could not be kept, and the owner writes the ferret a line. Before the press the task's page says "Your yes starts Mara again.", and
+  the item says it over its buttons and over its message box, by the same rule (`wakes` in `GET /v1/board/tasks/:taskId/start`). GAP: a wait for a ferret that cannot be read is not on the task, however long it lasts;
+  and a change, or an answer to a design, keeps no time while it waits, so a ferret the owner stops while nobody can read whether it runs, or while it cannot be put on the task, is started all the same;
   and a yes to a spec that waits is compared by the time it was written on the task, about a second after the answer and later when the answer is tried again: a stop between the two does not count, and
   the yes starts the ferret all the same;
   and where the owner stopped a ferret as well that the Warden had stopped, the owner's stop is the one that counts, so a yes starts it.
@@ -1730,11 +1741,10 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   undo, a data, money or hard-to-undo tag), a new decision or a crossed bound comes to him. A plan has no yes of its own.
 - **The question for the yes is SEEN on an item of the ferret that leads the task, and nowhere else** (a spec and a design alike; `adapters/asks.ts` `seenOnItemOf`). It is raised with
   `onItemOnly` and, in `alsoOn`, the leads above that ferret, nearest first ([agenda.md](agenda.md), "An item holds the yes to what it shows"). The record, its version and the one press of the owner's are
-  what they were: the ferret decides only WHERE it stands. A task that no ferret leads has nobody to show it, and with the Agenda off no ferret has an item, so there its question stands alone and rings the phone by itself; one raised before this rule stands alone, in sight, until an item holds it or it is answered.
-  **Where no item shows it** (`lib/work/not-shown.ts`, on the Board's clock of one minute): the answer of the command that wrote the plan or the design says so, with the commands that put it up. A minute after the turn of its ferret ended, or ten minutes after the question went out of sight while it works on, that ferret hears it ONCE more, with a line in the task's story written first;
-  ten minutes later, when the ferret does nothing, and thirty minutes after the question went out of sight whatever it does, the owner has ONE plain notice, "The spec of … waits for your yes, and its ferret has not shown it to you", which leads to the task's page, where Approve is, and rings the phone ([notifications.md](notifications.md)). At once when the ferret said it is done or has
-  no record, and ten minutes after it stopped in any other way: nobody starts it for this. A ferret nobody can read hides a question thirty minutes at most. The notice goes by itself when an item shows the question or it is
-  over; "Got it" on it moves nothing and keeps it away for that question. **Every time it goes out of sight counts anew**: its item closed or lost the link; or the owner answered that item with words, which puts the button to rest until the ferret
+  what they were: the ferret decides only WHERE it stands. A task that no ferret leads has nobody to show it, and with the Agenda off no ferret has an item: there its question stands on the task's page, and rings nothing. One raised before this rule stands alone, in sight, until an item holds it or it is answered.
+  **Where no item shows it** (`lib/work/not-shown.ts`, on the Board's clock of one minute): the answer of the command that wrote the plan or the design says so, with the commands that put it up. A minute after the turn of its ferret ended, or ten minutes after the question went out of sight while it works on, or at once when it has stopped, the question goes [the road](#the-program-raises-nothing-by-itself): that ferret hears it once more, then the one above it, and at last the task itself says it, with the whole plan and Approve on its page.
+  The owner is sent no notice, and nothing rings. A ferret that ended by itself is started for it once, unless the question went out of sight more than an hour ago: an update starts nobody for the plans of last week, they stand on their tasks. With the Agenda off no ferret has an item to show it on, so it stands on the task at once.
+  What the task says goes by itself when an item shows the question or it is answered. **Every time it goes out of sight counts anew**: its item closed or lost the link; or the owner answered that item with words, which puts the button to rest until the ferret
   writes the item again (the word then says that); or the task was handed on. At an adoption and on every look Asks is told who leads the task now (`leadsNow`), so the question leaves the old lead's item and stands on one of the new lead's. A question of before this rule goes the same way: onto the item of its ferret that names the task, and until then it stands alone, in sight.
 - **The plan of a task that is put aside is asked about no more** (`adapters/dropped-asks.ts`): a yes to it moved nothing. On the Board's clock its question is taken back with one sentence, and asked again when the task stands at its plan
   again, whoever put it there. The owner's own "Not now" stays his answer to that version. Before each such close the task is read once more, so one that went back to its plan in that moment keeps its question.
@@ -1742,9 +1752,8 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   (`links.tasks`), raised under `board.spec:<task>:v<n>` (Approve, Change, Not now; the intent and the reasons in it), and the task holds an
   open `decision` block (`worldBlocks`, freed by the yes, a "not now" or a newer version) written with the spec from the same versioned record.
   For a **make** task the item (and the Approve button on the task page) also names the real
-  stops of rounds: the loops contract's round cap and missed-round limit, and says nothing about money (a loop's only limit is its login's). No deadline is named: nothing can give a task one yet. The topic's word
-  ("How should this topic run?") recommends asking every time, because "on its own" lets an agent's make task run rounds
-  without his yes.
+  stops of rounds: the loops contract's round cap and missed-round limit, and says nothing about money (a loop's only limit is its login's). No deadline is named: nothing can give a task one yet. How a topic runs is
+  the owner's word on the topic's page, and the Board asks nobody for it: after the yes to a second plan on it, the lead of that task hears once that the press is there.
   **A task not started from a topic of its own is put on its project's ONE standing approvals topic** (Asks `standingTopic`, key
   `board.approvals:<project id>`, made on first need and reused, never one per task; the top task holds it in `work.topic`), so a task made
   the normal way reaches the owner's inbox. **A task made for an agenda of a topic** (`fy task new --thread <agenda>`) carries that agenda's topic: Asks' own
@@ -1752,15 +1761,14 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   so the owner's yes is asked there and not on the standing topic. DECLARED GAP: Asks keeps no link from an ask to a task, so one agenda
   may carry more than one task (`AsksThreads.link` writes nothing). A topic that cannot be
   made (topics are on, the write failed) leaves a note and `fy task approve` as the owner says the yes.
-  **Topics off** (the Topics plugin is off: Asks' view has no `standingTopic`, looked at each time): the plan question, the question about a
-  stopped ferret, work nobody looked at, work built before its task began and the result of a job are raised all the same, with the topic
+  **Topics off** (the Topics plugin is off: Asks' view has no `standingTopic`, looked at each time): the plan question is stored all the same, with the topic
   LEFT OUT. The task is put on no topic; one that has a topic keeps it, and its items name it. No topic's word is read then, so a ferret's
-  own idea comes to the owner, and he is not asked how the topic runs: nothing could apply that answer. Raising is once per
+  own idea comes to the owner, and nobody hears how a topic could run: nothing could apply that word. Raising is once per
   key, so a retry, a replay and a second task never make a second question. **The owner's answer is applied from the COMMITTED answer**
   (the answers feed after Asks recorded it, never inside the `apply` hook, which only checks whose answer it is and that the
   option is one offered): each effect is one task write stamped with the answer id (`approve`, `change`, `park`) and a replay returns the
   first write's answer before the task is read, so Approve says the yes once and moves the task to `work` (to `plans` when the spec has a
-  `Plans` section), Change writes ONE note, Not now parks it once; an answer to a version that has been replaced is `gone` and writes
+  `Plans` section), Change writes ONE note, and so does Not now, which ends the question and moves nothing; an answer to a version that has been replaced is `gone` and writes
   nothing. A newer version closes the older version's agenda. `fy task approve` does the same as the owner and closes the agenda.
   A lead approves only what the model gives the lead; a helper never approves.
 - **The template's remarks are not the plan.** What a template says to its writer under a heading (`<!-- … -->`) is taken out when a plan is
@@ -1875,15 +1883,15 @@ event `by-hand`, so a custom kind called `done` is never freed by a done task. A
 task's lists and its history keeps the `unblocked` event (kind and target), so freed waits never use up the room of the active list (64 open
 blocks on the world per task).
 
-| Kind            | Frees on   | Kind           | Frees on  |
-| --------------- | ---------- | -------------- | --------- |
-| `spec-after`    | `approved` | `decision`     | the owner |
-| `build-after`   | `built`    | `owner-action` | the owner |
-| `proven-after`  | `proven`   | `someone-else` | a person  |
-| `done-after`    | `done`     | `event`        | a person  |
-| `release-after` | `released` | `access`       | a person  |
-| `conflict`      | `merged`   | `approval`     | a person  |
-| `stack-after`   | `merged`   |                |           |
+| Kind            | Frees on   | Kind            | Frees on  |
+| --------------- | ---------- | --------------- | --------- |
+| `spec-after`    | `approved` | `decision`      | the owner |
+| `build-after`   | `built`    | `owner-action`  | the owner |
+| `proven-after`  | `proven`   | `someone-else`  | a person  |
+| `done-after`    | `done`     | `event`         | a person  |
+| `release-after` | `released` | `access`        | a person  |
+| `conflict`      | `merged`   | `approval`      | a person  |
+| `stack-after`   | `merged`   | `unread-result` | the owner |
 
 Two homes, one meaning: a block on another task is a `dependsOn` entry (so "who waits on X" stays one indexed lookup; the stored
 words `shipped` and `released` read as `build-after` and `release-after`, nothing is rewritten), and a block on the world is a
@@ -2467,11 +2475,9 @@ in Triage for good. So the end of a LEAD's turn is read first by this rule (`dae
 - **What it reads: one message with numbered steps and the commands filled in.** `before`: keep what you wrote, do not build on, write
   the plan (`fy task stage … spec`, `fy task spec --template make`, `fy task spec … --file`), wait for the yes. `work`: the
   `fy round start` line with the folder, its own runtime as builder and the first other one that can launch now as reviewer (or one from `fy recommend`: quota is not known here). Where no review can run
-  (`WhyNoRounds`, rounds switched off) the words say so instead; at work that is said once, and the item is the one of
-  `no-review-service.ts`.
-- **At most two messages for one task and one case, then ONE item for the owner**: "nova built something that nobody reviewed.", with
-  **Have it reviewed** (the lead gets the same steps, as the owner's wish) and **Leave it** (nothing moves). Nothing is taken back or
-  deleted. The item closes itself when a plan is there or a round was started.
+  (`WhyNoRounds`, rounds switched off) the words say so instead; at work that is said once.
+- **At most two messages for one task and one case, and never an item.** A lead that runs decides after that. When its ferret has stopped, the ferret above it hears "Nova built something that nobody reviewed." once, else it stands on the task for the owner
+  to read ([The program raises nothing by itself](#the-program-raises-nothing-by-itself)). Nothing is taken back or deleted, and a press on an item of before this rule counts as ever.
 - **The count is the task's history**: every message leaves a line there first, so it survives a restart, and a turn that began before
   the last line was judged already.
 - **What counts as a changed file.** A file an edit tool or a patch of the turn named, inside the ferret's folder (never `/tmp`, never
@@ -2488,9 +2494,7 @@ in Triage for good. So the end of a LEAD's turn is read first by this rule (`dae
   when its own part of the sentence says nothing else ("the button is broken, just fix it", never "they just do it"). It is no leave either when another
   sentence of the message that asks for the plan. In doubt it is refused: that costs a plan he did not need. His sentence stands in the task's history, so he sees
   what was taken for his leave. GAP: "just fix it" about another thing, written to the same ferret after the task was made, counts for it too.
-  It replaces the plan, not the look of somebody else, and a high-risk task takes the same way: no round can run without a plan (`no-plan`), so built raises the item of
-  `no-review-service.ts`, with **Accept without a review** and **Have it reviewed** (his ferret writes the plan after all: the task may go
-  back to `spec`). His answers on the agenda count too (`adapters/owner-answers.ts`),
+  It replaces the plan, not the look of somebody else: the move to built then says that nobody else looked. His answers on the agenda count too (`adapters/owner-answers.ts`),
   read from what Asks stored and never from a message about it: a text he typed, a form field he filled, and the LABEL of the option he pressed (its
   id is the ferret's word). The words have to stand there themselves, so a bare "Yes" is no "no plan"; an item that names another task or lies on
   another topic opens nothing here, nor does one on no topic that does not name this task, and a lead's answer for its helper is not his. A plan that still waited for his yes stops asking once the work
@@ -2623,7 +2627,7 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy board units`                                  | which tasks one agent builds on one branch (a shared file or a wait joins them); reads only, `--json` ([Work units](work-units.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `fy board trains`                                 | which ready units merge together in each train, and why a unit waits; reads only, `--json` ([Work trains](work-trains.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `fy task merge-gate <pr-url>`                     | whether a PR may merge as far as the queue goes: exit 0 free, 1 a task it ships waits on another, 2 cannot tell ([Clashing claims](#clashing-claims-queue-the-later-task))                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `fy task bring-back [--reason]`                   | bring a dropped task back where it was (a person's alone)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `fy task bring-back [--reason]`                   | bring a dropped task back where it was (who dropped it, a lead of the task or the owner; one the owner dropped: the owner alone)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `fy task drop --reason`                           | drop a task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `fy task merge <id>... --into <id> --why`         | join tasks about one thing into one; `--undo <id>` takes a join back for 30 days ([Joining tasks](#joining-tasks))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `fy task clarify <id> --source`                   | append verbatim words to the original ask                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
