@@ -830,6 +830,47 @@ export function activeUsageReading(
 
 // ── The service ──────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The last free read of one login, as it is kept on disk (`state/logins/record.json`): the two windows, when it was read and by what.
+ * Instants, percentages and a closed word only.
+ */
+export interface RecordedReading {
+  readonly readAt: number;
+  readonly readBy: 'anthropic-usage' | 'codex-usage';
+  readonly fiveHour?: FleetUsageWindow;
+  readonly weekly?: FleetUsageWindow;
+}
+
+/**
+ * Where the last free read of each login is kept so a restart does not empty it. Logins writes it and nobody else reads it.
+ * A record that cannot be read answers `undefined` (never read); a write that fails throws and the caller says nothing of it.
+ */
+export interface CredentialRecordStore {
+  read(id: string): Promise<RecordedReading | undefined>;
+  write(id: string, reading: RecordedReading): Promise<void>;
+}
+
+/** A free read, as the record keeps it; `undefined` for a reading that did not come from a free read. */
+function recordedReadingOf(reading: CredentialUsageReading): RecordedReading | undefined {
+  if (reading.source !== 'anthropic-usage' && reading.source !== 'codex-usage') return undefined;
+  return {
+    readAt: reading.at,
+    readBy: reading.source,
+    ...(reading.fiveHour === undefined ? {} : { fiveHour: reading.fiveHour }),
+    ...(reading.weekly === undefined ? {} : { weekly: reading.weekly }),
+  };
+}
+
+/** The record's reading, as a usage reading. */
+function readingOfRecorded(record: RecordedReading): CredentialUsageReading {
+  return {
+    source: record.readBy,
+    at: record.readAt,
+    ...(record.fiveHour === undefined ? {} : { fiveHour: record.fiveHour }),
+    ...(record.weekly === undefined ? {} : { weekly: record.weekly }),
+  };
+}
+
 /** Where heads are kept. The daemon decides how durable; {@link InMemoryCredentialStatusStore} is one. */
 interface CredentialStatusStore {
   read(id: string): Promise<CredentialStatusHead | undefined>;
@@ -913,6 +954,11 @@ export interface CredentialStatusPorts {
   /** The explicit Codex refresh (Check now only). */
   readonly refresh: FleetTokenRefreshPort;
   readonly heads: CredentialStatusStore;
+  /**
+   * The last free read of each login Ferretry holds, kept over a restart. Absent: nothing is kept (every restart starts empty,
+   * as before). The terminal's own sign-in is never in it.
+   */
+  readonly record?: CredentialRecordStore;
   /**
    * The person's own Claude credential file (`store: host`), read once and already reduced to its expiry and shape by
    * the adapter: no token reaches this service. Absent when nothing is wired; `absent` / `unreadable` (macOS keeps it in
@@ -1213,6 +1259,9 @@ export class CredentialStatusService {
       next = foldClaudeSignal(next, result.credentialSignal, at, read?.local.fingerprint);
     }
     await this.ports.heads.write(id, next);
+    // The number is kept on disk too, so a restart of the daemon does not empty it. A record that cannot be written changes nothing here.
+    const recorded = usage === undefined ? undefined : recordedReadingOf(usage);
+    if (recorded !== undefined) await this.ports.record?.write(id, recorded).catch(() => undefined);
     // A real read that finds the same window LOWER than the stored passive number takes its place (a limit reset by hand).
     if (usage !== undefined && this.ports.rebasePassiveUsage !== undefined) {
       const rebased = rebasedPassiveUsage(await this.#passive(subject), usage);
@@ -1307,6 +1356,7 @@ export class CredentialStatusService {
       usage: chooseCredentialUsage([
         passive === undefined ? undefined : passiveUsageReading(passive),
         head.activeUsage,
+        await this.#recorded(subject.id),
       ]),
     };
   }
@@ -1408,6 +1458,16 @@ export class CredentialStatusService {
   async #held(): Promise<ReadonlySet<string> | undefined> {
     try {
       return await this.ports.secretNames?.();
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The last free read kept on disk, or `undefined` when none is kept or it cannot be read (never read). */
+  async #recorded(id: string): Promise<CredentialUsageReading | undefined> {
+    try {
+      const kept = await this.ports.record?.read(id);
+      return kept === undefined ? undefined : readingOfRecorded(kept);
     } catch {
       return undefined;
     }

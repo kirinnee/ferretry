@@ -38,6 +38,7 @@ import {
   shownStatus,
   signedInSentence,
   slotBadge,
+  REFILLED_NOT_READ,
   type UsageBar,
   usageBars,
   usageBarText,
@@ -101,7 +102,11 @@ function UsageBars({ login, now }: { readonly login: LoginView; readonly now: nu
             />
           </span>
           <span className={METER_WORDS}>
-            {usage.percent === null ? 'not measured' : `${String(usage.percent)}% used`}
+            {usage.refilled
+              ? REFILLED_NOT_READ
+              : usage.percent === null
+                ? 'not measured'
+                : `${String(usage.percent)}% used`}
             {usage.resets === null ? '' : ` · ${usage.resets}`}
           </span>
         </div>

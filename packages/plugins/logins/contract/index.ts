@@ -51,6 +51,7 @@ import {
   type ModelPriceCatalog,
   ModelsStateSchema,
   PassiveAssignmentsStateSchema,
+  LoginRecordStateSchema,
   QuotaHistoryStateSchema,
   type ProviderPresetCatalog,
   LOGIN_NAME,
@@ -416,6 +417,23 @@ export const LOGINS_QUOTA_HISTORY = defineState({
     narrower: 'a damaged history reads as none held, so the spending bars start again; the next write replaces it',
   },
   schema: QuotaHistoryStateSchema,
+});
+
+/**
+ * The last free read of each login Ferretry holds (`state/logins/record.json`): its two windows, when it was read and by what.
+ * Written by Logins alone and read by Logins alone. Ids, percentages and instants only. A file that cannot be read reads as
+ * "never read" and the next read replaces it, so the plugin is never taken down for it.
+ */
+export const LOGINS_RECORD = defineState({
+  name: 'record',
+  path: 'record.json',
+  store: 'json',
+  format: 1,
+  onDamaged: {
+    narrower:
+      'a damaged record reads as never read, so the numbers start again from the next read; the next write replaces it',
+  },
+  schema: LoginRecordStateSchema,
 });
 
 /**

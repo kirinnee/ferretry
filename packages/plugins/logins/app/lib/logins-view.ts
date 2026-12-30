@@ -151,26 +151,39 @@ export interface UsageBar {
   readonly resets: string | null;
   /** Spent enough that the bar is drawn as a warning. */
   readonly high: boolean;
+  /**
+   * The window was read, and its reset has passed since: it refilled and nobody read it again. Said so, never drawn as the percent it
+   * had (that is no longer true) and never as full (nobody knows).
+   */
+  readonly refilled: boolean;
 }
 
+/** What a window that refilled since its read says: the words every surface of this page uses. */
+export const REFILLED_NOT_READ = 'reset since, not read again';
+
 const bar = (label: string, window: LoginUsageWindow, nowMs: number): UsageBar => {
+  const resetAt = window.resetsAt === undefined ? Number.NaN : Date.parse(window.resetsAt);
+  if (window.usedPercent !== undefined && resetAt <= nowMs)
+    return { label, percent: null, resets: null, high: false, refilled: true };
   const percent = window.usedPercent === undefined ? null : Math.min(100, Math.round(window.usedPercent));
   const left = timeUntil(window.resetsAt, nowMs);
   const resets = left === null ? null : left === 'now' ? 'resets now' : `resets in ${left}`;
-  return { label, percent, resets, high: percent !== null && percent >= 80 };
+  return { label, percent, resets, high: percent !== null && percent >= 80, refilled: false };
 };
 
 /** The two windows, or `null` when neither was measured (then the page says so in words). */
 export const usageBars = (login: LoginView, nowMs: number): readonly UsageBar[] | null => {
   const bars = [bar('5h', login.usage.fiveHour, nowMs), bar('Week', login.usage.weekly, nowMs)];
-  return bars.every(candidate => candidate.percent === null) ? null : bars;
+  return bars.every(candidate => candidate.percent === null && !candidate.refilled) ? null : bars;
 };
 
 /** One bar as a phrase whose direction cannot be misread. */
 export const usageBarText = (usage: UsageBar): string =>
-  usage.percent === null
-    ? `${usage.label}: not measured yet`
-    : `${usage.label}: ${String(usage.percent)}% used${usage.resets === null ? '' : ` · ${usage.resets}`}`;
+  usage.refilled
+    ? `${usage.label}: ${REFILLED_NOT_READ}`
+    : usage.percent === null
+      ? `${usage.label}: not measured yet`
+      : `${usage.label}: ${String(usage.percent)}% used${usage.resets === null ? '' : ` · ${usage.resets}`}`;
 
 /** One group of the Sign-ins tab: the logins of one CLI, or the ones that drive both. */
 export interface LoginGroup {

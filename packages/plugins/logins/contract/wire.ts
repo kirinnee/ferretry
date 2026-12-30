@@ -1742,6 +1742,34 @@ export const QuotaHistoryStateSchema = z.strictObject({
 });
 export type QuotaHistoryState = z.infer<typeof QuotaHistoryStateSchema>;
 
+// ── State (state/logins/record.json): the last free read of each login ──────────────────────────────────────────────
+
+/** One window of the last reading: percent used and when it resets (epoch milliseconds), each only where the maker said it. */
+const RecordWindowSchema = z.strictObject({
+  usedPercent: z.number().min(0).max(100).optional(),
+  resetAt: z.number().int().nonnegative().optional(),
+});
+
+/**
+ * What Logins keeps of the LAST FREE READ of each login it holds (`store: ferretry`), so a restart of the daemon does not empty
+ * the numbers: per login the two windows, when it was read and by what (`readBy`: the maker's own usage answer). Login ids,
+ * percentages and instants only — never a key, a digest of one, or an address. Written by Logins alone; a login of the
+ * person's own terminal is not in it. A file that cannot be read reads as "never read", and the next read replaces it.
+ */
+export const LoginRecordStateSchema = z.strictObject({
+  format: z.literal(1),
+  logins: z.record(
+    NonEmpty,
+    z.strictObject({
+      readAt: z.number().int().nonnegative(),
+      readBy: z.enum(['anthropic-usage', 'codex-usage']),
+      fiveHour: RecordWindowSchema.optional(),
+      weekly: RecordWindowSchema.optional(),
+    }),
+  ),
+});
+export type LoginRecordState = z.infer<typeof LoginRecordStateSchema>;
+
 /**
  * `GET /v1/logins/burn`: per maker, the climbs of its logins' weeks of the last 15 days weighed to ONE Ultra week (points x the
  * login's size in credits / 10; a credit is a week of a 20-dollar plan, the same at both makers: Claude Pro, Codex Plus), and, in a unit of their own, the climbs of the logins
