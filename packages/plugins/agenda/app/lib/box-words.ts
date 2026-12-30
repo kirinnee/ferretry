@@ -11,20 +11,15 @@ import { FORM_ANSWER_LIMIT } from './ask-answer.ts';
 
 type Box = ReturnType<typeof composerQuoteTarget>;
 
-/** What a part of the program asks takes no file and no place (only a ferret can open one), so they are never left behind unsaid. */
-const HOLDS_MORE =
-  'This question takes no file and no place. Take it out of the message box, or send it as a message first.';
-
 const extrasOf = (box: Box, files: boolean) => (box?.holdsMore?.() === true && files ? box.extras?.() : undefined);
 
-/** Why what stands in the box cannot go with an answer now, in one sentence; nothing when it can. `files`: the asker can open what is attached. */
-export const boxHolds = (box: Box, files: boolean): string | undefined => {
-  if (box?.holdsMore?.() !== true) return undefined;
-  const more = extrasOf(box, files);
-  return more === undefined ? HOLDS_MORE : 'wait' in more ? more.wait : undefined;
+/** Why what stands in the box cannot go with an answer now, in one sentence; nothing when it can. */
+export const boxHolds = (box: Box): string | undefined => {
+  const more = extrasOf(box, true);
+  return more !== undefined && 'wait' in more ? more.wait : undefined;
 };
 
-/** What stands in the box as the words of an answer: what is typed, then each file by its token. */
+/** What stands in the box as the words of an answer: what is typed, then each file by its token. `files`: the asker can open what is attached. */
 export const boxWords = (box: Box, files: boolean): string => {
   const more = extrasOf(box, files);
   return [box?.draft().trim() ?? '', more !== undefined && 'words' in more ? more.words : '']
@@ -42,10 +37,10 @@ export const emptyBoxOf = (box: Box, files: boolean, said: string): void => {
   });
 };
 
-/** Why these words cannot be an answer: by how much they are too long. Nothing is ever cut. `alone`: the arrow sends them by themselves, as a message. */
-export const tooLong = (said: string, alone = false): string | undefined =>
+/** Why these words cannot be an answer: by how much they are too long. Nothing is ever cut. */
+export const tooLong = (said: string): string | undefined =>
   said.length > FORM_ANSWER_LIMIT
-    ? `That is ${String(said.length - FORM_ANSWER_LIMIT)} characters too long for an answer. Make it shorter${alone ? ', or send it alone first, with the arrow' : ''}.`
+    ? `That is ${String(said.length - FORM_ANSWER_LIMIT)} characters too long for an answer. Make it shorter.`
     : undefined;
 
 /** A reply with the words of the message box in it. Words alone stay words: never a pick, never an answered form. */
