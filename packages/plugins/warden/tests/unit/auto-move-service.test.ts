@@ -714,13 +714,55 @@ describe('WardenAutoMoveService.run', () => {
     const { recorded, sweep } = subject({ ledger: recordMove(EMPTY_AUTO_MOVE_MEMORY, 's1', NOW - 20 * MINUTE) });
 
     // Act
-    const result = await sweep();
+    const result = await sweep(NOW, config({ maxMovesPerHour: 1 }));
 
     // Assert
     should(recorded.moves).deepEqual([]);
     should(result.actions[0]?.outcome).equal('held');
     should(result.actions[0]?.detail).match(/already moved once in the last hour/);
     should(recorded.notices).have.length(1);
+  });
+
+  it('should not take the limit its conversation brought along for one of the login it has just reached', async () => {
+    const { recorded, sweep } = subject({ ledger: recordMove(EMPTY_AUTO_MOVE_MEMORY, 's1', NOW) });
+
+    const soon = await sweep(NOW + 4 * MINUTE);
+    should(recorded.moves).deepEqual([]);
+    should(recorded.proposed).deepEqual([]);
+    should(soon.actions).deepEqual([]);
+    should(recorded.notices).deepEqual([]);
+
+    // Still on a limit when that is over: it is the new login's own, and there are moves left in the hour.
+    await sweep(NOW + 6 * MINUTE);
+    should(recorded.moves.length + recorded.proposed.length).equal(1);
+  });
+
+  it('should act on a new limit of the login it reached once those minutes are over', async () => {
+    const until = (minutes: number) => NOW + minutes * MINUTE;
+    const three = facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+      credentials: [
+        credential('claude-a-login', {
+          allowAutoMove: true,
+          usage: { fiveHour: { usedPercent: 100, resetsAt: new Date(until(200)).toISOString() }, weekly: {} },
+        }),
+        credential('claude-b-login', { allowAutoMove: true, usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+        credential('claude-c-login', { allowAutoMove: true, usage: { fiveHour: { usedPercent: 20 }, weekly: {} } }),
+      ],
+      tools: [tool('claude', true)],
+    });
+    const { recorded, sweep, sweepAt } = subject({ facts: async () => three });
+    await sweepAt(until(200));
+    const [first] = recorded.moves;
+    should(recorded.moves).have.length(1);
+
+    // Its conversation still ends on the first limit; then it works; then the login it reached is used up too, with a reset of its own.
+    await sweepAt(until(200), until(1));
+    should(recorded.moves).have.length(1);
+    await sweep(until(3), config(), [limited('s1', 'running', recorded.agents.get('s1'))]);
+    await sweepAt(until(290), until(6));
+    should(recorded.moves).have.length(2);
+    should(recorded.moves[1]).not.deepEqual(first);
   });
 
   it('should tell the owner in one line which logins it tried and why when none can take the ferret', async () => {
@@ -907,7 +949,7 @@ describe('WardenAutoMoveService: one ledger for the sweep and the budget stop', 
     const now = { ...overBudget, agent: 'claude-b-wrapper' };
 
     // Act
-    const result = await service.relocate(now, config(), NOW + 10 * MINUTE);
+    const result = await service.relocate(now, config({ maxMovesPerHour: 1 }), NOW + 10 * MINUTE);
 
     // Assert
     should(recorded.moves).have.length(1);
@@ -1353,7 +1395,7 @@ describe('WardenAutoMoveService.failover', () => {
           source: { agent: 'claude-a-wrapper', harness: 'claude' },
           named: 'claude-b-wrapper',
         },
-        config(),
+        config({ maxMovesPerHour: 1 }),
         NOW + 10 * MINUTE,
       )
       .catch((error: Error) => error);
@@ -3962,6 +4004,114 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
     should(recorded.moves).have.length(1);
     should(recorded.leads).deepEqual([]);
     should(ledger().sessions.s1?.asked).equal(undefined);
+  });
+
+  /** A message for a ferret on a full login is tried there first: for a moment its turn runs, and no job is proved to be left behind. */
+  const atWork = () => {
+    const now = { turn: false, jobs: [job] as readonly AgentJob[] };
+    const w = subject({
+      facts: async () => allowedFacts,
+      jobs: () => (now.turn ? [] : now.jobs),
+      stopsJobs: true,
+      stop: () => ({ stopped: [job], survivors: [] }),
+      move: () => {
+        if (now.turn)
+          throw new MovePreflightRefusal({
+            code: 'refused',
+            reason: 'refused: a command the agent runs',
+            atWork: true,
+          });
+      },
+    });
+    return { ...w, now };
+  };
+
+  it('should take a move refused while a turn runs for "not now": no line, nobody told, and the wait for the jobs goes on', async () => {
+    const { recorded, ledger, sweep, now } = atWork();
+    await sweep(NOW, config());
+    now.turn = true;
+
+    const during = await sweep(at(4), config());
+
+    should(during.actions).deepEqual([]);
+    should([recorded.leads, recorded.notices, recorded.moves, recorded.stoppedFor]).deepEqual([[], [], [], []]);
+    should(ledger().sessions.s1?.asked?.at).equal(new Date(NOW).toISOString());
+    should(ledger().sessions.s1?.moves).deepEqual([]);
+
+    now.turn = false;
+    await sweep(at(5), config());
+    should(recorded.stoppedFor).deepEqual(['s1']);
+    should(recorded.moves).have.length(1);
+  });
+
+  /** The same limit, by its reset, and a ferret found at work and at no limit. */
+  const RESET = at(120);
+  const full = (reset: number = RESET) => [limited('s1', 'rate_limited', 'claude-a-wrapper', reset)];
+  const working = [limited('s1', 'running')];
+
+  it('should go on with the wait when one look finds the ferret at work, and the same limit is back', async () => {
+    const { recorded, sweep } = atWork();
+    await sweep(NOW, config(), full());
+
+    await sweep(at(3), config(), working);
+    await sweep(at(5), config(), full(RESET + 400));
+
+    should(recorded.stoppedFor).deepEqual(['s1']);
+    should(recorded.moves).have.length(1);
+  });
+
+  it('should take the full minute the screen shows for the reset the transcript names to the second: one limit, one wait', async () => {
+    const { recorded, sweep } = atWork();
+    await sweep(NOW, config(), full(RESET + 35_000));
+
+    await sweep(at(5), config(), full(RESET));
+
+    should(recorded.stoppedFor).deepEqual(['s1']);
+  });
+
+  for (const [name, began, looks, back, first, second] of [
+    ['it worked on for a while, though the reset is the same (credit was added)', 0, [2, 4, 6, 12], 13, RESET, RESET],
+    ['it was found at work once, a while ago', 0, [2], 13, RESET, RESET],
+    ['another limit came right after', 8, [9], 10, RESET, at(300)],
+    ['another limit came between two looks, and none saw it at work', 0, [], 13, RESET, at(300)],
+    ['nobody knows when the limit ends', 8, [9], 10, undefined, undefined],
+  ] as const)
+    it(`should give a job its whole five minutes when ${name}`, async () => {
+      // A job started after the first limit was over must not be ended by the wait that began under it.
+      const { recorded, ledger, sweep } = atWork();
+      await sweep(at(began), config(), first === undefined ? [limited('s1')] : full(first));
+      for (const look of looks) await sweep(at(look), config(), working);
+
+      const again = await sweep(at(back), config(), second === undefined ? [limited('s1')] : full(second));
+
+      should(recorded.stoppedFor).deepEqual([]);
+      should(recorded.moves).deepEqual([]);
+      should(again.actions[0]?.detail).containEql('waits up to 5 minutes');
+      should(ledger().sessions.s1?.asked?.at).equal(new Date(at(back)).toISOString());
+    });
+
+  it('should count the ten minutes anew for a turn long after the one before', async () => {
+    const { recorded, sweep, now } = atWork();
+    now.turn = true;
+    await sweep(NOW, config(), full());
+
+    const late = await sweep(at(60), config(), full());
+
+    should(late.actions).deepEqual([]);
+    should(recorded.leads).deepEqual([]);
+  });
+
+  it('should speak of it as of any refused move once the turn has run for ten minutes', async () => {
+    const { recorded, sweep, now } = atWork();
+    now.turn = true;
+    await sweep(NOW, config());
+    await sweep(at(9), config());
+    should(recorded.leads).deepEqual([]);
+
+    const late = await sweep(at(10), config());
+
+    should(late.actions.map(action => action.outcome)).deepEqual(['failed']);
+    should(recorded.leads).have.length(1);
   });
 
   it('should start a new wait for jobs that come back after one ended', async () => {

@@ -33,6 +33,7 @@ import { Composer, type ComposerProps } from '../../../../app/composer/composer.
 import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { withClient } from '../../../support/app/composer-host.tsx';
 import { type RecordedCall, fakeClient } from '../../../support/app/fake-client.ts';
+import { pageClock } from '../../../support/app/page-clock.ts';
 
 ensureDom();
 
@@ -251,6 +252,8 @@ describe('a row is drawn with the icon and the word of its kind in REFERENCE_KIN
 });
 
 describe('Enter sends unless the reader chose a row', () => {
+  // Typed words arm the draft's save timer: on a clock moved by hand a busy computer never lets it run out in the middle of a row.
+  const clock = pageClock();
   beforeEach(() => writeMdComposePref('off'));
   afterEach(() => writeMdComposePref('on'));
 
@@ -361,15 +364,21 @@ describe('Enter sends unless the reader chose a row', () => {
       },
     );
 
-    test.each(['#fff', '~zz'])(
-      '%j matches no topic or loop, so no menu is there at all (not "Nothing matches yet"), and Enter sends',
-      async text => {
+    test.each([
+      ['#fff', '#harbour'],
+      ['~zz', '~nightly'],
+    ])(
+      '%j matches no topic or loop, so the menu that %j opened by its title is gone (not "Nothing matches yet"), and Enter sends',
+      async (text, title) => {
         const sent: string[] = [];
-        const view = composerFor(`ferret-none-${text.length}-${text}-${String(phone)}`, sent, phone);
+        const view = composerFor(`ferret-none-${text.length}-${String(phone)}`, sent, phone);
+        // A menu that never comes would say nothing about one that goes.
+        type(view, title);
+        await settleUntil(() => options(view).length > 0, `the ${title} rows`, runAsync);
+        expect(view.root.findAllByProps({ className: 'fy-ac-pop' })).toHaveLength(1);
         type(view, text);
         // Let the catalog read answer: an answer with no row must leave nothing on the screen.
-        for (let tick = 0; tick < 6; tick += 1)
-          await runAsync(async () => new Promise<void>(done => setTimeout(done, 5)));
+        await clock.wait(200);
         expect(view.root.findAllByProps({ className: 'fy-ac-pop' })).toHaveLength(0);
         expect(JSON.stringify(view.toJSON())).not.toContain('Nothing matches yet');
         expect(textarea(view).props['aria-expanded']).not.toBe(true);
