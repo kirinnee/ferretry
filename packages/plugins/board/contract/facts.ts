@@ -13,6 +13,7 @@
  * | `askedAt`          | the Board's line {@link askedAtNote}             | `card_links` `asked-at` row, `state_at` |
  * | `topicAt`          | its {@link putOnNote} or {@link movedOnNote}     | `card_links` `topic-at` row, `state_at` |
  * | `topicNamed`       | {@link namedOnNote}; any other such line ends it | the same row, `state`                  |
+ * | `leaveAt`          | {@link leaveNote}; ended by a move back before work | `card_links` `leave-at` row, `state_at` |
  *
  * A fact new since a release stands in `card_links`, never in the body: {@link CardFactsSchema} is strict, so the program before would refuse the
  * whole task, and it reads only the kinds of rows it knows.
@@ -23,6 +24,7 @@ import { z } from 'zod';
 import { BoardInstantSchema, CardRefSchema, type TaskRef, UNFILED_PROJECT_ID } from './refs.ts';
 import type { TaskEvent } from './wire.ts';
 import { isShipWait } from './work-blocks.ts';
+import { CARD_PHASES } from './work/phases.ts';
 
 /** The `card_links.state` of a `topic-at` row whose topic the owner named. */
 export const TOPIC_NAMED_STATE = 'named';
@@ -41,6 +43,12 @@ export const namedOnNote = (topic: string): string => `${putOnNote(topic)}${NAME
 /** The same line for a task that was moved there from another topic. */
 export const movedOnNote = (topic: string): string => `${PUT_ON}${topic} by a move`;
 
+/** How much of the owner's sentence the story shows. */
+const MAX_LEAVE = 1_000;
+const LEAVE_TAKEN = "the owner's own words, taken as his leave to begin without a plan:";
+/** The Board's line once a task has begun on the owner's own "no plan": the sentence as it was written, so the owner sees what was taken for it. */
+export const leaveNote = (leave: string): string => `${LEAVE_TAKEN} "${leave.slice(0, MAX_LEAVE)}"`;
+
 export const CardFactsSchema = z.strictObject({
   /** Whether the card's last refile to Unfiled was a person's or a ferret's: it stays where it was put. */
   unfiledOnPurpose: z.boolean().default(false),
@@ -56,6 +64,8 @@ export const CardFactsSchema = z.strictObject({
   topicAt: BoardInstantSchema.optional(),
   /** It was put there because the owner named the topic, which its ferret did not raise. */
   topicNamed: z.literal(true).optional(),
+  /** Since when it stands on the owner's own "no plan": a mark, so it is known however long the story gets. */
+  leaveAt: BoardInstantSchema.optional(),
 });
 export type CardFacts = z.infer<typeof CardFactsSchema>;
 
@@ -70,10 +80,16 @@ export const NO_FACTS: CardFacts = {
 /** A card's facts; a card without them (one a test built by hand) has none. */
 export const factsOf = (card: { readonly facts?: CardFacts | undefined }): CardFacts => card.facts ?? NO_FACTS;
 
+/** The phases before work. */
+const BEFORE_WORK: ReadonlySet<string> = new Set(CARD_PHASES.slice(0, CARD_PHASES.indexOf('work')));
+
 const refKey = (ref: TaskRef): string => `${ref.machineId ?? ''}/${ref.id}`;
 const without = (refs: readonly TaskRef[], ref: TaskRef): TaskRef[] =>
   refs.filter(each => refKey(each) !== refKey(ref));
 const withRef = (refs: readonly TaskRef[], ref: TaskRef): TaskRef[] => [...without(refs, ref), ref];
+
+/** Back before work, or with another plan, the owner's "no plan" is over. */
+const withoutLeave = ({ leaveAt: _over, ...facts }: CardFacts): CardFacts => facts;
 
 /** The facts after one more event. Total: an event that changes none returns the facts it was given. */
 export function applyEvent(facts: CardFacts, event: TaskEvent): CardFacts {
@@ -125,11 +141,16 @@ export function applyEvent(facts: CardFacts, event: TaskEvent): CardFacts {
         const { topicNamed: _before, ...rest } = facts;
         return { ...rest, topicAt: event.at, ...(event.text.endsWith(NAMED) ? { topicNamed: true as const } : {}) };
       }
+      if (event.text.startsWith(LEAVE_TAKEN)) return { ...facts, leaveAt: event.at };
       const asked = event.text.startsWith(ASKED_AT)
         ? BoardInstantSchema.safeParse(event.text.slice(ASKED_AT.length))
         : undefined;
       return asked?.success === true ? { ...facts, askedAt: asked.data } : facts;
     }
+    case 'staged':
+      return BEFORE_WORK.has(event.to) ? withoutLeave(facts) : facts;
+    case 'superseded':
+      return withoutLeave(facts);
     default:
       return facts;
   }

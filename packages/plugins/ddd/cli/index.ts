@@ -81,7 +81,7 @@ export default implementCli(manifest, {
     };
     return {
       verbs: {
-        ddd: run(async ({ args, options }) => {
+        'ddd [thing]': run(async ({ args, options }) => {
           if (args[0] === undefined) {
             const answer = await api.contexts({});
             return options.json === true ? JSON.stringify(answer) : contextsText(answer);

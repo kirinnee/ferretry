@@ -13,7 +13,7 @@
  *     `@ferretry/app`'s session transport puts on a carrier failure (`unsent` before the request left, `unknown` after).
  *   - devicePreference, the foreground pin scope ......... re-exports of `@ferretry/app` (GAP(ferrets): nothing sets
  *     the pinned pane in front until Ferrets' app half does).
- *   - withReferences / referencesOf / withReferencePrefix ... copies of Agenda's "re:" chip helpers (today's
+ *   - withReferences / referencesOf / clientAbout ... copies of Agenda's "re:" chip helpers (today's
  *     `agenda-reply.ts`, `answer-chip.ts`): the composer stores the chips beside an unsent message.
  *   - canSubmitComposer ..................................... copy of today's `session-screens.ts` one-liner (C3's split).
  */
@@ -28,7 +28,12 @@ export {
   setForegroundPinScope,
 } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { ASK_REFERENCE_SIGIL, ASK_REFERENCE_SIGIL_CLASS } from '@ferretry/core-asks/contract/v2';
+import {
+  aboutItemText,
+  ASK_REFERENCE_SIGIL,
+  ASK_REFERENCE_SIGIL_CLASS,
+  type ReplyItem,
+} from '@ferretry/core-asks/contract/v2';
 
 // ─── the daemon this half talks to ────────────────────────────────────────────────────────────────────────────────
 
@@ -75,7 +80,7 @@ export type AgendaId = string;
  * A message with the items its "re:" chips name: each as a `!A5` reference at the front, in chip order, each once
  * (one already typed is not repeated). Nothing is guessed — only the chips the owner added.
  */
-export const withReferences = (text: string, ids: readonly AgendaId[]): string => {
+const withReferences = (text: string, ids: readonly AgendaId[]): string => {
   const missing = [...new Set(ids)].filter(
     id => !new RegExp(`(?:^|\\s)${ASK_REFERENCE_SIGIL_CLASS}${id}(?=$|[\\s.,;:!?)])`, 'u').test(text),
   );
@@ -85,29 +90,47 @@ export const withReferences = (text: string, ids: readonly AgendaId[]): string =
 /** Where a reference-carrying client keeps its chips, for a sender that must remember them past this send. */
 const REFERENCES: unique symbol = Symbol('agenda-references');
 
-/** The Agenda items a client made by {@link withReferencePrefix} would prefix right now; none for any other client. */
+/** The Agenda items a client made by {@link clientAbout} writes about right now; none for any other client. */
 export const referencesOf = (client: object): readonly AgendaId[] => {
   const read = (client as { readonly [REFERENCES]?: unknown })[REFERENCES];
   return typeof read === 'function' ? (read as () => readonly AgendaId[])() : [];
 };
 
-/** A client whose `send` carries the chips' references; every other method is the target's own. */
-export const withReferencePrefix = <T extends { readonly send: (...args: never[]) => unknown }>(
+/** The item a message is a reply to, as it stood on the screen. `needsPress`: only a press can allow what it asks, and the text says so. */
+export interface AboutItem {
+  readonly item: ReplyItem;
+  readonly needsPress?: boolean | undefined;
+}
+
+/** What the ferret gets of a message: about an item it carries the item, its question and all its choices; else the bare signs of the items it names. */
+export const messageText = (words: string, ids: readonly AgendaId[], about: AboutItem | undefined): string =>
+  about === undefined
+    ? withReferences(words, ids)
+    : aboutItemText(about.item, words, about.needsPress === true ? { needsPress: true } : {});
+
+const ABOUT: unique symbol = Symbol('agenda-about');
+
+/** The item a client made by {@link clientAbout} writes about right now; nothing for any other client. */
+export const aboutOf = (client: object): AboutItem | undefined => {
+  const read = (client as { readonly [ABOUT]?: unknown })[ABOUT];
+  return typeof read === 'function' ? (read as () => AboutItem | undefined)() : undefined;
+};
+
+/**
+ * A client that knows which items its messages are about; everything it does is the target's own. The one that writes the text ({@link messageText}) is
+ * the sender (`send-outbox.ts`, or `instant-send.ts` where there is no outbox), once, from what the press kept.
+ */
+export const clientAbout = <T extends object>(
   client: T,
   idsOf: () => readonly AgendaId[],
+  aboutNow: () => AboutItem | undefined = () => undefined,
 ): T =>
   new Proxy(client, {
     get(target, key, receiver) {
       if (key === REFERENCES) return idsOf;
+      if (key === ABOUT) return aboutNow;
       const value = Reflect.get(target, key, receiver);
-      if (key !== 'send') return typeof value === 'function' ? value.bind(target) : value;
-      return (ferretId: string, body: { readonly message: string }, ...rest: unknown[]) =>
-        (value as (...args: unknown[]) => unknown).call(
-          target,
-          ferretId,
-          { ...body, message: withReferences(body.message, idsOf()) },
-          ...rest,
-        );
+      return typeof value === 'function' ? value.bind(target) : value;
     },
   });
 

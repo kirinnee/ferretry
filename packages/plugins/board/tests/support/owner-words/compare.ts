@@ -1,5 +1,5 @@
 /**
- * THE COMPARISON, in words, and the one check on top of it.
+ * THE COMPARISON, in words, and the one check on top of it. A short answer (yes, a name of one word) can be hidden by the same word in a new row: a tidy-up test uses the long made-up answers of the store to be sure.
  *
  * `compareDumps(before, after)` names what is GONE, what is NEW and what CHANGED (table, row, column, the start of both texts and
  * their lengths); `say` turns that into lines, and says nothing at all when nothing differs.

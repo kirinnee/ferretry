@@ -116,13 +116,3 @@ export const claimedGo = (task: Task, stage: string, reason: string | undefined)
 /** The refusal when the words are not his. */
 export const notHisWords = (task: Task, quote: string): string =>
   `"${quote}" is not his leave to begin ${formatTaskRef(task)} without a plan: it stands in no message the owner wrote to you about it, or his whole sentence does not say so. Write the plan: fy task stage ${task.id} spec --reason "…"`;
-
-/** How much of his sentence the history shows. */
-const MAX_LEAVE = 1_000;
-/** The line in the task's history once it has begun on his word: his sentence as he wrote it, so he sees what was taken for his leave. */
-const LEAVE_TAKEN = "the owner's own words, taken as his leave to begin without a plan:";
-export const leaveNote = (leave: string): string => `${LEAVE_TAKEN} "${leave.slice(0, MAX_LEAVE)}"`;
-
-/** Whether a line of a task's story is that one: only the Board writes it, once it found his sentence. What a ferret quotes is no leave. */
-export const isLeaveNote = (event: Task['history'][number]): boolean =>
-  event.type === 'note' && event.actor.kind === 'daemon' && event.text.startsWith(LEAVE_TAKEN);

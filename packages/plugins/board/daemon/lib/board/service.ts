@@ -27,7 +27,7 @@ import {
   type TaskRef,
   UNFILED_PROJECT_ID,
 } from '../../../contract/index.ts';
-import { helperRefusal, NO_HELPERS, type HelperDirectory } from './helper-limits.ts';
+import { helperRefusal, isHelper, NO_HELPERS, type HelperDirectory } from './helper-limits.ts';
 import type { FerretLivenessGuard, FerretRoster } from './activity.ts';
 import { type AdoptionHold, orphanedOwnerOf } from './orphaned-owner.ts';
 import {
@@ -35,6 +35,7 @@ import {
   type BoardStanding,
   claimableFrom,
   effectiveAssignee,
+  leadsTask,
   mayDo,
   mayHandDown,
   standingOf,
@@ -46,11 +47,9 @@ import {
   newTask,
   requireLocalTask,
   requireStanding,
-  withEvent,
 } from './task-actions.ts';
-import { doneSignalled, RecordedDones } from '../work/recorded-done.ts';
-import { doneWithWords } from '../work/answer-rules.ts';
-import { isQuick } from '../work/quick-path.ts';
+import { type DoneStays, doneStays, leadDone, type LeadDonePorts } from '../work/lead-done.ts';
+import { RecordedDones } from '../work/recorded-done.ts';
 import { backAtWork } from '../work/slot-wait.ts';
 import { queueBehindClashes } from './clash-queue.ts';
 import { settleBoard } from './clash-settler.ts';
@@ -60,7 +59,7 @@ import { type FollowUps, heldThenFollowed, leftOrRun } from './section-followups
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
 import { gateAfterReconcile, readMergeGate, type GateReads, type StackReconciler } from './merge-gate.ts';
 import { BoardError, BoardUnavailableError } from './errors.ts';
-import { BoardIndex, restCategory, taskCategory } from './graph.ts';
+import { blockedBy, BoardIndex, restCategory, taskCategory } from './graph.ts';
 import { ancestorsOf } from './lineage.ts';
 import { requireLicence } from './licence.ts';
 import { decideAskedBy } from './origin.ts';
@@ -138,17 +137,22 @@ export interface BoardServiceDependencies {
   readonly liveness?: FerretLivenessGuard;
   readonly asks: TaskAskLinkSource;
   /** Which rounds passed a task, so the views can say a built task nobody else looked at. Absent: they say nothing of it. */
-  readonly reviews?: Pick<ReviewMarks, 'standing' | 'snapshot'>;
-  /** One of the four that nobody else has looked at (`unseen.ts`): a HELPER's done does not finish it, its lead does. Absent: none is. */
-  readonly unseen?: (task: Task) => Promise<boolean>;
+  readonly reviews?: Pick<ReviewMarks, 'standing' | 'snapshot' | 'unseen'>;
+  /** What a lead's done asks of the task beyond its own row (`lead-done.ts`). */
+  readonly asksOwner?: LeadDonePorts['asksOwner'];
+  readonly lacking?: LeadDonePorts['lacking'];
   /** Told of a Discovery that is done, after every write of it (`AnswerService.judgeAgain`). Never rejects. */
   readonly answered?: (task: Task) => Promise<unknown>;
   /** Told of a dropped task, after every write of it: what still asks for a yes to it is taken back (`DroppedAsks`). Never rejects. */
   readonly dropped?: (task: Task) => Promise<unknown>;
   /** Told of a dropped task a person brought back, once: what waited for a yes is asked again, and its ferret hears it. Never rejects. */
   readonly broughtBack?: (task: Task) => Promise<unknown>;
+  /** Told that another ferret leads the task now: only an adoption gives it one. Its open question goes with it (`NotShown`). Never rejects. */
+  readonly adopted?: () => Promise<unknown>;
   /** Which tasks have a round run now (`round-runs.ts`), so the views read them under Doing. Absent: none is known. */
   readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
+  /** Whether a ferret came to the task with another one that was joined into it (`merge/service.ts`): it notes and links there, and its done ends nothing. Absent: none did. */
+  readonly cameAlong?: (id: TaskId, ferret: string) => Promise<boolean>;
   readonly changes: BoardChangeSink;
   readonly clock: BoardClock;
   readonly diagnostics: BoardDiagnostics;
@@ -204,10 +208,14 @@ export interface TaskHolders {
   readonly assignee: string | null;
 }
 
-/** What `fy signal done` did to the ferret's focus task: it wrote the note. */
+/** What `fy signal done` did to the ferret's focus task. */
 export interface SignalDoneOutcome {
   /** The task as written. */
   readonly task: Task;
+  /** The name of the helper that said it: its done is a report to its lead, and moved nothing. Absent: a lead's own word. */
+  readonly reportOf?: string;
+  /** Its lead's own done moved nothing and is not kept: why, and what moves the task. */
+  readonly stays?: DoneStays;
 }
 
 /** The serial key every dependency write shares. */
@@ -307,6 +315,22 @@ export class BoardService {
   /** Settles the queue inside the dependency section when a write there left it owed: a queue-dependent admission asks this first and is refused if it fails. */
   async settlePending(follow: FollowUps): Promise<void> {
     if (this.pending) await this.settleBoard(follow);
+  }
+
+  /**
+   * One write of several tasks (a merge and its undo) inside the dependency section, the clash queue settled after it in the same section. What was
+   * written stands whatever the settle does: one that fails is owed, and the next admission makes it first.
+   */
+  async together<T>(write: () => Promise<T>): Promise<T> {
+    return await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
+      await this.settlePending(follow);
+      const result = await write();
+      this.pending = true;
+      await this.settleBoard(follow).catch((error: unknown) =>
+        this.warn('the queue was not settled after a join', error),
+      );
+      return result;
+    });
   }
 
   /** The clash settler (`clash-settler.ts`) on this service's ports; call it inside the dependency section. */
@@ -668,35 +692,6 @@ export class BoardService {
     });
   }
 
-  /**
-   * The ferret that owns the task was seen working on it (`work/work-begins.ts`): it is on it from now. `still` is asked of the task this write holds, so a hand
-   * that was faster wins and nothing is written.
-   */
-  async beginWork(id: TaskId, ferret: string, still: (task: Task) => boolean): Promise<void> {
-    await this.byItself(id, current => {
-      if (!still(current)) return null;
-      const context = { now: this.ports.clock.now(), actor: { kind: 'daemon' } as const };
-      const assigned = withEvent(current, { type: 'assigned', from: current.assignee, to: ferret }, context);
-      return { ...assigned, assignee: ferret };
-    });
-  }
-
-  /** One act of the Board itself on one task: `next` gets the task this write holds; `null` writes nothing. */
-  async byItself(id: TaskId, next: (task: Task) => Task | null): Promise<void> {
-    const written = await this.write<Task | null>(
-      id,
-      async current => {
-        const stepped = current === undefined ? null : next(current);
-        if (stepped === null) return { task: null, result: null };
-        const task = requireValidTask(stepped);
-        return { task, result: task };
-      },
-      undefined,
-      { archived: 'maintain' },
-    );
-    if (written !== null) await this.afterWrite({ kind: 'daemon' }, written, [written.projectId]);
-  }
-
   private async focusOn(task: Task, session: string): Promise<Task> {
     if (!(await this.ports.focus.setFocus(session, { id: task.id }, task.title, { anchor: true }).catch(() => false))) {
       this.ports.diagnostics.warn(`could not focus ${session} on ${formatTaskRef(task)}`);
@@ -705,14 +700,12 @@ export class BoardService {
   }
 
   /**
-   * `fy signal done` on the ferret's focus task (§3.1 item 5): the message as the ferret's note. A task finishes by its
-   * stage, never by a ferret saying it is done. `null` when the session has no focus task here.
+   * `fy signal done` on the ferret's focus task (§3.1 item 5): the message as the ferret's note. The done of the ferret that LEADS the task ends it
+   * (`lead-done.ts`); a helper's moves nothing, its lead reads it (`reportOf`). `null` when the session has no focus task here.
    */
   async signalDone(
     ferret: string,
     message: string | undefined,
-    /** Its ferret has to answer something first (`outgrown.ts`): the done is noted, and moves nothing. */
-    asked = false,
     /** A done the board missed (`missed-done.ts`): written only while this says so of the task as it is stored now. */
     still?: (task: Task) => boolean,
   ): Promise<SignalDoneOutcome | null> {
@@ -721,7 +714,7 @@ export class BoardService {
     if (focus === null || (focus.machineId !== undefined && focus.machineId !== machineId)) return null;
     const caller: BoardCaller = { kind: 'ferret', ferret };
     let before: Task | undefined;
-    // A quick task's done is admitted like a stage move to done: it reads the STORED clash waits, so it takes the dependency section
+    // A lead's done is admitted like a stage move to done: it reads the STORED clash waits, so it takes the dependency section
     // every queue-dependent admission takes, and settles first when a write there left the queue owed.
     const outcome = await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
       await this.settlePending(follow);
@@ -731,31 +724,31 @@ export class BoardService {
         if (current === undefined || isHeldReady(current)) return { task: null, result: null };
         if (still !== undefined && !still(current)) return { task: null, result: null };
         await refuseArchived(this.ports.archived, current.projectId);
-        // Its own ferret says done while the planner lets it wait for a slot: every rule below judges it as the task at work that it is.
-        const task = effectiveAssignee(current) === ferret ? backAtWork(current) : current;
-        const context = await this.context(task, caller);
+        const own = await this.context(current, caller);
+        // One that came with a task that was joined into this one says here what it did: a lead there is none here.
+        const along = own.standing === 'reader' && (await this.ports.cameAlong?.(current.id, ferret)) === true;
+        const context = along ? { ...own, standing: 'assignee' as const } : own;
+        const leads = !along && (await leadsTask(own.standing, async () => own.helper));
         // The done of an older Board stands there already, as a note that moved nothing: it is not written twice.
-        const noted =
-          still !== undefined && isOnlyNoted(current, ferret)
-            ? task
-            : (applyAction(task, { action: 'note', text: doneNote(message) }, context).task as Task);
-        // A quick task (a ferret started it without triage) has no spec to finish by: its helper's done builds and finishes it when
-        // nothing holds it, and is recorded while a PR or a dependency does (`recorded-done.ts`).
-        // Nothing holds a lead's own done: only a helper's is a report, where somebody still has to look.
-        const reports = context.helper && context.standing === 'assignee';
-        const unseen = reports && (await this.ports.unseen?.(noted)) === true;
-        const answered = doneWithWords(noted, message, context.now, ferret);
-        // A Discovery ends by the word of the ferret that holds it, with what it found.
-        const silent =
-          isQuick(noted) &&
-          noted.work.kind === 'find-out' &&
-          noted.work.origin?.kind !== 'part' &&
-          (answered.work.answer === undefined || (noted.assignee ?? noted.owner) !== ferret);
-        const finished =
-          (reports && asked) || unseen || silent
-            ? noted
-            : doneSignalled(answered, context, this.ports.githubWatching?.() ?? true);
-        return { task: requireValidTask(finished), result: { task: finished } };
+        const isNoted = still !== undefined && isOnlyNoted(current, ferret);
+        if (!leads && isNoted) return { task: null, result: null };
+        // Its lead says done while the planner lets it wait for a slot: it is judged as the task at work that it is.
+        const task = leads ? backAtWork(current) : current;
+        const noted = isNoted
+          ? task
+          : (applyAction(task, { action: 'note', text: doneNote(message) }, context).task as Task);
+        if (!leads)
+          return {
+            task: requireValidTask(noted),
+            result: { task: noted, reportOf: await this.ports.names.nameOf(ferret) },
+          };
+        const waiting = blockedBy(noted, context.index).map(ref => ({ ref }));
+        const finished = await leadDone(noted, context, waiting, this.ports, message);
+        const stays = finished === noted ? doneStays(noted) : undefined;
+        if (stays === undefined) return { task: requireValidTask(finished), result: { task: finished } };
+        const text = `its done moved nothing: ${stays.why} (next: ${stays.next})`;
+        const told = applyAction(noted, { action: 'note', text }, context).task as Task;
+        return { task: requireValidTask(told), result: { task: told, stays } };
       });
       // A done may close the task: its claims stop holding merges (the same trigger as every write: what it changed).
       if (written !== null && queueMoved(before, written.task)) await this.settleBoard(follow);
@@ -764,11 +757,6 @@ export class BoardService {
     if (outcome === null) return null;
     await this.afterWrite(caller, outcome.task, [outcome.task.projectId]);
     return outcome;
-  }
-
-  /** The owner has the result of this tiny task and its ferret said no done (`tiny-done.ts`): it ends as with one. */
-  async resultTold(id: TaskId): Promise<void> {
-    await this.recorded.told(id);
   }
 
   /** One action on one task. */
@@ -832,6 +820,7 @@ export class BoardService {
     if (outcome.task !== null) {
       await this.afterWrite(caller, outcome.task, [...new Set([task.projectId, outcome.task.projectId])]);
       if (request.action === 'bring-back') await this.ports.broughtBack?.(outcome.task);
+      if (request.action === 'adopt') await this.ports.adopted?.();
     }
     return await this.view(id);
   }
@@ -1046,11 +1035,15 @@ export class BoardService {
       request.action === 'bring-back' ? [task.id] : namedByAction(request),
       readsOpenBoard(request),
     );
-    // A note of a ferret its owner or its holder started is taken: a reviewer on the side reports like any helper.
-    const context =
-      request.action === 'note' && known.standing === 'reader' && (await this.startedBy(caller, task))
-        ? { ...known, standing: 'assignee' as const }
-        : known;
+    // A note of a ferret its owner or its holder started is taken: a reviewer on the side reports like any helper. One that came with a task that
+    // was joined into this one notes and links here what it did there, and stands on it.
+    const reports =
+      (request.action === 'note' && known.standing === 'reader' && (await this.startedBy(caller, task))) ||
+      ((request.action === 'note' || request.action === 'link' || request.action === 'focus') &&
+        caller.kind === 'ferret' &&
+        !mayDo(request.action, known.standing) &&
+        (await this.ports.cameAlong?.(task.id, caller.ferret)) === true);
+    const context = reports ? { ...known, standing: 'assignee' as const } : known;
     const plans = request.action === 'drop' || (request.action === 'assign' && context.handsDown !== true);
     if (plans && !(await this.inSubtree(caller, task))) {
       await this.refuseSubFerret(
@@ -1103,8 +1096,9 @@ export class BoardService {
   }
 
   /**
-   * The lead the caller may claim the task from (`claimableFrom`), read from the session registry's lineage: asked only
-   * for a claim, and for a ferret with no standing on the task, whose refusal can then name the claim.
+   * Whom the caller may claim the task from: its own lead that holds it (`claimableFrom`, read from the session registry's lineage), or, for who leads the
+   * task and could assign it to itself, whoever holds it. Asked only for a claim, and for a ferret with no standing on the task, whose refusal can then name
+   * the claim.
    */
   private async claimedFrom(
     caller: BoardCaller,
@@ -1113,6 +1107,8 @@ export class BoardService {
     standing: BoardStanding,
   ): Promise<string | undefined> {
     if (caller.kind !== 'ferret' || (request.action !== 'claim' && standing !== 'reader')) return undefined;
+    const holder = effectiveAssignee(task);
+    if (caller.ferret !== holder && mayDo('assign', standing)) return holder;
     return claimableFrom(caller, task, await ancestorsOf(caller.ferret, this.ports.parents));
   }
 
@@ -1183,9 +1179,7 @@ export class BoardService {
       standing,
       ...(handsDown ? { handsDown } : {}),
       index,
-      helper:
-        caller.kind === 'ferret' &&
-        (await this.ports.helpers?.leadOf(caller.ferret).catch(() => undefined)) !== undefined,
+      helper: caller.kind === 'ferret' && (await isHelper(this.ports.helpers ?? NO_HELPERS, caller.ferret)),
     };
   }
 

@@ -54,13 +54,13 @@ describe('focusCardBrief', () => {
     );
   });
 
-  it('should not tell a sub-ferret to move its task: the task moves itself', () => {
+  it('should not tell a sub-ferret to move its task: its lead does', () => {
     // Act
     const text = focusTaskBrief({ ...focus(), subFerret: true });
 
     // Assert
     should(text).endWith(
-      'Carry on with &F1: your task moves itself (start, PR, merge, `fy signal done`); note why if you stop.',
+      'Carry on with &F1: your lead moves your task, and `fy signal done` tells it; note why if you stop.',
     );
     should(text).not.containEql('fy task move');
     should(text).not.containEql('fy task stage');

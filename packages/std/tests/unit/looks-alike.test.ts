@@ -127,6 +127,12 @@ const FRESH_DIFFERENT: readonly Pair[] = [
   ['Sand for the sandpit', 'The children want to play.', 'A cover for the sandpit', 'Cats use it at night.'],
 ];
 
+/** Two notes and two questions that share nothing but how a title says that it is one. */
+const ONLY_WORDS_OF_FORM: readonly Pair[] = [
+  ['Plain note about the hat colour', 'It is green.', 'Plain note about the ladder height', 'It is three metres.'],
+  ['Question about the hedge', 'How tall may it be?', 'Question about the pond', 'How deep may it be?'],
+];
+
 const alikeScore = (one: AlikeText, other: AlikeText): number => alikeTo(one)(other);
 const looksAlike = (one: AlikeText, other: AlikeText): boolean => alikeScore(one, other) >= ALIKE_SCORE;
 const scored = ([title, ask, otherTitle, otherAsk]: Pair): number =>
@@ -148,6 +154,11 @@ describe('looks alike: the table the score rests on', () => {
   test('ten pairs the score was not chosen on', () => {
     expect(told(FRESH_SAME)).toEqual(FRESH_SAME.map(pair => pair[0]));
     expect(told(FRESH_DIFFERENT)).toEqual([]);
+  });
+
+  test('a note about one thing and a note about another are two things', () => {
+    expect(told(ONLY_WORDS_OF_FORM)).toEqual([]);
+    expect(aboutOf('A note about the ladder')).toEqual(['ladder']);
   });
 
   test('it does not matter which of the two is the new one', () => {

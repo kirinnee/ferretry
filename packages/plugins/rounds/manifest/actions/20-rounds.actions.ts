@@ -113,7 +113,7 @@ export default manifestFragment({
         { name: 'issue', help: 'the issue id shown by round show, for example iss-4' },
       ],
       options: [
-        { flag: '--reason <words>', help: 'why it does not block', required: true },
+        { flag: '--reason <words>', help: 'why it does not block (- reads it from standard input)', required: true },
         { flag: '--evidence <kind:detail>', help: 'the proof you were shown (repeatable)' },
         { flag: '--json', help: 'print the protocol payload' },
       ],
@@ -138,12 +138,12 @@ export default manifestFragment({
         { flag: '--sha <commit>', help: 'the full commit you reviewed: it must still be the head', required: true },
         { flag: '--lens <name>', help: 'spec-fit | rules | edge-cases | security | data | performance' },
         { flag: '--severity <level>', help: 'low | medium | high' },
-        { flag: '--text <words>', help: 'what is wrong' },
+        { flag: '--text <words>', help: 'what is wrong (- reads it from standard input)' },
         { flag: '--at <file[:line]>', help: 'where, when it is in a file' },
         { flag: '--evidence <kind:detail>', help: 'proof: test | input | goal | rule | code-reading (repeatable)' },
         { flag: '--issue <id>', help: 'an issue you were handed: the same problem again' },
         { flag: '--outside-diff', help: 'it is in code this change did not touch' },
-        { flag: '--reach <words>', help: 'how this change reaches that code' },
+        { flag: '--reach <words>', help: 'how this change reaches that code (- reads it from standard input)' },
         {
           flag: '--json <text>',
           help: 'a JSON array of findings (or {"sha":…,"findings":[…]}) instead of the flags',

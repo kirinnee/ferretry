@@ -167,11 +167,14 @@ export interface NearWords {
   readonly binary?: string;
 }
 
+/** Words of a title or an ask on one line: another ferret wrote them, so no line break or control sign of theirs stands in the sentence. */
+const oneLine = (words: string): string => words.replaceAll(/[\p{Cc}\s\u2028-\u202E\u2066-\u2069]+/gu, ' ').trim();
+
 const LINE_LENGTH = 100;
 /** The first line of what it asks, cut: enough to see whether it is the same thing. Nothing when it only says its title again. */
 const lineOf = (item: NearCandidate): string => {
-  const line = (item.ask.trim().split('\n')[0] ?? '').trim();
-  if (line === '' || line === item.title.trim()) return '';
+  const line = oneLine(item.ask.trim().split('\n')[0] ?? '');
+  if (line === '' || line === oneLine(item.title)) return '';
   return line.length <= LINE_LENGTH ? line : `${line.slice(0, LINE_LENGTH - 1).trimEnd()}…`;
 };
 
@@ -203,7 +206,7 @@ export function nearSentence(verdict: NearVerdict, ref: string, words: NearWords
   const id = bare(ref);
   const answered = verdict.item.answered === true;
   const line = lineOf(verdict.item);
-  const what = `${ref} «${verdict.item.title}», which ${answered ? 'the owner already answered' : 'is open'}${line === '' ? '' : ` ("${line}")`}`;
+  const what = `${ref} «${oneLine(verdict.item.title)}», which ${answered ? 'the owner already answered' : 'is open'}${line === '' ? '' : ` ("${line}")`}`;
   const { read, write } = verbsOf(noun);
   const again = againWith(noun, door);
   const ontoIt =
@@ -215,7 +218,9 @@ export function nearSentence(verdict: NearVerdict, ref: string, words: NearWords
     return `This looks like ${what}. What came of it goes on it: ${binary} agenda done ${id} --result "<what came out>". Something NEW you need goes on it too, never beside it (${rewrite}). If it is a different question: ${again} with --new --reason "<why>".`;
   if (verdict.own)
     return `This looks like ${what}: rewrite it instead (${rewrite}). If it is a different ${noun === 'topic' ? 'topic' : 'question'}: ${again} with --new --reason "<why>"${ontoIt}.`;
-  return `This looks like ${what}, and it is ${verdict.item.from ?? 'another ferret'}'s: you cannot rewrite it. Tell them (${binary} send ${verdict.item.from ?? '<ferret>'} "…"). If yours is different: ${again} with --new --reason "<why>".`;
+  const whose = `${verdict.item.from ?? 'another ferret'}'s`;
+  const tell = `${binary} send ${verdict.item.from ?? '<ferret>'} "…"`;
+  return `This looks like ${what}, and it is ${whose}: you cannot rewrite it. Tell them (${tell}). If yours is different: ${again} with --new --reason "<why>".`;
 }
 
 /**
@@ -246,7 +251,7 @@ export function nearRefusal(
         : door === 'item' && noun === 'topic'
           ? `put the item on it: \`topic: ${id}\` instead of \`newTopic:\``
           : `put it there: ${binary} ${read} ${id} --yaml > f; edit f; ${binary} ${write} ${id} --file f`;
-    return `${String(at + 1)}. ${ref} «${item.title}» (${whose})${line === '' ? '' : `: ${line}`}\n   ${way}`;
+    return `${String(at + 1)}. ${ref} «${oneLine(item.title)}» (${whose})${line === '' ? '' : `: ${line}`}\n   ${way}`;
   });
   return [
     'Nothing was made yet: this looks like one that is there already.',

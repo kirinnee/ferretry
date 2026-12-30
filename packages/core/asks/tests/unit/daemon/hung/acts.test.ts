@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
-import { type AskId, hungThingOf } from '../../../../contract/v2/index.ts';
+import { type AskId, type HungAct, hungThingOf, shownNoMore } from '../../../../contract/v2/index.ts';
 import { settleHung } from '../../../../daemon/lib/hung/statements.ts';
 import { AsksSummaryDb } from '../../../../daemon/adapters/store/summary-db.ts';
 import { AsksRetentionDb } from '../../../../daemon/adapters/store/retention-db.ts';
@@ -173,6 +173,8 @@ describe('one question for one plan: an item that is about the task has its yes,
     ] as const) {
       expect((await acts(host)).map(act => act.id)).toEqual([question]);
       expect(await tabsOf(host)).toEqual([`spec ${task}`]);
+      // Written with no tabs, it has one now: a page that is told to leave them out would never open it.
+      expect((await topics.readAgenda(host, { existing: false }))?.page?.leftOut).toEqual([]);
     }
     const stored = await rig
       .db()
@@ -255,6 +257,8 @@ describe('one question for one plan: an item that is about the task has its yes,
     const choice = (await topics.readAgenda(second, { existing: false }))?.action as { options: { id: string }[] };
     await reply(second, { type: 'choice', choice: choice.options[0]?.id });
     expect((await topics.readAgenda(waits, { existing: false }))?.state).toBe('open');
+    // A choice on the item is an answer to it like words are: the yes beside it rests, so the clock of the Board counts it as not seen.
+    expect((await topics.readAgenda(waits, { existing: false }))?.rests).toBe(true);
   });
   test('a ferret above the leading one has it when the leading one shows it nowhere; its own item goes first; nobody else ever', async () => {
     const JAY = 'f-jay';
@@ -325,6 +329,61 @@ describe('one question for one plan: an item that is about the task has its yes,
     await write([], linked('F1'));
     expect(await topics.loneYes(WREN)).toBeUndefined();
   });
+  test('another ferret leads the task now: the question goes over to its item, and no door opens for anybody else', async () => {
+    const [JAY, KEY] = ['f-jay', 'board.spec:F1:v1'];
+    const leads = async (ferret: string, alsoOn?: readonly string[]) =>
+      await rig.service().leadsNow('board', KEY, { ferret, ...(alsoOn === undefined ? {} : { alsoOn }) });
+    const [old, theirs] = [await write([], linked('F1')), await write([], linked('F1'), JAY)];
+    const question = await ask('F1');
+    // Put off on the old item: under a new lead it is asked again.
+    await words(old, 'Which letters?');
+    expect(await leads(JAY)).toBe(true);
+    expect([await acts(old), (await acts(theirs)).map(act => [act.id, act.state])]).toEqual([[], [[question, 'open']]]);
+    expect((await topics.readAgenda(question, { existing: false }))?.on).toBe(theirs);
+    // Said again it is nothing, also when the clock that puts an item with its task names somebody else meanwhile.
+    await rig.db().mutate({
+      request: { caller: 'asks', requestId: 'whose-1', digest: 'x', result: '{}' },
+      statements: [{ sql: 'UPDATE asks SET about_ref = ? WHERE id = ?', params: ['f-owl', Number(question.slice(1))] }],
+    });
+    // And back, with the one above beside it: that item keeps it while the lead has none.
+    expect(await leads(JAY)).toBe(false);
+    expect(await leads('f-finch', [JAY])).toBe(true);
+    expect((await acts(theirs)).map(act => act.id)).toEqual([question]);
+    // Nobody of them has an item: it stands alone, and goes onto the next one the new lead writes.
+    expect(await leads('f-owl')).toBe(true);
+    expect(await inbox()).toContain(question);
+    const next = await write([], linked('F1'), 'f-owl');
+    expect((await acts(next)).map(act => act.id)).toEqual([question]);
+    // One that is over, one nobody raised, and one that is the yes to nothing stay as they are.
+    await approve(question);
+    expect(await leads(JAY)).toBe(false);
+    expect(await rig.service().leadsNow('board', 'board.spec:F404:v1', { ferret: JAY })).toBe(false);
+    expect(await states(next)).toEqual([['F1', 1, 'ended']]);
+  });
+  test('another ferret leads it in the very moment the owner answers: the answer stays on the item it was given on', async () => {
+    const host = await write([], linked('F1'));
+    const question = await ask('F1');
+    const store = rig.store();
+    const commit = store.commit.bind(store);
+    let answered = false;
+    store.commit = async mutation => {
+      if (!answered) {
+        answered = true;
+        await approve(question);
+      }
+      return await commit(mutation);
+    };
+    expect(await rig.service().leadsNow('board', 'board.spec:F1:v1', { ferret: 'f-jay' })).toBe(false);
+    expect(answered).toBe(true);
+    expect(await states(host)).toEqual([['F1', 1, 'ended']]);
+  });
+  test('seen on an item only stays so under another lead', async () => {
+    const question = await ask('F1', 1, WREN, undefined, { onItemOnly: true });
+    await rig.service().leadsNow('board', 'board.spec:F1:v1', { ferret: 'f-jay' });
+    expect(await inbox()).toEqual([]);
+    const host = await write([], linked('F1'), 'f-jay');
+    expect((await acts(host)).map(act => act.id)).toEqual([question]);
+  });
   test('answered, or put off, in the moment the plan comes: the yes is never lost', async () => {
     const answered = await write([], linked('F1'));
     await reply(answered, { type: 'got-it' });
@@ -393,6 +452,57 @@ describe('three specs on one item', () => {
     await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
     const back = await rig.service().find('agenda', { in: 'me', since: delta.version });
     expect(back.rows.filter(each => each.state === 'open').map(each => each.id)).toEqual([question]);
+  });
+  test('its own question is answered and its ferret closes it: the yes stands alone at once, with its button', async () => {
+    const host = await write(['F1'], {
+      type: 'choice',
+      options: [{ label: 'Dark' }, { label: 'Light' }],
+      recommended: 'Dark',
+      why: 'As the door.',
+    });
+    const question = await ask('F1');
+    const action = (await topics.readAgenda(host, { existing: false }))?.action;
+    const dark = action?.type === 'choice' ? action.options[0] : undefined;
+    await reply(host, { type: 'choice', choice: dark?.id });
+    // It is its ferret's turn: until it says a word the yes rests there.
+    expect([await inbox(), (await row(host))?.state]).toEqual([[], 'answered']);
+    rig.published.changed.length = 0;
+    await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
+    expect(await inbox()).toEqual([question]);
+    expect(rig.published.changed.map(each => each.ask)).toContain(question);
+    // What he answered stays as it was, and closing it again does nothing.
+    expect((await row(host))?.state).toBe('answered');
+    await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
+    expect((await topics.readAgenda(question, { existing: false }))?.rests).toBeUndefined();
+    await approve(question);
+    expect(await inbox()).toEqual([]);
+  });
+  test('its ferret says what came out: a pressed yes is an answer, an item nobody pressed on was not answered', async () => {
+    const finish = async (host: AskId) => {
+      await topics.finishAgenda(host, 'The footer is dark now.', meta(WREN) as never);
+      return (await topics.readAgenda(host, { existing: false }))?.agenda.whereWeAre;
+    };
+    const pressed = await write(['F1']);
+    await approve(await ask('F1'));
+    expect(await finish(pressed)).toBe('Finished: The footer is dark now.');
+    const silent = await write(['F2']);
+    await ask('F2');
+    expect(await finish(silent)).toStartWith('You did not answer this: ');
+  });
+  test('its ferret closes an item: which yeses nobody sees now, and which another item shows', async () => {
+    const host = await write(['F1', 'F2', 'F3']);
+    await ask('F1');
+    await ask('F2');
+    await approve(await ask('F3'));
+    const waited = await rig.service().waitsOn(host);
+    expect(waited.map(act => act.thing)).toEqual(['F1', 'F2']);
+    expect(await rig.service().onNoItem(waited)).toEqual([]);
+    await write(['F2']);
+    await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
+    const [lost, ...more] = await rig.service().onNoItem(waited);
+    expect([lost?.thing, more]).toEqual(['F1', []]);
+    expect(shownNoMore(lost as HungAct)).toStartWith("the spec of &F1 still waits for the owner's yes");
+    expect(await rig.service().waitsOn('A999' as AskId)).toEqual([]);
   });
   test('an item with its own question goes on waiting for the person when the last act is over', async () => {
     const host = await write(['F1'], {

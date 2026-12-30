@@ -80,6 +80,25 @@ describe('the agenda context Asks binds from agenda.context, over real lineage',
     await expect(bind({}).look('helper')).rejects.toThrow('the ferrets cannot be read');
   });
 
+  test('facts: whether a ferret ended for good, its project and who started it; a ferret nobody knows, no Ferrets, or one that cannot be read are undefined (living)', async () => {
+    const known: AgendaFerretsContext = {
+      ...ferrets,
+      get: async id =>
+        id === 'gone'
+          ? ({ id, mode: 'auto', updatedAt: '1', ended: true, projectId: 'garden', parent: 'lead' } as never)
+          : id === 'busy'
+            ? ({ id, mode: 'auto', updatedAt: '1' } as never)
+            : undefined,
+    };
+    const { facts } = bind({ ferrets: known });
+    expect(await facts?.('gone')).toEqual({ ended: true, project: 'garden', parent: 'lead' });
+    expect(await facts?.('busy')).toEqual({ ended: false });
+    expect(await facts?.('ghost')).toBeUndefined();
+    expect(await bind({}).facts?.('gone')).toBeUndefined();
+    const down = bind({ ferrets: { ...known, get: async () => Promise.reject(new Error('down')) } });
+    expect(await down.facts?.('gone')).toBeUndefined();
+  });
+
   test('a focus task comes from Board; with Board off a ferret has none', async () => {
     expect(await bind({ board }).focus.focusOf('lead')).toEqual({ id: 'F12' });
     expect(await bind({ board }).focus.focusOf('child')).toBeNull();

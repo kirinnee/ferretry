@@ -20,7 +20,7 @@ import { deriveTaskTitle, NEW_WORK_TITLE } from '../lib/board/task-title.ts';
 import { DONE_BY_MERGE, MERGED_GREEN } from '../lib/work/loop-decisions.ts';
 import { planItemWords } from '../lib/work/plan-item.ts';
 import { wholeName } from '../lib/work/whole-words.ts';
-import { boardKeyOf, leadOf } from './asks.ts';
+import { boardKeyOf, leadOf, type LeadsAbove, seenOnItemOf } from './asks.ts';
 
 /** The options of the owner's yes to a spec. A reply names an option by its id, and these ids are the one spelling. */
 export { SPEC_APPROVE };
@@ -60,7 +60,12 @@ const AUTONOMY_TOPIC = 80;
  * through the committed-answer feed (`spec-wiring.ts`), never through a hook that runs before it is recorded.
  */
 export class AsksSpecAsks implements SpecAsks {
-  constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>) {}
+  constructor(
+    private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>,
+    private readonly above?: LeadsAbove,
+    /** Whether a ferret can have an item now: the Agenda is on. */
+    private readonly items?: () => boolean,
+  ) {}
 
   async approval(draft: SpecApprovalDraft): Promise<void> {
     const make = draft.task.work?.kind === 'make';
@@ -229,6 +234,7 @@ export class AsksSpecAsks implements SpecAsks {
     const key = boardKeyOf(entry);
     // Never dropped without a word: the spec still stands, a note on its task says this, and `fy task approve` says the yes.
     if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
-    await this.asks.raiseAgenda(input, { requestId: requestIdOf('spec', key), raiseKey: key }, ferret);
+    const seen = await seenOnItemOf(ferret, this.above, this.items);
+    await this.asks.raiseAgenda(input, { requestId: requestIdOf('spec', key), raiseKey: key, ...seen }, ferret);
   }
 }

@@ -88,11 +88,27 @@ describe("the chat's own stylesheet", () => {
     expect(rule(css, '.fy-message-peer header')).toContain('flex-wrap: wrap;');
   });
 
-  it('gives way beside a long delivery reason: the answer card starts at 14rem and the receipt line may shrink', () => {
-    expect(rule(css, '.fy-message-user:has(> .fy-agenda-msg) > .fy-agenda-msg')).toContain('flex: 1 1 14rem;');
+  it('keeps the foot of an answer card in the second column of the first row: the time stands on the card’s first line at every width, never under it', () => {
+    const bubble = rule(css, '.fy-message-user:has(> .fy-agenda-msg)');
+    expect(bubble).toContain('display: grid;');
+    expect(bubble).toContain('grid-template-columns: minmax(0, 1fr) fit-content(12rem);');
+    const card = rule(css, '.fy-message-user:has(> .fy-agenda-msg) > .fy-agenda-msg');
+    expect(card).toContain('grid-column: 1;');
+    expect(card).toContain('grid-row: 1;');
     const line = rule(css, '.fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-line');
-    expect(line).toContain('flex: 0 1 auto;');
+    expect(line).toContain('grid-column: 2;');
+    expect(line).toContain('grid-row: 1;');
     expect(line).toContain('max-width: 100%;');
+  });
+
+  it('puts a foot that holds a reason (a chip) under the answer card across its whole width, so the card is never squeezed beside it', () => {
+    const under = rule(
+      css,
+      '.fy-message-user:has(> .fy-agenda-msg):has(> .fy-receipt-line > .fy-receipt-chip) > .fy-receipt-line',
+    );
+    expect(under).toContain('grid-column: 1 / -1;');
+    expect(under).toContain('grid-row: 2;');
+    expect(under).toContain('justify-content: flex-end;');
   });
 
   it('keeps a send’s actions button 28px to look at and 44px to hit', () => {

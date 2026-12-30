@@ -31,7 +31,7 @@ export interface WorldCaps {
   /** `project id → maxRunning` for the projects whose entry differs from the default. */
   by?: Readonly<Record<string, number>>;
 }
-import { TOPIC, workTask } from './work.ts';
+import { APPROVED_SPEC, TOPIC, workTask } from './work.ts';
 import { triage } from '../unit/work/fixtures.ts';
 
 const START = '2026-12-20T10:00:00.000Z';
@@ -41,6 +41,8 @@ export const named = (id: string, work: Partial<WorkBlock> = {}, over: Partial<T
   id,
 });
 export const top = (): Task => named('F1', { kind: 'make', stage: 'spec', topic: TOPIC });
+/** The same task at work, with the owner's yes to its plan. */
+export const topAtWork = (): Task => named('F1', { kind: 'make', stage: 'work', topic: TOPIC, spec: APPROVED_SPEC });
 export const child = (id: string, work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task =>
   named(id, work, { parent: { id: 'F1' } as never, ...over });
 

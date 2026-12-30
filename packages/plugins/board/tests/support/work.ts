@@ -76,6 +76,8 @@ export const workWorld = (
     readonly loopsOn?: boolean;
     /** The GitHub repository of the task's project when rounds are in use (default one); `null`: the project names none. */
     readonly repository?: string | null;
+    /** Whether a task that was joined into this one brought the word along that its plans are asked about; absent: none did. */
+    readonly joinedAsks?: SpecEffects['joinedAsks'];
     /** What is asked before a move is written (the wiring's `beforeMove`); absent: nothing. */
     readonly beforeMove?: ConstructorParameters<typeof WorkService>[3];
     /** His "Build it" that is the yes to a plan already; absent: nobody looks for one. */
@@ -249,6 +251,7 @@ export const workWorld = (
         }
       : {}),
     ...(options.hisPress === undefined ? {} : { hisPress: options.hisPress }),
+    ...(options.joinedAsks === undefined ? {} : { joinedAsks: options.joinedAsks }),
     ...(options.designUnsettled === undefined ? {} : { designUnsettled: options.designUnsettled }),
   });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.

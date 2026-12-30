@@ -6,7 +6,7 @@
  * - the button is off until the whole spec stood on the screen with what to look at before it; words typed to the item press nothing;
  * - each yes is for its own task and version, on the board's own word; the last one gives the item back to its ferret;
  * - an item with one spec has the button at its bottom: first the way to the spec, then the yes;
- * - the item goes: the question that still waits stands alone.
+ * - the item goes: the question that still waits is in no list, can be answered on its task's page, and stands on the next item that shows it.
  *
  * Every word is made up. With FY_ITEM_ACTS_SHOTS_DIR set it saves pictures.
  */
@@ -179,17 +179,20 @@ const itemOf = (title: string, tasks: readonly string[], now: string) => ({
   after: 'Then I build it.',
   tabs: tasks.map(task => ({ id: task.toLowerCase(), 'from-work': 'spec', task })),
 });
-const show = async (title: string, tasks: readonly string[]): Promise<string> =>
+const show = async (title: string, tasks: readonly string[], over: object = {}): Promise<string> =>
   (
     (await call(
       'POST',
       '/v1/agendas',
       {
-        item: itemOf(
-          title,
-          tasks,
-          'The shop page takes six seconds to open on a phone. The cause is found, nothing is changed yet.\n\nRead each spec and approve it.',
-        ),
+        item: {
+          ...itemOf(
+            title,
+            tasks,
+            'The shop page takes six seconds to open on a phone. The cause is found, nothing is changed yet.\n\nRead each spec and approve it.',
+          ),
+          ...over,
+        },
       },
       TALK_FERRET,
     )) as { id: string }
@@ -274,7 +277,9 @@ test('three specs: one row, each its own yes in its own tab, and a list that tic
 
 test('one spec: the bottom button leads to it, then it is the yes; words press nothing; a new version takes its place', async () => {
   const id = await waiting('Empty the cache once');
-  const item = await show('The cache is full', [id]);
+  // The ferret wrote no tab, only which task it is about: the machine gives it the spec's.
+  const noTab = { tabs: 'not-needed', links: { tasks: [id] } };
+  const item = await show('The cache is full', [id], noTab);
   await writeSpec(id, 'Empty the cache');
   await until('one act', async () => (await actsOn(item)).length === 1);
   const [phone, desk] = windows.map(each => each.page);
@@ -331,7 +336,7 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
     {
       etag: answered.etag,
       stillTrue: ['overview'],
-      item: itemOf('The cache is full', [id], 'Please press Approve below: words press nothing.'),
+      item: { ...itemOf('The cache is full', [id], 'Please press Approve below: words press nothing.'), ...noTab },
     },
     TALK_FERRET,
   );
@@ -355,12 +360,55 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
   });
 });
 
-test('the item goes, the question stays', async () => {
+test('the item goes, the question stays: in no list, open for its task, and on the next item', async () => {
   const id = await waiting('Count the visits');
   const item = await show('How many people come', [id]);
   await writeSpec(id, 'Count the visits');
   await until('one act', async () => (await actsOn(item)).length === 1);
   expect((await waits()).filter(title => title.includes('Count the visits'))).toEqual([]);
+  // The item asks something itself: its first line names the plan that waits beside that question, and leads to it.
+  const { etag } = (await call('GET', `/v1/agendas/${item}`)) as { etag: string };
+  await call(
+    'PUT',
+    `/v1/agendas/${item}`,
+    {
+      etag,
+      stillTrue: ['overview'],
+      item: {
+        ...itemOf(
+          'How many people come',
+          [id],
+          'You asked how many people come to the shop page. Two ways to count are ready, and each takes a day to build. Nothing is changed on the page yet.\n\nSay which one you want, and read the spec.',
+        ),
+        type: 'choice',
+        options: [
+          { label: 'By the day', detail: 'One number each evening.' },
+          { label: 'By the hour', detail: 'You see when it is full.' },
+        ],
+        recommended: 'By the day',
+        why: 'It is enough to see a trend.',
+      },
+    },
+    TALK_FERRET,
+  );
+  for (const { page } of windows) {
+    await page.goto(itemUrl(item));
+    const line = page.locator('[data-acts-to-list]').filter({ hasText: 'Also waiting for your yes: Count the visits' });
+    await line.waitFor({ timeout: 90_000 });
+    // In sight before the answers, with nothing rolled.
+    const box = await line.boundingBox();
+    const answers = await page.locator('[data-answer]').filter({ hasText: 'By the day' }).first().boundingBox();
+    expect((box?.y ?? 9_999) + (box?.height ?? 0)).toBeLessThan(answers?.y ?? 0);
+    await shot(page, '11-beside-a-question');
+    await line.click();
+    await page.locator(`[data-act="${id}"]`).filter({ visible: true }).waitFor({ timeout: 60_000 });
+  }
   await call('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, { action: 'dismiss', id: item }, TALK_FERRET);
-  await until('it stands alone', async () => (await waits()).includes('Approve the spec: Count the visits'));
+  await until('it is let go', async () => (await actsOn(item)).length === 0);
+  const about = async () => (await waits()).filter(title => title.includes('Count the visits'));
+  expect(await about()).toEqual([]);
+  expect(await call('GET', `/v1/board/tasks/${id}/spec`)).toMatchObject({ state: 'waiting-owner', canApprove: true });
+  const next = await show('How many people came', [id]);
+  await until('the next item has it', async () => (await actsOn(next)).some(act => act.state !== 'ended'));
+  expect(await about()).toEqual([]);
 });

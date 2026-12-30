@@ -345,6 +345,26 @@ interface OwnItem {
   said?: string;
 }
 
+/** The open topics of the other ferrets of its project, as the daemon gives them: how many, and the newest by title. */
+interface OthersTopics {
+  readonly count: number;
+  readonly more?: boolean;
+  readonly topics: readonly { readonly id: string; readonly title: string }[];
+}
+
+/**
+ * ONE line near the top, short, for a ferret reads this page before every item. The titles are another ferret's words, so the line says that they
+ * are titles, and each is cut and drawn without control signs.
+ */
+function othersLine(others: OthersTopics | undefined): readonly string[] {
+  if (others === undefined || others.count === 0) return [];
+  const named = others.topics.map(topic => `${typed(plain(topic.id, 20))} «${plain(topic.title, 60)}»`).join(', ');
+  const count = `${String(others.count)}${others.more === true ? '+' : ''} open topic${others.count === 1 ? '' : 's'}`;
+  return [
+    `Other ferrets have ${count} here (titles only): ${named}${others.count > others.topics.length ? ', …' : ''} (all: fy topic ls)`,
+  ];
+}
+
 /** What the one read of the ferret's own items and topics gives (`GET /v1/agendas?ferret=`, a CORE route, so no route of the Topics plugin is called). */
 interface OwnRead {
   readonly items: readonly OwnItem[];
@@ -352,6 +372,8 @@ interface OwnRead {
   readonly topics?: readonly (TopicReadShape & { readonly id: string })[];
   readonly unread: readonly TopicRow[];
   readonly more: boolean;
+  /** What the other ferrets of its project have open, in one line for the page; none from an older daemon, or when there is nothing. */
+  readonly others: readonly string[];
   /** `off`: the daemon says topics are off; `absent`: an older daemon that gives no topics at all. */
   readonly topicsState: 'on' | 'off' | 'absent';
   /** How the ferret's agenda switch stands, in a line for the page; none from an older daemon. */
@@ -370,6 +392,7 @@ async function readOwn(client: AllClient, ferret: string, signal: AbortSignal): 
     topicsOff?: boolean;
     topicsUnread?: readonly TopicRow[];
     topicsMore?: boolean;
+    othersTopics?: OthersTopics;
   };
   const items: OwnItem[] = [];
   for (const row of read.agendas ?? [])
@@ -393,6 +416,7 @@ async function readOwn(client: AllClient, ferret: string, signal: AbortSignal): 
     ...(read.topics === undefined ? {} : { topics: read.topics }),
     unread: read.topicsUnread ?? [],
     more: read.topicsMore === true,
+    others: othersLine(read.othersTopics),
     topicsState: read.topics !== undefined ? 'on' : read.topicsOff === true ? 'off' : 'absent',
   };
 }
@@ -663,8 +687,11 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     `${old.length === 0 ? '' : `; ${plural(old.length, 'old-kind item')} on no topic`}` +
     `${noTopic.length === 0 ? '' : `; ${plural(noTopic.length, 'open item')}${topicsFailure === undefined ? ' on no topic' : ''}`}` +
     `${oldAnswered.length === 0 ? '' : `; ${plural(oldAnswered.length, 'old-kind item')} he answered`}.`;
-  lines.push(summary);
-  used += Buffer.byteLength(`\n${summary}`);
+  // The line of the others stands right under it, never cut: a page is often read by its first lines alone.
+  for (const line of [summary, ...ownList.others]) {
+    lines.push(line);
+    used += Buffer.byteLength(`\n${line}`);
+  }
   for (const question of questions.slice(0, ASKED_LISTED))
     fit([
       `The Board has asked the owner: ${plain(question.title, 120)} (your task &${plain(question.tasks[0] ?? '', 30)}). Raise nothing for it.`,

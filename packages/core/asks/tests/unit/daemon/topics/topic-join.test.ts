@@ -950,6 +950,35 @@ describe('what the owner said about the word stands over every join before it', 
     });
 });
 
+describe('a word the owner says about the target after the join is about the target with everything in it', () => {
+  const setWord = async (id: AskId, word: 'own' | 'ask') =>
+    await raw("UPDATE ask_objects SET body_json = json_set(body_json, '$.autonomy', ?) WHERE ask_id = ?", [
+      word,
+      number(id),
+    ]);
+
+  for (const old of ['ask', 'own'] as const)
+    test(`T4 asks, T9 (${old}) is joined, the owner then says on its own for T4: T4 keeps his word after the Undo and T9 has its own old word, never T4's new one`, async () => {
+      const t4 = await made();
+      const t9 = await made();
+      await setWord(t4, 'ask');
+      await setWord(t9, old);
+      tick += 1;
+      await topics.joinTopics('host', t4, { from: [t9] });
+      expect((await fields.topicFields(t9))?.autonomy).toBe('ask');
+      // He says "on its own" for T4 as it stands, with T9's things in it.
+      tick += 1;
+      await setWord(t4, 'own');
+      await ownerSaysSame(t4);
+      expect((await fields.topicFields(t9))?.autonomy).toBe('own');
+      tick += 1;
+      await topics.unjoinTopic('host', t9);
+      expect((await bodyOf(t4)).autonomy).toBe('own');
+      expect((await bodyOf(t9)).autonomy).toBe(old);
+      expect((await fields.topicFields(t9))?.autonomy).toBe(old);
+    });
+});
+
 describe('what the owner closed stays closed through a join and its Undo', () => {
   const own = async (id: AskId) =>
     await raw("UPDATE ask_objects SET body_json = json_set(body_json, '$.autonomy', 'own') WHERE ask_id = ?", [

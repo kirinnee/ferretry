@@ -11,6 +11,9 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
  */
 setDefaultTimeout(180_000);
 
+const ORCHARD = '11111111-1111-4111-8111-111111111111';
+const BAKERY = '22222222-2222-4222-8222-222222222222';
+
 let daemon: RealDaemon;
 let scratch: string;
 
@@ -19,6 +22,9 @@ beforeAll(async () => {
     [
       { id: 'fx-lead', mode: 'auto' },
       { id: 'fx-other', mode: 'auto' },
+      { id: 'fx-amber', mode: 'auto', project: ORCHARD },
+      { id: 'fx-birch', mode: 'auto', project: ORCHARD },
+      { id: 'fx-cedar', mode: 'auto', project: BAKERY },
     ],
     {},
     { workOn: true },
@@ -123,5 +129,33 @@ describe('a second one for the same thing is told once, and made with its reason
     expect(made).not.toBe(first);
     const events = await daemon.call('GET', `/v1/board/tasks/${made}`);
     expect(events.text).toContain('Why this is a new task: that one is the gate of the field');
+  });
+});
+
+describe('what other ferrets of the project have open', () => {
+  it('stands on one line near the top of the page, for the ferrets of that project alone', async () => {
+    const shop = await file('shop.yaml', topicFile('Second shop', 'Where does it open?'));
+    const id = idIn(await ran('fx-amber', 'topic', 'new', '--file', shop), 'T');
+    const page = (await ran('fx-birch', 'agenda', 'all')).split('\n');
+    const at = page.indexOf(
+      `Other ferrets have 1 open topic here (titles only): ${id} «Second shop» (all: fy topic ls)`,
+    );
+    expect(at).toBeGreaterThan(0);
+    // The page is often read by its first lines alone.
+    expect(at).toBeLessThan(12);
+    for (const who of ['fx-amber', 'fx-cedar']) expect(await ran(who, 'agenda', 'all')).not.toContain('Other ferrets');
+  });
+
+  it('an item like one on another ferret’s topic is told of once, and goes through with its reason', async () => {
+    const shop = idIn(await ran('fx-amber', 'topic', 'ls'), 'T');
+    const till = await file('till.yaml', itemFile(shop, 'Till for the second shop', 'It has none yet.'));
+    const first = idIn(await ran('fx-amber', 'agenda', 'add', '--file', till), 'A');
+    const small = await file('small.yaml', topicFile('Small questions', 'What fits nowhere else.'));
+    const mine = idIn(await ran('fx-birch', 'topic', 'new', '--file', small), 'T');
+    const like = await file('like.yaml', itemFile(mine, 'Which till does the second shop get?', 'We need one.'));
+    const said = await refused('fx-birch', 'agenda', 'add', '--file', like);
+    expect(said).toContain(`^${first} «Till for the second shop»`);
+    expect(said).toContain('fy send fx-amber');
+    await ran('fx-birch', 'agenda', 'add', '--file', like, '--new', '--reason', 'this is about its price');
   });
 });

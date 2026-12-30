@@ -7,6 +7,7 @@ import { BoardFiles, BoardSwitchFiles, DefaultOnSince } from '../../../daemon/ad
 import type { BoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
 import { HeldLines } from '../../../daemon/adapters/store/held-lines.ts';
+import { LeadNewsStore } from '../../../daemon/adapters/store/lead-news.ts';
 import { KernelLoopDecisions } from '../../../daemon/adapters/store/loop-decisions.ts';
 import { KernelReviewMarks } from '../../../daemon/adapters/store/review-marks.ts';
 import { KernelSweepMemory } from '../../../daemon/adapters/store/sweep-memory.ts';
@@ -228,6 +229,24 @@ describe('the lines that wait for a stopped ferret', () => {
     expect(await lines.keep('F1' as never, line('F1'))).toBe(false);
     expect(await lines.lines()).toEqual([]);
     expect(said).toHaveLength(2);
+  });
+});
+
+describe('the lines that wait for a lead', () => {
+  test('are kept as they came, at most 200, the newest; a damaged file reads as none and is not written over', async () => {
+    const NEWS = file('lead-news');
+    const folder = new MemoryStateFolder();
+    const kept = new LeadNewsStore(folder.port([NEWS]), NEWS as never);
+    const line = (at: number) => ({ task: `F${String(at)}`, key: 'merged', line: 'merged.', stage: 'work' }) as never;
+    expect(await kept.lines()).toEqual([]);
+    await kept.keep(Array.from({ length: 201 }, (_, at) => line(at + 1)));
+    expect(await kept.lines()).toHaveLength(200);
+    expect((await kept.lines())[0]).toEqual(line(2));
+
+    folder.plant(NEWS as never, '{ not json');
+    expect(await kept.lines()).toEqual([]);
+    await kept.keep([line(1)]);
+    expect(folder.raw(NEWS as never)).toBe('{ not json');
   });
 });
 

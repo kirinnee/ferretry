@@ -10,10 +10,8 @@ import ferrets from '@ferretry/core-ferrets/daemon';
 import {
   FerretDone,
   type FerretDonePayload,
-  FerretCauseFiles,
   FerretHistoryFiles,
   FerretFiles,
-  type FerretRecord,
   FerretsPort,
   PERSON_ORIGIN,
   type StartRequest,
@@ -202,8 +200,8 @@ describe('a helper’s `fy signal done` reaches the board over the real signal r
       expect((await task()).work.stage).toBe('work');
       expect((await say('built and tested')).status).toBe(200);
       expect((await say('duplicate')).status).toBe(200);
-      await written('the task as done', async () => (await task()).work.stage === 'done');
-      expect((await task()).work.stage).toBe('done');
+      await written('its word', async () => JSON.stringify(await task()).includes('done: built and tested'));
+      expect((await task()).work.stage).toBe('work');
       const history = (host.state('ferrets').raw(FerretHistoryFiles, 'helper') ?? '')
         .split('\n')
         .filter(Boolean)
@@ -218,22 +216,22 @@ describe('a helper’s `fy signal done` reaches the board over the real signal r
     }
   });
 
-  test('a quick task with no PR reaches Done by its helper’s done', async () => {
+  test('its done is its word on the task, which stays where its lead has it', async () => {
     const { task, signalDone } = await claimed();
     expect((await task()).work.triage?.quick).toBe(true);
     expect((await task()).work.stage).toBe('work');
 
     await signalDone('built and tested');
-    await written('the task as done', async () => (await task()).work.stage === 'done');
+    await written('its word', async () => JSON.stringify(await task()).includes('done: built and tested'));
 
     const after = await task();
-    expect(after.work.stage).toBe('done');
-    expect(after.laneId).toBe('done');
+    expect(after.work.stage).toBe('work');
+    expect(after.work.doneSignalledAt).toBeUndefined();
   });
 });
 
 describe('a done while the task’s PR is still open', () => {
-  test('is recorded and the task stays at work: only the PR’s end may finish it', async () => {
+  test('of a helper is its word too, and the end of the PR finishes nothing by itself', async () => {
     const { host, id, task, signalDone } = await claimed();
     const linked = await host.request('POST', `/v1/board/tasks/${id}`, {
       body: { action: 'link', pr: 'https://github.com/acme/widgets/pull/7' },
@@ -242,12 +240,12 @@ describe('a done while the task’s PR is still open', () => {
     expect(linked.status === 200 ? 'ok' : linked.body).toBe('ok');
 
     await signalDone('PR is up');
-    await written('the done on the task', async () => (await task()).work.doneSignalledAt !== undefined);
+    await written('its word', async () => JSON.stringify(await task()).includes('done: PR is up'));
 
     const after = await task();
     expect(after.work.stage).toBe('work');
     expect(after.laneId).not.toBe('done');
-    expect(after.work.doneSignalledAt).toBeDefined();
+    expect(after.work.doneSignalledAt).toBeUndefined();
   });
 });
 
@@ -279,8 +277,7 @@ describe('the owner’s own ask is triaged before a helper claims it (real daemo
 });
 
 /**
- * The notice for a task still in Triage, followed WORD BY WORD with the REAL `fy` (a separate process) against the real daemon halves in
- * this host: the ferret that said done itself, and its lead reading about its helper. (The owner's own Start is the route test in
+ * A done of a lead and one of its helper, with the REAL `fy` (a separate process) against the real daemon halves in this host. (The owner's own Start is the route test in
  * `unit/parity/jobs.test.ts`: it needs a launch this host cannot make.) The process talks to a loopback forwarder that hands every
  * request to the host as the caller its token names.
  */
@@ -313,7 +310,7 @@ let server: ReturnType<typeof Bun.serve> | undefined;
 let world: Awaited<ReturnType<typeof setup>> | undefined;
 const conversation = fakeConversation();
 
-async function setup(extra: FerretRecord[] = [], causes: { ferret: string; lines: string }[] = []) {
+async function setup() {
   const FOLDER = mkdtempSync(join(tmpdir(), 'fy-real-notice-folder-'));
   const projects = fakeProjects({ folders: [FOLDER] } as never);
   const booted = await boot({
@@ -323,9 +320,8 @@ async function setup(extra: FerretRecord[] = [], causes: { ferret: string; lines
       fakes: { gate: new FakeGate(), vault: unusedVault },
     },
   });
-  for (const each of [record('lead'), record('helper', 'lead'), ...extra])
+  for (const each of [record('lead'), record('helper', 'lead')])
     booted.host.state('ferrets').plant(FerretFiles, JSON.stringify(each), each.id);
-  for (const each of causes) booted.host.state('ferrets').plant(FerretCauseFiles, each.lines, each.ferret);
   const host = await booted.host.restart();
   const registered = await projects.register({ kind: 'existing-folder', path: FOLDER });
   if (!registered.ok) throw new Error(registered.error.message);
@@ -337,7 +333,7 @@ async function setup(extra: FerretRecord[] = [], causes: { ferret: string; lines
     body: { action: 'propose', template: 'pr', renames: {} },
     headers: { ...as('owner'), 'x-fy-request-id': crypto.randomUUID() },
   });
-  return { host, projectId: registered.value.id };
+  return { host, projectId: registered.value.id, contribution: booted.contribution };
 }
 
 /** Runs the real `fy` as `who` (the owner, or a ferret with its own session credential) and returns what it printed. */
@@ -376,39 +372,21 @@ const stageOf = async (id: string): Promise<string> => {
   const read = await world?.host.request('GET', `/v1/board/tasks/${id}`, { headers: as('owner') });
   return read?.json<{ task: { work: { stage: string } } }>().task.work.stage ?? 'unknown';
 };
-/** Every note a task carries, whoever wrote it: the Board writes the words it could not hand to an ended ferret on the task. */
-const notesOf = async (): Promise<string[]> => {
-  const found: string[] = [];
-  const walk = (value: unknown): void => {
-    if (Array.isArray(value)) return void value.forEach(walk);
-    if (typeof value !== 'object' || value === null) return;
-    const row = value as { type?: unknown; text?: unknown };
-    if (row.type === 'note' && typeof row.text === 'string') found.push(row.text);
-    for (const each of Object.values(value)) walk(each);
-  };
-  const listed = await world!.host.request('GET', '/v1/board/tasks');
-  walk(JSON.parse(listed.body as string));
-  return found;
-};
-
-/**
- * The words the Board told a ferret about a task: those that reached its chat, else — this host has no launch to start an ENDED
- * ferret again (its `done` ended its launch), so the Board writes the same words as a note on the task, "Not delivered: …" — those.
- */
-const heardBy = async (ferret: string, about: string): Promise<string[]> => {
-  // The notice is told by the done hook, after the signal route has answered: wait for it (up to five seconds).
+/** What stands beside the next message of `ferret`: the Board's lines for a lead. */
+const beside = async (ferret: string): Promise<string> => {
+  const rules = world?.contribution('ferret.work-rule') as readonly {
+    readonly item: { note(of: string): Promise<string | undefined> };
+  }[];
   for (let tries = 0; tries < 50; tries += 1) {
-    const heard = ((await conversation.sends(ferretId(ferret) as never)) as { sends: { message: string }[] }).sends
-      .map(send => send.message)
-      .filter(message => message.includes(about));
-    const noted = (await notesOf()).filter(text => text.startsWith('Not delivered:') && text.includes(about));
-    if (heard.length > 0 || noted.length > 0) return [...heard, ...noted];
+    const said = (await Promise.all(rules.map(async rule => await rule.item.note(ferret)))).join('\n');
+    // The done hook runs after the signal route has answered: wait for it (up to five seconds).
+    if (said.includes('Since your last turn')) return said;
     await Bun.sleep(100);
   }
-  return [];
+  return '';
 };
 
-describe('the notice for a task still in Triage, followed with the real fy', () => {
+describe('a done, followed with the real fy', () => {
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'fy-real-notice-'));
     world = await setup();
@@ -437,27 +415,19 @@ describe('the notice for a task still in Triage, followed with the real fy', () 
     await rm(home, { recursive: true, force: true });
   });
 
-  test('the ferret that said done itself reads the notice, then triages the task', async () => {
+  test('the ferret that leads a task says done: it is done, and the story says that nobody triaged it', async () => {
     const task = await makeTask(world!.host, { projectId: world!.projectId, assignee: 'lead' });
     await fy('lead', 'task', 'focus', `&${task.id}`);
 
-    const first = await fy('lead', 'signal', 'done', 'shipped it');
-    const heard = (await heardBy('lead', `&${task.id} is still in Triage`)).join('\n');
-    console.log(`lead heard:\n${heard}`);
-    expect(first.code).toBe(0);
-    expect(heard).toContain(`fy task triage ${task.id} --kind`);
-    expect(await stageOf(task.id)).toBe('triage');
-
-    await fy('lead', 'task', 'triage', `&${task.id}`, '--kind', 'make', '--size', 'tiny', '--risk', 'low');
-    expect(await stageOf(task.id)).toBe('work');
-    // The done said above ended this launch ("once per launch", Ferrets): the notice that wakes the ferret opens a new launch, whose done
-    // is told again. This host has no launch to revive, so the finishing act is the unit test's (`ferret-tasks.test.ts`); here the
-    // real `fy` shows the first done, the notice and the triage.
+    expect((await fy('lead', 'signal', 'done', 'shipped it')).code).toBe(0);
+    await written('the end of the task', async () => (await stageOf(task.id)) === 'done');
+    const read = await world!.host.request('GET', `/v1/board/tasks/${task.id}`, { headers: as('owner') });
+    expect(read.body).toContain('moved without a triage');
   });
 
-  test('its lead reading about its helper: triage, then the named stage commands finish the child, not the ask', async () => {
+  test('its helper says done: the lead reads it beside its next message, and its stage commands finish the part, not the ask', async () => {
     const his = await makeTask(world!.host, { projectId: world!.projectId, assignee: 'lead' });
-    // The lead hands its helper a task under his ask, as a lead does: the task is the lead's own.
+    // The lead hands its helper a task under the ask, as a lead does: the task is the lead's own.
     const made = await world!.host.request('POST', '/v1/board/tasks', {
       body: {
         kind: 'feature',
@@ -473,11 +443,7 @@ describe('the notice for a task still in Triage, followed with the real fy', () 
     const child = made.json<{ task: { id: string } }>().task;
     await fy('helper', 'task', 'focus', `&${child.id}`);
     await fy('helper', 'signal', 'done', 'shipped it');
-    const heard = (await heardBy('lead', `&${child.id} is still in Triage`)).join('\n');
-    console.log(`lead heard about the helper:\n${heard}`);
-    expect(heard).toContain(`fy task stage ${child.id} built`);
-    expect(heard).toContain(`fy task stage ${child.id} done`);
-    expect(heard).toContain('Do not run `fy signal done`');
+    expect(await beside('lead')).toContain(`says &${child.id} is done (next: fy task stage ${child.id} done)`);
     expect(await stageOf(child.id)).toBe('triage');
 
     await fy('lead', 'task', 'triage', `&${his.id}`, '--kind', 'make', '--size', 'tiny', '--risk', 'low');
@@ -488,107 +454,6 @@ describe('the notice for a task still in Triage, followed with the real fy', () 
     expect(await stageOf(child.id)).toBe('done');
     expect(await stageOf(his.id)).toBe('work');
   });
-});
-
-/**
- * The Board's words to an ENDED lead, over the REAL Ferrets plugin and the real cause reader (the cause lines are planted in the
- * ferret's own `causes.jsonl`; nothing is faked between the Board and the record): a lead the owner or the Warden stopped, whose
- * record is damaged, or that a round or a money limit stopped, is never started by the Board's "still in Triage" words; they become
- * one note on the task. One that ended by itself is tried (this host has no launch, so the note then says the start failed).
- */
-describe('the Board’s words to an ended lead, through the real cause record', () => {
-  const T = '2026-11-06T09:00:00.000Z';
-  const stopBy = (actor: unknown) =>
-    `${JSON.stringify({ format: 1, at: T, act: 'stop', actor, reason: 'because', bootId: 'b1' })}\n`;
-  const ROWS = [
-    { name: 'owner', causes: stopBy({ kind: 'owner' }), says: 'stopped on purpose' },
-    { name: 'warden', causes: stopBy({ kind: 'warden' }), says: 'stopped on purpose' },
-    { name: 'damaged', causes: 'this line is no cause record\n', says: 'stopped on purpose' },
-    {
-      name: 'loops',
-      causes: stopBy({ kind: 'plugin', id: 'loops' }),
-      says: 'stopped by its limit or its round; not started again',
-    },
-    {
-      name: 'usage',
-      causes: stopBy({ kind: 'plugin', id: 'usage' }),
-      says: 'stopped by its limit or its round; not started again',
-    },
-    { name: 'crashed', causes: '', says: 'was not started again (' },
-  ] as const;
-  let leads: Awaited<ReturnType<typeof setup>> | undefined;
-
-  beforeAll(async () => {
-    const records: FerretRecord[] = [];
-    for (const row of ROWS) {
-      const lead = {
-        ...record(`lead-${row.name}`),
-        state: 'stopped',
-        ...(row.name === 'crashed' ? { cause: { kind: 'agent_crashed', exitCode: 1 } } : {}),
-      } as FerretRecord;
-      records.push(lead, record(`help-${row.name}`, `lead-${row.name}`));
-    }
-    leads = await setup(
-      records,
-      ROWS.filter(row => row.causes !== '').map(row => ({ ferret: `lead-${row.name}`, lines: row.causes })),
-    );
-  });
-
-  for (const row of ROWS) {
-    test(`a ${row.name} lead: ${row.says}`, async () => {
-      const host = leads!.host;
-      const lead = `lead-${row.name}`;
-      const helper = `help-${row.name}`;
-      const his = await makeTask(host, { projectId: leads!.projectId, assignee: lead });
-      const made = await host.request('POST', '/v1/board/tasks', {
-        body: {
-          kind: 'feature',
-          title: `Helper part ${row.name}`,
-          projectId: leads!.projectId,
-          parent: { id: his.id },
-          assignee: helper,
-          ask: { text: 'Make the badge green.', source: `session:${lead}` },
-        },
-        headers: as(`ferret:${lead}`),
-      });
-      expect(made.status === 200 ? 'ok' : made.body).toBe('ok');
-      const child = made.json<{ task: { id: string } }>().task;
-      await host.request('POST', `/v1/board/tasks/${child.id}`, {
-        body: { action: 'focus' },
-        headers: as(`ferret:${helper}`),
-      });
-      await host.request('POST', `/v1/ferrets/${helper}/signal`, {
-        body: { kind: 'done', message: 'shipped it' },
-        headers: as(`ferret:${helper}`),
-      });
-
-      let note: string | undefined;
-      for (let tries = 0; tries < 50 && note === undefined; tries += 1) {
-        const listed = await host.request('GET', '/v1/board/tasks', { headers: as('owner') });
-        const found: string[] = [];
-        const walk = (value: unknown): void => {
-          if (Array.isArray(value)) return void value.forEach(walk);
-          if (typeof value !== 'object' || value === null) return;
-          const entry = value as { type?: unknown; text?: unknown };
-          if (entry.type === 'note' && typeof entry.text === 'string') found.push(entry.text);
-          for (const each of Object.values(value)) walk(each);
-        };
-        walk(JSON.parse(listed.body as string));
-        note = found.find(
-          text => text.startsWith('Not delivered:') && text.includes(`&${child.id} is still in Triage`),
-        );
-        if (note === undefined) await Bun.sleep(100);
-      }
-
-      expect(note).toContain(row.says);
-      // Nothing reached its chat, and a ferret the Board refused to start is the ferret it found.
-      expect(((await conversation.sends(ferretId(lead) as never)) as { sends: unknown[] }).sends).toEqual([]);
-      if (row.name !== 'crashed') {
-        const kept = JSON.parse(host.state('ferrets').raw(FerretFiles, lead) ?? '{}') as { state?: string };
-        expect(kept.state).toBe('stopped');
-      }
-    });
-  }
 });
 
 /*
