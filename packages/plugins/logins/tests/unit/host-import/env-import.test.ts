@@ -309,7 +309,7 @@ describe('LoginEnvImport: a login made for the provider the tool runs on', () =>
 
   it('should note it as not tried before it writes, and give it the provider’s preset', async () => {
     const w = over(made);
-    should((await w.service.import(bedrock)).outcome).equal('imported');
+    should((await w.service.import(bedrock)).outcome).equal('written');
     should(w.steps).eql(['noted you', 'written']);
     should(w.patches).eql([{ env: { CLAUDE_CODE_USE_BEDROCK: '1' }, preset: 'amazon-bedrock' }]);
   });

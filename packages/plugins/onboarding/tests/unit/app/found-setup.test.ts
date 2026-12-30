@@ -3,6 +3,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { findSetup, foundLine, foundTitle, takeSetup } from '../../../app/features/found-setup/found-setup.ts';
+import { readSetupScanAhead } from '../../../app/features/setup-flow/machine-scan.ts';
 import { foundScan } from '../../fixtures/express-machine.ts';
 
 const BEDROCK = { preset: 'amazon-bedrock', name: 'Amazon Bedrock', detail: 'profile acme' };
@@ -43,8 +44,11 @@ function machine(
 
 describe('what the person’s own Claude Code runs on', () => {
   it('is read from the machine’s scan, in the words of a person', async () => {
-    const found = await findSetup(machine().client);
-    should(found).eql(BEDROCK);
+    const { client } = machine();
+    // Nobody read the machine yet: that is not "nothing found".
+    await findSetup(client).should.be.rejected();
+    readSetupScanAhead(client);
+    should(await findSetup(client)).eql(BEDROCK);
     should(foundTitle(BEDROCK)).equal('Your Claude runs on Amazon Bedrock');
     should(foundLine(BEDROCK)).equal('Profile acme. Use it here: your settings and skills come along.');
     should(foundLine({ name: 'gate.example.test' })).equal('Use it here: your settings and skills come along.');

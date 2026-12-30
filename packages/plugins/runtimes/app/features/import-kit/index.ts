@@ -8,7 +8,13 @@
  * - `StepBody`, `StepActions`, `StepCommand`, `StepLine`, `InstalledDemo`: the frame around a first-run page's words.
  */
 export type { ToolModel } from './model.ts';
-export { forgetSetupScanAhead, readSetupScanAhead, useScan, useScanAhead } from './use-harness-scan.ts';
+export {
+  forgetSetupScanAhead,
+  lookAtScanAhead,
+  readSetupScanAhead,
+  useScan,
+  useScanAhead,
+} from './use-harness-scan.ts';
 export { InstalledDemo, StepActions, StepBody, StepCommand, StepLine } from './step-parts.tsx';
 export { InstallFailure, installFailureSentence } from './install-failure.ts';
 export { InstallProgressList } from './install-progress.tsx';

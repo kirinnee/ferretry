@@ -432,7 +432,7 @@ export function fileAssembly(
     readonly needs: {
       readonly logins: FleetCatalogServiceDeps['credentials'] &
         Parameters<typeof fileFleetSetupDeps>[0]['logins'] &
-        Pick<LoginsApi, 'environmentTemplates' | 'modelSources' | 'launchStores' | 'signInKinds'>;
+        Pick<LoginsApi, 'environmentTemplates' | 'modelSources' | 'launchStores' | 'signInKinds' | 'presets'>;
       readonly loginChanges: FleetCatalogServiceDeps['loginChanges'];
       /** Logins' door for an imported harness `env` (r9 A8): only Runtimes is handed one that writes. */
       readonly loginEnvImport?: FleetSetupServiceDeps['loginEnvImport'];

@@ -9,9 +9,9 @@ import {
   AccountChangeRequestSchema,
   ProposalApplyRequestSchema,
   type RunsOn,
-  SetupScanSchema,
 } from '@ferretry/plugin-runtimes/contract';
 import { z } from 'zod';
+import { lookAtScanAhead } from '../setup-flow/machine-scan.ts';
 
 type Client = Pick<PluginClient, 'call'>;
 
@@ -20,11 +20,12 @@ export const FOUND_TOOL = 'claude-code';
 
 export type FoundSetup = RunsOn;
 
-/** What the machine found, or nothing. Quiet: the page asked, not the person. */
-export const findSetup = async (client: Client): Promise<FoundSetup | undefined> =>
-  SetupScanSchema.parse(await client.call('GET /v1/runtimes/setup/scan', { quiet: true })).harnesses.find(
-    harness => harness.harness === FOUND_TOOL,
-  )?.runsOn;
+/** What the setup's own one scan found, or nothing. It asks the machine nothing itself; REJECTS where that scan gave no answer. */
+export const findSetup = async (client: PluginClient): Promise<FoundSetup | undefined> => {
+  const models = await lookAtScanAhead(client);
+  if (models === null) throw new Error('This computer has not said yet what it runs on.');
+  return models[FOUND_TOOL]?.runsOn;
+};
 
 /** "Your Claude runs on Amazon Bedrock" */
 export const foundTitle = (found: FoundSetup): string => `Your Claude runs on ${found.name}`;

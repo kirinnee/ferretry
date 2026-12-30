@@ -13,6 +13,7 @@ import {
   type ImportItemId,
   importItemId,
   importNamedItemId,
+  type RunsOn,
   type SetupScan,
   type ToolInstallPlan,
   type AccountChange,
@@ -91,8 +92,8 @@ export interface ToolModel {
   readonly version: string | null;
   readonly stage: ToolStage;
   readonly email: string | null;
-  /** The provider its own settings send it to ("Amazon Bedrock (profile acme)"); absent when it signs in like any other. */
-  readonly runsOn?: string;
+  /** The provider its own settings send it to; absent when it signs in like any other. */
+  readonly runsOn?: RunsOn;
   readonly install: ToolInstallPlan | null;
   readonly groups: readonly FoundGroup[];
   readonly leftAlone: LeftAlone;
@@ -245,9 +246,7 @@ export function toolModel(harness: HarnessKey, scan: SetupScan, version: string 
     suggestedName: suggested ?? `${harness}-default`,
     duplicateOf: scan.duplicates.find(entry => entry.harness === harness)?.existing ?? null,
     problems: found?.problems ?? [],
-    ...(runsOn === undefined
-      ? {}
-      : { runsOn: runsOn.detail === undefined ? runsOn.name : `${runsOn.name} (${runsOn.detail})` }),
+    ...(runsOn === undefined ? {} : { runsOn }),
     empty: groups.length === 0 && updates.length === 0,
     updates,
   };

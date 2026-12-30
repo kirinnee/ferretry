@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, RouterProvider } from '@ferretry/app/testing';
 import { ExpressFlow } from '../../../app/features/express/express-flow.tsx';
+import { readSetupScanAhead } from '../../../app/features/setup-flow/machine-scan.ts';
 import { expressMachine, foundScan, helloMachine, KEY } from '../../fixtures/express-machine.ts';
 
 ensureDom();
@@ -77,11 +78,15 @@ async function draw(
   onDone: (href: string, ferret: string) => void = () => {},
   onSkip = () => {},
   walked?: readonly string[],
+  scanned = false,
 ) {
+  const client = { ...fake.client, subscribe: fake.client.subscribe ?? (() => () => undefined) };
+  // The setup flow reads the machine's scan as it opens; Express only looks at that read.
+  if (scanned) readSetupScanAhead(client);
   view = await mount(
     <RouterProvider>
       <ExpressFlow
-        client={{ ...fake.client, subscribe: fake.client.subscribe ?? (() => () => undefined) }}
+        client={client}
         machine="Studio"
         onAdvanced={onAdvanced}
         onSkip={onSkip}
@@ -882,7 +887,7 @@ describe('a Claude Code that already runs somewhere', () => {
   };
   const toHave = async (fake: { readonly client: Call }, onAdvanced?: () => void) => {
     sessionStorage.setItem(PLACE, JSON.stringify({ at: 'have' }));
-    await draw(fake, onAdvanced);
+    await draw(fake, onAdvanced, undefined, undefined, undefined, true);
   };
 
   it('is named first on "What do you have?", and one press takes it over and asks it to say hello', async () => {
@@ -895,7 +900,7 @@ describe('a Claude Code that already runs somewhere', () => {
     await turns(60);
     expect(m.imports).toEqual([{ kind: 'setup.import', include: ['claude-code'] }]);
     expect(find('[data-express-answer]')).not.toBeNull();
-    expect(text()).toContain('Amazon Bedrock is taken over');
+    expect(text()).toContain('Amazon Bedrock works');
     expect(m.hello.starts).toHaveLength(1);
     expect(m.hello.starts[0]?.body).toMatchObject({ runtime: `/bin/${LOGIN}` });
   });
@@ -907,7 +912,7 @@ describe('a Claude Code that already runs somewhere', () => {
     sessionStorage.setItem(PLACE, JSON.stringify(ready));
     await draw(m);
     await turns(40);
-    expect(text()).toContain('Amazon Bedrock is taken over');
+    expect(text()).toContain('Amazon Bedrock works');
     await press('[data-step-back]');
     await turns(30);
     expect(text()).toContain('What do you have?');
@@ -961,9 +966,11 @@ describe('Amazon Bedrock, entered by the person', () => {
     });
   const next = () => find('[data-step-next]') as HTMLButtonElement;
   const machine = () => helloMachine({ others: [{ name: 'bedrock', available: true }] });
+  const toHaveScanned = (fake: { readonly client: Call }) =>
+    draw(fake, undefined, undefined, undefined, undefined, true);
   const open = async (fake: { readonly client: Call }, by = '[data-express-go="bedrock"]') => {
     sessionStorage.setItem(PLACE, JSON.stringify({ at: 'have' }));
-    await draw(fake);
+    await toHaveScanned(fake);
     await press(by);
   };
 
@@ -976,7 +983,7 @@ describe('Amazon Bedrock, entered by the person', () => {
     await press('[data-step-next]');
     await turns(60);
     expect([...m.logins]).toEqual(['bedrock']);
-    expect(text()).toContain('Amazon Bedrock is set up');
+    expect(text()).toContain('Amazon Bedrock works');
     expect(find('[data-express-answer]')).not.toBeNull();
     expect(m.starts[0]?.body).toMatchObject({ runtime: '/bin/bedrock' });
   });
@@ -1013,7 +1020,7 @@ describe('Amazon Bedrock, entered by the person', () => {
     expect(find('[data-express-cloud]')).not.toBeNull();
     await view?.unmount();
     sessionStorage.setItem(PLACE, JSON.stringify({ at: 'have' }));
-    await draw({
+    await toHaveScanned({
       client: routed(machine().client, async (route, go) =>
         route === 'GET /v1/runtimes/setup/scan' ? foundScan({ name: 'gate.example.test' }) : go(),
       ),

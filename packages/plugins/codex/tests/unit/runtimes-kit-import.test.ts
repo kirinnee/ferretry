@@ -96,6 +96,7 @@ describe('Codex host harvest kit', () => {
       mcpSource: '/ignored/.claude.json',
       skippedEnv: options.skippedEnv ?? false,
       skippedModelSet: false,
+      providers: [],
       permissionMode: options.permissionMode ?? 'skip',
       ...(options.hooks === undefined ? {} : { hooks: options.hooks }),
       countHooks:

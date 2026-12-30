@@ -195,6 +195,12 @@ export function useScanAhead(client: RuntimesClient): Readonly<Record<string, To
   return models;
 }
 
+/** The same look, as an answer: waits for the flow's own read and gives its models; null where no flow holds one, or it did not answer. */
+export const lookAtScanAhead = async (client: RuntimesClient): Promise<Readonly<Record<string, ToolModel>> | null> => {
+  const read = await peekAhead(client, Date.now())?.catch(() => undefined);
+  return read === undefined ? null : modelsOf(read);
+};
+
 export function createScanStore(client: RuntimesClient): ScanStore {
   let state: ScanRead = { kind: 'idle' };
   let generation = 0;

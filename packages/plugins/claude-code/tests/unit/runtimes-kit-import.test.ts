@@ -120,6 +120,7 @@ describe('Claude host harvest kit', () => {
       parsedEnv: env,
       skippedEnv,
       skippedModelSet,
+      providers: [],
       permissionMode: 'skip',
       countHooks: block => {
         calls.push(['hooks', block]);
@@ -207,6 +208,7 @@ describe('what Claude’s settings hold that an import leaves', () => {
     claudeImportKit.harvest!({
       rest,
       permissionMode,
+      providers: [],
       source: '/fixture/settings.json',
       skippedEnv: true,
       skippedModelSet: true,
@@ -292,5 +294,32 @@ describe('Claude project folders and MCP document', () => {
     expect(claudeImportKit.projectFolders!(text('{ not json'))).toEqual([]);
     expect(claudeImportKit.projectFolders!(text('[1]'))).toEqual([]);
     expect(claudeImportKit.projectFolders!(text(JSON.stringify({ projects: ['/a'] })))).toEqual([]);
+  });
+});
+
+describe('what a harvest says of where Claude Code runs', () => {
+  const PROVIDERS = [
+    {
+      id: 'amazon-bedrock',
+      label: 'Amazon Bedrock (AWS profile)',
+      detect: { hosts: [], variables: ['CLAUDE_CODE_USE_BEDROCK'], keyPrefixes: [] },
+    },
+  ];
+  const over = (skippedEnv: boolean) =>
+    claudeImportKit.harvest!({
+      rest: {},
+      permissionMode: 'skip',
+      source: '/fixture/settings.json',
+      parsedEnv: { CLAUDE_CODE_USE_BEDROCK: '1' },
+      providers: PROVIDERS,
+      skippedEnv,
+      skippedModelSet: true,
+      countHooks: () => 0,
+      importEnvironment: () => ({ env: {}, secretKeys: [], dropped: [], gated: [], plain: [], minted: [] }),
+    }).runsOn;
+
+  it('names it, unless the person leaves the variables out', () => {
+    expect(over(false)).toEqual({ preset: 'amazon-bedrock', name: 'Amazon Bedrock' });
+    expect(over(true)).toBeUndefined();
   });
 });

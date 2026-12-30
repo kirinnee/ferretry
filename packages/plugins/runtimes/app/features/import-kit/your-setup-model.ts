@@ -47,7 +47,11 @@ export function bringWords(model: ToolModel): string {
   const profiles = group('profile')?.items.length ?? 0;
   const instructions = group('instructions')?.items[0]?.label;
   return [
-    model.runsOn ?? null,
+    model.runsOn === undefined
+      ? null
+      : model.runsOn.detail === undefined
+        ? model.runsOn.name
+        : `${model.runsOn.name} (${model.runsOn.detail})`,
     settings === undefined ? null : plural(settings, 'setting'),
     mcp === 0 ? null : plural(mcp, 'MCP server'),
     skills === 0 ? null : plural(skills, 'skill'),

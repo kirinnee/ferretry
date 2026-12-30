@@ -234,6 +234,7 @@ export interface FolderReading {
 export type SetupCatalogDeps = Pick<
   FleetCatalogServiceDeps,
   | 'document'
+  | 'providers'
   | 'readAsset'
   | 'documentRevision'
   | 'ids'
