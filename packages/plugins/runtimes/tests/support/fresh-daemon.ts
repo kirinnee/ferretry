@@ -17,6 +17,9 @@ const FAKE_CLAUDE = path.join(ROOT, 'packages/plugins/logins/tests/support/fake-
 /** Loaded before `fyd`: even a mistakenly enabled hosted relay cannot dial outside this machine. */
 const LOOPBACK_ONLY = path.join(ROOT, 'packages/plugins/relocate/tests/support/loopback-only.ts');
 
+/** Loaded after it: the makers' API is a server of the test. */
+const MAKER_STAND_IN = path.join(import.meta.dir, 'maker-stand-in.ts');
+
 export interface FreshDaemon {
   readonly root: string;
   readonly home: string;
@@ -70,10 +73,17 @@ export interface FreshDaemonOptions {
    * place the daemon trusts a client from (`bindProgram`). The built-in agent is launched through that client (`fy acp`).
    */
   readonly clientBesideDaemon?: string;
+  /**
+   * The name of that executable (default `fyd`). Named `bun`, the daemon knows itself for a source checkout, and so knows a client run
+   * from it by the same file: what `fy job run` must prove before the daemon takes its word that a job is kept.
+   */
+  readonly daemonNamed?: 'bun';
   /** When the housekeeping jobs may begin, in seconds after the start (default: an hour, so never within a test). */
   readonly backgroundDelaySeconds?: number;
   /** Hosts outside this machine the daemon may reach, for a realworld test of exactly them (default: none). */
   readonly mayReach?: readonly string[];
+  /** A server of the test that stands in for the makers' own API (what is left on a login): the daemon's requests to it go there. */
+  readonly makerAt?: string;
   /** Where a port comes from; a test swaps it to hand out a port that is taken, to prove the start is repeated on a fresh one. */
   readonly pick?: () => Promise<number> | number;
   /** Runs once the folders exist and BEFORE the daemon starts: files a machine already had (a built shell, say). */
@@ -140,7 +150,7 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
   // The daemon's own executable: bun itself, unless a client must sit beside it (then a copy named `fyd`, as an install lays it out).
   let daemonExecutable = process.execPath;
   if (options.clientBesideDaemon !== undefined) {
-    daemonExecutable = path.join(bin, 'fyd');
+    daemonExecutable = path.join(bin, options.daemonNamed ?? 'fyd');
     await copyFile(process.execPath, daemonExecutable);
     await chmod(daemonExecutable, 0o755);
     await writeFile(path.join(bin, 'fy'), options.clientBesideDaemon, { mode: 0o755 });
@@ -175,6 +185,7 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
   const launch = testDaemon(path.join(ROOT, 'packages/core/kernel/host/fyd.ts'), [
     LOOPBACK_ONLY,
     ...(options.preloads ?? []),
+    ...(options.makerAt === undefined ? [] : [MAKER_STAND_IN]),
   ]);
   const spawnDaemon = () =>
     Bun.spawn([daemonExecutable, ...launch.cmd.slice(1)], {
@@ -194,6 +205,7 @@ async function startOnPort(options: FreshDaemonOptions, port: number): Promise<F
         FY_UPDATE_CHECK: 'off',
         FYD_BACKGROUND_DELAY_SECONDS: String(options.backgroundDelaySeconds ?? 3600),
         ...launch.env,
+        ...(options.makerAt === undefined ? {} : { FY_TEST_MAKER_AT: options.makerAt }),
         ...(options.mayReach === undefined ? {} : { FY_TEST_MAY_REACH: options.mayReach.join(',') }),
       },
       stdout: 'pipe',

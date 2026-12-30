@@ -49,8 +49,11 @@ export class ScriptedModel {
     return this.#prompts.get(file) ?? '';
   }
 
-  /** `messages`: what the ferret was told, oldest first. `called`: a tool call was already made in this turn. */
-  async answer(messages: readonly string[], called: boolean): Promise<Reply> {
+  /**
+   * `messages`: what the ferret was told, oldest first. `called`: a tool call was already made in this turn. `store`: the sign-in
+   * folder the tool was launched with, and `ferret` whose pane it runs in (the stand-in `claude` alone says them).
+   */
+  async answer(messages: readonly string[], called: boolean, _store?: string, _ferret?: string): Promise<Reply> {
     const prompt = await this.#promptOf(messages);
     const tag = /(LEAD-\d|LEAD|HELPER-\d)-GO/u.exec(prompt)?.[1] ?? '?';
     const latest = messages.at(-1) ?? '';
@@ -129,9 +132,11 @@ export class OverWorld {
 
   /** A daemon with limits off (as the owner does it at the machine, so no systemd scope is asked for) and `harness` imported. */
   static async start(harness: string, model: ScriptedModel, options: FreshDaemonOptions): Promise<OverWorld> {
+    const { daemonNamed } = options;
+    const runtime = daemonNamed === undefined ? process.execPath : `$(dirname "$0")/${daemonNamed}`;
     const daemon = await startFreshDaemon({
       ...options,
-      clientBesideDaemon: `#!/bin/sh\nexec "${process.execPath}" "${FY}" "$@"\n`,
+      clientBesideDaemon: `#!/bin/sh\nexec "${runtime}" "${FY}" "$@"\n`,
     });
     try {
       const settled = Bun.sleep(16_000);

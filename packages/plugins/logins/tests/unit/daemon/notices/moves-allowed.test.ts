@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
-import type { LoginFile, NoticesState } from '../../../../contract/index.ts';
+import type { JobsUnderMoves, LoginFile, NoticesState } from '../../../../contract/index.ts';
 import { noLoginFile } from '../../../../daemon/lib/config.ts';
 import { ENDED_QUIET_URGENCY } from '../../../../contract/ended-urgency.ts';
 import { LoginNotices, type LoginNoticeRow } from '../../../../daemon/lib/notices/index.ts';
-import { autoMoveAnswers, movesAllowedWords, movesFrom } from '../../../../daemon/lib/notices/moves-allowed.ts';
+import {
+  autoMoveAnswers,
+  jobsStoppedFrom,
+  jobsWords,
+  movesAllowedWords,
+  movesFrom,
+} from '../../../../daemon/lib/notices/moves-allowed.ts';
 
 const login = (id: string, moves?: LoginNoticeRow['moves'], place = 'claude-code anthropic '): LoginNoticeRow => ({
   ...{ id, place, signInCounter: 1 },
@@ -15,7 +21,14 @@ const NOW = Date.parse('2026-12-30T07:00:00.000Z');
 const HOUR = 3_600_000;
 const EMPTY: NoticesState = { format: 1, raised: {}, tokenReminded: {}, subscriptionReminded: {} };
 
-const world = (rows: readonly LoginNoticeRow[], noLoginEver?: () => Promise<boolean>) => {
+/** Who answers what the settings say of jobs in the way; `undefined`: nobody brought an answer yet. */
+type AboutJobs = () => (() => Promise<JobsUnderMoves | undefined>) | undefined;
+const NO: JobsUnderMoves = { says: 'no', minutes: 5 };
+const UNSET: JobsUnderMoves = { says: 'unset', minutes: 5 };
+const HOLD: AboutJobs = () => async () => NO;
+const STOP: AboutJobs = () => async () => UNSET;
+
+const world = (rows: readonly LoginNoticeRow[], noLoginEver?: () => Promise<boolean>, aboutJobs?: AboutJobs) => {
   const store = new StubAsksV2Store();
   const asks = store.view('logins');
   const held = { rows, state: EMPTY, unread: false, now: NOW };
@@ -38,17 +51,22 @@ const world = (rows: readonly LoginNoticeRow[], noLoginEver?: () => Promise<bool
       },
       nowMs: () => held.now,
       ...(noLoginEver === undefined ? {} : { noLoginEver }),
+      ...(aboutJobs === undefined ? {} : { aboutJobs }),
       warn: message => void warned.push(message),
     });
   let notices = made();
   const pass = async () => await notices.reconcile();
-  const lines = async () =>
-    (await asks.find({ keyPrefix: 'logins.moves-allowed', state: ['open', 'answered', 'dismissed'] })).rows;
-  const context = async () => (await asks.show((await lines())[0]?.id as never))?.context?.split('\n');
+  const said = async (key: string) =>
+    (await asks.find({ keyPrefix: key, state: ['open', 'answered', 'dismissed'] })).rows;
+  const lines = async () => await said('logins.moves-allowed');
+  const jobs = async () => await said('logins.moves-jobs');
+  const stopped = async () => await said('logins.moves-stop-jobs');
+  const contextOf = async (row: { readonly id: string } | undefined) => (await asks.show(row?.id as never))?.context;
+  const context = async () => (await contextOf((await lines())[0]))?.split('\n');
   const restart = () => {
     notices = made();
   };
-  return { store, asks, held, warned, view, pass, lines, context, restart };
+  return { store, asks, held, warned, view, made, pass, lines, jobs, stopped, contextOf, context, restart };
 };
 
 describe('the one line about ferrets that move by themselves now', () => {
@@ -224,6 +242,156 @@ describe('what is said about each login', () => {
       ...{ logins: { yes: 'yes', unset: 'unset' }, addresses },
       from: NOW + HOUR,
     });
-    expect(answers({ 'moves:fresh': 1 }).from).toBe(0);
+    expect(answers({ 'moves:jobs-stop': NOW }).jobsFrom).toBe(NOW + HOUR);
+    expect(answers({ 'moves:fresh': 1 })).toMatchObject({ from: 0, jobsFrom: 0 });
+  });
+});
+
+describe('the same line where the settings keep background jobs in the way', () => {
+  const STILL = 'Background jobs still hold a move on this computer.';
+  const WAY = 'To change that, open Settings › Warden and tick "Stop its background jobs if they are in the way".';
+
+  it('says both in one line, once, when nobody answered for the logins', async () => {
+    const w = world(TWO, undefined, HOLD);
+    expect((await w.pass()).raised).toBe(1);
+    expect((await w.pass()).raised).toBe(0);
+    const [line, ...more] = await w.lines();
+    expect(more).toEqual([]);
+    expect(await w.jobs()).toEqual([]);
+    expect(line?.title).toBe('Ferrets may now move between your logins');
+    const words = (await w.contextOf(line))?.split('\n');
+    expect(words?.slice(0, 3)).toEqual([
+      'You never set this for these logins, so they are allowed from then on:',
+      '- home',
+      '- work',
+    ]);
+    expect(words?.at(-1)).toBe(`${STILL} ${WAY}`);
+  });
+
+  it('says the jobs alone when every login was answered for', async () => {
+    const w = world([login('home', 'set'), login('work', 'set')], undefined, HOLD);
+    expect((await w.pass()).raised).toBe(1);
+    expect((await w.pass()).raised).toBe(0);
+    expect(await w.lines()).toEqual([]);
+    const [line, ...more] = await w.jobs();
+    expect(more).toEqual([]);
+    expect(line).toMatchObject({ title: 'Background jobs still hold a move', urgency: ENDED_QUIET_URGENCY });
+    expect(await w.contextOf(line)).toBe(WAY);
+  });
+
+  it('says the jobs one time more, never the logins again, to an owner who was told of the logins before', async () => {
+    const w = world(TWO);
+    await w.pass();
+    const [line] = await w.lines();
+    await w.store.view('agenda').answer(line?.id as never, { effect: 'dismiss' }, { requestId: 'away', by: 'host' });
+    const after = world(TWO, undefined, HOLD);
+    after.held.state = w.held.state;
+    expect((await after.pass()).raised).toBe(1);
+    expect((await after.pass()).raised).toBe(0);
+    expect(await after.lines()).toEqual([]);
+    expect(await after.jobs()).toHaveLength(1);
+    expect(after.held.state.raised).toEqual({ 'moves:allowed': NOW, 'moves:jobs': NOW });
+  });
+
+  it('stays word for word as it was when they do not, and says nothing of jobs when the answer fails', async () => {
+    for (const answer of [async () => undefined, async () => await Promise.reject(new Error('the file is away'))]) {
+      const [w, plain] = [world(TWO, undefined, () => answer), world(TWO)];
+      await w.pass();
+      await plain.pass();
+      expect(await w.contextOf((await w.lines())[0])).toBe((await plain.contextOf((await plain.lines())[0])) as string);
+      expect(await w.jobs()).toEqual([]);
+      expect(w.held.state.raised).toEqual({ 'moves:allowed': NOW });
+    }
+  });
+
+  it('waits one pass for whoever knows, so it is one line and not two, and no longer', async () => {
+    let answer: (() => Promise<JobsUnderMoves>) | undefined;
+    const late = world(TWO, undefined, () => answer);
+    const notices = late.made();
+    expect((await notices.reconcile()).raised).toBe(0);
+    answer = async () => NO;
+    expect((await notices.reconcile()).raised).toBe(1);
+    expect(await late.contextOf((await late.lines())[0])).toContain(STILL);
+
+    const never = world(TWO, undefined, () => undefined);
+    const alone = never.made();
+    expect((await alone.reconcile()).raised).toBe(0);
+    expect((await alone.reconcile()).raised).toBe(1);
+    expect(await never.contextOf((await never.lines())[0])).not.toContain(STILL);
+  });
+
+  it('is not said where no ferret can move by itself, and keeps to the lengths of a notice', () => {
+    for (const rows of [[], [login('home', 'set')], [login('home', 'set'), login('work', 'set', 'codex openai ')]])
+      for (const jobs of [NO, UNSET]) expect(jobsWords(rows, { ...jobs, from: NOW })).toBeUndefined();
+    for (const jobs of [NO, UNSET, { ...UNSET, minutes: 60 }]) {
+      const words = jobsWords([login('home', 'set'), login('work', 'set')], { ...jobs, from: NOW });
+      expect(words?.subject.length).toBeLessThanOrEqual(50);
+      expect(words?.why.length).toBeLessThanOrEqual(160);
+    }
+  });
+});
+
+describe('the same line where nothing is said of background jobs: they are stopped, an hour after it stands', () => {
+  const STOPPED = 'Background jobs that hold a move are stopped after five minutes';
+  const TOLD = 'The ferret is told how to start them again.';
+  const WAY =
+    'To let them hold a move, open Settings › Warden and untick "Stop its background jobs if they are in the way".';
+
+  it('says it in the one line about moves where that was not said yet, and the hour of both is the same', async () => {
+    const w = world(TWO, undefined, STOP);
+    expect((await w.pass()).raised).toBe(1);
+    expect((await w.pass()).raised).toBe(0);
+    const [line, ...more] = await w.lines();
+    expect([more, await w.stopped(), await w.jobs()]).toEqual([[], [], []]);
+    expect((await w.contextOf(line))?.split('\n').at(-1)).toBe(`${STOPPED}, also from then on. ${TOLD} ${WAY}`);
+    expect(jobsStoppedFrom(w.held.state)).toBe(NOW + HOUR);
+    expect(movesFrom(w.held.state)).toBe(NOW + HOUR);
+  });
+
+  it('says it alone, once, to an owner who was told of the moves before, and counts from there', async () => {
+    const told = { ...EMPTY, raised: { 'moves:allowed': NOW - 5 * HOUR } };
+    const w = world(TWO, undefined, STOP);
+    w.held.state = told;
+    expect(jobsStoppedFrom(told)).toBeUndefined();
+    expect((await w.pass()).raised).toBe(1);
+    w.held.now += 2 * HOUR;
+    w.restart();
+    expect((await w.pass()).raised).toBe(0);
+    const [line, ...more] = await w.stopped();
+    expect([more, await w.jobs(), await w.lines()]).toEqual([[], [], []]);
+    expect(line).toMatchObject({ title: 'Background jobs no longer hold a move', urgency: ENDED_QUIET_URGENCY });
+    expect(await w.contextOf(line)).toMatch(/^This begins .+\. To let them hold a move, /u);
+    expect(jobsStoppedFrom(w.held.state)).toBe(NOW + HOUR);
+  });
+
+  it('says one of the two and never both: a "no" that is written after it is the owner’s own answer', async () => {
+    let says = UNSET;
+    const w = world([login('home', 'set'), login('work', 'set')], undefined, () => async () => says);
+    await w.pass();
+    says = NO;
+    expect((await w.pass()).raised).toBe(0);
+    expect(await w.jobs()).toEqual([]);
+    expect(await w.stopped()).toHaveLength(1);
+  });
+
+  it('says nothing on a computer set up fresh, where jobs are stopped from the start', async () => {
+    const w = world([], async () => true, STOP);
+    await w.pass();
+    w.held.rows = TWO;
+    await w.pass();
+    await w.pass();
+    expect(await w.stopped()).toEqual([]);
+    expect(await w.contextOf((await w.lines())[0])).not.toContain(STOPPED);
+    expect(jobsStoppedFrom(w.held.state)).toBe(0);
+  });
+
+  it('names the minutes the settings hold', () => {
+    const rows = [login('home', 'set'), login('work', 'set')];
+    const after = (minutes: number) => jobsWords(rows, { says: 'unset', minutes, from: NOW })?.why;
+    expect([1, 5, 20].map(minutes => /after (.+?)\./u.exec(after(minutes) ?? '')?.[1])).toEqual([
+      'one minute',
+      'five minutes',
+      '20 minutes',
+    ]);
   });
 });

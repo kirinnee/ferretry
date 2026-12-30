@@ -1,4 +1,4 @@
-import type { RunnerPaneIdentity } from '../../../contract/index.ts';
+import type { RunnerDescendant, RunnerPaneIdentity } from '../../../contract/index.ts';
 import type { ProcessObservation } from './inflight-report.ts';
 import type { ProcRow } from './process-table.ts';
 
@@ -50,6 +50,11 @@ export interface MovePane {
   identify(): Promise<RunnerPaneIdentity | 'gone' | undefined>;
   /** What the pane last showed; `undefined` when it is PROVED absent. Rejects when the runner cannot read it. */
   screen(): Promise<string | undefined>;
+  /**
+   * Ends the named processes below the pane's root, each with all it started, and answers the numbers that still run
+   * ({@link Runner.endDescendants}). Absent: this ferret's runner cannot end one process alone.
+   */
+  end?(targets: readonly RunnerDescendant[]): Promise<readonly number[]>;
 }
 
 export interface ProcessInventoryPort {

@@ -115,11 +115,11 @@ export function MoveToAnotherLogin({
               </fieldset>
             )}
             <Check
-              label="Stop its background jobs if they are in the way — not in effect yet"
+              label="Stop its background jobs if they are in the way"
               detail={
                 moving.forceStopBackground
-                  ? 'Saved, but a ferret’s background jobs are NOT stopped by the Warden yet. After the wait it names them and does not move the ferret while background jobs that block the move are running. A move you approve yourself does not wait.'
-                  : 'A ferret’s background jobs are not stopped by the Warden yet. After the wait it names them and does not move the ferret while background jobs that block the move are running. A move you approve yourself does not wait.'
+                  ? 'After the wait the Warden stops them, moves the ferret, and tells it how to start each one again. A job started with fy job run is kept. A move you approve yourself stops no job: it waits.'
+                  : 'After the wait the Warden names them and does not move the ferret while they run. A move you approve yourself waits for them too.'
               }
               checked={moving.forceStopBackground}
               onChange={forceStopBackground => setMoving({ forceStopBackground })}

@@ -13,6 +13,10 @@ function bound() {
       asked.push(`blocking ${ferret}`);
       return [job];
     },
+    stop: async (ferret, stillMay) => {
+      asked.push(`stop ${ferret} ${String(await stillMay())}`);
+      return { stopped: [job], survivors: [] };
+    },
   };
   return { f, asked };
 }
@@ -24,9 +28,22 @@ test('through the Warden’s port the agent’s jobs are read by the moves modul
   expect(asked).toEqual([`blocking ${f.id}`]);
 });
 
-test('a forced stop of the agent’s jobs is not on the port: nothing here can stop a process', () => {
-  const { f } = bound();
-  expect('stopBackgroundJobs' in ferretsPort(f.service, 'warden')).toBe(false);
+test('through the Warden’s port they are stopped by the moves module, which asks whether it still may', async () => {
+  const { f, asked } = bound();
+  const port = ferretsPort(f.service, 'warden');
+  expect(await port.stopBackgroundJobs!(f.id, async () => true)).toEqual({ stopped: [job], survivors: [] });
+  expect(asked).toEqual([`stop ${f.id} true`]);
+});
+
+test('no other consumer stops a ferret’s jobs, and without the moves module nobody does', async () => {
+  const { f, asked } = bound();
+  const yes = async () => true;
+  await expect(ferretsPort(f.service, 'board').stopBackgroundJobs!(f.id, yes)).rejects.toMatchObject({ status: 403 });
+  expect(asked).toEqual([]);
+  const without = additivesFixture();
+  await expect(ferretsPort(without.service, 'warden').stopBackgroundJobs!(without.id, yes)).rejects.toMatchObject({
+    status: 503,
+  });
 });
 
 test('no other consumer reads a ferret’s jobs, and nothing is asked of the moves', async () => {

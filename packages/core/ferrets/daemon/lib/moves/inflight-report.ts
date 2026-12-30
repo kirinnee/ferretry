@@ -22,6 +22,10 @@ export interface ProcessInfo {
   readonly verdict: InflightVerdict;
   /** Its parent, so the Warden can tell a tool command from a helper by where it sits in the tree. */
   readonly ppid?: number;
+  /** Its start as the kernel counts it (absent where the host shows none): with the pid, the only name a signal may go by. */
+  readonly start?: string;
+  /** Its command line with the line breaks {@link argv} shows as `?`; absent when the two are the same. */
+  readonly command?: string;
   /** It holds a listening socket — a server. Absent where that could not be observed. */
   readonly listening?: true;
   /**

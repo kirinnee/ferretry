@@ -17,6 +17,12 @@ export interface StoppedAgentJobs {
   readonly survivors: readonly AgentJob[];
 }
 
+/**
+ * Whether a ferret's jobs can be stopped one by one on this computer (`docs/config-files.md`): the check needs to see where a command writes and
+ * when it started, and only Linux shows both.
+ */
+export const jobsCanBeStopped = (platform: string): boolean => platform === 'linux';
+
 interface WardenAutoMoveNotice {
   readonly sessionId: string;
   /** What moves the ferret: the owner's words and the agenda item's context differ for a login that ended. */
@@ -68,14 +74,22 @@ export interface WardenAutoMovePorts {
   after?(delayMs: number, action: () => void): () => void;
   /** The ferret's own background jobs that keep the move's safety check from passing. Throws when it cannot look. */
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
-  /** Stop the ferret's own jobs under its own pane, and nothing else. */
-  stopJobs(sessionId: string): Promise<StoppedAgentJobs>;
+  /**
+   * Stop the jobs {@link blockingJobs} names, read afresh, and nothing else. `stillMay` is asked right before the first signal: `false`
+   * stops nothing. Throws when this ferret's jobs cannot be stopped at all (nothing was stopped then).
+   */
+  stopJobs(sessionId: string, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs>;
   /**
    * Whether this wiring can stop the ferret's jobs at all; absent means it can. Answering `false` makes the owner's
    * `forceStopBackground` inert: the move is held for the jobs exactly as when stopping is not allowed, and
    * {@link stopJobs} is never called.
    */
   stopsJobs?(): boolean;
+  /**
+   * From when (epoch milliseconds) jobs may be stopped: zero where the file says so in words, else an hour after the owner was told that they are.
+   * `undefined`: they were not told yet, or it cannot be known; the move is then held for the jobs. The member absent: always.
+   */
+  stopsJobsFrom?(): Promise<number | undefined>;
   /** Move the ferret — same session — to `agent`. `note` opens the turn it is handed (a move made before the cut sends none: its turn is over). Throws when it did not move. */
   move(
     sessionId: string,
@@ -240,8 +254,3 @@ export interface Considered {
   /** The owner's Yes was taken and waits for the ferret's background jobs to end: nothing was moved, and nothing is refused. */
   readonly waiting?: true;
 }
-
-/** The wiring's `stopJobs` until forced stopping is built (declared GAP): it says so and stops nothing. `stopsJobs` is false, so the mover never reaches it. */
-export const stopJobsNotBuilt = async (): Promise<StoppedAgentJobs> => {
-  throw new Error('Stopping a ferret\u2019s background jobs is not built (GAP(warden))');
-};
