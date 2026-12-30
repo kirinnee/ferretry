@@ -56,3 +56,16 @@ describe('merging words, nearest first', () => {
     expect(mergeWordLayers([])).toEqual([]);
   });
 });
+
+describe('merging words of a part', () => {
+  test('the part a word is the language of goes with it, and a word of the whole project carries none', () => {
+    const merged = mergeWordLayers([
+      { words: [{ ...word('basket', 'project'), space: 'Orders' }] },
+      { words: [word('basket', 'project'), word('bed', 'project')] },
+    ]);
+    expect(merged.map(each => [each.term, each.space])).toEqual([
+      ['basket', 'Orders'],
+      ['bed', undefined],
+    ]);
+  });
+});

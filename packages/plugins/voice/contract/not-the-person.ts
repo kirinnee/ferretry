@@ -29,7 +29,7 @@ const FERRETRY_OPENINGS: readonly RegExp[] = [
   /^Continue the assigned task\b/u,
   /^!?A\d+ (?:was answered|ended without a value)\b/u,
   /^The owner asked you to take over task &/u,
-  /^The owner (?:answered|dismissed|removed|changed) /u,
+  /^The owner (?:answered|dismissed|removed|changed|wrote about) /u,
   /^\[answer to [\^!]/u,
   /^\[re [\^!]/u,
   // A ferret's message, as the mailbox wraps it, and a burst of them.

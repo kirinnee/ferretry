@@ -31,6 +31,7 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import {
   TOPIC_HEALTH_SLOT,
+  TOPIC_NOTES_SLOT,
   type TopicHealthSlotProps,
   type TopicHolds,
   type TopicReadView,
@@ -292,6 +293,8 @@ function ReadyTopic({
             subject={id}
           />
         </div>
+        {/* Short notes about the whole topic from any plugin; nothing stands here where none has one. */}
+        <PanelSlot daemon={daemon} props={{ stamp }} quietWhenOff slot={TOPIC_NOTES_SLOT} subject={id} />
       </header>
       <PageTabs
         base={base}

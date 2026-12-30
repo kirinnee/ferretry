@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { aboutItemText } from '@ferretry/core-asks/contract/v2';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { LedgerMessage } from '../../../../app/chat/ledger-message.tsx';
 import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
@@ -127,6 +128,40 @@ describe('what a queued message offers', () => {
   test('a queue state the agent already has offers no edit, even on a stale ledger row', async () => {
     const r = mount(queued('queued', { fate: 'delivered' }), actions(noop, noop));
     expect(await actionKeys(r)).not.toContain('edit');
+  });
+});
+
+describe('Edit of a reply to an item', () => {
+  const item = {
+    id: 'A5',
+    title: 'Which bed first',
+    questions: [{ question: 'Roses or ferns?', choices: [{ id: 'roses', label: 'Roses' }] }],
+  };
+  const list = '\n\nAttached files — open them from these paths:\n- /x/sessions/f1/attachments/a1/bed.png (image/png)';
+
+  test.each([
+    ['alone', '', []],
+    ['with a picture', list, ['a1']],
+  ])(
+    '%s: only the person’s own words stand in the box, and the item and the files stay in the message',
+    async (_case, files, ids) => {
+      calls.length = 0;
+      const message = `${aboutItemText(item, 'the roses')}${files}`;
+      const r = mount(queued('queued', { message, attachmentIds: ids }), actions(noop, noop));
+      await chooseAction(r, 'edit');
+      expect(
+        r.root.find(node => node.props['aria-label'] === 'Edit message' && node.type === 'textarea').props.value,
+      ).toBe('the roses');
+      await type(r, 'the ferns');
+      await tap(find(r, 'data-ledger-edit-save'));
+      expect(calls).toEqual([`edit:q-1:${aboutItemText(item, 'the ferns')}${files}`]);
+    },
+  );
+
+  test('several messages in one offer no Edit: no box can hold their words; Cancel stays', async () => {
+    const two = `${aboutItemText(item, 'the roses')}\n\nand buy milk`;
+    const r = mount(queued('queued', { message: two }), actions(noop, noop));
+    expect(await actionKeys(r)).toEqual(['cancel', 'copy']);
   });
 });
 

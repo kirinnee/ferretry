@@ -14,6 +14,8 @@
  *                                 Voice's auto-read chip (it sees the rows, the turn, what the ferret waits on and the send ledger).
  */
 
+import type { ReplyItem } from '@ferretry/core-asks/contract/v2';
+
 export const CONVERSATION_ROW_SLOT = 'conversation.row' as const;
 export const CONVERSATION_ROW_ACTIONS_SLOT = 'conversation.row-actions' as const;
 /**
@@ -243,6 +245,8 @@ export interface ConversationItemAtBox {
   readonly send: () => void;
   /** What the item's own fields hold: `filled` wakes the arrow with an empty box (the answer is complete), `empty` leaves it grey until words are typed. */
   readonly fields?: 'empty' | 'filled';
+  /** The most letters it takes, and the item as it stands on the screen: longer words go as a message that carries it. */
+  readonly longer?: { readonly than: number; readonly item: ReplyItem };
 }
 
 /**

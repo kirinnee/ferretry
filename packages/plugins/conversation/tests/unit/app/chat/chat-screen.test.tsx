@@ -25,6 +25,12 @@ import { QueueChanged } from '@ferretry/core-mailbox/contract';
 import { TurnPanel } from '../../../../app/toolbar/turn-panel.tsx';
 import { type FakeClient, fakeClient } from '../../../support/app/fake-client.ts';
 import { ferretSummary } from '../../../support/app/ferret-view.ts';
+import { agendaAnswerId, answerSendId } from '@ferretry/core-asks/contract/v2';
+import { CONVERSATION_DEVICE_REPLIES_HOOK } from '../../../../contract/app-hooks.ts';
+import { MemoryAgendaOutboxBackend } from '../../../../../agenda/app/features/outbox/agenda-outbox.ts';
+import { AgendaAnswers } from '../../../../../agenda/app/lib/ask-answers.ts';
+import { AskStore } from '../../../../../agenda/app/lib/ask-store.ts';
+import { daemonId } from '../../../../../agenda/app/lib/machine.ts';
 
 ensureDom();
 
@@ -1267,5 +1273,131 @@ describe('the live event stream, as the screen wires it', () => {
     );
     expect(issue()).toContain('the daemon broke');
     expect(view.container.textContent).toContain('Still on screen.');
+  });
+
+  test('an answer on an agenda item, by the REAL Agenda outbox: one row under one id in every draw, from the press to the transcript', async () => {
+    const SAID = 'The owner answered ^A5 (Which bed first): done';
+    const id = answerSendId(agendaAnswerId('A5', 0));
+    // The clock of this suite's transcript.
+    const at = '2026-12-20T10:11:50.000Z';
+    let log = '[10:11:12] assistant/message: Which bed first?';
+    let sends: readonly object[] = [];
+    let messages: readonly object[] = [];
+    const client = daemon(() => log);
+    client.on(SENDS, () => ({ sends }));
+    client.on(QUEUE, () => ({ messages }));
+    const emit = withEvents(client);
+    let answered: ((value: unknown) => void) | undefined;
+    const machine = {
+      call: () =>
+        new Promise<unknown>(resolve => {
+          answered = resolve;
+        }),
+    };
+    const answers = new AgendaAnswers(
+      new AskStore(),
+      () => machine as never,
+      () => undefined,
+      {
+        backend: new MemoryAgendaOutboxBackend(),
+        locks: null,
+      },
+    );
+    const here = daemonId('alpha');
+    const hook = answers.replies.hookFor(here);
+    const view = await mount(
+      <WithAppHooks provided={{ [CONVERSATION_DEVICE_REPLIES_HOOK]: hook }} sync={() => synced.get(client)?.sync}>
+        <ConversationClientProvider client={client}>
+          <SyncedChatScreen client={client} params={{ ferret: 'shared' }} />
+        </ConversationClientProvider>
+      </WithAppHooks>,
+    );
+    views.push(view);
+    const shown = () => view.container.textContent ?? '';
+    await waitFor(() => shown().includes('Which bed first?'), 'the chat', shown);
+
+    /** The rows of the answer after each draw: how many, and under which ids. */
+    const rows = () =>
+      [...view.container.querySelectorAll('article')].filter(row =>
+        /Which bed first(?!\?)/u.test(row.textContent ?? ''),
+      );
+    const draws: string[] = [];
+    const see = () =>
+      void draws.push(
+        rows()
+          .map(row => row.getAttribute('data-send-id') ?? 'none')
+          .join(' '),
+      );
+    const observer = new MutationObserver(see);
+    observer.observe(view.container, { childList: true, subtree: true, characterData: true, attributes: true });
+    try {
+      const round = { etag: 'A5.v1', agenda: { rounds: [{ action: { type: 'got-it' } }] } };
+      const item = {
+        id: 'A5',
+        title: 'Which bed first',
+        type: 'agenda',
+        raisedBy: 'agent',
+        from: 'shared',
+        about: { kind: 'ferret', ref: 'shared' },
+      };
+      await runAsync(async () => {
+        const posted = await answers.reply(here, item as never, round as never, { type: 'got-it' });
+        posted.outcome.catch(() => undefined);
+      });
+      expect(rows().map(row => row.getAttribute('data-send-id'))).toEqual([id]);
+      expect(view.container.querySelector('[data-send-receipt="sending"]')).not.toBeNull();
+      // No card is here to draw it (this chat runs without Agenda's panel): the item and what was said, never the text the ferret gets.
+      expect(view.container.querySelector('[data-quiet-reply]')?.textContent).toBe('Which bed firstAnswered');
+      expect(shown()).not.toContain('The owner answered');
+
+      // The machine's own row is there before the answer to the POST; then the answer comes.
+      const record = {
+        v: 1,
+        sendId: id,
+        acceptedAt: at,
+        acceptedTurn: 1,
+        path: 'direct',
+        message: SAID,
+        attachmentIds: [],
+        senderKind: 'human',
+        fate: 'accepted',
+      };
+      const queued = {
+        v: 1,
+        id,
+        sender: 'human',
+        by: { kind: 'owner' },
+        text: SAID,
+        attachmentIds: [],
+        enqueuedAt: at,
+        state: 'queued',
+        stateAt: at,
+        revision: 1,
+      };
+      sends = [record];
+      messages = [queued];
+      const asked = client.callsTo(SENDS).length;
+      emit(QueueChanged.name, { ferret: 'shared', message: id, change: 'added' });
+      await waitFor(() => client.callsTo(SENDS).length > asked, 'the machine’s row to be read', shown);
+      await runAsync(async () => await clock.wait(30));
+      await runAsync(async () => void answered?.({ answered: true, told: 'shared' }));
+      expect(rows()).toHaveLength(1);
+
+      // It is typed: the transcript has it, and this device lets go.
+      const typedAt = '2026-12-20T10:12:01.000Z';
+      sends = [{ ...record, fate: 'delivered', fateAt: typedAt }];
+      messages = [{ ...queued, state: 'delivered', stateAt: typedAt, revision: 2 }];
+      log = `${log}\n[10:12:00] user/message: ${SAID}`;
+      await runAsync(async () => synced.get(client)?.publish());
+      emit(QueueChanged.name, { ferret: 'shared', message: id, change: 'moved' });
+      await waitFor(() => hook.entries('shared').length === 0, 'this device to let go of it', shown);
+      await runAsync(async () => await clock.wait(30));
+      expect(rows()).toHaveLength(1);
+      const from = draws.findIndex(draw => draw !== '');
+      expect(from).toBeGreaterThanOrEqual(0);
+      expect(draws.slice(from).filter(draw => draw.split(' ').length !== 1 || draw === '')).toEqual([]);
+    } finally {
+      observer.disconnect();
+    }
   });
 });

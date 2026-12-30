@@ -8,8 +8,10 @@ import {
   Button,
   type ClipboardWriter,
   type PasteKind,
+  SentValue,
   SignInLine,
   Spinner,
+  takenWords,
   useOneCode,
   type WindowOpener,
 } from '@ferretry/app/ui';
@@ -407,14 +409,15 @@ export function PlanPage({
   const field = useRef<KeyFieldHandle | null>(null);
   const back = BRING_BACK[have.id];
   const url = state.kind === 'open' || state.kind === 'checking' ? state.url : undefined;
+  const [filled, setFilled] = useState(false);
   const one = useOneCode({
     kind: back?.kind ?? 'code',
     link: url,
     read: () => field.current?.read() ?? '',
     clear: () => field.current?.clear(),
+    filled,
     send: onCode,
   });
-  const [filled, setFilled] = useState(false);
   const started = state.kind === 'open' || state.kind === 'checking' || state.kind === 'accepted';
   const wrong = problem !== undefined || (state.kind === 'open' && state.rejected);
   const checking = state.kind === 'checking' || one.sending;
@@ -439,7 +442,8 @@ export function PlanPage({
       page={`express.plan.${have.id}`}
       pose={wrong ? 'worried' : state.kind === 'accepted' ? 'cheer' : 'sit'}
       progress={progressAt(2)}
-      back={{ onClick: onBack, disabled: checking }}
+      // Lit while the answer is out too: a provider that does not answer never holds a person here. Back ends the sign-in.
+      back={{ onClick: onBack }}
       next={{ label: 'Next', disabled: state.kind !== 'accepted', onClick: onNext }}
     >
       <div className="fy-ex-stack">
@@ -453,36 +457,36 @@ export function PlanPage({
               {...(state.expiresAt === undefined ? {} : { expiresAt: state.expiresAt })}
             />
             <p className="fy-ex-small">{back.steps[1]}</p>
-            <div className="fy-ex-key-row" data-express-code-row="">
-              <KeyField
-                label={back.label}
-                placeholder={back.hint}
-                invalid={wrong}
-                busy={checking}
-                describedBy={said}
-                onKey={how => one.take(how)}
-                onFilled={setFilled}
-                handle={field}
+            {checking ? (
+              <SentValue
+                words={takenWords(have.name)}
+                late={`${have.name} has not answered yet. You can wait, or go Back and start over.`}
               />
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={!filled || checking}
-                busy={checking}
-                busyLabel="Checking…"
-                onClick={() => one.take('button')}
-                data-express-check=""
-              >
-                Check
-              </Button>
-            </div>
+            ) : (
+              <div className="fy-ex-key-row" data-express-code-row="">
+                <KeyField
+                  label={back.label}
+                  placeholder={back.hint}
+                  invalid={wrong}
+                  busy={false}
+                  describedBy={said}
+                  onKey={how => one.take(how)}
+                  onFilled={setFilled}
+                  handle={field}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={!filled}
+                  onClick={() => one.take('button')}
+                  data-express-check=""
+                >
+                  Check
+                </Button>
+              </div>
+            )}
             <div id={said} className="fy-ex-under" aria-live="polite">
-              {checking ? (
-                <p className="fy-ex-said">
-                  <Spinner size={18} />
-                  <span>Asking {have.name}…</span>
-                </p>
-              ) : one.said !== undefined ? (
+              {checking ? null : one.said !== undefined ? (
                 <Problem words={one.said} />
               ) : state.kind === 'open' && state.rejected && problem === undefined ? (
                 <Problem words={`${have.name} did not accept that. Open it again and copy all of the new code.`} />

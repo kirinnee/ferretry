@@ -673,12 +673,13 @@ export class NodeBrowserLoginRuntime implements BrowserLoginRuntime {
     await rm(file, { force: true });
   }
 
+  /** SIGINT, not SIGTERM: SIGTERM ends Chrome without writing what is younger than its last write (a sign-in cookie of a day among it); SIGINT is its orderly shutdown. */
   async terminateChrome(child: BrowserLoginChild): Promise<void> {
-    await this.terminate(child);
+    await this.terminate(child, 'SIGINT');
   }
 
   async terminateVnc(child: BrowserLoginChild): Promise<void> {
-    await this.terminate(child);
+    await this.terminate(child, 'SIGTERM');
   }
 
   now(): number {
@@ -691,12 +692,12 @@ export class NodeBrowserLoginRuntime implements BrowserLoginRuntime {
   }
 
   /**
-   * SIGTERM, a grace period, then SIGKILL — and no await after the kill.
+   * The first signal (Chrome's: SIGINT, the VNC server's: SIGTERM), a grace period, then SIGKILL — and no await after the kill.
    *
    * A killed child is gone whether or not this process gets to reap it, and awaiting its exit would
    * let one unreapable process hang every later `start` and `stop` behind the window's serial queue.
    */
-  private async terminate(child: BrowserLoginChild): Promise<void> {
+  private async terminate(child: BrowserLoginChild, first: 'SIGINT' | 'SIGTERM'): Promise<void> {
     let exited = false;
     void child.exited.then(
       () => {
@@ -706,7 +707,7 @@ export class NodeBrowserLoginRuntime implements BrowserLoginRuntime {
         exited = true;
       },
     );
-    child.kill('SIGTERM');
+    child.kill(first);
     const deadline = this.timing.now() + this.terminateGraceMs;
     while (!exited && this.timing.now() < deadline) await this.timing.sleep(this.timing.pollIntervalMs);
     if (!exited) child.kill('SIGKILL');

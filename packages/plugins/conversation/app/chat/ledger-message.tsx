@@ -39,7 +39,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button, browserClipboardWriter, type ClipboardWriter } from '@ferretry/app/ui';
 import { useInputModality } from '@ferretry/app/ui';
 import { UPLOAD_DEFERRED_COPY } from '../composer/attachments.ts';
-import { ownWordsOf, withOwnWords } from '@ferretry/core-asks/contract/v2';
+import { editOf, readOwnMessageFiles } from './own-message-files.ts';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { type LedgerBlockPlacement, ledgerPlacementCopy } from './ledger-placement.ts';
 import { clockOfInstant } from '@ferretry/app';
@@ -374,15 +374,20 @@ function useLedgerActions({
   const queueState = effectiveQueueState(record);
   const queueBacked = queueState === 'queued' || queueState === 'typing' || queueState === 'failed';
   const queueEditable = queueState === 'queued' && record.fate === 'accepted' && queueApi !== null;
+  const edit = queueEditable ? editOf(record.message, readOwnMessageFiles(record.message, record)) : undefined;
   // While a queued message's menu or editor is open the chat reads the queue on every tick, so what it offers is not stale.
   const watching = queueBacked && (menuOpen || editing);
   const watch = queueApi?.watch;
   useEffect(() => (watching ? watch?.() : undefined), [watching, watch]);
   const typed = record.typedNotSent === true && open;
   const settling = useStillSettling(Date.parse(record.acceptedAt), OPEN_SEND_SETTLE_MS, enabled && open && !typed);
+  // An answer on an item that only this device holds is no draft: nothing is offered but its words.
   // Held for a revive is kept deliberately; delivered and cancelled are done. Everything else can be taken back.
+  const reply = record.outbox?.reply === true;
   const actionable =
-    !queueBacked && (open || ((record.fate === 'timed_out' || record.fate === 'unaccounted') && record.held !== true));
+    !reply &&
+    !queueBacked &&
+    (open || ((record.fate === 'timed_out' || record.fate === 'unaccounted') && record.held !== true));
   // It will still go into the ferret: putting it away would hide a message that is sent all the same. Cancel takes it back.
   const stillGoes =
     (record.fate === 'accepted' || record.fate === 'queued') &&
@@ -391,7 +396,7 @@ function useLedgerActions({
     queueState !== 'failed' &&
     queueState !== 'unconfirmed';
   const showCopy = !delivered && body.length > 0;
-  const openRetry = open && !typed && !queueBacked && onRetry !== undefined && result !== 'accepted';
+  const openRetry = open && !reply && !typed && !queueBacked && onRetry !== undefined && result !== 'accepted';
   const unconfirmedRetry = unconfirmed && onRetry !== undefined && result !== 'accepted';
   const resendable = openRetry || unconfirmedRetry;
   const retryOnce = retryable && !queueBacked && onRetry !== undefined && result !== 'accepted';
@@ -436,11 +441,11 @@ function useLedgerActions({
 
   const saveEdit = async (): Promise<void> => {
     const text = draft.trim();
-    if (queueApi === null || text.length === 0 || actionHeld.current) return;
+    if (queueApi === null || edit === undefined || text.length === 0 || actionHeld.current) return;
     setBusy('edit');
     setNote(null);
     try {
-      const done = await runResendOnce(actionHeld, () => queueApi.edit(record, withOwnWords(record.message, text)));
+      const done = await runResendOnce(actionHeld, () => queueApi.edit(record, edit.saved(text)));
       if (done !== undefined) setNote({ kind: 'edit', result: done ? 'done' : 'error' });
       if (done === true) setEditing(false);
     } catch (error) {
@@ -503,26 +508,26 @@ function useLedgerActions({
         icon: <RotateCw aria-hidden="true" size={16} />,
         onSelect: () => setConfirming(true),
       });
+    // Several messages in one have no Edit: no single box can hold their words.
+    if (edit !== undefined)
+      items.push({
+        key: 'edit',
+        label: 'Edit',
+        hint: 'Change the words before they are typed in',
+        icon: <Pencil aria-hidden="true" size={16} />,
+        onSelect: () => {
+          setDraft(edit.words);
+          setEditing(true);
+        },
+      });
     if (queueEditable)
-      items.push(
-        {
-          key: 'edit',
-          label: 'Edit',
-          hint: 'Change the words before they are typed in',
-          icon: <Pencil aria-hidden="true" size={16} />,
-          onSelect: () => {
-            setDraft(ownWordsOf(record.message));
-            setEditing(true);
-          },
-        },
-        {
-          key: 'cancel',
-          label: 'Cancel',
-          hint: 'Take it back before it is typed in',
-          icon: <Ban aria-hidden="true" size={16} />,
-          onSelect: stay(() => void act('cancel', () => queueApi.cancel(record))),
-        },
-      );
+      items.push({
+        key: 'cancel',
+        label: 'Cancel',
+        hint: 'Take it back before it is typed in',
+        icon: <Ban aria-hidden="true" size={16} />,
+        onSelect: stay(() => void act('cancel', () => queueApi.cancel(record))),
+      });
     if (actionable && onCancel !== undefined)
       items.push({
         key: 'cancel',
@@ -547,7 +552,7 @@ function useLedgerActions({
         separatorBefore: items.length > 0,
         onSelect: () => onCollapse(record, false),
       });
-    if (onDismiss !== undefined && !delivered && !stillGoes)
+    if (onDismiss !== undefined && !delivered && !stillGoes && !reply)
       items.push({
         key: 'dismiss',
         label: 'Dismiss',
@@ -601,7 +606,7 @@ function useLedgerActions({
           {UNBOUND_SEND_COPY}
         </p>
       ) : null}
-      {editing && queueEditable ? (
+      {editing && edit !== undefined ? (
         <div className="mx-panel mb-2" data-ledger-edit="">
           <Textarea
             aria-label="Edit message"

@@ -52,7 +52,7 @@ export function useSayWaiting(key: string, waits: boolean): void {
 }
 
 /** Whether something unsent waits in the box of this key. */
-export const useWordsWait = (key: string): boolean =>
+const useWordsWait = (key: string): boolean =>
   useSyncExternalStore(
     subscribe,
     () => waiting.has(key),

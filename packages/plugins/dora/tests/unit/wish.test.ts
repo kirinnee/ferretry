@@ -293,6 +293,9 @@ test('what was archived meanwhile still counts: the part of it, and the other ta
   expect(before.spend?.usdMicros).toBe(3_000_000);
   expect(before.notPlaced?.usdMicros).toBe(1_000_000);
   expect(await read({ ...world, gone: ['F2', 'F3'] })).toEqual(before);
+  expect((await read({ ...world, unread: 1 })).notes).toContain(
+    'Some tasks that belong to it can no longer be read, so time and cost can be wrong.',
+  );
 });
 
 test('a wish that has its yes is read once, two looks at one moment are one read, and one that runs is read again', async () => {

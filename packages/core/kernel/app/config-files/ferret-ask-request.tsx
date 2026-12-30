@@ -8,6 +8,8 @@
  *   that moved, the machine changes nothing and the card reads again.
  * - THE RESTART IS THE PERSON'S. An allowed plugin starts with the next restart, so the same card then offers it, and Later.
  * - AN ASK THAT LEFT BY ITSELF says why on the card that still shows it.
+ * - AFTER A YES the card says "Changed" with Undo for the seconds the daemon says are left (it holds the deadline and the earlier text; this
+ *   page only draws the count). What can blind the app goes back by itself unless Keep is pressed; an Undo that allows more asks for the passkey.
  */
 import {
   type BackgroundViewProps,
@@ -19,9 +21,15 @@ import {
 } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { RESTART_AND_FERRETS } from '@ferretry/std';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
-import { changeWords, type FerretAskView, FerretAsksChanged, FerretAsksViewSchema } from '../../contract/index.ts';
+import {
+  changeWords,
+  type FerretAskView,
+  FerretAsksChanged,
+  FerretAsksViewSchema,
+  FerretUndoAnswerSchema,
+} from '../../contract/index.ts';
 import { type KernelClient, reasonOf } from '../lib/client.ts';
 import { purposeOf } from '../plugins/lib/purposes.ts';
 import { restartRefusal, titleList } from '../plugins/lib/switch.ts';
@@ -46,11 +54,15 @@ const titlesOf = (plugins: readonly AskedPlugin[]): string =>
 const ferretAskAct = (ask: FerretAskView): string =>
   ask.plugins !== undefined ? `Turn ${ask.to ?? 'on'} ${titlesOf(asked(ask))}` : changeWords(ask.names ?? []);
 
-/** The question over the card: "Turn on Board?", "Change Limits for ferrets?", or the restart it still takes. */
+/** The question over the card: "Turn on Board?", "Change Limits for ferrets?", or the restart it still takes; after a yes, what was changed. */
 export const ferretAskTitle = (ask: FerretAskView): string =>
-  ask.phase === 'restart'
-    ? `Restart to ${ask.to === 'on' ? 'start' : 'stop'} ${titlesOf(asked(ask))}?`
-    : `${ferretAskAct(ask)}?`;
+  ask.phase === 'gone' && ask.undo !== undefined
+    ? ask.plugins === undefined
+      ? `Changed ${titleList(ask.names ?? [], same)}`
+      : `Turned ${ask.to ?? 'on'} ${titlesOf(ask.plugins)}`
+    : ask.phase === 'restart'
+      ? `Restart to ${ask.to === 'on' ? 'start' : 'stop'} ${titlesOf(asked(ask))}?`
+      : `${ferretAskAct(ask)}?`;
 
 const StepUpBodySchema = z.looseObject({
   code: z.literal('grant_step_up_required'),
@@ -71,6 +83,173 @@ async function send(client: KernelClient, ask: FerretAskView, answer: 'yes' | 'n
     const subject = demand.data.demand?.subject;
     return { kind: 'step-up', ...(subject === undefined ? {} : { subject }) };
   }
+}
+
+type Pressed =
+  | { readonly kind: 'done'; readonly says: string }
+  | { readonly kind: 'step-up'; readonly subject?: string }
+  | { readonly kind: 'failed'; readonly sentence: string };
+
+/** The press of Undo or Keep on a change that was allowed. */
+async function sendUndo(
+  client: KernelClient,
+  ask: FerretAskView,
+  etag: string,
+  answer: 'undo' | 'keep',
+): Promise<Pressed> {
+  try {
+    const said = await client.call('POST /v1/config/asks/undo', { body: { id: ask.id, etag, answer } });
+    const parsed = FerretUndoAnswerSchema.safeParse(said);
+    return { kind: 'done', says: parsed.success ? parsed.data.says : 'Done.' };
+  } catch (cause) {
+    const demand = StepUpBodySchema.safeParse((cause as { readonly body?: unknown } | null)?.body);
+    if (!demand.success) return { kind: 'failed', sentence: reasonOf(cause) };
+    const subject = demand.data.demand?.subject;
+    return { kind: 'step-up', ...(subject === undefined ? {} : { subject }) };
+  }
+}
+
+/** The page's own count of the seconds the daemon said were left when it sent this: it only draws, the daemon ends it. */
+function useSecondsLeft(leftMs: number, onOut: () => void): number {
+  const [now, setNow] = useState(() => Date.now());
+  const endsAt = useMemo(() => Date.now() + leftMs, [leftMs]);
+  const out = useRef(onOut);
+  out.current = onOut;
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, []);
+  const left = Math.min(leftMs, Math.max(0, endsAt - now));
+  const over = left === 0;
+  useEffect(() => {
+    // Out on this page: the daemon is asked what became of it (it may need a moment more, so it is asked again).
+    if (!over) return;
+    out.current();
+    const again = setInterval(() => out.current(), 1_000);
+    return () => clearInterval(again);
+  }, [over]);
+  return Math.ceil(left / 1000);
+}
+
+/** The seconds in which what was allowed can be taken back, and the presses; nothing when there is nothing to take back. */
+function UndoLine(props: {
+  readonly client: KernelClient;
+  readonly ask: FerretAskView;
+  /** The line as the machine last drew it: kept while a press is on its way, though the machine has read its list again since. */
+  readonly undo: NonNullable<FerretAskView['undo']> | undefined;
+  readonly pressing: Doing;
+  readonly setPressing: (next: Doing) => void;
+  readonly askPasskey?: AskPasskey;
+  readonly onDone: () => void;
+  readonly onRefresh: () => void;
+}) {
+  return props.undo === undefined ? null : <UndoLineLive {...props} undo={props.undo} />;
+}
+
+function UndoLineLive({
+  client,
+  ask,
+  askPasskey,
+  onDone,
+  onRefresh,
+  undo,
+  pressing: doing,
+  setPressing: setDoing,
+}: {
+  readonly client: KernelClient;
+  readonly ask: FerretAskView;
+  readonly pressing: Doing;
+  readonly setPressing: (next: Doing) => void;
+  readonly askPasskey?: AskPasskey;
+  readonly onDone: () => void;
+  readonly onRefresh: () => void;
+  readonly undo: NonNullable<FerretAskView['undo']>;
+}) {
+  const seconds = useSecondsLeft(undo.leftMs, onRefresh);
+  const press = async (answer: 'undo' | 'keep'): Promise<void> => {
+    setDoing({ status: 'busy', act: 'yes' });
+    let sent = await sendUndo(client, ask, undo.etag, answer);
+    if (sent.kind === 'step-up') {
+      if (askPasskey === undefined || !(await askPasskey('put it back', sent.subject))) {
+        setDoing({ status: 'failed', sentence: NOT_CONFIRMED });
+        return onRefresh();
+      }
+      sent = await sendUndo(client, ask, undo.etag, answer);
+    }
+    if (sent.kind === 'done') {
+      setDoing({ status: 'done', says: sent.says });
+      return onDone();
+    }
+    setDoing({ status: 'failed', sentence: sent.kind === 'failed' ? sent.sentence : NOT_CONFIRMED });
+    onRefresh();
+  };
+  if (doing.status === 'done')
+    return (
+      <p className="m-0 break-words text-ui font-semibold leading-base text-fg" role="status" data-ferret-undo-done="">
+        {doing.says}
+      </p>
+    );
+  const busy = doing.status === 'busy';
+  const says =
+    doing.status === 'failed' ? (
+      <span role="alert" className="min-w-0 break-words text-cell leading-base text-err" data-ferret-ask-failed="">
+        {doing.sentence}
+      </span>
+    ) : null;
+  // The machine has ended the Undo (its seconds are out and nothing holds it): what the press said stands alone, without buttons that cannot work.
+  if (ask.undo === undefined && says !== null)
+    return (
+      <p className="m-0 break-words text-ui leading-base text-fg" data-ferret-undo-over="">
+        {says}
+      </p>
+    );
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-ferret-undo={undo.kind}>
+      <p className="m-0 break-words text-ui font-semibold leading-base text-fg" data-ferret-undo-line="">
+        {seconds === 0
+          ? busy
+            ? 'Putting it back: waiting for your passkey.'
+            : 'Changed. The time to take it back is over.'
+          : undo.kind === 'return'
+            ? `Changed. How the app looks goes back by itself in ${String(seconds)} s unless you keep it.`
+            : `Changed. You can undo it for ${String(seconds)} s.`}
+      </p>
+      <p className="m-0 break-words text-cell leading-base text-fg-muted" data-ferret-undo-words="">
+        {undo.words}
+      </p>
+      <RequestButtons says={says}>
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          {undo.kind === 'return' ? (
+            <Button
+              type="button"
+              variant="primary"
+              className="min-h-[44px]"
+              data-ferret-undo-keep=""
+              disabled={busy}
+              onClick={() => void press('keep')}
+            >
+              Keep
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            className="min-h-[44px]"
+            data-ferret-undo-press=""
+            disabled={busy}
+            onClick={() => void press('undo')}
+          >
+            {busy
+              ? 'Putting back…'
+              : undo.passkey
+                ? 'Undo (asks for your passkey)'
+                : undo.kind === 'return'
+                  ? 'Undo now'
+                  : 'Undo'}
+          </Button>
+        </span>
+      </RequestButtons>
+    </div>
+  );
 }
 
 /** Longer than this, or on several lines, a value stands in a frame of its own. */
@@ -219,6 +398,12 @@ export function FerretAskCard({
   readonly onRefresh: () => void;
 }) {
   const [doing, setDoing] = useState<Doing>({ status: 'idle' });
+  // A press of Undo or Keep, and the line it is about, live here: the machine's list is read again meanwhile (a passkey takes its time), and
+  // the line must stay under the press, and say how it ended, however the list moved.
+  const [pressing, setPressing] = useState<Doing>({ status: 'idle' });
+  const seen = useRef(ask.undo);
+  if (ask.undo !== undefined) seen.current = ask.undo;
+  const undo = ask.undo ?? (pressing.status === 'idle' ? undefined : seen.current);
   const busy = doing.status === 'busy';
   const failed = (sentence: string): void => {
     setDoing({ status: 'failed', sentence });
@@ -232,11 +417,7 @@ export function FerretAskCard({
       sent = await send(client, ask, 'yes');
     }
     if (sent.kind !== 'done') return failed(sent.kind === 'failed' ? sent.sentence : NOT_CONFIRMED);
-    if (ask.files !== undefined) {
-      setDoing({ status: 'done', says: 'Allowed. The settings are changed.' });
-      return onDone();
-    }
-    // The same card goes on with the restart it takes (or leaves, when it takes none): the machine's list says which.
+    // The same card goes on: with the Undo line, the restart it takes, or what became of it. The machine's list says which.
     setDoing({ status: 'idle' });
     onRefresh();
   };
@@ -258,12 +439,28 @@ export function FerretAskCard({
     }
   };
   // Decided on another device, or gone by itself: said here for a moment, then the window goes its way (never over a newer request).
-  const over = ask.phase === 'gone' && doing.status === 'idle';
+  const taking = ask.phase === 'gone' && undo !== undefined && doing.status === 'idle';
+  const over = ask.phase === 'gone' && undo === undefined && doing.status === 'idle';
   useEffect(() => {
     if (over) onDone();
   }, [over, onDone]);
   const left = ask.phase === 'gone' ? (ask.says ?? 'This was decided already.') : undefined;
   const ended = doing.status === 'done' ? doing.says : left;
+  if (taking)
+    return (
+      <section className="flex min-w-0 flex-col gap-3" data-ferret-ask={ask.id} data-ferret-ask-phase="changed">
+        <UndoLine
+          client={client}
+          ask={ask}
+          undo={undo}
+          pressing={pressing}
+          setPressing={setPressing}
+          {...(askPasskey === undefined ? {} : { askPasskey })}
+          onDone={onDone}
+          onRefresh={onRefresh}
+        />
+      </section>
+    );
   if (ended !== undefined)
     return (
       <p
@@ -283,6 +480,16 @@ export function FerretAskCard({
   if (ask.phase === 'restart')
     return (
       <section className="flex min-w-0 flex-col gap-3" data-ferret-ask={ask.id} data-ferret-ask-phase="restart">
+        <UndoLine
+          client={client}
+          ask={ask}
+          undo={undo}
+          pressing={pressing}
+          setPressing={setPressing}
+          {...(askPasskey === undefined ? {} : { askPasskey })}
+          onDone={onDone}
+          onRefresh={onRefresh}
+        />
         <p className="m-0 break-words text-ui leading-base text-fg">
           Allowed. {titlesOf(pluginsOf(ask))} {pluginsOf(ask).length === 1 ? 'turns' : 'turn'} {ask.to} when this
           machine’s Ferretry restarts.
@@ -369,8 +576,9 @@ const REASON_STAYS_MS = 8_000;
 function ferretAskCard(client: KernelClient, ask: FerretAskView, askPasskey?: AskPasskey): RequestCard {
   return {
     key: `ferret-ask:${ask.id}`,
-    // Allowed: its item has ended, only the restart is left to say.
-    ...(ask.ask === undefined || ask.phase !== 'open' ? {} : { ask: ask.ask }),
+    // Allowed: its item has ended, only the restart is left to say, and the seconds of the Undo: they keep the card where the yes was pressed.
+    ...(ask.ask === undefined || (ask.phase !== 'open' && ask.undo === undefined) ? {} : { ask: ask.ask }),
+    ...(ask.undo === undefined ? {} : { afterwards: true as const }),
     pending: ask.phase !== 'gone',
     // No field, no value, no code: it may be drawn whole anywhere.
     anywhere: true,
@@ -378,7 +586,7 @@ function ferretAskCard(client: KernelClient, ask: FerretAskView, askPasskey?: As
     version: ask.etag,
     raisedAt: ask.raisedAt,
     title: ferretAskTitle(ask),
-    leaveAfterMs: ask.phase === 'gone' ? REASON_STAYS_MS : DECIDED_STAYS_MS,
+    leaveAfterMs: ask.phase === 'gone' ? Math.max(REASON_STAYS_MS, (ask.undo?.leftMs ?? 0) + 2_000) : DECIDED_STAYS_MS,
     render: ({ onDone, onRefresh }) => (
       <FerretAskCard
         client={client}

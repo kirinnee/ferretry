@@ -16,6 +16,8 @@ export function wordsOf(state: AntigravitySignIn): string {
       return state.lastCode === 'rejected'
         ? 'Antigravity did not take that code. Open the page again and paste the whole code it shows.'
         : 'Open Google’s sign-in page, sign in, then copy the code it shows and paste it here.';
+    case 'confirming':
+      return 'Antigravity has your code.';
     case 'signed-in':
       return SIGNED_IN_WORDS;
     case 'failed':
