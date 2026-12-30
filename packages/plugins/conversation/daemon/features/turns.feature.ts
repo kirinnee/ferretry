@@ -28,6 +28,8 @@ export default {
     // The round that ends is announced to whoever takes `turn.ended`; Ferrets' own phase is what the daemon can see.
     const boundaries = new TurnBoundaries(
       boundary => {
+        // Who judges a round acts on this moment, so the log says when each one was told.
+        kernel.log.info('conversation.turn_ended', { ferret: boundary.ferret, outcome: boundary.outcome });
         hooks.observe(TurnEnded, {
           ferret: parseSessionId(boundary.ferret),
           turn: boundary.turn,
