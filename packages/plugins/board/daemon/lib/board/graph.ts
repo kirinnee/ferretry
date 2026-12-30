@@ -205,3 +205,12 @@ export const parentLoop = (index: BoardIndex, task: TaskId, parent: TaskRef): bo
   }
   return false;
 };
+
+/** Whether the write that left `task` as it is put a wait on another task on it: a `depended` event, or its creation, with nothing newer. */
+export const beganToWait = (task: Task): boolean => {
+  const at = task.history.at(-1)?.at;
+  return (
+    task.dependsOn.length > 0 &&
+    task.history.some(event => event.at === at && (event.type === 'depended' || event.type === 'created'))
+  );
+};
