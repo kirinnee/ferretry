@@ -862,3 +862,12 @@ describe('a reply to an item leaves no part of a masked value in the list row', 
     expect(index.query().conversations[0]?.row.preview).toBe('use for the tap');
   });
 });
+
+describe('the scrub the index hands to the preview', () => {
+  test('is the one its rows are made with, and none at all when no vault is wired', async () => {
+    const { index } = setup();
+    expect(await index.scrubbed(scrub => scrub(`a ${VALUES.DEPLOY_KEY} b`))).toBe('a [redacted:DEPLOY_KEY] b');
+    const bare = setup({ scrubbing: 'none' });
+    expect(await bare.index.scrubbed(scrub => scrub(`a ${VALUES.DEPLOY_KEY} b`))).toBe(`a ${VALUES.DEPLOY_KEY} b`);
+  });
+});

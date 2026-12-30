@@ -9,6 +9,7 @@ import {
   looksLikeCredential,
   maskText,
   type ScrubText,
+  scrubbedLine,
   scrubShown,
 } from '../../../daemon/links/lib/conversation-title.ts';
 
@@ -357,6 +358,10 @@ describe('a credential named in a sentence or a URL is masked (review SEC 1)', (
 
   test('only the value goes: the words around it stay as the owner wrote them', () => {
     expect(scrubShown('set API_KEY = q8w7e6r5t4 then deploy', NO_VAULT)).toBe('set API_KEY = then deploy');
+    // The same line for a place that cuts elsewhere: masked from the whole, then one line, then the cut; nothing left is nothing.
+    expect(scrubbedLine('one  two\nthree', NO_VAULT, 8)).toBe('one two…');
+    expect(scrubbedLine('one  two\nthree', NO_VAULT, 280)).toBe('one two three');
+    expect(scrubbedLine(' \n ', NO_VAULT, 280)).toBeUndefined();
     expect(scrubShown('Mot de passe: déjà vu', NO_VAULT)).toBe('Mot de passe: déjà vu');
   });
 
