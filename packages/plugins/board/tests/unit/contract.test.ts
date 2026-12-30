@@ -42,7 +42,7 @@ describe('board wire schemas', () => {
   });
   test('the config defaults the GitHub watch on', () => {
     expect(BoardConfigSchema.parse({})).toEqual({
-      github: { watch: true },
+      github: { watch: true, takeWithinMinutes: 10 },
       projectRoots: ['~/Workspace', '~/.config'],
       work: DEFAULT_WORK_CONFIG,
     });

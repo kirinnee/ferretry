@@ -76,6 +76,7 @@ import {
   DECISION_ACTION_SLOT,
   HeldLinesFileSchema,
   LeadNewsFileSchema,
+  PullNoticesFileSchema,
   TaskWorkStarted,
 } from './contract/index.ts';
 import { DEFAULT_ON } from './contract/default-on-file.ts';
@@ -112,6 +113,16 @@ const LEAD_NEWS = defineState({
   format: 1,
   schema: LeadNewsFileSchema,
 });
+/** What is true of pull requests and waits for a ferret to take it. */
+const PULL_NOTICES = defineState({
+  name: 'pull-notices',
+  path: 'pull-notices.json',
+  store: 'json',
+  onDamaged: { narrower: 'no notice is kept; the next look at GitHub finds again what is true' },
+  maxBytes: 4 * 1024 * 1024,
+  format: 1,
+  schema: PullNoticesFileSchema,
+});
 /** How far the board has read Asks' answers (an answer committed while the board was off is owed). */
 const ANSWERS = defineState({
   name: 'answers',
@@ -140,6 +151,7 @@ const BOARD_CONFIG = defineConfig({
   loosens: (before, after) => workLoosenings(before?.work, after.work),
   names: {
     'github.watch': 'Tasks follow their pull requests on GitHub',
+    'github.takeWithinMinutes': 'Minutes a ferret has to say that it took a notice about a pull request',
     'work.capacity.machine.maxRunning': 'Most ferrets the board runs at the same time',
     'work.capacity.machine.usdPerDay': 'Most the board may spend in a day, in dollars (not set: no limit)',
     'work.capacity.defaultProject.maxRunning': 'Most ferrets at the same time in each project',
@@ -280,6 +292,25 @@ export default definePlugin({
         noStore: true,
         audit: read,
         guard: taskText,
+      }),
+      // What is true of pull requests and waits for the caller (`fy notice ls`).
+      route('GET /v1/board/notices', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
+      // "I have it", or "I wait on purpose" (`fy notice take`, `fy notice wait`): it moves no task.
+      route('POST /v1/board/notices/take', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { skip: 'who took a notice, and when, stands in the notice' },
+        guard: taskText,
+        naturallyIdempotent: 'a take of what is taken only sets its end again',
       }),
       ...taskRoute('GET /v1/board/tasks', {
         minimum: 'operator',
@@ -778,6 +809,25 @@ export default definePlugin({
           { withPlugin: 'topics', flag: '--topic <ask>', help: 'only the tasks of this topic (T12)' },
           { flag: '--before <cursor>', help: 'the page after the one that named this cursor' },
           { flag: '--limit <n>', help: 'entries a page holds, 1 to 50 (default 25)' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+        ],
+      }),
+      verb('notice ls', {
+        summary: 'pull requests that wait for you or for a ferret below you, each with its number',
+        args: [],
+        options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
+      }),
+      verb('notice take', {
+        summary: 'say that you have what these notices tell you; what is still true an hour later is open again',
+        args: [{ name: 'number', help: 'the number of the notice (41), or several', variadic: true }],
+        options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
+      }),
+      verb('notice wait', {
+        summary: 'say that you wait on purpose, for how long and why',
+        args: [{ name: 'number', help: 'the number of the notice (41), or several', variadic: true }],
+        options: [
+          { flag: '--until <time>', help: 'how long from now: 30m, 2h (at most 24h)' },
+          { flag: '--why <text>', help: 'what you wait for' },
           { flag: '--json', help: 'print the daemon response as JSON' },
         ],
       }),
@@ -1424,6 +1474,7 @@ export default definePlugin({
       SWEEP,
       HELD_LINES,
       LEAD_NEWS,
+      PULL_NOTICES,
       ANSWERS,
       REVIEWS,
       LOOPS,
