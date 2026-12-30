@@ -250,10 +250,12 @@ export const OUTCOME_REASONS: readonly CloseReason[] = ['approved', 'refused', '
 export const CloseInputSchema = z.strictObject({
   reason: CloseReasonSchema,
   note: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
-  /** Closed because its ferret was stopped, with all it had: nobody judged this one, so a question of another ferret that stands with it asks again. */
-  withItsFerret: z.literal(true).optional(),
 });
-export type CloseInput = z.infer<typeof CloseInputSchema>;
+/**
+ * `withItsFerret`: closed because its ferret was stopped, with all it had. Nobody judged this one, so a question of another ferret that stands with it asks
+ * again. Only a part of the daemon says it: it is no field of the schema, so no request can.
+ */
+export type CloseInput = z.infer<typeof CloseInputSchema> & { readonly withItsFerret?: true };
 
 /** Snooze needs a future instant; unsnooze is `until: null`. */
 export const SnoozeInputSchema = z.strictObject({ until: InstantSchema.nullable() });

@@ -784,7 +784,8 @@ export class AsksService {
     meta: RequestMeta,
     only: { readonly revision: number; readonly state: { consumed: boolean } } | undefined,
   ): Promise<unknown> {
-    const closing = CloseInputSchema.parse(input);
+    const { withItsFerret, ...words } = input;
+    const closing = CloseInputSchema.parse(words);
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'close');
     return await this.#act(
@@ -872,7 +873,7 @@ export class AsksService {
             changes: [mark(row.id)],
             outbox,
             result: { consumed: true },
-            ...(closing.withItsFerret === undefined ? {} : { withItsFerret: true }),
+            ...(withItsFerret === undefined ? {} : { withItsFerret }),
           };
         },
       },
