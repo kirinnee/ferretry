@@ -3,11 +3,13 @@ import { ChevronDown } from 'lucide-react';
 import { UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
 import { daemonTitle } from '../daemons/daemon-list.ts';
 import { useOptionalRouter } from '../router/router.tsx';
+import { ActionButton } from '../ui/action-button.tsx';
 import { browserClipboardWriter, CopyButton } from '../ui/copy-button.tsx';
 import { Button } from '../ui/primitives.tsx';
 import { useBanner } from './banner-queue.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { routeDaemon } from './nav-targets.ts';
+import { reloadForNewest } from './newer-app.ts';
 import { useOverlayDaemon } from './overlay-layers.tsx';
 import { type RequestKind, useRegisterRequestKind } from './request-kinds.ts';
 import { useTellsOfUpdate } from './update-away.ts';
@@ -19,8 +21,6 @@ import {
   useUpdateDoor,
 } from './update-now.tsx';
 import './behind-bar.css';
-
-const reload = (): void => window.location.reload();
 
 interface RowProps {
   /** Few enough for two short rows beside the button on a phone: the line stands on every page. */
@@ -118,9 +118,9 @@ function AppBehind({ why }: { readonly why: ReactNode }) {
   return (
     <Row
       act={
-        <Button onClick={reload} variant="primary">
+        <ActionButton onAction={() => reloadForNewest()} variant="primary">
           Reload
-        </Button>
+        </ActionButton>
       }
       isOpen={isOpen}
       more={why}

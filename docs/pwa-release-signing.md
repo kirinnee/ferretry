@@ -47,6 +47,8 @@ and what to do when something goes wrong.
   of the last answered check (`checkedAt`, any answer but "unreachable") in its one IndexedDB record, so a phone on a
   slow-but-connected network pays up to 2.5 seconds on the first open after a while, not on every open. The price:
   a release published within 10 minutes of the last answered check is shown by the second reload, not the first.
+  The **Reload** button of the line "Some parts are closed until you reload." does not pay that price: it has the worker check and
+  install first, waits up to **10 seconds** (`NEWEST_WAIT_MS`), then loads the page in any case.
   Like everything else in that record the time can be written by any page on the origin, which can only shorten or
   lengthen a wait — never change what is trusted — and a missing, unreadable or future-dated time counts as "due".
   **A failed check is remembered briefly, and a slow link skips the wait.** Two more fields sit in that record, in the

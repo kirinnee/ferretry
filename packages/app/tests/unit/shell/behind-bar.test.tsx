@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
 import type { TransportRequest } from '../../../src/client/transport.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
@@ -163,6 +163,47 @@ describe('one part of a computer is closed', () => {
     expect(bar()?.dataset.behindBar).toBe('reload');
     expect(bar()?.textContent).toContain('Some parts are closed until you reload.');
     expect(transport.paths().filter(path => path.endsWith('/v1/update-door'))).toEqual([]);
+  });
+
+  test('Reload has the worker fetch the new app first: busy meanwhile, a second press asks nothing more, then one load', async () => {
+    const asked: { readonly type: unknown; readonly port: MessagePort }[] = [];
+    const before = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        controller: {},
+        ready: new Promise(() => undefined),
+        getRegistration: async () => ({
+          active: {
+            postMessage: (message: { type: unknown }, [port]: [MessagePort]) =>
+              void asked.push({ type: message.type, port }),
+          },
+        }),
+      },
+    });
+    const loads = spyOn(window.location, 'reload').mockImplementation(() => undefined);
+    try {
+      await open({ accounts: { contract: 'newer' } }, { app: 1, daemon: 2 });
+      const found = [...must(bar(), 'the line').querySelectorAll('button')].find(b => b.textContent === 'Reload');
+      const button = must(found, 'the button');
+      await interact(() => button.click());
+      await settle();
+      await interact(() => button.click());
+      await settle();
+      expect(asked.map(one => one.type)).toEqual(['fy-release-check']);
+      expect(button.getAttribute('aria-busy')).toBe('true');
+      expect(loads).not.toHaveBeenCalled();
+      const heard = Promise.withResolvers<void>();
+      loads.mockImplementation(() => heard.resolve());
+      asked[0]?.port.postMessage({ type: 'fy-release-outcome', outcome: { status: 'updated' } });
+      await interact(() => heard.promise);
+      expect(loads).toHaveBeenCalledTimes(1);
+      asked[0]?.port.close();
+    } finally {
+      loads.mockRestore();
+      if (before === undefined) Reflect.deleteProperty(navigator, 'serviceWorker');
+      else Object.defineProperty(navigator, 'serviceWorker', before);
+    }
   });
 
   test('nothing is closed, a part is only switched off, or everything is closed (that is a page of its own): no line', async () => {
