@@ -13,11 +13,23 @@ let rig: AsksRig;
 let topics: TopicsService;
 let call: ReturnType<typeof routeDispatcher>;
 let maskFails = false;
+let kindFails = false;
 
 beforeAll(async () => {
   rig = await asksRig({ now: NOW });
+  const store = rig.store();
   topics = new TopicsService({
-    store: rig.store(),
+    store: new Proxy(store, {
+      get(target, key) {
+        const value: unknown = Reflect.get(target, key, target);
+        if (typeof value !== 'function') return value;
+        return async (...args: readonly [{ readonly sql?: string }]) => {
+          if (kindFails && key === 'rows' && args[0].sql?.startsWith('SELECT (NOT CASE') === true)
+            throw new Error('the kind cannot be read');
+          return await (value.apply(target, args) as Promise<unknown>);
+        };
+      },
+    }),
     asks: rig.service(),
     clock: { now: NOW },
     publish: { changed: () => undefined },
@@ -53,8 +65,8 @@ const nextWord = (): string => {
   words += 1;
   return `${String.fromCodePoint(97 + (words % 26))}${String.fromCodePoint(97 + Math.floor(words / 26))}rond`;
 };
-const add = async (who: object, item: Item, extra: object = {}, requestId = crypto.randomUUID()) => {
-  const made = await call({
+const post = async (who: object, item: Item, extra: object = {}, requestId = crypto.randomUUID()) =>
+  await call({
     method: 'POST',
     path: '/v1/agendas',
     headers: { ...who, 'x-fy-request-id': requestId } as never,
@@ -88,6 +100,9 @@ const add = async (who: object, item: Item, extra: object = {}, requestId = cryp
       ...extra,
     }),
   });
+
+const add = async (who: object, item: Item, extra: object = {}, requestId = crypto.randomUUID()) => {
+  const made = await post(who, item, extra, requestId);
   expect([item.title, made.status, made.status === 200 ? '' : JSON.stringify(made.body)]).toEqual([
     item.title,
     200,
@@ -126,31 +141,39 @@ describe('the answer to a new item', () => {
     });
   });
 
-  test('says nothing after --new, to the owner, to a ferret in no project, or when nothing else is open', async () => {
+  test('says it after --new too, and nothing to the owner, to a ferret in no project, or when nothing else is open', async () => {
     await add(agentIn('amber-yard'), { title: 'Gate that squeaks' });
     expect((await add(agentIn('birch-yard'), { title: 'Water barrel' })).beside?.count).toBe(1);
-    expect((await add(agentIn('birch-yard'), { title: 'Compost heap' }, { newItem: { reason: 'x' } })).beside).toBe(
-      undefined,
-    );
+    // A ferret that was refused for the very item it could join has no other way on than --new.
+    expect(
+      (await add(agentIn('birch-yard'), { title: 'Gate squeaks' }, { newItem: { reason: 'the same' } })).beside,
+    ).toMatchObject({
+      count: 1,
+      items: [{ title: 'Gate that squeaks' }],
+    });
     expect((await add(human, { title: 'Garden chairs' })).beside).toBeUndefined();
     expect((await add(agentIn('fern-none'), { title: 'Paint for the bench' })).beside).toBeUndefined();
     expect((await add(agentIn('elm-attic'), { title: 'Boxes on the stairs' })).beside).toBeUndefined();
   });
 
-  test('a question stands beside questions, and one that only tells beside those that only tell', async () => {
+  test('a question stands beside questions alone, and one that only tells beside both', async () => {
     const told = await add(agentIn('amber-forge'), { title: 'Stones were turned', tells: true });
     const asked = await add(agentIn('birch-forge'), { title: 'Wheel in the brook' });
     expect(asked.beside).toBeUndefined();
     const ids = (made: { beside?: OpenBeside }) => made.beside?.items.map(each => each.id);
     expect(ids(await add(agentIn('cedar-forge'), { title: 'Flour sacks' }))).toEqual([asked.id]);
-    expect(ids(await add(agentIn('cedar-forge'), { title: 'Sieve was mended', tells: true }))).toEqual([told.id]);
+    expect(ids(await add(agentIn('cedar-forge'), { title: 'Sieve was mended', tells: true }))?.toSorted()).toEqual(
+      [asked.id, told.id].toSorted(),
+    );
   });
 
   test('a to-do of one step asks for something, though it is stored with a Got it', async () => {
     const key = await add(agentIn('amber-lock'), { title: 'Key into the box', steps: ['Put the key into the box'] });
     const next = await add(agentIn('birch-lock'), { title: 'Lid of the drum', steps: ['Close the lid'] });
     expect(next.beside?.items.map(each => each.id)).toEqual([key.id]);
-    expect((await add(agentIn('cedar-lock'), { title: 'Hinges were oiled', tells: true })).beside).toBeUndefined();
+    await add(agentIn('cedar-lock'), { title: 'Hinges were oiled', tells: true });
+    const last = await add(agentIn('dove-lock'), { title: 'Bolt on the gate', steps: ['Shut the bolt'] });
+    expect(last.beside?.items.map(each => each.id)).toEqual([next.id, key.id]);
   });
 
   test('names only what the join takes: none about money, and an item about money gets no list', async () => {
@@ -163,6 +186,41 @@ describe('the answer to a new item', () => {
     expect(
       (await add(agentIn('cedar-till'), { title: 'Till with a drawer', after: 'I buy it for 300 dollars.' })).beside,
     ).toBeUndefined();
+  });
+
+  test('a refusal names the way to join only where the join takes theirs: no question to one that tells, not money', async () => {
+    const stopped = async (yard: string, theirs: Omit<Item, 'title'>, mine: Omit<Item, 'title'>): Promise<string> => {
+      const made = await add(agentIn(`amber-${yard}`), { ...theirs, title: 'Paint for the back fence' });
+      const refused = await post(agentIn(`birch-${yard}`), { ...mine, title: 'Paint of the back fence' });
+      expect(refused.status).toBe(400);
+      const said = JSON.stringify(refused.body);
+      expect(said).toContain(`^${made.id} «Paint for the back fence»`);
+      return said.replaceAll(made.id, 'A0');
+    };
+    const way = '--same-as A0 --reason';
+    expect(await stopped('shed', {}, {})).toContain(way);
+    expect(await stopped('barn', { tells: true }, { tells: true })).toContain(way);
+    const found = await stopped('nook', {}, { tells: true });
+    expect(found).toContain(way);
+    expect(found).toContain('Does what you found belong to that question');
+    for (const [yard, theirs, mine] of [
+      ['loft', { tells: true }, {}],
+      ['vault', { after: 'I pay 90 dollars for it.' }, {}],
+    ] as const) {
+      const said = await stopped(yard, theirs, mine);
+      expect(said).not.toContain(way);
+      expect(said).toContain('you cannot rewrite it. Tell them');
+    }
+  });
+
+  test('a refusal stays the refusal it was when nobody can say whether the two could be joined', async () => {
+    await add(agentIn('amber-dock'), { title: 'Rope for the small boat' });
+    kindFails = true;
+    const refused = await post(agentIn('birch-dock'), { title: 'Rope of the small boat' }).finally(() => {
+      kindFails = false;
+    });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain('you cannot rewrite it. Tell them');
   });
 
   test('leaves out what the owner answered', async () => {
@@ -218,7 +276,7 @@ describe('the answer to a new item', () => {
       `Would ONE answer of the owner settle yours and one of these? Then: fy agenda merge ${mine.id} --into <its number> --same --why "<reason>"`,
     );
     expect(openBesideText(mine.id, mine.beside as OpenBeside, true)).toContain(
-      `Does one of these already tell the owner this? Then: fy agenda merge ${mine.id} --into <its number> --same --why`,
+      `Does what you found belong to one of these, so that the owner needs it to answer there, or reads both in one place? Then: fy agenda merge ${mine.id} --into <its number> --same --why`,
     );
     expect(openBesideText('A9', { ...(mine.beside as OpenBeside), more: true })).toContain('(18 or more)');
     console.log('LETTERS', printed.length);

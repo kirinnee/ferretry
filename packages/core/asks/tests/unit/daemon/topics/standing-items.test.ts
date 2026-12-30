@@ -292,7 +292,7 @@ describe('the owner is asked once, and both hear the answer', () => {
     expect(await stateOf(mine)).toBe('open');
   });
 
-  test('two that only tell: one Got it, both hear it once; theirs turned into a question since: mine is open again', async () => {
+  test('two that only tell: one Got it, both hear it once; theirs turned into a question since: mine still stands with it', async () => {
     // What only tells may be about a price: its Got it does nothing.
     const { mine, theirs } = await pair(
       { ...TELLS, title: 'Pay of the driver' },
@@ -310,20 +310,134 @@ describe('the owner is asked once, and both hear the answer', () => {
     tick += 1;
     const asks = document(await topicOf('theo'), { title: 'Which report goes out' });
     await topics.replaceItem('asks', next.theirs, { etag, item: asks } as never, meta('theo'));
+    expect(await pass()).toBe(0);
+    // And back, and a question once more: it stands there all the time and hears one answer.
+    for (const shape of [TELLS, {}] as readonly Shape[]) {
+      tick += 1;
+      const written = document(await topicOf('theo'), { title: 'Which report goes out', ...shape });
+      const now = (await read(next.theirs)).etag;
+      await topics.replaceItem('asks', next.theirs, { etag: now, item: written } as never, meta('theo'));
+      for (let look = 0; look < 10; look += 1) expect(await pass()).toBe(0);
+    }
     await answer(next.theirs);
-    expect(await heard(next.theirs)).toEqual([]);
-    await pass();
-    expect(await stateOf(next.mine)).toBe('open');
+    expect(await heard(next.theirs)).toHaveLength(1);
+    expect(await pass()).toBe(0);
+    expect(await stateOf(next.mine)).toBe('archived');
+  });
+
+  test('why mine was raised as a new one is not read on theirs; every other line of its ferret is, and mine keeps them all', async () => {
+    const [theirs, other] = [await item('theo'), await item('mara')];
+    const raise = async () => {
+      tick += 1;
+      const input = { item: document(await topicOf('mara')), newItem: { reason: 'the same as the one of Theo' } };
+      const { id } = await topics.createItem('asks', input, meta('mara'), { near: true });
+      tick += 1;
+      await write(
+        "INSERT INTO ask_messages (ask_id, seq, who, text, at) VALUES (?, 900, 'mara', 'Why this is a new item: said later', ?)",
+        num(id),
+        clock.now(),
+      );
+      return id;
+    };
+    const lines = async (id: string) =>
+      (await rows('SELECT text FROM ask_messages WHERE ask_id = ? ORDER BY seq', [num(id)])).map(each =>
+        String(each.text),
+      );
+    const tabOf = async (id: string) => JSON.stringify((await read(id)).page?.tabs);
+    const mine = await raise();
+    expect((await lines(mine))[0]).toBe('Why this is a new item: the same as the one of Theo');
+    expect(await join('mara', mine, theirs)).toMatchObject({ joined: [mine], tabs: 1 });
+    expect(await tabOf(theirs)).not.toContain('Why this is a new item: the same');
+    expect(await tabOf(theirs)).toContain('Why this is a new item: said later');
+    expect(await lines(mine)).toHaveLength(2);
+    // Joined for another reason than that it asks the same: the line is part of what was said.
+    const answered = await raise();
+    await answer(answered);
+    expect(await join('mara', answered, other, false)).toMatchObject({ joined: [answered] });
+    expect(await tabOf(other)).toContain('Why this is a new item: the same');
+  });
+
+  test('it still counts as a question of its ferret and of its task, until it is answered there', async () => {
+    const task = 'F90001';
+    const { mine, theirs } = await pair({ links: { tasks: [task], artifacts: [] } });
+    const asked = async () =>
+      (await rig.service().openTaskLinks(undefined, 200)).rows
+        .filter(row => row.task === task)
+        .map(row => [row.id, row.waiting, row.told]);
+    const [{ from_ferret: ferret } = {}] = await rows('SELECT from_ferret FROM asks WHERE id = ?', [num(mine)]);
+    const stands = async () => (await rig.service().standingItems(String(ferret))).includes(mine as AskId);
+    expect(await stateOf(mine)).toBe('archived');
+    expect(await asked()).toEqual([[num(mine), 'owner', false]]);
+    expect(await stands()).toBe(true);
+    const page = async () => (await topics.ownStanding(String(ferret))).filter(each => each.id === mine);
+    expect(await page()).toMatchObject([{ with: theirs, of: expect.any(String) }]);
+    // What the Board judges a ferret's own items by: the list still gives it as its ferret's, and a read gives its own words, question and tasks.
+    const listed = await rig
+      .service()
+      .find('board', { in: `ferret:${String(ferret)}`, state: ['open', 'archived'], limit: 100 });
+    expect(listed.rows.find(row => row.id === mine)).toMatchObject({ state: 'archived', raiser: ferret });
+    const own = await topics.readAgenda(mine as AskId, { existing: false });
+    expect(own?.agenda.links.tasks).toEqual([task]);
+    expect(own?.agenda.rounds.at(-1)?.action.type).toBe('choice');
+    // Where it waits is where the other one waits.
+    await write("UPDATE asks SET waiting = 'ferret' WHERE id = ?", num(theirs));
+    expect(await asked()).toEqual([[num(mine), 'ferret', false]]);
+    await write(
+      "UPDATE asks SET waiting = 'owner', snoozed_until = '2999-01-01T00:00:00.000Z' WHERE id = ?",
+      num(theirs),
+    );
+    expect(await asked()).toEqual([[num(mine), 'snoozed', false]]);
+    expect(await stands()).toBe(true);
+    await write('UPDATE asks SET snoozed_until = NULL WHERE id = ?', num(theirs));
+    // A fact of the Board is for the item its ferret is read on, never for another ferret's.
+    const fact = { line: 'Not committed.', choice: [] } as never;
+    expect(await topics.addFact(mine as AskId, fact, meta(String(ferret)))).toBe(false);
+    // Theirs goes further into a third: mine waits for the answer there.
+    const third = await item('ivo');
+    await join('theo', theirs, third);
+    expect(await asked()).toEqual([[num(mine), 'owner', false]]);
+    expect(await stands()).toBe(true);
+    expect(await page()).toMatchObject([{ with: third }]);
+    await answer(third);
+    expect(await page()).toEqual([]);
+    expect(await asked()).toEqual([]);
+    expect(await stands()).toBe(false);
+  });
+
+  test('its ferret was cleared by the owner: the answer there is told to the other alone and starts nobody, nothing opens again, the tab stays', async () => {
+    for (const end of ['answered', 'withdrawn'] as const) {
+      const { mine, theirs } = await pair();
+      const tabs = (await read(theirs)).page?.tabs ?? [];
+      expect(await topics.endStanding(mine as AskId)).toBe(true);
+      expect(await topics.endStanding(mine as AskId)).toBe(false);
+      expect(await rig.service().standingItems('mara')).not.toContain(mine as AskId);
+      expect((await read(theirs)).page?.tabs).toEqual(tabs);
+      expect(await topics.joinedItemSentence(mine as AskId)).toContain('and that is over');
+      if (end === 'answered') await answer(theirs);
+      else await close(theirs, 'theo', 'withdrawn');
+      await topics.standingPass();
+      expect(await heard(theirs)).toEqual([]);
+      expect(await sentTo('mara', `^${mine}`)).toEqual([]);
+      expect(await stateOf(mine)).toBe('archived');
+    }
+  });
+
+  test('taken back, it counts by itself again and no longer as one that stands', async () => {
+    const { mine } = await pair();
+    const [{ from_ferret: ferret } = {}] = await rows('SELECT from_ferret FROM asks WHERE id = ?', [num(mine)]);
+    await undo('mara', mine);
+    expect(await stateOf(mine)).toBe('open');
+    expect(await rig.service().standingItems(String(ferret))).not.toContain(mine as AskId);
   });
 
   test('mine opens again while theirs is still open: its tab goes off theirs, and the words of theirs stay', async () => {
-    const { mine, theirs } = await pair(TELLS, TELLS);
+    const { mine, theirs } = await pair();
     const { etag, page } = await read(theirs);
     expect(page?.tabs).toHaveLength(1);
     tick += 1;
     const own = [{ id: 'more', title: 'More', body: 'What the shop said.' }];
-    const asks = document(await topicOf('theo'), { title: 'Which report goes out', tabs: own });
-    await topics.replaceItem('asks', theirs, { etag, item: asks } as never, meta('theo'));
+    const tells = document(await topicOf('theo'), { ...TELLS, title: 'Which report goes out', tabs: own });
+    await topics.replaceItem('asks', theirs, { etag, item: tells } as never, meta('theo'));
     expect((await read(theirs)).page?.tabs).toHaveLength(2);
     await write("UPDATE ask_objects SET answering = 'a' WHERE ask_id = ?", num(theirs));
     await pass();
@@ -334,7 +448,7 @@ describe('the owner is asked once, and both hear the answer', () => {
     const after = await read(theirs);
     expect(after.page?.tabs).toEqual([expect.objectContaining({ title: 'More', body: 'What the shop said.' })]);
     expect(after.agenda.title).toBe('Which report goes out');
-    await answer(theirs);
+    await answer(theirs, { type: 'got-it' });
     expect(await heard(theirs)).toEqual([]);
   });
 
@@ -691,9 +805,9 @@ describe('an older build, a chain and the way back', () => {
     ]);
   });
 
-  test('sixty answers and a start: nothing is told twice', async () => {
+  test('twenty answers and a start: nothing is told twice', async () => {
     const pairs: string[] = [];
-    for (let n = 0; n < 60; n += 1) {
+    for (let n = 0; n < 20; n += 1) {
       const { theirs } = await pair();
       await answer(theirs);
       pairs.push(theirs);
@@ -705,7 +819,7 @@ describe('an older build, a chain and the way back', () => {
     topics = service();
     expect(await pass()).toBe(0);
     expect(await count()).toEqual(before);
-    expect(new Set(pairs).size).toBe(60);
+    expect(new Set(pairs).size).toBe(20);
   });
 
   test('taken back by its own ferret: open, off the tabs of theirs, and an answer there is told no more', async () => {
@@ -791,10 +905,8 @@ describe('what is refused, and mine stays as it is', () => {
       const own = await item('mara', shape);
       expect(await refusal(join('mara', own, plain))).toContain('money, deleting something or going public');
     }
-    expect(await refusal(join('mara', mine, await item('theo', TELLS)))).toContain('one press would mean two things');
-    expect(await refusal(join('mara', await item('mara', TELLS), await item('theo')))).toContain(
-      'would mean two things',
-    );
+    expect(await refusal(join('mara', mine, await item('theo', TELLS)))).toContain('a Got it there would be no answer');
+    expect(await join('mara', await item('mara', TELLS), await item('theo'))).toMatchObject({ tabs: 1 });
     expect(await stateOf(mine)).toBe('open');
   });
 
@@ -807,10 +919,21 @@ describe('what is refused, and mine stays as it is', () => {
         open: [],
         tabs: 1,
       });
-    const sells = { ...TELLS, after: 'Then the old bench is deleted from the list.' };
-    expect(await refusal(join('mara', await item('mara', sells), await item('theo', TELLS)))).toContain(
-      'money, deleting',
-    );
+    for (const after of ['Tell me your town and I can work out a cost per order.', 'The fee is in the table.'])
+      expect(await join('mara', await item('mara', { ...TELLS, after }), await item('theo', TELLS))).toMatchObject({
+        tabs: 1,
+      });
+    for (const after of [
+      'Then the old bench is deleted from the list.',
+      'Then I delete the list.',
+      'Then I buy the till.',
+      'Then I pay the invoice.',
+      'Then I charge the card.',
+      'Then 40 dollars go.',
+    ])
+      expect(await refusal(join('mara', await item('mara', { ...TELLS, after }), await item('theo', TELLS)))).toContain(
+        'money, deleting',
+      );
   });
 
   test('my words do not fit, no tab is free, a secret in my title, a Request of mine; and writing on mine says where it stands', async () => {

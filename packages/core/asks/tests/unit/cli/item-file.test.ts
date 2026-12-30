@@ -143,7 +143,11 @@ describe('fy agenda add --file (one door)', () => {
     expect(short.calls[0]?.body).toMatchObject({ newItem: { reason: 'another frame' } });
     expect(JSON.parse(short.out.join(''))).toMatchObject({ id: 'A13', etag: 'A13.v1' });
     for (const [args, flags, says] of [
-      [[], { file: 'f.yaml', kind: 'todo' }, 'unknown option --kind; it takes --json, --file, --new, --reason'],
+      [
+        [],
+        { file: 'f.yaml', kind: 'todo' },
+        'unknown option --kind; it takes --json, --file, --new, --same-as, --reason',
+      ],
       [[], { file: 'f.yaml', session: 'f2' }, 'unknown option --session'],
       [['Fit', 'it'], { file: 'f.yaml' }, 'it takes 0 words, not 2 (Fit it)'],
     ] as const) {

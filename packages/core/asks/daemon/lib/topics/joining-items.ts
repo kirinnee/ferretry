@@ -42,6 +42,7 @@ import {
   moreSendId,
   saidOnJoinedHead,
   type RequestMeta,
+  titleSaysHeavy,
   topicReference,
 } from '../../../contract/v2/index.ts';
 import { receiptKey, replyPayload } from '../agenda-answers.ts';
@@ -53,7 +54,16 @@ import type { Told } from '../service.ts';
 import { mayTidyGone } from './closing.ts';
 import { howItStands, standing } from './other-questions.ts';
 import type { TopicsContext } from './context.ts';
-import { isHeavy, MAX_STANDING, NEWEST_ACT, plainKind, standingOn, standsMark, wakes } from './standing-items.ts';
+import {
+  isHeavy,
+  MAX_STANDING,
+  NEWEST_ACT,
+  plainKind,
+  standingOn,
+  standsMark,
+  standsWith,
+  wakes,
+} from './standing-items.ts';
 import { type Beside, itemKeysOf, planItemKeys, writeItemKey } from './item-keys.ts';
 import {
   joinedBody,
@@ -91,10 +101,15 @@ interface Moved {
 }
 
 const shaOf = (text: string): string => digestOf('joined-tab', text).slice(0, 24);
-const refOf = (id: number): string => askReference(idText(id));
+/** The number of an item that is not made yet (`same-as.ts`): the sentences call it "yours", and no read finds anything under it. */
+export const UNBORN = 0;
+const refOf = (id: number): string => (id === UNBORN ? 'yours' : askReference(idText(id)));
+/** The end of a refusal: nothing happened to the item. One that is not made yet stays nowhere. */
+const staysAlone = (id: number): string =>
+  id === UNBORN ? '' : `: ${refOf(id)} stays as it is, a question of its own`;
 const stateOf = (row: Pick<AskDb, 'state'>): Moved['was'] => row.state as Moved['was'];
 
-const moving = (): AskRefusedError =>
+export const moving = (): AskRefusedError =>
   new AskRefusedError('the items kept changing while they were joined: read them and say it again', 'busy');
 
 // ─── reads ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -107,6 +122,8 @@ interface ItemJoinFact {
   readonly moved: Moved;
   /** The question of the item stands with the other's, or did until it was answered. */
   readonly stands: boolean;
+  /** That has ended: it was answered there, or the owner put away all its ferret has. */
+  readonly over: boolean;
   /** It only tells, and asks nothing. */
   readonly tells: boolean;
 }
@@ -127,12 +144,13 @@ async function joinOf(
     until: fact.until,
     moved: fact.moved as Moved,
     stands: fact.stands !== undefined,
+    over: fact.stands?.done === true,
     tells: fact.stands?.tells === true,
   };
 }
 
 /** Where an item's number leads: the END of the chain; the number itself when it was never joined. */
-async function itemEnd(ctx: TopicsContext, start: number): Promise<number> {
+export async function itemEnd(ctx: TopicsContext, start: number): Promise<number> {
   let at = start;
   const seen = new Set([start]);
   for (let hop = 0; hop < MAX_CHAIN; hop += 1) {
@@ -177,6 +195,12 @@ export async function joinedItemSentence(ctx: TopicsContext, ref: AskRef): Promi
   const join = row === undefined ? undefined : await joinOf(ctx, row);
   if (row === undefined || join === undefined) return undefined;
   const end = idText(await itemEnd(ctx, row.id));
+  const there = join.over ? await ctx.deps.store.ask(numberOf(end)) : undefined;
+  // Never the way to ask again beside an answer: the owner would be asked twice.
+  if (there !== undefined && !waits(there))
+    return `${refOf(row.id)} was asked with ${askReference(end)} of another ferret, and that one does not wait for the owner any more. What came of it: fy topic agenda show ${end}`;
+  if (join.over)
+    return `${refOf(row.id)} was asked with ${askReference(end)} of another ferret, and that is over. To ask it on its own again: fy agenda merge --undo ${idText(row.id)}`;
   if (join.stands)
     return `${refOf(row.id)} stands with ${askReference(end)} of another ferret: the owner's answer there comes to you too. To ask it on its own again: fy agenda merge --undo ${idText(row.id)}`;
   return `${refOf(row.id)} was joined into ${askReference(end)}: write there (fy agenda show ${end} --yaml), or take the join back with fy agenda merge --undo ${idText(row.id)}`;
@@ -196,7 +220,7 @@ export async function orWhereItWent<T>(ctx: TopicsContext, ref: AskRef, write: (
 // ─── who ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Whose an item is: its ferret's; what the program asks is the ferret's it is about. */
-const leadOf = (row: AskDb): string | undefined =>
+export const leadOf = (row: AskDb): string | undefined =>
   row.from_ferret ??
   (row.raised_by === 'daemon' && row.about_kind === 'ferret' && row.about_ref !== null ? row.about_ref : undefined);
 
@@ -316,7 +340,7 @@ export async function committed<T>(
 }
 
 /** An answer a restart left half way is settled with who asked first, and one on its way is waited for: the owner's press comes before the join. */
-const settled = async (ctx: TopicsContext, id: number): Promise<void> =>
+export const settled = async (ctx: TopicsContext, id: number): Promise<void> =>
   await ctx.deps.asks.exclusive(idText(id), async () => undefined);
 
 // ─── the tab ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -421,7 +445,7 @@ export function withoutTab(
 
 const isRequest = (side: Side): boolean => side.object.request_json !== null;
 /** It still wants something of the owner. */
-const waits = (row: AskDb): boolean => row.state === 'open' && row.waiting === 'owner';
+export const waits = (row: AskDb): boolean => row.state === 'open' && row.waiting === 'owner';
 
 /**
  * Open, and what it asked is not answered, whoever has the turn. Only a result its ferret told (a Got it that waits for no press) asks nothing. What the
@@ -566,100 +590,133 @@ async function joinOne(ctx: TopicsContext, by: string, fromId: number, asked: nu
         },
       };
     }
-    const lines = await linesOf(ctx, fromId);
-    const whole =
-      lines === undefined
-        ? undefined
-        : joinedBody({ row: from.row, stored: from.stored, messages: lines, by: byName, at, why });
-    const gained = withTab(from, into, stands ? await maskedTab(ctx, from, whole) : whole, at);
-    // Without its words there the owner would answer a question of which they see nothing.
-    if (stands && gained?.whole !== true)
-      throw new AskRefusedError(
-        `${refOf(intoId)} has no room for the words of ${refOf(fromId)}: ${refOf(fromId)} stays as it is, a question of its own`,
-        'invalid',
-      );
-    // What was said on the other before the join was never said to this one.
-    const heard = stands
-      ? ((await ctx.deps.store.one<{ n: number }>({ sql: NEWEST_ACT, params: [intoId] }))?.n ?? 0)
-      : undefined;
-    const fact = tidyFact({
-      kind: 'joined',
-      what: 'item',
-      ...shared,
-      v: from.row.version + 1,
-      into: idText(intoId),
-      moved: {
-        was: stateOf(from.row),
-        closedAt: from.row.closed_at,
-        reason: from.row.close_reason,
-        ...(gained === undefined ? {} : { tab: gained.tab }),
-      } satisfies Moved,
-      ...(heard === undefined
-        ? {}
-        : {
-            stands: {
-              heard,
-              ...((await plainKind(ctx.deps.store, from.row, from.object)) === 'tells' ? { tells: true as const } : {}),
-            },
-          }),
-    });
-    const notes = [
-      ...(stands
-        ? [
-            `${refOf(fromId)} stands with ${refOf(intoId)} now: the owner is asked once, and what they answer there comes to you too. It opens again by itself when ${refOf(intoId)} is closed without an answer`,
-          ]
-        : []),
-      ...(gained === undefined
-        ? [
-            `${refOf(intoId)} has no room for another tab: the words of ${refOf(fromId)} stay whole under ${refOf(fromId)}, and ${refOf(intoId)} names it`,
-          ]
-        : gained.whole
-          ? []
-          : [
-              `the words of ${refOf(fromId)} did not fit in one tab, so the tab says where they are: whole under ${refOf(fromId)}`,
-            ]),
-    ];
-    return {
-      statements: [
-        holds(from, true),
-        holds(into),
-        writeTidy(fromId, fact),
-        {
-          // The end of an answered item is the owner's reply time too: only one that was open ends now.
-          sql: `UPDATE asks SET state = 'archived'${from.row.state === 'open' ? ", closed_at = ?, close_reason = 'withdrawn'" : ''}, version = version + 1
-                WHERE id = ? AND kind = 'agenda' AND version = ?`,
-          params: [...(from.row.state === 'open' ? [at] : []), fromId, from.row.version],
-          expectChanges: 1,
-        },
-        markJoined(fromId, stands ? standsMark(at) : `joined:${at}`),
-        ...(gained === undefined
-          ? []
-          : rewriteObject({
-              id: intoId,
-              version: into.row.version,
-              write: gained.write,
-              reopen: false,
-              at,
-              by: ferret ?? 'owner',
-              rests: true,
-            })),
-        writeItemKey(intoId, 'joinedFrom', withNumber(intoKeys.joinedFrom, fromId)),
-      ],
-      touched: [fromId, intoId],
-      result: {
-        kind: 'joined' as const,
-        tab: gained !== undefined,
-        notes,
-        until: fact.until,
-        tell: async () =>
-          await tellLeads(ctx, ferret, [from.row, into.row], `item-joined:${String(fromId)}:${at}`, lead =>
-            lead === into.row.from_ferret && lead !== from.row.from_ferret
-              ? `${refOf(fromId)} was joined into your ${refOf(intoId)} by ${byName}${why === undefined ? '' : `: ${why}`}. Its words stand in a tab: read ${refOf(intoId)} again before you write it.`
-              : `${refOf(fromId)} was joined into ${refOf(intoId)} by ${byName}${why === undefined ? '' : `: ${why}`}. Write there from now on.`,
-          ),
-      },
-    };
+    return await joinedNow(ctx, { ferret, byName, why, from, into, at, same: input.same === true, stands });
   });
+}
+
+/** The join itself, decided on two items as they were read: the statements, what it answers, and whom to tell. */
+export async function joinedNow(
+  ctx: TopicsContext,
+  input: {
+    readonly ferret: string | undefined;
+    readonly byName: string;
+    readonly why: string | undefined;
+    readonly from: Side;
+    readonly into: Side;
+    readonly at: string;
+    readonly same: boolean;
+    readonly stands: boolean;
+    /** `from` is written in the same commit, just before these statements: a refusal does not name it. */
+    readonly unborn?: true;
+  },
+): Promise<{ readonly statements: readonly Statement[]; readonly touched: readonly number[]; readonly result: Step }> {
+  const { ferret, byName, why, from, into, at, stands } = input;
+  const [fromId, intoId] = [from.row.id, into.row.id];
+  const spoken = input.unborn === true ? UNBORN : fromId;
+  const shared = { by: ferret ?? 'owner', byName, ...(why === undefined ? {} : { why }), at };
+  const intoKeys = itemKeysOf(await ctx.deps.store.one(planItemKeys(intoId)));
+  const lines = await linesOf(ctx, fromId);
+  const whole =
+    lines === undefined
+      ? undefined
+      : joinedBody({
+          row: from.row,
+          stored: from.stored,
+          messages: lines,
+          by: byName,
+          at,
+          // What a new item says of itself is why it was not made beside the other: it stands in the history, not on the owner's page.
+          why: input.unborn === true ? undefined : why,
+          same: input.same,
+        });
+  const gained = withTab(from, into, stands ? await maskedTab(ctx, from, whole, spoken) : whole, at);
+  // Without its words there the owner would answer a question of which they see nothing.
+  if (stands && gained?.whole !== true)
+    throw new AskRefusedError(
+      `${refOf(intoId)} has no room for the words of ${refOf(spoken)}${staysAlone(spoken)}`,
+      'invalid',
+    );
+  // What was said on the other before the join was never said to this one.
+  const heard = stands
+    ? ((await ctx.deps.store.one<{ n: number }>({ sql: NEWEST_ACT, params: [intoId] }))?.n ?? 0)
+    : undefined;
+  const fact = tidyFact({
+    kind: 'joined',
+    what: 'item',
+    ...shared,
+    v: from.row.version + 1,
+    into: idText(intoId),
+    moved: {
+      was: stateOf(from.row),
+      closedAt: from.row.closed_at,
+      reason: from.row.close_reason,
+      ...(gained === undefined ? {} : { tab: gained.tab }),
+    } satisfies Moved,
+    ...(heard === undefined
+      ? {}
+      : {
+          stands: {
+            heard,
+            ...((await plainKind(ctx.deps.store, from.row, from.object)) === 'tells' ? { tells: true as const } : {}),
+          },
+        }),
+  });
+  const notes = [
+    ...(stands
+      ? [
+          `${refOf(fromId)} stands with ${refOf(intoId)} now: the owner is asked once, and what they answer there comes to you too. It opens again by itself when ${refOf(intoId)} is closed without an answer`,
+        ]
+      : []),
+    ...(gained === undefined
+      ? [
+          `${refOf(intoId)} has no room for another tab: the words of ${refOf(fromId)} stay whole under ${refOf(fromId)}, and ${refOf(intoId)} names it`,
+        ]
+      : gained.whole
+        ? []
+        : [
+            `the words of ${refOf(fromId)} did not fit in one tab, so the tab says where they are: whole under ${refOf(fromId)}`,
+          ]),
+  ];
+  return {
+    statements: [
+      holds(from, true),
+      holds(into),
+      writeTidy(fromId, fact),
+      {
+        // The end of an answered item is the owner's reply time too: only one that was open ends now.
+        sql: `UPDATE asks SET state = 'archived'${from.row.state === 'open' ? ", closed_at = ?, close_reason = 'withdrawn'" : ''}, version = version + 1
+                WHERE id = ? AND kind = 'agenda' AND version = ?`,
+        params: [...(from.row.state === 'open' ? [at] : []), fromId, from.row.version],
+        expectChanges: 1,
+      },
+      markJoined(fromId, stands ? standsMark(at) : `joined:${at}`),
+      ...(gained === undefined
+        ? []
+        : rewriteObject({
+            id: intoId,
+            version: into.row.version,
+            write: gained.write,
+            reopen: false,
+            at,
+            by: ferret ?? 'owner',
+            rests: true,
+          })),
+      writeItemKey(intoId, 'joinedFrom', withNumber(intoKeys.joinedFrom, fromId)),
+    ],
+    touched: [fromId, intoId],
+    result: {
+      kind: 'joined' as const,
+      tab: gained !== undefined,
+      notes,
+      until: fact.until,
+      tell: async () =>
+        await tellLeads(ctx, ferret, [from.row, into.row], `item-joined:${String(fromId)}:${at}`, lead =>
+          lead === into.row.from_ferret && lead !== from.row.from_ferret
+            ? `${refOf(fromId)} was joined into your ${refOf(intoId)} by ${byName}${why === undefined ? '' : `: ${why}`}. Its words stand in a tab: read ${refOf(intoId)} again before you write it.`
+            : `${refOf(fromId)} was joined into ${refOf(intoId)} by ${byName}${why === undefined ? '' : `: ${why}`}. Write there from now on.`,
+        ),
+    },
+  };
 }
 
 export const markJoined = (id: number, value: string | null): Statement => ({
@@ -675,7 +732,7 @@ const moveTopic = (id: number, was: number, set: number): Statement => ({
 });
 
 /** Every check that refuses a join: who, one project, the owner's own closes, itself, and what cannot take another item. */
-async function allowed(
+export async function allowed(
   ctx: TopicsContext,
   by: string,
   source: Side,
@@ -696,7 +753,7 @@ async function allowed(
   // A yes is given to its words as they stand: nothing is added to a question of the program, nor to what a lead made a Request.
   if (into.raised_by === 'daemon' || isRequest(target))
     throw new AskRefusedError(
-      `${refOf(into.id)} is ${isRequest(target) ? 'a Request' : 'a question of the program'}, and its words stay as they are: join it into ${refOf(from.id)} instead`,
+      `${refOf(into.id)} is ${isRequest(target) ? 'a Request' : 'a question of the program'}, and its words stay as they are${from.id === UNBORN ? '' : `: join it into ${refOf(from.id)} instead`}`,
       'invalid',
     );
   if (stands) await refuseStanding(ctx, source, target);
@@ -726,7 +783,7 @@ async function standsWithTheirs(
   const how = await standing(ctx, lead);
   if (how.state === 'stopped')
     throw new AskForbiddenError(
-      `${refOf(into.id)} is of ${name}, who ${howItStands(how)}, so nobody would act on the answer there: ${refOf(from.id)} stays as it is, a question of its own`,
+      `${refOf(into.id)} is of ${name}, who ${howItStands(how)}, so nobody would act on the answer there${staysAlone(from.id)}`,
     );
   // Beside an item of a ferret that is gone it may stand without a word too: both stay open and name each other, as ever.
   if (input.same !== true && how.state !== 'living') return false;
@@ -738,16 +795,18 @@ async function standsWithTheirs(
 }
 
 /** The words of an item as they go onto another ferret's: every known secret value replaced by its marker. */
-async function maskedTab(ctx: TopicsContext, from: Side, whole: string | undefined): Promise<string | undefined> {
+async function maskedTab(
+  ctx: TopicsContext,
+  from: Side,
+  whole: string | undefined,
+  spoken: number,
+): Promise<string | undefined> {
   const { mask } = ctx.deps;
   if (mask === undefined) return whole;
   const title = tabTitleOf(from.row);
   const [masked, named] = await mask([whole ?? '', title]);
   if (named !== title)
-    throw new AskRefusedError(
-      `the title of ${refOf(from.row.id)} holds a secret value: ${refOf(from.row.id)} stays as it is, a question of its own`,
-      'invalid',
-    );
+    throw new AskRefusedError(`the title of ${refOf(spoken)} holds a secret value${staysAlone(spoken)}`, 'invalid');
   return whole === undefined ? undefined : masked;
 }
 
@@ -756,10 +815,11 @@ async function whyNotPlain(ctx: TopicsContext, { row, object, stored }: Side): P
   if (!waits(row)) return `${refOf(row.id)} does not wait for the owner now`;
   if ((await plainKind(ctx.deps.store, row, object)) === undefined)
     return `${refOf(row.id)} is more than a plain question (a Request, or a yes for something)`;
-  return isHeavy(row, stored)
-    ? `${refOf(row.id)} is about money, deleting something or going public, and such an answer is given for each by itself`
-    : undefined;
+  return isHeavy(row, stored) ? tooHeavy(row.id) : undefined;
 }
+
+const tooHeavy = (id: number): string =>
+  `${refOf(id)} is about money, deleting something or going public, and such an answer is given for each by itself`;
 
 /** Why the question of `from` cannot stand with another: it is no plain one, or the owner said something on it. */
 async function whyItCannotStand(ctx: TopicsContext, from: Side): Promise<string | undefined> {
@@ -774,8 +834,10 @@ async function whyNoRoom(ctx: TopicsContext, from: Side, into: Side, along = 0):
   if (why !== undefined) return why;
   const { store } = ctx.deps;
   const [mine, theirs] = [await plainKind(store, from.row, from.object), await plainKind(store, into.row, into.object)];
-  if (mine !== theirs)
-    return `${refOf(mine === 'asks' ? from.row.id : into.row.id)} asks and ${refOf(mine === 'asks' ? into.row.id : from.row.id)} only tells, so one press would mean two things`;
+  if (mine !== undefined && !standsWith(mine, theirs))
+    return `${refOf(from.row.id)} asks and ${refOf(into.row.id)} only tells, so a Got it there would be no answer`;
+  // Beside a notice the title of a notice is read on the same page as the press; beside a question it lies in a tab, under another title.
+  if (mine === 'tells' && theirs === 'asks' && titleSaysHeavy(from.row.title)) return tooHeavy(from.row.id);
   if ((await standingOn(store, into.row.id)).length + along + 1 > MAX_STANDING)
     return `${String(MAX_STANDING)} questions of other ferrets stand with ${refOf(into.row.id)} already`;
   return (into.stored.page?.tabs.length ?? 0) >= MAX_ITEM_TABS
@@ -792,8 +854,7 @@ export const hasRoomForOneMore = async (ctx: TopicsContext, id: number, mine: nu
 async function refuseStanding(ctx: TopicsContext, from: Side, into: Side): Promise<void> {
   const along = (await standingOn(ctx.deps.store, from.row.id)).length;
   const why = (await whyItCannotStand(ctx, from)) ?? (await whyNoRoom(ctx, from, into, along));
-  if (why !== undefined)
-    throw new AskRefusedError(`${why}: ${refOf(from.row.id)} stays as it is, a question of its own`, 'invalid');
+  if (why !== undefined) throw new AskRefusedError(`${why}${staysAlone(from.row.id)}`, 'invalid');
 }
 
 /** The ferrets of the items are told once and quietly, except the one that did it. A failure to tell never undoes the join. */

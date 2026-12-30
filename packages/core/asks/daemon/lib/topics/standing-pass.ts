@@ -33,6 +33,7 @@ import {
   STANDS_MARKS,
   type StandingItem,
   standsOf,
+  standsWith,
   toldBeside,
 } from './standing-items.ts';
 import { type ObjectDb, planObject, rewriteObject } from './statements.ts';
@@ -56,7 +57,7 @@ export const planStandingDue = (after: number, limit: number): Plan => ({
           LEFT JOIN asks t ON t.id = CAST(substr(json_extract(mine.tidy, '$.into'), 2) AS INTEGER)
           LEFT JOIN ask_objects o ON o.ask_id = t.id
          WHERE t.id IS NULL OR t.state <> 'open' OR EXISTS (SELECT 1 FROM ask_requests r WHERE r.ask_id = t.id) OR ${openActsSql('t.id')} > 0 
-            OR ${TOLD_SQL} <> (json_extract(mine.tidy, '$.stands.tells') IS NOT NULL)
+            OR (${TOLD_SQL} AND json_extract(mine.tidy, '$.stands.tells') IS NULL)
             OR (SELECT coalesce(max(seq), 0) FROM ask_acts WHERE ask_id = t.id) > json_extract(mine.tidy, '$.stands.heard')
          ORDER BY mine.id LIMIT ?`,
   params: [STANDS_MARKS, after, limit],
@@ -160,7 +161,7 @@ export async function settleStanding(ctx: TopicsContext, id: number): Promise<vo
           touched: [id],
           outbox: toldBeside(
             [item],
-            { id: on.id, ferret: end.from_ferret, name },
+            { id: on.id, ferret: end.from_ferret, name, asks: (await plainKind(store, on, body)) === 'asks' },
             { what, text, sendId: `deliver:${act.answer_id}`, at: act.at },
           ),
           result: undefined,
@@ -168,9 +169,9 @@ export async function settleStanding(ctx: TopicsContext, id: number): Promise<vo
       }
     }
     if (between) return nothing;
-    // Whoever has the turn: it still asks, or tells, as mine does.
+    // Whoever has the turn: mine can still stand with it.
     const kind = end?.state === 'open' && object !== undefined ? await plainKind(store, end, object) : undefined;
-    if (kind === (item.tells ? 'tells' : 'asks')) return nothing;
+    if (standsWith(item.tells ? 'tells' : 'asks', kind)) return nothing;
     const there = kind !== undefined && endId === ids[0] ? await sideOf(ctx, endId) : undefined;
     // An answer is being applied: looked at again when it stands.
     if (typeof there?.object.answering === 'string') return nothing;

@@ -483,11 +483,13 @@ export default implementDaemon(manifest, {
             }
             return { links, next: page.next };
           },
+          standingItems: ferret => v2.standingItems(ferret),
           decisionOf: ref =>
             decisionOf(
               { readAgenda: id => topics.readAgenda(id, { existing: false }), ferretsOf: context.ferretsOf },
               ref,
             ),
+          ...(needer.id === 'agenda' ? { endStanding: ref => topics.endStanding(ref) } : {}),
           ...(needer.id === 'board' ? { addFact: (ref, fact, meta) => topics.addFact(ref, fact, meta) } : {}),
           raiseRequest: (input, meta) => requests.raise(needer.id, input, meta),
           endRequest: (ref, reason, meta) => requests.end(needer.id, ref, reason, meta),
