@@ -738,7 +738,7 @@ describe('BG-053 a send queued by file is ledgered native-file, with the pointer
   });
 
   test.each(['failing', 'absent'] as const)(
-    'a guest’s message with a file that is %s is not typed: it waits, its sender is told why, and it goes by file later',
+    'queued words framed as a guest’s, with a file that is %s, are not typed: they wait, their sender is told why, and they go by file later',
     async writer => {
       const { host, ferrets, api, advance } = await conversation(f => {
         f.busy = true;
