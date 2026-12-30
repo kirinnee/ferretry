@@ -394,6 +394,30 @@ describe('three specs on one item', () => {
     const back = await rig.service().find('agenda', { in: 'me', since: delta.version });
     expect(back.rows.filter(each => each.state === 'open').map(each => each.id)).toEqual([question]);
   });
+  test('its own question is answered and its ferret closes it: the yes stands alone at once, with its button', async () => {
+    const host = await write(['F1'], {
+      type: 'choice',
+      options: [{ label: 'Dark' }, { label: 'Light' }],
+      recommended: 'Dark',
+      why: 'As the door.',
+    });
+    const question = await ask('F1');
+    const action = (await topics.readAgenda(host, { existing: false }))?.action;
+    const dark = action?.type === 'choice' ? action.options[0] : undefined;
+    await reply(host, { type: 'choice', choice: dark?.id });
+    // It is its ferret's turn: until it says a word the yes rests there.
+    expect([await inbox(), (await row(host))?.state]).toEqual([[], 'answered']);
+    rig.published.changed.length = 0;
+    await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
+    expect(await inbox()).toEqual([question]);
+    expect(rig.published.changed.map(each => each.ask)).toContain(question);
+    // What he answered stays as it was, and closing it again does nothing.
+    expect((await row(host))?.state).toBe('answered');
+    await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
+    expect((await topics.readAgenda(question, { existing: false }))?.rests).toBeUndefined();
+    await approve(question);
+    expect(await inbox()).toEqual([]);
+  });
   test('an item with its own question goes on waiting for the person when the last act is over', async () => {
     const host = await write(['F1'], {
       type: 'choice',

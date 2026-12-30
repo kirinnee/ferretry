@@ -106,6 +106,24 @@ for (const [name, title, item, first] of ORDERS)
     expect((await actsOf(rows[0]?.id ?? '')).map(act => act.thing)).toEqual([id]);
   });
 
+it('the owner answers the item, its ferret closes it: the plan is in the list again at once', async () => {
+  const shop = steps(daemon);
+  const id = await asked(shop, 'Elm door');
+  expect((await add('Elm door', [...BUILD, links(id)])).code).toBe(0);
+  await planned(shop, id);
+  const [item] = await fresh();
+  const host = item?.id ?? '';
+  const read = JSON.parse((await daemon.call('GET', `/v1/agendas/${host}`)).text) as {
+    readonly etag: string;
+    readonly action: { readonly options: readonly { readonly id: string }[] };
+  };
+  const reply = { type: 'choice', choice: read.action.options[0]?.id };
+  expect((await daemon.call('POST', `/v1/agendas/${host}/answer`, { etag: read.etag, reply })).status).toBe(200);
+  expect(await fresh()).toEqual([]);
+  expect((await daemon.fy('f1', ['agenda', 'done', host])).code).toBe(0);
+  expect((await fresh()).map(row => row.title)).toEqual([expect.stringContaining('Elm door')]);
+});
+
 it('an item that names no task while a plan waits alone goes back once with the line to add; sent again it goes through', async () => {
   const shop = steps(daemon);
   const id = await asked(shop, 'Night lamp');
