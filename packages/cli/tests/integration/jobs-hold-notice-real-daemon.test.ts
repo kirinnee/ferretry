@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
- * THE ONE QUIET LINE ABOUT JOBS THAT HOLD A MOVE, on a real daemon: the app of an older version wrote the whole section of `warden.yaml` when
- * one key of it was changed, so a "no" stands there that nobody chose. Two plugins meet for it: Logins says the line, the Warden knows the file.
- * It is said once, not again after a restart, and the file stays as it is. A file that says nothing: the owner hears once that jobs are stopped.
+ * A "NO" TO STOPPING BACKGROUND JOBS STILL HOLDS, on a real daemon: the app of an older version wrote the whole section of `warden.yaml` when
+ * one key of it was changed, so a "no" stands there that nobody chose. Logins no longer says a word about it (the one quiet line is gone, and so is
+ * the hour that came with it): no item is raised, nothing is written into Logins' memory, and `warden.yaml` is never touched, over a restart too.
+ * The Warden still reads the file: the effective setting stays `forceStopBackground: false`, so nothing is stopped.
  */
 
 setDefaultTimeout(120_000);
@@ -24,7 +25,6 @@ const WARDEN = [
   '',
 ].join('\n');
 const login = 'harness: claude-code\nstore: ferretry\nallowAutoMove: true\n';
-const TITLE = 'Background jobs still hold a move';
 
 const LOGINS = { 'config/logins/home.yaml': login, 'config/logins/work.yaml': login };
 let daemon: RealDaemon;
@@ -42,47 +42,58 @@ const titles = async (): Promise<readonly string[]> => {
   expect(read.status, read.text).toBe(200);
   return [...read.text.matchAll(/"(?:title|subject)":"([^"]*)"/gu)].map(([, title]) => title ?? '');
 };
+/** What Logins remembers of the lines it said once: nothing about moves or jobs any more. */
 const memory = async (): Promise<Record<string, number>> =>
   (
     JSON.parse(await readFile(join(daemon.home, 'state/logins/notices.json'), 'utf8').catch(() => '{"raised":{}}')) as {
       raised: Record<string, number>;
     }
   ).raised;
-
-/** Until the daemon wrote down that it said it. */
-const remembers = async (name: string): Promise<void> => {
-  for (const until = Date.now() + 20_000; Date.now() < until && (await memory())[name] === undefined; )
-    await Bun.sleep(100);
+/** The setting the Warden reads for stopping jobs, as the daemon answers it. */
+const stopsJobs = async (): Promise<boolean> => {
+  const read = await daemon.call('GET', '/v1/warden/config');
+  expect(read.status, read.text).toBe(200);
+  return (JSON.parse(read.text) as { config: { autoMove: { forceStopBackground: boolean } } }).config.autoMove
+    .forceStopBackground;
 };
+const MOVES_WORDS = /Ferrets may now move|Background jobs still hold a move|Background jobs no longer hold a move/u;
 
 describe('a "no" to stopping background jobs that stands in the file of an older version', () => {
-  it('is told to the owner once, and not again after a restart; the file is not touched', async () => {
+  it('still holds, over a restart too: no item comes, Logins remembers nothing about it, and the file is not touched', async () => {
     await boot({ 'config/warden.yaml': WARDEN });
-    await remembers('moves:jobs');
-    // The logins were all answered for, so the line about them is not said.
-    expect(Object.keys(await memory())).toEqual(['moves:jobs']);
-    expect(await titles(), await daemon.warnings()).toEqual([TITLE]);
+    expect(await stopsJobs()).toBe(false);
+    // Let the notices job run its pass: the line that used to say this once is gone.
+    await Bun.sleep(3_000);
+    expect(
+      (await titles()).filter(title => MOVES_WORDS.test(title)),
+      await daemon.warnings(),
+    ).toEqual([]);
+    expect(Object.keys(await memory()).filter(key => key.startsWith('moves:'))).toEqual([]);
 
     const restarted = await daemon.fy('owner', ['daemon', 'restart']);
     expect(restarted.code, restarted.err).toBe(0);
     await Bun.sleep(1_500);
-    expect(await titles()).toEqual([TITLE]);
+    expect(await stopsJobs()).toBe(false);
+    expect((await titles()).filter(title => MOVES_WORDS.test(title))).toEqual([]);
     expect(await readFile(join(daemon.home, 'config/warden.yaml'), 'utf8')).toBe(WARDEN);
   });
 });
 
 describe('a file that says nothing of background jobs', () => {
-  it('has the owner told once that they are stopped, and the hour before it is counted from then, over a restart too', async () => {
+  it('has no item about it either and no memory of one, and the setting stays the one that stops them, over a restart too', async () => {
     await boot({});
-    await remembers('moves:jobs-stop');
-    const said = await memory();
-    expect(Object.keys(said)).toEqual(['moves:jobs-stop']);
-    expect(await titles(), await daemon.warnings()).toEqual(['Background jobs no longer hold a move']);
+    expect(await stopsJobs()).toBe(true);
+    await Bun.sleep(3_000);
+    expect(
+      (await titles()).filter(title => MOVES_WORDS.test(title)),
+      await daemon.warnings(),
+    ).toEqual([]);
+    expect(Object.keys(await memory()).filter(key => key.startsWith('moves:'))).toEqual([]);
 
     const restarted = await daemon.fy('owner', ['daemon', 'restart']);
     expect(restarted.code, restarted.err).toBe(0);
     await Bun.sleep(1_500);
-    expect(await titles()).toEqual(['Background jobs no longer hold a move']);
-    expect(await memory()).toEqual(said);
+    expect(await stopsJobs()).toBe(true);
+    expect((await titles()).filter(title => MOVES_WORDS.test(title))).toEqual([]);
   });
 });
