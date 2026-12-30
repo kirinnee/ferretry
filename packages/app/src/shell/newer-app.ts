@@ -34,6 +34,11 @@ const PAGE_DEADLINE_MS = 10_000;
 const PAGE_MOST_BYTES = 1024 * 1024;
 /** Installing a release downloads it, so the worker gets longer. Its work goes on behind a look that gave up. */
 const WORKER_DEADLINE_MS = 60_000;
+/**
+ * How long a person who pressed Reload waits for the new app before the page is loaded all the same. Fetching one takes 1 s on a fast line, 6 s at
+ * 8 Mbit/s and 14 s at 1.6 Mbit/s; the worker's answer ends the wait at once.
+ */
+export const NEWEST_WAIT_MS = 25_000;
 /** A site whose page keeps changing may not keep this tab reloading; the button still works. */
 export const MOST_OWN_RELOADS = 3;
 
@@ -161,7 +166,7 @@ export const appSite = (browser: AppSiteBrowser): AppSite => ({
   },
 });
 
-export const browserAppSite: AppSite = appSite({
+const thisBrowser: AppSiteBrowser = {
   fetch: (url, init) => globalThis.fetch(url, init),
   script: () => {
     const source = document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.src;
@@ -176,7 +181,26 @@ export const browserAppSite: AppSite = appSite({
   },
   storage: () => window.sessionStorage,
   reload: () => window.location.reload(),
-});
+};
+
+export const browserAppSite: AppSite = appSite(thisBrowser);
+
+/**
+ * THE PRESS ON A RELOAD THAT PROMISES THE NEW APP. The worker answers a plain load from the release it holds and lets it wait for a newer
+ * one only when the site was not asked lately (`RELEASE_RECENT_CHECK_MS`), so a plain reload soon after a release brings the old app again.
+ * Here the worker looks and installs first, then the page is loaded: at the latest after `ms`, and also when nothing could be asked.
+ */
+export async function reloadForNewest(
+  browser: Pick<AppSiteBrowser, 'worker' | 'reload'> = thisBrowser,
+  ms: number = NEWEST_WAIT_MS,
+): Promise<void> {
+  await within(ms, new AbortController().signal, async signal => {
+    const worker = await browser.worker();
+    // Also one this page was loaded past (`answersUs`): it answers the next load.
+    if (worker !== undefined) await checked(worker.ask, signal);
+  });
+  browser.reload();
+}
 
 /**
  * What the page may say. `unknown`: nothing is known (not asked yet, no answer, or another app that a reload did not
