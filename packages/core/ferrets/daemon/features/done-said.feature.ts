@@ -42,6 +42,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       await kernel.state.remove(DoneSaidFiles, ferret);
     },
     screen: async ferret => (await f.late.screenOf?.(asId(ferret))) ?? 'unknown',
+    turnRuns: async ferret => (await (await f.service.harness(asId(ferret)))?.queueGate?.()) === 'after-turn',
     pending: async ferret => {
       const found = hooks.provider(FerretWake, FERRET_WAKE_KEY);
       // Nobody delivers messages here, so none can wait.

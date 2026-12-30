@@ -34,6 +34,8 @@ export interface DoneSaidPorts {
   remove(ferret: string): Promise<void>;
   /** What the pane shows now (`over/screen.ts`). */
   screen(ferret: string): Promise<ScreenFact>;
+  /** Whether the harness's own log says that a turn runs; `false` for one that keeps none it can be asked of. */
+  turnRuns(ferret: string): Promise<boolean>;
   /** What the Mailbox still has to type, and when the owner and anybody else last wrote. */
   pending(ferret: string): Promise<PendingFacts>;
   /**
@@ -139,7 +141,9 @@ export class DoneSaidService {
           if (live !== undefined) await this.#show(ferret, false);
           return;
         }
-        if (live.idle && now - Date.parse(said.at) >= DONE_IDLE_MS) return await this.#try(ferret, 'at-rest');
+        if (live.idle && now - Date.parse(said.at) >= DONE_IDLE_MS) await this.#try(ferret, 'at-rest');
+        // Also for one at rest that something still held: a log with no end, a mailbox that cannot be read. A stop that just failed waits.
+        if (this.#kept.get(ferret) !== said || now < (this.#notBefore.get(ferret) ?? 0)) return;
         if (now - Date.parse(said.since) >= DONE_LIMIT_MS) await this.#try(ferret, 'limit');
       }),
     );
@@ -217,11 +221,14 @@ export class DoneSaidService {
     return why === 'limit' || mail.owner !== undefined;
   }
 
-  /** A turn's end report is believed once the pane stands at its prompt: a hook of the person may have held the turn back. */
+  /**
+   * A turn's end report is believed once the pane stands at its prompt: a hook of the person may have held the turn back. The pane alone is
+   * not: Codex takes its working line away while it writes its answer. The last limit asks no log, or one without an end would hold it.
+   */
   async #atPrompt(ferret: string, why: Why): Promise<boolean> {
     const until = this.ports.nowMs() + (why === 'turn-end' ? DONE_PROMPT_MS : 0);
     for (;;) {
-      if ((await this.ports.screen(ferret)) === 'clear') return true;
+      if ((await this.ports.screen(ferret)) === 'clear' && !(await this.ports.turnRuns(ferret))) return true;
       if (this.ports.nowMs() >= until) return false;
       await this.ports.sleep(LOOK_EVERY_MS);
     }

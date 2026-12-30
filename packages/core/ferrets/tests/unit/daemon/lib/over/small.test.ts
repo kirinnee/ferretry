@@ -215,7 +215,6 @@ const pane = (change: Partial<PaneSeen> = {}): PaneSeen => ({
 const reads = (change: Partial<ScreenReads> = {}): ScreenReads => ({
   pane: async () => pane(),
   prompt: async () => ({}),
-  turnRuns: async () => false,
   questionOpen: async () => false,
   ...change,
 });
@@ -248,8 +247,6 @@ describe('what the pane shows, for one question', () => {
     should(await readScreen(reads({ prompt: async () => ({ dialog: { kind: 'x' } }) }))).equal('busy');
     should(await readScreen(reads({ prompt: async () => ({ prompt: 'Pick one' }) }))).equal('busy');
     should(await readScreen(reads({ questionOpen: async () => true }))).equal('busy');
-    // Codex while it writes its answer: a pane at rest, and a log that says the turn runs.
-    should(await readScreen(reads({ turnRuns: async () => true }))).equal('busy');
   });
 
   it('should be busy while the login is read as spent on a usage limit', async () => {

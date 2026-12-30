@@ -43,7 +43,6 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         return seen?.ok === true ? seen.value : undefined;
       },
       prompt: async () => await service.prompt(ferret),
-      turnRuns: async () => (await (await service.harness(ferret))?.queueGate?.()) === 'after-turn',
       questionOpen: async () => {
         const found = hooks.provider(QuestionOpen, QUESTION_OPEN_KEY);
         return found === 'unavailable' ? false : await found.isOpen(ferret);

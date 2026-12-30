@@ -22,6 +22,8 @@ function world() {
     clearAt: 0,
     screen: undefined as ScreenFact | undefined,
     mail: QUIET as PendingFacts,
+    /** Its own log says that a turn runs. */
+    writing: false,
     file: undefined as DoneSaid | undefined,
     finished: [] as { message: string | undefined; reason: string }[],
     told: [] as string[],
@@ -55,6 +57,7 @@ function world() {
     remove: async () => {
       w.file = undefined;
     },
+    turnRuns: async () => w.writing,
     screen: async () => w.screen ?? (w.now >= w.clearAt ? 'clear' : 'busy'),
     pending: async () => w.mail,
     finish: async (_ferret, message, reason, stands) => {
@@ -115,6 +118,30 @@ describe('a done is carried out when the turn is over', () => {
     expect([w.finished.length, w.file !== undefined]).toEqual([0, true]);
     await service.turnEnded('kid');
     expect(w.finished.length).toBe(1);
+  });
+
+  test('a pane at rest is not believed while its own log says that it writes, but no log holds it past the last limit', async () => {
+    const { w, start } = world();
+    const service = start();
+    await service.keep('kid', undefined);
+    w.writing = true;
+    w.now = 60_000;
+    w.live = { launch: 1, idle: true };
+    await service.tick();
+    await service.turnEnded('kid');
+    expect(w.finished.length).toBe(0);
+    w.now = DONE_LIMIT_MS;
+    await service.tick();
+    expect(w.finished.length).toBe(1);
+  });
+
+  test('one at rest whose stop fails at the last limit is not tried twice in one round', async () => {
+    const { w, start } = world();
+    const service = start();
+    await service.keep('kid', undefined);
+    Object.assign(w, { now: DONE_LIMIT_MS, live: { launch: 1, idle: true }, stop: 'fail' });
+    await service.tick();
+    expect([w.finished.length, w.warned.length]).toEqual([0, 1]);
   });
 
   test('with no report a ferret at rest is ended by the round, one at work is not', async () => {
