@@ -78,18 +78,20 @@ export const missingFrom = (mark: Mark, markdown: string, id: string, binary: st
       );
 };
 
-/** What a page says: each context in short, then where the border is crossed. */
+/**
+ * What a page says: each context in short, then each step over the border. That a thing stays inside is never said here: a page may show the marks
+ * of several tasks, and only the plan of one speaks for it.
+ */
 export const pageLines = (mark: Mark): readonly string[] => [
   ...mark.contexts.flatMap(({ name, desc, folders, uses }) => [
     `${name}: ${desc}`,
     ...(folders.length === 0 ? [] : [listed('What belongs to it: ', folders, ', ', PLACE_LIMITS.line)]),
     ...(uses.length === 0 ? [] : [listed('What it may use: ', uses.map(useWords), '; ', PLACE_LIMITS.line)]),
   ]),
-  ...(mark.crossings.length === 0
-    ? planLinesOf(mark).map(line => line.text)
-    : planLinesOf(mark)
-        .slice(1)
-        .map(line => line.text)),
+  ...mark.crossings.slice(0, CONTEXT_LIMITS.crossings).map(each => crossingLine(each).text),
+  ...(mark.crossings.length > CONTEXT_LIMITS.crossings
+    ? [`And ${String(mark.crossings.length - CONTEXT_LIMITS.crossings)} more crossings.`]
+    : []),
 ];
 
 /** The contexts of a mark as a ferret reads them; `room` is how much is said of each. */

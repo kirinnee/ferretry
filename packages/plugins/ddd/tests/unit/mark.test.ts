@@ -98,17 +98,20 @@ describe('the marks in memory', () => {
     expect(await book.of('F1')).toEqual(mark([orders]));
   });
 
-  test('a topic shows its own mark, else the contexts of its tasks once each, at most two', async () => {
+  test('a topic shows its own mark, else the contexts of its tasks once each, at most two, and every crossing of theirs once', async () => {
     const book = new MarkBook(
       shelf({
         F1: mark([orders], 'A7'),
         F2: { ...mark([orders, payments], 'A7'), crossings: [{ context: 'Stock', why: 'w' }] },
-        F3: mark([stock], 'A7'),
+        F3: { ...mark([stock], 'A7'), crossings: [{ context: 'Stock', why: 'w' }] },
         F4: mark([stock], 'A8'),
         A9: mark([payments]),
       }).store,
     );
-    expect(await book.ofTopic('A7')).toEqual(mark([orders, payments]));
+    expect(await book.ofTopic('A7')).toEqual({
+      ...mark([orders, payments]),
+      crossings: [{ context: 'Stock', why: 'w' }],
+    });
     expect(await book.ofTopic('A8')).toEqual(mark([stock]));
     expect(await book.ofTopic('A9')).toEqual(mark([payments]));
     expect(await book.ofTopic('A10')).toBeUndefined();
