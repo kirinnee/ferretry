@@ -271,8 +271,7 @@ describe('replay safety: only the leg whose first frame came first speaks', () =
     await pause();
     r.timers.fireExactly(HEAD_START_MS);
     await pause();
-    // The third dial is the page's first look for a better way, made once the relay carries (nothing chosen moves once, like Auto).
-    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST, TUNNEL_HOST]);
+    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST]);
 
     // Both daemons answer in one turn: the tunnel's frame is first.
     gate.release(TUNNEL_HOST);
@@ -353,8 +352,7 @@ describe('(f) a session ended mid-race closes every socket it holds', () => {
     await pause();
     r.timers.fireExactly(HEAD_START_MS);
     await pause();
-    // The third dial is the page's first look for a better way, made once the relay carries (nothing chosen moves once, like Auto).
-    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST, TUNNEL_HOST]);
+    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST]);
 
     r.router.clearDaemon(r.fx.daemonId);
     expect(String(await pending)).toMatch(/unpaired|re-paired|no longer|cleared/u);
