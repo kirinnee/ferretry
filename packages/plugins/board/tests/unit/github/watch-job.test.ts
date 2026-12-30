@@ -3,7 +3,7 @@ import { fixedClock } from '@ferretry/kernel/testing';
 import { milliseconds } from '@ferretry/std';
 import should from 'should';
 import { type Task, type PrLink, UNFILED_PROJECT_ID, workSpecOf } from '../../../contract/index.ts';
-import { BoardService, type FerretRoster, NO_HELPERS } from '../../../daemon/lib/board/index.ts';
+import { BoardService } from '../../../daemon/lib/board/index.ts';
 import {
   BOOT_REFILE_DELAY_MS,
   GITHUB_WATCH_JOB_ID,
@@ -13,7 +13,8 @@ import {
   WATCH_TICK_MS,
   type WatchSleep,
 } from '../../../daemon/lib/github/index.ts';
-import { boardTask, liveSession, MemoryBoardStore, NOW, PROJECT, world } from '../board/support.ts';
+import { boardTask, MemoryBoardStore, NOW, PROJECT, world } from '../board/support.ts';
+import { pullWorld } from '../../support/pulls.ts';
 import { triage } from '../work/fixtures.ts';
 import { answer, prNode, prUrl, REPO } from './support.ts';
 
@@ -40,10 +41,8 @@ interface RigOptions {
   readonly random?: () => number;
   /** Runs as each tick reads the board. */
   readonly onTick?: () => void;
-  /** How the ferret an alert is routed to takes messages; absent is unreadable. */
+  /** How the ferret an alert goes to takes messages; absent is unreadable. */
   readonly mode?: 'auto' | 'interactive';
-  /** The sessions alive; absent is none. */
-  readonly roster?: FerretRoster;
   /** What `gh` answers a poll with. */
   readonly ghAnswer?: string;
   /** Makes the board read that surfaces a withheld alert fail. */
@@ -60,7 +59,6 @@ const rig = (options: RigOptions = {}) => {
   const warnings: string[] = [];
   const sent: { ferret: string; message: string }[] = [];
   const withheld: string[] = [];
-  const news: string[][] = [];
   const projects = { projects: async () => [{ id: PROJECT, name: 'Ferretry', path: '/p' }] as never };
   const copies = {
     repositoryOf: async (path: string) => (path === '/p' ? REPO : null),
@@ -68,6 +66,7 @@ const rig = (options: RigOptions = {}) => {
   };
   const diagnostics = { warn: (message: string) => warnings.push(message) };
   const now = () => clock.now() as string;
+  const pulls = pullWorld({ now, began: '2026-01-01T00:00:00.000Z' });
   const watch = githubWatchJob({
     alerts: {
       mode: async () => options.mode,
@@ -90,9 +89,7 @@ const rig = (options: RigOptions = {}) => {
       note: async () => undefined,
       machineId: () => 'm',
     },
-    news: async (task, key, line) => void news.push([task.id, key, line]),
-    roster: async () => options.roster ?? { held: new Set(), sessions: new Map() },
-    helpers: NO_HELPERS,
+    pulls: pulls.looks,
     refiler: {
       board: service,
       sessions: { boardOf: async () => null },
@@ -145,7 +142,7 @@ const rig = (options: RigOptions = {}) => {
     warnings,
     sent,
     withheld,
-    news,
+    notices: pulls.notices,
   };
 };
 
@@ -279,61 +276,28 @@ describe('the GitHub watch job: the Unfiled refile at start', () => {
   });
 });
 
-describe('the GitHub watch job: where an alert goes', () => {
-  const closedUnmerged = (): Task =>
-    boardTask({
-      laneId: 'review',
-      owner: 'lead',
-      assignee: 'worker',
-      links: {
-        prs: [
-          { ...merged, number: 940, url: prUrl(940), state: 'open', mergedAt: null, mergeSha: null, polledAt: NOW },
-        ],
-        branch: null,
-        commits: [],
-        docs: [],
-      },
-    });
-  const ghAnswer = answer({ prs: { 940: prNode(940, { state: 'CLOSED' }) } });
+describe('the GitHub watch job: what is true, and the other alerts', () => {
+  const plan = workSpecOf({ version: 1, markdown: '## Built check\n\n- run: the suite\n' });
+  const open = { ...merged, number: 940, url: prUrl(940), state: 'open' as const, mergedAt: null, mergeSha: null };
+  const atWork = {
+    ...boardTask({ owner: 'lead', assignee: 'worker', links: { prs: [open], branch: null, commits: [], docs: [] } }),
+    work: { kind: 'make', stage: 'work', triage: triage(), spec: plan },
+  } as Task;
 
-  it('should send a PR alert to the live ferret the card answers to', async () => {
-    const roster = { held: new Set(['worker']), sessions: new Map([['worker', liveSession('worker')]]) };
-    const subject = rig({ cards: [closedUnmerged()], roster, ghAnswer, mode: 'auto' });
-
-    await subject.watch.watcher.tick();
-
-    should(subject.sent.map(each => each.ferret)).deepEqual(['worker']);
-  });
-
-  it('should fall back to the ferret the alert was for, or its lead, when nobody on the card is alive', async () => {
-    const subject = rig({ cards: [closedUnmerged()], ghAnswer, mode: 'auto' });
-
-    await subject.watch.watcher.tick();
-
-    should(subject.sent.map(each => each.ferret)).deepEqual(['lead']);
-  });
-
-  it('should send nobody a message for a merge: it is a line for the lead', async () => {
-    const plan = workSpecOf({ version: 1, markdown: '## Built check\n\n- run: the suite\n' });
-    const atWork = {
-      ...closedUnmerged(),
-      work: { kind: 'make', stage: 'work', triage: triage(), spec: plan },
-    } as Task;
+  it('should send nobody an alert for a merge: what is true goes to the look', async () => {
     const green = answer({ prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }) } });
     const subject = rig({ cards: [atWork], ghAnswer: green, mode: 'auto' });
 
     await subject.watch.watcher.tick();
 
     should(subject.sent).be.empty();
-    should(subject.news).deepEqual([
-      ['F1', 'merged', '&F1 merged (next: run the check its plan names, then fy task stage F1 built).'],
-    ]);
+    should(subject.notices.states).deepEqual(['&F1 merged']);
   });
 
-  it('should hold the alert back from an interactive ferret, and warn when the board cannot show it', async () => {
-    const subject = rig({ cards: [closedUnmerged()], ghAnswer, mode: 'interactive', surfaceFails: true });
+  it('should hold an alert back from an interactive ferret, and warn when the board cannot show it', async () => {
+    const subject = rig({ cards: [atWork], mode: 'interactive', surfaceFails: true });
 
-    await subject.watch.watcher.tick();
+    await subject.watch.alerts.send('lead', 'the task is stale', 'F1' as never);
 
     should(subject.sent).be.empty();
     should(subject.withheld).have.length(1);

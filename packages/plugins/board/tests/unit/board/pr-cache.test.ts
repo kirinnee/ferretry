@@ -95,7 +95,7 @@ describe('applyPrUpdate', () => {
   });
 
   it('should change nothing when the poll learned nothing', () => {
-    should(apply(withPr({}), {})).deepEqual({ task: null, nudges: [] });
+    should(apply(withPr({}), {})).deepEqual({ task: null });
     const fresh = withPr({ state: 'open', checks: 'pending', polledAt: NOW }, { laneId: 'built' });
     should(apply(fresh, { observed: [observed()] }).task).be.null();
   });
@@ -312,13 +312,13 @@ describe('cachedElsewhere: what a newly linked PR is seeded from', () => {
 });
 
 describe('BoardService.recordPullRequests', () => {
-  it('should write the card once as the daemon and publish board.changed, handing the nudges back', async () => {
+  it('should write the card once as the daemon and publish board.changed', async () => {
     const ports = world({
       store: new MemoryBoardStore([withPr({ state: 'open', polledAt: NOW }, { laneId: 'built' })]),
     });
     const service = new BoardService(ports);
     const outcome = await service.recordPullRequests('F1', update({ observed: [observed({ state: 'closed' })] }));
-    should(outcome.nudges).have.length(1);
+    should(notes(outcome.task)).deepEqual(['PR #940 was closed without merging']);
     should(ports.store.writes).have.length(1);
     should(ports.changes.events).deepEqual([{ ferret: 'lead', event: { projectId: PROJECT, taskIds: ['F1'] } }]);
   });
@@ -326,7 +326,7 @@ describe('BoardService.recordPullRequests', () => {
   it('should write nothing and publish nothing when nothing changed', async () => {
     const ports = world({ store: new MemoryBoardStore([withPr({})]) });
     const outcome = await new BoardService(ports).recordPullRequests('F1', update());
-    should(outcome).deepEqual({ task: null, nudges: [] });
+    should(outcome).deepEqual({ task: null });
     should(ports.store.writes).be.empty();
     should(ports.changes.events).be.empty();
   });
@@ -365,7 +365,7 @@ describe('applyPrUpdate: a revised spec keeps its branch’s open PR (re-associa
     should(apply(v2([link({ specVersion: 1, state: 'open' })], null), found).task?.links.prs).have.length(1);
   });
 
-  it('should refresh both rows from a poll, and let only the live row nudge or move the task', () => {
+  it('should refresh both rows from a poll, and let only the live row speak for the task', () => {
     const both = v2([link({ specVersion: 1, state: 'open' }), link({ specVersion: 2, state: 'open' })]);
     const polled = apply(both, { observed: [observed({ checks: 'passing' })] }).task;
     should(polled?.links.prs.map(pr => pr.checks)).deepEqual(['passing', 'passing']);
@@ -373,9 +373,8 @@ describe('applyPrUpdate: a revised spec keeps its branch’s open PR (re-associa
     const old = v2([link({ specVersion: 1, state: 'open', checks: 'passing' })]);
     const closed = apply(old, { observed: [observed({ state: 'closed', checks: 'none' })] });
     should(notes(closed.task)).deepEqual([]);
-    should(closed.nudges).deepEqual([]);
     const red = apply(old, { observed: [observed({ checks: 'failing' })] });
-    should(red.nudges).deepEqual([]);
+    should(notes(red.task)).deepEqual([]);
   });
 });
 

@@ -9,8 +9,16 @@ type Named = Pick<Task, 'id'>;
 const move = (task: Named, stage: CardStage): string => `fy task stage ${task.id} ${stage}`;
 
 /** `&F12 merged (next: fy task stage F12 built).` `how`: what is no plain merge about it; `first`: what comes before that move. */
-export const mergedLine = (task: Pick<Task, 'id' | 'work'>, how = '', first?: string): string =>
-  `${formatTaskRef(task)} merged${how} (next: ${first === undefined ? '' : `${first}, then `}${move(task, task.work.kind === 'make' ? 'built' : 'done')}).`;
+export const mergedLine = (
+  task: Pick<Task, 'id' | 'work'>,
+  prs: readonly number[],
+  how = '',
+  first?: string,
+): string => {
+  const { kind, stage } = task.work;
+  const to = kind === 'make' && !['built', 'proven'].includes(stage) ? 'built' : 'done';
+  return `PR ${prs.map(each => `#${String(each)}`).join(', ')} of ${formatTaskRef(task)} merged${how}; it stands at ${stage} (next: ${first === undefined ? '' : `${first}, then `}${move(task, to)}).`;
+};
 
 export const endedLine = (task: Named): string =>
   `${formatTaskRef(task)} is built and merged, and its plan asks for no proof (next: ${move(task, 'done')}).`;

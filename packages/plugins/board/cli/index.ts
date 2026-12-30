@@ -10,6 +10,7 @@ import { boardJoin } from './lib/join-command.ts';
 import { extrasOf, filesOf, ownFerretOf } from './lib/context.ts';
 import { CliInputError } from './lib/errors.ts';
 import { ClientBoardGateway, ClientProjectGateway } from './lib/gateway.ts';
+import { FollowCommands } from './lib/follow-commands.ts';
 import { ClientTopicsGateway } from './lib/topics-gateway.ts';
 import { TopicsController } from './lib/topics-controller.ts';
 import { list, listOrUndefined, on, text, wantsJson } from './lib/invocation.ts';
@@ -85,6 +86,7 @@ export default implementCli(manifest, {
       related: new RelatedCheck(gateway, output, own),
       designLine: async id => await design.line(id),
     });
+    const follows = new FollowCommands(client, output);
     const topics = new TopicsController(new ClientTopicsGateway(client), output, BINARY);
     const { pluginOff } = extras;
     const work = new WorkController({
@@ -259,6 +261,20 @@ export default implementCli(manifest, {
             clear: on(invocation, 'clear'),
             settle: list(invocation, 'settle'),
           });
+        }),
+        'task on-merge': verb(async invocation => {
+          await work.onMerge(first(invocation), invocation.args[1] ?? '', {
+            json: json(invocation),
+            from: text(invocation, 'from'),
+            pr: text(invocation, 'pr'),
+            off: on(invocation, 'off'),
+          });
+        }),
+        'notice follow': verb(async invocation => {
+          await follows.follow(first(invocation), text(invocation, 'on'), json(invocation) === true);
+        }),
+        'notice unfollow': verb(async invocation => {
+          await follows.unfollow(first(invocation), json(invocation) === true);
         }),
         'task spec': verb(async invocation => {
           await spec.spec(first(invocation), {
