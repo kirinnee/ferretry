@@ -1,27 +1,25 @@
 /**
  * THE WATCHES TAB (Work E16, slot `agenda.topic-watches`): the watches running on the topic's tasks, each with its quiet count, its last
- * check and what the window says. Read-only: its yes is asked for on its agenda item.
+ * check, what the window says and Stop. Its yes is asked for on its agenda item.
  */
 
-import { viewerMoment } from '@ferretry/app';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
-import { MAX_WATCH_MESSAGES } from '../../contract/watch-wire.ts';
+import { WatchFacts } from '../components/watch-facts.tsx';
 import { useTopicWatches } from '../hooks/use-topic-watches.ts';
-import { messageWords } from '../lib/ask-words.ts';
-import { quietLine, type TopicWatch } from '../lib/topic-watches.ts';
+import { rereadTopicWatches } from '../lib/topic-share.ts';
+import type { TopicWatch } from '../lib/topic-watches.ts';
 import { TaskLink } from './task-link.tsx';
-import './topic-watches.css';
 
-const STATE_WORDS = { active: 'Active', stopped: 'Stopped', ended: 'Ended' } as const;
-const WINDOW_WORDS = {
-  running: 'The window is open.',
-  'passed-quiet': 'The window passed quietly.',
-  'passed-with-wakes': 'The window passed, with wakes.',
-  stopped: 'Stopped.',
-} as const;
-
-function WatchRowView({ client, item }: { readonly client: Pick<PluginClient, 'call'>; readonly item: TopicWatch }) {
+function WatchRowView({
+  client,
+  item,
+  again,
+}: {
+  readonly client: Pick<PluginClient, 'call'>;
+  readonly item: TopicWatch;
+  readonly again: () => void;
+}) {
   const head = (
     <h3 className="fy-watch__title">
       <TaskLink client={client} id={item.task.id} /> {item.task.title}
@@ -36,29 +34,10 @@ function WatchRowView({ client, item }: { readonly client: Pick<PluginClient, 'c
         </p>
       </li>
     );
-  const { watch } = item;
-  const last = watch.recent[0];
   return (
-    <li className="fy-watch kt-panel" data-watch={item.task.id} data-kind="running" data-state={watch.state}>
+    <li className="fy-watch kt-panel" data-watch={item.task.id} data-kind="running" data-state={item.watch.state}>
       {head}
-      <p className="fy-watch__line">
-        {watch.state === 'active' && watch.approval === 'pending'
-          ? 'Not watching yet: it waits for your yes.'
-          : `${STATE_WORDS[watch.state]}. ${WINDOW_WORDS[watch.window.state]}`}
-      </p>
-      <p className="fy-watch__line" data-quiet="">
-        {quietLine(watch, viewerMoment)}
-      </p>
-      <p className="fy-watch__line" data-last="">
-        {last === undefined
-          ? 'No check on record.'
-          : `Last check ${viewerMoment(last.at)}: ${last.outcome === 'wake' ? 'found something' : 'quiet'}.`}
-      </p>
-      {watch.state === 'active' && (watch.messagesToday ?? 0) >= MAX_WATCH_MESSAGES ? (
-        <p className="fy-watch__line" data-messages-full="">
-          {messageWords(watch)}
-        </p>
-      ) : null}
+      <WatchFacts again={again} client={client} watch={item.watch} />
     </li>
   );
 }
@@ -78,7 +57,12 @@ export const topicWatches = (client: Pick<PluginClient, 'call'>): AppComponent<P
     return (
       <ol className="fy-watch__list" data-topic-watches={ask}>
         {state.watches.map(item => (
-          <WatchRowView client={client} item={item} key={item.task.id} />
+          <WatchRowView
+            again={() => rereadTopicWatches(client, ask)}
+            client={client}
+            item={item}
+            key={item.task.id}
+          />
         ))}
       </ol>
     );
