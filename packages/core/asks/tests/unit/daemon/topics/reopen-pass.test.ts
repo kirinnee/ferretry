@@ -578,6 +578,98 @@ describe('the opened question is in sight', () => {
   });
 });
 
+describe("a lead's own question that stood with its helper's", () => {
+  const leadPair = async () => {
+    facts.boss = { project: 'garden' };
+    facts.mara = { project: 'garden', parent: 'boss' };
+    const theirs = await item('mara');
+    const mine = await item('boss');
+    await join('boss', mine, theirs);
+    return { mine, theirs };
+  };
+
+  test("the owner answered the helper's: the lead hears it once and the question stays closed", async () => {
+    const { mine, theirs } = await leadPair();
+    await answer(theirs);
+    await unheardAnswer(mine);
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('archived');
+    expect(await handedOf('boss', theirs)).toHaveLength(1);
+  });
+
+  test("the helper closed its own without an answer: the lead's question opens", async () => {
+    const { mine, theirs } = await leadPair();
+    await close(theirs, 'mara', 'withdrawn');
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('open');
+  });
+});
+
+describe('the owner typed his answer in his own words', () => {
+  const words = { type: 'words', text: 'take the south one' };
+
+  test('on a question that stood with it: it is an answer, told once as answered, and the question stays closed', async () => {
+    const { mine, theirs } = await pair();
+    await answer(theirs, words);
+    await unheardAnswer(mine);
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('archived');
+    const told = await handedOf('mara', theirs);
+    expect(told).toHaveLength(1);
+    expect(told[0]?.text).toContain('The owner answered');
+    expect(told[0]?.text).not.toContain('asked something back');
+    expect(told[0]?.text).toContain('take the south one');
+  });
+
+  test('on a join that did not stand: the same, once', async () => {
+    const { mine, theirs } = await pair();
+    await plainJoin(mine);
+    await answer(theirs, words);
+    expect(await pass()).toBe(1);
+    expect(await stateOf(mine)).toBe('archived');
+    expect(await handedOf('mara', theirs)).toHaveLength(1);
+    expect(await pass()).toBe(0);
+  });
+});
+
+describe('the ferret of the other item is gone for good', () => {
+  test('unknown after the first hour of the daemon: the question does not wait for it any longer, it opens', async () => {
+    const { mine } = await pair();
+    delete facts.theo;
+    const rest = { quiet: false };
+    expect(await topics.reopenPass(undefined, undefined, rest)).toBe(0);
+    expect(await stateOf(mine)).toBe('archived');
+    tick += 3601;
+    expect(await topics.reopenPass(undefined, undefined, rest)).toBe(1);
+    expect(await stateOf(mine)).toBe('open');
+    facts.theo = { project: 'garden' };
+  });
+});
+
+describe('what cannot be read is waited for also by items only tied', () => {
+  test('at the very first look the record is unread: nothing is untied and the pass does not rest; read, it is untied', async () => {
+    facts.boss = { project: 'garden' };
+    facts.mara = { project: 'garden', parent: 'boss' };
+    facts.theo = { project: 'garden', parent: 'boss' };
+    const theirs = await item('theo');
+    const mine = await item('mara');
+    tick += 1;
+    await topics.joinItems('boss', theirs, { from: [mine], why: 'the same question' });
+    await write(
+      "UPDATE ask_versions SET content_json = json_set(content_json, '$.beside.by', 'odo') WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)",
+      num(mine),
+      num(mine),
+    );
+    const record = facts.mara;
+    delete facts.mara;
+    const rest = { quiet: false };
+    expect(await topics.reopenPass(undefined, undefined, rest)).toBe(0);
+    expect(rest.quiet).toBe(false);
+    facts.mara = record as never;
+    expect(await topics.reopenPass(undefined, undefined, rest)).toBe(1);
+  });
+});
+
 describe('its own ferret asked the same again', () => {
   test('under the same key: the owner has it once, and the old one stays joined', async () => {
     const { mine } = await pair();

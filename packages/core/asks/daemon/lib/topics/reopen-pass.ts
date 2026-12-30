@@ -195,7 +195,7 @@ const withStopWindow = (act: ActDb): boolean =>
   act.answer_id === requestAnswerId(act.by, `agenda.stopped:${idText(act.ask_id)}`);
 
 /** What the owner asked back or added to: it settles nothing. Any other act of theirs (an answer, Not needed, Clear all) does. */
-const asksBack = (act: ActDb): boolean => act.effect === 'needs-info' || act.effect === 'clarify';
+const asksBack = (act: ActDb): boolean => act.effect === 'needs-info';
 
 /**
  * The first act of the owner on the chain that counts, or `undefined`. `settling`: only an act that answers or puts away; else an asking back counts too (it is told,
@@ -225,7 +225,7 @@ async function ownersWord(
 }
 
 /** Looks at one joined item and does what is due. Two that look at once: one commits, the other finds it done. */
-async function settleJoined(ctx: TopicsContext, id: number, force: boolean): Promise<Done> {
+async function settleJoined(ctx: TopicsContext, id: number, force: boolean, late: boolean): Promise<Done> {
   const { store, asks } = ctx.deps;
   return await committed<Done>(ctx, 'reopen-joined', async () => {
     const nothing = (result: Done) => ({ statements: [], touched: [], result });
@@ -248,8 +248,10 @@ async function settleJoined(ctx: TopicsContext, id: number, force: boolean): Pro
     // What cannot be read now (a record of a ferret that is not there yet, or deleted) is no answer: nothing is written, and it is looked at again.
     if (into !== undefined) {
       if (intoFerret === undefined || intoFerret === ferret) return nothing('stays');
-      if (!(await known(ctx, [ferret, intoFerret]))) return nothing('waits');
-      if (await madeByLead(ctx, fact.by, ferret, intoFerret)) return nothing('stays');
+      // The ferret of the other item that is still unknown after the first hour of the daemon is gone for good: the question does not wait for it.
+      if (!(await known(ctx, [ferret])) || (!late && !(await known(ctx, [intoFerret])))) return nothing('waits');
+      // What a lead joined of its helpers' stays; a question of the lead's own that STOOD with a helper's is looked at as any that stood (it is told, and it opens).
+      if (stands === undefined && (await madeByLead(ctx, fact.by, ferret, intoFerret))) return nothing('stays');
       if (stands === undefined && (await related(ctx, ferret, intoFerret))) return nothing('stays');
       // The one that is later in a chain waits for the one it was joined into: that one opens first.
       const further = await tidyFactOf(ctx, direct.id);
@@ -465,7 +467,7 @@ const heardUpTo = (id: number, v: number, heard: number, seq: number, done: bool
 ];
 
 /** Unties one item that is only tied to another ferret's: the keys come off both, and it goes back to the topic it came from. */
-async function untie(ctx: TopicsContext, id: number): Promise<Done> {
+async function untie(ctx: TopicsContext, id: number, late: boolean): Promise<Done> {
   const { store } = ctx.deps;
   return await committed<Done>(ctx, 'untie-item', async () => {
     const nothing = (result: Done) => ({ statements: [], touched: [], result });
@@ -481,7 +483,7 @@ async function untie(ctx: TopicsContext, id: number): Promise<Done> {
     const intoFerret = into === undefined ? undefined : ferretOf(into.row);
     if (into !== undefined) {
       if (intoFerret === undefined || ferret === intoFerret) return nothing('stays');
-      if (!(await known(ctx, [ferret, intoFerret]))) return nothing('waits');
+      if (!(await known(ctx, [ferret])) || (!late && !(await known(ctx, [intoFerret])))) return nothing('waits');
       if (await madeByLead(ctx, beside.by, ferret, intoFerret)) return nothing('stays');
       if (await related(ctx, ferret, intoFerret)) return nothing('stays');
     } else if (!(await known(ctx, [ferret]))) return nothing('waits');
@@ -538,6 +540,7 @@ export async function reopenPass(
   if (rest?.quiet === true) return 0;
   const now = Date.parse(ctx.deps.clock.now());
   if (rest !== undefined) rest.startedAt ??= now;
+  const late = rest !== undefined && now - (rest.startedAt ?? now) >= HOUR_MS;
   let changed = 0;
   let unsettled = false;
   const failed = (what: string, id: number, error: unknown): void =>
@@ -551,7 +554,7 @@ export async function reopenPass(
       for (const { id } of due) {
         if (changed >= most) break;
         try {
-          const done = await settleJoined(ctx, id, force);
+          const done = await settleJoined(ctx, id, force, late);
           if (done === 'opened' || done === 'handed') changed += 1;
           if (done === 'opened' || done === 'handed') opened = true;
           if (done === 'later') later = true;
@@ -579,7 +582,9 @@ export async function reopenPass(
     for (const { id } of tied) {
       if (changed >= most) break;
       try {
-        if ((await untie(ctx, id)) === 'opened') changed += 1;
+        const done = await untie(ctx, id, late);
+        if (done === 'opened') changed += 1;
+        if (done === 'waits') unsettled = true;
       } catch (error) {
         unsettled = true;
         failed('the tied item', id, error);
@@ -590,7 +595,6 @@ export async function reopenPass(
   }
   // A look that opened nothing, waited for nothing and failed on nothing has seen it all: there is nothing more to do until the next start.
   // What cannot be read (a ferret that is deleted never answers) is waited for the first hour of the daemon, and no longer.
-  if (rest !== undefined && changed === 0 && (!unsettled || now - (rest.startedAt ?? now) >= HOUR_MS))
-    rest.quiet = true;
+  if (rest !== undefined && changed === 0 && (!unsettled || late)) rest.quiet = true;
   return changed;
 }
