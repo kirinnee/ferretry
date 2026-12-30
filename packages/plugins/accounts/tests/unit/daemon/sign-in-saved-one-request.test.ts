@@ -427,10 +427,51 @@ describe('an account whose session ran out, reached by another address', () => {
     should(w.seen.machine).eql([{ host: 'auth.example.com' }]);
     should(w.seen.fresh).have.length(1);
   });
+});
 
-  it('should read a call that names the saved host itself from the graph as before', async () => {
+describe('a site the graph holds as signed in is looked at first', () => {
+  const HOME = { site: 'https://auth.example.com/login' };
+  /** The site signed out: its login page shows, and the Vault says whose it is. */
+  const signedOut = (ask: { signIn?: string }): MachineSignInAnswer =>
+    ask.signIn === undefined ? savedAt('auth.example.com') : { status: 'waiting', request: 'req_one' };
+
+  it('should say signed in when the page shows no sign-in step, and ask nobody', async () => {
+    const w = world({ links: [live(1)], fresh: () => NO_STEP });
+    should((await w.tool.run('f1', HOME)).status).equal('signed-in');
+    // Looked at once, with no account named.
+    should(w.seen.fresh).eql([{ ferret: 'f1', profile: 'agent', url: 'https://auth.example.com/login' }]);
+    should(w.open()).have.length(0);
+    should(w.seen.machine).eql([]);
+  });
+
+  it('should open the one request with the account when the site signed it out, never answer signed in', async () => {
+    const w = world({ links: [live(1)], fresh: signedOut });
+    should(await w.tool.run('f1', HOME)).eql(ONE);
+    should(w.seen.fresh.map(each => each.signIn)).eql([undefined, SI(1)]);
+    should(w.seen.need).equal(0);
+  });
+
+  it('should run the machine for Use automatically when the site signed it out, and raise no request', async () => {
+    const w = world({ links: [live(1)], fresh: signedOut, switches: { [AUTH]: 'auto' } });
+    should((await w.tool.run('f1', HOME)).status).equal('signed-in');
+    should(w.seen.machine).eql([{ host: 'auth.example.com' }]);
+    should(w.open()).have.length(0);
+  });
+
+  it('should tell its own words, never signed in, when the page could not be looked at', async () => {
+    const w = world({ links: [live(1)], fresh: () => ({ status: 'stopped', why: 'The window is busy.' }) });
+    should(await w.tool.run('f1', HOME)).match({ status: 'stopped', step: 'run', why: 'The window is busy.' });
+  });
+
+  it('should hand on the request when the address led to a login page of nobody saved', async () => {
     const w = world({ links: [live(1)] });
-    should((await w.tool.run('f1', { site: 'https://auth.example.com/login' })).status).equal('signed-in');
+    should(await w.tool.run('f1', HOME)).eql(ONE);
+    should(w.seen.fresh.map(each => each.signIn)).eql([undefined]);
+  });
+
+  it('should keep the word of the graph for an address the machine does not open', async () => {
+    const w = world({ links: [live(1)] });
+    should((await w.tool.run('f1', { site: 'http://auth.example.com/login' })).status).equal('signed-in');
     should(w.seen.fresh).eql([]);
   });
 });

@@ -2259,7 +2259,7 @@ as a call error, never ignored), and the answer is one of three, holding names a
 
 | Answer      | Holds                                   | When                                                                                                                            |
 | ----------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `signed-in` | the account (id, label) and the profile | the chain's every sign-in is already live in the ferret's browser profile                                                       |
+| `signed-in` | the account (id, label) and the profile | the chain's every sign-in is already live in the ferret's browser profile, and the page shows no sign-in step                   |
 | `waiting`   | the request id                          | an account on the chain is Ask first and not yet covered: one request under the chain's root ([grant](#the-just-in-time-grant)) |
 | `stopped`   | the login, the step, why                | the call, the cap, the account, the switch (Never), the chain, the request, or the run (the machine's window could not finish)  |
 
@@ -2279,6 +2279,11 @@ as a call error, never ignored), and the answer is one of three, holding names a
   **A page that leads to another host** where a saved account signs in (the Browsers answer carries `savedAt`) makes the call go on ONCE as
   if the ferret had named that host: the pick, the switch, the rival, the chain and the route check all hold for it, and the one request is
   opened at the ferret's OWN address. A second lead in the same call is `stopped`, never a circle, and the whole call counts once for the cap.
+- **"Signed in" is looked at first.** The graph remembers a sign-in, but a site signs out without telling anybody. So a chain with nothing
+  left to sign in is not answered from the graph alone: the machine opens its own window at the ferret's https address, with no account
+  named and nothing typed. No sign-in step there: `signed-in`. The login page of a saved account: the call goes on as a sign-in that must
+  run (the one request for Ask first, the machine for Use automatically). Any other end is `stopped` in its own words. An `http` address is
+  not opened, so there the graph's word stands; and a login page that shows only another site's button is not told from a signed-in one.
 - **Which profile.** The ferret's project's home profile (`ProjectsApi.homeProfileOf`, W1-1), else the machine's default profile
   `agent`. Until W1-1 merges every ferret signs in under `agent`. One account per site per profile: a profile already signed in at the
   site as ANOTHER account stops at `chain`.
