@@ -267,6 +267,8 @@ interface Run {
   readonly order: BrowserSeenStep[];
   /** The order as last told to Accounts, so the same order is told once. */
   told: string;
+  /** The whole sign-in went to the one request the Vault's run carries: that run keeps its own way, so this recovery tells no order, before or after the owner answers. */
+  whole: boolean;
   destination?: Extract<BrowserRecoveryAct, { do: 'click' }>;
   did: number;
   step: number;
@@ -402,6 +404,7 @@ export class LoginRecovery {
         seen: new Set(),
         order: [],
         told: '',
+        whole: false,
         did: 0,
         step: 0,
         startedAt: this.ports.nowMs(),
@@ -484,7 +487,7 @@ export class LoginRecovery {
       return await this.driveSteps(guide, ask, run);
     } finally {
       const told = JSON.stringify(run.order);
-      if (run.order.length > 0 && told !== run.told && guide.seen !== undefined) {
+      if (!run.whole && run.order.length > 0 && told !== run.told && guide.seen !== undefined) {
         run.told = told;
         await guide
           .seen({ ferret: ask.sessionId, identity: ask.identity, from: ask.from, steps: run.order })
@@ -603,6 +606,7 @@ export class LoginRecovery {
           .catch(() => undefined);
         if (whole !== undefined) {
           run.carded = true;
+          run.whole = true;
           return { say: whole.sentence, until: whole.settled, request: whole.request };
         }
       }
