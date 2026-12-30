@@ -138,6 +138,8 @@ describe('the done of a lead is kept while a dependency or a PR holds it, and fi
     expect(stored?.work.stage).toBe('work');
     expect(stored?.work.doneSignalledAt).toBe(NOW);
     expect(stored?.work.milestones?.builtAt).toBeUndefined();
+    // Kept once: what follows a write asks again, finds it held as before, and writes nothing.
+    expect((ports.store as MemoryBoardStore).writes).toHaveLength(1);
   });
 
   it('should finish the done at once when the dependency is already built', async () => {

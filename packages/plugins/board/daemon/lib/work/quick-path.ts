@@ -21,7 +21,6 @@ import {
   workLaneOfTask,
 } from '../../../contract/index.ts';
 import type { Waiting } from './dependencies.ts';
-import { backAtWork } from './slot-wait.ts';
 import type { PartOf } from './triage-first.ts';
 import { type StageChange, stagedWork, type WorkRefusal } from './stage-rules.ts';
 

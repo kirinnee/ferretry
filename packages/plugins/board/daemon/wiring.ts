@@ -445,11 +445,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     asks: askLinks,
     reviews,
     // A done answers no question of the owner's: one that waits about the plan or the design keeps the task where it is.
-    asksOwner: async task => {
-      const owner = { kind: 'owner' } as const;
-      const spec = await specs.service.approvalState(task.id, owner);
-      return spec.state === 'waiting-owner' || (await designs.service.view(task.id, owner))?.state === 'waits';
-    },
+    asksOwner: async task =>
+      (await specs.service.isAsked(task)) ||
+      (await designs.service.view(task.id, { kind: 'owner' }))?.state === 'waits',
     lacking: async task => await work.lacking(task),
     answered: async task => await answers.judgeAgain(task),
     dropped: async task => await droppedAsks.over(task),

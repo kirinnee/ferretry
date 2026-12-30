@@ -4,6 +4,7 @@
  *
  * WHAT KEEPS IT OPEN: an open pull request, an open wait (the done is kept, `work.doneSignalledAt`), and a question about it that waits for the owner: a done
  * answers nothing for them. A task that was parked, or that a loop stopped for the owner, stays where it was put, and a Watch goes on until its window ends.
+ * A done that is not kept and moved nothing says so ({@link doneStays}).
  */
 import { livePrs, type Task, workLaneOfTask } from '../../../contract/index.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
@@ -25,7 +26,7 @@ export interface LeadDonePorts {
   readonly reviews?: Pick<ReviewMarks, 'standing' | 'unseen'>;
   /** Whether the GitHub watch is on: with it off a just-linked pull request (`unknown`) never resolves, so it holds no done. Absent: on. */
   readonly githubWatching?: () => boolean;
-  /** Whether a question about its plan or its design waits for the owner. Throws when nobody can say: the done is tried again then. */
+  /** Whether a question about its plan or its design is open before the owner now. Throws when nobody can say: the done is tried again then. */
   readonly asksOwner?: (task: Task) => Promise<boolean>;
   /** What else it goes to done without, as nouns. */
   readonly lacking?: (task: Task) => Promise<readonly string[]>;
@@ -76,7 +77,25 @@ export const endedByLead = (
     : withEvent(ended, { type: 'note', text: openNote([...notes], [...without]) }, context);
 };
 
-/** The task after its lead said done, or after what held a kept done is over: at done, or open with the done kept. `words`: what the lead said, the answer of a Discovery. */
+/** Why a done moved nothing, and what moves the task. */
+export interface DoneStays {
+  readonly why: string;
+  readonly next: string;
+}
+
+/** What its lead reads of a done that left `task` as it was; `undefined`: the done is kept, or the task is over already. */
+export const doneStays = (task: Task): DoneStays | undefined => {
+  const { stage, ownerHold, kind } = task.work;
+  if (task.dropped !== null || ['done', 'superseded', 'dropped'].includes(stage)) return undefined;
+  const next = `fy task stage ${task.id} done`;
+  if (ownerHold !== undefined) return { why: 'its loop stopped for the owner', next };
+  if (!isPhase(stage)) return { why: `it is ${stage}`, next };
+  if (kind === 'watch') return { why: 'a Watch goes on until its window ends', next };
+  if (task.work.doneSignalledAt !== undefined) return undefined;
+  return { why: 'a question about it waits for the owner', next: 'fy signal done again once it is answered' };
+};
+
+/** The task after its lead said done, or after what held a kept done is over: at done, or open with the done kept. `task` itself where nothing changed: a done that is kept already is not written again. `words`: what the lead said, the answer of a Discovery. */
 export const leadDone = async (
   task: Task,
   context: DoneContext,
@@ -87,10 +106,11 @@ export const leadDone = async (
   if (!mayEnd(task) || (await ports.asksOwner?.(task)) === true) return task;
   const by = context.actor.kind === 'ferret' ? context.actor.ferret : undefined;
   const said = { ...task, work: withAnswer(task.work, words, context.now, by) };
-  if (waiting.length > 0 || holdsDone(task, ports.githubWatching?.() ?? true))
-    return said.work.doneSignalledAt === undefined
-      ? { ...said, work: { ...said.work, doneSignalledAt: context.now } }
-      : said;
+  if (waiting.length > 0 || holdsDone(task, ports.githubWatching?.() ?? true)) {
+    if (said.work.doneSignalledAt === undefined)
+      return { ...said, work: { ...said.work, doneSignalledAt: context.now } };
+    return said.work === task.work ? task : said;
+  }
   const review = ports.reviews === undefined ? undefined : await reviewStandingOf(task, ports.reviews);
   return endedByLead(said, context, review, await ports.lacking?.(task));
 };

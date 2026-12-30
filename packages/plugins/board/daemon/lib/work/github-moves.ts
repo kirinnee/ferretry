@@ -230,6 +230,17 @@ const withMerge = (
   };
 };
 
+/** Its last pull request was closed without a merge: the word goes to its ferret as before, and a done said before that ends a planned task no more. */
+const withoutStaleDone = (before: Task, applied: PrUpdateOutcome): PrUpdateOutcome => {
+  const after = applied.task;
+  if (after === null || after.work.spec === undefined || after.work.doneSignalledAt === undefined) return applied;
+  const prs = livePrs(after);
+  const isClosedNow = prs.some(pr => livePrs(before).find(each => each.url === pr.url)?.state !== pr.state);
+  if (!isClosedNow || prs.some(pr => pr.state !== 'closed')) return applied;
+  const { doneSignalledAt: _over, ...work } = after.work;
+  return { ...applied, task: { ...after, work } };
+};
+
 /**
  * What the watcher's poll does to a task: the PR cache and what a merge says (`applyPrUpdate`, {@link withMerge}), then a done that was kept until its last pull
  * request was over ({@link isDoneDue}). `cacheOnly` is a write whose clash queue is not settled yet (the watcher's batch): it ends no task, because that reads the
@@ -242,7 +253,7 @@ export const githubUpdated = async (
   ports: DependencyPorts & LeadDonePorts,
   cacheOnly = false,
 ): Promise<PrUpdateOutcome> => {
-  const applied = withMerge(task, applyPrUpdate(task, update, context), context);
+  const applied = withoutStaleDone(task, withMerge(task, applyPrUpdate(task, update, context), context));
   const current = applied.task ?? task;
   if (cacheOnly || !isDoneDue(current)) return applied;
   const owed = backAtWork(current);

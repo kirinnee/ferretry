@@ -10,7 +10,7 @@ import { LeadNews } from './lib/lead-news/service.ts';
 import type { SerialRun } from './lib/projects/serial.ts';
 
 export interface LeadNewsNeeds {
-  readonly kernel: Pick<KernelPorts, 'state'>;
+  readonly kernel: Pick<KernelPorts, 'state' | 'clock'>;
   readonly file: StateFileDef<string, LeadNewsFile>;
   readonly ferrets: Pick<FerretsApi, 'list' | 'get' | 'causes' | 'rosterComplete'>;
   readonly parents: FerretParents;
@@ -42,21 +42,15 @@ export const leadNewsWiring = (needs: LeadNewsNeeds): LeadNewsWiring => {
     const read = await stoppedLead(needs.ferrets, ferret);
     return read !== 'running' && (read.ended === 'completed' || read.ended === 'gone');
   };
-  const kept = new LeadNewsStore(needs.kernel.state, needs.file, needs.diagnostics);
+  const kept = new LeadNewsStore(needs.kernel.state, needs.file);
   const news = new LeadNews({
     serial: needs.serial,
     lines: async () => await kept.lines(),
     keep: async lines => await kept.keep(lines),
     tasks: async ids => await needs.store.many(ids),
-    hears: async owner => {
-      try {
-        for (const ferret of [owner, ...(await ancestorsOf(owner, needs.parents))])
-          if (!(await isOver(ferret))) return ferret;
-      } catch {
-        // Nobody can tell now: the line waits.
-      }
-      return undefined;
-    },
+    lineage: async ferret => [ferret, ...(await ancestorsOf(ferret, needs.parents))],
+    isOver,
+    nowMs: () => needs.kernel.clock.nowMs(),
   });
   const guarded = async (task: Pick<Task, 'id'>, work: () => Promise<void>): Promise<void> =>
     await work().catch((error: unknown) =>

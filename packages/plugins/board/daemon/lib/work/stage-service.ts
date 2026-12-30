@@ -101,7 +101,7 @@ import { type CourseRead, courseUnreadWords } from './course.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
 import type { RoundRuns } from './round-runs.ts';
 import { freeSpecDecision } from './spec-rules.ts';
-import { type Correction, correctedWork, openNote, openWords, roadTo } from './stage-correction.ts';
+import { type Correction, correctedWork, endOfParts, openNote, openWords, roadTo } from './stage-correction.ts';
 import { isFinished, isPhase, rank, standsAt } from './step-back.ts';
 import {
   NEEDS_UNBLOCKED,
@@ -743,9 +743,11 @@ export class WorkService {
     return [...ids].map(each => ({ ref: { id: each } }));
   }
 
-  /** What a task goes to done without, beyond its own row (`lead-done.ts`): a yes to its design, and the end of what still runs on it. */
+  /** What a task goes to done without, beyond its own row (`lead-done.ts`): the end of its own parts, a yes to its design, and the end of what still runs on it. */
   async lacking(task: Task): Promise<readonly string[]> {
+    const parts = await this.partsOf(task, await waitingOn(task, this.ports), await this.holdsOn(task));
     return [
+      ...(parts.length === 0 ? [] : [endOfParts(parts)]),
       ...(await missing(NO_DESIGN_YES, async () => await this.ports.designGo?.(task, 'done', false))),
       ...(await missing(STILL_RUNS, async () => await this.requireNothingHolds(task))),
     ];

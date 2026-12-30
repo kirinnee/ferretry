@@ -80,6 +80,9 @@ export const openNote = (notes: readonly string[], without: readonly string[]): 
 
 const refs = (waiting: readonly Waiting[]): string => waiting.map(each => formatTaskRef(each.ref)).join(', ');
 
+export const endOfParts = (parts: readonly Waiting[]): string =>
+  `the end of its own part${parts.length === 1 ? '' : 's'} ${refs(parts)}`;
+
 /** The stages on the way to `to`, each a move with every check of its own: nothing is built that was never at work, nothing is done that was never built. */
 export const roadTo = (task: Task, to: CardStage): readonly CardStage[] => {
   const { stage, kind } = task.work;
@@ -213,8 +216,7 @@ export const correctedWork = (
     if (facts.review !== undefined && isUnreviewed(task, to, facts.review))
       without.push(facts.review.kind === 'merge-built' ? 'its merge' : 'a look by anybody else');
     const parts = facts.parts ?? [];
-    if (to === 'done' && parts.length > 0)
-      without.push(`the end of its own part${parts.length === 1 ? '' : 's'} ${refs(parts)}`);
+    if (to === 'done' && parts.length > 0) without.push(endOfParts(parts));
     if (rank(to) >= rank('spec') && !back) {
       if (context === undefined) {
         if (!without.includes('a triage')) notes.push('nobody triaged it yet: fy task triage says its size and risk');

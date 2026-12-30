@@ -1,10 +1,11 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { workSpecOf } from '../../../contract/index.ts';
 import { answer, askedNumbers, prNode, prUrl } from '../../unit/github/support.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { TOPIC } from '../../support/work.ts';
 import { child, top } from '../../support/work-dispatch-world.ts';
-import { okay, refused, world, type World } from './flow-world.ts';
+import { okay, plan, refused, world, type World } from './flow-world.ts';
 import { boot } from './harness.ts';
 
 setDefaultTimeout(60_000);
@@ -13,8 +14,10 @@ setDefaultTimeout(60_000);
  * ONLY A LEAD MOVES A TASK (docs/board.md), over the real Board half: its store, its routes, its hooks and its GitHub watch. `f1` leads, `h1` is its helper.
  */
 const PR = 41;
-const PLAN = { version: 1, markdown: '# Spec\n\nThe water comes at six.\n' };
-const YES = { ...PLAN, approved: { via: 'owner', at: '2026-11-06T09:00:00.000Z' } };
+const approved = { via: 'owner', at: '2026-11-06T09:00:00.000Z', by: 'owner' } as const;
+const planOf = (markdown: string) => workSpecOf({ version: 1, markdown, approved });
+const PLAN = workSpecOf({ version: 1, markdown: '# Spec\n\nThe water comes at six.\n' });
+const YES = planOf('# Spec\n\nThe water comes at six.\n');
 
 /** What stands beside the next message of a ferret, and why its commit waits: every word the Board has at that moment. */
 const rules = (w: Pick<World, 'contribution'>) =>
@@ -43,7 +46,7 @@ const link = async (w: World, id: string, who = 'f1'): Promise<void> =>
 
 /** A world whose GitHub answers `pr.state` for the one pull request; `looks` lets the watch look until `seen`. */
 const withGitHub = async () => {
-  const pr = { state: 'OPEN' as 'OPEN' | 'MERGED' };
+  const pr = { state: 'OPEN' as 'OPEN' | 'CLOSED' | 'MERGED' };
   const w = await world(undefined, (program, args) =>
     program === 'gh'
       ? {
@@ -90,13 +93,58 @@ describe('a lead says done', () => {
     await w.host.stop();
   });
 
-  test('a plan that waits for the owner stays open: a done is no answer to it', async () => {
-    const w = await world();
-    const id = await planned(w, { stage: 'spec', spec: PLAN });
+  /** A task whose plan the owner is asked about, through its real question. */
+  const askedAbout = async (w: World): Promise<string> => {
+    const id = await w.wish('Pond Watch', 'Watch the pond.', { assignee: 'f1' });
+    okay(await w.triages(id, { size: 'large', risk: { level: 'high', tags: ['data'] } as never }));
+    okay(
+      await w.host.request('PUT', `/v1/board/tasks/${id}/spec`, {
+        body: { markdown: plan((await w.flow(id)).triage as never) },
+        headers: { 'x-test-caller': 'ferret:f1' },
+      }),
+    );
     await focus(w, id);
+    return id;
+  };
+  const question = (w: World, id: string) => w.openAsks().find(ask => ask.raiseKey?.startsWith(`board.spec:${id}:`));
+
+  test('a plan that waits for the owner stays open: a done is no answer to it, and the lead reads what to do', async () => {
+    const w = await world();
+    const id = await askedAbout(w);
+    expect(question(w, id)).toBeDefined();
     await w.done('f1', 'the plan is written');
     expect(await w.flow(id)).toMatchObject({ stage: 'spec', spec: { version: 1 } });
-    expect(await story(w, id)).toContain('the plan is written');
+    expect(await story(w, id)).toContain('its done moved nothing: a question about it waits for the owner');
+    expect(question(w, id)).toBeDefined();
+    expect(await news(w)).toContain('(next: fy signal done again once it is answered)');
+    await w.host.stop();
+  });
+
+  test('a plan the owner wants changed asks nothing any more: a done ends its task, without a yes', async () => {
+    const w = await world();
+    const id = await askedAbout(w);
+    await w.ownerAnswer(question(w, id)?.id ?? '', 'change', 'make it smaller');
+    await w.host.settle();
+    await w.done('f1', 'not worth it');
+    expect((await w.flow(id)).stage).toBe('done');
+    expect((await w.flow(id)).spec?.approved).toBeUndefined();
+    expect(await story(w, id)).toContain('moved without the owner’s yes to its plan');
+    await w.host.stop();
+  });
+
+  test('a plan the owner answered "not now" stays parked, and the lead reads the command that ends it', async () => {
+    const w = await world();
+    const id = await askedAbout(w);
+    await w.ownerAnswer(question(w, id)?.id ?? '', 'not-now');
+    await w.host.settle();
+    await w.done('f1', 'the plan is written');
+    expect((await w.flow(id)).stage).toBe('parked');
+    expect(await story(w, id)).toContain('its done moved nothing: it is parked');
+    expect(await news(w)).toBe(
+      `Since your last turn: &${id} is still open after your done: it is parked (next: fy task stage ${id} done).`,
+    );
+    okay(await w.stage(id, 'done'));
+    expect((await w.flow(id)).stage).toBe('done');
     await w.host.stop();
   });
 
@@ -112,6 +160,22 @@ describe('a lead says done', () => {
     await looks(id, seen => seen.includes('"stage":"done"'));
     expect((await w.flow(id)).stage).toBe('done');
     expect(await news(w)).toBe('');
+    await stop();
+  });
+
+  test('an open pull request that is closed without a merge ends no planned task', async () => {
+    const { w, pr, looks, stop } = await withGitHub();
+    const id = await planned(w);
+    await focus(w, id);
+    await link(w, id);
+    await looks(id, seen => seen.includes('"state":"open"'));
+    await w.done('f1', 'the water comes at six');
+    pr.state = 'CLOSED';
+    await looks(id, seen => seen.includes('"state":"closed"'));
+    expect(await w.flow(id)).toMatchObject({ stage: 'work' });
+    expect((await w.flow(id)).doneSignalledAt).toBeUndefined();
+    await w.done('f1', 'it is not needed');
+    expect((await w.flow(id)).stage).toBe('done');
     await stop();
   });
 
@@ -164,7 +228,7 @@ describe('a helper moves nothing', () => {
 describe('no event moves a task', () => {
   test('a merge is a line in the story and one for the lead; two stand in one', async () => {
     const { w, pr, looks, stop } = await withGitHub();
-    const id = await planned(w, { spec: { ...YES, markdown: '# Spec\n\n## Built check\n\nmerged green\n' } });
+    const id = await planned(w, { spec: planOf('# Spec\n\n## Built check\n\nmerged green\n') });
     const other = await planned(w, {}, { assignee: 'h1' });
     await focus(w, other, 'h1');
     await link(w, id);
@@ -276,8 +340,8 @@ test('the Board starts nobody by itself on a task with no yes: it waits, and its
   const unsaid = triage({ size: 'medium' });
   for (const task of [
     top(),
-    child('F2', { kind: 'make', triage: unsaid, spec: { ...PLAN, bytes: 32 } as never }),
-    child('F3', { kind: 'make', triage: unsaid, spec: { ...YES, bytes: 32 } as never }),
+    child('F2', { kind: 'make', triage: unsaid, spec: PLAN }),
+    child('F3', { kind: 'make', triage: unsaid, spec: YES }),
   ])
     await w.store.write(task.id, async () => ({ task, result: null }));
   for (let beat = 0; beat < 3; beat += 1) {

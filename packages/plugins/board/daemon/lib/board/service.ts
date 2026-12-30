@@ -47,9 +47,8 @@ import {
   newTask,
   requireLocalTask,
   requireStanding,
-  withEvent,
 } from './task-actions.ts';
-import { leadDone, type LeadDonePorts } from '../work/lead-done.ts';
+import { type DoneStays, doneStays, leadDone, type LeadDonePorts } from '../work/lead-done.ts';
 import { RecordedDones } from '../work/recorded-done.ts';
 import { backAtWork } from '../work/slot-wait.ts';
 import { queueBehindClashes } from './clash-queue.ts';
@@ -211,6 +210,8 @@ export interface SignalDoneOutcome {
   readonly task: Task;
   /** The name of the helper that said it: its done is a report to its lead, and moved nothing. Absent: a lead's own word. */
   readonly reportOf?: string;
+  /** Its lead's own done moved nothing and is not kept: why, and what moves the task. */
+  readonly stays?: DoneStays;
 }
 
 /** The serial key every dependency write shares. */
@@ -713,7 +714,11 @@ export class BoardService {
           };
         const waiting = blockedBy(noted, context.index).map(ref => ({ ref }));
         const finished = await leadDone(noted, context, waiting, this.ports, message);
-        return { task: requireValidTask(finished), result: { task: finished } };
+        const stays = finished === noted ? doneStays(noted) : undefined;
+        if (stays === undefined) return { task: requireValidTask(finished), result: { task: finished } };
+        const text = `its done moved nothing: ${stays.why} (next: ${stays.next})`;
+        const told = applyAction(noted, { action: 'note', text }, context).task as Task;
+        return { task: requireValidTask(told), result: { task: told, stays } };
       });
       // A done may close the task: its claims stop holding merges (the same trigger as every write: what it changed).
       if (written !== null && queueMoved(before, written.task)) await this.settleBoard(follow);

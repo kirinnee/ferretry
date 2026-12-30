@@ -1,7 +1,7 @@
 /** A LEAD'S DONE ENDS ITS TASK: from wherever it stands, with what it lacked in its story; an open pull request, an open wait and an open question keep it open. */
 import { describe, expect, it } from 'bun:test';
 import { type PrLink, type Task, type WorkBlock, workSpecOf } from '../../../contract/index.ts';
-import { isDoneDue, isDoneKept, leadDone, type LeadDonePorts } from '../../../daemon/lib/work/lead-done.ts';
+import { doneStays, isDoneDue, isDoneKept, leadDone, type LeadDonePorts } from '../../../daemon/lib/work/lead-done.ts';
 import { NOW } from '../../support/board.ts';
 import { APPROVED_SPEC, workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -61,7 +61,8 @@ describe('it is kept while something is open', () => {
     for (const kept of [await says(withPr(work, 'open')), await says(work, {}, true)]) {
       expect(kept.work).toMatchObject({ stage: 'work', doneSignalledAt: NOW });
       expect(isDoneKept(kept)).toBe(true);
-      expect(await says(kept, {}, true)).toMatchObject({ work: kept.work });
+      // The very same task: a done that is kept already is not written again.
+      expect(await says(kept, {}, true)).toBe(kept);
     }
   });
 
@@ -96,6 +97,31 @@ describe('it changes nothing', () => {
     ['on a Watch, whose window goes on', at({ kind: 'watch', stage: 'work' })],
   ])('%s', async (_name, task) => {
     expect(await says(task)).toBe(task);
+  });
+
+  it.each<[string, Partial<WorkBlock>, string, string]>([
+    ['parked', { stage: 'parked', resumeTo: 'work' }, 'it is parked', 'fy task stage F1 done'],
+    [
+      'stopped by its loop',
+      { stage: 'work', ownerHold: { by: 'rounds' } as never },
+      'its loop stopped for the owner',
+      'fy task stage F1 done',
+    ],
+    ['a Watch', { kind: 'watch', stage: 'work' }, 'a Watch goes on until its window ends', 'fy task stage F1 done'],
+    [
+      'asked about',
+      { stage: 'spec' },
+      'a question about it waits for the owner',
+      'fy signal done again once it is answered',
+    ],
+  ])('and says why and what moves it: %s', (_name, work, why, next) => {
+    expect(doneStays(at(work, { id: 'F1' as never }))).toEqual({ why, next });
+  });
+
+  it('and says nothing where the done is kept or the task is over', () => {
+    const kept = at({ stage: 'work', doneSignalledAt: NOW });
+    const dropped = at({ stage: 'work' }, { dropped: { at: NOW, by: { kind: 'owner' }, reason: 'no' } as never });
+    for (const task of [kept, dropped, at({ stage: 'done' })]) expect(doneStays(task)).toBeUndefined();
   });
 
   it('while its plan or its design waits for the owner, and nobody can say means: try again', async () => {

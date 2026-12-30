@@ -80,6 +80,9 @@ export const NO_FACTS: CardFacts = {
 /** A card's facts; a card without them (one a test built by hand) has none. */
 export const factsOf = (card: { readonly facts?: CardFacts | undefined }): CardFacts => card.facts ?? NO_FACTS;
 
+/** The phases before work. */
+const BEFORE_WORK: ReadonlySet<string> = new Set(CARD_PHASES.slice(0, CARD_PHASES.indexOf('work')));
+
 const refKey = (ref: TaskRef): string => `${ref.machineId ?? ''}/${ref.id}`;
 const without = (refs: readonly TaskRef[], ref: TaskRef): TaskRef[] =>
   refs.filter(each => refKey(each) !== refKey(ref));

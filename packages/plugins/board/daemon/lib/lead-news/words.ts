@@ -1,6 +1,7 @@
 /** The lines a lead reads, in one form: what happened, and the one command that is its own to run. Pure. */
 import { formatTaskRef, type CardStage, livePrs, type Task } from '../../../contract/index.ts';
 import { triageFirstSentence } from '../work/triage-first.ts';
+import type { DoneStays } from '../work/lead-done.ts';
 import { prStillOpen } from '../work/quick-path.ts';
 
 type Named = Pick<Task, 'id'>;
@@ -23,6 +24,10 @@ export const begunLine = (task: Named): string =>
 /** A helper's own done is a report: its lead reads who said it. */
 export const helperDoneLine = (task: Pick<Task, 'id' | 'links' | 'work'>, helper: string): string =>
   `${helper} says ${formatTaskRef(task)} is done${livePrs(task).some(prStillOpen) ? ', and its pull request is still open' : ''} (next: ${move(task, 'done')}).`;
+
+/** Its lead's own done moved nothing. */
+export const staysLine = (task: Named, { why, next }: DoneStays): string =>
+  `${formatTaskRef(task)} is still open after your done: ${why} (next: ${next}).`;
 
 /** A helper starts all the same under a wish nobody triaged: its lead reads what is left to do for the wish. */
 export const helperUnderLine = (wish: Named, helper: string): string =>

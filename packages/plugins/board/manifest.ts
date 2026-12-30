@@ -102,11 +102,12 @@ const HELD_LINES = defineState({
   format: 1,
   schema: HeldLinesFileSchema,
 });
-/** What happened to a task that its lead has not heard yet: laid beside the next message it gets. Damaged: nothing waits, each stands in its task's story. */
+/** What happened to a task that its lead has not heard yet: laid beside the next message it gets. */
 const LEAD_NEWS = defineState({
   name: 'lead-news',
   path: 'lead-news.json',
   store: 'json',
+  onDamaged: { narrower: 'nothing waits for a lead; each line stands in the story of its task' },
   maxBytes: 1024 * 1024,
   format: 1,
   schema: LeadNewsFileSchema,

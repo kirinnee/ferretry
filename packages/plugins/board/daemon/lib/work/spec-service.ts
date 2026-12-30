@@ -520,6 +520,12 @@ export class SpecService {
     return await this.withNext(done, caller);
   }
 
+  /** Whether the owner is asked about the plan that stands, now: a question that was answered, closed or never raised is none. Throws when Asks cannot say. */
+  async isAsked({ id, work: { stage, spec } }: Task): Promise<boolean> {
+    if (stage !== 'spec' || spec === undefined || spec.approved !== undefined) return false;
+    return (await this.asks.open(specEntry(id, spec.version))) !== undefined;
+  }
+
   /**
    * WHERE APPROVAL STANDS NOW, for a screen: the same facts `approve` reads (the stage, the stored spec, who approves it now from the task,
    * its topic and the text) and the same permission (`requireMaySay`), with nothing written. A label and a button drawn from this

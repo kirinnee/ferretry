@@ -42,7 +42,7 @@ import { taskCategory } from './graph.ts';
 import type { BoardDiagnostics, ProjectBoards, ProjectAdopter, FerretFocus } from './ports.ts';
 import type { BoardService, TaskHolders, SignalDoneOutcome } from './service.ts';
 import { clip } from './signal-done.ts';
-import { helperDoneLine, helperUnderLine } from '../lead-news/words.ts';
+import { helperDoneLine, helperUnderLine, staysLine } from '../lead-news/words.ts';
 import { isUntriaged } from '../work/quick-path.ts';
 
 /** The longest ask a task keeps; a longer brief is cut, and the brief field says so. */
@@ -625,6 +625,8 @@ export class FerretTasks {
       const outcome = await this.ports.board.signalDone(ferret, message, still);
       if (outcome?.reportOf !== undefined && !isTerminalStage(outcome.task.work.stage))
         await this.ports.news?.(outcome.task, `done-${ferret}`, helperDoneLine(outcome.task, outcome.reportOf));
+      if (outcome?.stays !== undefined)
+        await this.ports.news?.(outcome.task, 'stays', staysLine(outcome.task, outcome.stays));
       return outcome;
     } catch (error) {
       if (!(error instanceof BoardError)) return { unavailable: said(error) };

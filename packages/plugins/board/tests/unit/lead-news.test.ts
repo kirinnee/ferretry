@@ -9,6 +9,7 @@ import {
   helperUnderLine,
   mergedLine,
   newsWords,
+  staysLine,
   toldLine,
   waitsLine,
 } from '../../daemon/lib/lead-news/words.ts';
@@ -17,8 +18,12 @@ import { boardTask } from '../support/board.ts';
 const task = (id: string, over: Partial<Task> = {}): Task =>
   boardTask({ id: id as TaskId, work: { kind: 'make', stage: 'work' }, ...over });
 
-const rig = (tasks: readonly Task[], hears: (owner: string) => string | undefined = owner => owner) => {
-  const world = { tasks: [...tasks], lines: [] as readonly NewsLine[], writes: 0, asked: [] as string[] };
+/** `above`: who started whom; `over`: who has ended for good. `asked`: whose end was looked up. */
+const rig = (tasks: readonly Task[], above: Readonly<Record<string, string>> = {}) => {
+  const world = {
+    ...{ tasks: [...tasks], lines: [] as readonly NewsLine[], writes: 0, asked: [] as string[] },
+    ...{ over: new Set<string>(), unread: false, ms: 0, slow: 0 },
+  };
   const news = new LeadNews({
     serial: { run: async (_key, work) => await work() },
     lines: async () => world.lines,
@@ -26,11 +31,21 @@ const rig = (tasks: readonly Task[], hears: (owner: string) => string | undefine
       world.writes += 1;
       world.lines = lines;
     },
-    tasks: async ids => world.tasks.filter(each => ids.includes(each.id)),
-    hears: async owner => {
-      world.asked.push(owner);
-      return hears(owner);
+    tasks: async ids => {
+      world.ms += world.slow;
+      return world.tasks.filter(each => ids.includes(each.id));
     },
+    lineage: async ferret => {
+      const line = [ferret];
+      for (let next = above[ferret]; next !== undefined; next = above[next]) line.push(next);
+      return line;
+    },
+    isOver: async ferret => {
+      world.asked.push(ferret);
+      if (world.unread) throw new Error('not all ferrets could be read yet');
+      return world.over.has(ferret);
+    },
+    nowMs: () => world.ms,
   });
   return { world, news };
 };
@@ -46,7 +61,6 @@ describe('the lines that wait', () => {
     expect(await news.take('lead')).toBe(
       'Since your last turn: &F1 merged (next: fy task stage F1 built). &F2 merged (next: fy task stage F2 built).',
     );
-    expect(world.asked).toEqual(['lead', 'lead']);
     expect(await news.take('lead')).toBeUndefined();
   });
 
@@ -71,15 +85,49 @@ describe('the lines that wait', () => {
     expect(world.lines).toEqual([]);
   });
 
-  it('should wait while nobody can hear them, and come eight at a time', async () => {
-    const tasks = Array.from({ length: 10 }, (_, at) => task(`F${String(at + 1)}`));
-    let who: string | undefined;
-    const { world, news } = rig(tasks, () => who);
-    for (const each of tasks) await news.add(each, 'merged', `${each.id}.`);
-    const writes = world.writes;
+  it('should go to the nearest one above a lead that ended for good, wait while nobody can tell, and not be kept for nobody', async () => {
+    const { world, news } = rig([task('F1', { owner: 'kit' })], { kit: 'lead', lead: 'top' });
+    await news.add(task('F1', { owner: 'kit' }), 'merged', 'F1.');
     expect(await news.take('lead')).toBeUndefined();
-    expect(world.writes).toBe(writes);
-    who = 'lead';
+    world.over.add('kit');
+    world.unread = true;
+    expect(await news.take('lead')).toBeUndefined();
+    world.unread = false;
+    expect(await news.take('top')).toBeUndefined();
+    expect(await news.take('lead')).toBe('Since your last turn: F1.');
+    for (const each of ['lead', 'top']) world.over.add(each);
+    await news.add(task('F1', { owner: 'kit' }), 'merged', 'F1 again.');
+    expect(world.lines).toEqual([]);
+  });
+
+  it('should ask how nobody ended where a ferret has no part in the lines, and still give it its own', async () => {
+    const others = Array.from({ length: 200 }, (_, at) =>
+      task(`F${String(at + 1)}`, { owner: `gone${String(at % 100)}` }),
+    );
+    const { world, news } = rig([...others, task('F900')]);
+    for (const each of others) await news.add(each, 'merged', `${each.id}.`);
+    for (let at = 0; at < 100; at += 1) world.over.add(`gone${String(at)}`);
+    await news.add(task('F900'), 'merged', 'F900.');
+    world.asked = [];
+    expect(await news.take('stranger')).toBeUndefined();
+    expect(await news.take('lead')).toBe('Since your last turn: F900.');
+    expect(world.asked).toEqual([]);
+    expect(world.lines).toHaveLength(200);
+  });
+
+  it('should stay for the next message where the word comes too late for this one', async () => {
+    const { world, news } = rig([task('F1')]);
+    await news.add(task('F1'), 'merged', 'F1.');
+    world.slow = 1_200;
+    expect(await news.take('lead')).toBeUndefined();
+    world.slow = 0;
+    expect(await news.take('lead')).toBe('Since your last turn: F1.');
+  });
+
+  it('should come eight at a time', async () => {
+    const tasks = Array.from({ length: 10 }, (_, at) => task(`F${String(at + 1)}`));
+    const { news } = rig(tasks);
+    for (const each of tasks) await news.add(each, 'merged', `${each.id}.`);
     expect(await news.take('lead')).toBe('Since your last turn: F1. F2. F3. F4. F5. F6. F7. F8.');
     expect(await news.take('lead')).toBe('Since your last turn: F9. F10.');
   });
@@ -104,6 +152,9 @@ describe('what a line says', () => {
     expect(helperDoneLine(open, 'brisa')).toContain('is done, and its pull request is still open (next:');
     expect(helperUnderLine(f12, 'brisa')).toStartWith('brisa started for &F12 with no task of its own. ');
     expect(helperUnderLine(f12, 'brisa')).toContain('fy task triage F12');
+    expect(staysLine(f12, { why: 'it is parked', next: 'fy task stage F12 done' })).toBe(
+      '&F12 is still open after your done: it is parked (next: fy task stage F12 done).',
+    );
     expect(waitsLine(f12, 'no yes')).toBe('&F12 waits: no yes.');
     expect(newsWords(['a.', 'b.'])).toBe('Since your last turn: a. b.');
   });
