@@ -1,6 +1,6 @@
 /**
- * `TmuxRunner.stop` polite: after the harness's own interrupt the stop WAITS, up to the grace, for the session to end by itself,
- * asking tmux each poll and sleeping between polls; a session still there when the grace is spent is killed as a `now` stop kills it.
+ * `TmuxRunner.stop` polite: after the harness's own interrupt the stop WAITS, up to the grace, for the harness to leave by itself (its session is
+ * gone, or every pane of it is dead: a pane outlives its program), asking tmux each poll and sleeping between polls; a session still there when the grace is spent is killed as a `now` stop kills it.
  */
 import { describe, expect, test } from 'bun:test';
 import type { FerretId, RunnerHandle } from '@ferretry/core-ferrets/contract';
@@ -19,7 +19,10 @@ const nobody: PaneProcessHost = {
   protectedPids: async () => [],
 };
 
-function world(hasSession: (poll: number) => { code: number; stderr: string }, listPanes = { code: 0, stdout: '' }) {
+function world(
+  leaving: (poll: number) => { code: number; stderr: string; stdout?: string },
+  listPanes = { code: 0, stdout: '' },
+) {
   const calls: string[] = [];
   const slept: number[] = [];
   let polls = 0;
@@ -28,12 +31,12 @@ function world(hasSession: (poll: number) => { code: number; stderr: string }, l
       execute: async args => {
         calls.push(args[0] ?? '');
         if (args[0] === 'display-message') return { code: 0, stdout: `%5|10|0|fy-${OWNER}|1\n`, stderr: '' };
+        if (args[0] === 'list-panes' && args.at(-1)?.startsWith('#{pane_dead}|') === true) {
+          polls += 1;
+          return { stdout: '', ...leaving(polls) };
+        }
         if (args[0] === 'list-panes')
           return { ...listPanes, stderr: listPanes.code === 0 ? '' : 'no server running on /fixture/tmux.sock' };
-        if (args[0] === 'has-session') {
-          polls += 1;
-          return { ...hasSession(polls), stdout: '' };
-        }
         return { code: 0, stdout: '', stderr: '' };
       },
     },
@@ -59,6 +62,31 @@ describe('a polite stop waits for the session to end by itself', () => {
     expect(w.slept).toEqual([10, 10]);
     expect(w.calls.filter(call => call === 'send-keys')).toHaveLength(1);
     expect(w.calls.at(-1)).toBe('kill-session');
+  });
+
+  test('takes a session whose every pane is dead for one that ended, and one with a live pane beside it not', async () => {
+    const dead = '1|%5|10|0|claude\n';
+    const w = world(poll => ({
+      code: 0,
+      stderr: '',
+      stdout: poll < 3 ? `${dead}0|%6|11|0|sh\n` : `${dead}1|%6|11|0|sh\n`,
+    }));
+
+    await w.runner.stop(PANE, 'polite', OWNER);
+
+    expect(w.polls()).toBe(3);
+    expect(w.calls.at(-1)).toBe('kill-session');
+  });
+
+  test('a look that fails says neither, and the next one is made', async () => {
+    const w = world(poll => {
+      if (poll === 1) throw new Error('tmux did not answer');
+      return { code: 1, stderr: "can't find session" };
+    });
+
+    await w.runner.stop(PANE, 'polite', OWNER);
+
+    expect(w.polls()).toBe(2);
   });
 
   test('spends the whole grace on a session that never ends, then kills it', async () => {
