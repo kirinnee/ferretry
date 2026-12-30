@@ -130,6 +130,7 @@ import {
   type FeedScope,
   planBoard,
   planCloseNotes,
+  planClosers,
   planDismissers,
   planFeed,
   planLastVersion,
@@ -2440,7 +2441,9 @@ export class AsksService {
     const wanted = ids.slice(0, FIND_MAX_LIMIT);
     if (wanted.length === 0) return new Map();
     const rows = await this.#deps.store.rows<{ ask_id: number; by: string }>(planDismissers(wanted));
-    return new Map(rows.map(row => [row.ask_id, row.by]));
+    // A lead's close of an item of a ferret below it is an act of its own kind: who did it stands on the line of the close.
+    const closers = await this.#deps.store.rows<{ ask_id: number; by: string }>(planClosers(wanted));
+    return new Map([...rows, ...closers].map(row => [row.ask_id, row.by]));
   }
 
   /** The reason each of these closed asks was closed with (see `planCloseNotes`): what history shows beside "withdrawn". At most one chunk of 200 per call. */

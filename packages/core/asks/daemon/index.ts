@@ -401,6 +401,7 @@ export default implementDaemon(manifest, {
             agendaOn,
             refuseRaise,
             finishAgenda: (ref, result, meta, ack) => topics.finishAgenda(ref, result, meta, ack),
+            closeItem: async (ref, by, input) => await topics.closeItem(by, ref, input),
             joinedItem: {
               sentence: async ref => await topics.joinedItemSentence(ref),
               say: async (ref, words, meta) => await topics.addWords('asks', ref, words, meta),
