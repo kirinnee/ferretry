@@ -11,6 +11,10 @@
 export const STANDING_TOPIC_FERRET = 'board';
 
 /** Why a question about how a topic runs is closed on the standing topic: said on the item, so it does not just disappear, and no yes. */
+/** What the owner reads on a question about how a topic runs when that topic was joined into another: he is asked about the topic it stands on now. */
+export const JOINED_TOPIC_NOTE =
+  'This topic was joined into another one: you are asked about the topic it stands on now.';
+
 export const STANDING_TOPIC_NOTE =
   'No longer asked here: this topic holds the approvals of the whole project, so one word for it would hold for every plan. Each plan still comes to you.';
 

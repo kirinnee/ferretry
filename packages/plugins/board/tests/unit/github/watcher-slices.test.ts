@@ -76,7 +76,7 @@ describe('GitHubWatcher: one tick over many changed cards', () => {
       sessions: { cwdOf: async () => null },
       projects,
       transcripts: { tail: async () => ({ kind: 'unresolved' }) },
-      nudges: { send: async () => undefined },
+      pulls: { followed: async () => [], owe: async () => undefined, look: async () => undefined },
       clock: { now, random: () => 0.5 },
       diagnostics,
       unfiled: new UnfiledRefiler({

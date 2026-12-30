@@ -34,6 +34,8 @@ export * from './changes.ts';
 export * from './topics.ts';
 export * from './topic-cards.ts';
 export * from './topic-close.ts';
+export * from './topic-join.ts';
+export * from './item-join.ts';
 export * from './topic-groups.ts';
 export * from './topic-read.ts';
 export * from './questions.ts';

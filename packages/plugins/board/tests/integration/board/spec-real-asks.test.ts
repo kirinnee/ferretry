@@ -20,7 +20,7 @@ import {
 } from '../../../contract/index.ts';
 import { AnswerFeed, type FeedOutcome } from '../../../daemon/adapters/answer-feed.ts';
 import { DroppedAsks } from '../../../daemon/adapters/dropped-asks.ts';
-import { allRows, entryOfKey } from '../../../daemon/adapters/asks.ts';
+import { AsksThreads, allRows, entryOfKey } from '../../../daemon/adapters/asks.ts';
 import { isLineEntry } from '../../../daemon/adapters/line-asks.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/serial.ts';
 import type { LineFacts } from '../../../daemon/lib/work/line-rule.ts';
@@ -117,6 +117,9 @@ const boardView = (tellFails?: { left: number }, topicsOff: () => boolean = () =
     raiseAgenda: (agenda, requestMeta, ferret) => topics.raiseAgenda('board', agenda, requestMeta, ferret),
     standingTopic: input => topics.standingTopic('board', input),
     topicFields: topic => fields.topicFields(topic),
+    topicEnd: async topic => `A${String(await topics.topicEnd(Number(topic.slice(1))))}` as never,
+    topicsJoinedAll: async topic =>
+      (await topics.topicsJoinedAll(Number(topic.slice(1)))).map(n => `A${String(n)}` as never),
     setTopicAutonomy: (topic, autonomy, proof, requestMeta) =>
       fields.setTopicAutonomy('board', topic, autonomy, proof, requestMeta),
   };
@@ -365,6 +368,60 @@ describe('the topic’s word, through real Asks', () => {
     expect(answer.approval).toMatchObject({ state: 'approved', approver: 'none' });
     expect(world.store.cards.get(id(3))?.work?.stage).toBe('work');
     expect((await agendas()).some(each => each.key === 'board.spec:F3:v1')).toBe(false);
+  });
+
+  test('a join ends the question about the joined topic’s word; after the Undo it is not asked a second time under the key it ended under, and the topic stays on "ask me every time"', async () => {
+    const { made, world, wiring } = await rigged([
+      { id: id(97), askedBy: 'agent' },
+      { id: id(971), askedBy: 'agent' },
+    ]);
+    const asked = async (topic: string) =>
+      await rig.store().rows<{ id: number }>({
+        sql: 'SELECT id FROM asks WHERE raise_key = ? LIMIT 5',
+        params: [`board.autonomy:${topic}`],
+      });
+    await wiring.service.write(id(97), { markdown: spec() }, OWNER);
+    await wiring.service.write(id(971), { markdown: spec() }, OWNER);
+    await wiring.service.approve(id(97), { version: 1 }, OWNER);
+    await wiring.service.approve(id(971), { version: 1 }, OWNER);
+    const first = await asked(made.id);
+    expect(first).toHaveLength(1);
+
+    const other = (
+      await topics.createTopic(
+        'asks',
+        { topic: { title: 'Garden', premise: 'Garden.', tabs: [] } },
+        { ...meta(), by: 'host' },
+      )
+    ).id;
+    await topics.joinTopics('host', other, { from: [made.id] });
+    // The question was about the joined topic alone: it ended with the join, as superseded.
+    expect((await rig.service().show(`A${String(first[0]?.id)}` as never))?.closeReason).toBe('superseded');
+
+    await topics.unjoinTopic('host', made.id);
+    world.store.cards.set(
+      id(972),
+      boardTask({
+        id: id(972),
+        askedBy: 'agent',
+        work: { kind: 'make', stage: 'spec', triage: triage(), topic: { ferret: 'lead', id: made.id } },
+      }),
+    );
+    await wiring.service.write(id(972), { markdown: spec() }, OWNER);
+    // A plan on that topic still comes to the owner: nothing lets it go on by itself.
+    const plans = await rig.store().rows<{ id: number }>({
+      sql: "SELECT id FROM asks WHERE raise_key = ? AND state = 'open' LIMIT 5",
+      params: ['board.spec:F972:v1'],
+    });
+    expect(plans).toHaveLength(1);
+    await wiring.service.approve(id(972), { version: 1 }, OWNER);
+    // An ended question is no asking, but Asks takes a raise key once: nothing new is asked, no yes is made up, and the topic keeps its safe word.
+    const open = await rig.store().rows<{ id: number }>({
+      sql: "SELECT id FROM asks WHERE raise_key = ? AND state = 'open' LIMIT 5",
+      params: [`board.autonomy:${made.id}`],
+    });
+    expect(open).toHaveLength(0);
+    expect((await fields.topicFields(made.id))?.autonomy).toBeUndefined();
   });
 
   test('the answer is recorded even though the board writes the word only afterwards: the probe that was refused', async () => {
@@ -1579,6 +1636,10 @@ describe('his answers on the agenda, as Asks stored them', () => {
     new Proxy(rig.service().view('board'), {
       get: (target, name) => {
         if (name === 'readAgenda') return (id: never) => topics.readAgenda(id, { existing: false });
+        // As the daemon hands it in: the topic and everything joined into it, the topic first.
+        if (name === 'topicsJoinedAll')
+          return async (topic: string) =>
+            (await topics.topicsJoinedAll(Number(topic.slice(1)))).map(n => `A${String(n)}`);
         const member = Reflect.get(target, name) as unknown;
         return typeof member === 'function' ? (member as (...args: unknown[]) => unknown).bind(target) : member;
       },
@@ -1710,6 +1771,178 @@ describe('his answers on the agenda, as Asks stored them', () => {
     expect(after?.shown).toContain('dash stays the default');
     expect(hisPressFor(task, [after as never], [task], 'w1')?.item).toBe(made.id);
     expect(await reader.presses('w2', task)).toEqual([]);
+  });
+
+  test('a join moves his item onto another topic: what he said about its work opens no task of the topic it joined, until the Undo', async () => {
+    const lead = 'w6';
+    const taskOn = (topic: string, owner = lead) =>
+      ({
+        ...workTask({ stage: 'spec' }, { owner }),
+        work: { ...workTask({ stage: 'spec' }, { owner }).work, topic: { ferret: owner, id: topic } },
+        createdAt: '2026-01-01T00:00:00.000Z',
+      }) as unknown as Task;
+    const a = await topicOf('Wall paint');
+    const wish = itemFile({
+      newTopic: 'Roof tiles',
+      title: 'Slugify tiles option',
+      type: 'choice',
+      about: 'You asked: can slugify let me choose tiles?',
+      where: 'Not yet: it always writes dashes.',
+      need: 'Say yes or no.',
+      tabs: 'not-needed',
+      options: [
+        { label: 'Build it', detail: 'An option for tiles, dash stays the default. Also a flag on the command.' },
+        { label: 'No', detail: 'Leave slugify as it is.' },
+      ],
+      recommended: 'Build it',
+      why: 'Small.',
+      after: 'Build it: I add it. No: nothing changes.',
+    });
+    const made = await topics.createItem('asks', { item: wish } as never, metaOf(lead), { near: false });
+    const b = made.topic;
+    const read = await topics.readAgenda(made.id, { existing: false });
+    await topics.answerAgenda(
+      'asks',
+      made.id,
+      { etag: read?.etag, reply: { type: 'choice', choice: 'build-it' } } as never,
+      metaOf('host'),
+    );
+    // The press and his words about the work of topic B: a task on B is about it, a task on A is not.
+    const reader = new OwnerAnswers(readingView());
+    const verdicts = async () => {
+      const [press] = await reader.presses(lead, taskOn(a));
+      const [pressB] = await reader.presses(lead, taskOn(b));
+      return {
+        wordsOnA: await reader.to(lead, taskOn(a)),
+        wordsOnB: await reader.to(lead, taskOn(b)),
+        pressOnA: press === undefined ? undefined : hisPressFor(taskOn(a), [press], [taskOn(a)], lead)?.item,
+        pressOnB: pressB === undefined ? undefined : hisPressFor(taskOn(b), [pressB], [taskOn(b)], lead)?.item,
+      };
+    };
+    const before = await verdicts();
+    expect(before.wordsOnA).toEqual([]);
+    expect(before.wordsOnB).toEqual(['Build it']);
+    expect(before.pressOnA).toBeUndefined();
+    expect(before.pressOnB).toBe(made.id);
+    // The joins cannot be read: in doubt, so he is asked.
+    const unreadable = new Proxy(readingView(), {
+      get: (target, name) =>
+        name === 'topicsJoinedAll'
+          ? async () => {
+              throw new Error('busy');
+            }
+          : (Reflect.get(target, name) as unknown),
+    }) as AsksApiV2;
+    expect(await new OwnerAnswers(unreadable, async () => undefined).to(lead, taskOn(b))).toEqual([]);
+
+    // The ferret joins B into A: the item stands on A now, and what he said about B's work is no yes to the plan of a task on A.
+    await topics.joinTopics('host', a as never, { from: [b] } as never);
+    const during = await verdicts();
+    expect(during.wordsOnA).toEqual([]);
+    expect(during.pressOnA).toBeUndefined();
+    // The item stands on the topic it joined.
+    const named = await topics.readAgenda(made.id, { existing: false });
+    expect(String(named?.topic)).toBe(a);
+
+    await topics.unjoinTopic('host', b as never);
+    expect(await verdicts()).toEqual(before);
+  });
+
+  test('the thread of a new task, through the real Asks: an item that came onto the topic of another ferret by a join brings no topic, one of the topic’s lead does', async () => {
+    const made = async (by: string, title: string) => {
+      const topic = await topics.createTopic(
+        'asks',
+        { topic: { title, premise: 'What it is about.', context: '', tabs: [] }, urgency: 1 } as never,
+        metaOf(by),
+      );
+      const item = itemFile({
+        topic: topic.id,
+        title: `First step: ${title}`,
+        type: 'got-it',
+        about: 'You asked for a small thing.',
+        now: 'It is measured. Nothing is built yet.',
+        tabs: 'not-needed',
+        after: 'Nothing more.',
+      });
+      const { id: agenda } = await topics.createItem('asks', { item } as never, metaOf(by), { near: false });
+      return { topic: topic.id, agenda };
+    };
+    const zeus = await made('zeus', 'Gravel for the yard');
+    const hera = await made('hera', 'Curtains upstairs');
+    const threads = new AsksThreads(readingView());
+    expect(await threads.open('hera', hera.agenda)).toHaveProperty('topicId', hera.topic);
+
+    await topics.joinTopics('host', zeus.topic as never, { from: [hera.topic] } as never);
+    expect((await topics.readAgenda(hera.agenda, { existing: false }))?.topic).toBe(zeus.topic);
+    const after = await threads.open('hera', hera.agenda);
+    expect(after).toMatchObject({ raisedByFerret: 'hera', topic: false });
+    expect(after).not.toHaveProperty('topicId');
+    expect(await threads.open('zeus', zeus.agenda)).toHaveProperty('topicId', zeus.topic);
+  });
+
+  test('an item another ferret put on the topic, through the real Asks: his word there is no word for a task of the topic’s lead, and brings no task onto it', async () => {
+    const shed = await topics.createTopic(
+      'asks',
+      {
+        topic: { title: 'Shed of zeus', premise: 'Where the shed stands.', context: '', tabs: [] },
+        urgency: 1,
+      } as never,
+      metaOf('zeus'),
+    );
+    const wish = (title: string, tasks: readonly string[] = []) =>
+      itemFile({
+        topic: shed.id,
+        title,
+        type: 'choice',
+        about: 'You asked for a small thing.',
+        where: 'It is not there yet.',
+        need: 'Say yes or no.',
+        tabs: 'not-needed',
+        links: { tasks: [...tasks] },
+        options: [
+          { label: 'Build it', detail: 'A small thing beside the shed. Nothing else moves for it.' },
+          { label: 'No', detail: 'Leave it as it is.' },
+        ],
+        recommended: 'Build it',
+        why: 'Small.',
+        after: 'Build it: I add it. No: nothing changes.',
+      });
+    const answered = async (by: string, title: string, tasks: readonly string[] = []) => {
+      const made = await topics.createItem('asks', { item: wish(title, tasks) } as never, metaOf(by), { near: false });
+      const read = await topics.readAgenda(made.id, { existing: false });
+      const reply = { type: 'choice', choice: 'build-it', text: 'just build it, no plan' };
+      await topics.answerAgenda('asks', made.id, { etag: read?.etag, reply } as never, metaOf('host'));
+      return made.id;
+    };
+    const task = {
+      ...workTask({ stage: 'spec', topic: { ferret: 'zeus', id: shed.id } }, { owner: 'zeus' }),
+      id: id(870),
+      createdAt: '2026-01-01T00:00:00.000Z',
+    } as Task;
+    const reader = new OwnerAnswers(readingView());
+
+    const heras = await answered('hera', 'Bench beside the shed');
+    expect(await reader.to('zeus', task)).toEqual([]);
+    expect(await reader.presses('zeus', task)).toEqual([]);
+    // The item stays its maker's: never about the topic's lead, and never in the list or the chat of that one.
+    const inList = async (ferret: string) =>
+      (await rig.service().find('agenda', { in: `ferret:${ferret}`, state: ['open', 'answered'] })).rows.map(
+        row => row.id,
+      );
+    expect(await inList('hera')).toContain(heras);
+    expect(await inList('zeus')).not.toContain(heras);
+    // A task made from it stands on no topic; one made from an item of the topic's lead stands there.
+    const asked = async (by: string, title: string) =>
+      (await topics.createItem('asks', { item: wish(title) } as never, metaOf(by), { near: false })).id;
+    const threads = new AsksThreads(readingView());
+    expect(await threads.open('hera', await asked('hera', 'Lamp beside the shed'))).not.toHaveProperty('topicId');
+    expect(await threads.open('zeus', await asked('zeus', 'Roof of the shed'))).toHaveProperty('topicId', shed.id);
+
+    // What he says to the lead itself counts as ever: on its topic, and by the name of the task.
+    const own = await answered('zeus', 'Door of the shed');
+    expect(await reader.to('zeus', task)).toEqual(['Build it', 'just build it, no plan']);
+    const named = await answered('zeus', 'Window of the shed', [task.id]);
+    expect((await reader.presses('zeus', task)).map(press => press.item).sort()).toEqual([own, named].sort());
   });
 
   test('words beside the press, through the real Asks: one press with his words, and one word more after it is none', async () => {

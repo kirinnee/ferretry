@@ -173,6 +173,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--gap-sm);
+  padding-block: var(--gap-sm);
+}
+.fy-topic-closed__item + .fy-topic-closed__item {
+  border-top: var(--stroke) solid var(--border-soft);
 }
 .fy-topic-closed__head {
   min-height: 2.75rem;
@@ -190,6 +194,7 @@
 .fy-topic-closed__item > span:first-child {
   flex: 1 1 14rem;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .fy-topic-closed__item > .fy-topic-closed__why {
   flex: 1 1 10rem;
