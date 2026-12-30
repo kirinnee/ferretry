@@ -212,7 +212,7 @@ const person = (element: HTMLElement) => ({
 
 const chat = async (
   machine: Machine,
-  options: { readonly refuse?: boolean; readonly order?: Order } = {},
+  options: { readonly refuse?: boolean; readonly order?: Order; readonly backend?: MemoryOutboxBackend } = {},
 ): Promise<{
   readonly element: HTMLElement;
   readonly sent: { message: string; sharedDraft?: SharedDraftSent }[];
@@ -234,7 +234,7 @@ const chat = async (
   // The app's composer always sends through this device's outbox, which names each send.
   let minted = 0;
   const outbox = new SendOutbox({
-    backend: new MemoryOutboxBackend(),
+    backend: options.backend ?? new MemoryOutboxBackend(),
     resolve: async () => api as never,
     mintId: () => {
       minted += 1;
@@ -318,6 +318,46 @@ describe('the chat composer after Send (B135)', () => {
         expect(machine.text).toBe('n');
         await unmount();
       });
+
+  test('a page gone before its last keys were answered: the next page sends the message AND takes the piece of it out of the draft', async () => {
+    // Arrange: "hel" is on the machine, the rest typed and sent while no answer comes back.
+    const machine = new Machine();
+    const backend = new MemoryOutboxBackend();
+    const { element, sent } = await chat(machine, { backend });
+    const it = person(element);
+    await it.type('hel');
+    await settle();
+    machine.held = true;
+    await it.type('lo you');
+    await it.send();
+    await settle();
+    expect(sent).toEqual([]);
+    expect(machine.text).toBe('hell');
+    const kept = await backend.all();
+    expect(kept.map(entry => entry.passed?.texts)).toEqual([['hel', 'hell', 'hello you']]);
+
+    // Act: that page is gone for good (nothing of it runs again); another one finds the message on this device.
+    const later: { message: string; sharedDraft?: SharedDraftSent }[] = [];
+    const next = new SendOutbox({
+      backend,
+      mintId: () => 'never',
+      now: () => Date.now() + 3_100,
+      resolve: async () => ({
+        send: async (_ferret, body, id) => {
+          later.push(body);
+          if (body.sharedDraft !== undefined) machine.clear(id, body.sharedDraft);
+          return {};
+        },
+        upload: async () => 'none',
+        draft: async () => ({ generation: 'g', epoch: machine.epoch, rev: machine.rev, text: machine.text }),
+      }),
+    });
+    await next.drainAll();
+
+    // Assert: the message whole, once, and nothing of it left for the next one.
+    expect(later.map(body => body.message)).toEqual(['hello you']);
+    expect(machine.text).toBe('');
+  });
 
   test('a send that is refused gives every word back, on the screen and on the daemon', async () => {
     const machine = new Machine();

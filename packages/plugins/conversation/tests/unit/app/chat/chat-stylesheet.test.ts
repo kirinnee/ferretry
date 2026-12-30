@@ -88,10 +88,16 @@ describe("the chat's own stylesheet", () => {
     expect(rule(css, '.fy-message-peer header')).toContain('flex-wrap: wrap;');
   });
 
-  it('gives way beside a long delivery reason: the answer card starts at 14rem and the receipt line may shrink', () => {
-    expect(rule(css, '.fy-message-user:has(> .fy-agenda-msg) > .fy-agenda-msg')).toContain('flex: 1 1 14rem;');
+  it('keeps the foot of an answer card in the second column of the first row: the time stands on the card’s first line at every width, never under it', () => {
+    const bubble = rule(css, '.fy-message-user:has(> .fy-agenda-msg)');
+    expect(bubble).toContain('display: grid;');
+    expect(bubble).toContain('grid-template-columns: minmax(0, 1fr) fit-content(12rem);');
+    const card = rule(css, '.fy-message-user:has(> .fy-agenda-msg) > .fy-agenda-msg');
+    expect(card).toContain('grid-column: 1;');
+    expect(card).toContain('grid-row: 1;');
     const line = rule(css, '.fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-line');
-    expect(line).toContain('flex: 0 1 auto;');
+    expect(line).toContain('grid-column: 2;');
+    expect(line).toContain('grid-row: 1;');
     expect(line).toContain('max-width: 100%;');
   });
 
@@ -145,6 +151,19 @@ describe("the chat's own stylesheet", () => {
       const [bright, dim] = [luminance(text), luminance(bubble)].sort((a, b) => b - a) as [number, number];
       expect((bright + 0.05) / (dim + 0.05)).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  it('lifts what a finger can press in a message’s words above the time’s 44px area, and keeps the Jump pill above those', () => {
+    const coarse = css.slice(css.indexOf('@media (pointer: coarse) {\n  .fy-receipt-line button.fy-receipt::after'));
+    const block = coarse.slice(0, coarse.indexOf('\n}\n'));
+    expect(block).toContain(
+      "  .fy-message .dh-doc :is(a[href]:not(.h-anchor, .kt-btn, .dh-pop-act), [data-dh-slot='term'], .cite-mark) {\n    position: relative;\n    z-index: 1;\n  }",
+    );
+    // Durian's three placed links are left out: a relative one would fall into the line (its own sheet names the same three)
+    for (const name of ['.h-anchor', '.kt-btn', '.dh-pop-act']) expect(block).toContain(name);
+    expect(block).toContain('  .fy-jump-latest-shell {\n    z-index: 2;\n  }');
+    // the time keeps its area: the rule that draws it is still there
+    expect(block).toContain('height: var(--target-floor, 44px);');
   });
 
   it('leaves the rules other homes own to them', () => {

@@ -17,6 +17,8 @@ import { cn } from '../../shell-voice.ts';
 import type { BrowserRecognitionSupport } from '../../lib/stt/browser-recognition.ts';
 import { BROWSER_SPEECH_NAME } from '../../lib/stt/engine-names.ts';
 import { DEFAULT_ON_DEVICE_ENGINE, type DeviceClass } from '../../lib/stt/engine-defaults.ts';
+import { lightestEngineFits, readDeviceMemoryGb } from '../../lib/stt/machine-voice.ts';
+import { TOO_LITTLE_MEMORY } from '../../lib/stt/where-sound-goes.ts';
 import { modelDownloadBytes, ON_DEVICE_MODELS, type OnDeviceModel } from '../../lib/stt/model-catalog.ts';
 import { formatMegabytes } from '../../lib/stt/model-store.ts';
 import type { OnDeviceInstallSnapshot, OnDeviceVoice } from '../../lib/stt/on-device-voice.ts';
@@ -67,8 +69,16 @@ const detailsOf = (model: OnDeviceModel): readonly string[] => [
 const percentOf = (snapshot: OnDeviceInstallSnapshot): number =>
   snapshot.totalBytes > 0 ? Math.min(100, Math.floor((snapshot.downloadedBytes / snapshot.totalBytes) * 100)) : 0;
 
-/** The install slot a snapshot draws. Pure, so the unit suite can walk every phase. */
-export function installViewOf(snapshot: OnDeviceInstallSnapshot, voice: OnDeviceVoice): InstallView {
+/**
+ * The install slot a snapshot draws. Pure, so the unit suite can walk every phase. `tooLittleMemory`: this device has no memory for any
+ * engine, so nothing new is offered (no Install, no Resume); what is installed, half downloaded or running keeps the way to be removed,
+ * discarded or cancelled.
+ */
+export function installViewOf(
+  snapshot: OnDeviceInstallSnapshot,
+  voice: OnDeviceVoice,
+  tooLittleMemory = false,
+): InstallView {
   const size = formatMegabytes(snapshot.totalBytes);
   switch (snapshot.phase) {
     case 'unsupported':
@@ -81,12 +91,14 @@ export function installViewOf(snapshot: OnDeviceInstallSnapshot, voice: OnDevice
     case 'installing':
       return { kind: 'installing', percent: percentOf(snapshot), size, onCancel: () => voice.cancel() };
     case 'partial':
+      if (tooLittleMemory) return { kind: 'unavailable', reason: TOO_LITTLE_MEMORY };
       return {
         kind: 'partial',
         left: formatMegabytes(snapshot.totalBytes - snapshot.downloadedBytes),
         onInstall: () => void voice.install(),
       };
     case 'absent':
+      if (tooLittleMemory) return { kind: 'unavailable', reason: TOO_LITTLE_MEMORY };
       return { kind: 'idle', size, onInstall: () => void voice.install() };
   }
 }
@@ -97,6 +109,8 @@ interface OnDeviceCardProps {
   readonly badge: string | undefined;
   /** A few words under the name instead of the sentence (the first-run page). */
   readonly brief: boolean;
+  /** No engine fits this device's memory: the card offers no Install (see `installViewOf`). */
+  readonly tooLittleMemory: boolean;
   readonly group: string;
   readonly value: EngineChoice | null;
   readonly chosen: EngineChoice | null;
@@ -116,7 +130,7 @@ function OnDeviceFace({
   install,
   line,
   error,
-}: Omit<OnDeviceCardProps, 'voice' | 'onBusy'> & {
+}: Omit<OnDeviceCardProps, 'voice' | 'onBusy' | 'tooLittleMemory'> & {
   readonly install: InstallView;
   readonly line: string;
   readonly error?: string;
@@ -142,7 +156,13 @@ function OnDeviceFace({
 }
 
 /** A card whose voice exists: its install phase is read live, and a running download is reported up. */
-function InstallingCard({ voice, onBusy, brief, ...face }: OnDeviceCardProps & { readonly voice: OnDeviceVoice }) {
+function InstallingCard({
+  voice,
+  onBusy,
+  brief,
+  tooLittleMemory,
+  ...face
+}: OnDeviceCardProps & { readonly voice: OnDeviceVoice }) {
   const snapshot = useOnDeviceInstall(voice);
   const installing = snapshot.phase === 'installing';
   const { model } = face;
@@ -154,7 +174,7 @@ function InstallingCard({ voice, onBusy, brief, ...face }: OnDeviceCardProps & {
     <OnDeviceFace
       {...face}
       brief={brief}
-      install={installViewOf(snapshot, voice)}
+      install={installViewOf(snapshot, voice, tooLittleMemory)}
       line={
         installing
           ? `Downloading ${snapshot.label?.toLowerCase() ?? 'the model'}…`
@@ -165,8 +185,9 @@ function InstallingCard({ voice, onBusy, brief, ...face }: OnDeviceCardProps & {
   );
 }
 
-function OnDeviceCard({ voice, onBusy, brief, ...face }: OnDeviceCardProps) {
-  if (voice !== null) return <InstallingCard voice={voice} onBusy={onBusy} brief={brief} {...face} />;
+function OnDeviceCard({ voice, onBusy, brief, tooLittleMemory, ...face }: OnDeviceCardProps) {
+  if (voice !== null)
+    return <InstallingCard voice={voice} onBusy={onBusy} brief={brief} tooLittleMemory={tooLittleMemory} {...face} />;
   return (
     <OnDeviceFace
       {...face}
@@ -191,6 +212,8 @@ export interface EngineCardGridProps {
   readonly browser?: boolean;
   /** Whether an Off card is listed. */
   readonly off?: boolean;
+  /** `navigator.deviceMemory` in GB, or `null` when the browser does not say. The page's own by default; a suite gives its own. */
+  readonly deviceMemoryGb?: number | null;
   /** A few words per card instead of a sentence (the first-run page; the full lines stay behind the "i"). */
   readonly brief?: boolean;
   /** Told when a download starts (`Downloading Parakeet 110M…`) and when none is running (`null`). */
@@ -209,6 +232,7 @@ export function EngineCardGrid({
   browser = true,
   off = true,
   brief = false,
+  deviceMemoryGb = readDeviceMemoryGb(),
   onBusy,
   label = 'How this device hears you',
   className,
@@ -263,6 +287,7 @@ export function EngineCardGrid({
           onBusy={noteBusy}
           badge={!brief && DEFAULT_ON_DEVICE_ENGINE[deviceClass] === model.id ? 'Default' : undefined}
           brief={brief}
+          tooLittleMemory={!lightestEngineFits(deviceMemoryGb)}
         />
       ))}
       {browser ? (

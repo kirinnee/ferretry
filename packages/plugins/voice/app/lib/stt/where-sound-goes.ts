@@ -28,6 +28,11 @@ export interface SoundSentences {
   readonly help: string;
 }
 
+/** Settings › Voice › Try it, on a device that has no memory for any on-device engine (no button beside it). */
+export const NO_ENGINE_FITS = 'No speech engine fits this device.';
+/** An engine card on such a device, short: the sentence of where the voice goes stands once beside the cards, not on each. */
+export const TOO_LITTLE_MEMORY = 'This device has too little memory for it.';
+
 /** "Never stored" is read to its end in `docs/voice/dictation.md`, "Dictation on the machine". */
 const toComputer = (name: string): string => `to ${name} only, encrypted, and is never stored.`;
 

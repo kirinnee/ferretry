@@ -32,7 +32,7 @@ import {
   MISSING_TOOL_SLOT,
   chipNames,
 } from '../../contract/index.ts';
-import { refusalSentence, type LoginsClient } from '../lib/client.ts';
+import { refusalCode, refusalSentence, type LoginsClient } from '../lib/client.ts';
 import type { LoginPanelWording } from '../lib/harness-login-model.ts';
 import {
   cancelLoginSignIn,
@@ -131,6 +131,10 @@ function InstallTool({
   );
 }
 
+/** A code or an address is with the provider and its answer is still out. */
+const withProvider = (flow: LoginSignInFlow): boolean =>
+  flow.state === 'finishing' || (flow.state === 'awaiting-code' && flow.checking === true);
+
 export function LoginSignIn({
   login,
   title,
@@ -156,6 +160,8 @@ export function LoginSignIn({
   const [openedFlow, setOpenedFlow] = useState<string | null>(null);
   /** The sign-in ran out before anybody used it: it ended QUIETLY, its link stays on the line and a press makes a new one. */
   const [ended, setEnded] = useState(false);
+  /** Readings that did not get through, in a row: each arms the next one, so one lost answer never leaves the card standing. */
+  const [missed, setMissed] = useState(0);
   const reported = useRef<string | null>(null);
   /** The flow now, for what is said after an await (a press that made a new link must tell the NEW flow it was opened). */
   const current = useRef<LoginSignInFlow | null>(null);
@@ -190,11 +196,24 @@ export function LoginSignIn({
             ('lastCode' in next && next.lastCode === 'expired') || clock() >= Date.parse(String(flow.expiresAt));
           if (next.state === 'failed' && linkOf(flow) !== undefined && !opened && ranOut) setEnded(true);
           else finished(next);
+          // What a lost reading said goes with the first one that gets through.
+          if (missed > 0) {
+            setMissed(0);
+            setRefusal(null);
+          }
         })
-        .catch((error: unknown) => setRefusal(refusalSentence(error)));
+        .catch((error: unknown) => {
+          setRefusal(refusalSentence(error));
+          if (refusalCode(error) !== 'fleet_login_unknown') setMissed(count => count + 1);
+          // The machine has no such sign-in any more (it was started anew): nothing more comes, so nothing is waited for.
+          else if (withProvider(flow)) {
+            current.current = null;
+            setFlow(null);
+          }
+        });
     }, pollMs);
     return () => globalThis.clearTimeout(timer);
-  }, [client, clock, ended, finished, flow, opened, pollMs]);
+  }, [client, clock, ended, finished, flow, missed, opened, pollMs]);
 
   /**
    * Start this login's sign-in. `over` ends whatever sign-in is running for it first (`running` names it, when this
@@ -329,16 +348,17 @@ export function LoginSignIn({
   const cancel = async (): Promise<void> => {
     if (flow === null) return;
     setBusy(true);
-    try {
-      await cancelLoginSignIn(client, flow.flowId);
-    } catch {
-      // The flow ends on its own within minutes; the panel goes back to its start either way.
-    } finally {
-      setBusy(false);
-      setFlow(null);
-      current.current = null;
-      onClose?.();
+    // The flow ends on its own within minutes when this does not get through; the panel goes back to its start either way.
+    const last = await cancelLoginSignIn(client, flow.flowId).catch(() => null);
+    setBusy(false);
+    if (last?.state === 'complete') {
+      // The login was saved before the Cancel arrived: it is said, not folded away.
+      finished(last);
+      return;
     }
+    setFlow(null);
+    current.current = null;
+    onClose?.();
   };
 
   /** The way out while nothing is under way: before a start, and after an ending that offers only another try. */

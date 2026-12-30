@@ -63,6 +63,8 @@ import { markOf, type OpenTaskLink } from '../contract/v2/task-link.ts';
 const ASKS_DB_WORKER_URL = new URL('./workers/asks.worker.ts', import.meta.url);
 /** How often the asks outbox (answers waiting to be typed into a ferret) is drained, snoozes are woken, and old request rows are swept. */
 const OUTBOX_DRAIN_MS = 5_000;
+/** The job that delivers the outbox: run by its own 5 s tick and, at once, by every commit that wrote an outbox row. */
+const DRAIN_JOB = 'asks-drain';
 const SNOOZE_WAKE_MS = 30_000;
 const DB_SWEEP_MS = 24 * 60 * 60 * 1_000;
 /** A burst of changes is one reload of the agenda summary, this long after the first. */
@@ -95,7 +97,18 @@ export default implementDaemon(manifest, {
       maxAttempts: OUTBOX_TRIES,
     });
     opening.catch((error: unknown) => kernel.log.error('asks.sqlite could not be opened', { error: String(error) }));
-    const store = new AsksStore(lazyDb(opening), ask => announceChanged({ ask }));
+    // An answer (or a line to a ferret) that was just stored is delivered at once: the drain job runs now, and its 5 s tick stays as the net.
+    const store = new AsksStore(
+      lazyDb(opening),
+      ask => announceChanged({ ask }),
+      () => {
+        try {
+          kernel.jobs.kick(DRAIN_JOB);
+        } catch (error) {
+          warn(`asks: the drain could not be woken (the next tick delivers): ${String(error)}`);
+        }
+      },
+    );
     // The agenda summary a device follows (Device Sync): reloaded after every change the store announces.
     const summary = new AgendaSummarySource({
       count: async () => await new AsksSummaryDb(store).count(now()),
@@ -243,7 +256,7 @@ export default implementDaemon(manifest, {
       },
     });
     kernel.jobs.add({
-      id: 'asks-drain',
+      id: DRAIN_JOB,
       schedule: { every: milliseconds(OUTBOX_DRAIN_MS) },
       run: async signal => void (await drainer.drain(signal)),
     });
