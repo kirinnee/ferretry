@@ -172,7 +172,8 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
       should(w.typed).be.empty();
       await w.send.interruptFerret(WORKER, undefined, owner);
       // A second press at a ferret that rests already presses no key.
-      if (again !== undefined) await w.send.interruptFerret(WORKER, undefined, again);
+      if (again !== undefined)
+        await should(w.send.interruptFerret(WORKER, undefined, again)).be.rejectedWith(/nothing was pressed/u);
       await w.send.submit(WORKER, { ...letter, sendId: 'l2', message: 'another letter' });
       return w;
     };
@@ -186,6 +187,22 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
     should((await stoppedBy(false)).typed.join('')).containEql('a letter');
     for (const again of [true, false]) should((await stoppedBy(true, again)).typed).be.empty();
     should((await stoppedBy(false, true)).typed.join('')).containEql('a letter');
+  });
+
+  it('should cut a turn that only the harness’s own log knows of (Codex shows no work while it writes), and never a rest', async () => {
+    const writing = world({ activeWork: false, waitsForTurn: true });
+    await writing.send.submit(WORKER, {
+      sendId: 'w',
+      message: 'stop',
+      origin: AGENT,
+      now: true,
+      senderSessionId: LEAD,
+    });
+    should(writing.stops.length).equal(1);
+
+    const rests = world({ activeWork: false });
+    await rests.send.submit(WORKER, { sendId: 'r', message: 'stop', origin: AGENT, now: true, senderSessionId: LEAD });
+    should(rests.stops).be.empty();
   });
 
   it('should let a lead cut a helper of its helper, at any depth below it', async () => {

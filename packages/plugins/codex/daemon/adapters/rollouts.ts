@@ -32,7 +32,7 @@ import {
   type JsonValue,
   type Result,
 } from '@ferretry/std';
-import { CODEX_ROLLOUTS, type CodexRolloutBinding as Binding } from '../../contract/index.ts';
+import { CODEX_LAUNCH_SETTINGS, CODEX_ROLLOUTS, type CodexRolloutBinding as Binding } from '../../contract/index.ts';
 import { lastTurnOf, rolloutRows } from '../lib/background-work.ts';
 import { cutRollout, rolloutName } from '../lib/fork.ts';
 import { CodexTranscriptParser } from '../lib/transcript/codex.ts';
@@ -731,7 +731,8 @@ export class CodexRollouts {
   /**
    * What Codex's own queue does with a message now, by what it wrote last about a turn at the end of the ferret's proved
    * rollout. `after-turn`: the turn runs. A window that names no turn while the file goes on before it is one that has run for
-   * long: a resting Codex wrote the turn's end last. `shut`: the turn was cut off. `undefined`: the turn ended, or no rollout is
+   * long: a resting Codex wrote the turn's end last. A turn that began before this launch died with the process that ran it, so
+   * its start says nothing (a record that kept no place of the launch judges as if it all were this launch's). `shut`: the turn was cut off. `undefined`: the turn ended, or no rollout is
    * proved or readable, and then nobody waits on a guess.
    */
   async queueGate(ferret: FerretId): Promise<HarnessQueueGate | undefined> {
@@ -741,10 +742,23 @@ export class CodexRollouts {
       const read = await found.root.readTail(found.rollout.file, TAIL_READ_BYTES);
       const last = lastTurnOf(rolloutRows(decoder.decode(read.bytes)));
       if (last === 'aborted') return 'shut';
-      return last === 'started' || (last === undefined && read.size > read.bytes.length) ? 'after-turn' : undefined;
+      if (last === 'completed') return undefined;
+      const began = await this.#launchBegan(ferret, found.rollout.id);
+      const start = read.size - read.bytes.length;
+      if (start >= began) return last === 'started' || start > 0 ? 'after-turn' : undefined;
+      return lastTurnOf(rolloutRows(decoder.decode(read.bytes.subarray(began - start)))) === 'started'
+        ? 'after-turn'
+        : undefined;
     } catch {
       return undefined;
     }
+  }
+
+  /** The length this conversation's file had when the ferret was launched: what stands before it, another process wrote. */
+  async #launchBegan(ferret: FerretId, conversation: string): Promise<number> {
+    const recorded = await this.kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret).catch(() => undefined);
+    const began = recorded?.ok === true ? recorded.value?.rollout : undefined;
+    return began?.conversation === conversation ? began.position : 0;
   }
 
   /** Whether the object a handle holds is the rollout the proof chose: judged on what the DESCRIPTOR reads, not on a name. */

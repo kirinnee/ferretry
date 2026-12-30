@@ -29,6 +29,15 @@ import type {
 export type HarnessRefusal = { readonly refused: RefusalCode | 'no_pane' | 'plugin_unavailable' };
 
 /**
+ * Why a stop did not stop: a {@link HarnessRefusal}, the pane is there and its screen kept moving under the key (`pane_moved`,
+ * nothing pressed), or a send-now's stop after which the harness's own log still says that the turn runs (`turn_runs`).
+ */
+export type HarnessStopRefusal =
+  | HarnessRefusal
+  | { readonly refused: 'pane_moved' }
+  | { readonly refused: 'turn_runs' };
+
+/**
  * Why a delivery or queue typed NOTHING of the message, CLOSED, so the same message may go again (today's
  * `SendPaneNotReady`, `SendComposerOccupied` and `SendComposerUnreadable`): every {@link HarnessRefusal}, a pane that never
  * came to a prompt (`not_ready`: still at work, behind a dialog, or gone), a composer that already held the person's
@@ -89,6 +98,11 @@ export interface HarnessInterrupted {
   readonly working?: boolean;
   /** The stop key was withheld: the pane showed an open structured-question form (`RunnerStopOutcome.questionOpen`). */
   readonly questionOpen?: true;
+  /**
+   * The harness's own log about the turn it had running, read after the key. `stopped`: ended by the key. `ended`: it had come to
+   * its own end just before. `runs`: it goes on (the key was withheld at a prompt, or did not take). Absent: no such log spoke.
+   */
+  readonly turn?: 'stopped' | 'ended' | 'runs';
 }
 
 /** What {@link FerretHarness.askedQuestion} reads: the hook's payload, when it was written, and the proved transcript. */
@@ -189,14 +203,16 @@ export interface FerretHarness {
   /**
    * Stops the current turn with the HARNESS's stop key (its `turnStop.key`, today's `Escape`; never the runner's raw
    * `C-c`, which quits an idle Codex), pressed by the runner's `stopTurn` only under {@link shouldPressStopKey}: at a
-   * pane that shows active work, or an interactive ferret whose harness's key is harmless when idle. Refused
+   * pane that shows active work or whose harness's log says that a turn runs (`queueGate`), or an interactive ferret whose
+   * harness's key is harmless when idle. Where the log spoke it is read again after the key (`turn`). Refused
    * `plugin_unavailable` when the harness names no stop or the runner cannot stop a turn; `no_pane` when the ferret has
-   * no live pane, or a pane that changed between the read and the press (nothing pressed); a hold as its `RefusalCode`,
+   * no live pane, or another one by the time of the press; `pane_moved` when its screen kept moving under the key for
+   * about a second (nothing pressed, it may be asked again); a hold as its `RefusalCode`,
    * pressing nothing. The caller owns the refusals only it can make, and makes them BEFORE this is called (today's
    * `interruptLocked`): a session whose last stop was never confirmed (`kill_failed`, the session layer's status), a
    * pending structured question (a stop would answer it by accident), and a session with no running turn.
    */
-  interrupt(options?: HarnessInterruptOptions): Promise<Result<HarnessInterrupted, HarnessRefusal>>;
+  interrupt(options?: HarnessInterruptOptions): Promise<Result<HarnessInterrupted, HarnessStopRefusal>>;
   /**
    * Additive (send path): ONE read of the ferret's pane for a send (the runner's `observe`). Reads only. `no_pane` when
    * the ferret has no live pane or nothing could be read; `plugin_unavailable` when the runner cannot observe.
@@ -221,13 +237,13 @@ export interface FerretHarness {
   submitComposer?(text: string, strict?: boolean): Promise<Result<RunnerComposerSubmitted, HarnessDeliveryFailure>>;
   /**
    * Additive (send path, the send-now's stop): the harness's stop key, pressed ONLY while the pane the runner reads shows
-   * active work, and NEVER at an idle pane, whichever harness or mode (unlike {@link interrupt}, whose idle rule is the
+   * active work or the harness's log says that a turn runs, and NEVER at an idle pane, whichever harness or mode (unlike {@link interrupt}, whose idle rule is the
    * person's own Stop): an idle pane may be parked on a permission prompt or a question that Escape would answer. Then the
    * pane read once it settled (the runner's `stopActiveTurn`). `plugin_unavailable` when the harness names no stop or the
    * runner cannot. The pane read is `undefined` when it could not be read. The caller reads the pane first and presses
    * only for a send-now that is busy with a pane it proved free of a prompt and of a pending question.
    */
-  stopActive?(): Promise<Result<RunnerPaneObservation | undefined, HarnessRefusal>>;
+  stopActive?(): Promise<Result<RunnerPaneObservation | undefined, HarnessStopRefusal>>;
   /**
    * Additive (send path, attachments): hands files to THIS ferret by writing them into its own session folder's
    * `attachments/` folder (made `0700`; each file `0600`, published through a temporary name), the one place an agent

@@ -901,6 +901,21 @@ that one field:
 - **The idle stop key.** `shouldPressStopKey` presses the stop key at an idle prompt only for an interactive
   `claude` session; at an idle Codex prompt that key can quit the TUI, so it stays suppressed there.
 
+**Codex shows no work while it writes its answer.** It takes `Working (… esc to interrupt)` away with the first words, so its screen looks
+at rest although the turn runs. Its own log knows better (`Harness.queueGate`: the turn has a start and no end, and the start was written
+by this launch: one a crash or a restart cut off says nothing). Where the log says that a turn runs, the stop key goes there too, unless
+the screen shows a question, a dialog or a startup wait. The log also has the last word on what the key did, read for up to 2 seconds: only
+a turn it calls cut off is written down as stopped. One that ended by itself is not, and one that goes on is refused with a sentence that
+says so. A send-now types its words only after that. **Where no key was pressed nothing is written down as stopped**, and a person's Stop
+is told that nothing was pressed. All stops of one ferret (the button, voice, a send-now) stand in one line, so the second one
+finds the turn ended and presses nothing: at rest a second Escape opens Codex's way back through the conversation.
+
+**A stop key goes only to the screen it was decided on.** When a new line of the answer moves the cursor between the look and the key,
+tmux presses nothing and says so. The pane is then read and judged anew, an open question included, for about a second, and one key is
+pressed at most: a second Escape opens something else in Claude. A failure that does not prove that no key went is never tried again. A
+screen that never holds still answers "Stop did not reach the ferret … Press Stop again", never that the terminal is gone. The key that
+sends a message to a ferret at work (Enter, or Claude's send-now chord) is held to the same rule.
+
 A target built WITHOUT `harness` reads as "not Claude": every multi-line send quietly falls back to a turn
 file and the idle stop key is never pressed. Policy tests that build targets by hand cannot catch this, so
 `tests/unit/session/send/storage-send-repository.test.ts` exercises the real repository and asserts both

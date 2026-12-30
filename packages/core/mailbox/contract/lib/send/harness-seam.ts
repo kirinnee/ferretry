@@ -5,6 +5,7 @@ import type {
   FerretsApi,
   HarnessDeliveryFailure,
   HarnessRefusal,
+  HarnessStopRefusal,
   PaneNotReadyReason,
   QueueOutcome,
   RunnerPaneObservation,
@@ -89,9 +90,19 @@ export const UNCONFIRMED_SENTENCE =
 export const STRANDED_SENTENCE =
   "the message was typed into the agent's box but stayed there after Enter, so the agent has not read it and it was not typed again. Press Enter on it in the ferret's terminal, or clear it there before sending it again";
 
-/** Said by a stop the harness could not press because the ferret's terminal could not be reached or held still. */
+/** Said by a stop the harness could not press because the ferret's terminal could not be reached. */
 const INTERRUPT_NO_PANE =
-  "the ferret's turn could not be stopped: its terminal is gone, or its screen changed under the stop, so nothing was pressed. Try Stop again, or revive the ferret if it has stopped";
+  "the ferret's turn could not be stopped: its terminal is gone or could not be read, so nothing was pressed. Try Stop again, or revive the ferret if it has stopped";
+
+/** Said by a stop that looked for about a second and found the screen moving under the key each time: the ferret writes on. */
+const STOP_MOVED = 'Stop did not reach the ferret: its screen kept moving, so nothing was pressed. Press Stop again';
+/** Said to a person's Stop that pressed nothing, since nothing showed a running turn. */
+export const NO_TURN_TO_STOP =
+  'nothing was pressed: the ferret shows no turn that runs. If it still works, press Stop again';
+const SEND_NOW_RUNS =
+  'the ferret did not stop for your message: it still goes on with its turn, so nothing was typed. Send it again';
+const SEND_NOW_MOVED =
+  'the ferret could not be stopped for your message: its screen kept moving, so nothing was pressed and nothing was typed. Send it again';
 
 /** One ferret's terminal, as Ferrets opened it. */
 interface BoundTerminal {
@@ -175,6 +186,13 @@ export function refusalAnswer(refusal: HarnessRefusal, noPane: string): Error {
     default:
       return new ApiError(409, REFUSAL_SENTENCES[refusal.refused], refusal.refused);
   }
+}
+
+/** A refused stop, in its own words where the pane is there and only would not hold still (a send-now's, unless told). */
+export function stopAnswer(refusal: HarnessStopRefusal, noPane: string, moved = SEND_NOW_MOVED): Error {
+  if (refusal.refused === 'pane_moved') return new SessionSendError('refused', moved);
+  if (refusal.refused === 'turn_runs') return new SessionSendError('refused', SEND_NOW_RUNS);
+  return refusalAnswer(refusal, noPane);
 }
 
 /**
@@ -328,15 +346,16 @@ export function terminalSeam(ferrets: Pick<FerretsApi, 'harness'>): TerminalSeam
             throw new ApiError(503, "the runner that owns this ferret's terminal is off", 'plugin_unavailable');
           // A send's own no-pane words (nothing was typed or pressed), not the interrupt's.
           if (!stopped.ok)
-            throw refusalAnswer(stopped.error, `session ${ferret} has no live agent to type into; revive it first`);
+            throw stopAnswer(stopped.error, `session ${ferret} has no live agent to type into; revive it first`);
         },
         interrupt: async options => {
           const interrupted = await harness.interrupt(options);
-          if (!interrupted.ok) throw refusalAnswer(interrupted.error, INTERRUPT_NO_PANE);
+          if (!interrupted.ok) throw stopAnswer(interrupted.error, INTERRUPT_NO_PANE, STOP_MOVED);
           return {
             pressed: interrupted.value.pressed,
             ...(interrupted.value.working === undefined ? {} : { working: interrupted.value.working }),
             ...(interrupted.value.questionOpen === true ? { questionOpen: true as const } : {}),
+            ...(interrupted.value.turn === undefined ? {} : { turn: interrupted.value.turn }),
           };
         },
       };

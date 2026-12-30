@@ -775,6 +775,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     delivery: {
       act: kernel.act.bind(kernel),
       sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
+      nowMs,
     },
     // Ferrets' turn watch (U4): every look an act on the pane, its screen masked before it is parsed; only a digest of
     // the masked frame is handed back as the frame's identity.
