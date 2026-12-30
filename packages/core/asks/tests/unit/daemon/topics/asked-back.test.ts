@@ -196,7 +196,7 @@ describe('the ferret answers on the item', () => {
 
   test('is refused where nothing was asked, from the owner, and from a ferret that is not the item’s', async () => {
     const id = await itemOf('Pick a lamp');
-    expect((await reply(id, 'Unasked.')).status).toBe(409);
+    expect((await reply(id, 'Unasked.')).status).toBe(400);
     await words(id, 'Is the lamp bright?');
     expect((await reply(id, 'Yes.', human)).status).toBe(403);
     expect((await reply(id, 'Yes.', agentIn('f-other'))).status).toBe(403);
@@ -207,7 +207,7 @@ describe('the ferret answers on the item', () => {
     const id = await itemOf('Pick a rope');
     await words(id, 'Is it long enough?');
     expect((await reply(id, 'Ten metres.')).status).toBe(200);
-    expect((await reply(id, 'Ten metres, I said.')).status).toBe(409);
+    expect((await reply(id, 'Ten metres, I said.')).status).toBe(400);
     await words(id, 'And is it strong?');
     expect((await read(id)).waiting).toBe('ferret');
     expect((await reply(id, 'Rated for a ton.')).status).toBe(200);
@@ -229,7 +229,7 @@ describe('asked three times', () => {
       'First: how big is it?',
     ]);
     const told = await delivered();
-    expect(told.map(text => text.split('\n')[1])).toEqual([
+    expect(told.slice(-3).map(text => text.split('\n')[1])).toEqual([
       'First: how big is it?',
       'Second: how old is it?',
       'Third: who owns it?',

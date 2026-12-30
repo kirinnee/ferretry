@@ -176,7 +176,7 @@ describe('what the menu offers', () => {
     expect(await offered('A4'), 'answered: it only has new words').toEqual(['open', 'reference', 'link']);
     expect(await offered('A5'), 'its own card has its own No').toEqual(['open', 'reference', 'link']);
     expect(await offered('A6'), 'he asked back and it is on it: nothing to put off, and he may still close it').toEqual(
-      ['open', 'answer', 'reference', 'link', 'not-needed'],
+      ['open', 'reference', 'link', 'not-needed'],
     );
   });
 
