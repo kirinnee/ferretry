@@ -1831,6 +1831,18 @@ button.fy-receipt {
   flex-direction: column;
   min-height: 0;
 }
+/* On a low phone window a long draft leaves the card too little for its own answers: the box stops at six lines there, the height it has over an
+   open keyboard, and rolls. The box sets its height and its overflow on the element itself, so these two are the only ones that win over it. */
+@media (max-height: 760px) {
+  .fy-chat-input:has([data-ferret-asks]) .fy-composer[data-composer-layout='phone'] .fy-composer-input-layer textarea,
+  .fy-chat-input:has([data-ferret-asks])
+    .fy-composer[data-composer-layout='phone']
+    .fy-composer-input-layer
+    .fy-live-editor {
+    max-height: 144px !important;
+    overflow-y: auto !important;
+  }
+}
 .fy-dock-work {
   align-items: center;
   container-type: inline-size;
