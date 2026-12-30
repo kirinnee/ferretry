@@ -180,6 +180,7 @@ const SWEEP: readonly Entry[] = [
   ['access', 'passkeys.json', false],
   ['access', 'push-keys.json', false],
   ['access', 'devices.json', false],
+  ['access', 'held-devices.json', false],
   ['access', 'unlocks.json', false],
   ['access', 'push.json', false],
   ['access', 'pairing-redirects', true],
