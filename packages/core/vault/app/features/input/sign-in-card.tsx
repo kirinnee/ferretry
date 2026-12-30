@@ -306,6 +306,7 @@ export function SignInCard({
   // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the request is another one
   useEffect(() => {
     setTypedName(undefined);
+    setSavedWords(null);
     setCodeFrom(undefined);
     setKeep(false);
     setTypeInstead(false);

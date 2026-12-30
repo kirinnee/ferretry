@@ -1005,6 +1005,18 @@ describe('the sign-in card: one card walked from the first step to the Save ques
     expect(calls.find(call => call.route === SAVE_ROUTE)?.init?.body).toEqual({ choice: 'not_now', codeFrom: 'sms' });
   });
 
+  it('should draw the boxes and buttons of another sign-in in the same place, and none of the words of the answered one', async () => {
+    const { root, again } = await card(saving({}));
+    await click(q(root, '[data-sign-in-not-now]'));
+    await settle();
+    expect(has(root, '[data-sign-in-save-answered]')).toBe(true);
+    await again(InputRequestSchema.parse({ ...saving({ name: 'Second' }), id: 'b'.repeat(32) }));
+    expect(has(root, '[data-sign-in-save-answered]')).toBe(false);
+    expect(q<HTMLInputElement>(root, '[data-sign-in-save-name]').value).toBe('Second');
+    expect(has(root, '[data-sign-in-not-now]')).toBe(true);
+    expect(has(root, '[data-sign-in-save-button]')).toBe(true);
+  });
+
   it('should keep the name the owner typed over a later draw of the Save question, and start clean for another sign-in', async () => {
     const { root, again } = await card(saving({}));
     await typeInto(q(root, '[data-sign-in-save-name]'), 'Work account');
