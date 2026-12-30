@@ -26,13 +26,15 @@ type Answer = { readonly status: number; readonly body: string };
 const okay = (answer: Answer): void => expect(answer.status === 200 ? 'ok' : answer.body).toBe('ok');
 
 /** What outlives the daemon: the agenda, the ferrets and what was said to them, the clock. */
-const outside = () => {
+const outside = (agenda = true) => {
   const clock = fixedClock('2026-12-08T12:00:00.000Z');
   const ferrets = new FakeFerrets();
   Object.assign(ferrets, { rosterComplete: async () => true });
   ferrets.add({ id: LEAD, name: 'sky', folder: '/work/f0' });
   ferrets.add({ id: FERRET, name: 'nova', folder: FOLDER });
   return {
+    /** Whether the Agenda is on. */
+    agenda,
     ...{ clock, ferrets, store: new StubAsksV2Store(), talk: fakeConversation({ now: () => clock.now() as Instant }) },
     /** What Asks was told of each item: the question for a yes is seen on a ferret's item alone. */
     metas: new Map<string, RaiseMeta & { readonly agenda: AgendaRaise['agenda'] }>(),
@@ -48,6 +50,7 @@ type Booted = Awaited<ReturnType<typeof boot>>;
 const world = async (kept: Outside & { readonly cards?: Booted['cards']; readonly id?: string } = outside()) => {
   const { clock, ferrets, store, talk, metas, told, wroteOn } = kept;
   const base = await boot({
+    pluginInventory: () => [{ id: 'agenda', version: '5.0.0', core: false, on: kept.agenda }],
     ...{ clock, store, ...(kept.cards === undefined ? {} : { cards: kept.cards }) },
     uses: { conversation: talk },
     realFerrets: { plugins: [], fakes: { ferrets } },
@@ -366,6 +369,20 @@ describe('a restart of the daemon in the middle of it', () => {
     });
 });
 
+describe('the Agenda is off', () => {
+  for (const kind of KINDS)
+    test(`${kind.name}: no item either, and the task has it`, async () => {
+      const w = await world(outside(false));
+      await kind.before(w);
+      stopped(w, FERRET, 'nova', { kind: 'warden' });
+      await kind.after?.(w);
+      await passes(w);
+      expect(w.items()).toEqual([]);
+      expect((await w.toRead()).length > 0).toBe(kind.ends['it was stopped'].left);
+      await w.host.stop();
+    });
+});
+
 describe('two things nobody told him about one task', () => {
   test('both stand on its page, whole', async () => {
     const w = await world();
@@ -428,7 +445,8 @@ describe('an item the Board raised before', () => {
   for (const entry of ['result:F1:1:done', 'built-first:F1:before', 'lead-line:F1:v1:gone:n1'])
     test(`${entry}: what it said stands on the task before it closes, and the machine closes it`, async () => {
       const w = await world();
-      await w.put({ kind: 'make', stage: 'work', triage: triage() });
+      // An item about files that were changed with no plan is over as soon as the task is at work.
+      await w.put({ kind: 'make', stage: entry.startsWith('built-first') ? 'triage' : 'work', triage: triage() });
       const item = await before(w, entry, WORDS);
       // The disk is full: the words cannot be put on the task, so the item keeps them.
       w.refuseWrites();
