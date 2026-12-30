@@ -54,6 +54,7 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
   };
   const looks: RoadWord[][] = [];
   const left: string[] = [];
+  const over: { readonly still: string[]; readonly marks: string[] }[] = [];
   const kept: string[][] = [];
   const warned: string[] = [];
   const ports: NotShownPorts = {
@@ -69,10 +70,19 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
       return new Map(words.map(word => [word.key, held.end]));
     },
     leave: async (task, line, toRead, key) => void left.push(`${task} ${key}: ${line} | ${toRead}`),
+    over: async (mine, still) =>
+      void over.push({
+        still: [...still],
+        marks: [
+          'A spec waits for your yes. Approve is on this page.',
+          'A design waits for your yes. Approve is on this page.',
+          'something else',
+        ].filter(mine),
+      }),
     nowMs: () => held.now,
     warn: message => void warned.push(message),
   };
-  return { rule: new NotShown(ports), held, looks, left, kept, warned, ports };
+  return { rule: new NotShown(ports), held, looks, left, over, kept, warned, ports };
 };
 
 describe('the road for a plan nobody shows', () => {
@@ -93,7 +103,8 @@ describe('the road for a plan nobody shows', () => {
     await word?.leave();
     expect(w.left).toEqual([expect.stringContaining('F3 not-shown.A12.')]);
     expect(w.left[0]).toContain('A spec waits for your yes. Approve is on this page.');
-    expect(w.left[0]).toContain('the whole spec and Approve are on this page');
+    expect(w.left[0]).toContain('The whole spec and Approve are on this page');
+    expect(w.left[0]).not.toContain('&F3');
   });
 
   test('it is not due yet: the ferret has its moment, and the road is not asked', async () => {
@@ -218,5 +229,30 @@ describe('the road for a plan nobody shows', () => {
   test('the road is the only way out: no word is raised for the owner beside it', async () => {
     const w = world([QUESTION]);
     expect(Object.keys(w.ports.questions).sort()).toEqual(['keepOnly', 'ledBy', 'open']);
+  });
+
+  test('a mark of the task stays only while nobody shows the question: shown, answered or gone takes it off', async () => {
+    const w = world([QUESTION]);
+    await w.rule.look();
+    expect(w.over.at(-1)).toEqual({
+      still: ['F3'],
+      marks: expect.arrayContaining([expect.stringContaining('A spec waits')]),
+    });
+    w.held.questions = [{ ...QUESTION, stands: 'seen' }];
+    await w.rule.look();
+    expect(w.over.at(-1)?.still).toEqual([]);
+    w.held.questions = [QUESTION];
+    await w.rule.look();
+    expect(w.over.at(-1)?.still).toEqual(['F3']);
+    // His yes: the question is no longer open at all.
+    w.held.questions = [];
+    await w.rule.look();
+    expect(w.over.at(-1)?.still).toEqual([]);
+  });
+
+  test('a mark that says something else is none of its business', async () => {
+    const w = world([QUESTION]);
+    await w.rule.look();
+    expect(w.over.at(-1)?.marks).not.toContain('something else');
   });
 });

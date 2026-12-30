@@ -112,7 +112,7 @@ export interface NoticesPorts {
   /**
    * Puts what is left for the owner on its tasks (`left-words.ts`), each line once. `false`: some of it did not go through, and is tried again.
    */
-  readonly items: (items: readonly OwnerItem[]) => Promise<boolean>;
+  readonly items: (items: readonly OwnerItem[], isEarly: boolean) => Promise<boolean>;
   readonly mintSendId: () => string;
   readonly now: () => string;
   readonly bin: string;
@@ -197,7 +197,9 @@ export class Notices implements PullNotices {
       const steps = isAlone ? (await this.overdue(file)).filter(each => !isFresh.has(each.notice.n)) : [];
       await this.tell(fresh, [...steps, ...this.withNobody(waiting, hearers)]);
     }
-    await this.keepItems(isAlone ? await this.left() : []);
+    // Right after a start nobody knows yet who keeps the list of what no ferret took, the Warden or the Board: what stands of it stays as it stands.
+    const isEarly = !isAlone && this.askedMs === this.startedMs;
+    await this.keepItems(isAlone ? await this.left() : [], isEarly);
   }
 
   /** The notices of this ferret, and of those below it; a person sees them all. */
@@ -425,7 +427,7 @@ export class Notices implements PullNotices {
   }
 
   /** One item for each lead whose pull requests wait for the owner's merge, and one for what nobody took. */
-  private async keepItems(left: readonly OwnerLine[]): Promise<void> {
+  private async keepItems(left: readonly OwnerLine[], isEarly: boolean): Promise<void> {
     const merges = (await this.ports.read()).open.filter(isOwners);
     const hearers = await this.hearersOf(merges);
     // While nobody can tell whose they are, the items stay as they stand.
@@ -451,8 +453,8 @@ export class Notices implements PullNotices {
     }
     this.named = looked;
     if (left.length > 0) items.push({ about: 'nobody', lines: left });
-    const say = JSON.stringify(items);
-    if (say !== this.itemsSay && (await this.ports.items(items))) this.itemsSay = say;
+    const say = JSON.stringify([items, isEarly]);
+    if (say !== this.itemsSay && (await this.ports.items(items, isEarly))) this.itemsSay = say;
   }
 
   /** What this ferret's own items name. They are read whole for it, so the same question is asked once a minute. */

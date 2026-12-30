@@ -10,6 +10,7 @@ import type { PullNoticesFile } from '../../../contract/index.ts';
 import { ConversationMessages } from '../../../daemon/adapters/messages.ts';
 import { PullNoticesStore } from '../../../daemon/adapters/store/pull-notices.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
+import type { RoadWord } from '../../../daemon/lib/work/one-road.ts';
 import { fateOfRow, noticesWiring } from '../../../daemon/notices-wiring.ts';
 import manifest from '../../../manifest.ts';
 import { boardTask } from '../../support/board.ts';
@@ -31,6 +32,12 @@ const world = (folder = new MemoryStateFolder(), store = new StubAsksV2Store(), 
   store.at = () => new Date(time.ms).toISOString() as never;
   const plain = store.view('board');
   const refuses = { asks: false, hand: false };
+  /** How the one road ends a word it is looked at with: `left` puts it on the task, `waiting` asks again at the next beat. */
+  const road = { end: 'left' as 'left' | 'waiting' };
+  /** The words the road was looked at with, and the ferrets told directly with no task. */
+  const looked: RoadWord[] = [];
+  const told: { readonly ferret: string; readonly text: string; readonly key: string }[] = [];
+  const over: { readonly still: string[]; readonly marks: string[] }[] = [];
   /** What stands on the tasks: every line once, as the one road leaves it. */
   const left: { readonly task: string; readonly line: string; readonly toRead: string; readonly key: string }[] = [];
   /** The tasks each item of the lead links. */
@@ -85,6 +92,16 @@ const world = (folder = new MemoryStateFolder(), store = new StubAsksV2Store(), 
       if (left.some(each => each.key === word.key)) return;
       await word.leave();
     },
+    look: async words => {
+      looked.push(...words);
+      if (road.end === 'left')
+        for (const word of words) if (!left.some(each => each.key === word.key)) await word.leave();
+      return new Map(words.map(word => [word.key, road.end]));
+    },
+    over: async (mine, still) => {
+      const marks = left.map(each => each.line).filter(mine);
+      over.push({ still: [...still], marks });
+    },
     leave: async (task, line, toRead, key) => void left.push({ task, line, toRead, key }),
     takeWithin: () => 10,
     diagnostics,
@@ -122,6 +139,10 @@ const world = (folder = new MemoryStateFolder(), store = new StubAsksV2Store(), 
     asksItself,
     closesIts,
     left,
+    looked,
+    told,
+    over,
+    road,
     folder,
     store,
     time,
@@ -197,10 +218,15 @@ describe('a pull request nobody takes, with no Warden there', () => {
     expect(items()).toEqual([]);
   });
 
-  it('should be one line for each pull request that waits for the owner’s merge, on its task', async () => {
-    const { notices, pass, items, left } = world();
+  it('should go to its ferret first, one word each, and stand on the task once the road is through', async () => {
+    const { notices, pass, items, left, looked } = world();
     await notices.reconcile([merge(1), merge(2)]);
     await pass(1);
+    // A merge is told to its ferret before the task: never straight to the task.
+    expect(looked.map(each => [each.ferret, each.startsNobody, each.forNobody])).toEqual([
+      [LEAD, true, undefined],
+      [LEAD, true, undefined],
+    ]);
     expect(left.map(each => [each.task, each.line])).toEqual([
       ['F1', 'PR 1 of app waits for your merge'],
       ['F1', 'PR 2 of app waits for your merge'],
@@ -213,6 +239,53 @@ describe('a pull request nobody takes, with no Warden there', () => {
     await notices.reconcile([merge(3)]);
     await pass(1);
     expect(left.map(each => each.line).at(-1)).toBe('PR 3 of app waits for your merge');
+  });
+
+  it('should be asked again at the next beat while its ferret has time, and stand nowhere before that', async () => {
+    const w = world();
+    w.road.end = 'waiting';
+    await w.notices.reconcile([merge(1)]);
+    await w.pass(1);
+    await w.pass(1);
+    expect(w.left).toEqual([]);
+    expect(w.looked.length).toBeGreaterThanOrEqual(2);
+    w.road.end = 'left';
+    await w.pass(1);
+    expect(w.left).toHaveLength(1);
+  });
+
+  it('should be taken off the task once it is true no more: merged, or taken', async () => {
+    const w = world();
+    await w.notices.reconcile([merge(1)]);
+    await w.pass(1);
+    expect(w.over.at(-1)).toEqual({ still: ['F1'], marks: ['PR 1 of app waits for your merge'] });
+    await w.notices.reconcile([look({ task: 'F1' }, [], 1)]);
+    await w.pass(1);
+    expect(w.over.at(-1)).toEqual({ still: [], marks: ['PR 1 of app waits for your merge'] });
+  });
+
+  it('should keep what no ferret took early after a start, when nobody can tell yet who keeps that list', async () => {
+    const first = world();
+    ended(first);
+    await first.notices.reconcile([look({ task: 'F1' }, [seen('red')])]);
+    await first.pass(4);
+    expect(first.left).toHaveLength(1);
+    const again = world(first.folder, first.store, first.time.ms);
+    ended(again);
+    again.left.push(...first.left);
+    await again.pass(1);
+    // Early: nothing says whether it is still true; it is not taken off.
+    expect(again.over.at(-1)?.marks).toEqual([]);
+  });
+
+  it('should tell the ferret of a pull request that names no task, once, and start nobody for it', async () => {
+    const { notices, pass, sent, left } = world();
+    const none = look({}, [seen('owner-merge', 'head-1', { waitsFor: 'owner' })], 5);
+    await notices.reconcile([none]);
+    await pass(1);
+    await pass(1);
+    expect(left).toEqual([]);
+    expect((await sent(LEAD)).filter(each => each.includes('which is not yours to do'))).toHaveLength(1);
   });
 
   it.each([
@@ -294,15 +367,6 @@ describe('a pull request nobody takes, with no Warden there', () => {
       await pass(1);
       expect(left).toHaveLength(beside ? 0 : 1);
     });
-
-  it('should name no pull request that names no task: said once in the log, nowhere else', async () => {
-    const { notices, pass, left, said } = world();
-    const none = look({}, [seen('owner-merge', 'head-1', { waitsFor: 'owner' })], 5);
-    await notices.reconcile([none]);
-    await pass(1);
-    expect(left).toEqual([]);
-    expect(said.filter(each => each.includes('name no task'))).toHaveLength(1);
-  });
 
   it('should be one line for each of many, none of them lost', async () => {
     const w = world();

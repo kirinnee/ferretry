@@ -85,8 +85,10 @@ const leadWord = (
 /** What is left on the task when nobody did it: one line, and what the owner reads when he opens the task. */
 const leftLine = (question: Pick<YesQuestion, 'of'>): string =>
   `A ${question.of} waits for your yes. Approve is on this page.`;
-const leftText = (task: Pick<Task, 'id'>, question: Pick<YesQuestion, 'of' | 'version'>): string =>
-  `The ${question.of} of ${formatTaskRef(task)} (version ${String(question.version)}) waits for your yes, and no ferret showed it to you. The whole ${question.of} and Approve are on this page.`;
+const leftText = (question: Pick<YesQuestion, 'of' | 'version'>): string =>
+  `The ${question.of} (version ${String(question.version)}) waits for your yes, and no ferret showed it to you. The whole ${question.of} and Approve are on this page.`;
+/** Whether a mark says that a plan or a design waits, and nothing else. */
+const isMark = (line: string): boolean => line === leftLine({ of: 'spec' }) || line === leftLine({ of: 'design' });
 
 export interface NotShownPorts {
   readonly questions: {
@@ -102,6 +104,8 @@ export interface NotShownPorts {
   readonly road: Road['look'];
   /** Puts a line on the task, where the owner finds it: `line` is what the list says, `toRead` what he reads there. Twice must be as once. */
   readonly leave: (task: TaskId, line: string, toRead: string, key: string) => Promise<void>;
+  /** Ends every mark that says one of these lines and nothing else, on every task but these. */
+  readonly over: (mine: (line: string) => boolean, still: ReadonlySet<string>, why: string) => Promise<void>;
   readonly nowMs: () => number;
   readonly warn: (message: string) => void;
 }
@@ -127,6 +131,9 @@ export class NotShown {
       const here = new Set(open.map(question => question.id));
       for (const id of this.lastSeen.keys()) if (!here.has(id)) this.lastSeen.delete(id);
       for (const question of open) if (question.stands === 'seen') this.lastSeen.set(question.id, this.ports.nowMs());
+      // What the owner reads on a task is true only while nobody shows the question: a yes, or an item that shows it after all, takes the mark off.
+      const still = new Set<string>(open.filter(question => question.stands !== 'seen').map(question => question.task));
+      await this.ports.over(isMark, still, 'it is shown now').catch((error: unknown) => this.failed('any task', error));
       const words: RoadWord[] = [];
       for (const question of open) {
         const word = await this.one(question).catch((error: unknown) => this.failed(`&${question.task}`, error));
@@ -162,10 +169,11 @@ export class NotShown {
       what: `the owner cannot see the ${question.of} of ${formatTaskRef(task)} (version ${String(question.version)})`,
       line: secondWord(task, question),
       leadLine: async name => leadWord(task, question, name),
-      settled: async () =>
-        (await this.ports.questions.open()).find(each => each.id === question.id)?.stands !== 'alone' &&
-        (await this.ports.questions.open()).find(each => each.id === question.id)?.stands !== 'rests',
-      leave: async () => await this.ports.leave(task.id, leftLine(question), leftText(task, question), key),
+      settled: async () => {
+        const now = (await this.ports.questions.open()).find(each => each.id === question.id)?.stands;
+        return now !== 'alone' && now !== 'rests';
+      },
+      leave: async () => await this.ports.leave(task.id, leftLine(question), leftText(question), key),
     };
   }
 

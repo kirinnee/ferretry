@@ -33,7 +33,9 @@ export interface NoticesNeeds {
   readonly asks: ConstructorParameters<typeof PullNoticesAsks>[0];
   /** What is left for the owner goes along the one road to its end: the task (`lib/notices/left-words.ts`). */
   readonly hand: LeftPorts['hand'];
+  readonly look: LeftPorts['look'];
   readonly leave: LeftPorts['leave'];
+  readonly over: LeftPorts['over'];
   /** Minutes a ferret at rest has to take what it was told. */
   readonly takeWithin: () => number;
   readonly conversation: () => Pick<ConversationApi, 'sendRecord'> | undefined;
@@ -112,9 +114,12 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
     nameOf: async ferret => await new FerretsNames(needs.ferrets).nameOf(ferret),
     limitMs: () => needs.takeWithin() * 60_000,
     namedBy: async (ferret, pulls) => await asked(async () => await items.namedBy(ferret, pulls)),
-    items: async wanted =>
-      await leaveOnTasks(wanted, {
+    items: async (wanted, isEarly) =>
+      await leaveOnTasks(wanted, isEarly, {
         hand: needs.hand,
+        look: needs.look,
+        over: needs.over,
+        tell: async (ferret, text, key) => void (await needs.messages.send(ferret, text, key)),
         leave: needs.leave,
         warn: message => needs.diagnostics.warn(message),
       }),

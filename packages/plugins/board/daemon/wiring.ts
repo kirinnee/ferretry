@@ -631,7 +631,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     file: defs.pullNotices,
     asks,
     hand: async word => await door.hand('pull-notices', word),
+    look: async words => await door.look('pull-notices', words),
     leave: unread.put,
+    over: unread.over,
     takeWithin: () => kernel.config.file(defs.config)?.notices.takeWithin ?? DEFAULT_PULL_TIMES.takeWithin,
     conversation: needs.conversation,
   });
@@ -720,6 +722,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     get: async id => await store.get(id, { tail: 100 }),
     road: async words => await door.look('not-shown', words),
     leave: unread.put,
+    over: unread.over,
     nowMs: () => kernel.clock.nowMs(),
   });
   // Two tasks about one thing become one, and can be parted again.
