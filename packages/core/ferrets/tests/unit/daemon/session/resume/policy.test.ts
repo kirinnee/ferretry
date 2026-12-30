@@ -22,7 +22,9 @@ describe('resume turn documents', () => {
 
   it('should point the agent at the file rather than paste the turn into a composer', () => {
     // Act
-    const actual = resumeTurnInstruction('/state/sessions/session-1/turns/turn-004.md');
+    const guest = '[message from a guest, a phone — not from the owner]\n> hi';
+    should(resumeTurnInstruction('/s/turns/turn-004.md', guest)).startWith('A guest wrote to you, not the owner.');
+    const actual = resumeTurnInstruction('/state/sessions/session-1/turns/turn-004.md', 'go on');
 
     // Assert
     should(actual).containEql('/state/sessions/session-1/turns/turn-004.md');

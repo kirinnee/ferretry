@@ -1,3 +1,5 @@
+import { GUEST_HEAD } from '@ferretry/core-ferrets/contract';
+
 /**
  * A GUEST'S WORDS, as the ferret, the queue, the send ledger and the chat hold them: one line that says whose they are, and every line of the
  * guest's own behind a mark. Written in this one place, when the message comes in, so it is never kept or typed without it.
@@ -36,8 +38,6 @@ export const guestFrame = (device: string, words: string): string =>
     ...words.split(LINE_ENDS).map(line => `> ${line}`),
   ].join('\n');
 
-/** The line, read back. A name never holds the frame's own signs, so nothing in it can end the line early. */
-const HEAD = /^\[message from a guest, ([^\n\]—]+) — not from the owner\]\n/u;
 /** One line of theirs; a harness may have cut the blank behind the mark of an empty one. */
 const QUOTED = /^>(?: |$)/u;
 
@@ -45,7 +45,7 @@ const QUOTED = /^>(?: |$)/u;
 export const parseGuestMessage = (
   text: string,
 ): { readonly device: string; readonly words: string; readonly under: string } | null => {
-  const head = HEAD.exec(text);
+  const head = GUEST_HEAD.exec(text);
   if (head === null) return null;
   const lines = text.slice(head[0].length).split('\n');
   const end = lines.findIndex(line => !QUOTED.test(line));

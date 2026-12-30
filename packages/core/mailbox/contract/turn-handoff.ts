@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { fileOfGuestInstruction, guestFileInstruction, isGuestMessage } from '@ferretry/core-ferrets/contract';
 import { QueueAuthorSchema } from '@ferretry/core-mailbox/contract';
 import { withoutCarriedNotes } from './carried-note.ts';
 
@@ -33,13 +34,15 @@ const TURN_POINTER_HEAD = 'Read the file ';
 const QUEUED_POINTER_HEAD = 'Read the queued message file at ';
 const QUEUED_POINTER_TAIL = ' completely now, then follow every instruction inside it.';
 
-/** What is typed into a ready pane so the agent picks up the turn written to `turnFile`. */
-export function turnFileInstruction(turnFile: string): string {
+/** What is typed into a ready pane so the agent picks up the turn written to `turnFile`; a guest's `message` has a sentence of its own. */
+export function turnFileInstruction(turnFile: string, message?: string): string {
+  if (message !== undefined && isGuestMessage(message)) return guestFileInstruction(turnFile);
   return `${TURN_POINTER_HEAD}${turnFile}${TURN_POINTER_TAIL}`;
 }
 
-/** What is typed into a BUSY pane when the message was too long to type and went to `payloadFile`. */
-export function queuedMessageInstruction(payloadFile: string): string {
+/** What is typed into a BUSY pane when the message was too long to type and went to `payloadFile`; a guest's `message` as above. */
+export function queuedMessageInstruction(payloadFile: string, message?: string): string {
+  if (message !== undefined && isGuestMessage(message)) return guestFileInstruction(payloadFile);
   return `${QUEUED_POINTER_HEAD}${payloadFile}${QUEUED_POINTER_TAIL}`;
 }
 
@@ -77,11 +80,12 @@ const between = (text: string, head: string, tail: string): string | null =>
  */
 export function parseHandoffPointer(text: string): HandoffPointer | null {
   const trimmed = text.trim();
-  const turnPath = between(trimmed, TURN_POINTER_HEAD, TURN_POINTER_TAIL);
+  const guestPath = fileOfGuestInstruction(trimmed) ?? null;
+  const turnPath = guestPath ?? between(trimmed, TURN_POINTER_HEAD, TURN_POINTER_TAIL);
   const turn = turnPath === null ? null : TURN_FILE.exec(turnPath);
   if (turnPath !== null && turn !== null)
     return { kind: 'turn', name: turn[1] as string, turn: Number(turn[2]), path: turnPath };
-  const queuedPath = between(trimmed, QUEUED_POINTER_HEAD, QUEUED_POINTER_TAIL);
+  const queuedPath = guestPath ?? between(trimmed, QUEUED_POINTER_HEAD, QUEUED_POINTER_TAIL);
   const queued = queuedPath === null ? null : QUEUED_FILE.exec(queuedPath);
   if (queuedPath !== null && queued !== null)
     return { kind: 'queued', name: queued[1] as string, sendId: queued[2] as string, path: queuedPath };

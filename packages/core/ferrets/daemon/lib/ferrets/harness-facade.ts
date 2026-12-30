@@ -34,6 +34,7 @@ import {
   type RunnerRequestAnswer,
   type RunnerRequestOutcome,
   type TranscriptReader,
+  isGuestMessage,
 } from '../../../contract/index.ts';
 import { isFileBackedQueue, queuedMessageInstruction } from '../protocol/turn-handoff.ts';
 import type { FerretRegistry } from '../registry/registry.ts';
@@ -282,6 +283,11 @@ export async function openHarness(
       return 'unavailable';
     }
   };
+  /** Writes a message to the ferret's own `channel/` folder and answers the line that points at it; `undefined`: nothing was written, so nothing may be typed and the message may go again. */
+  const filed = async (message: string, sendId?: string): Promise<string | undefined> => {
+    const file = await ports.session?.queued?.(ferret, message, sendId).catch(() => undefined);
+    return file === undefined ? undefined : queuedMessageInstruction(file, message);
+  };
   const attachmentsFolder = ports.session?.attachmentsFolder?.bind(ports.session);
   const attach = ports.session?.attach?.bind(ports.session);
   const media = ports.session?.media?.bind(ports.session);
@@ -330,6 +336,8 @@ export async function openHarness(
     deliver: async (delivery: HarnessPaneDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>> => {
       const found = pane();
       if (!found.ok) return found;
+      // A guest's words are never typed: the queue path below puts them in a file first.
+      if (isGuestMessage(delivery.text)) return err({ refused: 'not_ready', why: 'busy' });
       // A harness that takes messages through its own protocol is answered BUSY, nothing typed or handed: Conversation
       // then takes its queue path, which marks the row as a queued, busy-typed send before `queue` hands it over. A
       // hand-over looks like nothing on the pane or in the transcript until the agent's current turn ends, and a row
@@ -352,13 +360,15 @@ export async function openHarness(
     },
     sendsNow: (): boolean => chord() !== undefined,
     queue: async (
-      text: string,
+      message: string,
       options?: HarnessQueueOptions,
     ): Promise<Result<QueueOutcome, HarnessDeliveryFailure>> => {
       const found = pane();
       if (!found.ok) return found;
       const { handle, runner } = found.value;
       if (stopFirst.stopping(ferret)) return err({ refused: 'not_ready', why: 'exited' });
+      const text = isGuestMessage(message) ? await filed(message, options?.sendId) : message;
+      if (text === undefined) return err({ refused: 'plugin_unavailable' });
       if (injects(text)) {
         // Handed to the harness's own protocol: the text as given goes, nothing is typed, and where it landed is for
         // the transcript to say (`left`). Cut off after it may have been accepted: unconfirmed, never sent again.
@@ -383,15 +393,8 @@ export async function openHarness(
       if (queue === undefined) return err({ refused: 'plugin_unavailable' });
       // Ruling #45 (today's `native-file` path): a long message goes by file, written BEFORE any key, and the queue
       // is typed the one-line pointer. With nowhere to write it, it is refused rather than pasted inline.
-      let typed = text;
-      if (isFileBackedQueue(text)) {
-        const write = ports.session?.queued?.bind(ports.session);
-        if (write === undefined) return err({ refused: 'plugin_unavailable' });
-        // A file that could not be written typed nothing: answered as a refusal, so the message may go again.
-        const file = await write(ferret, text, options?.sendId).catch(() => undefined);
-        if (file === undefined) return err({ refused: 'plugin_unavailable' });
-        typed = queuedMessageInstruction(file);
-      }
+      const typed = isFileBackedQueue(text) ? await filed(text, options?.sendId) : text;
+      if (typed === undefined) return err({ refused: 'plugin_unavailable' });
       // As `deliver`: the runner acts on this pane for each write it makes, so it is NOT wrapped in a second act here.
       // A harness that names a send-now chord is sent to with it, once, in place of Enter. A runner is told which send it is given.
       // A message from one who may not cut the ferret (`plain`) goes with Enter, to the harness's own queue.
