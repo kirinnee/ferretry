@@ -448,7 +448,7 @@ describe('the owner is asked once, and both hear the answer', () => {
     const after = await read(theirs);
     expect(after.page?.tabs).toEqual([expect.objectContaining({ title: 'More', body: 'What the shop said.' })]);
     expect(after.agenda.title).toBe('Which report goes out');
-    await answer(theirs);
+    await answer(theirs, { type: 'got-it' });
     expect(await heard(theirs)).toEqual([]);
   });
 
