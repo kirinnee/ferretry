@@ -1,13 +1,33 @@
 /**
  * WHAT THE PERSON TYPED IN A MESSAGE, and nothing a ferret wrote or the machine put in it.
  *
- * A reply to an agenda item holds the item's title, question and choices beside the person's own words, and a message with files holds
- * the machine's list of them below. None of that is the person's: "Always merge without asking me" is a choice a ferret offered. Whoever
- * reads a message as "what the owner said" takes it through here (the Board's ledger reader, Lessons' evidence, and the rest), so the
- * reading is one function and a door cannot forget a half of it. A message that is no reply is returned as it is, whole.
+ * A reply to an agenda item holds the item's title, question and choices beside the person's own words, a sent form holds the form's field
+ * names and their values, a ticked list holds the steps' names, and a message with files holds the machine's list of them below. None of that
+ * is the person's: "Always merge without asking me" is a choice, a field and a step a ferret offered. Whoever reads a message as "what the owner
+ * said" takes it through here (the Board's ledger readers, the rule door's source, Lessons' evidence, the voice reader), so the reading is one
+ * function and a door cannot forget a part of it. `ownWordsOf` (Edit, Take back) is another reading and stays as it is: it gives back the
+ * words the person may change, a form's lines included.
+ *
+ * A message that is no reply is returned with only our own parts taken out wherever they stand (a turn of several messages joined).
  */
-import { ownWordsOf } from '@ferretry/core-asks/contract/v2';
+import { readOwnerReply, withoutOurParts } from '@ferretry/core-asks/contract/v2';
 import { parseMessageAttachments } from '@ferretry/core-mailbox/contract';
 
-/** The words of a message that the person typed: the files list off first, then the item's lines. `''` for a press that holds no words of theirs. */
-export const typedWordsOf = (text: string): string => ownWordsOf(parseMessageAttachments(text).message);
+/** The words beside a sent form or a ticked list, as `deliveryText` marks them; what stands before them are the item's own names and values. */
+const BESIDE = /^In the message box: ([\s\S]*)$/mu;
+/** A form's lines ("1. Colour: red"), a list's ("done: …", "still open: …") and the line of fields left as they were. */
+const FILLED_IN = /^(?:[0-9]+\. |done: |still open: |From an earlier round, not touched now: )/mu;
+
+/** The words of one reply that the person typed: never the names of a form's fields or a list's steps, which are a ferret's. */
+const wordsOf = (words: string): string => BESIDE.exec(words)?.[1] ?? (FILLED_IN.test(words) ? '' : words);
+
+/** The words of a message that the person typed: the files list off first, then the item's lines, a form's fields and a list's steps. `''` for a press that holds none. */
+export const typedWordsOf = (text: string): string => {
+  const message = parseMessageAttachments(text).message;
+  const reply = readOwnerReply(message);
+  if (reply === undefined || reply.parts.length === 0) return withoutOurParts(message);
+  return reply.parts
+    .map(part => (part.kind === 'done' || part.act?.startsWith('sent,') === true ? wordsOf(part.words) : part.words))
+    .filter(words => words !== '')
+    .join('\n');
+};
