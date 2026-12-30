@@ -8,6 +8,19 @@ const day = (at: string): string => new Date(at).toLocaleDateString('en-US', { m
 export const weekTitle = (week: Pick<Week, 'from' | 'to'>, back: number): string =>
   back === 0 ? 'Last 7 days' : `${day(week.from)} to ${day(week.to)}`;
 
+/** Under a bar: the day the week ended. */
+export const weekEnd = (week: Pick<Week, 'to'>, back: number): string => (back === 0 ? 'Today' : day(week.to));
+
+/** Over a bar, where there is room for five letters: `45m`, `5h`, `1.2d`, `12d`. */
+export function shortLength(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `${String(Math.max(1, minutes))}m`;
+  const hours = Math.round(ms / 3_600_000);
+  if (hours < 24) return `${String(hours)}h`;
+  const days = ms / 86_400_000;
+  return `${days < 9.95 ? String(Number(days.toFixed(1))) : String(Math.round(days))}d`;
+}
+
 /** The weeks worth a row: up to the oldest one in which something was finished, and the newest always. */
 export const weeksShown = <W extends Pick<Week, 'finished'>>(weeks: readonly W[]): readonly W[] =>
   weeks.slice(0, Math.max(1, weeks.findLastIndex(({ finished }) => finished > 0) + 1));

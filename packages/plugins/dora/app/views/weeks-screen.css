@@ -51,3 +51,64 @@
   align-items: center;
   min-height: 44px;
 }
+/* Two rows of bars over one row of dates: a column is one week and one button, so both of its bars lead to it. */
+.fy-weekbars {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-template-rows: auto 4.5rem auto 4.5rem auto;
+  max-width: 32rem;
+  margin-top: calc(var(--gap-md) * 2);
+}
+.fy-weekbars p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-weekbars p:first-of-type {
+  grid-row: 1;
+}
+.fy-weekbars p:last-of-type {
+  grid-row: 3;
+}
+.fy-weekbars button {
+  display: grid;
+  grid-row: 1 / -1;
+  grid-template-rows: subgrid;
+  min-width: 0;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.fy-weekbars__bar {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  grid-row: 2;
+  white-space: nowrap;
+}
+.fy-weekbars__bar + .fy-weekbars__bar {
+  grid-row: 4;
+}
+.fy-weekbars__bar::after {
+  width: 100%;
+  max-width: 1.75rem;
+  height: calc((100% - 1.5rem) * var(--share));
+  border-radius: 3px 3px 0 0;
+  background: var(--accent);
+  content: '';
+}
+.fy-weekbars button > span:last-child {
+  grid-row: 5;
+  padding: var(--gap-xs) 0;
+  border-top: 1px solid var(--divider-color);
+  color: var(--muted);
+  white-space: nowrap;
+}

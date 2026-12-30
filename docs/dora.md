@@ -46,7 +46,8 @@ The section leads to a page for the project the task is in (`/dora/<task>`, `GET
 eight weeks, each seven days back from now, with how many tasks were finished, how many have the owner's yes, how long half of them took at
 most, how many came back, how long the repairs (kind bug) took, and the three that took longest. Only the tasks
 the owner asked for count (public, `docs/board.md`): not a part of another task, not a dropped one.
-The archived ones count too; one whose history was deleted (`retention.yaml`) cannot be read and is only said. The start and the end are the ones the task's own section says. No transcript is read, so there is no money on it. At
+The archived ones count too; one whose history was deleted (`retention.yaml`) cannot be read and is only said. The start and the end are the ones the task's own section says. Bars on top set the weeks side by side; a press leads to a week's row.
+No transcript is read, so there is no money on it: that is on the task's own page. At
 most 200 finished tasks are read; the page says so when there were more.
 
 ## Declared gaps

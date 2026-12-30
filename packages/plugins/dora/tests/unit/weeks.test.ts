@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { TaskView } from '@ferretry/plugin-board/contract';
 import { WeeksSchema } from '../../contract/index.ts';
-import { medianText, weekFacts, weeksShown, weekTitle } from '../../app/lib/week-words.ts';
+import { medianText, shortLength, weekFacts, weeksShown, weekTitle } from '../../app/lib/week-words.ts';
 import { type Ended, medianOf, weeksOf, WeeksReader } from '../../daemon/lib/weeks.ts';
 import { askRow, at, builtTask, F1, HOUR, moved, ms, story, T0 } from '../support/world.ts';
 
@@ -129,6 +129,19 @@ describe('the last weeks', () => {
     expect(weeks.weeks[0]).toMatchObject({ finished: 1, approved: 0, cameBack: 1 });
     await expect(world([], { off: true }).reader.read(F1)).rejects.toMatchObject({ status: 503 });
     await expect(world([]).reader.read(F1)).rejects.toMatchObject({ status: 404 });
+  });
+
+  test('a length over a bar has five letters at most', () => {
+    const M = HOUR / 60;
+    expect([1, 45 * M, 5.4 * HOUR, 23.6 * HOUR, 28 * HOUR, 48 * HOUR, 12 * 24 * HOUR].map(shortLength)).toEqual([
+      '1m',
+      '45m',
+      '5h',
+      '1d',
+      '1.2d',
+      '2d',
+      '12d',
+    ]);
   });
 
   test('the words of a week', () => {

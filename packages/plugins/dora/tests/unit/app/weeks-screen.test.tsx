@@ -74,6 +74,30 @@ describe('the page of the last weeks', () => {
     ]);
   });
 
+  test('the weeks stand side by side, the oldest left, and a press leads to the row of its week', async () => {
+    const { box } = await open([weeks]);
+    const bars = [...box.querySelectorAll<HTMLButtonElement>('.fy-weekbars button')];
+    expect(bars.map(bar => bar.getAttribute('aria-label'))).toEqual([
+      'Oct 26 to Nov 2: 1 finished, in 1 h',
+      'Nov 2 to Nov 9: nothing was finished',
+      'Last 7 days: 2 finished, half of them within 5 h',
+    ]);
+    expect(bars.map(bar => [...bar.children].map(each => each.textContent))).toEqual([
+      ['1', '1h', 'Nov 2'],
+      ['0', '–', 'Nov 9'],
+      ['2', '5h', 'Today'],
+    ]);
+    const share = (bar: Element | undefined) => (bar as HTMLElement).style.getPropertyValue('--share');
+    expect([...(bars[0]?.children ?? [])].slice(0, 2).map(share)).toEqual(['0.5', '0.2']);
+    await interact(() => bars[0]?.click());
+    expect(document.activeElement?.textContent).toBe('Oct 26 to Nov 2');
+  });
+
+  test('one week alone has nothing to be compared with', async () => {
+    const { box } = await open([{ ...weeks, weeks: weeks.weeks.slice(0, 1) }]);
+    expect(box.querySelector('.fy-weekbars')).toBeNull();
+  });
+
   test('a read that failed is said, and Try again reads once more', async () => {
     const { box, asked } = await open([new Error('down'), weeks]);
     expect(box.querySelector('[role="alert"]')?.textContent).toContain('could not be read');
