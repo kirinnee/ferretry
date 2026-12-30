@@ -25,16 +25,13 @@ afterEach(async () => {
   mounted = null;
 });
 
-const WORDS = [
-  'To keep a login out, for example one of a company, open it in Settings › Logins and turn off "Allow automatic moves".',
-  'To let them hold a move, open Settings › Warden and untick "Stop its background jobs if they are in the way".',
-].join('\n');
+const WORDS = 'Plain words of a line the program raised.';
 
 const drawn = async (over: Record<string, unknown>) => {
   const world = askWorld();
   world.daemon.asks.A1 = full(1, {
     type: 'notice',
-    title: 'Ferrets may now move between your logins',
+    title: 'A line of Logins',
     why: 'Nothing to do.',
     context: WORDS,
     raisedBy: 'daemon',
@@ -107,33 +104,14 @@ const drawnRequest = async (problemKey: string) => {
   return mounted.container;
 };
 
-describe('the ways beside the notice about automatic moves', () => {
-  it('holds a link to Logins and one to the Warden, of this computer, and keeps the words plain', async () => {
-    const root = await drawn({ raiseKey: 'logins.moves-allowed' });
-    expect(waysIn(root)).toEqual([
-      'logins Open Settings › Logins /settings/logins/logins',
-      'warden Open Settings › Warden /settings/warden',
-    ]);
-    expect(root.textContent).toContain('open it in Settings › Logins and turn off');
-    expect(root.querySelectorAll('a[target="_blank"]').length).toBe(0);
-  });
-
-  it.each(['logins.moves-jobs', 'logins.moves-stop-jobs'])(
-    'holds the Warden alone for the line about jobs (%s)',
-    async key => {
-      expect(waysIn(await drawn({ raiseKey: key }))).toEqual(['warden Open Settings › Warden /settings/warden']);
-    },
-  );
-
+describe('the ways beside an item of Logins', () => {
   it('holds the Logins page for the Request about sign-ins that end soon: its problem key says which it is, and it has no raise key', async () => {
     expect(waysIn(await drawnRequest(signInProblemKey('renewals', 'machine')))).toEqual([
       'logins Open Settings › Logins /settings/logins/logins',
     ]);
   });
 
-  it('stands right over the answers, in the notice and in the Request', async () => {
-    expect(overTheAnswers(await drawn({ raiseKey: 'logins.moves-allowed' }))).toBe(true);
-    await mounted?.unmount();
+  it('stands right over the answers in the Request', async () => {
     expect(overTheAnswers(await drawnRequest(signInProblemKey('renewals', 'machine')))).toBe(true);
   });
 
@@ -141,22 +119,17 @@ describe('the ways beside the notice about automatic moves', () => {
     expect(waysIn(await drawnRequest(signInProblemKey('renewals', 'elsewhere')))).toEqual([]);
   });
 
-  it('holds none for the same words raised by a ferret, and none for a Logins item that names no page', async () => {
-    expect(waysIn(await drawn({ raiseKey: 'logins.moves-allowed', raisedBy: 'agent', raiser: undefined }))).toEqual([]);
-    await mounted?.unmount();
+  it('holds none for a Logins item that names no page, whatever its key (the old line about moves has none left)', async () => {
     expect(waysIn(await drawn({ raiseKey: 'logins.ended:claude-4:3' }))).toEqual([]);
+    await mounted?.unmount();
+    expect(waysIn(await drawn({ raiseKey: 'logins.moves-allowed' }))).toEqual([]);
   });
 });
 
 describe('who decides the ways', () => {
   it('is the raiser and the key, never the words', () => {
-    expect(waysOf({ raiser: 'logins', raisedBy: 'daemon', raiseKey: 'logins.moves-allowed' })).toEqual([
-      'logins',
-      'warden',
-    ]);
+    expect(waysOf({ raiser: 'logins', raisedBy: 'daemon', raiseKey: 'logins.moves-allowed' })).toEqual([]);
     expect(waysOf({ raiser: 'logins', raisedBy: 'agent', raiseKey: 'logins.moves-allowed' })).toEqual([]);
-    expect(waysOf({ raiser: 'tools', raisedBy: 'daemon', raiseKey: 'logins.moves-allowed' })).toEqual([]);
-    expect(waysOf({ raiser: 'logins', raisedBy: 'daemon', raiseKey: 'logins.moves-allowed-x' })).toEqual([]);
     const ahead = { raiser: 'logins', raisedBy: 'daemon', raiseKey: null };
     expect(waysOf({ ...ahead, problemKey: signInProblemKey('renewals', 'machine') })).toEqual(['logins']);
     expect(waysOf(ahead)).toEqual([]);
