@@ -87,7 +87,7 @@ and nothing else: no route, no field, no timer, nothing stored, no new asking of
   ChatGPT (Codex), GLM, MiniMax, and any other provider with a measured week under its preset's label. A money login stays money.
 - **The number is the mean of the week's percent left** over the logins that COUNT: signed in, switched on, the week measured, and its
   reset still ahead. A login paused by its own money limit counts and says so. A login that is a key says "needs a key", not "signed out".
-- **Credits are ONE unit at both makers**: 1 credit = a week of a 20-dollar plan (Claude Pro, Codex Plus), and one table
+- **Credits are ONE unit at both makers**: 1 credit = a week of Claude Pro (20 dollars), and one table
   (`creditSizeOf` in `quota-together.ts`) gives the bars, Home, Status, the "comes back" line and the totals their sizes: Claude Pro 1,
   Max 5, Ultra 10; Codex Plus 1, `prolite` (Pro 100) 5, `pro` (Pro 200) 10, `promax` (Pro 500) 25. The Codex sizes are **by price**:
   OpenAI states no multiple of Plus, so the page says "Codex by price: OpenAI does not say how big each plan is." under the unit. Any

@@ -20,7 +20,7 @@ import { CODEX_BY_PRICE, quotaTogether, quotaWhen } from './quota-together.ts';
 import type { LoginView } from './wire.ts';
 
 /** What one credit is: ONE definition, read the same at both makers ("Pro" would read as Codex's Pro 100 to 500 there, so the two plans are named). */
-export const CREDIT_UNIT = '1 credit = a week of a $20 plan (Claude Pro, Codex Plus)';
+export const CREDIT_UNIT = '1 credit = a week of Claude Pro ($20)';
 /** The unit of each kind: the same words. */
 export const CREDIT_UNITS = { claude: CREDIT_UNIT, chatgpt: CREDIT_UNIT } as const;
 export type CreditKindId = keyof typeof CREDIT_UNITS;
@@ -45,7 +45,7 @@ export interface CreditsBack {
 export interface CreditsKind {
   readonly id: CreditKindId;
   readonly label: string;
-  /** "1 credit = a week of a $20 plan (Claude Pro, Codex Plus)". */
+  /** "1 credit = a week of Claude Pro ($20)". */
   readonly unit: string;
   /** The quiet line under the unit that says how the sizes were made ("Codex by price: ..."); absent where the sizes are the maker's own. Only where a login is counted in credits. */
   readonly note?: string;

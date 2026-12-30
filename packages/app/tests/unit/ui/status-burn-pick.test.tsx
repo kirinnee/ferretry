@@ -25,7 +25,7 @@ const burn: StatusBurnView = {
   quarterFrom: 90,
   hourFrom: 20,
   dayFrom: 0,
-  unit: '1 credit = a week of a $20 plan (Claude Pro, Codex Plus)',
+  unit: '1 credit = a week of Claude Pro ($20)',
   words: credits => `${String(credits)} credits`,
   sized: true,
 };

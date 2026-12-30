@@ -148,7 +148,7 @@ describe('the Status card of Home, in credits', () => {
     percent: 67,
     becomes: 'Mon 10:00 AM: 67% becomes 93%',
     back: [],
-    unit: '1 credit = a week of a $20 plan (Claude Pro, Codex Plus)',
+    unit: '1 credit = a week of Claude Pro ($20)',
     counted: 3,
     ...over,
   });
@@ -183,7 +183,7 @@ describe('the spending bars of a maker', () => {
     quarters,
     hours,
     days,
-    unit: '1 credit = a week of a $20 plan (Claude Pro, Codex Plus)',
+    unit: '1 credit = a week of Claude Pro ($20)',
     words: credits => `${String(credits)} credits, 6%`,
     sized: true,
     quarterLabels: Array.from({ length: 96 }, (_, index) => `Quarter ${String(index)}`),
@@ -276,7 +276,7 @@ describe('the spending bars of a maker', () => {
       percent: 78,
       becomes: 'Tue 9:00 AM: 78% becomes 87%',
       back: ['Tue 9:00 AM +7 (9%)', 'Wed 2:00 PM +10 (13%)', 'Thu 3:00 PM +5 (6%)'],
-      unit: '1 credit = a week of a $20 plan (Claude Pro, Codex Plus)',
+      unit: '1 credit = a week of Claude Pro ($20)',
       notKnown: 'Size not known for cal: counted apart',
       counted: 1,
     });
@@ -289,12 +289,12 @@ describe('the spending bars of a maker', () => {
     // The next two refreshes, then "and more".
     expect(markup).toContain('Comes back: Tue 9:00 AM +7 (9%) · Wed 2:00 PM +10 (13%) · and more');
     expect(markup).not.toContain('Thu 3:00 PM +5');
-    expect(markup).toContain('1 credit = a week of a $20 plan (Claude Pro, Codex Plus)');
+    expect(markup).toContain('1 credit = a week of Claude Pro ($20)');
     // The logins apart stand in ONE line.
     expect(markup.match(/Size not known/gu)).toHaveLength(1);
   });
   it('says the quiet "Codex by price" line right under the unit, once, and no such line where the maker has none', () => {
-    const unit = '1 credit = a week of a $20 plan (Claude Pro, Codex Plus)';
+    const unit = '1 credit = a week of Claude Pro ($20)';
     const note = 'Codex by price: OpenAI does not say how big each plan is.';
     const codex = renderToStaticMarkup(
       <StatusMakers
@@ -321,7 +321,7 @@ describe('the spending bars of a maker', () => {
   it('a maker whose logins all have no known size says no credits at all: no unit, no "counted apart"', () => {
     const markup = drawBurn(undefined, 'claude', {
       back: [],
-      unit: '1 credit = a week of a $20 plan (Claude Pro, Codex Plus)',
+      unit: '1 credit = a week of Claude Pro ($20)',
       notKnown: 'Size not known for ada: counted apart',
       counted: 0,
     });

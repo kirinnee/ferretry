@@ -127,7 +127,7 @@ describe('creditsOf', () => {
   });
   it('the unit is ONE definition read the same at both makers, and the page view carries the note with it', () => {
     expect(CREDIT_UNITS.claude).toBe(CREDIT_UNITS.chatgpt);
-    expect(CREDIT_UNIT).toBe('1 credit = a week of a $20 plan (Claude Pro, Codex Plus)');
+    expect(CREDIT_UNIT).toBe('1 credit = a week of Claude Pro ($20)');
     const [first, second] = creditsOf([logins[0] as LoginView, codex('x', 'pro', 50, NOW + DAY)], NOW, ZONE);
     const views = creditViews([first as never, second as never]);
     expect(views.get('claude')?.unit).toBe(views.get('chatgpt')?.unit);

@@ -30,7 +30,7 @@ const maker = (over: Partial<Maker> = {}): Maker => ({
 const claudeCredits: CreditsKind = {
   id: 'claude',
   label: 'Claude',
-  unit: '1 credit = a week of a $20 plan (Claude Pro, Codex Plus)',
+  unit: '1 credit = a week of Claude Pro ($20)',
   total: 20,
   left: 16,
   percent: 80,
@@ -44,7 +44,7 @@ const codexCredits: CreditsKind = {
   ...claudeCredits,
   id: 'chatgpt',
   label: 'Codex',
-  unit: '1 credit = a week of a $20 plan (Claude Pro, Codex Plus)',
+  unit: '1 credit = a week of Claude Pro ($20)',
 };
 const views = (makers: Maker[], credits: readonly CreditsKind[] = [claudeCredits, codexCredits], now = NOW) =>
   burnViews({ format: 1, makers }, credits, now, ZONE);
@@ -62,7 +62,7 @@ describe('burnViews', () => {
     expect(view?.hours[22]).toBe(1.4);
     expect(view?.quarters[91]).toBe(1.4);
     expect(view?.days[11]).toBe(5.6);
-    expect(view?.unit).toBe('1 credit = a week of a $20 plan (Claude Pro, Codex Plus)');
+    expect(view?.unit).toBe('1 credit = a week of Claude Pro ($20)');
     expect(view?.quarterFrom).toBe(0);
     expect(view?.hourFrom).toBe(0);
     expect(view?.dayFrom).toBe(0);
@@ -134,7 +134,7 @@ describe('burnViews', () => {
     const view = views([maker({ kind: 'chatgpt', held: 0.1, rises: [{ at: NOW - 2 * DAY, points: 5 }] })]).get(
       'chatgpt',
     );
-    expect(view?.unit).toBe('1 credit = a week of a $20 plan (Claude Pro, Codex Plus)');
+    expect(view?.unit).toBe('1 credit = a week of Claude Pro ($20)');
     expect(view?.days[11]).toBe(0.5);
     const none = views([maker({ kind: 'chatgpt' })], []).get('chatgpt');
     expect(none?.unit).toBe('');
@@ -172,7 +172,7 @@ describe('creditViews', () => {
       percent: 80,
       becomes: 'Sun 1:30 PM: 80% becomes 100%',
       back: ['Sun 1:30 PM +4 (20%)'],
-      unit: '1 credit = a week of a $20 plan (Claude Pro, Codex Plus)',
+      unit: '1 credit = a week of Claude Pro ($20)',
       notKnown: 'Size not known for a: counted apart',
       counted: 2,
     });
@@ -180,6 +180,6 @@ describe('creditViews', () => {
   it('says no total line and no counted-apart line where there is none', () => {
     const { line: _line, percent: _percent, becomes: _becomes, ...bare } = claudeCredits;
     const view = creditViews([bare]).get('claude');
-    expect(view).toEqual({ back: [], unit: '1 credit = a week of a $20 plan (Claude Pro, Codex Plus)', counted: 2 });
+    expect(view).toEqual({ back: [], unit: '1 credit = a week of Claude Pro ($20)', counted: 2 });
   });
 });

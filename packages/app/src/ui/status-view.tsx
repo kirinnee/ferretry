@@ -89,7 +89,7 @@ export interface StatusBurnView {
   readonly hours: readonly number[];
   /** The same for the last 14 days, the last bar being today. */
   readonly days: readonly number[];
-  /** What one credit is: "1 credit = a week of a $20 plan (Claude Pro, Codex Plus)". */
+  /** What one credit is: "1 credit = a week of Claude Pro ($20)". */
   readonly unit: string;
   /** A used amount in words, made by the owner of the unit ("0.5 credits, 6%"): never finer than what was read. */
   readonly words: (credits: number) => string;

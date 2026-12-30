@@ -122,7 +122,7 @@ describe('Status: what is left, over all logins', () => {
     const weighed = await mount(async () => list(planned('big', 80, 'ultra'), planned('small', 20, 'pro')));
     // The credits are the one number: weighed by plan (Ultra 10, Pro 1) with the unit said, and no second percent beside it.
     expect(weighed).toContain('2.8 of 11 credits left');
-    expect(weighed).toContain('1 credit = a week of a $20 plan (Claude Pro, Codex Plus)');
+    expect(weighed).toContain('1 credit = a week of Claude Pro ($20)');
     expect(weighed).not.toContain('Counted as equal');
     const equal = await mount(async () => list(planned('big', 80, 'ultra'), planned('small', 20, undefined)));
     // A login whose plan is not known stands apart, named, in no total.
@@ -143,7 +143,7 @@ describe('Status: what is left, over all logins', () => {
     expect(text).toContain('4 of 10 credits left');
     expect(text).toContain('Codex by price: OpenAI does not say how big each plan is.');
     expect(text).toContain('Size not known for');
-    expect(text.match(/1 credit = a week of a \$20 plan \(Claude Pro, Codex Plus\)/gu)).toHaveLength(2);
+    expect(text.match(/1 credit = a week of Claude Pro \(\$20\)/gu)).toHaveLength(2);
     expect(text).not.toContain('a week of Plus');
   });
 
