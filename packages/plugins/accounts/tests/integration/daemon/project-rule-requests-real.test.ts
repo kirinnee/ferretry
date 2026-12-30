@@ -83,3 +83,68 @@ test('real Request expiry waits a day, while a pressed No never raises again', a
     await r.dispose();
   }
 }, 120_000);
+
+test('the real store settles one of a proof-first Allow and another device’s No', async () => {
+  const r = await requestsRig({ topicsLive: () => false });
+  r.at = NOW;
+  try {
+    const base = r.rig.service().view('accounts');
+    const asks = {
+      ...base,
+      raiseRequest: (
+        input: Parameters<NonNullable<typeof base.raiseRequest>>[0],
+        meta: Parameters<NonNullable<typeof base.raiseRequest>>[1],
+      ) => r.requests.raise('accounts', input, meta),
+      readAgenda: (id: Parameters<NonNullable<typeof base.readAgenda>>[0]) =>
+        r.topics.readAgenda(id, { existing: false }),
+    };
+    const w = await world({ asks, projectName: async () => 'Maple' });
+    asks.registerSource({ apply: answer => w.service.applyProjectFill(answer) });
+    await approvedSwitch(w, { signIn: GITHUB, fields: ['password'], scope: { kind: 'project', project: PROJECT } });
+    const record = w.store.document!.rules[0]!;
+    const { projectFill: _word, ...oldBody } = record.body;
+    const canonical = canonicalSignInRule(oldBody);
+    if (!canonical.ok) throw new Error(canonical.reason);
+    const oldChallenge = signInRuleChallenge(record.proof.nonce, signInRuleSubject(record.proof.stage, canonical.text));
+    w.store.document = {
+      v: 1,
+      rules: [
+        {
+          ...record,
+          body: oldBody,
+          proof: { ...record.proof, signature: Buffer.from(oldChallenge).toString('base64url') },
+        },
+      ],
+    };
+    await w.service.load();
+    w.service.projectFillAllowed(record.body.id, 1, 'maple-ferret');
+    const pending = (await w.service.list(HOST_OWNER)).rules[0]!.projectFill!.request!;
+    const { deviceOwner, DEVICE, evidenceFor } = await import('../../unit/daemon/sign-in-rules/support.ts');
+    const stage = await w.service.stage(deviceOwner(), {
+      signIn: GITHUB,
+      fields: ['password'],
+      replaces: record.body.id,
+      projectFill: true,
+      projectFillRequest: { ask: pending.ask, version: pending.version },
+    });
+    const challenge = w.service.challengeOf(stage.stage, DEVICE)!;
+    const outcomes = await Promise.allSettled([
+      w.service.commit(deviceOwner(), stage.stage, () => evidenceFor(challenge)),
+      r.topics.answerAgenda(
+        'agenda',
+        pending.ask as never,
+        { etag: pending.etag, reply: { type: 'choice', choice: 'no' } },
+        { requestId: 'race-no-real', by: 'host' },
+      ),
+    ]);
+    expect(outcomes.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    const made = w.store.document!.rules[0]!;
+    expect(
+      Number(made.body.projectFill === true) + Number((w.store.document!.projectFillDeclined?.length ?? 0) > 0),
+    ).toBe(1);
+    const ended = await asks.show(pending.ask as never);
+    expect(ended!.state).not.toBe('open');
+  } finally {
+    await r.dispose();
+  }
+}, 120_000);

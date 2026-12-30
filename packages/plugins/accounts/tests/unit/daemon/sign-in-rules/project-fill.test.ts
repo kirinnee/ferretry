@@ -208,6 +208,10 @@ describe('project rules need their owner’s signed approval for stamped ferrets
       w.service.sweep();
       await w.service.flush();
       expect(JSON.stringify(w.store.document)).toBe(bytes);
+      const before = structuredClone(w.store.document!.rules[0]!);
+      await w.service.used(before.body.id, before.body.revision, FERRET);
+      expect(w.store.document!.rules[0]!.body).toEqual(before.body);
+      expect(Object.keys(w.store.document!)).toEqual(['v', 'rules']);
       expect(w.fill()).toBe(true);
       expect(w.store.document!.rules[0]!.body).not.toHaveProperty('projectFill');
       expect(w.raised).toHaveLength(0);
@@ -220,14 +224,22 @@ describe('project rules need their owner’s signed approval for stamped ferrets
     await w.drain();
     const ask = [...w.storeAsks.asks.keys()][0]!;
     const owner = w.storeAsks.view('agenda');
+    const stage = await w.service.stage(deviceOwner(), {
+      signIn: GITHUB,
+      fields: ['password'],
+      replaces: w.record.body.id,
+      projectFill: true,
+      projectFillRequest: { ask, version: w.storeAsks.asks.get(ask)!.full.version },
+    });
+    const challenge = w.service.challengeOf(stage.stage, DEVICE)!;
     const results = await Promise.allSettled([
-      owner.answer(ask, { effect: 'choose', choice: 'allow' }, { requestId: 'first', by: `device:${DEVICE}` }),
+      w.service.commit(deviceOwner(), stage.stage, () => evidenceFor(challenge)),
       owner.answer(ask, { effect: 'choose', choice: 'no' }, { requestId: 'second', by: 'device:other' }),
     ]);
     expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
-    expect(w.storeAsks.answers).toHaveLength(1);
-    // An Asks Allow alone never enables filling: only the subsequent rule passkey can do that.
-    expect(w.fill()).toBe(false);
+    const approved = w.storeAsks.asks.get(ask)!.full.closeReason === 'approved';
+    expect(w.storeAsks.answers.length + Number(approved)).toBe(1);
+    expect(w.fill()).toBe(approved);
   });
 
   test('registry authority also refuses the old project rule and raises its Request', async () => {
@@ -306,5 +318,41 @@ describe('project rules need their owner’s signed approval for stamped ferrets
     ).rejects.toThrow();
     expect(w.store.document!.projectFillDeclined).toBeUndefined();
     expect(w.storeAsks.asks.get(ask)!.full.state).toBe('open');
+  });
+
+  test('approving from Accounts closes the waiting Request, and its stale No cannot count', async () => {
+    const w = await rig();
+    w.fill();
+    await w.drain();
+    const ask = [...w.storeAsks.asks.keys()][0]!;
+    await reapprove(w);
+    expect(w.storeAsks.asks.get(ask)!.full.closeReason).toBe('approved');
+    expect(w.fill()).toBe(true);
+    await expect(
+      w.storeAsks
+        .view('agenda')
+        .answer(ask, { effect: 'choose', choice: 'no' }, { requestId: 'late-no', by: 'device:other' }),
+    ).rejects.toThrow();
+    expect(w.store.document!.projectFillDeclined).toBeUndefined();
+  });
+
+  test('a card answered No on another device cannot be used to stage a later Allow', async () => {
+    const w = await rig();
+    w.fill();
+    await w.drain();
+    const ask = [...w.storeAsks.asks.keys()][0]!;
+    await w.storeAsks
+      .view('agenda')
+      .answer(ask, { effect: 'choose', choice: 'no' }, { requestId: 'no-before-stage', by: 'device:other' });
+    await expect(
+      w.service.stage(deviceOwner(), {
+        signIn: GITHUB,
+        fields: ['password'],
+        replaces: w.record.body.id,
+        projectFill: true,
+        projectFillRequest: { ask, version: 1 },
+      }),
+    ).rejects.toThrow('already answered');
+    expect(w.fill()).toBe(false);
   });
 });
