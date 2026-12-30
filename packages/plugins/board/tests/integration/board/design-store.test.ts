@@ -218,6 +218,21 @@ describe('a change of state', () => {
     expect(await world.store.change(C1, [{ version: 1, from: 'waits', to: 'approved' }], LATER)).toBe(false);
     expect((await world.store.rows(C1))[0]?.state).toBe('changes');
   });
+  test('says whose yes it waits for from then on, and why; one its lead approved names nobody, as a draft does, and is read again', async () => {
+    const world = await rig();
+    await send(world, C1, 'one');
+    await world.store.add(C1, record(1, ['one'], { approver: null }), [], request('r1'));
+    const his = { approver: 'owner', reasons: [{ code: 'he-said-no', text: 'the owner’s "no"' }] } as const;
+    await world.store.change(C1, [{ version: 1, from: 'waits', to: 'changes', words: 'less', judged: his }], LATER);
+    expect(await world.store.record(C1, 1)).toMatchObject({ approver: 'owner', body: { ...{ words: 'less' }, reasons: his.reasons } });
+    await world.store.add(C1, record(2, ['one'], { approver: null }), [], request('r2'));
+    await world.store.change(C1, [{ version: 2, from: 'waits', to: 'approved' }], LATER);
+    const again = await rig(world.home);
+    expect((await again.store.rows(C1)).map(row => [row.state, row.approver])).toEqual([
+      ['approved', null],
+      ['changes', 'owner'],
+    ]);
+  });
   test('two together are both made or none', async () => {
     const world = await rig();
     await send(world, C1, 'one');

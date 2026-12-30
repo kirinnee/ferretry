@@ -117,6 +117,12 @@ describe('the spec gate', () => {
     }
   });
 
+  it('stands on the row as well while the lead decides who says yes: the owner’s press counts there too', async () => {
+    const scene = await draw({ [SPEC]: stateOf({ state: 'waiting-lead', approver: 'lead' }) });
+    expect(scene.root.querySelector('[data-spec-gate="F1"]')?.textContent).toContain('Spec version 2 of &F1');
+    expect(scene.claims.at(-1)).toEqual([SPEC_APPROVE]);
+  });
+
   it('takes the first linked task whose spec waits, and draws nothing for an agenda about no task', async () => {
     const scene = await draw(
       {

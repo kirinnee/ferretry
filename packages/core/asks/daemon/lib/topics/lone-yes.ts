@@ -9,4 +9,4 @@ export const namesTask = (item: ItemCreate['item']): boolean =>
   /"tasks":\["|"from-work":|"fromWork":|&[BFIC]\d/u.test(JSON.stringify(item));
 
 export const loneSentence = ({ kind, thing }: { readonly kind: string; readonly thing: string }): string =>
-  `The ${kind === 'spec' ? 'plan' : kind} of &${thing} waits for the owner's yes and stands on no item of yours. Is this item about it? Then name the task, and the yes stands on this item: links: {tasks: [${thing}]}. Else send the same item once more and it goes through`;
+  `The ${kind === 'spec' ? 'plan' : kind} of &${thing} has no yes yet and stands on no item of yours. Is this item about it? Then name the task, and the yes stands on this item: links: {tasks: [${thing}]}. Else send the same item once more and it goes through`;

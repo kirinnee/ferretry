@@ -26,7 +26,10 @@ import {
   type WorkBlock,
   type WorkDiscovery,
   type WorkDiscoveryRecord,
+  workLaneOfTask,
 } from '../../../contract/index.ts';
+import { BoardError } from '../board/errors.ts';
+import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import type { Waiting } from './dependencies.ts';
 import { isDeed, yesThatCounts } from './his-yes.ts';
 import { type Holds, NO_HOLDS } from './holds.ts';
@@ -64,14 +67,14 @@ export interface CorrectionFacts {
 export interface Correction extends StageChange {
   /** What is still open, for the story and for the answer. Empty: nothing. */
   readonly notes: readonly string[];
-  /** What a lead moved it without, as nouns: `the owner’s yes to its plan`. Never a yes: the task's block says nothing of one. */
+  /** What a lead moved it without, as nouns: `a yes to its plan`. Never a yes: the task's block says nothing of one. */
   readonly without: readonly string[];
 }
 
 const refuse = (message: string, code: BoardErrorCode = 'invalid'): BoardResult<never, WorkRefusal> =>
   boardErr({ code, message });
 
-/** What a move left behind: `moved without the owner’s yes to its plan; still open: …`. */
+/** What a move left behind: `moved without a yes to its plan; still open: …`. */
 export const openWords = (notes: readonly string[], without: readonly string[]): string =>
   [
     ...(without.length === 0 ? [] : [`moved without ${without.join(', and without ')}`]),
@@ -119,9 +122,9 @@ const discoveryOf = (work: WorkBlock): WorkDiscovery => {
 
 /** The yes a lead moves on without. */
 const noYesNoun = ({ spec, kind }: WorkBlock): string => {
-  if (spec?.approved !== undefined) return 'a new yes from the owner';
+  if (spec?.approved !== undefined) return 'a new yes';
   if (kind === 'find-out') return 'an answer';
-  return spec === undefined ? 'a plan the owner said yes to' : 'the owner’s yes to its plan';
+  return spec === undefined ? 'a plan with a yes' : 'a yes to its plan';
 };
 
 /**
@@ -283,4 +286,18 @@ export const correctedWork = (
     ...(side && ownerHold !== undefined ? { ownerHold } : {}),
   };
   return boardOk({ work: next, from, to, reason, notes, without });
+};
+
+/** The task back at an earlier stage because the owner answered in the moment its lead said yes: a lead's yes moved it, and it counts no more. */
+export const wentBack = (
+  task: Task,
+  stage: CardPhase,
+  reason: string,
+  context: Pick<TaskContext, 'now' | 'actor'>,
+): Task => {
+  const moved = correctedWork(task, { stage, reason }, context.now);
+  if (!moved.ok) throw new BoardError(moved.error.code, moved.error.message);
+  const { work, from, to } = moved.value;
+  const lane = workLaneOfTask({ work, assignee: task.assignee }) ?? 'new';
+  return withEvent({ ...task, work, laneId: lane }, { type: 'staged', from, to, reason, lane }, context);
 };
