@@ -51,12 +51,22 @@ export function isHarnessCommand(argv: string): boolean {
  * still the proof; this only keeps an unrelated program from being registered as one.
  */
 export function isJobAttachWords(values: readonly string[], binaryName: string): boolean {
+  const verb = jobVerb(values, binaryName);
+  return verb === 'attach' || verb === 'run';
+}
+
+/** The verb of a `<binary> job <verb>` call; `undefined` for any other program. */
+function jobVerb(values: readonly string[], binaryName: string): string | undefined {
   // The binary is the PROGRAM: the first word, or the script a JavaScript runtime was handed (`bun …/fy.ts`).
   // `echo fy job attach` is not.
   const at = values.findIndex(value => stem(value) === binaryName);
   const asProgram = at === 0 || (at === 1 && RUNTIMES.has(basename(values[0] ?? '')));
-  if (!asProgram) return false;
-  return values[at + 1] === 'job' && (values[at + 2] === 'attach' || values[at + 2] === 'run');
+  return asProgram && values[at + 1] === 'job' ? values[at + 2] : undefined;
+}
+
+/** Whether a command line is the call that STARTS a kept job. One that only attaches starts nothing. */
+export function isJobRunCommand(argv: string, binaryName: string): boolean {
+  return jobVerb(argv.split(/\s+/u).filter(Boolean), binaryName) === 'run';
 }
 
 /** {@link isJobAttachWords} for a command line as one string. */
