@@ -72,15 +72,18 @@ async function askedBack(ctx: TopicsContext, id: number): Promise<boolean> {
 
 /**
  * Whether the owner wrote a line on the item after ITS FERRET last wrote it: words nobody has read back to them. The time is the newest version the
- * ferret itself wrote: a join writes the item it goes into anew too (by the one who joined), and that is no answer.
+ * ferret itself wrote, or its own line to them (`fy agenda reply`): a join writes the item it goes into anew too (by the one who joined), and
+ * that is no answer.
  */
 async function wroteLine(ctx: TopicsContext, id: number): Promise<boolean> {
   const found = await ctx.deps.store.one<{ n: number }>({
     sql: `SELECT count(*) AS n FROM ask_messages m
            WHERE m.ask_id = ?1 AND (m.who = 'host' OR m.who LIKE 'device:%')
-             AND m.at > coalesce((
-               SELECT max(v.at) FROM ask_versions v
-                WHERE v.ask_id = ?1 AND json_extract(v.content_json, '$.by') = (SELECT a.from_ferret FROM asks a WHERE a.id = ?1)), '')`,
+             AND m.at > max(
+               coalesce((SELECT max(v.at) FROM ask_versions v
+                          WHERE v.ask_id = ?1 AND json_extract(v.content_json, '$.by') = (SELECT a.from_ferret FROM asks a WHERE a.id = ?1)), ''),
+               coalesce((SELECT max(f.at) FROM ask_messages f
+                          WHERE f.ask_id = ?1 AND f.who = (SELECT a.from_ferret FROM asks a WHERE a.id = ?1)), ''))`,
     params: [id],
   });
   return (found?.n ?? 0) > 0;

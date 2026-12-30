@@ -321,6 +321,22 @@ describe('what stays', () => {
     expect(await row(mine)).toEqual(before);
   });
 
+  test('its ferret answering him with a line of its own frees it: the lead closes it then', async () => {
+    const mine = await item(await topic());
+    await write(
+      "INSERT INTO ask_messages (ask_id, seq, who, text, at) SELECT ?, coalesce(max(seq), 0) + 1, 'device:phone', 'wait, not this one', '2100-01-01T00:00:00.000Z' FROM ask_messages WHERE ask_id = ?",
+      num(mine),
+      num(mine),
+    );
+    expect(await refusal(close('lead-up', mine))).toContain('said something on');
+    await write(
+      "INSERT INTO ask_messages (ask_id, seq, who, text, at) SELECT ?, coalesce(max(seq), 0) + 1, 'ferret-a', 'it is slower, so not South', '2100-01-02T00:00:00.000Z' FROM ask_messages WHERE ask_id = ?",
+      num(mine),
+      num(mine),
+    );
+    expect(await close('lead-up', mine)).toMatchObject({ closed: true });
+  });
+
   test('a join writes the item it goes into anew, and that is no answer to the owner’s words', async () => {
     const on = await topic();
     const [mine, told] = [await item(on), await item(on, gotIt())];
