@@ -124,9 +124,14 @@ const noYesNoun = ({ spec, kind }: WorkBlock): string => {
   return spec === undefined ? 'a plan the owner said yes to' : 'the owner’s yes to its plan';
 };
 
-/** What a drop allows: the sentence that refuses the caller (`drop`, asked of the one rule the bring back asks too); none was asked: nothing stands in the way. */
+/**
+ * What a drop allows: the sentence that refuses the caller (`drop`, asked of the one rule the bring back asks too), none when the caller may. A move that
+ * asks no caller (the board's own re-judging of a task) takes nothing out of a drop: only a bring back does.
+ */
 const droppedRefusal = (task: Task, drop?: string | null): string | undefined =>
-  task.dropped === null || drop === undefined || drop === null ? undefined : drop;
+  task.dropped === null || drop === null
+    ? undefined
+    : (drop ?? `&${task.id} was dropped: only its bring back takes it out of the drop`);
 
 /** A stage that would say something false of this task. */
 const falseStage = (task: Task, to: CardPhase): string | undefined =>
