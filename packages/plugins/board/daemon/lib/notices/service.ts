@@ -30,7 +30,7 @@ import type { SerialRun } from '../projects/serial.ts';
 import type { HeldPull, PullLook, PullNotices } from '../pulls/types.ts';
 import { heldOf, isOwners, isWaiting, reconciled, reopened, taken, takenAgainSince } from './model.ts';
 import { type FerretNow, type NoticeFate, outOfTime, RESEND_MS, stepAfter, WAKES_AN_HOUR, wakesNow } from './way-up.ts';
-import { type LastTold, noticeMessage, ownerLine, ownerTitle, type ToldLine } from './words.ts';
+import { type LastTold, noticeMessage, ownerLine, ownerTitle, pullInTitle, type ToldLine } from './words.ts';
 
 const QUEUE = 'pull-notices';
 /** How often it is looked who still waits. */
@@ -278,7 +278,7 @@ export class Notices implements PullNotices {
         story: isLeft ? 'nobody' : again === undefined ? undefined : 'again',
       });
       return {
-        ...{ n: each.n, title: ownerTitle(each.url, told[at]), line, url: each.url },
+        ...{ n: each.n, title: ownerTitle(each.url, told[at]), name: pullInTitle(each.url), line, url: each.url },
         ...(each.task === undefined ? {} : { task: each.task }),
         since: each.since ?? each.openedAt,
         at: again ?? last?.at ?? each.openedAt,

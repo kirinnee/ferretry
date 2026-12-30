@@ -1,5 +1,5 @@
 /** What a ferret reads about the pull requests that wait for it (one message for all of them, and the two ways to answer), and what the owner reads. */
-import { clipAtWord } from '@ferretry/core-asks/contract/v2';
+import { clipAtWord, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { zonedWords } from '@ferretry/std';
 import { type NoticeStep, type PullNotice, prUrlParts } from '../../../contract/index.ts';
 
@@ -70,9 +70,28 @@ export interface LastTold {
   readonly at: string;
 }
 
+/** The most a ferret's name takes in a title, so the number of the pull request always has room. */
+const TOLD_NAME_LENGTH = 18;
+/** The most a pull request takes in the title of a list of several things. */
+const LISTED_NAME_LENGTH = 24;
+
+/** A pull request in a title: its number, and its repository where that fits whole. The line under it is the link with the full name. */
+export const pullInTitle = (url: string, room = LISTED_NAME_LENGTH): string => {
+  const parts = prUrlParts(url);
+  if (parts === null) return 'A pull request';
+  const number = `PR ${String(parts.number)}`;
+  const named = `${number} of ${parts.repo.split('/').at(-1) ?? parts.repo}`;
+  return named.length <= room ? named : number;
+};
+
 /** The pull request nobody takes, as a title. */
-export const ownerTitle = (url: string, told: LastTold | undefined): string =>
-  `${pullName(url)} waits: ${told === undefined ? 'no ferret is left for it' : `${told.name} does not answer`}`;
+export const ownerTitle = (url: string, told: LastTold | undefined): string => {
+  const ending =
+    told === undefined
+      ? ' waits: no ferret has it'
+      : ` waits: ${clipAtWord(told.name, TOLD_NAME_LENGTH)} does not answer`;
+  return `${pullInTitle(url, NOTICE_TITLE_LENGTH - ending.length)}${ending}`;
+};
 
 /** One line for the owner: the pull request as a link and its task by the title. No id and no command: those are the ferret's words. */
 export const ownerLine = (

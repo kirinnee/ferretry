@@ -61,7 +61,7 @@ function rig(
       stretch?: number;
       heldForLoad?: boolean;
       heldForHour?: boolean;
-      lastRows?: readonly { key: string; title: string; line: string; since: string }[];
+      lastRows?: readonly { key: string; title: string; name: string; line: string; since: string }[];
       overdue?: ReadonlySet<string>;
       port?: WardenIdleAlonePort | undefined;
       sends?: boolean;
@@ -365,6 +365,7 @@ describe('the rows of "Stuck work" are kept while the rule is held back', () => 
     {
       key: 'idle:child',
       title: ':rebecca stopped and never said done',
+      name: ':rebecca',
       line: ':rebecca stands still: its turn ended 2 hours ago.',
       since: iso(NOW - 120 * MINUTE),
     },

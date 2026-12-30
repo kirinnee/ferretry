@@ -10,6 +10,7 @@ import {
   type StuckMemory,
   type StuckPlanInput,
 } from '../../daemon/lib/stuck-work.ts';
+import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { taskView as baseTaskView } from './board-fixtures.ts';
 import { session } from './sweep-harness.ts';
 
@@ -119,7 +120,7 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(due.tell).be.empty();
     should(due.list).have.length(1);
     should(due.list[0]?.line).containEql('&F1');
-    should(due.list[0]?.title).match(/^“.+” waits: .+ does not move it$/u);
+    should(due.list[0]?.title).match(/^“.+” waits for .+$/u);
     should(due.list[0]?.line).containEql(
       'a ferret without a name has not moved it since Jul 30, 5:00 PM PDT (in Doing).',
     );
@@ -597,6 +598,32 @@ describe('stuck work: what a lead is told, and what the owner reads', () => {
     should(none?.line).not.containEql('was told');
   });
 
+  it('should fit every title in one line of a phone, with only the name of the thing cut', () => {
+    // Arrange
+    const long = 'The page of a task shows the last three rounds of its checks with who did them';
+    const memory = memoryOf({ 'task:F1': { since: at(0) }, 'task:F2': { since: at(0) } }, at(-600));
+    const tasks = [stale('F1', { title: long }), stale('F2', { title: long })];
+    const who = (status: 'stopped' | 'idle', name?: string) => {
+      const view = session({ id: 'worker', status });
+      return name === undefined ? view : named(view, name);
+    };
+    const titled = (view: WardenSessionView) => plan({ minutes: 5 * PERIOD, tasks, memory, fleet: [view] }).list;
+
+    // Act
+    const working = titled(who('idle', 'alvina'));
+    const ended = titled(who('stopped', 'alvina'));
+    const nameless = titled(who('stopped'));
+
+    // Assert
+    should(working[0]?.title).match(/^“The page of a task.*…” waits for :alvina$/u);
+    should(ended[0]?.title).match(/^“The page.*…” waits: :alvina has ended$/u);
+    should(nameless[0]?.title).match(/^“The.*…” waits: its ferret has ended$/u);
+    should(stuckItem(working)?.subject).match(/^“The page.*…” and 1 more are stuck$/u);
+    for (const rows of [working, ended, nameless])
+      for (const text of [rows[0]?.title ?? '', stuckItem(rows)?.subject ?? ''])
+        should(text.length).be.belowOrEqual(50);
+  });
+
   it('should say an ended ferret has ended, for a task and for an agenda item, and never claim a lead was told where none was', () => {
     // Arrange
     const worker = named(session({ id: 'worker', status: 'stopped' }), 'alvina');
@@ -707,7 +734,13 @@ describe('stuck work: what a lead is told, and what the owner reads', () => {
 });
 
 describe('the "Stuck work" item', () => {
-  const row = (key: string, since: string, line = `${key} is stuck.`) => ({ key, title: `${key} waits`, line, since });
+  const row = (key: string, since: string, line = `${key} is stuck.`) => ({
+    key,
+    title: `${key} waits`,
+    name: key,
+    line,
+    since,
+  });
 
   it('should close when nothing is stuck', () => {
     should(stuckItem([])).be.undefined();
@@ -732,7 +765,7 @@ describe('the "Stuck work" item', () => {
     const item = stuckItem(rows);
 
     // Assert
-    should(item?.subject).equal('15 things are stuck. The oldest: task:F15 waits');
+    should(item?.subject).equal('“task:F15” and 14 more are stuck');
     should(item?.why).equal('Nobody below you moved them on. Each line says what it is and who has it.');
     should(item?.howToResolve).containEql('tell it to go on, or that it can drop it');
     should(item?.howToResolve).not.containEql('close it');

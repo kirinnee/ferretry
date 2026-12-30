@@ -1,4 +1,5 @@
-import { clipAtWord, MAX_AGENDA_DETAIL_LENGTH, MAX_AGENDA_SUBJECT_LENGTH } from './protocol.ts';
+import { NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
+import { clipAtWord, MAX_AGENDA_DETAIL_LENGTH } from './protocol.ts';
 import { MAX_ROW_LENGTH, type StuckRow, stuckTitle } from './stuck-work.ts';
 
 /** The entry of the one machine item every stuck task or agenda item is listed on (`standing`, keyed by it). */
@@ -30,7 +31,7 @@ export function stuckItem(rows: readonly StuckRow[]): StuckItem | undefined {
   const shown = ordered.slice(0, MAX_LISTED_STUCK).map(row => `- ${clipAtWord(row.line, MAX_ROW_LENGTH)}`);
   while (shown.length > 1 && bodyOf(shown, ordered.length - shown.length).length > MAX_AGENDA_DETAIL_LENGTH)
     shown.pop();
-  const subject = clipAtWord(stuckTitle(ordered), MAX_AGENDA_SUBJECT_LENGTH);
+  const subject = clipAtWord(stuckTitle(ordered), NOTICE_TITLE_LENGTH);
   const [first] = ordered;
   // One thing: its line comes first, in the box that is always whole, then what one can do. In the context it lay cut behind "More" on a phone.
   if (ordered.length === 1 && first !== undefined)

@@ -93,14 +93,15 @@ describe('a pull request nobody took, through the real subsystem', () => {
       left = [
         {
           n: 7,
-          title: 'Pull request 12 of acme/app waits: :nora does not answer',
+          title: 'PR 12 of app waits: :nora does not answer',
+          name: 'PR 12 of app',
           line: 'acme/app#12: two checks fail.',
           since: '2026-12-22T08:00:00.000Z',
         },
       ];
-      should(await pass(6)).containEql('Pull request 12 of acme/app waits: :nora does not answer');
+      should(await pass(6)).containEql('PR 12 of app waits: :nora does not answer');
       left = [];
-      should(await pass(6)).not.containEql('Pull request 12 of acme/app waits: :nora does not answer');
+      should(await pass(6)).not.containEql('PR 12 of app waits: :nora does not answer');
     } finally {
       disarm();
     }
@@ -108,8 +109,8 @@ describe('a pull request nobody took, through the real subsystem', () => {
 });
 
 /** The item names what is stuck and with whom, alone or as the oldest of several. */
-const ONE = /^“.+” waits: .+ does not move it$/u;
-const TWO = /^2 things are stuck\. The oldest: “.+” waits: .+ does not move it$/u;
+const ONE = /^“.+” waits: .+ has ended$/u;
+const TWO = /^“.+” and 1 more are stuck$/u;
 const has = (titles: readonly string[], title: RegExp): boolean => titles.some(each => title.test(each));
 
 describe('the way up for stuck work, through the real subsystem', () => {

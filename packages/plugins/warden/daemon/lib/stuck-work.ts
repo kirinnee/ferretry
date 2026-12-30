@@ -33,6 +33,7 @@ import {
   workLaneName,
   workLaneStaleAfterMs,
 } from '@ferretry/plugin-board/contract';
+import { NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { leadOf } from './lead.ts';
 import { clipAtWord } from './protocol.ts';
 import { wardenTeammateToken } from './prompt.ts';
@@ -97,8 +98,10 @@ export interface StuckMemory {
 /** One row of the machine item "Stuck work". */
 export interface StuckRow {
   readonly key: string;
-  /** What is stuck and with whom, short: the item's title while it is the only one, or the oldest of several. */
+  /** What is stuck and with whom: the item's title while it is the only one. */
   readonly title: string;
+  /** What is stuck, alone: the oldest stands in the title of several. */
+  readonly name: string;
   readonly line: string;
   readonly since: string;
 }
@@ -241,8 +244,9 @@ const lineOf = (ref: string, title: string, ending: string): string => {
   return `${ref} “${clipAtWord(title, room)}”${ending}`;
 };
 
-/** How much of a task's or an item's own title stands in the title of the machine item. */
-const TITLE_NAME_LENGTH = 60;
+/** `“name”` + `ending` as a title of the machine item: only the name gives way, with its closing quote kept. */
+const titleOf = (name: string, ending: string): string =>
+  `“${clipAtWord(name, Math.max(8, NOTICE_TITLE_LENGTH - ending.length - 2))}”${ending}`;
 
 /** The facts of a row, in the words of the owner: who has it, since when, and (only when it really happened) that its lead was told. */
 const rowOf = (
@@ -264,13 +268,15 @@ const rowOf = (
       : ended
         ? `you replied, but ${who} has ended.`
         : `you replied, and ${who} has not gone on with it since at least ${when(seen.since)}.`;
-  const name = `“${clipAtWord(thing.title, TITLE_NAME_LENGTH)}”`;
-  const title = ended
-    ? `${name} waits: ${who} has ended`
-    : thing.kind === 'task'
-      ? `${name} waits: ${who} does not move it`
-      : `Your answer to ${name} waits: ${who} does not go on`;
-  return { key: thing.key, title, line: lineOf(thing.ref, thing.title, `: ${facts}${told}`), since: seen.since };
+  const short = fleet.get(thing.ferret)?.config.teammate === undefined ? 'its ferret' : who;
+  const title = titleOf(thing.title, ended ? ` waits: ${short} has ended` : ` waits for ${short}`);
+  return {
+    key: thing.key,
+    title,
+    name: thing.title,
+    line: lineOf(thing.ref, thing.title, `: ${facts}${told}`),
+    since: seen.since,
+  };
 };
 
 /** One line of the message to a lead: the thing, its ferret (id for the commands) and what stands. */
@@ -303,10 +309,10 @@ const leadMessage = (lines: readonly string[], hidden: number, cli: string): str
   ].join('\n');
 
 /** The title of the machine item: the one thing by its name, or how many and the oldest, so nobody presses Got it without knowing for what. */
-export const stuckTitle = (rows: readonly Pick<StuckRow, 'title'>[]): string =>
+export const stuckTitle = (rows: readonly Pick<StuckRow, 'title' | 'name'>[]): string =>
   rows.length === 1
     ? (rows[0]?.title ?? '')
-    : `${String(rows.length)} things are stuck. The oldest: ${rows[0]?.title ?? ''}`;
+    : titleOf(rows[0]?.name ?? '', ` and ${String(rows.length - 1)} more are stuck`);
 
 /**
  * Whom to tell about each stuck thing this sweep, which rows the machine item lists, and what to remember. Deterministic: the
