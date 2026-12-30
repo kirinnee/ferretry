@@ -213,7 +213,7 @@ describe('GET /v1/agendas?ferret= over the real store', () => {
     on = true;
     const topic = await makeTopic('Wrapper checks');
     expect(Array.isArray(await topics.nearTopics(LEAD))).toBe(true);
-    expect(Array.isArray(await topics.nearOpen(LEAD, 'agenda', topic.id))).toBe(true);
+    expect(Array.isArray(await topics.nearOpen(LEAD, topic.id))).toBe(true);
     expect(await topics.madeItsTopic(LEAD, 'never-made')).toBe(false);
     const made = await makeAgenda(topic.id, 'Anything in it?');
     expect(await topics.hasAgendas(topic.id)).toBe(true);

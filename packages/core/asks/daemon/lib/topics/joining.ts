@@ -569,6 +569,12 @@ export async function joinTopics(
     );
     items += counts.items;
     open += counts.open;
+    await sayWhoseWentAlong(
+      ctx,
+      notes,
+      (await joinFactOf(ctx, { id: from.id, kind: 'topic', state: 'archived' }))?.moved.items,
+      into.from_ferret,
+    );
     until = fact.until;
     if (!answer.replayed) {
       await withdrawWordQuestion(ctx, from.id);
@@ -584,6 +590,32 @@ export async function joinTopics(
     }
   }
   return { into: idText(endId), joined, already, items, open, tabs, word, notes, undoUntil: until };
+}
+
+/**
+ * The open questions that went along and were asked by ANOTHER ferret than the lead of the target: the one who joins reads whose they are.
+ * Nothing about them moves: the ferret that asked, the address of its answer, its waiting yes and its entry key stay as they were, so an answer
+ * given after the join (or after the Undo) reaches the ferret that asked, never the lead of the topic.
+ */
+async function sayWhoseWentAlong(
+  ctx: TopicsContext,
+  notes: string[],
+  list: readonly number[] | undefined,
+  lead: string | null,
+): Promise<void> {
+  if (list === undefined || list.length === 0) return;
+  const found = await ctx.deps.store.rows<{ id: number; raiser: string }>({
+    sql: `SELECT id, raiser FROM asks WHERE id IN (SELECT value FROM json_each(?)) AND state = 'open' AND raised_by = 'agent' AND raiser <> ? ORDER BY id LIMIT 50`,
+    params: [JSON.stringify(list), lead ?? ''],
+  });
+  const by = new Map<string, number[]>();
+  for (const row of found) by.set(row.raiser, [...(by.get(row.raiser) ?? []), row.id]);
+  for (const [ferret, ids] of by) {
+    const name = (await ctx.deps.nameOf?.(ferret)) ?? 'another ferret';
+    notes.push(
+      `${String(ids.length)} open ${ids.length === 1 ? 'question' : 'questions'} of ${name} went along (${ids.map(id => `^A${String(id)}`).join(', ')}): the answer still goes to ${name}`,
+    );
+  }
 }
 
 /** How many items a join moved and how many of them still wait. */

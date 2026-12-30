@@ -82,6 +82,8 @@ export class ClientWorkGateway implements WorkGateway {
 export interface TriageFlags {
   /** With no id: the words of the wish the new task is made from. */
   readonly ask?: string | undefined;
+  /** With no id: why the new task is another thing than the open one it looks like. */
+  readonly another?: string | undefined;
   readonly json?: boolean | undefined;
   readonly file?: string | undefined;
   readonly kind?: string | undefined;
@@ -320,6 +322,10 @@ export class WorkController {
     const ref = idText === undefined ? undefined : requireTaskRef(idText);
     if (ref !== undefined && flags.ask !== undefined)
       refuse('--ask names the words of a NEW task: use it with --new and no id');
+    const another = flags.another?.trim();
+    if (another !== undefined && ref !== undefined)
+      refuse('--another says why a NEW task is another one: use it with --new and no id');
+    if (another === '') refuse('say why it is another thing: --another "<why it is another>"');
     // An empty --title is none: a triage is never refused for want of a name.
     const title = (flags.title ?? '').trim();
     const long = taskTitleIssue(title);
@@ -333,7 +339,11 @@ export class WorkController {
       if (ref !== undefined) return await this.deps.gateway.triage(ref.id, request);
       const { lessRisk, loop: _loop, ...first } = request;
       if (lessRisk !== undefined) refuse('--less-risk is for a task that came out of a Discovery, never for a new one');
-      return await this.deps.gateway.triageNew({ ...first, ...(flags.ask === undefined ? {} : { ask: flags.ask }) });
+      return await this.deps.gateway.triageNew({
+        ...first,
+        ...(flags.ask === undefined ? {} : { ask: flags.ask }),
+        ...(another === undefined ? {} : { another }),
+      });
     });
     if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
     const made = response.made.length === 0 ? '' : `; made ${response.made.map(formatTaskRef).join(', ')}`;

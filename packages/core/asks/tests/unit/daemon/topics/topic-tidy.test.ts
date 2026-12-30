@@ -51,20 +51,21 @@ beforeAll(async () => {
 afterAll(async () => await rig.dispose());
 
 const meta = (by = 'host') => ({ requestId: crypto.randomUUID(), by });
-const WORDS = ['harbour', 'violin', 'glacier', 'marmot', 'lantern', 'quartz', 'thistle', 'biscuit', 'cobalt', 'meadow'];
-let counter = 0;
-/** A topic of its own words each time, led by `by` (the ferret that raised it). */
+/**
+ * A topic of its own signs each time, led by `by`: a ferret's create is refused when an open topic is NEAR (shares words), so no word is
+ * ever shared between two topics here, and a title's bare numbers are no words to the near check, so every sign carries letters.
+ */
+const sign = (): string => `n${crypto.randomUUID().replaceAll('-', '').slice(0, 10)}`;
 const made = async (by: string): Promise<{ id: AskId }> => {
   tick += 1;
-  counter += 1;
-  const own = `${WORDS[counter % WORDS.length]} ${WORDS[(counter * 3 + 1) % WORDS.length]} ${WORDS[(counter * 7 + 2) % WORDS.length]} ${String(counter)}`;
+  const own = `${sign()} ${sign()} ${sign()}`;
   return await topics.createTopic('asks', { topic: { title: own, premise: `About ${own}`, tabs: [] } }, meta(by));
 };
 const agenda = (on: AskId): AgendaCreate => ({
   agenda: {
-    title: `${String(WORDS[counter % WORDS.length])} question n${crypto.randomUUID().slice(0, 8)}`,
+    title: `${sign()} ${sign()}`,
     topic: on,
-    premise: `Why now: n${crypto.randomUUID().slice(0, 8)}`,
+    premise: `Why now: ${sign()}`,
     context: '',
     whereWeAre: 'Nothing yet.',
     rounds: [{ action: { type: 'got-it' }, after: 'Then.' }],
@@ -108,7 +109,7 @@ describe('a lead ferret closes and opens its own topics', () => {
     expect(await stateOf(below.id)).toBe('open');
     const heras = await topics.createTopic(
       'asks',
-      { topic: { title: `${WORDS[4]} ${WORDS[5]} ${WORDS[6]} hera`, premise: 'Hera is on it', tabs: [] } },
+      { topic: { title: `${sign()} ${sign()} ${sign()}`, premise: `Hera ${sign()}`, tabs: [] } },
       meta('hera'),
     );
     tick += 1;

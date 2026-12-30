@@ -109,10 +109,20 @@ export interface TunnelCarrierDependencies {
   readonly random: () => number;
   /** Publishes the tunnel at a URL, or withdraws it with `undefined`. */
   readonly publish: (tunnelUrl: string | undefined) => void;
+  /**
+   * Whether the tunnel's hostname exists in public DNS yet. `cloudflared` registers seconds before it does, and a device that
+   * asks in the gap may keep the "no such name" for the zone's negative TTL: the tunnel is announced when the name is there, or
+   * after {@link NAME_WAIT_ATTEMPTS} looks, saying so. Absent: announced at registration, as before.
+   */
+  readonly resolves?: ((host: string) => Promise<boolean>) | undefined;
   readonly notices: TunnelCarrierNotices;
 }
 
 const NOTHING = (): void => undefined;
+
+/** How many looks (one a second) the tunnel's name gets before the tunnel is announced anyway. */
+export const NAME_WAIT_ATTEMPTS = 20;
+const NAME_LOOK_EVERY_MS = 1_000;
 
 /** The label every boot line about this carrier starts with, so a reader can find all of them. */
 const OFF = 'tunnel carrier off —';
@@ -137,6 +147,10 @@ export class TunnelCarrier {
   #tunnelUrl: string | undefined;
   #published: string | undefined;
   #announced = false;
+  /** The next look at the tunnel's name, while it is not announced for want of one. */
+  #nameTimer: ScheduledAction | undefined;
+  /** Names announced before (a held one from an earlier boot, or one announced in this run): never looked for again. */
+  readonly #namesKnown = new Set<string>();
   #state: TunnelState;
   #reason: string | undefined;
 
@@ -216,6 +230,7 @@ export class TunnelCarrier {
    */
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#nameTimer?.cancel();
     this.#cancelTimer();
     await this.#work;
     this.#publishAs(undefined);
@@ -306,6 +321,7 @@ export class TunnelCarrier {
   /** Off for good, with its reason: no connector, no address, no listener and no renewal. */
   async #takeDown(reason: string): Promise<void> {
     this.#down = true;
+    this.#nameTimer?.cancel();
     this.#cancelTimer();
     this.#unavailable(reason);
     await this.#supervisor?.stop();
@@ -317,6 +333,8 @@ export class TunnelCarrier {
   async #provisioned(provision: TunnelProvision): Promise<void> {
     this.#attempts = 0;
     // `#origin` was set beside the client this answer came through.
+    const held = await this.deps.holding.read();
+    if (held?.tunnelUrl === provision.tunnelUrl) this.#namesKnown.add(provision.tunnelUrl);
     await this.deps.holding.record({ origin: this.#origin as string, tunnelUrl: provision.tunnelUrl });
     if (this.#stopped || this.#down) return;
     if (!this.#announced || this.#tunnelUrl !== provision.tunnelUrl)
@@ -349,8 +367,48 @@ export class TunnelCarrier {
 
   #registration(registered: boolean): void {
     if (this.#stopped) return;
+    this.#nameTimer?.cancel();
+    this.#nameTimer = undefined;
     if (registered) this.deps.notices.step('tunnel connector registered', this.#tunnelUrl);
     else this.deps.notices.state('tunnel withdrawn — cloudflared has no edge connection right now');
+    // Announced only once its name is there to be found: registered at the edge is the machine's word, not a device's.
+    if (
+      registered &&
+      this.#published === undefined &&
+      this.deps.resolves !== undefined &&
+      this.#tunnelUrl !== undefined &&
+      !this.#namesKnown.has(this.#tunnelUrl)
+    ) {
+      this.#watchName(this.#tunnelUrl, 0);
+      return;
+    }
+    this.#publishCurrent();
+  }
+
+  /**
+   * One look now and one every second, by the CLOCK: a look is never waited for, so a resolver that is slow or blocked (an office
+   * that blocks the public resolver) cannot stretch the wait past {@link NAME_WAIT_ATTEMPTS} seconds. A late answer still announces.
+   */
+  #watchName(tunnelUrl: string, looked: number): void {
+    this.#track(this.#lookAtName(tunnelUrl));
+    this.#nameTimer = this.deps.scheduler.after(NAME_LOOK_EVERY_MS, () => {
+      this.#nameTimer = undefined;
+      if (this.#stopped || this.#down || this.#published !== undefined || this.#supervisor?.registered !== true) return;
+      if (looked + 1 >= NAME_WAIT_ATTEMPTS) {
+        this.deps.notices.state(
+          'tunnel name not visible in public DNS yet — announced anyway; a device that asks too early may be told no such name for a while',
+        );
+        this.#publishCurrent();
+        return;
+      }
+      this.#watchName(tunnelUrl, looked + 1);
+    });
+  }
+
+  async #lookAtName(tunnelUrl: string): Promise<void> {
+    const found = await this.deps.resolves?.(new URL(tunnelUrl).host).catch(() => false);
+    if (found !== true) return;
+    if (this.#stopped || this.#down || this.#published !== undefined || this.#supervisor?.registered !== true) return;
     this.#publishCurrent();
   }
 
@@ -369,6 +427,7 @@ export class TunnelCarrier {
   #publishAs(url: string | undefined): void {
     if (url === this.#published) return;
     this.#published = url;
+    if (url !== undefined) this.#namesKnown.add(url);
     this.deps.publish(url);
   }
 

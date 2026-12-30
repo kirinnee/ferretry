@@ -1,11 +1,12 @@
 /**
- * THE PER-CHAT "TASKS" TAB: the board filtered to this ferret, drawn small, as a Kanban or a List.
+ * THE PER-CHAT "TASKS" TAB: the board filtered to this ferret, drawn small, as the Board, a List or the Table.
  *
  * Every view draws the same tasks (`chatDrawn`), so switching changes how they are arranged and nothing else:
  *  - **List** (the default): the focus task, the tasks it owns (one collapsible lane each), then the tasks its
  *    sub-ferrets hold as a mini tree.
- *  - **Kanban**: one narrow column per lane that holds one of this ferret's tasks, scrolling
+ *  - **Board**: one narrow column per lane that holds one of this ferret's tasks, scrolling
  *    sideways, snapping a column at a time.
+ *  - **Table**: the board page's own lines and order (`TaskLines`), without its choices: the tab already says whose tasks these are.
  *
  * The tab has two sizes, one renderer: `side` in the Info panel, and `page` when the host lets it fill the chat
  * (`onExpand`), where the same tasks and lanes are drawn at the Board page's density. "Show private" is the
@@ -19,21 +20,24 @@
 
 import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import { formatTaskRef } from '../../contract/index.ts';
-import { Columns3, List, Maximize2, Minimize2 } from 'lucide-react';
+import { Columns3, List, Maximize2, Minimize2, Table2 } from 'lucide-react';
 import { type ReactElement, useState } from 'react';
 import { Loading } from '@ferretry/app/ui';
-import type { BoardChat } from '../lib/board-chat.ts';
+import { type BoardChat, chatDrawn } from '../lib/board-chat.ts';
 import { NO_BOARD_FILTERS } from '../lib/board-model.ts';
 import { ferretNamer } from '../lib/board-present.ts';
 import type { BoardSideView } from '../lib/board-side-view.ts';
-import type { BoardTaskOf } from '../lib/board-view.ts';
+import { BOARD_VIEW_LABEL, type BoardTaskOf } from '../lib/board-view.ts';
+import { BOARD_BASES } from '../lib/board-view-memory.ts';
 import { useAddToChat } from '../lib/add-to-chat.ts';
 import type { FerretScope } from '../lib/machine.ts';
 import { navigateTo } from '../lib/navigate.ts';
 import { taskPagePath } from '../lib/paths.ts';
+import { inTableOrder } from '../lib/task-table.ts';
 import { BoardTask, type BoardDensity } from './board-task.tsx';
 import { InternalToggle } from './board-filters.tsx';
 import { BoardLane } from './board-lane.tsx';
+import { TaskLines } from './task-table.tsx';
 
 export interface BoardSideTabProps {
   readonly chat: BoardChat;
@@ -52,10 +56,7 @@ export interface BoardSideTabProps {
   readonly onExpand?: () => void;
 }
 
-const VIEWS: readonly { readonly id: BoardSideView; readonly label: string; readonly Icon: typeof List }[] = [
-  { id: 'kanban', label: 'Kanban', Icon: Columns3 },
-  { id: 'list', label: 'List', Icon: List },
-];
+const VIEW_ICON: Readonly<Record<BoardSideView, typeof List>> = { kanban: Columns3, list: List, table: Table2 };
 
 function ViewToggle({
   view,
@@ -66,19 +67,22 @@ function ViewToggle({
 }): ReactElement {
   return (
     <fieldset aria-label="How the tasks are arranged" className="fy-board-side__views" data-board-side-views={view}>
-      {VIEWS.map(({ id, label, Icon }) => (
-        <button
-          aria-pressed={view === id}
-          className="fy-board-side__view"
-          data-view={id}
-          key={id}
-          onClick={() => onView(id)}
-          type="button"
-        >
-          <Icon aria-hidden="true" size={12} />
-          {label}
-        </button>
-      ))}
+      {BOARD_BASES.map(id => {
+        const Icon = VIEW_ICON[id];
+        return (
+          <button
+            aria-pressed={view === id}
+            className="fy-board-side__view"
+            data-view={id}
+            key={id}
+            onClick={() => onView(id)}
+            type="button"
+          >
+            <Icon aria-hidden="true" size={12} />
+            {BOARD_VIEW_LABEL[id]}
+          </button>
+        );
+      })}
     </fieldset>
   );
 }
@@ -207,6 +211,14 @@ export function BoardSideTab({
               {lane.cards.map(task => draw(task))}
             </BoardLane>
           ))}
+        </div>
+      ) : view === 'table' ? (
+        <div className="fy-table" data-board-side-table="">
+          <TaskLines
+            cards={[...chatDrawn(tasks)].sort((one, other) => inTableOrder(one.task, other.task))}
+            hrefFor={({ task }) => taskPagePath(task.id)}
+            onNavigate={navigateTo}
+          />
         </div>
       ) : (
         <>

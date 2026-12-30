@@ -218,6 +218,7 @@ export default implementCli(manifest, {
         'task triage': verb(async invocation => {
           await work.triage(on(invocation, 'new') === true ? undefined : first(invocation), {
             ask: text(invocation, 'ask'),
+            another: text(invocation, 'another'),
             json: json(invocation),
             file: text(invocation, 'file') ?? text(invocation, 'f'),
             kind: text(invocation, 'kind'),

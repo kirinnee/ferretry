@@ -1,5 +1,5 @@
 /** Express as the person meets it: the pages, the one field, and what a press leaves on the machine. */
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, RouterProvider } from '@ferretry/app/testing';
 import { ExpressFlow } from '../../../app/features/express/express-flow.tsx';
 import { expressMachine, helloMachine, KEY } from '../../fixtures/express-machine.ts';
@@ -402,6 +402,224 @@ describe('Express, as the person meets it', () => {
       expect(world.starts).toHaveLength(1);
       expect(sessionStorage.getItem(PLACE)).toContain('"login":"claude"');
     } finally {
+      world.restore();
+    }
+  });
+
+  it('a plan: a page loaded anew after the login was saved goes on from it, and starts no second sign-in', async () => {
+    const world = planWorld();
+    try {
+      sessionStorage.setItem(PLACE, JSON.stringify({ at: 'plan', have: 'claude' }));
+      sessionStorage.setItem(TRIES, JSON.stringify([{ id: 't', login: 'claude', flow: 'f1', tool: 'claude-code' }]));
+      world.machine.logins.add('claude');
+      await draw({ client: world.client });
+      await turns(40);
+      expect(world.ended).toEqual([{ flowId: 'f1' }]);
+      expect(JSON.parse(sessionStorage.getItem(PLACE) ?? '{}')).toMatchObject({ at: 'ready', login: 'claude' });
+      expect([...world.machine.logins]).toContain('claude');
+      expect(world.starts).toEqual([]);
+      expect(sessionStorage.getItem(TRIES)).toBeNull();
+    } finally {
+      world.restore();
+    }
+  });
+
+  /** A tab loaded anew on a company's page, with one sign-in written down that the reload cut off. */
+  const cutOffAt = (have: string, tried: object): void => {
+    sessionStorage.setItem(PLACE, JSON.stringify({ at: 'plan', have }));
+    sessionStorage.setItem(TRIES, JSON.stringify([{ id: 't', flow: 'f1', ...tried }]));
+  };
+  const place = (): { at?: string; login?: string } => JSON.parse(sessionStorage.getItem(PLACE) ?? '{}');
+
+  it.each([
+    ['of another company', { login: 'claude', tool: 'claude-code' }],
+    ['the person had left', { login: 'claude', tool: 'codex', left: true }],
+  ])('a plan: loaded anew, the page never goes on with a sign-in %s; it is taken away', async (_which, tried) => {
+    const world = planWorld();
+    try {
+      cutOffAt('chatgpt', tried);
+      world.machine.logins.add('claude');
+      await draw({ client: world.client });
+      await turns(40);
+      expect(place().at).toBe('plan');
+      expect([...world.machine.logins]).toEqual([]);
+    } finally {
+      world.restore();
+    }
+  });
+
+  it('a plan: loaded anew while the machine does not answer, the saved login is not taken away, and Sign in looks again', async () => {
+    const world = planWorld();
+    let down = true;
+    const flaky = routed(world.client as never, async (route, next) => {
+      if (route === 'GET /v1/logins' && down) throw new Error('The connection was lost.');
+      return next();
+    });
+    try {
+      cutOffAt('claude', { login: 'claude', tool: 'claude-code' });
+      world.machine.logins.add('claude');
+      await draw({ client: flaky });
+      await turns(40);
+      expect(place().at).toBe('plan');
+      expect([...world.machine.logins]).toEqual(['claude']);
+      // Still no answer at the press: it says so, and starts no second sign-in beside the saved one.
+      await press('[data-express-sign-in]');
+      await turns(40);
+      expect(text()).toContain('The connection was lost.');
+      expect(world.starts).toEqual([]);
+      down = false;
+      await press('[data-express-sign-in]');
+      await turns(40);
+      expect(place()).toMatchObject({ at: 'ready', login: 'claude' });
+      expect(world.starts).toEqual([]);
+      expect([...world.machine.logins]).toEqual(['claude']);
+    } finally {
+      world.restore();
+    }
+  });
+
+  /** The machine's own list, with every login on it just being checked, as it is right after a sign-in. */
+  const checking = (answer: unknown): unknown => {
+    const list = answer as { readonly logins: readonly { readonly status: object }[] };
+    return {
+      ...list,
+      logins: list.logins.map(one => ({
+        ...one,
+        status: { ...one.status, word: 'checking', reason: 'check_in_flight' },
+      })),
+    };
+  };
+
+  it('a plan: loaded anew while the machine is just checking the saved login, it stays, and the page goes on once that is over', async () => {
+    const world = planWorld();
+    let busy = true;
+    const slow = routed(world.client as never, async (route, next) =>
+      route === 'GET /v1/logins' && busy ? checking(await next()) : next(),
+    );
+    try {
+      cutOffAt('claude', { login: 'claude', tool: 'claude-code' });
+      world.machine.logins.add('claude');
+      await draw({ client: slow });
+      await turns(40);
+      expect(place().at).toBe('plan');
+      expect([...world.machine.logins]).toEqual(['claude']);
+      await press('[data-express-sign-in]');
+      await turns(40);
+      expect(text()).toContain('This computer is still checking that login. Try again in a moment.');
+      expect(world.starts).toEqual([]);
+      busy = false;
+      await press('[data-express-sign-in]');
+      await turns(40);
+      expect(place()).toMatchObject({ at: 'ready', login: 'claude' });
+      expect([...world.machine.logins]).toEqual(['claude']);
+      expect(world.starts).toEqual([]);
+    } finally {
+      world.restore();
+    }
+  });
+
+  it('a plan: Sign in pressed while the look for the saved login is still out starts nothing beside it', async () => {
+    const world = planWorld();
+    const look = gate();
+    const slow = routed(world.client as never, async (route, next) => {
+      if (route === 'GET /v1/logins') await look.open;
+      return next();
+    });
+    try {
+      cutOffAt('claude', { login: 'claude', tool: 'claude-code' });
+      world.machine.logins.add('claude');
+      await draw({ client: slow });
+      await press('[data-express-sign-in]');
+      await turns();
+      expect(place().at).toBe('plan');
+      look.release();
+      await turns(40);
+      expect(place()).toMatchObject({ at: 'ready', login: 'claude' });
+      expect(world.starts).toEqual([]);
+      expect([...world.machine.logins]).toEqual(['claude']);
+      expect(sessionStorage.getItem(TRIES)).toBeNull();
+    } finally {
+      look.release();
+      world.restore();
+    }
+  });
+
+  it('a plan: loaded anew, the page looks again by itself after three seconds; Back before that takes it away', async () => {
+    for (const leaves of [false, true]) {
+      const world = planWorld();
+      let down = true;
+      const flaky = routed(world.client as never, async (route, next) => {
+        if (route === 'GET /v1/logins' && down) throw new Error('The connection was lost.');
+        return next();
+      });
+      const armed = spyOn(globalThis, 'setTimeout');
+      try {
+        cutOffAt('claude', { login: 'claude', tool: 'claude-code' });
+        world.machine.logins.add('claude');
+        await draw({ client: flaky });
+        await turns(40);
+        down = false;
+        if (leaves) await press('[data-step-back]');
+        const again = armed.mock.calls.findLast(([, ms]) => ms === 3_000)?.[0] as (() => void) | undefined;
+        expect(again).toBeDefined();
+        await interact(() => again?.());
+        await turns(40);
+        expect(place()).toMatchObject(leaves ? { at: 'have' } : { at: 'ready', login: 'claude' });
+        expect([...world.machine.logins]).toEqual(leaves ? [] : ['claude']);
+        expect(world.starts).toEqual([]);
+      } finally {
+        armed.mockRestore();
+        world.restore();
+      }
+      await view?.unmount();
+      view = undefined;
+      sessionStorage.clear();
+    }
+  });
+
+  it('a plan: a login that was there before and is signed in now is gone on with after a reload, not made a second time', async () => {
+    const world = planWorld();
+    try {
+      cutOffAt('claude', { into: 'claude', tool: 'claude-code' });
+      world.machine.logins.add('claude');
+      await draw({ client: world.client });
+      await turns(40);
+      expect(place()).toMatchObject({ at: 'ready', login: 'claude' });
+      expect([...world.machine.logins]).toEqual(['claude']);
+      expect(world.starts).toEqual([]);
+    } finally {
+      world.restore();
+    }
+  });
+
+  it('a plan: while the code is asked about it shows as taken, and Back is a way out', async () => {
+    const world = planWorld();
+    const held = gate();
+    const slow = routed(world.client as never, async (route, next) => {
+      if (route === 'POST /v1/logins/sign-in/:flowId') await held.open;
+      return next();
+    });
+    try {
+      await draw({ client: slow });
+      await press('[data-express-go="express"]');
+      await press('[data-express-go="claude"]');
+      await press('[data-express-sign-in]');
+      await turns(40);
+      await paste('right#x');
+      expect(find('[data-sent-value]')?.textContent).toContain('Got it. Asking Claude');
+      expect(find('[data-express-key]')).toBeNull();
+      expect((find('[data-step-next]') as HTMLButtonElement).disabled).toBe(true);
+      await press('[data-step-back]');
+      await turns(40);
+      expect(find('[data-express-go="claude"]')).not.toBeNull();
+      expect(world.ended).toEqual([{ flowId: 'f1' }]);
+      // The late answer moves nothing: the person has left this sign-in.
+      held.release();
+      await turns(40);
+      expect(find('[data-express-go="claude"]')).not.toBeNull();
+      expect([...world.machine.logins]).toEqual([]);
+    } finally {
+      held.release();
       world.restore();
     }
   });

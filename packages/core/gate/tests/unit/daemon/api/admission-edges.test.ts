@@ -92,6 +92,18 @@ describe('an audit log that fails is never the call’s failure', () => {
     expect(() => w.gate.secretSent(note)).not.toThrow();
   });
 
+  test('a change put back by the daemon alone is written to the audit log, and a log that refuses it does not throw', () => {
+    const w = world();
+    const note = { ask: 'ask-7', names: ['layout.yaml'], outcome: 'returned' as const };
+    w.gate.configReturned(note);
+    expect(w.recorded).toHaveLength(1);
+    expect(w.recorded[0]).toMatchObject({ event: AUDIT_KINDS['fleet.configured'], subject: 'ask-7', cause: 'daemon' });
+    w.recorded.push = () => {
+      throw new Error('the audit log is full');
+    };
+    expect(() => w.gate.configReturned(note)).not.toThrow();
+  });
+
   test('a ferret token refused for naming another ferret is still answered 401 when the audit log will not take the refusal', () => {
     const w = world();
     w.audits.push = () => {

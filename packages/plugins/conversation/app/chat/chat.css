@@ -49,6 +49,39 @@
 }
 /* The bottom padding is the one gap between the conversation's last line and the composer, 12px: the height of the transcript's soft edge
    (the mask below), so the newest message, the live row and the box under them never touch and no more room is spent. */
+/* THE LIFT: a Request card with an Undo stands here, at the foot of the box over the composer and under what the page holds over the chat, so the
+   follow-up message that the chat follows cannot take it, or its Keep, out of sight for the seconds it is open. Empty = no room taken. */
+.fy-transcript-lift {
+  background: var(--surface);
+  border-top: var(--stroke) solid var(--border);
+  bottom: 0;
+  left: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: var(--flow-3) var(--flow-4);
+  position: absolute;
+  right: 0;
+  z-index: 3;
+}
+.fy-transcript-lift:empty {
+  display: none;
+}
+/* In a low chat the strip rolls, so what must stay whole stands still: the row of buttons is held at the strip's foot (its own surface behind it, the strip's
+   own padding under it), the line with the seconds stays first, and only the longer words between them roll. */
+.fy-transcript-lift [data-ferret-undo-foot] {
+  background: var(--surface);
+  bottom: 0;
+  margin-bottom: calc(-1 * var(--flow-3));
+  padding-bottom: var(--flow-3);
+  position: sticky;
+  z-index: 1;
+}
+/* After a failed press the reason stands ABOVE the buttons inside the held row, never over them: the row grows upward, a long reason rolls inside its own few lines so it never pushes the buttons or the line with the seconds out of the strip. */
+.fy-transcript-lift [data-ferret-undo-foot] [data-ferret-ask-failed] {
+  max-height: 6rem;
+  order: -1;
+  overflow-y: auto;
+}
 .fy-transcript-content {
   display: flex;
   flex-direction: column;

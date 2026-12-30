@@ -95,6 +95,7 @@ import {
   planHeldOpen,
   planOpenActs,
   planRests,
+  planHomeless,
   planSpentOffers,
   planStray,
   restHung,
@@ -102,7 +103,7 @@ import {
   showButton,
 } from './hung/statements.ts';
 import { KeyedQueue } from './keyed-queue.ts';
-import { type NearCandidate, nearItem, nearSentence } from './near.ts';
+import { type NearCandidate, nearItems, nearRefusal } from './near.ts';
 import { changedAnything, comparedOfDocument, stillTrueProblem, unchangedFields } from './unchanged.ts';
 import type { FerretReach } from './routes/visibility.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
@@ -443,11 +444,15 @@ export class AsksService {
     const replay = await this.#replayed(by, requestId, digest);
     if (replay !== undefined) return (replay as { ask: AskRef }).ask;
     if (near !== undefined && near.reason === undefined) {
-      const verdict = nearItem(
-        { title: parsed.title, ask: parsed.why, from: by, card: near.card },
-        await this.nearOpen(by, near.card),
+      const refused = nearRefusal(
+        nearItems(
+          { title: parsed.title, ask: parsed.why, from: by, card: near.card },
+          await this.nearOpen(by, near.card),
+        ),
+        item => `^${item.id}`,
+        () => 'item',
       );
-      if (verdict !== undefined) throw new AskRefusedError(nearSentence(verdict, `^${verdict.item.id}`), 'invalid');
+      if (refused !== undefined) throw new AskRefusedError(refused, 'invalid');
     }
     const stamp = (ask: AskRef) => ({ caller: by, requestId, digest, result: JSON.stringify({ ask }) });
     for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
@@ -1991,13 +1996,16 @@ export class AsksService {
     );
   }
 
-  /** Every so often: a question whose item is gone, or was answered a day ago with no word of its ferret since, stands alone again. */
+  /** Every so often: a question whose item is gone, or was answered a day ago with no word of its ferret since, stands alone again; one an open item would have goes onto it. */
   async sweepActs(): Promise<number> {
     const { store, clock, publish } = this.#deps;
     const before = new Date(Date.parse(clock.now()) - ACT_WAITS_MS).toISOString();
     const strays = await store.rows<{ id: number; overdue: number }>(planStray(before));
-    const spent = await store.rows<{ id: number }>(planSpentOffers);
-    for (const { id, overdue } of [...strays, ...spent.map(row => ({ id: row.id, overdue: 0 }))]) {
+    const late = [
+      ...(await store.rows<{ id: number }>(planSpentOffers)),
+      ...(await store.rows<{ id: number }>(planHomeless)),
+    ];
+    for (const { id, overdue } of [...strays, ...late.map(row => ({ id: row.id, overdue: 0 }))]) {
       const freed = (await store.rows<{ id: number }>(planHeldOpen(id))).map(row => row.id);
       const key = `acts:${randomUUID()}`;
       unwrap(

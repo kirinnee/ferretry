@@ -551,6 +551,8 @@ export interface AgendaRead {
   readonly requests?: readonly ShownRequest[];
   /** It is an act itself, and this is the item it stands on. */
   readonly on?: AskId;
+  /** It is an act that is seen on an item only (`RaiseMeta.onItemOnly`): without {@link on} nobody sees it now. */
+  readonly onItemOnly?: true;
   /**
    * It is an act itself, and it rests, also where it stands alone now: a yes is refused until its button is shown (`POST /v1/agendas/:id/show-button`), so a page
    * draws that in its place.

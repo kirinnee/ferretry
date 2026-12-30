@@ -6,6 +6,8 @@ const ANSWERED = 'Answered';
 export type Sent =
   | { readonly sent: 'form' }
   | { readonly sent: 'choice'; readonly label: string }
+  /** Typed words, and the ferret they went to. */
+  | { readonly sent: 'words'; readonly to: string | undefined }
   /** Not needed: its own line says it, with the Undo (`not-needed.ts`), so no other line does. */
   | { readonly sent: 'closed' };
 
@@ -13,14 +15,22 @@ export type Sent =
 export const choiceSent = (label: string | undefined): Sent | undefined =>
   label === undefined || label === '' ? undefined : { sent: 'choice', label };
 
+const sentTo = (name: string | undefined): string => (name === undefined ? 'Sent' : `Sent to ${name}`);
+
 /** The line a sent answer leaves behind, for the deck's bar and the place the page goes back to. */
 export const sentLine = (sent: Sent | undefined): string =>
-  sent === undefined || sent.sent !== 'choice' ? `${ANSWERED}.` : `${ANSWERED}: ${sent.label}`;
+  sent?.sent === 'words'
+    ? `${sentTo(sent.to)}.`
+    : sent === undefined || sent.sent !== 'choice'
+      ? `${ANSWERED}.`
+      : `${ANSWERED}: ${sent.label}`;
 /** The same over the NEXT item or the list, where it must say which item it was: that page has a title of its own. */
 export const answeredLine = (title: string, sent: Sent | undefined): string =>
   title === ''
     ? sentLine(sent)
-    : `${ANSWERED} “${title}”${sent === undefined || sent.sent !== 'choice' ? '.' : `: ${sent.label}`}`;
+    : sent?.sent === 'words'
+      ? `${sentTo(sent.to)}, about “${title}”.`
+      : `${ANSWERED} “${title}”${sent === undefined || sent.sent !== 'choice' ? '.' : `: ${sent.label}`}`;
 
 /** Not needed, said wherever the person is by then: one short line, for on a phone it lies over the head of the next item. */
 export const CLOSED_LINE = 'Closed as not needed.';

@@ -109,6 +109,11 @@ export class TopicsService {
     return agendaWrites.hasAgendas(this.#ctx, ...args);
   }
 
+  /** What waits for the owner's yes, belongs to this ferret and stands on none of its items: `{ kind: 'spec', thing: 'F12' }`. */
+  loneYes(ferret: string) {
+    return itemWrites.loneYes(this.#ctx, ferret);
+  }
+
   createItem(...args: Rest<typeof itemWrites.createItem>) {
     return itemWrites.createItem(this.#ctx, ...args);
   }

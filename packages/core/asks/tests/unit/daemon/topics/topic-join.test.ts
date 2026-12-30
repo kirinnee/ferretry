@@ -857,3 +857,56 @@ describe('what the target carries from one version to the next', () => {
     await topics.unjoinTopic('host', from);
   });
 });
+
+describe('an open question of another ferret goes along and is still answered to the ferret that asked', () => {
+  const addressOf = async (id: AskId) =>
+    (await rows('SELECT raiser, from_ferret, raise_key, waiting, state FROM asks WHERE id = ?', [number(id)]))[0];
+
+  test('a lead joins its ferret’s topic into another one: the question keeps its ferret and its entry, the answer after the join and after the Undo reaches the ferret that asked, and the one who joins reads whose it is', async () => {
+    const into = await made('ferret-a');
+    const from = await made('ferret-b');
+    const item = await itemOn(from, 'choice', 'ferret-b');
+    const before = await addressOf(item);
+    tick += 1;
+    const done = await topics.joinTopics('lead-up', into, { from: [from], why: 'same subject' });
+    expect(done.open).toBe(1);
+    expect(done.notes.join(' ')).toContain('went along');
+    expect(done.notes.join(' ')).toContain(`^A${String(number(item))}`);
+    expect(done.notes.join(' ')).toContain('Name-ferret-b');
+    expect(await topicOfItem(item)).toBe(number(into));
+    expect(await addressOf(item)).toEqual(before);
+    // The owner answers AFTER the join: the answer waits for the ferret that asked, not for the lead of the topic.
+    const read = await topics.readAgenda(item, { existing: false });
+    if (read === undefined) throw new Error('no agenda');
+    tick += 1;
+    await topics.answerAgenda(
+      'asks',
+      item,
+      { etag: read.etag, reply: { type: 'choice', choice: 'yes' } } as never,
+      meta('device:phone'),
+    );
+    const answered = await addressOf(item);
+    expect(answered?.raiser).toBe('ferret-b');
+    expect(answered?.from_ferret).toBe(before?.from_ferret);
+    expect(answered?.waiting).toBe('ferret');
+    tick += 1;
+    await topics.unjoinTopic('lead-up', from);
+    const back = await addressOf(item);
+    expect(back?.raiser).toBe('ferret-b');
+    expect(back?.waiting).toBe('ferret');
+    expect(await topicOfItem(item)).toBe(number(from));
+  });
+
+  test('a question that is still open at the Undo keeps its ferret and its entry key too', async () => {
+    const into = await made('ferret-a');
+    const from = await made('ferret-b');
+    const item = await itemOn(from, 'choice', 'ferret-b');
+    const before = await addressOf(item);
+    tick += 1;
+    await topics.joinTopics('lead-up', into, { from: [from], why: 'same subject' });
+    tick += 1;
+    await topics.unjoinTopic('lead-up', from);
+    expect(await addressOf(item)).toEqual(before);
+    expect(await stateOf(item)).toBe('open');
+  });
+});

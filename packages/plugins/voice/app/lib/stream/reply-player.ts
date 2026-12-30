@@ -155,7 +155,10 @@ export function createReplyPlayer(
           }
           schedule(samples.subarray(0, Math.min(soundSamples, samples.length)), id);
         })
-        .catch(() => undefined);
+        .catch(() => {
+          // A stop already forgot this sound; otherwise the person never heard it, and the count says it does not know.
+          if (wanted === generation) tally.undecodable();
+        });
     },
     position() {
       const now = heardNow();

@@ -342,12 +342,14 @@ describe('a code Claude refuses', () => {
     should(JSON.stringify(actual)).not.containEql('Invalid code');
   });
 
-  it('should never publish that a code is in flight', () => {
+  it('should publish that a code is with Claude, and nothing of it', () => {
     // Act
     const actual = claudeProjection(BASE, claudeCodeSent(awaiting));
 
     // Assert
+    should(actual).have.property('checking', true);
     should(actual).not.have.property('codeSent');
+    should(claudeProjection(BASE, awaiting)).not.have.property('checking');
   });
 });
 
