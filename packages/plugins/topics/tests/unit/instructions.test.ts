@@ -24,7 +24,9 @@ describe('the Topics instructions', () => {
 
   test('a topic keeps what stays true, its premise is one short line and its context tells somebody new, and it is split only on a yes', () => {
     for (const word of [
-      'facts, decisions, open questions',
+      'facts, decisions, open questions. Read `fy topic ls` first; none fits, new:',
+      // A ferret cannot close a topic, so the one that is left says where its subject went.
+      'Two topics for one subject: write the older anew with all of both; the first sentence of the other says "Now in #T12"',
       '`premise`: one short line. `context`: 2 to 3 short sentences for somebody who knows NOTHING of it. Never the news.',
       '`fy topic new --file t.yaml` with `title, goal, premise, context,',
       '`goal`: what it is for, one sentence, or none.',

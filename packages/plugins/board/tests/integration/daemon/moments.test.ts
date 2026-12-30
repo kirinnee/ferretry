@@ -6,6 +6,7 @@ import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing
 import type { Instant } from '@ferretry/std';
 import { askedAtNote, putOnNote, requiredSections, type Task, triageDepth } from '../../../contract/index.ts';
 import { withEvent } from '../../../daemon/lib/board/task-actions.ts';
+import { onHisLeave } from '../../../daemon/lib/work/his-yes.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
 
@@ -155,35 +156,54 @@ const stands = async (w: World, stage: 'triage' | 'spec', topic?: typeof TOPIC) 
     ...task,
     work: { kind: 'make', stage, triage: triage(), ...(topic === undefined ? {} : { topic }) } as Task['work'],
   }));
+/** Words from before are no leave: a lead's move goes through all the same, says that the quote was not found, writes it in the story, and approves nothing. */
+const movedOnNoLeave = async (w: World): Promise<void> => {
+  const said = await w.begins();
+  expect(said.status).toBe(200);
+  expect(said.body).toContain('what the reason quotes was not found');
+  const task = await w.get();
+  expect(task.work.stage).toBe('work');
+  expect(task.work.spec?.approved).toBeUndefined();
+  expect(onHisLeave(task)).toBe(false);
+  expect(JSON.stringify(task.history)).toContain('what the reason quotes was not found');
+};
+/** His words said again are his leave: the move goes through with nothing missing but the plan, and the Board records his leave. */
+const movedOnHisLeave = async (w: World): Promise<void> => {
+  const said = await w.begins();
+  expect(said.status).toBe(200);
+  expect((JSON.parse(said.body) as { next?: string }).next ?? '').not.toContain('what the reason quotes was not found');
+  const task = await w.get();
+  expect(task.work.stage).toBe('work');
+  expect(task.work.spec?.approved).toBeUndefined();
+  expect(onHisLeave(task)).toBe(true);
+};
 
 describe.each([[6], [70]])('%d notes after the line that says from when on', many => {
-  test('"just do it" about the question before is refused, and said once more it is his leave', async () => {
+  test('"just do it" about the question before is no leave, and said once more it is his leave', async () => {
     const w = await world();
     await stands(w, 'triage');
     await w.chat(JUST);
     await w.line(askedAtNote(await w.later()));
     await w.goesOn(many);
 
-    const said = await w.begins();
-    expect(`${String(said.status)} ${said.body}`).toStartWith('409');
-    expect((await w.get()).work.stage).toBe('triage');
+    await movedOnNoLeave(w);
+    await stands(w, 'triage');
     await w.chat(JUST);
-    expect((await w.begins()).status).toBe(200);
+    await movedOnHisLeave(w);
     await w.host.stop();
   });
 
-  test('"just do it" typed on the topic before the task was put there is refused, and typed there later it is his leave', async () => {
+  test('"just do it" typed on the topic before the task was put there is no leave, and typed there later it is his leave', async () => {
     const w = await world();
     await stands(w, 'triage', TOPIC);
     Object.assign(w.item, { at: await w.later(), words: JUST });
     await w.line(putOnNote('#T7'));
     await w.goesOn(many);
 
-    const said = await w.begins();
-    expect(`${String(said.status)} ${said.body}`).toStartWith('409');
-    expect((await w.get()).work.stage).toBe('triage');
+    await movedOnNoLeave(w);
+    await stands(w, 'triage', TOPIC);
     w.item.at = await w.later();
-    expect((await w.begins()).status).toBe(200);
+    await movedOnHisLeave(w);
     await w.host.stop();
   });
 
@@ -203,18 +223,18 @@ describe.each([[6], [70]])('%d notes after the line that says from when on', man
 describe.each([[6], [70]])('%d notes after the owner moved it to another topic', many => {
   const OLD = { ferret: 'f1', id: 'A5' };
 
-  test('"just do it" typed there before is refused, and typed there later it is his leave', async () => {
+  test('"just do it" typed there before is no leave, and typed there later it is his leave', async () => {
     const w = await world();
     await stands(w, 'triage', OLD);
     Object.assign(w.item, { at: await w.later(), words: JUST });
     expect((await w.moves()).status).toBe(200);
     await w.goesOn(many);
 
-    const said = await w.begins();
-    expect(`${String(said.status)} ${said.body}`).toStartWith('409');
-    expect((await w.get()).work).toMatchObject({ stage: 'triage', topic: TOPIC });
+    await movedOnNoLeave(w);
+    expect((await w.get()).work).toMatchObject({ stage: 'work', topic: TOPIC });
+    await stands(w, 'triage', TOPIC);
     w.item.at = await w.later();
-    expect((await w.begins()).status).toBe(200);
+    await movedOnHisLeave(w);
     await w.host.stop();
   });
 

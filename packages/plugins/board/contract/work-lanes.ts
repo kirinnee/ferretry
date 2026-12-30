@@ -145,9 +145,19 @@ const APPROVED_STAGES: ReadonlySet<CardStage> = new Set<CardStage>(['plans', 'wo
 export const effectiveStage = (work: WorkBlock): CardStage =>
   (work.stage === 'parked' || work.stage === 'stalled') && work.resumeTo !== undefined ? work.resumeTo : work.stage;
 
-/** Whether a task's spec is approved: the approval on its spec, or an (effective) stage it only reaches after one. */
+/**
+ * Whether a task has the yes it needs: the approval on its spec, or past its spec one that needs none (it is tiny, stops a harm, or changes nothing),
+ * or an old one that nobody triaged and that never had a plan.
+ * The stage alone is no yes: a lead may move a task past a plan nobody approved.
+ */
 export const specApproved = (work: WorkBlock): boolean =>
-  work.spec?.approved !== undefined || APPROVED_STAGES.has(effectiveStage(work));
+  work.spec?.approved !== undefined ||
+  (APPROVED_STAGES.has(effectiveStage(work)) &&
+    (work.triage?.quick === true ||
+      (work.triage === undefined && work.spec === undefined) ||
+      work.origin?.kind === 'mitigation' ||
+      work.kind === 'find-out' ||
+      work.kind === 'watch'));
 
 /**
  * Whether a make task's build is recorded: its `builtAt` milestone, or a stage it only reaches after a build (built, proven,
