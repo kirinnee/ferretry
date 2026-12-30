@@ -348,13 +348,20 @@ test('what was read on the phone is read on the computer', async () => {
   await shot(desk, 'list-1280');
 });
 
-/** The address of the item that asks for the yes. */
+/**
+ * The address of the question for the yes. It is in no list while no item of its ferret shows it: its own page is where an item that has no button for it leads
+ * ("waits for your yes in ^A3"), so it is looked for by its number.
+ */
 const itemAddress = async (title = 'Approve the design: Water the garden'): Promise<string> => {
-  type Row = { id?: string; title?: string; state?: string };
-  const rowsIn = (value: unknown): readonly Row[] =>
-    typeof value !== 'object' || value === null ? [] : [value as Row, ...Object.values(value).flatMap(rowsIn)];
-  const item = async (): Promise<string | undefined> =>
-    rowsIn(await call('GET', '/v1/agenda/asks')).find(row => row.title === title && row.state === 'open')?.id;
+  const item = async (): Promise<string | undefined> => {
+    for (let number = 60; number > 0; number -= 1) {
+      const read = await world.adminCall('GET', `/v1/agendas/A${number}`);
+      if (read.status !== 200) continue;
+      const { state, agenda } = JSON.parse(read.text) as { state?: string; agenda?: { title?: string } };
+      if (state === 'open' && agenda?.title === title) return `A${number}`;
+    }
+    return undefined;
+  };
   for (let wait = 0; wait < 40 && (await item()) === undefined; wait += 1) await sleep(500);
   const id = (await item()) ?? '';
   expect(id).toMatch(/^A[0-9]+$/u);

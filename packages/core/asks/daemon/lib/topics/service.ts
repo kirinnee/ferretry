@@ -74,10 +74,8 @@ export class TopicsService {
   async replaceTopic(...args: Rest<typeof topicWrites.replaceTopic>) {
     const joined = await joining.joinedRefusal(this.#ctx, args[1]);
     if (joined !== undefined) throw new AskRefusedError(joined.sentence, 'invalid');
-    const written = await topicWrites.replaceTopic(this.#ctx, ...args);
-    // The owner's own write may be about the word (the same word again leaves no other trace): noted, so an Undo never gives back a wider one.
-    if (args[3].by !== undefined && isOwner(args[3].by)) await joining.noteOwnerWord(this.#ctx, args[1]);
-    return written;
+    // The owner's own write may be about the word: it is noted in the commit of the write itself, so an Undo never gives back a wider one.
+    return await topicWrites.replaceTopic(this.#ctx, ...args);
   }
 
   createAgenda(...args: Rest<typeof agendaWrites.createAgenda>) {
@@ -257,9 +255,6 @@ export class TopicsService {
   }
 
   /** The owner's own write of a topic's word, noted for the Undo of a join. */
-  noteOwnerWord(...args: Rest<typeof joining.noteOwnerWord>) {
-    return joining.noteOwnerWord(this.#ctx, ...args);
-  }
 
   /** The topic a number leads to through joins (the END of the chain); the number itself when it was never joined. */
   topicEnd(...args: Rest<typeof joining.endOf>) {

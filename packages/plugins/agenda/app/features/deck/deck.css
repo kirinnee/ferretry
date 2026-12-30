@@ -116,6 +116,10 @@
 .fy-deck__done-title {
   margin: 0;
 }
+/* A thumb presses these: as tall as the answers. */
+.fy-deck__done-tools .kt-btn {
+  min-height: 2.75rem;
+}
 .fy-deck__done-tools {
   display: flex;
   flex-wrap: wrap;

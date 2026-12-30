@@ -36,6 +36,7 @@ import {
   AskNotFoundError,
   AskQueryError,
   type AskRef,
+  hungThingOf,
   AskRefusedError,
   type AskRow,
   type AskSourceV2,
@@ -67,6 +68,8 @@ import {
   answerCursor,
   checkRaiseAuthority,
   digestOf,
+  HUNG_ACTS_READ,
+  type HungAct,
   nothingPressed,
   PRESS_FIRST,
   WORDS_FIRST,
@@ -102,16 +105,22 @@ import { planItemFacts } from '../find/plans.ts';
 import { patchedWords, readDocument } from './document.ts';
 import { decidedLine, finishedOf, finishedWords } from './finished.ts';
 import {
+  offerAnew,
+  type HeldDb,
+  planHeld,
   planHeldOpen,
+  planItemOf,
   planOpenActs,
   planRests,
   planHomeless,
+  planOffersOf,
   planSpentOffers,
   planStray,
   restHung,
   settleHung,
   showButton,
 } from './hung/statements.ts';
+import { actsRead } from './hung/reads.ts';
 import { KeyedQueue } from './keyed-queue.ts';
 import { type NearCandidate, nearItems, nearRefusal } from './near.ts';
 import { changedAnything, comparedOfDocument, stillTrueProblem, unchangedFields } from './unchanged.ts';
@@ -801,6 +810,15 @@ export class AsksService {
             OUTCOME_REASONS.includes(closing.reason)
           )
             return { statements: [settleAnswered(row.id, row.version, closing.reason)], changes: [mark(row.id)] };
+          // An item the owner answered stays as it was recorded, but its raiser is through with it: what still waits on it stands alone again, now.
+          if (only === undefined && row.kind === 'agenda' && row.state === 'answered') {
+            const freed = (await this.#deps.store.rows<{ id: number }>(planHeldOpen(row.id))).map(each => each.id);
+            if (freed.length > 0)
+              return {
+                statements: [...freed.map(showButton), ...settleHung(row.id, freed, true)],
+                changes: [mark(row.id)],
+              };
+          }
           if (row.state !== 'open') return { statements: [], result: { consumed: false } };
           // A finished item waits for the owner's Got it: the ferret's own withdraw (a retry of done, a stale Tidy plan) never removes it.
           if (closing.reason === 'withdrawn' && row.kind === 'notice') {
@@ -2080,6 +2098,24 @@ export class AsksService {
       throw new AskRefusedError(WORDS_FIRST, 'act_rests');
   }
 
+  /** The yeses that wait on an item now: read before its ferret closes it, so that it can be told which of them nobody sees afterwards ({@link onNoItem}). */
+  async waitsOn(ref: AskRef): Promise<readonly HungAct[]> {
+    const row = await this.row(ref);
+    if (row === undefined || row.kind !== 'agenda') return [];
+    const held = await this.#deps.store.rows<HeldDb>(planHeld(row.id, HUNG_ACTS_READ));
+    return (actsRead(held, [], false).hung ?? []).filter(act => act.state !== 'ended');
+  }
+
+  /** Those of them that still wait and stand on no item. */
+  async onNoItem(acts: readonly HungAct[]): Promise<readonly HungAct[]> {
+    const left: HungAct[] = [];
+    for (const act of acts) {
+      const row = await this.row(act.id);
+      if (row?.state === 'open' && (await this.#deps.store.one(planItemOf(row.id))) === undefined) left.push(act);
+    }
+    return left;
+  }
+
   /** The person asks for the button of an act that rests: it may be pressed at once, whatever its ferret still reads. */
   async showButton(caller: string, ref: AskRef, meta: RequestMeta): Promise<void> {
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -2120,6 +2156,37 @@ export class AsksService {
       for (const each of [id, ...freed]) publish.changed({ ask: idText(each) });
     }
     return strays.length;
+  }
+
+  /** `AsksApiV2.leadsNow`: the question of `caller` under `raiseKey` belongs to the work of other ferrets now. */
+  async leadsNow(
+    caller: string,
+    raiseKey: string,
+    leads: { readonly ferret: string; readonly alsoOn?: readonly string[] },
+  ): Promise<boolean> {
+    const { store, publish } = this.#deps;
+    const row = await store.keyed(caller, raiseKey);
+    const thing = hungThingOf({ raiser: caller, raiseKey });
+    if (row === undefined || row.state !== 'open' || thing === undefined) return false;
+    const offer = { ferret: leads.ferret, also: leads.alsoOn ?? [], kind: thing.kind, thing: thing.thing };
+    const wanted = new Set([offer.ferret, ...offer.also].map(ferret => `${ferret}/${offer.kind}/${offer.thing}`));
+    const now = (await store.rows<{ key: string }>(planOffersOf(row.id))).map(each => each.key);
+    // Judged by the offers alone: whom the item is about goes along with its task by a clock of its own (`topics/whose-item.ts`), and the two never undo each other.
+    if (now.length === wanted.size && now.every(key => wanted.has(key))) return false;
+    const done = await store.commit({
+      request: {
+        caller: 'asks',
+        requestId: `leads:${randomUUID()}`,
+        digest: digestOf('leads', row.id),
+        result: '{}',
+      },
+      statements: offerAnew(offer, row.id),
+      changes: [mark(row.id)],
+    });
+    // Answered in this very moment: what is over stays where it was.
+    if (!done.ok) return false;
+    publish.changed({ ask: idText(row.id) });
+    return true;
   }
 
   #decideSnooze(row: AskDb, until: string | null): Decision {

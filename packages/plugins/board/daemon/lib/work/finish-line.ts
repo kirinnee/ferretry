@@ -6,18 +6,9 @@
 import type { Task } from '../../../contract/index.ts';
 import { asksMergedGreen, finishCommand } from './github-moves.ts';
 import { needsRounds } from './needs-rounds.ts';
-import type { ReviewStanding } from './review-gate.ts';
 
 export { finishCommand };
 
 /** Whether its own ferret finishes the task by that command. A quick task ends with its done, and a plan that says "merged green" with its merge. */
 export const finishedByHand = (task: Pick<Task, 'work'>, withoutRounds: boolean): boolean =>
   withoutRounds && needsRounds(task) && !asksMergedGreen(task.work.spec?.markdown);
-
-/** What a done leaves unsaid on a planned job that still stands at work, or `null` when it is no such job. A job with no plan is told to write one, elsewhere. */
-export const doneButAtWork = (task: Task, standing: ReviewStanding): string | null =>
-  task.work.stage === 'work' &&
-  task.work.spec !== undefined &&
-  finishedByHand(task, standing.kind === 'off' || standing.kind === 'no-loop')
-    ? `when it is built and checked, finish it with ${finishCommand(task)}`
-    : null;

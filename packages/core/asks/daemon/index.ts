@@ -426,6 +426,7 @@ export default implementDaemon(manifest, {
             return topicsLive() ? (input: StandingTopicInput) => topics.standingTopic(needer.id, input) : undefined;
           },
           raiseAgenda: (agenda, meta, ferret) => topics.raiseAgenda(needer.id, agenda, meta, ferret),
+          leadsNow: (raiseKey, leads) => v2.leadsNow(needer.id, raiseKey, leads),
           touchTopic: topic => topics.touch(topic),
           ...(needer.id === 'topics' ? { topicRoutes: objectRoutes.topics } : {}),
           readTopic: topic => topics.readTopic(topic, { existing: false }),

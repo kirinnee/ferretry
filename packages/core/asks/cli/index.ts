@@ -14,6 +14,7 @@ import { composeNoticeRequest } from './lib/notify.ts';
 import { RequestsController } from './lib/requests.ts';
 import { WRITING_GUIDE } from './lib/guide.ts';
 import { RulesController } from './lib/rules.ts';
+import { wordsTaker } from '@ferretry/std/words-from-input';
 import { AgendaDocController } from './lib/agenda-doc.ts';
 import { JoinItemsController } from './lib/join-items.ts';
 
@@ -46,6 +47,7 @@ export default implementCli(manifest, {
             read.set(path, fresh);
             return fresh;
           };
+    const words = wordsTaker({ io, readText: readOnce });
     const { item, refused } = itemVerbs(
       { ...ctx, ...(readOnce === undefined ? {} : { readText: readOnce }) },
       (...deps) => new AsksController(...deps),
@@ -148,8 +150,17 @@ export default implementCli(manifest, {
             .filter(name => name !== ''),
         ),
       ),
-      answer: via((c, v) =>
-        c.answerAgenda(id(v), {
+      answer: via(async (c, typed) => {
+        // `--reply -` and `--text -` read standard input.
+        const options = await words.flags(
+          typed.options,
+          ['reply', 'text'],
+          `fy ${via === topics ? 'topic agenda' : 'agenda doc'} answer ${id(typed)}`,
+          typed.options.values === '-' ? '--values' : undefined,
+        );
+        // Only a changed set of options makes a new invocation: a verb with no `-` is handed exactly what the shell gave it.
+        const v = options === undefined ? typed : { ...typed, options };
+        await c.answerAgenda(id(v), {
           ...(word(v, 'etag') === undefined ? {} : { etag: word(v, 'etag') as string }),
           ...(word(v, 'reply') === undefined ? {} : { reply: word(v, 'reply') as string }),
           ...(word(v, 'choice') === undefined ? {} : { choice: word(v, 'choice') as string }),
@@ -161,8 +172,8 @@ export default implementCli(manifest, {
             : word(v, 'later') === undefined
               ? {}
               : { later: word(v, 'later') as string }),
-        }),
-      ),
+        });
+      }),
     });
     const topicAgenda = agendaObjectVerbs(topics);
     const docAgenda = agendaObjectVerbs(docs);
@@ -249,9 +260,14 @@ export default implementCli(manifest, {
             )(invocation);
           return await putOld(invocation);
         },
-        'agenda rule add <words...>': ruleVerb((c, v) => c.add(v.args.join(' '))),
-        'agenda rule replace <id> <words...>': ruleVerb((c, v) =>
-          c.replace(v.args[0] as string, v.args.slice(1).join(' ')),
+        'agenda rule add <words...>': ruleVerb(async (c, v) =>
+          c.add(await words.positional(v.args, 'fy agenda rule add')),
+        ),
+        'agenda rule replace <id> <words...>': ruleVerb(async (c, v) =>
+          c.replace(
+            v.args[0] as string,
+            await words.positional(v.args.slice(1), `fy agenda rule replace ${v.args[0] as string}`),
+          ),
         ),
         'agenda rule drop <id>': ruleVerb((c, v) => c.drop(v.args[0] as string)),
         'agenda rules': ruleVerb((c, v) => c.list(v.options.all === true)),

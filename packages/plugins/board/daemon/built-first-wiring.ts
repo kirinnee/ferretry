@@ -8,6 +8,7 @@ import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import {
   formatTaskRef,
+  leaveNote,
   type RoundRolesSource,
   type Task,
   type TaskId,
@@ -30,17 +31,18 @@ import {
 import { KeyedSerial } from './lib/projects/serial.ts';
 import { BuiltFirstService, parseBuiltFirstEntry, type TurnFerret } from './lib/work/built-first-service.ts';
 import { type ItemApplied, LEAVE_OPEN, REVIEW_IT } from './lib/work/no-review-service.ts';
-import { WorkBegins, type WorkBeginsPorts } from './lib/work/work-begins.ts';
+import { WorkBegins } from './lib/work/work-begins.ts';
 import { WorkEnds, type WorkEndsPorts } from './lib/work/work-ends.ts';
-import { leaveNote } from './lib/work/owner-go.ts';
 import type { RoundsHere } from './lib/work/no-rounds.ts';
 import { finished } from './lib/work/no-rounds.ts';
-import { NO_ROUNDS_REASON, type ReviewStanding, roundStartLine } from './lib/work/review-gate.ts';
+import { type ReviewStanding, roundStartLine } from './lib/work/review-gate.ts';
 import { besideWarning, type HisPress, hisPressFor, type SaidBeside, smallAndSafe } from './lib/work/his-press.ts';
 import { specEntry } from './lib/work/spec-service.ts';
 import type { WorkPorts } from './lib/work/stage-service.ts';
 import { askedAbout, type ResultNeeds, resultWiring } from './job-result-wiring.ts';
-import type { Outgrown } from './outgrown-wiring.ts';
+import type { LeadNewsWiring } from './lead-news-wiring.ts';
+import { begunLine, endedLine, toldLine } from './lib/lead-news/words.ts';
+import type { OutgrownService } from './lib/work/outgrown-service.ts';
 import { changeOf, inWords } from './unreviewed-wiring.ts';
 
 /** How much of a task's history is read to count in. */
@@ -48,7 +50,7 @@ const HISTORY = 200;
 
 export interface BuiltFirstNeeds {
   /** The one question to a tiny task that grew. */
-  readonly outgrown: Pick<Outgrown, 'asks' | 'beforeMove'>;
+  readonly outgrown: Pick<OutgrownService, 'asks'>;
   readonly asks: AsksApiV2;
   readonly kernel: Pick<KernelPorts, 'spawn' | 'roots' | 'clock'>;
   readonly ferrets: Pick<FerretsApi, 'get' | 'workFolder' | 'list' | 'causes' | 'rosterComplete'>;
@@ -82,14 +84,16 @@ export interface BuiltFirstNeeds {
     readonly topicOf: (task: Task) => Promise<string | undefined>;
     readonly rounds: (task: Task) => Promise<RoundsHere>;
   };
-  /** Moves a tiny task whose result he has to done. Absent: none ends by itself. */
-  readonly resultTold?: (id: TaskId) => Promise<void>;
+  /** What is seen of a task is told to its lead, and moves nothing. */
+  readonly news: Pick<LeadNewsWiring, 'once'>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
-  /** What the statuses that move by themselves need of the board (`work-begins.ts`, `work-ends.ts`): what a task waits on, and their two writes. */
-  readonly moves: Pick<WorkBeginsPorts, 'begin'> & Pick<WorkEndsPorts, 'waiting' | 'write'>;
+  /** What a task waits on. */
+  readonly waiting: WorkEndsPorts['waiting'];
   /** Whether the ferret was stopped, so the words were not delivered: `'stopped'`. */
-  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<'stopped' | undefined>;
+  readonly tell: (ferret: string, text: string, key: string, about?: AlertAbout) => Promise<'stopped' | undefined>;
   readonly deaf?: ResultNeeds['deaf'];
+  /** Whether a ferret can have an item of its own (the Agenda is on); absent: it can. */
+  readonly itemsOn?: () => boolean;
   readonly warn: (message: string) => void;
 }
 
@@ -135,8 +139,13 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
   };
 
   const begins = new WorkBegins({
-    begin: needs.moves.begin,
-    waits: async task => (await needs.moves.waiting(task)).length > 0,
+    began: async (task, round) =>
+      await needs.news.once(task, 'begun', round, {
+        note: 'its ferret changed a file for it, and nobody is on it',
+        line: begunLine(task),
+        unheld: true,
+      }),
+    waits: async task => (await needs.waiting(task)).length > 0,
     changedSince,
     folder: async ferret => {
       const id = FerretIdSchema.safeParse(ferret);
@@ -157,10 +166,13 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
   });
 
   const ends = new WorkEnds({
-    waiting: needs.moves.waiting,
-    write: needs.moves.write,
+    waiting: needs.waiting,
+    over: async (task, round) =>
+      await needs.news.once(task, 'ended', round, {
+        note: 'every pull request is merged, and the plan asks for no proof after it',
+        line: endedLine(task),
+      }),
     asked: askedAbout(needs.asks),
-    now: () => String(needs.kernel.clock.now()),
     tasks: async () => (await needs.store.read('all')).cards,
     get: read,
     standing: needs.standing,
@@ -217,6 +229,11 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     nowMs: () => needs.kernel.clock.nowMs(),
     cases: async () => (await needs.store.read('all')).cards,
     skipped: async ferret => (await needs.focus.skipOf(ferret)) !== null,
+    runs: async ferret => {
+      const id = FerretIdSchema.safeParse(ferret);
+      const record = id.success ? await needs.ferrets.get(id.data) : undefined;
+      return record !== undefined && record.state !== 'stopped';
+    },
     tail: needs.tail,
     leads,
     get: read,
@@ -238,11 +255,14 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
         .replace('<reviewer-runtime>', placeholder => reviewer ?? placeholder);
     },
     items: {
+      /**
+       * A PLAIN NOTICE, raised only for a lead that has stopped (one that runs is told, never asked): there is nothing to press, since a lead is
+       * held back by nothing and its owner has nothing to decide for it. It says what stands, and where the owner can look.
+       */
       raise: async (entry, task, kind, name, facts) => {
         const plan = kind === 'before';
-        const none = facts.noRounds;
-        // Loops off: what is missing is a plan, and nothing here may offer a second look.
-        const off = none === 'off';
+        // Loops off: what is missing is a plan, and nothing here may say a second look is possible.
+        const off = facts.noRounds === 'off';
         await needs.unreviewed.asks.raise(entry, {
           task,
           topic: await needs.unreviewed.topicOf(task),
@@ -252,31 +272,16 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
             plan
               ? `${name} changed files in its folder, but the task has no plan${off ? ' yet' : ' you said yes to'}.`
               : 'Your yes to the plan stands, but its rounds were never started.',
-            facts.stopped === true
-              ? `${name} has stopped, so the Board could not send it back. What was written is still there: leave it as it is, or have a plan written for your yes.`
-              : `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
+            `${name} has stopped, so the Board could not send it back. What was written is still there.`,
           ]
             // As a list: the page runs plain lines together.
             .map(line => `- ${line}`)
             .join('\n'),
           whereWeAre: `${inWords(task)} stands where it was${off ? '' : ', and nobody else is looking at it'}.`,
-          presses: [
-            {
-              id: REVIEW_IT,
-              label: off ? 'Have it planned' : 'Have it reviewed',
-              detail: plan
-                ? off
-                  ? 'You get a short plan for your yes, then it is finished.'
-                  : none === undefined
-                    ? 'You get a short plan for your yes, then somebody else builds and checks it.'
-                    : `You get a short plan for your yes. No review can run here: ${NO_ROUNDS_REASON[none]}.`
-                : 'Somebody else builds it from the plan and checks it.',
-            },
-            { id: LEAVE_OPEN, label: 'Leave it', detail: 'Nothing moves, and nothing is taken back.' },
-          ],
-          recommended: REVIEW_IT,
-          why: off ? 'A plan says what is built before you say yes.' : 'Only the ferret that wrote it has seen it.',
-          after: facts.stopped === true ? 'Your answer is kept on the task.' : `${name} is told what you pressed.`,
+          presses: [],
+          recommended: '',
+          why: '',
+          after: `Nothing is asked of you. Start ${name} again from its page, or ask another ferret to take the task over.`,
         });
       },
       state: async entry => await needs.unreviewed.asks.state(entry),
@@ -296,20 +301,18 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     standing: needs.standing,
     find: needs.asks,
     change: changeOf(needs.kernel, needs.ferrets),
-    ...(needs.resultTold === undefined
-      ? {}
-      : {
-          tinyDone: {
-            heldBy: needs.heldBy,
-            finish: needs.resultTold,
-            outgrown: needs.outgrown.asks,
-            watched: needs.openOn,
-          },
-        }),
+    tinyDone: {
+      heldBy: needs.heldBy,
+      told: async (task, round) =>
+        await needs.news.once(task, 'told', round, { note: 'the owner has the result', line: toldLine(task) }),
+      outgrown: async id => await needs.outgrown.asks(id),
+      watched: needs.openOn,
+    },
     asks: needs.unreviewed.asks,
     topicOf: needs.unreviewed.topicOf,
     ...(needs.withoutLoop === undefined ? {} : { withoutLoop: needs.withoutLoop }),
     loopsOff: () => true,
+    ...(needs.itemsOn === undefined ? {} : { itemsOn: needs.itemsOn }),
     ...(needs.ownerAskedLoop === undefined ? {} : { ownerAskedLoop: needs.ownerAskedLoop }),
     ...(needs.whyNoRounds === undefined ? {} : { whyNoRounds: needs.whyNoRounds }),
   });
@@ -347,22 +350,19 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       return said.length === 0 ? undefined : besideWarning(task, said, (await needs.store.read('all')).cards, since);
     },
     /**
-     * Before a stage move is written: for a helper whether the task is still tiny, then whether a move to work stands on the owner's own word.
-     * Then it answers what is left to do once the move is written: his sentence goes into the task's history,
+     * Before a stage move is written: whether a move to work stands on the owner's own word. Then it answers what is left to do once the move is written: his sentence goes into the task's history,
      * and a plan that still waited for his yes asks nothing more.
      */
     beforeMove: async (
       id: TaskId,
       request: WorkStageRequest,
       caller: BoardCaller,
-      leads: boolean,
     ): Promise<((task: Task) => Promise<void>) | undefined> => {
-      if (!leads) await needs.outgrown.beforeMove(id, request, caller);
       const leave =
         caller.kind === 'ferret'
           ? await service.onHisWord(caller.ferret, id, request.stage, request.reason).catch((error: unknown) => {
-              // A lead moves all the same, without his word: the leave counts only where the Board found it (`isLeaveNote`).
-              if (!leads || !(error instanceof BoardError)) throw error;
+              // A lead moves all the same, without his word: the leave counts only where the Board found it (`leaveNote`).
+              if (!(error instanceof BoardError)) throw error;
               return undefined;
             })
           : undefined;

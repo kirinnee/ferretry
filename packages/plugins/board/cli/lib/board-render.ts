@@ -16,6 +16,7 @@ import {
   writtenProgressParts,
 } from '../../contract/index.ts';
 import { livePrs, prHistory } from '../../contract/pr-selection.ts';
+import { joinedLines } from './joined-lines.ts';
 
 /** How a ferret id reads: its name when the directory knows it, else the id itself. */
 export type FerretNames = (ferretId: string) => string;
@@ -246,6 +247,7 @@ export function renderTask(task: TaskView, children: readonly TaskView[], names:
   for (const clarification of task.clarifications) {
     lines.push(...section('Clarified', `${clarification.text}\n— ${clarification.source}`));
   }
+  for (const { title, body } of joinedLines(task)) lines.push(...section(title, body));
   if (task.premise !== '') lines.push(...section('Premise', task.premise));
   if (task.context !== '') lines.push(...section('Context', task.context));
   if (task.terms.length > 0) lines.push(...section('Terms', renderTermsTable(task.terms)));

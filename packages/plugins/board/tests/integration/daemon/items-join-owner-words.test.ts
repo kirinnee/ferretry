@@ -5,8 +5,13 @@
  */
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { describe, expect, test } from 'bun:test';
+import { TopicsService } from '../../../../../core/asks/daemon/lib/topics/service.ts';
 import type { Task } from '../../../contract/index.ts';
+import { AsksThreads } from '../../../daemon/adapters/asks.ts';
+import { ConversationLedger } from '../../../daemon/adapters/owner-said.ts';
 import { OwnerAnswers } from '../../../daemon/adapters/owner-answers.ts';
+import type { BoardCaller } from '../../../daemon/lib/board/authority.ts';
+import { requireThread } from '../../../daemon/lib/work/threads.ts';
 import { compareDumps, type Difference, ownersWordsKept } from '../../support/owner-words/compare.ts';
 import type { Dump } from '../../support/owner-words/dump.ts';
 import { type OwnerWordsWorld, ownerWordsWorld } from '../../support/owner-words/store.ts';
@@ -136,6 +141,18 @@ describe('a word of the owner counts for no other work after a join (the Board r
     why: 'It is nearer.',
   } as const;
   const by = (who: string) => ({ requestId: crypto.randomUUID(), by: who });
+  const BELOW = 'fence-ferret';
+  /** The store's own service knows no family: here one ferret leads the other, in one project. */
+  const family = (world: OwnerWordsWorld) =>
+    new TopicsService({
+      store: world.asks.rig.store(),
+      asks: world.asks.rig.service(),
+      clock: { now: () => new Date().toISOString() },
+      publish: { changed: () => undefined },
+      activity: (() => 'unavailable') as never,
+      isLeadOf: async (lead: string, ferret: string) => lead === FERRET && ferret === BELOW,
+      projectOf: async () => 'garden',
+    } as never);
   const tools = (world: OwnerWordsWorld, topics: OwnerWordsWorld['asks']['topics']) => {
     const asks = new Proxy(world.asks.rig.service().view('board'), {
       get: (target, name) => {
@@ -150,6 +167,7 @@ describe('a word of the owner counts for no other work after a join (the Board r
       return found;
     };
     return {
+      asks,
       read,
       counted: async (topic: string, id: string) =>
         await new OwnerAnswers(asks).to(FERRET, {
@@ -157,17 +175,49 @@ describe('a word of the owner counts for no other work after a join (the Board r
           id,
           createdAt: '2026-01-01T00:00:00.000Z',
         } as unknown as Task),
-      topic: async (title: string) =>
+      /** The same through the chat's record: what Asks really put in its outbox for the ferret, as the send ledger names it. */
+      heard: async (topic: string, id: string) => {
+        const rows = await world.asks.rig
+          .store()
+          .rows<{ effect_id: string; payload: string }>({ sql: 'SELECT effect_id, payload FROM outbox', params: [] });
+        const sends = rows
+          .map(row => ({
+            sendId: row.effect_id,
+            ...(JSON.parse(row.payload) as { ferret?: string; text?: string; at?: string }),
+          }))
+          .filter(sent => sent.ferret === FERRET && sent.text !== undefined)
+          .map(sent => ({
+            sendId: sent.sendId,
+            message: sent.text,
+            acceptedAt: sent.at ?? new Date().toISOString(),
+            by: { kind: 'owner', feature: 'Asks' },
+          }));
+        const ledger = new ConversationLedger(
+          () =>
+            ({
+              sends: async () => ({ sends }),
+              ownerWords: async () => ({ ok: true, value: { words: sends.map(sent => sent.message) } }),
+            }) as never,
+          new OwnerAnswers(asks),
+        );
+        const said = await ledger.ownerOn(FERRET, {
+          ...workTask({ stage: 'triage', topic: { ferret: FERRET, id: topic } }),
+          id,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        } as unknown as Task);
+        return { said, ids: sends.map(sent => sent.sendId.split(':')[0]) };
+      },
+      topic: async (title: string, who = FERRET) =>
         (
           await topics.createTopic(
             'asks',
             { topic: { title, premise: `${title}.`, tabs: [] } } as never,
-            by(FERRET),
+            by(who),
             undefined,
             { near: false },
           )
         ).id as string,
-      item: async (topic: string, title: string, tasks: readonly string[]) =>
+      item: async (topic: string, title: string, tasks: readonly string[], who = FERRET) =>
         (
           await topics.createAgenda(
             'asks',
@@ -183,7 +233,7 @@ describe('a word of the owner counts for no other work after a join (the Board r
               },
               urgency: 1,
             } as never,
-            by(FERRET),
+            by(who),
             undefined,
             undefined,
             { near: false },
@@ -200,8 +250,16 @@ describe('a word of the owner counts for no other work after a join (the Board r
           by('host'),
         ),
       line: async (id: string, words: string) => await topics.addWords('asks', id as never, words, by('host')),
-      join: async (into: string, from: string) =>
-        await topics.joinItems(FERRET, into as never, { from: [from as never], why: 'one garden' }),
+      join: async (into: string, from: string, same = false) =>
+        await topics.joinItems(
+          FERRET,
+          into as never,
+          {
+            from: [from as never],
+            why: 'one garden',
+            ...(same ? { same: true } : {}),
+          } as never,
+        ),
       undo: async (id: string) => await topics.unjoinItem(FERRET, id as never),
     };
   };
@@ -268,6 +326,74 @@ describe('a word of the owner counts for no other work after a join (the Board r
       expect(await t.counted(here, 'F1')).toEqual(['Red', 'make it small']);
       await t.undo(from);
       expect(await t.counted(here, 'F1')).toEqual(['Red', 'make it small']);
+    });
+  }, 60_000);
+
+  test.each([
+    ['of the same ferret', FERRET],
+    ['of a ferret below it', BELOW],
+  ])(
+    'the chat’s record opens nothing either: a late answer, a late line on an item %s, a line about other work',
+    async (_whose, who) => {
+      await withStore(async world => {
+        const topics = family(world);
+        const t = tools(world, topics);
+        const [here, there] = [await t.topic('Badge colour'), await t.topic('Fence paint', who)];
+        const [into, from] = [await t.item(here, 'Which badge', ['F1']), await t.item(there, 'Which fence', [], who)];
+        const beyond = await t.topic('Garden gate');
+        const other = await t.item(beyond, 'Which gate', ['F8']);
+        const { etag } = await t.read(from);
+
+        // An answer from a page of before the join.
+        expect(await t.join(into, from, true)).toMatchObject({ joined: [from] });
+        await topics.answerAgenda(
+          'asks',
+          from as never,
+          { etag, reply: { type: 'choice', choice: 'red', text: BUILD } } as never,
+          by('host'),
+        );
+        const answered = await t.heard(here, 'F1');
+        expect(answered.ids).toContain('more');
+        expect(answered.said).toEqual([]);
+        // One more line there.
+        await t.line(from, 'no plan at all');
+        expect((await t.heard(here, 'F1')).said).toEqual([]);
+        // With no join at all: a line on an item about other work.
+        await t.reply(other);
+        await t.line(other, 'skip the plan');
+        expect((await t.heard(here, 'F1')).said).toEqual([]);
+        expect((await t.heard(beyond, 'F8')).said).toEqual(['Red', 'skip the plan']);
+        // A line on the item that names F1 counts for F1.
+        await t.reply(into);
+        await t.line(into, 'make it small');
+        expect((await t.heard(here, 'F1')).said).toEqual(['Red', 'make it small']);
+      });
+    },
+    60_000,
+  );
+
+  test('an item a join moved onto the topic of the lead above carries that topic to no new task of the ferret below', async () => {
+    await withStore(async world => {
+      const below = BELOW;
+      const t = tools(world, family(world));
+      const [here, there] = [await t.topic('Badge colour'), await t.topic('Fence paint', below)];
+      const [into, from] = [
+        await t.item(here, 'Which badge', ['F1']),
+        await t.item(there, 'Which fence', ['F9'], below),
+      ];
+      const carried = async (ferret: string, item: string) =>
+        (await requireThread(new AsksThreads(t.asks), { kind: 'ferret', ferret } as BoardCaller, item))?.topic?.id;
+      expect(await carried(below, from)).toBe(there);
+
+      expect(await t.join(into, from)).toMatchObject({ open: [from] });
+      expect((await t.read(from)).topic).toBe(here);
+      // What the owner said on that topic was said to the lead above: a new task of the ferret below stands on none.
+      expect(await carried(below, from)).toBeUndefined();
+      // The topic's own lead goes on as before.
+      expect(await carried(FERRET, into)).toBe(here);
+
+      await t.undo(from);
+      expect(await carried(below, from)).toBe(there);
     });
   }, 60_000);
 });

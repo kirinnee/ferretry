@@ -39,6 +39,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button, browserClipboardWriter, type ClipboardWriter } from '@ferretry/app/ui';
 import { useInputModality } from '@ferretry/app/ui';
 import { UPLOAD_DEFERRED_COPY } from '../composer/attachments.ts';
+import { editOf, readOwnMessageFiles } from './own-message-files.ts';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { type LedgerBlockPlacement, ledgerPlacementCopy } from './ledger-placement.ts';
 import { clockOfInstant } from '@ferretry/app';
@@ -373,6 +374,7 @@ function useLedgerActions({
   const queueState = effectiveQueueState(record);
   const queueBacked = queueState === 'queued' || queueState === 'typing' || queueState === 'failed';
   const queueEditable = queueState === 'queued' && record.fate === 'accepted' && queueApi !== null;
+  const edit = queueEditable ? editOf(record.message, readOwnMessageFiles(record.message, record)) : undefined;
   // While a queued message's menu or editor is open the chat reads the queue on every tick, so what it offers is not stale.
   const watching = queueBacked && (menuOpen || editing);
   const watch = queueApi?.watch;
@@ -439,11 +441,11 @@ function useLedgerActions({
 
   const saveEdit = async (): Promise<void> => {
     const text = draft.trim();
-    if (queueApi === null || text.length === 0 || actionHeld.current) return;
+    if (queueApi === null || edit === undefined || text.length === 0 || actionHeld.current) return;
     setBusy('edit');
     setNote(null);
     try {
-      const done = await runResendOnce(actionHeld, () => queueApi.edit(record, text));
+      const done = await runResendOnce(actionHeld, () => queueApi.edit(record, edit.saved(text)));
       if (done !== undefined) setNote({ kind: 'edit', result: done ? 'done' : 'error' });
       if (done === true) setEditing(false);
     } catch (error) {
@@ -506,26 +508,26 @@ function useLedgerActions({
         icon: <RotateCw aria-hidden="true" size={16} />,
         onSelect: () => setConfirming(true),
       });
+    // Several messages in one have no Edit: no single box can hold their words.
+    if (edit !== undefined)
+      items.push({
+        key: 'edit',
+        label: 'Edit',
+        hint: 'Change the words before they are typed in',
+        icon: <Pencil aria-hidden="true" size={16} />,
+        onSelect: () => {
+          setDraft(edit.words);
+          setEditing(true);
+        },
+      });
     if (queueEditable)
-      items.push(
-        {
-          key: 'edit',
-          label: 'Edit',
-          hint: 'Change the words before they are typed in',
-          icon: <Pencil aria-hidden="true" size={16} />,
-          onSelect: () => {
-            setDraft(record.message);
-            setEditing(true);
-          },
-        },
-        {
-          key: 'cancel',
-          label: 'Cancel',
-          hint: 'Take it back before it is typed in',
-          icon: <Ban aria-hidden="true" size={16} />,
-          onSelect: stay(() => void act('cancel', () => queueApi.cancel(record))),
-        },
-      );
+      items.push({
+        key: 'cancel',
+        label: 'Cancel',
+        hint: 'Take it back before it is typed in',
+        icon: <Ban aria-hidden="true" size={16} />,
+        onSelect: stay(() => void act('cancel', () => queueApi.cancel(record))),
+      });
     if (actionable && onCancel !== undefined)
       items.push({
         key: 'cancel',
@@ -604,7 +606,7 @@ function useLedgerActions({
           {UNBOUND_SEND_COPY}
         </p>
       ) : null}
-      {editing && queueEditable ? (
+      {editing && edit !== undefined ? (
         <div className="mx-panel mb-2" data-ledger-edit="">
           <Textarea
             aria-label="Edit message"

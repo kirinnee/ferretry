@@ -36,7 +36,7 @@ type Item = Pick<AskRow, 'id'> &
   Partial<Pick<AskFull, 'why' | 'options'>>;
 
 /** What the item asked, where this screen has read it: an agenda's from its round, any other's from the whole item (a list row has no question). */
-const asksOf = ({ id, title = '', type, why, options }: Item, round: AgendaRound | undefined) =>
+export const asksOf = ({ id, title = '', type, why, options }: Item, round: AgendaRound | undefined) =>
   type === 'agenda'
     ? round === undefined
       ? undefined

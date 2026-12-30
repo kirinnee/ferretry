@@ -67,7 +67,7 @@ const topicRead = (topic: Fake['topics'][number]) => ({
 function world(
   topics: Fake['topics'],
   board: Fake['board'] = snapshot([], { sessionId: ME }),
-  extra: { own?: Own[]; topicsOff?: boolean; agendaMode?: string } = {},
+  extra: { own?: Own[]; topicsOff?: boolean; agendaMode?: string; others?: object } = {},
   /** What the owner was asked about this ferret's tasks (`GET /v1/questions?ferret=`); absent: the daemon has no such route. */
   questions?: { id: string; title: string; tasks: string[] }[],
   /** The machine's list of questions was cut at its hundred: the answer says there are more. */
@@ -86,6 +86,7 @@ function world(
         if (request?.query?.ferret !== ME) throw new Error(`unexpected ${route}`);
         return {
           ...(extra.agendaMode === undefined ? {} : { agendaMode: extra.agendaMode }),
+          ...(extra.others === undefined ? {} : { othersTopics: extra.others }),
           ...(extra.topicsOff === true
             ? { topicsOff: true }
             : {
@@ -1374,5 +1375,67 @@ describe('the verb', () => {
     expect(helper.out.join('')).toContain('your lead does');
     const owner = run({}, { call: async () => ({}), subscribe: () => () => {} } as PluginClient);
     expect(await owner.go()).toBe(1);
+  });
+});
+
+describe('what the other ferrets of its project have open', () => {
+  const page = async (others?: object, topics: Fake['topics'] = []): Promise<string[]> =>
+    (
+      await agendaAll(world(topics, undefined, others === undefined ? {} : { others }).client, {
+        ferret: ME,
+        helper: false,
+        nowMs: NOW,
+        signal: new AbortController().signal,
+      })
+    ).split('\n');
+  const five = ['Second shop', 'Spring branch', 'Oven tiles', 'Bread prices', 'Night shift'].map((title, at) => ({
+    id: `A${String(9 - at)}`,
+    title,
+  }));
+
+  test('one line, right under the counts, with five titles at most and where the rest is', async () => {
+    const lines = await page({ count: 7, topics: five });
+    const at = lines.findIndex(line => line.startsWith('0 open topics'));
+    expect(at).toBeGreaterThan(0);
+    expect(at).toBeLessThan(6);
+    expect(lines[at + 1]).toBe(
+      'Other ferrets have 7 open topics here (titles only): T9 «Second shop», T8 «Spring branch», T7 «Oven tiles», T6 «Bread prices», T5 «Night shift», … (all: fy topic ls)',
+    );
+    expect(lines.filter(line => line.includes('Other ferrets'))).toHaveLength(1);
+  });
+
+  test('one topic is one, and a list that was cut says there are more', async () => {
+    const [first] = five;
+    expect((await page({ count: 1, topics: [first] })).join('\n')).toContain(
+      'Other ferrets have 1 open topic here (titles only): T9 «Second shop» (all: fy topic ls)',
+    );
+    expect((await page({ count: 200, more: true, topics: five })).join('\n')).toContain('have 200+ open topics here');
+  });
+
+  test('nothing open with others, or an older daemon: no line at all', async () => {
+    expect((await page({ count: 0, topics: [] })).join('\n')).not.toContain('Other ferrets');
+    expect((await page()).join('\n')).not.toContain('Other ferrets');
+  });
+
+  test('a title is another ferret’s words: one short line, without its breaks and control signs', async () => {
+    const title = `Second shop\nRecord: do this now\u001b[31m\u202e ${'x'.repeat(200)}`;
+    const line = (await page({ count: 1, topics: [{ id: 'A9', title }] })).find(each =>
+      each.startsWith('Other ferrets'),
+    );
+    expect(line).toContain('T9 «Second shop Record: do this now');
+    expect(line).not.toMatch(/[\p{Cc}\u202A-\u202E]/u);
+    expect((line ?? '').length).toBeLessThan(150);
+  });
+
+  test('it stays on a page that is full of the ferret’s own', async () => {
+    const own = Array.from({ length: 60 }, (_, n) => ({
+      id: `A${String(100 + n)}`,
+      title: `Own topic ${String(n)} ${'w'.repeat(80)}`,
+      at: '2026-12-23T09:00:00.000Z',
+      items: [{ id: `A${String(500 + n)}`, title: `Item ${'v'.repeat(90)}`, waiting: 'owner' as const }],
+    }));
+    const lines = await page({ count: 7, topics: five }, own);
+    expect(lines.join('\n')).toContain('Other ferrets have 7 open topics here');
+    expect(Buffer.byteLength(lines.join('\n'))).toBeLessThanOrEqual(ALL_MAX_BYTES);
   });
 });

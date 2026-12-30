@@ -714,10 +714,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-/* The box says itself whom the reply goes to ("Reply to <ferret>…"). The ferret's model, effort and quota stay under it as in the chat (the owner, 2026-12-26). */
-.fy-ask-reply [data-about-ask='on'] {
-  display: none;
-}
 /* A panel with nothing to say takes no room, so the options come up sooner. */
 .fy-ask-reply .fy-panel:empty {
   display: none;

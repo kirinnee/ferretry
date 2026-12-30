@@ -4,6 +4,7 @@
  * Who may: the owner, a lead for its own items and those of the ferrets below it, a helper for its own (the daemon decides; a ferret always says why).
  */
 import { z } from 'zod';
+import { splitBurst } from './agenda-reply.ts';
 import { AskIdSchema } from './ids.ts';
 
 /** The most items one call joins. */
@@ -67,3 +68,14 @@ export const withoutSaidOnJoined = <T extends { readonly who: string; readonly t
   const at = new Set(heads.map(line => line.at));
   return lines.filter(line => !at.has(line.at));
 };
+
+/** What the title of a joined item ends with in the reply its words reach a ferret as. */
+export const joinedIntoMark = (reference: string): string => ` (joined into ${reference})`;
+const REPLY_ON_JOINED =
+  /^The owner (?:answered|dismissed|wrote about) \^A[1-9]\d* \([^\n]* \(joined into \^A[1-9]\d*\)\)/u;
+
+/** A turn of several messages without the replies that were given on the number of a joined item: they are about that item, and about no other work. */
+export const withoutRepliesOnJoined = (turn: string): string =>
+  splitBurst(turn.trim())
+    .filter(piece => !REPLY_ON_JOINED.test(piece))
+    .join('\n\n');

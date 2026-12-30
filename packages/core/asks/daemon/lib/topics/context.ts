@@ -52,7 +52,9 @@ export interface TopicsServiceDeps {
   /** What the tidy-up rules read of a ferret: ended for good (read from the record, never from a missing answer), its project, who started it. */
   readonly ferretFacts?: (
     ferret: string,
-  ) => Promise<{ readonly ended: boolean; readonly project?: string; readonly parent?: string } | undefined>;
+  ) => Promise<
+    { readonly ended: boolean; readonly project?: string; readonly parent?: string; readonly warden?: true } | undefined
+  >;
   readonly nameOf?: (ferret: string) => Promise<string | undefined>;
   /** The project a ferret was started in (its record's own stamp); none: unknown. A join across two leads needs both known and the same. */
   readonly projectOf?: (ferret: string) => Promise<string | undefined>;

@@ -30,7 +30,7 @@ describe('the Agenda instructions', () => {
       '`fy agenda all`',
       'Place every wish',
       'is written down in their exact words',
-      'is a rule: `fy agenda rule add "<their whole sentence>"`',
+      "is a rule: `fy agenda rule add - <<'EOF'`, their whole sentence, `EOF`",
       'What you learn from a correction is a lesson.',
       'Only a sign-in or a setting they asked for is pressed in the chat.',
       'Say on it what is still weak.',

@@ -6,7 +6,7 @@
  */
 import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { ApplyingAnswer, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import type { ApplyingAnswer, AskId, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { TopicFieldsService } from '../../../../../core/asks/daemon/lib/topics/fields.ts';
 import { TopicsService } from '../../../../../core/asks/daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
@@ -20,7 +20,7 @@ import {
 } from '../../../contract/index.ts';
 import { AnswerFeed, type FeedOutcome } from '../../../daemon/adapters/answer-feed.ts';
 import { DroppedAsks } from '../../../daemon/adapters/dropped-asks.ts';
-import { entryOfKey } from '../../../daemon/adapters/asks.ts';
+import { allRows, entryOfKey } from '../../../daemon/adapters/asks.ts';
 import { isLineEntry } from '../../../daemon/adapters/line-asks.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/serial.ts';
 import type { LineFacts } from '../../../daemon/lib/work/line-rule.ts';
@@ -57,6 +57,22 @@ beforeAll(async () => {
 afterAll(async () => await rig.dispose());
 
 const meta = () => ({ requestId: crypto.randomUUID() });
+
+/**
+ * What stands on a topic: the rows the topic lists, then the board's open questions no item shows yet. Those ask for a yes and are seen on an item only, so
+ * the topic lists none of them until a ferret writes that item; the question itself stands and is answered as ever.
+ */
+const standingOn = async (topic: string): Promise<readonly { readonly id: AskId; readonly state: string }[]> => {
+  const listed = (await topics.readTopic(topic as never, { existing: false }))?.agendas ?? [];
+  const seen = new Set(listed.map(each => each.id));
+  const alone: { readonly id: AskId; readonly state: string }[] = [];
+  for (const row of await allRows(rig.service().view('board'), { keyPrefix: 'board.', state: ['open'] })) {
+    if (seen.has(row.id)) continue;
+    const read = await topics.readAgenda(row.id, { existing: false });
+    if (read?.topic === topic && read.onItemOnly === true) alone.push({ id: row.id, state: 'open' });
+  }
+  return [...listed, ...alone];
+};
 const CLICK_1 = '11111111-1111-4111-8111-111111111111' as const;
 const CLICK_2 = '22222222-2222-4222-8222-222222222222' as const;
 const record: TriageRecord = triage();
@@ -284,9 +300,8 @@ const rigged = async (
     );
   };
   const agendas = async () => {
-    const read = await topics.readTopic(made.id, { existing: false });
     return await Promise.all(
-      (read?.agendas ?? []).map(async each => {
+      (await standingOn(made.id)).map(async each => {
         const full = await topics.readAgenda(each.id, { existing: false });
         return { id: each.id, key: (await rig.service().show(each.id))?.raiseKey, links: full?.agenda.links.tasks };
       }),
@@ -643,11 +658,10 @@ describe('a task made the normal way reaches the owner’s approval in the real 
     expect(topic?.ferret).toBe('board');
     const read = await topics.readTopic(topic?.id as never, { existing: false });
     expect(read?.state).toBe('open');
-    const keys = await Promise.all(
-      (read?.agendas ?? []).map(async each => (await rig.service().show(each.id))?.raiseKey),
-    );
+    const standing = await standingOn(topic?.id ?? '');
+    const keys = await Promise.all(standing.map(async each => (await rig.service().show(each.id))?.raiseKey));
     expect(keys).toContain(`board.spec:${task}:v1`);
-    const approval = (read?.agendas ?? [])[keys.indexOf(`board.spec:${task}:v1`)];
+    const approval = standing[keys.indexOf(`board.spec:${task}:v1`)];
     expect((await topics.readAgenda(approval?.id as never, { existing: false }))?.agenda.links.tasks).toEqual([task]);
 
     // A second task of the same project reuses the SAME topic (never one per task).
@@ -685,9 +699,8 @@ describe('a task made the normal way reaches the owner’s approval in the real 
 
 /** The open agendas of the topic that are about a task, with those tasks: the spec-gate rows of its Decisions tab (the topic's own word is about none). */
 const openRows = async (topic: string) => {
-  const read = await topics.readTopic(topic as never, { existing: false });
   const rows = await Promise.all(
-    (read?.agendas ?? [])
+    (await standingOn(topic))
       .filter(each => each.state === 'open')
       .map(async each => ({
         id: each.id,
@@ -1566,6 +1579,10 @@ describe('his answers on the agenda, as Asks stored them', () => {
     new Proxy(rig.service().view('board'), {
       get: (target, name) => {
         if (name === 'readAgenda') return (id: never) => topics.readAgenda(id, { existing: false });
+        // As the daemon hands it in: the topic and everything joined into it, the topic first.
+        if (name === 'topicsJoinedAll')
+          return async (topic: string) =>
+            (await topics.topicsJoinedAll(Number(topic.slice(1)))).map(n => `A${String(n)}`);
         const member = Reflect.get(target, name) as unknown;
         return typeof member === 'function' ? (member as (...args: unknown[]) => unknown).bind(target) : member;
       },
@@ -1697,6 +1714,71 @@ describe('his answers on the agenda, as Asks stored them', () => {
     expect(after?.shown).toContain('dash stays the default');
     expect(hisPressFor(task, [after as never], [task], 'w1')?.item).toBe(made.id);
     expect(await reader.presses('w2', task)).toEqual([]);
+  });
+
+  test('a join moves his item onto another topic: what he said about its work opens no task of the topic it joined, until the Undo', async () => {
+    const lead = 'w6';
+    const taskOn = (topic: string, owner = lead) =>
+      ({
+        ...workTask({ stage: 'spec' }, { owner }),
+        work: { ...workTask({ stage: 'spec' }, { owner }).work, topic: { ferret: owner, id: topic } },
+        createdAt: '2026-01-01T00:00:00.000Z',
+      }) as unknown as Task;
+    const a = await topicOf('Wall paint');
+    const wish = itemFile({
+      newTopic: 'Roof tiles',
+      title: 'Slugify tiles option',
+      type: 'choice',
+      about: 'You asked: can slugify let me choose tiles?',
+      where: 'Not yet: it always writes dashes.',
+      need: 'Say yes or no.',
+      tabs: 'not-needed',
+      options: [
+        { label: 'Build it', detail: 'An option for tiles, dash stays the default. Also a flag on the command.' },
+        { label: 'No', detail: 'Leave slugify as it is.' },
+      ],
+      recommended: 'Build it',
+      why: 'Small.',
+      after: 'Build it: I add it. No: nothing changes.',
+    });
+    const made = await topics.createItem('asks', { item: wish } as never, metaOf(lead), { near: false });
+    const b = made.topic;
+    const read = await topics.readAgenda(made.id, { existing: false });
+    await topics.answerAgenda(
+      'asks',
+      made.id,
+      { etag: read?.etag, reply: { type: 'choice', choice: 'build-it' } } as never,
+      metaOf('host'),
+    );
+    // The press and his words about the work of topic B: a task on B is about it, a task on A is not.
+    const reader = new OwnerAnswers(readingView());
+    const verdicts = async () => {
+      const [press] = await reader.presses(lead, taskOn(a));
+      const [pressB] = await reader.presses(lead, taskOn(b));
+      return {
+        wordsOnA: await reader.to(lead, taskOn(a)),
+        wordsOnB: await reader.to(lead, taskOn(b)),
+        pressOnA: press === undefined ? undefined : hisPressFor(taskOn(a), [press], [taskOn(a)], lead)?.item,
+        pressOnB: pressB === undefined ? undefined : hisPressFor(taskOn(b), [pressB], [taskOn(b)], lead)?.item,
+      };
+    };
+    const before = await verdicts();
+    expect(before.wordsOnA).toEqual([]);
+    expect(before.wordsOnB).toEqual(['Build it']);
+    expect(before.pressOnA).toBeUndefined();
+    expect(before.pressOnB).toBe(made.id);
+
+    // The ferret joins B into A: the item stands on A now, and what he said about B's work is no yes to the plan of a task on A.
+    await topics.joinTopics('host', a as never, { from: [b] } as never);
+    const during = await verdicts();
+    expect(during.wordsOnA).toEqual([]);
+    expect(during.pressOnA).toBeUndefined();
+    // The item stands on the topic it joined.
+    const named = await topics.readAgenda(made.id, { existing: false });
+    expect(named?.topic).toBe(a);
+
+    await topics.unjoinTopic('host', b as never);
+    expect(await verdicts()).toEqual(before);
   });
 
   test('words beside the press, through the real Asks: one press with his words, and one word more after it is none', async () => {

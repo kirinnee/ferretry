@@ -203,12 +203,13 @@ async function itemCreatedOf(
         );
       }
       const refused =
-        topicRefusal(topics, 'item') ??
-        // The same question under a NEW topic title is still the same question: the ferret's open items of every topic are compared.
-        itemRefusal(
+        (await topicRefusal(ctx, topics, 'item')) ??
+        // The same question under a NEW topic title is still the same question: the open items of every topic are compared.
+        (await itemRefusal(
+          ctx,
           nearItems({ title: item.title, ask, from: by, card: undefined }, await nearOpen(ctx, by, undefined)),
           'item',
-        );
+        ));
       if (refused !== undefined) throw new AskRefusedError(refused, 'invalid');
     }
   }
@@ -265,7 +266,8 @@ async function itemCreatedOf(
             reason: parsed.newItem?.reason,
             ...(queued || topic === undefined ? {} : { scope: topic }),
             sentence: async () =>
-              itemRefusal(
+              await itemRefusal(
+                ctx,
                 nearItems({ title: item.title, ask, from: by, card: topic }, await nearOpen(ctx, by, topic)),
                 'item',
               ),
@@ -330,7 +332,9 @@ export async function finishAgenda(
   const leads = [FINISHED_LEAD, `${UNANSWERED_LEAD}${read.agenda.title}. `];
   const kept = last?.action.type === 'got-it' ? leads.find(own => read.agenda.whereWeAre.startsWith(own)) : undefined;
   // A Got it written after their reply ("I look it up") asks nothing, so nothing was left unanswered. A question asked since is.
-  const replied = answered || (last?.action.type === 'got-it' && lastAnswered(read.agenda.rounds) > 0);
+  // So was one that only told, when they pressed the yes that stood on it.
+  const pressed = read.hung?.some(act => act.ended?.by !== undefined) === true;
+  const replied = answered || (last?.action.type === 'got-it' && (pressed || lastAnswered(read.agenda.rounds) > 0));
   const lead = kept ?? (replied ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
   const words = `${lead}${text}`;
   const where = words.length > MAX_PART ? clipAtWord(words, MAX_PART, RESULT_TAIL) : words;

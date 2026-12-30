@@ -115,7 +115,8 @@ describe('what the owner wrote on his agenda', () => {
     // Nothing is joined: it counts as before. Something is: he is asked. The read fails: he is asked.
     expect(await words({ choice: 'b', joined: ['A7'] })).toEqual(['Build it without a plan']);
     expect(await words(joined)).toEqual([]);
-    expect(await words({ choice: 'b', joined: 'fails' })).toEqual([]);
+    const failing = new OwnerAnswers(asks({ choice: 'b', joined: 'fails' }) as never, async () => undefined);
+    expect(await failing.to('f1', task)).toEqual([]);
     // An item that NAMES the task goes on counting, whatever is joined; after the Undo the topic stands alone again.
     expect(await words({ ...joined, tasks: [task.id] })).toEqual(['Build it without a plan']);
   });

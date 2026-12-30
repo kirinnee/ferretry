@@ -55,10 +55,10 @@ export default definePlugin({
       }),
     ],
     cli: [
-      verb('ddd', {
+      verb('ddd [thing]', {
         summary:
           'the contexts of the project you work in (none yet: the form of the file that names them), or with a task, an item or a topic: the one it stands in',
-        args: [{ name: '[thing]', help: 'a task (F12), an item or a topic (A7)' }],
+        args: [{ name: 'thing', help: 'a task (F12), an item or a topic (A7)', optional: true }],
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
       verb('ddd set', {

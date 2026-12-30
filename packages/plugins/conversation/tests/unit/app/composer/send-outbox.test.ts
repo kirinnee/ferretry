@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { aboutItemText } from '@ferretry/core-asks/contract/v2';
 import { DaemonCallError } from '@ferretry/app';
 import {
   MemoryOutboxBackend,
@@ -308,6 +309,27 @@ describe('SendOutbox', () => {
     host.state.up = true;
     await outbox.drainAll();
     expect(host.received.map(call => call.message)).toEqual(['^A3 ^A9 ok, do it', 'plain']);
+  });
+
+  test('a reply keeps the item as it stood at the press: whole after a reload, and an edit changes the words alone', async () => {
+    const host = machine({ up: false });
+    const backend = new MemoryOutboxBackend();
+    const first = outboxOver(backend, host);
+    const question = { question: 'May I open the gate?', choices: [{ id: 'allow', label: 'Allow' }] };
+    const about = { item: { id: 'A3', title: 'Open the gate', questions: [question] }, needsPress: true };
+    const { entry } = await first.submit({ ...input('why at night?'), references: ['A3'], about });
+    expect(entry).toMatchObject({ message: 'why at night?', about });
+    // An editor gives back the whole text as it was drawn: only the words of it are the message's.
+    expect(await first.edit(entry.id, aboutItemText(about.item, 'why so late?', { needsPress: true }))).toBe('edited');
+    expect(first.snapshot()[0]).toMatchObject({ message: 'why so late?', about });
+    first.stop();
+    host.state.up = true;
+    await outboxOver(backend, host).drainAll();
+    const sent = host.received[0]?.message ?? '';
+    expect(sent).toBe(aboutItemText(about.item, 'why so late?', { needsPress: true }));
+    expect(sent).toContain('^A3 (Open the gate)');
+    expect(sent).toContain('Allow');
+    expect(sent).not.toMatch(/^\^A3/u);
   });
 
   test('attachments upload as part of the drain, before the send, and are not uploaded twice after a failure', async () => {

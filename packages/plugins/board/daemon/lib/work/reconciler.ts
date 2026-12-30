@@ -129,6 +129,8 @@ export interface ReconcilerPorts {
     key: string,
     about?: { readonly task: TaskId; readonly start: boolean },
   ) => Promise<void>;
+  /** One line for the task's lead, beside its next message: why nobody was started. It wakes nobody. */
+  readonly waits?: (task: Task, why: string) => Promise<void>;
   /** Makes the ferret's focus the task. */
   readonly focus: (ferret: string, task: Task) => Promise<void>;
   /**
@@ -286,7 +288,7 @@ export class Reconciler {
           carrier === undefined || this.ports.handOver === undefined
             ? { fate: 'unknown' }
             : await this.ports.handOver.record(carrier, intent.key);
-        const authority = delivery.fate === 'none' ? startAuthorityRefusal(task) : undefined;
+        const authority = delivery.fate === 'none' ? await startAuthorityRefusal(task, this.ports.task) : undefined;
         const blocker: Blocker | undefined =
           authority === undefined ? undefined : { code: 'no-authority', why: authority };
         return {
@@ -300,7 +302,7 @@ export class Reconciler {
       }
       case 'lead': {
         const lead = intent.ferret ?? (await this.ports.leadOf(task));
-        const authority = startAuthorityRefusal(task);
+        const authority = await startAuthorityRefusal(task, this.ports.task);
         return {
           ...common,
           kind: 'lead',
@@ -360,7 +362,7 @@ export class Reconciler {
 
   /** The preflight refusal of a start: a fact it needs and the board cannot find. */
   private async blockerOf(task: WorkTask): Promise<Blocker | undefined> {
-    const unauthorized = startAuthorityRefusal(task);
+    const unauthorized = await startAuthorityRefusal(task, this.ports.task);
     if (unauthorized !== undefined) return { code: 'no-authority', why: unauthorized };
     if ((await this.ports.leadOf(task)) === undefined)
       return { code: 'no-lead', why: 'it has no topic lead, and a helper always has a parent: nothing starts on it' };
@@ -443,7 +445,8 @@ export class Reconciler {
           await this.close(task, intent, { kind: 'cancelled', why: step.why }, tally);
           return 'stop';
         case 'refuse':
-          await this.close(task, intent, { kind: 'refused', code: step.code, why: step.why, after: 0 }, tally);
+          if (await this.close(task, intent, { kind: 'refused', code: step.code, why: step.why, after: 0 }, tally))
+            await this.ports.waits?.(task, step.why);
           return 'stop';
         case 'giveUp':
           // a release the switch (or a board that kept changing) held back keeps the intent open: it is made, then the intent closes, once it can be

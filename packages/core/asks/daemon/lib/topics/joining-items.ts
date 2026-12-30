@@ -37,6 +37,7 @@ import {
   type ItemUnjoinResult,
   MAX_CONTEXT,
   MAX_ITEM_TABS,
+  joinedIntoMark,
   moreSendId,
   saidOnJoinedHead,
   type RequestMeta,
@@ -797,7 +798,7 @@ export async function refuseIfJoined(ctx: TopicsContext, row: AskDb): Promise<vo
 const MAX_NAMED_TITLE = 200;
 /** The old title and where the item went: every reader takes a title off what the owner said. */
 export const titleAfterJoin = (title: string, into: AskId): string =>
-  `${title.length <= MAX_NAMED_TITLE ? title : `${clipText(title, MAX_NAMED_TITLE - 1).trimEnd()}…`} (joined into ${askReference(into)})`;
+  `${title.length <= MAX_NAMED_TITLE ? title : `${clipText(title, MAX_NAMED_TITLE - 1).trimEnd()}…`}${joinedIntoMark(askReference(into))}`;
 
 /** Whom the words went to and the send they go as: the device that gave them stands them in that ferret's chat before they arrive. */
 export type Sent = Told & { readonly send?: string };

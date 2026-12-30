@@ -5,10 +5,9 @@
  * FOR A DEED (an act, or a task about sign-in, money, deleting or going live) EACH OF THEM SERVES ONCE: it counts only when it is younger than the last step
  * back from built or done. So the plan's yes, "just do it, no plan" and the press on "Build it" are one rule and not three.
  */
-import type { CardPhase, Task } from '../../../contract/index.ts';
+import { type CardPhase, factsFromHistory, factsOf, type Task } from '../../../contract/index.ts';
 import { fourAtTheEnd } from './never-tiny.ts';
-import { isLeaveNote } from './owner-go.ts';
-import { isPhase, rank, sinceStepBack } from './step-back.ts';
+import { sinceStepBack } from './step-back.ts';
 
 /** `plan`: an approved plan. `leave`: his "no plan". `tiny`: it needs none. `mitigation`: the harm is stopped first. `answer`: a find-out that has its answer. */
 export type StandingYes = 'plan' | 'leave' | 'tiny' | 'mitigation' | 'answer';
@@ -28,15 +27,11 @@ const READ = { via: 'none' as const, at: '1970-01-01T00:00:00.000Z' };
 export const isDeed = (task: Task): boolean => task.work.kind === 'act' || (task.work.kind === 'make' && isFour(task));
 
 /**
- * When the owner let it begin without a plan, if that is what it stands on: the Board's own line that it found his sentence, never the words a
- * ferret quotes in the reason of a move. Back before work, it is over.
+ * When the owner let it begin without a plan, if that is what it stands on: the mark the Board sets once it found his sentence, never the words a
+ * ferret quotes in the reason of a move. Back before work, it is over. A task that began so before there was a mark has only the line in its story.
  */
-const leaveOf = (task: Pick<Task, 'history'>): string | undefined =>
-  task.history.reduce<string | undefined>((leave, event) => {
-    if (event.type === 'superseded') return undefined;
-    if (event.type === 'staged' && isPhase(event.to) && rank(event.to) < rank('work')) return undefined;
-    return isLeaveNote(event) ? event.at : leave;
-  }, undefined);
+const leaveOf = (task: Pick<Task, 'history' | 'facts'>): string | undefined =>
+  factsOf(task).leaveAt ?? factsFromHistory(task.history).leaveAt;
 
 /** Whether it is at work on the owner's own "no plan", and that word still counts. */
 export const onHisLeave = (task: Task): boolean => {

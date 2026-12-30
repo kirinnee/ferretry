@@ -10,7 +10,7 @@ import { buildRunVerbs } from './lib/run-commands.ts';
  * puts a make task on rounds and reads where they stand (E10).
  */
 export default implementCli(manifest, {
-  build: ({ client, io }) => ({
-    verbs: { ...buildLoopVerbs(client, io), ...buildRoundVerbs(client, io), ...buildRunVerbs(client, io) },
+  build: ({ client, io, readText }) => ({
+    verbs: { ...buildLoopVerbs(client, io), ...buildRoundVerbs(client, io, readText), ...buildRunVerbs(client, io) },
   }),
 });
