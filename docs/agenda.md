@@ -1168,7 +1168,7 @@ and the entry in the app is the only sign.
 
 ## The item page: one door
 
-**On a phone the cards over the tabs take little room** (owner, 29 Dec: the overview at the top, "so content immediately comes afterwards"): each card is a flowing box (the name stands on the line of the words, More at the end of them, a 44 px press area that reaches past the box), and a pick stands on one line with its reason. At 390 x 844 six lines of the words stand in the first screen (the row `three cards of two lines leave at least six lines…` in `places.visual.test.ts`); nothing is cut, folded or scrolled inside a box. **Known:** at 360 x 640 no line of words is in the first screen; one roll brings the text.
+**On a phone the boxes over the tabs take little room** (owner, 29 Dec: the overview at the top, "so content immediately comes afterwards"): each box is a flowing box (the name stands on the line of the words, More at the end of them, a 44 px press area that reaches past the box), and a pick stands on one line with its reason. At 390 x 844 six lines of the words stand in the first screen (the first-screen row in `places.visual.test.ts`); nothing is cut, folded or scrolled inside a box. **Known:** at 360 x 640 no line of words is in the first screen; one roll brings the text.
 
 A ferret writes an agenda item as one file and the daemon keeps it twice: the **plain version** the build before the item page reads
 (title, premise, context, where we are, rounds, links: exactly today's agenda) and a **page** (one extra key, `page`, inside the same
