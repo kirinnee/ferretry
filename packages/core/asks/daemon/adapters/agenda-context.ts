@@ -22,6 +22,8 @@ export interface BoundAgendaContext {
   /** The task a ferret works on: an ask that names none belongs to it. */
   readonly focus: { focusOf(ferret: string): Promise<{ readonly id: string } | null> };
   /** The ferrets of a task; none while no plugin has tasks. */
+  /** The project a ferret was started in, from its record; `undefined` for one that names none or cannot be read. */
+  readonly projectOf: (ferret: string) => Promise<string | undefined>;
   readonly ferretsOf: (task: string) => Promise<readonly string[]>;
   /** The tasks of a ferret; `undefined` while no plugin has tasks (nothing is then known of what is asked about them). */
   readonly tasksOf: (ferret: string) => Promise<readonly string[] | undefined>;
@@ -86,6 +88,12 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
         : { background: session.background === true, live: session.live !== false };
     },
     focus: { focusOf: async id => (await board()?.focusOf(id)) ?? null },
+    projectOf: async id =>
+      (
+        await ferrets()
+          ?.get(id)
+          .catch(() => undefined)
+      )?.projectId,
     ferretsOf: async task => (await board()?.ferretsOf?.(task)) ?? [],
     tasksOf: async ferret => await board()?.tasksOf?.(ferret),
     reach: {

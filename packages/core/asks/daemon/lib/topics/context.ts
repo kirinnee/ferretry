@@ -42,6 +42,8 @@ export interface TopicsServiceDeps {
   readonly isLeadOf?: (lead: string, ferret: string) => Promise<boolean>;
   /** The call name a sentence says a ferret by, never its id; none (Ferrets off, no name): the sentence says "a ferret". */
   readonly nameOf?: (ferret: string) => Promise<string | undefined>;
+  /** The project a ferret was started in (its record's own stamp); none: unknown. A join across two leads needs both known and the same. */
+  readonly projectOf?: (ferret: string) => Promise<string | undefined>;
   /**
    * One quiet line to a ferret, typed at its next turn: HELD, so it starts nobody and wakes nobody (a stopped ferret reads it when it runs).
    * `sendId` makes a repeat the same message. ABSENT: nothing is told. A failure to tell never undoes what the owner did.

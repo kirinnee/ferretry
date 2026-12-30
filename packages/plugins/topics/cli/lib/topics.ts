@@ -3,8 +3,10 @@ import {
   TOPIC_OWNER_WRITE_HEADER,
   TopicBodySchema,
   TopicCreateSchema,
+  TopicJoinResultSchema,
   type TopicRead,
   TopicReplaceSchema,
+  TopicUnjoinResultSchema,
   changesText,
   topicChanges,
   topicReference,
@@ -165,6 +167,35 @@ export class TopicsController {
     };
     this.io.success(
       done.closed === true ? `${topicReference(id)} is closed` : `${topicReference(id)} is not open: nothing to close`,
+    );
+  }
+
+  /** Joins topics into one; the daemon says who may, and what moved, what is still open and until when it can be taken back. */
+  async mergeTopics(from: readonly string[], into: string, why: string | undefined): Promise<void> {
+    const done = TopicJoinResultSchema.parse(
+      await this.#send('POST /v1/topics/:id/merge', { from, ...(why === undefined ? {} : { why }) }, { id: into }),
+    );
+    const names = done.joined.map(topicReference).join(', ');
+    this.io.success(
+      [
+        done.joined.length === 0
+          ? `nothing to join: ${done.already.map(topicReference).join(', ')} were joined into ${topicReference(done.into)} already`
+          : `${names} joined into ${topicReference(done.into)}: ${String(done.items)} items moved (${String(done.open)} still wait for an answer), ${String(done.tabs)} tabs added`,
+        ...done.notes,
+        done.joined.length === 0 ? '' : `take it back with: fy topic unmerge <topic> (until ${done.undoUntil})`,
+      ]
+        .filter(line => line !== '')
+        .join('\n'),
+    );
+  }
+
+  /** Takes the join of a topic back. */
+  async unmergeTopic(id: string): Promise<void> {
+    const done = TopicUnjoinResultSchema.parse(await this.#send('POST /v1/topics/:id/unmerge', {}, { id }));
+    this.io.success(
+      [`${topicReference(done.topic)} is on its own again: ${String(done.items)} items went back`, ...done.notes].join(
+        '\n',
+      ),
     );
   }
 

@@ -25,6 +25,7 @@ import {
   TopicCreateSchema,
   TopicReplaceSchema,
   TopicCloseSchema,
+  TopicJoinSchema,
   TOPIC_OWNER_WRITE_HEADER,
   TOPIC_ROUTE_KEYS,
   type TopicRouteKey,
@@ -178,6 +179,14 @@ export function topicRoutes(
       const body = await parseBody(call.request, TopicCloseSchema);
       return jsonResponse(await service.closeTopic(actorId(call), pathId(call) as never, body.why));
     }),
+    // A lead joins topics it leads into one (the owner too) and takes the join back: one commit each, and a line for the owner to Undo.
+    'POST /v1/topics/:id/merge': guarded(async call => {
+      const body = await parseBody(call.request, TopicJoinSchema);
+      return jsonResponse(await service.joinTopics(actorId(call), pathId(call) as never, body));
+    }),
+    'POST /v1/topics/:id/unmerge': guarded(async call =>
+      jsonResponse(await service.unjoinTopic(actorId(call), pathId(call) as never)),
+    ),
     'POST /v1/topics/:id/open': guarded(async call =>
       jsonResponse(await service.openTopic(actorId(call), pathId(call) as never)),
     ),

@@ -135,6 +135,17 @@ export function insertObject(input: {
   ];
 }
 
+/** The list of topics joined into this one, copied from the version before onto the one just written (nothing when there is none). */
+const carryJoinedFrom = (id: number, version: number): Statement => {
+  const before = `(SELECT json_extract(p.content_json, '$.joinedFrom') FROM ask_versions p
+                  WHERE p.ask_id = ? AND p.v < ? AND json_valid(p.content_json) ORDER BY p.v DESC LIMIT 1)`;
+  return {
+    sql: `UPDATE ask_versions SET content_json = json_set(content_json, '$.joinedFrom', json(${before}))
+          WHERE ask_id = ? AND v = ? AND ${before} IS NOT NULL`,
+    params: [id, version, id, version, id, version],
+  };
+};
+
 /** The words of one version (what the Log reads: an old premise moves there when the topic is rewritten). */
 function versionOf(id: number, version: number, at: string, write: ObjectWrite, by: string): Statement[] {
   return [
@@ -154,6 +165,8 @@ function versionOf(id: number, version: number, at: string, write: ObjectWrite, 
         }),
       ],
     },
+    // The topics joined into a topic are named in its newest row (`joinedFrom`); every version written after carries the list on.
+    ...(write.kind === 'topic' ? [carryJoinedFrom(id, version)] : []),
     // An agenda keeps what was said on it (History); a topic's old pages are only good for "What changed".
     ...(write.kind === 'agenda' ? keepWords(id) : [pruneVersions(id)]),
   ];

@@ -8,6 +8,7 @@ import * as lifecycle from './lifecycle.ts';
 import * as ownAgendaParts from './own-agendas.ts';
 import * as cards from './cards.ts';
 import * as closing from './closing.ts';
+import * as joining from './joining.ts';
 import * as reads from './reads.ts';
 import { readTalk } from './talk.ts';
 import * as topicWrites from './topic-writes.ts';
@@ -162,6 +163,25 @@ export class TopicsService {
 
   openTopic(...args: Rest<typeof closing.openTopic>) {
     return closing.openTopic(this.#ctx, ...args);
+  }
+
+  /** Joins topics into one (the owner, or the lead that may), and takes a join back. */
+  joinTopics(...args: Rest<typeof joining.joinTopics>) {
+    return joining.joinTopics(this.#ctx, ...args);
+  }
+
+  unjoinTopic(...args: Rest<typeof joining.unjoinTopic>) {
+    return joining.unjoinTopic(this.#ctx, ...args);
+  }
+
+  /** The topic a number leads to through joins (the END of the chain); the number itself when it was never joined. */
+  topicEnd(...args: Rest<typeof joining.endOf>) {
+    return joining.endOf(this.#ctx, ...args);
+  }
+
+  /** The topics that lead to this one through joins, the topic first. */
+  topicsJoinedAll(...args: Rest<typeof joining.joinedAll>) {
+    return joining.joinedAll(this.#ctx, ...args);
   }
 
   topicCards(...args: Rest<typeof cards.topicCards>) {

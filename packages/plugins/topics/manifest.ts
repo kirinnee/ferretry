@@ -121,6 +121,17 @@ export default definePlugin({
         capability: ANSWER_RIGHT,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
       }),
+      // Joining topics into one, and taking a join back: the owner, or the lead that may (the daemon decides).
+      route('POST /v1/topics/:id/merge', {
+        ...read,
+        capability: ANSWER_RIGHT,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
+      }),
+      route('POST /v1/topics/:id/unmerge', {
+        ...read,
+        capability: ANSWER_RIGHT,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
+      }),
     ],
     // `fy topic …`: a topic is written WHOLE, from a file, with the etag the last read printed; no verb appends to it.
     cli: [
@@ -170,6 +181,23 @@ export default definePlugin({
         summary: 'owner: close a topic. A ferret cannot write to it any more; open it again with topic open',
         args: [ID],
         options: [{ flag: '--why <text>', help: 'one short line the ferret is told' }],
+      }),
+      verb('topic merge', {
+        summary:
+          'join topics into one: their items, answers and words move whole, the old numbers lead to the new one, and the join can be taken back',
+        args: [
+          { name: 'from', help: 'the topics to join, like T9 T7 (without the #: a shell drops it)', variadic: true },
+        ],
+        options: [
+          { flag: '--into <topic>', help: 'the topic they are joined into, like T4' },
+          { flag: '--why <text>', help: 'one short line: why they are joined (a ferret always says why)' },
+        ],
+      }),
+      verb('topic unmerge <id>', {
+        summary:
+          'take back the join of a topic: its items and words go back (for 30 days, if nothing was written to it since)',
+        args: [ID],
+        options: [],
       }),
       verb('topic open <id>', {
         summary: 'owner: open a closed topic again',

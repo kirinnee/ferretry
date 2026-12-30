@@ -55,6 +55,7 @@ import { idText } from '../store/rows.ts';
 import { type ObjectDb, type ObjectWrite, planObject, wordingOfObject } from './statements.ts';
 import { type CreateOptions, numberOf, whoOf, type StoredAgenda } from './service-parts.ts';
 import { topicRowOf, fitsOrRefuse, requestOfStored, objectOf, createdOf, replacedOf } from './write-parts.ts';
+import { endOf, followedTopic } from './joining.ts';
 import { createTopic, nearOpen, replaceTopic } from './topic-writes.ts';
 import { asksTheOwner, lastAnswered, turnAfter, waitsForThem } from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
@@ -92,7 +93,7 @@ export async function createAgenda(
   const by = actorOf(caller, meta.by, 'raise');
   const who = whoOf(by, caller);
   checkRaiseAuthority(who, by, caller);
-  const named = parsed.agenda.topic;
+  const named = await followedTopic(ctx, parsed.agenda.topic);
   // A repeat of a request that made one while topics were off is answered from its stamp (`createdOf`), not refused.
   if (named === undefined && (await ctx.deps.store.seen(by, requestId)) === undefined)
     requireNoneAllowed(topicsOff(ctx), who, NAME_THE_AGENDAS_TOPIC);
@@ -292,7 +293,8 @@ export async function standingTopic(
   const parsed = StandingTopicSchema.parse(input);
   const key = standingTopicKey(parsed.key);
   const known = await ctx.deps.store.keyed(caller, key);
-  if (known !== undefined) return idText(known.id);
+  // A standing topic the owner joined into another is found at the end of its chain: the next plan question goes there.
+  if (known !== undefined) return idText(await endOf(ctx, known.id));
   const by = meta.by === undefined ? {} : { by: meta.by };
   const made = await createTopic(
     ctx,

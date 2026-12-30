@@ -157,7 +157,7 @@ const openedSentence = (id: number, at: string): string =>
  * sentence says whom to write to), never a topic nobody leads, never the project's standing topic (the next plan question is asked on it). A
  * ferret always says why. Answers the ferret that acts, or `undefined` for the owner.
  */
-async function mayTidy(
+export async function mayTidy(
   ctx: TopicsContext,
   by: string,
   row: Pick<AskDb, 'id' | 'from_ferret' | 'raise_key'>,

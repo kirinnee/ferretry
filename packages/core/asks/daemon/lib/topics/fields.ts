@@ -54,14 +54,23 @@ export class TopicFieldsService {
   ) {}
 
   async topicFields(topic: AskRef) {
-    const read = await this.deps.topics.readTopic(AskIdSchema.parse(topic), { existing: false });
+    // A topic joined into another speaks with the word of the END of the chain (narrowed by the join: it goes on by itself only if all did);
+    // its pinned suggestions stay its own, they count for its own tasks only.
+    const asked = AskIdSchema.parse(topic);
+    const own = await this.deps.topics.readTopic(asked, { existing: false });
+    const endId = own?.joinedInto === undefined ? asked : own.joinedInto;
+    const read = endId === asked ? own : await this.deps.topics.readTopic(endId, { existing: false });
     if (read === undefined || read.state !== 'open') return undefined;
     // A right never outlives the switch: while the topic's lead has topics off, "own" is read as "ask" here, the one place every reader asks.
     const shut =
       read.lead !== undefined &&
       this.deps.topicsOn !== undefined &&
       !(await this.deps.topicsOn(read.lead).catch(() => false));
-    return { autonomy: shut ? 'ask' : read.topic.autonomy, pinned: read.topic.pinned, title: read.topic.title };
+    return {
+      autonomy: shut ? 'ask' : read.topic.autonomy,
+      pinned: (own ?? read).topic.pinned,
+      title: read.topic.title,
+    };
   }
 
   async setTopicAutonomy(

@@ -32,7 +32,7 @@ import type {
 } from './topics.ts';
 
 /**
- * The six routes of the topic object (`/v1/topics…`). The Topics plugin declares and mounts them; the handlers are Asks' own
+ * The routes of the topic object (`/v1/topics…`). The Topics plugin declares and mounts them; the handlers are Asks' own
  * (they act through the one service that holds the stored rows), so they reach the plugin through the view {@link AsksApiV2.topicRoutes}.
  */
 export const TOPIC_ROUTE_KEYS = [
@@ -44,6 +44,8 @@ export const TOPIC_ROUTE_KEYS = [
   'PUT /v1/topics/:id',
   'POST /v1/topics/:id/close',
   'POST /v1/topics/:id/open',
+  'POST /v1/topics/:id/merge',
+  'POST /v1/topics/:id/unmerge',
 ] as const;
 export type TopicRouteKey = (typeof TOPIC_ROUTE_KEYS)[number];
 
@@ -233,6 +235,13 @@ export interface AsksApiV2 {
   ): Promise<
     { autonomy: 'own' | 'ask' | undefined; pinned: readonly { id: string; text: string }[]; title: string } | undefined
   >;
+  /**
+   * Where a topic number leads through joins: the END of the chain (a topic joined into one joined into another is the last), the number itself
+   * for a topic that was never joined. The ONE function a reader of a topic's tasks, word, pins and place for the next plan question asks.
+   */
+  topicEnd?(topic: AskRef): Promise<AskRef>;
+  /** Every topic that leads to this one through joins, this one first: the numbers whose tasks a list of this topic also holds. */
+  topicsJoinedAll?(topic: AskRef): Promise<readonly AskRef[]>;
   /**
    * Whether topics are on for ONE ferret, read for a RIGHT (a merge, a plan): off, or a switch that cannot be read, is false, so the stored word counts as "ask".
    * Absent while the Topics plugin is not live (then no topic has a stored word to read at all).

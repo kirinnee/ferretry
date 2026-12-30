@@ -68,6 +68,7 @@ import {
   type StoredAgenda,
 } from './service-parts.ts';
 import { topicRowOf, fitsOrRefuse, objectOf, createdOf, replacedOf } from './write-parts.ts';
+import { followedTopic } from './joining.ts';
 import { createTopic, nearTopics, nearOpen } from './topic-writes.ts';
 import { madeItsTopic, hasAgendas, projectedOf } from './agenda-writes.ts';
 import { readAgenda } from './reads.ts';
@@ -218,7 +219,7 @@ async function itemCreatedOf(
   }
   const topic: AskId | undefined =
     newTopic === undefined
-      ? item.topic
+      ? await followedTopic(ctx, item.topic)
       : (
           await createTopic(
             ctx,
