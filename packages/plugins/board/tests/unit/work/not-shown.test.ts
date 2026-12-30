@@ -162,7 +162,7 @@ describe('the road for a plan nobody shows', () => {
     const w = world([{ ...QUESTION, stands: 'rests' }]);
     await w.rule.look();
     const [word] = w.looks[0] ?? [];
-    expect(word?.line).toContain('Approve is away until you write that item again');
+    expect(word?.line).toContain('it sleeps until you write it again');
     expect(word?.line).not.toContain('no open item of yours');
     expect(await word?.leadLine('Nova')).toContain('Ask Nova to write it again');
   });

@@ -8,7 +8,7 @@
  *   2. it did nothing in ten minutes, or it cannot hear: the nearest ferret above it that can, once;
  *   3. nobody is left, or that one did nothing either: it stands on the TASK, where the owner reads it and finds the whole plan and Approve.
  *
- * A question whose item the owner answered with words RESTS: its button is away until the ferret writes that item again. Nobody sees it then either, so the
+ * A question on an item that the owner answered RESTS: the item sleeps, off the agenda, until the ferret writes it again. Nobody sees it then either, so the
  * same holds. Every time a question goes out of sight counts anew; only the owner's own Got it keeps it away.
  *
  * A question whose yes is the LEAD'S to give (docs/board.md "Who says yes to a plan") is only said to that ferret, once: it decides, and the owner hears
@@ -66,8 +66,8 @@ const secondWord = (task: Pick<Task, 'id'>, question: Pick<YesQuestion, 'of' | '
   const waits = `The ${question.of} of ${ref} (version ${String(question.version)}) waits for the owner's yes, and the owner cannot see it:`;
   if (question.stands === 'rests')
     return [
-      `${waits} they answered your item that names ${ref}, and Approve is away until you write that item again.`,
-      'Write it again with what is true now (fy agenda put): Approve then stands on it by itself. Words are no yes: write no yes or no of your own for it.',
+      `${waits} they answered your item that names ${ref}, and it sleeps until you write it again.`,
+      'Write it again with what is true now (fy agenda put): it is back on the agenda then, with Approve on it. Words are no yes: write no yes or no of your own for it.',
     ].join(' ');
   return [`${waits} no open item of yours names ${ref}.`, putItUp(task.id)].join(' ');
 };
@@ -81,7 +81,7 @@ const leadWord = (
   const ref = formatTaskRef(task);
   const waits = `The ${question.of} of ${ref} (version ${String(question.version)}), which ${name} leads, waits for the owner's yes, and the owner cannot see it:`;
   return question.stands === 'rests'
-    ? `${waits} they answered an item that names ${ref}, and Approve is away until that item is written again. Ask ${name} to write it again, or write it yourself (fy agenda put). Words are no yes.`
+    ? `${waits} they answered an item that names ${ref}, and it sleeps until it is written again. Ask ${name} to write it again, or write it yourself (fy agenda put). Words are no yes.`
     : `${waits} no open item names ${ref}. Ask ${name} to put it up, or do it yourself. ${putItUp(task.id)}`;
 };
 

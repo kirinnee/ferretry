@@ -22,19 +22,8 @@
 .fy-act__line[role='alert'] {
   color: var(--err);
 }
-.fy-act__rest {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--gap-sm);
-}
-.fy-act__end {
-  height: 1px;
-}
 /* At the bottom, over the message box: the same edge as the answers there. */
-[data-dock-act] > .fy-act__line,
-[data-dock-act] > .fy-act__rest {
+[data-dock-act] > .fy-act__line {
   padding: var(--gap-xs) var(--ask-dock-gutter);
 }
 .fy-act__todo {
@@ -105,7 +94,7 @@
 [data-dock-request]:has(button) {
   margin-block: var(--gap-sm) 8px;
 }
-/* "See the request" as wide as the answers that come in its place. */
+/* The request line of the dock, as wide as the answers. */
 .fy-dock-request > div {
   display: grid;
 }

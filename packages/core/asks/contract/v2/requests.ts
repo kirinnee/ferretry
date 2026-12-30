@@ -49,8 +49,8 @@ const line = (max: number) =>
     .refine(storableText, UNSTORABLE_TEXT_MESSAGE);
 
 /**
- * A risky yes needs a match: the owner types `text` (the branch name of a force-push) and only then is the option `yes` accepted. The
- * option must belong to the round's choice, and a match-gated yes can never be a default.
+ * A risky yes carries a match: `text` (the branch name of a force-push) travels with the option `yes`, sent by the page itself; a yes without it is
+ * no longer refused. The option must belong to the round's choice, and a match-gated yes can never be a default.
  */
 const OptionIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u);
 
@@ -372,18 +372,6 @@ export const ferretExpiry = (expiresAt: RequestExpiry, now: string): Instant => 
 
 /** What a lead is told when it closes a Request. */
 export const LEAD_CANNOT_CLOSE = 'A lead cannot close a Request: only the owner can';
-
-/** Why a reply is refused for want of the match, or `undefined`. The match is typed in full, never approximated. */
-export function matchProblem(
-  request: StoredRequest | undefined,
-  choice: string | undefined,
-  typed: string | undefined,
-): string | undefined {
-  if (request?.match === undefined || choice !== request.match.yes) return undefined;
-  return typed === request.match.text
-    ? undefined
-    : `this yes needs a match: type ${request.match.text} exactly to confirm`;
-}
 
 /** What a late press on a Request that ran out of time is told, by the daemon and by the page. */
 export const REQUEST_ENDED = 'This request has ended: its time ran out. Nothing was done.';
