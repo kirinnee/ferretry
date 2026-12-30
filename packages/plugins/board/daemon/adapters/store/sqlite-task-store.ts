@@ -37,6 +37,7 @@ import {
 import type { DbFailure, DbResult } from '@ferretry/kernel/worker-db';
 import { BOARD_UNSURE_MESSAGE } from '../../../contract/unsure.ts';
 import { readClosedCount } from './closed-count.ts';
+import { DROPPED_BY_SQL, droppedByKey, droppedByOf } from './dropped-by.ts';
 import type { BoardDb } from './lazy-db.ts';
 import {
   type BoardChanges,
@@ -47,6 +48,7 @@ import {
   type BoardSnapshot,
   type WorkAtOptions,
   type BoardStore,
+  type DroppedBy,
   BoardUnavailableError,
   type BoardWrite,
   BoardError,
@@ -303,6 +305,11 @@ export class SqliteTaskStore implements BoardStore, TogetherStore {
   async get(id: TaskId, options: { readonly tail?: number } = {}): Promise<Task | undefined> {
     const loaded = await this.load(id, options.tail ?? DEFAULT_TAIL);
     return loaded?.task;
+  }
+
+  async droppedBy(id: TaskId): Promise<DroppedBy | undefined> {
+    const [row] = this.unwrap(await this.db.read<{ ref: string }>(DROPPED_BY_SQL, [id, droppedByKey(id)]));
+    return row === undefined ? undefined : droppedByOf(row.ref);
   }
 
   async many(ids: readonly TaskId[]): Promise<readonly Task[]> {

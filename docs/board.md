@@ -1457,8 +1457,11 @@ first write, the board's lane-move hook is asked of every lane change, and the c
     the owner did not say yes to. An approved plan is not rewritten on the side: that is `fy task supersede`.
     A task that is **dropped**, by whomever, takes its open question back too, about its plan and about its design (`daemon/adapters/dropped-asks.ts`): the item says that the task was dropped, and why. What a
     stop left open is taken back once after the next start.
-  - **Bring back** (`{ action: 'bring-back', reason? }` on `POST /v1/board/tasks/:taskId`, the button on a dropped task's page, `fy task bring-back <id> [--reason]`, `daemon/lib/work/bring-back.ts`) is **a person's
-    alone**: every ferret is refused, a lead and the daemon too. It works for every dropped task, whoever dropped it. The task stands again **where its story says it was**, with its ferret, its plan, its yes and
+  - **Bring back** (`{ action: 'bring-back', reason? }` on `POST /v1/board/tasks/:taskId`, the button on a dropped task's page, `fy task bring-back <id> [--reason]`, `daemon/lib/work/bring-back.ts`) is **the owner's, and a ferret's
+    only for a drop of a ferret**: the ferret that dropped the task, or a lead above that one (one lineage), may; **what the owner dropped, only the owner brings back**, and the refusal says so. Who dropped it is
+    **kept for good beside the drop** (one row of `card_links` under `dropped-by:F8`, written in the same mutation as the drop and counted only while the task still wears that drop), because the story of a
+    task is a window: after some notes the drop is gone from it. A drop nobody wrote down (an older one, or the daemon's own) is brought back by a ferret that leads the task, or the owner; a stranger is refused,
+    naming who may. The story names who brought it back, and the ferret that holds the task reads it from that name. It works for every dropped task. The task stands again **where its story says it was**, with its ferret, its plan, its yes and
     its links; at work it is at work again, so whatever starts ferrets for the Board may go on with it. A stop that has no open question any more comes back parked, because nobody would ever send it on. When that
     part of the story is not kept any more it is at its plan, or in Triage when it has none. The question about its plan or its design is asked anew, and its ferret reads that it is back (a stopped one is not
     started). Refused while a wait added meanwhile would close a loop, naming it. The deadline it had still counts. Asks being down never undoes it: the log says that the question was not asked.
