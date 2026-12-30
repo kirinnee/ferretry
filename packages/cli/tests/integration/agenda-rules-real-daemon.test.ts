@@ -207,7 +207,11 @@ describe('the Board moves nothing by itself', () => {
     await ran('reed', 'task', 'stage', piece, 'work', '--reason', 'wren counts them now');
     expect(await shown(piece)).toMatchObject({ assignee: 'wren', work: { stage: 'work' } });
 
-    const alone = await wish('wren', 'Sweep the hall', 'act', 'tiny');
+    // A task of its own, not a part: the owner sorts it, for a helper may not.
+    const asks = ['--kind', 'chore', '--ask', 'Sweep the hall.', '--ask-source', 'the owner', '--assignee', 'wren'];
+    const alone = ((await ran('owner', 'task', 'new', 'Sweep the hall', ...asks, '--json')).json as Shown).task.id;
+    await ran('owner', 'task', 'triage', alone, '--kind', 'act', '--size', 'tiny', '--risk', 'low');
+    expect(await shown(alone)).toMatchObject({ assignee: 'wren', work: { stage: 'work' } });
     await stops('wren');
     await Bun.write(join(daemon.home, '..', 'ahead'), '4');
     await Bun.sleep(5_000);
