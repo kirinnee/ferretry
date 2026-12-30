@@ -193,6 +193,25 @@ describe('the end of the deck: the skipped ones', () => {
     expect(card(root)).toBe('A2');
   });
 
+  it('says it all in one place: the last answer and its way back stand under the heading, and one press leads back', async () => {
+    let closed = 0;
+    const root = await open(1, () => {
+      closed += 1;
+    });
+    await answer(root);
+    const deck = root.querySelector('[data-deck]');
+    expect([...(deck?.children ?? [])].map(each => each.hasAttribute('data-deck-done'))).toEqual([true]);
+    expect([...(done(root)?.children ?? [])].map(each => each.textContent)).toEqual([
+      'Your inbox is empty.',
+      expect.stringMatching(/^Answered: .+Back to it$/u),
+      'Back to Inbox',
+    ]);
+    // No second way back beside that press.
+    expect(root.querySelector('[data-deck-close]')).toBeNull();
+    await click(root, '[data-deck-leave]');
+    expect(closed).toBe(1);
+  });
+
   it('Later closes the deck and starts no pass', async () => {
     let closed = 0;
     const root = await open(2, () => {

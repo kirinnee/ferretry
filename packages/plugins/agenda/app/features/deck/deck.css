@@ -31,16 +31,6 @@
   margin-inline: max(var(--pad-panel), 1rem);
   flex: none;
 }
-.fy-deck__bar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  min-height: 2.75rem;
-}
-.fy-deck__bar .kt-btn {
-  min-height: 2.75rem;
-  min-width: 2.75rem;
-}
 .fy-deck__undo {
   display: flex;
   align-items: center;
@@ -113,7 +103,18 @@
   padding: var(--gap-lg) var(--gap-md);
   text-align: center;
 }
-.fy-deck__done-title {
+/* One block a little above the middle of what is empty; what is taller than the screen starts at its top. */
+.fy-deck__done::before,
+.fy-deck__done::after {
+  flex: 1 0 0;
+  content: "";
+}
+.fy-deck__done::after {
+  flex-grow: 2;
+}
+.fy-deck__done > * {
+  flex: none;
+  max-width: 100%;
   margin: 0;
 }
 /* A thumb presses these: as tall as the answers. */
@@ -150,6 +151,14 @@
 /* The words of the bar take the first row; Change and Undo stand together on the next. */
 .fy-deck__bar-note > span {
   flex: 1 0 100%;
+}
+/* At the end the line and its buttons stand in the middle, beside each other where they fit. */
+.fy-deck__done .fy-deck__bar-note,
+.fy-deck__done .fy-deck__change {
+  justify-content: center;
+}
+.fy-deck__done .fy-deck__bar-note > span {
+  flex: 0 1 auto;
 }
 /* Change and Undo are buttons, thumb-sized, not words. */
 .fy-deck__bar-note .kt-btn {
