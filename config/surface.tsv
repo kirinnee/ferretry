@@ -585,6 +585,7 @@ flag	daemon simple --no-restart
 flag	daemon status --json
 flag	daemon which --json
 flag	ddd --json
+flag	ddd check --json
 flag	ddd set --cross
 flag	device grant --configure
 flag	device grant --no-configure
@@ -3231,6 +3232,7 @@ verb	daemon uninstall
 verb	daemon update
 verb	daemon which
 verb	ddd
+verb	ddd check
 verb	ddd remove
 verb	ddd set
 verb	device grant
