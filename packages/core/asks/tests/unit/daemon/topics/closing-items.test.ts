@@ -309,10 +309,19 @@ describe('what stays', () => {
       );
     }
     const before = await row(near);
-    expect(await refusal(close('lead-up', near))).toContain('asked something back');
+    expect(await refusal(close('lead-up', near))).toContain('said something on');
     expect(await row(near)).toEqual(before);
     gone('ferret-b');
     expect(await close('lead-up', far1)).toMatchObject({ closed: true });
+  });
+
+  test('a line the owner wrote on it after its ferret last wrote it keeps it too', async () => {
+    const mine = await item(await topic());
+    tick += 1;
+    await topics.addWords('asks', mine as never, 'wait, not this one', meta('device:phone'));
+    const before = await row(mine);
+    expect(await refusal(close('lead-up', mine))).toContain('said something on');
+    expect(await row(mine)).toEqual(before);
   });
 
   test('a helper, a living lead beside, and a lead of another project learn nothing and close nothing', async () => {

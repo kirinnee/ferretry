@@ -70,6 +70,17 @@ async function askedBack(ctx: TopicsContext, id: number): Promise<boolean> {
   return (found?.n ?? 0) > 0;
 }
 
+/** Whether the owner wrote a line on the item after its ferret last wrote it: words nobody has read back to them. */
+async function wroteLine(ctx: TopicsContext, id: number): Promise<boolean> {
+  const found = await ctx.deps.store.one<{ n: number }>({
+    sql: `SELECT count(*) AS n FROM ask_messages m
+           WHERE m.ask_id = ?1 AND (m.who = 'host' OR m.who LIKE 'device:%')
+             AND m.at > coalesce((SELECT o.updated_at FROM ask_objects o WHERE o.ask_id = ?1), '')`,
+    params: [id],
+  });
+  return (found?.n ?? 0) > 0;
+}
+
 /** Closes the item `ref` for `by`; a ferret says why. Nothing is changed when it is closed already (by the owner too): that is no error. */
 export async function closeItem(
   ctx: TopicsContext,
@@ -107,8 +118,12 @@ export async function closeItem(
     const canAct = lead !== undefined && ['living', 'stopped'].includes((await standing(ctx, lead)).state);
     if (row.state === 'answered' && canAct)
       throw refused(`${item} is answered and its ferret still has to act on it: it stays until the ferret is done`);
-    if (row.state === 'open' && row.waiting === 'ferret' && canAct && (await askedBack(ctx, id)))
-      throw refused(`the owner asked something back on ${item}: it stays until its ferret has answered`);
+    if (
+      row.state === 'open' &&
+      canAct &&
+      ((row.waiting === 'ferret' && (await askedBack(ctx, id))) || (await wroteLine(ctx, id)))
+    )
+      throw refused(`the owner said something on ${item}: it stays until its ferret has answered`);
     const asking =
       row.state === 'open' &&
       (await ctx.deps.store.one({
