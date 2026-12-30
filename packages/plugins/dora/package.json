@@ -1,0 +1,33 @@
+{
+  "name": "@ferretry/plugin-dora",
+  "version": "5.0.0",
+  "private": true,
+  "description": "How long a wish took from your words to your yes, where the time went and what it cost",
+  "type": "module",
+  "ferretry": {
+    "id": "dora",
+    "manifest": "./manifest.ts"
+  },
+  "exports": {
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts"
+  },
+  "dependencies": {
+    "@ferretry/app": "workspace:*",
+    "@ferretry/core-asks": "workspace:*",
+    "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/core-gate": "workspace:*",
+    "@ferretry/kernel": "workspace:*",
+    "@ferretry/plugin-board": "workspace:*",
+    "@ferretry/plugin-usage": "workspace:*",
+    "react": "^19.0.0",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0"
+  },
+  "sideEffects": false
+}

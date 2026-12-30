@@ -587,6 +587,24 @@
         "react-dom": "^19.0.0",
       },
     },
+    "packages/plugins/dora": {
+      "name": "@ferretry/plugin-dora",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/app": "workspace:*",
+        "@ferretry/core-asks": "workspace:*",
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-board": "workspace:*",
+        "@ferretry/plugin-usage": "workspace:*",
+        "react": "^19.0.0",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@types/react": "^19.0.0",
+      },
+    },
     "packages/plugins/dsh": {
       "name": "@ferretry/plugin-dsh",
       "version": "5.0.0",
@@ -1568,6 +1586,8 @@
     "@ferretry/plugin-ddd": ["@ferretry/plugin-ddd@workspace:packages/plugins/ddd"],
 
     "@ferretry/plugin-devices": ["@ferretry/plugin-devices@workspace:packages/plugins/devices"],
+
+    "@ferretry/plugin-dora": ["@ferretry/plugin-dora@workspace:packages/plugins/dora"],
 
     "@ferretry/plugin-dsh": ["@ferretry/plugin-dsh@workspace:packages/plugins/dsh"],
 

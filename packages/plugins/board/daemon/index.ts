@@ -27,6 +27,7 @@ import { BOARD_DB_WORKER_URL } from './adapters/store/lazy-db.ts';
 import { boardLaunchParts } from './launch-wiring.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
 import { boardAgendaContext } from './adapters/agenda-context.ts';
+import { familyReads } from './find/index.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
 import { StateModeStore, type ModesStateFile } from '@ferretry/plugin-conversation/contract';
 import { workModeRoutes, workModeService, workOnFor } from './work-mode.ts';
@@ -186,6 +187,7 @@ export default implementDaemon(manifest, {
       progress: async (by, id, parts) =>
         await settle(async () => (await acting.act(id, { action: 'edit', progress: parts }, callerOf(by))).card),
       heldBy: world.heldBy,
+      ...familyReads(world.store),
       switchOf: async project => await world.switches.read(BoardProjectIdSchema.parse(project)),
       projectOf: async ferret => await world.projectBoards.projectOf(ferret),
       mergeGate: async pr => await service.mergeGate(pr),
