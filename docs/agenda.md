@@ -1474,8 +1474,6 @@ leads to the other. The shape is the one of
   the other's topic when that is another open one (a ferret's own item only when it names its task and the owner has said nothing on it yet, so no word of theirs counts for other work), the two name each other (`beside` on both reads), and the answer of the command says so. Their version does not move, so a press on its way still
   counts. `--same` says that both ask the same: then an open question of the ferret's own closes as withdrawn, never as answered, and stands whole in the tab (or of a ferret below it); only while the other still waits for
   the owner, else it stays open.
-- **An item the owner wrote on, or answered, stays with its ferret.** A lead above it may join or dismiss its helper's items, but not one that holds words of the owner: they were said to that ferret. Only that
-  ferret and the owner join or close it. A bare press on a Got it holds no words.
 - **What an older build joined between two ferrets** (A9 of one lead into A7 of another; `standing-items.ts`, `standing-pass.ts`) is made no more, by no command. What stands so is answered to both until it is over.
   - **When the owner puts away all the ferret of A9 has** (they stop it, or clear the list): the standing ends too (`end-standing.ts`, counted with the items). What is said on A7 is then not told to it and starts nobody, and A9 does not open again by itself; its tab stays.
   - **What the ferret of A9 hears.** The very text the ferret of A7 gets, in the same commit, under a line that says whose item it is and that it is no yes for its own tasks, plans or topics. It is
@@ -1490,6 +1488,8 @@ leads to the other. The shape is the one of
   types beside "Not needed" on a page from before the join goes the same way.
 - **Undo, for 30 days**: open, answered or closed as it was, on its own topic again; the tab comes off unless it was written on since (then it stays, and the answer says so). What came in after
   the join stays with the other. Chains go backwards: `undo ^A3 into ^A2 first`.
+- **An item the owner wrote on, or answered, stays with its ferret.** A lead above it may join or dismiss its helper's items, but not one that holds words of the owner: they were said to that ferret. Only that
+  ferret and the owner join or close it. A bare press on a Got it holds no words.
 - **One commit** for each old item, made against both versions; an answer, a line or a tick of the owner that lands meanwhile makes it look again. The tab moves the version of the item it goes onto,
   so a reply to THAT item sent in the same moment is refused as changed, as at any rewrite, and its page reads again with the words still in the box.
 - **No table, no column.** Joined items are found through `ask_objects.verify_pending` (`joined:<instant>`), which every build reads for topics only; the time an answered item ended is the time of

@@ -489,7 +489,7 @@ describe('who may join, and what', () => {
       await make(choice()),
     ];
     await answer(answered);
-    await topics.addWords('asks', spoken as AskId, 'Not before the rain is over.', meta('device:phone'));
+    await answer(spoken, { type: 'words', text: 'Not before the rain is over.' });
     await answer(pressed, { type: 'got-it' });
     for (const id of [answered, spoken]) {
       const before = await dump(id, into);
