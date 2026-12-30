@@ -31,6 +31,10 @@ allowAutoMove: false # this login is kept out; omitted or true: allowed, the def
   one counted, and none was ever in effect). In doubt the hour runs.
 - The notice stands once two logins are there that a ferret could really go between: the same tool, the same maker and the same address. It names every login nobody ever set, those
   that have no other one to swap with yet in a list of their own: the hour is one for the whole computer, and nothing is said again when a second one comes.
+- **The same line says when background jobs still hold a move**, where `warden.yaml` itself holds `forceStopBackground: false` and moving is on, and names
+  the box that changes it. The app of version 4 wrote the whole section when one key of it was changed, so that "no" can stand there with nobody having chosen it;
+  it is never turned for the owner. Every login answered for, or the line said before: it comes once with this alone. Logins asks the Warden for the yes or
+  no (`movesHeldByJobs` in its port); an answer that cannot be had says nothing.
 - It is a plain key: edits change only that key and keep comments. In the app it is the **Allow automatic moves**
   switch on the login's page (the Sign-ins tab), which goes through the same reviewed change as every other edit of a login
   (`login.auto-move`), with the passkey step-up a login edit already asks off the machine. `fy config` writes it the same
@@ -62,8 +66,8 @@ login Logins did not list, and a ferret whose own login is not a runtime on this
 cache across a change of the mark.
 
 A move by itself still stops for everything an approved move stops for: something of the owner's open on the ferret, a
-background job the Warden may not stop (it first waits `waitMinutes` for such jobs to end by itself, moves at once if they do, and
-tells the lead once with their names if they have not; a move you approved waits a fixed 60 minutes from your click instead), the hourly cap (`maxMovesPerHour`), a login that cannot take it now. Then the ferret
+background job the Warden may not or could not stop (it waits `waitMinutes`, 5, for such jobs to end by themselves and moves at once if they do; then it
+stops them, moves the ferret and tells it how to start them again; a move you approved waits a fixed 60 minutes from your click instead and stops none), the hourly cap (`maxMovesPerHour`), a login that cannot take it now. Then the ferret
 stays where it is, the reason is recorded under Recent actions, and **no proposal is raised** for it (the owner already said
 the Warden may move it; what is in the way is not a question for them).
 

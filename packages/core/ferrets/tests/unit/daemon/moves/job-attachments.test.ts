@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { claudeShell } from '../../../support/daemon/claude-shell.ts';
 import should from 'should';
 import { identifyAgentJobs } from '../../../../daemon/lib/moves/agent-jobs.ts';
 import { identifyKnownProcesses } from '../../../../daemon/lib/moves/harness-provenance.ts';
@@ -110,6 +111,94 @@ describe('an attachment to a kept job, as the gate sees it', () => {
       },
     ]);
     should(items.restartsWithCli).equal(1); // the harness itself; attachments are not "restarted with the CLI"
+  });
+
+  describe('in the shell Claude Code runs a command in today', () => {
+    const KEPT = { pid: 6002, jobId: 'abc123abc123', jobName: 'build' };
+    const call = row(6002, 6001, 'fy job run --name build');
+    /** Whether the shell is known for one that only carries the kept job, and whether a move may go on. */
+    const verdicts = (shell: string, ...below: ProcRow[]) => {
+      const processes = inventory(pane(row(6001, 5001, shell), ...below), [KEPT]);
+      return [processes.find(entry => entry.pid === 6001)?.known?.kind, gateInflight(report(processes)).proceed];
+    };
+    const shells = [
+      ['zsh', (command: string) => claudeShell(command)],
+      ['bash', (command: string) => claudeShell(command, 'bash')],
+      ['bash with nothing between', (command: string) => claudeShell(command, 'bash', '')],
+    ] as const;
+
+    it.each(shells)('should know the shell whose only command is the kept job: %s', (_name, shell) => {
+      for (const command of [
+        'fy job attach build',
+        'cd /w && fy job run --name build -- make',
+        // What the job runs is ONE word of the call, whatever stands in it.
+        "fy job run --name build -- 'cd /w && make; ls'",
+        'fy job run --name build -- "cd /w && echo \\"a && b\\"; make"',
+      ])
+        should(verdicts(shell(command), call)).deepEqual(['job-attachment', true]);
+    });
+
+    it.each(shells)('should not know a shell that has more of the ferret’s to do: %s', (_name, shell) => {
+      for (const command of [
+        'fy job run --name build -- make; make install',
+        "fy job run --name build -- 'cd /w && make' && make install",
+        'make install & fy job run --name build -- make',
+        'fy job run --name build -- make || make clean',
+      ])
+        should(verdicts(shell(command), call)).deepEqual([undefined, false]);
+    });
+
+    const inside = (command: string) => claudeShell(`bash -c '${command}'`);
+    const codex = (command: string) => `/bin/bash -lc ${command}`;
+    it.each([
+      ['a shell inside Claude’s', inside],
+      ['a shell inside Claude’s, in double quotes', (command: string) => claudeShell(`bash -c "${command}"`)],
+      ['Codex’s own shell', codex],
+    ])('should read the program behind -c line for line: %s', (_name, shell) => {
+      should(verdicts(shell('fy job run --name build -- make'), call)).deepEqual(['job-attachment', true]);
+      should(verdicts(shell('cd /w\nfy job run --name build -- make'), call)).deepEqual(['job-attachment', true]);
+      for (const more of ['\n', '\r\n', '\n\n  ', ' # notes\n', '; ', ' && ', ' &\n'])
+        should(verdicts(shell(`fy job run --name build -- make${more}make install`), call)).deepEqual([
+          undefined,
+          false,
+        ]);
+    });
+
+    it('should know our own form in Codex’s shell and in one inside Claude’s, and take off no quote that is not around the whole', () => {
+      should(verdicts(codex("fy job run --name build -- 'cd /w && make'"), call)).deepEqual(['job-attachment', true]);
+      should(verdicts(claudeShell('bash -c "fy job run --name build -- \'cd /w && make\'"'), call)).deepEqual([
+        'job-attachment',
+        true,
+      ]);
+      for (const command of [
+        "fy job run --name build -- 'make'; make 'install'",
+        "'fy' job attach build; make 'install'",
+      ])
+        should(verdicts(codex(command), call)).deepEqual([undefined, false]);
+      // Words behind the program, and a script file with a `-c` of its own.
+      for (const command of ["bash -c 'fy job attach build\nmake install' x", 'bash ./all.sh -c fy job attach build'])
+        should(verdicts(claudeShell(command), call)).deepEqual([undefined, false]);
+      should(verdicts('/bin/bash ./all.sh -c fy job attach build', call)).deepEqual([undefined, false]);
+    });
+
+    it('should not know a shell with another program below it: beside the kept job, behind a pipe, or after the kept one ended', () => {
+      const shell = claudeShell('fy job run --name build -- make');
+      should(verdicts(shell, call, row(6003, 6001, 'make install'))).deepEqual([undefined, false]);
+      const piped = claudeShell('fy job run --name build -- make | ./notes.sh');
+      should(verdicts(piped, call, row(6003, 6001, './notes.sh'))).deepEqual([undefined, false]);
+      should(verdicts(shell, row(6003, 6001, 'make install'))).deepEqual([undefined, false]);
+    });
+
+    it.each([
+      ['a quote left open', "fy job run -- 'make && rm -rf out"],
+      ['a comment', "fy job attach build # it's\nmake install # it's"],
+      ['a here-document', "fy job run -- cat <<E\nit's\nE\nmake 'install'"],
+      ['a command inside', 'fy job run -- "$(cat a)" && make'],
+      ['a backtick', 'fy job run -- "`cat a`" && make'],
+      ['words with escapes', "fy job run -- $'a\\'b' && make && echo 'x'"],
+    ])('should not know a shell whose text cannot be read simply: %s', (_what, command) => {
+      should(verdicts(claudeShell(command), call)).deepEqual([undefined, false]);
+    });
   });
 
   it('should keep a tool shell that runs other things on its own verdict', () => {

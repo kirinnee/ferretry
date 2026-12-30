@@ -24,10 +24,11 @@
  */
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { type Act, ClaudeActs, LIMIT_WORDS, limitRecord } from './claude-acts.ts';
 import { ASK_FOR_PASTE_MARKS, TypedBox } from './typed-box.ts';
 
-/** What the test's model answers: words that end the turn, or a command to run first. */
-export type Reply = ({ readonly say: string } | { readonly run: string; readonly background?: boolean }) & {
+/** What the test's model answers: words that end the turn, a command to run first, or another thing Claude does (`claude-acts.ts`). */
+export type Reply = ({ readonly say: string } | { readonly run: string; readonly background?: boolean } | Act) & {
   readonly limits?: Limits;
 };
 /** `rate_limits` as Claude hands them to a status line: percent used, and the reset in epoch seconds. */
@@ -59,7 +60,13 @@ const messages: string[] = [];
 const background = new Set<string>();
 let last: string | null = null;
 
-async function record(role: 'user' | 'assistant', content: readonly unknown[], stop = 'end_turn'): Promise<void> {
+const acts = new ClaudeActs();
+async function record(
+  role: 'user' | 'assistant',
+  content: readonly unknown[],
+  stop = 'end_turn',
+  about: Readonly<Record<string, unknown>> = {},
+): Promise<void> {
   // New at every start too, as Claude's are: a record whose uuid came before proves nothing about a later message.
   const uuid = crypto.randomUUID();
   const message = {
@@ -67,7 +74,8 @@ async function record(role: 'user' | 'assistant', content: readonly unknown[], s
     content,
     ...(role === 'assistant' ? { model, stop_reason: stop, usage: { input_tokens: 10, output_tokens: 1 } } : {}),
   };
-  const row = { type: role, uuid, parentUuid: last, sessionId: session, timestamp: new Date().toISOString(), message };
+  const timestamp = new Date().toISOString();
+  const row = { type: role, uuid, parentUuid: last, sessionId: session, timestamp, message, ...about };
   last = uuid;
   await appendFile(transcript, `${JSON.stringify(row)}\n`);
 }
@@ -131,7 +139,17 @@ async function turn(message: string, submitted: boolean): Promise<void> {
     const reply = (await answer.json()) as Reply;
     await tellLimits(reply.limits);
     if ('say' in reply) said = reply.say;
-    else if (reply.background === true) leave(reply.run);
+    else if ('act' in reply) {
+      if (reply.act === 'job') acts.job(reply.command);
+      else if (reply.act === 'tools') await acts.tools(reply.through);
+      else if (reply.act === 'call') await acts.call(reply.tool, reply.with);
+      else {
+        // The login is full: the turn is cut, no `Stop` is run, and the prompt is back below the words.
+        await record('assistant', [], 'stop_sequence', limitRecord(reply.resetsAt));
+        draw(`● ${LIMIT_WORDS}\n\n> `);
+        return;
+      }
+    } else if (reply.background === true) leave(reply.run);
     else {
       const id = `toolu_${crypto.randomUUID().replaceAll('-', '')}`;
       await record('assistant', [{ type: 'tool_use', id, name: 'Bash', input: { command: reply.run } }], 'tool_use');

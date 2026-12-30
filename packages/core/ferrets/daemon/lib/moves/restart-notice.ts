@@ -56,8 +56,25 @@ function quietNotice(): string {
 const PICK_UP =
   'Your previous turn was interrupted mid-way: re-read the end of the conversation to see where it stopped, then continue from there.';
 
-function midTurnNotice(): string {
-  return `Ferretry restarted you mid-turn, and nothing you were running was lost. ${PICK_UP}`;
+/** The tool servers whose calls Ferretry cannot see: every one but its own. */
+const UNSEEN_CALLS: ReadonlySet<string> = new Set(['tool-server', 'configured-server']);
+
+/**
+ * A tool server works inside its own process, so a call that was under way leaves nothing to see: a turn that was at work with one of
+ * them below it is told that a call MAY have been cut, never that nothing was lost.
+ */
+const cutCall = (report: InflightReport): string =>
+  report.processes.some(entry => entry.known !== undefined && UNSEEN_CALLS.has(entry.known.kind))
+    ? ' A call to a tool server (MCP) may have been cut: look whether it was done before you make it again.'
+    : '';
+
+function midTurnNotice(report: InflightReport): string {
+  const cut = cutCall(report);
+  const opening =
+    cut === ''
+      ? 'Ferretry restarted you mid-turn, and nothing you were running was lost.'
+      : 'Ferretry restarted you mid-turn.';
+  return `${opening}${cut} ${PICK_UP}`;
 }
 
 function headline(interrupted: number): string {
@@ -121,7 +138,8 @@ function atPromptNotice(
  * nothing stopped it gets the quiet notice (auto) or nothing (interactive), as on base.
  *
  * A session that was mid-turn with nothing open ({@link InflightReport.midTurn}) is told its turn was interrupted and
- * to re-read where it stopped; that is the whole of what it needs, so no report is pointed at.
+ * to re-read where it stopped; that is the whole of what it needs, so no report is pointed at. With a tool server below it, any
+ * working turn also hears that a call to one may have been cut ({@link cutCall}).
  *
  * AN AUTO SESSION IS THE ONE EXCEPTION to "send nothing": a resume with no message makes the resume
  * domain type its default "continue the assigned task" prompt, which would restart work an idle
@@ -140,9 +158,9 @@ export function restartNotice(
   if (isBusyStatus(report.status) && !report.working)
     return atPromptNotice(report, reportPath, mode, interrupted, stopped);
   if (!isBusyStatus(report.status) || (interrupted === 0 && report.blindSpots.length === 0 && stopped.length === 0))
-    return report.midTurn ? midTurnNotice() : mode === 'auto' ? quietNotice() : undefined;
+    return report.midTurn ? midTurnNotice(report) : mode === 'auto' ? quietNotice() : undefined;
   const opening =
     interrupted === 0 && report.blindSpots.length === 0 ? 'Ferretry restarted you mid-turn.' : headline(interrupted);
   const what = stopped.length === 0 ? '' : ` ${stoppedSentence(stopped)}`;
-  return `${opening}${what} ${PICK_UP} Before re-running anything, read ${reportPath}: it lists what was running and what to check.`;
+  return `${opening}${what}${cutCall(report)} ${PICK_UP} Before re-running anything, read ${reportPath}: it lists what was running and what to check.`;
 }

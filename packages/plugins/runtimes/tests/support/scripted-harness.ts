@@ -55,6 +55,11 @@ function itemOf(reply: Reply, calls: number): Record<string, unknown> {
     const content = [{ type: 'output_text', text: reply.say, annotations: [] }];
     return { type: 'message', id: `m-${n}`, role: 'assistant', status: 'completed', content };
   }
+  // A job is a command it leaves behind; the tools server it starts by itself.
+  if ('act' in reply) {
+    if (reply.act !== 'job') throw new Error(`the scripted Codex does not do "${reply.act}"`);
+    return itemOf({ run: reply.command, background: true }, calls);
+  }
   // Codex waits this long for a command before it answers that it still runs: the most it takes, unless the test leaves it behind.
   const words = { cmd: reply.run, yield_time_ms: reply.background === true ? 300 : 30_000 };
   return {
@@ -120,6 +125,12 @@ const serveCodex = (model: ScriptedModel) => {
       calls += 1;
       const again = waitAgain(items, calls);
       const reply = again === undefined ? await model.answer(messages, called, '', ferret) : undefined;
+      // What the maker answers when the login is full: Codex ends the turn on it and writes the limit into its rollout.
+      if (reply !== undefined && 'act' in reply && reply.act === 'limit')
+        return Response.json(
+          { error: { type: 'usage_limit_reached', message: 'made up', plan_type: 'pro', resets_at: reply.resetsAt } },
+          { status: 429, headers: limitHeaders(reply.limits) },
+        );
       const item = again ?? itemOf(reply as Reply, calls);
       const response = { id: `r-${String(calls)}`, object: 'response', created_at: 1, model: 'fake-model' };
       const usage = { input_tokens: 10, output_tokens: 1, total_tokens: 11 };

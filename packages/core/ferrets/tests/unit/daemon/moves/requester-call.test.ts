@@ -8,6 +8,7 @@ import { identifyAgentJobs } from '../../../../daemon/lib/moves/agent-jobs.ts';
 import { identifyKnownProcesses } from '../../../../daemon/lib/moves/harness-provenance.ts';
 import { inventoryProcesses, type ProcRow } from '../../../../daemon/lib/moves/process-table.ts';
 import { requesterCall } from '../../../../daemon/lib/moves/requester-call.ts';
+import { claudeShell } from '../../../support/daemon/claude-shell.ts';
 
 const PIPELINE =
   "fy ferret move gustavo --agent claude-llm3 2>&1 | grep -v direnv | grep -v '\\[safe\\]' | grep -E '✖|refused'";
@@ -231,6 +232,23 @@ describe('requesterCall — what else the chain shells were doing', () => {
   ];
   const excluded = (rows: readonly ProcRow[]) =>
     requesterCall((observe(rows) as { processes: readonly ProcessInfo[] }).processes, 320);
+
+  it('should exclude it whatever Claude and the person’s hooks put before the command, in zsh and in bash', () => {
+    for (const shell of ['zsh', 'bash'] as const)
+      for (const [command, excluded] of [
+        ['cd /w && fy ferret move me', [320, 300]],
+        ['fy ferret move me; make install', []],
+        ["bash -c 'fy ferret move me\nmake install'", []],
+        ["bash -c 'fy ferret move me\nmake install' x", []],
+      ] as const) {
+        const { processes } = observe([
+          row(200, PANE, 'claude --resume x', 5000),
+          row(300, 200, claudeShell(command, shell)),
+          row(320, 300, 'fy ferret move me'),
+        ]) as { processes: readonly ProcessInfo[] };
+        should(requesterCall(processes, 320)).deepEqual([...excluded]);
+      }
+  });
 
   it('should exclude a shell that only ran the move, with a safe `cd`, `ls` or `echo` around it', () => {
     for (const payload of ['fy ferret move me', 'cd /tmp && fy ferret move me', 'echo hi; fy ferret move me --agent x'])

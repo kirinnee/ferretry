@@ -13,7 +13,7 @@ import {
   type HarnessKey,
   type PackId,
 } from '../ids.ts';
-import type { AgentJob } from '../move.ts';
+import type { AgentJob, StoppedAgentJobs } from '../move.ts';
 import type { RunnerHandle } from '../kinds.ts';
 import type { PackedConversation } from '../kinds/harness.ts';
 
@@ -392,7 +392,15 @@ export interface LifecycleApi {
    * keep a move from going ahead, read fresh from the move's own safety check. A job Ferretry keeps (`fy job`) rides the
    * move and is never listed. Empty when nothing of the agent's is in the way. Rejects when the pane cannot be read, so
    * nothing is moved on a guess (a pane that could not be observed is a rejection, never an empty list; one PROVED gone is
-   * empty). Unbound (no moves module): absent. GAP: there is no forced stop of these jobs — see PR 4135.
+   * empty). Unbound (no moves module): absent.
    */
   backgroundJobs?(ferret: FerretId): Promise<readonly AgentJob[]>;
+  /**
+   * The Warden's alone (a refusal otherwise): stops exactly the jobs {@link backgroundJobs} names, read afresh, with everything each of
+   * them started, and nothing else: never a job Ferretry keeps, a helper of the harness, a command it cannot prove to be a background
+   * job, or a process of another ferret. `stillMay` is asked once more when the jobs are known, right before the first signal: `false`
+   * stops nothing (`stopped` and `survivors` are then empty). Rejects when they cannot be read or this ferret's runner cannot end a
+   * single process; nothing was stopped then.
+   */
+  stopBackgroundJobs?(ferret: FerretId, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs>;
 }

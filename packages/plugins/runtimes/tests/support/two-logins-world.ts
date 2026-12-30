@@ -95,6 +95,8 @@ export class TwoLoginsWorld {
     try {
       const over = await OverWorld.start(tool, model, {
         ...harness.options,
+        // A job of `fy job run` counts as kept only when the daemon knows the `fy` that holds on to it.
+        daemonNamed: 'bun',
         backgroundDelaySeconds: 0,
         makerAt: `http://127.0.0.1:${String(maker.port)}`,
       });

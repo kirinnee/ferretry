@@ -18,6 +18,7 @@ import type { SessionRelaunchSettings, SessionView } from '../../protocol/sessio
 import {
   AskToStopJobsRequestSchema,
   type AgentJob,
+  type StoppedAgentJobs,
   type AskToStopJobsResult,
   type ContextDowngrade,
   type ConversionPreview,
@@ -59,7 +60,7 @@ type RouteContext = CallContext;
  * The unattended callers — the warden's failover and the quota loop — send `false` and cannot
  * choose otherwise: a loop with no human watching may not decide that work is expendable. That holds
  * for `autoMove.forceStopBackground` too: it lets the Warden stop the ferret's own background jobs
- * (`move/stop-jobs.ts`), and the move that follows is unforced, so anything else in the way still
+ * (`stopJobs`), and the move that follows is unforced, so anything else in the way still
  * refuses it.
  *
  * A MOVE IS SAME-KIND, and `harness_mismatch` is the refusal that makes that true. The CLI has
@@ -201,6 +202,8 @@ export interface SessionMoveSubsystem {
    * Advisory — the move's own gate stays the final authority; no route serves it.
    */
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
+  /** Stops exactly those jobs, read afresh, once `stillMay` says yes right before the first signal. */
+  stopJobs(sessionId: string, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs>;
 }
 
 /** The HTTP status and code each refusal answers with. */

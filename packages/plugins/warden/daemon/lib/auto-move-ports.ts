@@ -68,8 +68,11 @@ export interface WardenAutoMovePorts {
   after?(delayMs: number, action: () => void): () => void;
   /** The ferret's own background jobs that keep the move's safety check from passing. Throws when it cannot look. */
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
-  /** Stop the ferret's own jobs under its own pane, and nothing else. */
-  stopJobs(sessionId: string): Promise<StoppedAgentJobs>;
+  /**
+   * Stop the jobs {@link blockingJobs} names, read afresh, and nothing else. `stillMay` is asked right before the first signal: `false`
+   * stops nothing. Throws when this ferret's jobs cannot be stopped at all (nothing was stopped then).
+   */
+  stopJobs(sessionId: string, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs>;
   /**
    * Whether this wiring can stop the ferret's jobs at all; absent means it can. Answering `false` makes the owner's
    * `forceStopBackground` inert: the move is held for the jobs exactly as when stopping is not allowed, and
@@ -252,8 +255,3 @@ export interface Considered {
   /** A working ferret had begun its next step when its pane was about to go: nothing was touched, its next break is tried. */
   readonly breakPassed?: true;
 }
-
-/** The wiring's `stopJobs` until forced stopping is built (declared GAP): it says so and stops nothing. `stopsJobs` is false, so the mover never reaches it. */
-export const stopJobsNotBuilt = async (): Promise<StoppedAgentJobs> => {
-  throw new Error('Stopping a ferret\u2019s background jobs is not built (GAP(warden))');
-};

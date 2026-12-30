@@ -22,7 +22,6 @@ import { wardenAsks } from '../support/asks.ts';
 import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import { FactsUnavailableError } from '../../daemon/lib/facts-unavailable.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
-import { stopJobsNotBuilt } from '../../daemon/lib/auto-move-ports.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
 import type { ApprovedWaitsFile } from '../../contract/approved-waits.ts';
 
@@ -59,8 +58,8 @@ const fleetFacts = facts({
 const job: AgentJob = { pid: 4242, command: 'bun run dev' };
 
 describe('investigation refusal wording', () => {
-  it('should retain the investigation trigger for approved job, survivor and preflight refusals', async () => {
-    for (const refusal of ['jobs', 'survivors', 'preflight']) {
+  it('should retain the investigation trigger for approved job and preflight refusals', async () => {
+    for (const refusal of ['jobs', 'preflight']) {
       const { service, recorded } = subject({
         // The owner holds the open approval this approve answers.
         approvals: () => ({
@@ -74,14 +73,13 @@ describe('investigation refusal wording', () => {
           },
         }),
         jobs: () => (refusal === 'preflight' ? [] : [job]),
-        stop: () => ({ stopped: [], survivors: [job] }),
         move: () => {
           throw new Error('preflight refused');
         },
       });
       await service.approve(
         { sessionId: 's1', from: 'claude-a-wrapper', to: 'claude-b-wrapper', trigger: 'verdict', episode: 'v1' },
-        config({ forceStopBackground: refusal === 'survivors' }),
+        config(),
         NOW,
         'A1',
       );
@@ -188,6 +186,8 @@ function subject(
     ) => string | undefined;
     readonly jobs?: () => readonly AgentJob[];
     readonly stop?: () => StoppedAgentJobs;
+    /** Runs when the jobs are known and before the Warden is asked whether they may still be stopped. */
+    readonly beforeStop?: () => void;
     /** Whether the wiring can stop jobs at all; left out, the port does not say (it can). */
     readonly stopsJobs?: boolean;
     readonly move?: () => Promise<void> | void;
@@ -300,7 +300,9 @@ function subject(
     ownerHold: async (_sessionId, kind) => options.holdFor?.(kind) ?? options.holdNow?.() ?? options.hold,
     blockingJobs: async () => options.jobs?.() ?? [],
     ...(options.stopsJobs === undefined ? {} : { stopsJobs: () => options.stopsJobs === true }),
-    stopJobs: async sessionId => {
+    stopJobs: async (sessionId, stillMay) => {
+      options.beforeStop?.();
+      if (!(await stillMay())) return { stopped: [], survivors: [] };
       recorded.stoppedFor.push(sessionId);
       return options.stop?.() ?? { stopped: [job], survivors: [] };
     },
@@ -817,82 +819,23 @@ describe('WardenAutoMoveService.run', () => {
     should(outcome).not.have.property('refused');
   });
 
-  it('should hold for the jobs, naming them and stopping nothing, when force-stop is on but the wiring cannot stop jobs (GAP)', async () => {
-    // Arrange
-    const { recorded, sweep, approve } = subject({ jobs: () => [job], stopsJobs: false });
-    const settings = config({ forceStopBackground: true });
-    await sweep(NOW, settings);
+  it('should stop no job for a move the owner approved, whatever the settings and the wiring allow, naming them', async () => {
+    for (const stopsJobs of [true, false]) {
+      // Arrange
+      const { recorded, sweep, approve } = subject({ jobs: () => [job], stopsJobs });
+      const settings = config({ forceStopBackground: true });
+      await sweep(NOW, settings);
 
-    // Act
-    const outcome = await approve(settings);
+      // Act
+      const outcome = await approve(settings);
 
-    // Assert: held exactly as when stopping is not allowed.
-    should(recorded.stoppedFor).deepEqual([]);
-    should(recorded.moves).deepEqual([]);
-    should((outcome as { refused: string }).refused).match(
-      /its background jobs are still running \(pid 4242 \(bun\)\)\. The Warden does not stop a ferret's background jobs yet\. Approve it again once they have ended\./,
-    );
-  });
-
-  it('should stop the jobs when the wiring says it can, with force-stop on', async () => {
-    // Arrange
-    const { recorded, sweep, approve } = subject({ jobs: () => [job], stopsJobs: true });
-    const settings = config({ forceStopBackground: true });
-    await sweep(NOW, settings);
-
-    // Act
-    const outcome = await approve(settings);
-
-    // Assert
-    should(outcome).equal('moved');
-    should(recorded.stoppedFor).deepEqual(['s1']);
-  });
-
-  it('should stop the ferret’s own jobs itself when force-stop is on, then move it WITHOUT forcing the safety check', async () => {
-    // Arrange
-    const { recorded, sweep, approve } = subject({ jobs: () => [job] });
-    const settings = config({ forceStopBackground: true });
-    const proposed = await sweep(NOW, settings);
-
-    // Act
-    const outcome = await approve(settings);
-
-    // Assert: nothing was stopped when the move was only proposed.
-    should(proposed.actions.map(action => action.outcome)).deepEqual(['held']);
-    should(outcome).equal('moved');
-    should(recorded.stoppedFor).deepEqual(['s1']);
-    should(recorded.moves).deepEqual([
-      {
-        sessionId: 's1',
-        agent: 'claude-b-wrapper',
-        note: moveNote('claude-a-wrapper', 'claude-b-wrapper', 'claude-a-wrapper hit its usage limit', [job]),
-      },
-    ]);
-    should(recorded.events.map(event => event.type)).deepEqual(['warden.auto_move_stopped_jobs', 'warden.auto_moved']);
-    should(recorded.events[0]?.data).deepEqual({ stopped: [{ pid: 4242, program: 'bun' }], survivors: [] });
-  });
-
-  it('should stop nothing under a card that was opened while the jobs were being read, even with force-stop on', async () => {
-    // Arrange: nothing open when the approval is read; a card by the time the jobs are back.
-    let open = false;
-    const { recorded, sweep, approve } = subject({
-      holdNow: () => (open ? 'it has an input card open' : undefined),
-      jobs: () => {
-        open = true;
-        return [job];
-      },
-    });
-    const settings = config({ forceStopBackground: true });
-    await sweep(NOW, settings);
-    open = false;
-
-    // Act
-    const outcome = await approve(settings);
-
-    // Assert
-    should(recorded.stoppedFor).deepEqual([]);
-    should(recorded.moves).deepEqual([]);
-    should((outcome as { refused: string }).refused).containEql('it has an input card open');
+      // Assert
+      should(recorded.stoppedFor).deepEqual([]);
+      should(recorded.moves).deepEqual([]);
+      should((outcome as { refused: string }).refused).match(
+        /its background jobs are still running \(pid 4242 \(bun\)\)\. A move you approve stops no job\. Approve it again once they have ended\./,
+      );
+    }
   });
 
   it('should stop nothing and force nothing when force-stop is on but no job is in the way, and stay put on a refusal', async () => {
@@ -912,24 +855,6 @@ describe('WardenAutoMoveService.run', () => {
     // Assert
     should(recorded.stoppedFor).deepEqual([]);
     should((outcome as { refused: string }).refused).match(/did not take: the pane could not be inspected/);
-  });
-
-  it('should not move a ferret whose jobs survived being stopped', async () => {
-    // Arrange
-    const { recorded, sweep, approve } = subject({
-      jobs: () => [job],
-      stop: () => ({ stopped: [], survivors: [job] }),
-    });
-    const settings = config({ forceStopBackground: true });
-    await sweep(NOW, settings);
-
-    // Act
-    const outcome = await approve(settings);
-
-    // Assert
-    should(recorded.moves).deepEqual([]);
-    should((outcome as { refused: string }).refused).match(/still running after the Warden stopped them: pid 4242/);
-    should(recorded.notices).have.length(1);
   });
 
   it('should refuse an approval, in words, when something throws while it is being made', async () => {
@@ -1132,36 +1057,6 @@ describe('WardenAutoMoveService when a provider is down', () => {
       },
     });
     should((await sweep()).actions.map(action => action.outcome)).deepEqual(['held']);
-  });
-});
-
-describe('WardenAutoMoveService: what the owner’s words carry about a job', () => {
-  it('should name a job by pid and program only to the owner, and tell the ferret its whole command', async () => {
-    // Arrange: a command line carrying a credential no vault knows.
-    const secret: AgentJob = { pid: 77, command: "/usr/bin/curl -H 'Authorization: Bearer sk-live-123' https://x" };
-    const refused = subject({ jobs: () => [secret] });
-    const forced = subject({ jobs: () => [secret], stop: () => ({ stopped: [secret], survivors: [] }) });
-    const settings = config({ forceStopBackground: true });
-
-    // Act
-    const proposed = await refused.sweep();
-    const stayedPut = await refused.approve();
-    await forced.sweep(NOW, settings);
-    const moved = await forced.approve(settings);
-
-    // Assert
-    should(moved).equal('moved');
-    const ownerFacing = JSON.stringify([
-      proposed.actions,
-      stayedPut,
-      refused.recorded.notices,
-      forced.recorded.notices,
-      refused.recorded.events,
-      forced.recorded.events,
-    ]);
-    should(ownerFacing).not.containEql('sk-live-123');
-    should(ownerFacing).containEql('pid 77 (curl)');
-    should(String(forced.recorded.moves[0]?.note)).containEql('sk-live-123');
   });
 });
 
@@ -3320,10 +3215,14 @@ describe('effort eligibility and recoverable move refusals', () => {
 
   it('pauses an approved retry before touching jobs, then retries that same approval', async () => {
     let attempts = 0;
+    let read = 0;
     const settings = config({ forceStopBackground: true });
     const it_ = subject({
       facts: async () => eligible(false),
-      jobs: () => [job],
+      jobs: () => {
+        read += 1;
+        return [];
+      },
       move: () => {
         if (++attempts === 1)
           throw new MovePreflightRefusal({ code: 'keep_changed', reason: 'pane changed after the gate' });
@@ -3331,10 +3230,10 @@ describe('effort eligibility and recoverable move refusals', () => {
     });
     await it_.sweep(NOW, settings);
     should(await it_.approve(settings, NOW)).have.property('refused');
-    should(it_.recorded.stoppedFor).have.length(1);
+    const before = read;
     should(await it_.approve(settings, NOW + 1)).have.property('refused');
     should(attempts).equal(1);
-    should(it_.recorded.stoppedFor).have.length(1);
+    should(read).equal(before);
     should(await it_.approve(settings, NOW + 10 * MINUTE)).equal('moved');
     should(attempts).equal(2);
   });
@@ -3344,7 +3243,6 @@ describe('effort eligibility and recoverable move refusals', () => {
     const settings = config({ forceStopBackground: true });
     const it_ = subject({
       facts: async () => eligible(false),
-      jobs: () => [job],
       move: () => {
         if (++attempts === 1)
           throw new MovePreflightRefusal({ code: 'unusable', reason: 'its documents cannot be read' });
@@ -3356,7 +3254,6 @@ describe('effort eligibility and recoverable move refusals', () => {
     await it_.sweep(NOW + 1, settings, [limited('s1', 'idle')]);
     should(await it_.approve(settings, NOW + 2)).have.property('refused');
     should(attempts).equal(1);
-    should(it_.recorded.stoppedFor).have.length(1);
     should(await it_.approve(settings, NOW + 10 * MINUTE)).equal('moved');
   });
 
@@ -3987,21 +3884,8 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
   });
 });
 
-describe('the wiring of forced job stopping, until it is built', () => {
-  it('should refuse with its own words and signal nothing, so no process is ever touched', async () => {
-    // Act / Assert
-    await stopJobsNotBuilt().then(
-      () => should.fail('it must not stop anything', undefined),
-      (error: unknown) => should((error as Error).message).containEql('not built'),
-    );
-  });
-});
-
-/**
- * `autoMove.forceStopBackground: true` in warden.yaml stops nothing today: the wiring's `stopsJobs` is false (050-moves.feature.ts). The same limited
- * ferret with a blocking background job is refused the same way, with no move and no stop, with the setting on or off.
- */
-describe('autoMove.forceStopBackground changes nothing while the wiring cannot stop jobs', () => {
+/** What an older Ferrets leaves: it stops no job, and an approved move stops none anyway. */
+describe('autoMove.forceStopBackground changes nothing for an approved move', () => {
   it('should hold for the jobs the same way, stopping nothing, with force-stop on or off', async () => {
     const run = async (forceStopBackground: boolean) => {
       const { recorded, sweep, approve } = subject({ jobs: () => [job], stopsJobs: false });
@@ -4070,7 +3954,7 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
     should(recorded.leads).deepEqual([]);
     should(recorded.proposed).deepEqual([]);
     should(first.actions).have.length(1);
-    should(first.actions[0]?.detail).containEql('waits up to 10 minutes').and.containEql('pid 4242 (bun)');
+    should(first.actions[0]?.detail).containEql('waits up to 5 minutes').and.containEql('pid 4242 (bun)');
     should(first.actions[0]?.outcome).equal('held');
     should(ledger().sessions.s1?.asked).deepEqual({
       at: '2026-11-01T12:00:00.000Z',
@@ -4084,19 +3968,19 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
     const { recorded, sweep } = world(running);
     await sweep(NOW, config());
 
-    const inside = await sweep(at(9), config());
+    const inside = await sweep(at(4), config());
     should(inside.actions).deepEqual([]);
     should(recorded.leads).deepEqual([]);
 
-    const over = await sweep(at(10), config());
+    const over = await sweep(at(5), config());
     should(over.actions).have.length(1);
     should(over.actions[0]?.detail)
       .containEql('still running (')
-      .and.containEql('after waiting 10 minutes')
-      .and.containEql('does not stop a ferret');
+      .and.containEql('after waiting 5 minutes')
+      .and.containEql('cannot be stopped one by one');
     should(recorded.leads).have.length(1);
     should(recorded.leads[0]?.cause).containEql({
-      why: { code: 'jobs', jobs: 'pid 4242 (bun)', waitedMinutes: 10 },
+      why: { code: 'jobs', jobs: 'pid 4242 (bun)', waitedMinutes: 5 },
     });
 
     // A later sweep tells the lead's outbox the same cause under the same key, which the outbox keeps once.
@@ -4147,23 +4031,242 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
     should(recorded.leads).have.length(1);
   });
 
-  it('should wait the same with force-stop on, and still stop nothing after it', async () => {
-    const run = async (forceStopBackground: boolean) => {
-      const running = { current: [job] };
-      const { recorded, sweep } = world(running);
-      const settings = config({ forceStopBackground });
-      const timeline = [await sweep(NOW, settings), await sweep(at(9), settings), await sweep(at(10), settings)];
-      return {
-        details: timeline.map(result => result.actions.map(action => action.detail)),
-        moves: recorded.moves,
-        stopped: recorded.stoppedFor,
-        leads: recorded.leads.length,
-      };
-    };
-    const off = await run(false);
-    should(off.leads).equal(1);
-    should(off.stopped).deepEqual([]);
-    should(await run(true)).deepEqual(off);
+  it('should say after the wait that warden.yaml keeps the jobs, stopping nothing, when the owner wrote false', async () => {
+    const running = { current: [job] };
+    const { recorded, sweep } = subject({ facts: async () => allowedFacts, jobs: () => running.current });
+    const settings = config({ forceStopBackground: false });
+
+    const waits = await sweep(NOW, settings);
+    const over = await sweep(at(5), settings);
+
+    should(waits.actions[0]?.detail).not.containEql('it stops them');
+    should(over.actions[0]?.detail).containEql('warden.yaml does not let the Warden stop them');
+    should(recorded.stoppedFor).deepEqual([]);
+    should(recorded.moves).deepEqual([]);
+    should(recorded.leads).have.length(1);
+  });
+
+  describe('and then stops them', () => {
+    /** A ferret between two marked logins whose job does not end by itself; `stop` really ends it. */
+    const stubborn = (
+      options: Parameters<typeof subject>[0] = {},
+      running = { current: [job] as readonly AgentJob[] },
+    ) =>
+      subject({
+        facts: async () => allowedFacts,
+        jobs: () => running.current,
+        stop: () => {
+          const stopped = running.current;
+          running.current = [];
+          return { stopped, survivors: [] };
+        },
+        ...options,
+      });
+
+    it('should stop them after 5 minutes and not a moment before, move it unforced, and tell the ferret, its lead and Recent actions', async () => {
+      const { recorded, ledger, sweep } = stubborn();
+      const first = await sweep(NOW, config());
+      should(first.actions[0]?.detail).containEql('If they do not, it stops them and moves it.');
+      await sweep(at(4.9), config());
+      should(recorded.stoppedFor).deepEqual([]);
+
+      const over = await sweep(at(5), config());
+
+      should(recorded.stoppedFor).deepEqual(['s1']);
+      should(recorded.moves).deepEqual([
+        {
+          sessionId: 's1',
+          agent: 'claude-b-wrapper',
+          note: moveNote('claude-a-wrapper', 'claude-b-wrapper', 'claude-a-wrapper hit its usage limit', [job]),
+        },
+      ]);
+      should(String(recorded.moves[0]?.note)).containEql(`fy job run --name bun -- '${job.command}'`);
+      should(over.actions.at(-1)?.detail)
+        .containEql('Moved it from claude-a-wrapper to claude-b-wrapper')
+        .and.containEql('Stopped its background jobs first: pid 4242 (bun).');
+      should(recorded.leads.map(request => request.cause)).deepEqual([
+        {
+          kind: 'moved',
+          from: 'claude-a-wrapper',
+          to: 'claude-b-wrapper',
+          because: 'claude-a-wrapper hit its usage limit',
+          jobs: 'pid 4242 (bun)',
+        },
+      ]);
+      should(recorded.leads[0]?.leadOnly).be.true();
+      should(recorded.events.map(event => event.type)).deepEqual([
+        'warden.auto_move_stopped_jobs',
+        'warden.auto_moved',
+      ]);
+      should(ledger().sessions.s1?.stoppedJobs).be.undefined();
+    });
+
+    it('should give the whole command to the ferret alone, masked, and never to the owner or the lead', async () => {
+      const secret: AgentJob = { pid: 77, command: '/usr/bin/feeder --key made-up-word --watch' };
+      const { recorded, sweep } = stubborn(
+        { mask: async text => text.replaceAll('made-up-word', '****') },
+        { current: [secret] },
+      );
+      const results = [await sweep(NOW, config()), await sweep(at(5), config())];
+
+      should(String(recorded.moves[0]?.note))
+        .containEql("--key **** --watch' (a secret in it is not shown")
+        .and.not.containEql('made-up-word');
+      const others = JSON.stringify([results, recorded.leads, recorded.notices, recorded.events]);
+      should(others).containEql('pid 77 (feeder)').and.not.containEql('--key');
+    });
+
+    it.each([
+      ['stopped', true],
+      ['not ended by the stop', false],
+    ])('should show nobody a value that stands before the program, which no vault knows: %s', async (_name, ends) => {
+      const secret: AgentJob = { pid: 78, command: 'cd /w && KEY=made-up-word /usr/bin/feeder --watch' };
+      const { recorded, ledger, sweep } = stubborn(ends ? {} : { stop: () => ({ stopped: [], survivors: [secret] }) }, {
+        current: [secret],
+      });
+      const results = [await sweep(NOW, config()), await sweep(at(5), config())];
+
+      const { leads, notices, events, journal, proposed } = recorded;
+      const others = JSON.stringify([results, leads, notices, events, journal, proposed, ledger()]);
+      should(others).containEql('pid 78 (feeder)').and.not.containEql('made-up-word');
+      // The ferret wrote it itself, and starts it again with it.
+      if (ends)
+        should(String(recorded.moves[0]?.note)).containEql("fy job run --name feeder -- 'cd /w && KEY=made-up-word");
+    });
+
+    it('should stop nothing when a check of the move says no: every check comes before the first stop', async () => {
+      // The target fills up during the wait: at the last look no login can take the ferret.
+      let full = false;
+      const { recorded, sweep } = stubborn({
+        facts: async () =>
+          full
+            ? facts({
+                runtimes: [runtime('claude-a'), runtime('claude-b')],
+                credentials: ['claude-a-login', 'claude-b-login'].map(id =>
+                  credential(id, { allowAutoMove: true, usage: { fiveHour: { usedPercent: 100 }, weekly: {} } }),
+                ),
+                tools: [tool('claude', true)],
+              })
+            : allowedFacts,
+      });
+      await sweep(NOW, config());
+      full = true;
+
+      await sweep(at(5), config());
+
+      should(recorded.stoppedFor).deepEqual([]);
+      should(recorded.moves).deepEqual([]);
+    });
+
+    it('should stop nothing under something the owner opened, also when it opens right before the first signal', async () => {
+      let open = false;
+      const { recorded, sweep } = stubborn({
+        holdNow: () => (open ? 'it has an input card open' : undefined),
+        beforeStop: () => {
+          open = true;
+        },
+      });
+      await sweep(NOW, config());
+
+      const over = await sweep(at(5), config());
+
+      should(recorded.stoppedFor).deepEqual([]);
+      should(recorded.moves).deepEqual([]);
+      should(JSON.stringify(over.actions)).containEql('it has an input card open');
+    });
+
+    it('should leave it where it is, and say so to the owner and the lead, when a job survives', async () => {
+      const { recorded, sweep } = stubborn({ stop: () => ({ stopped: [], survivors: [job] }) });
+      await sweep(NOW, config());
+
+      const over = await sweep(at(5), config());
+
+      should(recorded.moves).deepEqual([]);
+      should(over.actions[0]?.detail).match(/still running after the Warden stopped them: pid 4242/u);
+      should(recorded.notices).have.length(1);
+    });
+
+    it('should owe the ferret the job that ended while another survives: it stays, and hears of that one when it goes on', async () => {
+      const other: AgentJob = { pid: 4343, command: '/usr/bin/feeder --watch' };
+      const running = { current: [job, other] as readonly AgentJob[] };
+      const { recorded, ledger, sweepAt } = stubborn(
+        {
+          stop: () => {
+            running.current = [other];
+            return { stopped: [job], survivors: [other] };
+          },
+        },
+        running,
+      );
+      await sweepAt(at(60));
+
+      const half = await sweepAt(at(60), at(5));
+
+      should(recorded.moves).deepEqual([]);
+      should(half.actions[0]?.detail).match(/still running after the Warden stopped them: pid 4343/u);
+      should(ledger().sessions.s1?.stoppedJobs).deepEqual([{ pid: 4242, command: job.command }]);
+
+      await sweepAt(at(60), at(61));
+
+      should(recorded.resumeNotes).have.length(1);
+      should(recorded.resumeNotes[0]).containEql(job.command).and.not.containEql(other.command);
+      should(ledger().sessions.s1?.stoppedJobs).be.undefined();
+    });
+
+    it('should hold for the jobs, and look again later, when they could not be stopped at all', async () => {
+      const { recorded, ledger, sweep } = stubborn({
+        stop: () => {
+          throw new Error('its runner cannot end a single process');
+        },
+      });
+      await sweep(NOW, config());
+
+      const over = await sweep(at(5), config());
+
+      should(over.actions[0]?.detail).containEql('could not be stopped: its runner cannot end a single process');
+      should(recorded.moves).deepEqual([]);
+      should(recorded.notices).deepEqual([]);
+      should(ledger().sessions.s1?.stoppedJobs).be.undefined();
+    });
+
+    it('should still tell the ferret, with the next move, of jobs it stopped for a move that was then refused', async () => {
+      let attempts = 0;
+      const { recorded, ledger, sweep } = stubborn({
+        move: () => {
+          attempts += 1;
+          if (attempts === 1)
+            throw new MovePreflightRefusal({ code: 'unusable', reason: 'its documents cannot be read' });
+        },
+      });
+      await sweep(NOW, config());
+      await sweep(at(5), config());
+      should(recorded.moves).deepEqual([]);
+      should(ledger().sessions.s1?.stoppedJobs).deepEqual([{ pid: 4242, command: job.command }]);
+
+      await sweep(at(30), config());
+
+      should(recorded.stoppedFor).have.length(1);
+      should(String(recorded.moves[0]?.note)).containEql('fy job run --name bun');
+      should(ledger().sessions.s1?.stoppedJobs).be.undefined();
+    });
+
+    it('should tell the ferret when it goes on at the reset instead, and only once', async () => {
+      const { recorded, ledger, sweepAt } = stubborn({
+        move: () => {
+          throw new MovePreflightRefusal({ code: 'unusable', reason: 'its documents cannot be read' });
+        },
+      });
+      await sweepAt(at(60));
+      await sweepAt(at(60), at(5));
+      should(ledger().sessions.s1?.stoppedJobs).have.length(1);
+
+      await sweepAt(at(60), at(61));
+      await sweepAt(at(60), at(62));
+
+      should(recorded.resumeNotes).have.length(1);
+      should(recorded.resumeNotes[0]).containEql('the move did not happen').and.containEql('fy job run --name bun');
+      should(ledger().sessions.s1?.stoppedJobs).be.undefined();
+    });
   });
 
   it('should not wait when its jobs could not be read, and not wait for jobs that are not there', async () => {

@@ -130,9 +130,9 @@ export const autoMoveSummary = (config: WardenConfig): string => {
     errors.movesPerHour === undefined
       ? `at most ${moving.maxMovesPerHour === 1 ? 'once' : `${moving.maxMovesPerHour} times`} an hour`
       : '(fix) times an hour';
-  // The forced stop is not built (a declared GAP): the summary never promises it. The wait is real, for a move the Warden makes by itself.
+  // The wait is for a move the Warden makes by itself; one the owner approved waits for the jobs and stops none.
   const waits = errors.moveWaitMinutes === undefined ? `${moving.waitMinutes} minutes` : '(fix) minutes';
-  const jobs = `Its background jobs are not stopped by the Warden yet: it waits ${waits} for them to end by itself, then names them and does not move the ferret while background jobs that block the move are running.`;
+  const jobs = `It waits ${waits} for its background jobs to end by itself, then ${moving.forceStopBackground ? 'stops them, moves it and tells it how to start them again' : 'names them and does not move the ferret while they run'}.`;
   return ` When ${when}, a ferret is moved to ${where} — same chat, same task — ${often}. ${jobs}`;
 };
 

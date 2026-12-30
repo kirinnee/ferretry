@@ -55,6 +55,14 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       ? undefined
       : await runner.identify(record.handle as RunnerHandle, id as unknown as FerretId);
   };
+  /** Ending single processes, where the ferret's own runner can: always named with the ferret, so a stale handle reaches nobody else. */
+  const ending = (id: SessionId): Pick<MovePane, 'end'> => {
+    const ferret = id as unknown as FerretId;
+    const handle = registry.get(ferret)?.handle;
+    const runner = runnerOf(ferret);
+    if (handle === undefined || runner?.endDescendants === undefined) return {};
+    return { end: async targets => (await runner.endDescendants?.(handle as RunnerHandle, targets, ferret)) ?? [] };
+  };
   const pane = (id: SessionId): MovePane => ({
     identify: async () => await identify(id),
     screen: async () => {
@@ -64,6 +72,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       if (runner?.lastScreen === undefined) throw new Error('the runner cannot read the pane');
       return await runner.lastScreen(record.handle as RunnerHandle, id as unknown as FerretId);
     },
+    ...ending(id),
   });
   // What Runtimes answers a move, bounded on the kernel clock as a start's own resolution is: an answer that never settles
   // must not hold the ferret's move lock. A late answer is dropped; the move then says it could not check.
