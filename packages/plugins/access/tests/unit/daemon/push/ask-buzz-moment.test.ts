@@ -35,6 +35,8 @@ describe('which asks buzz the phone by themselves', () => {
     expect(askBuzzKind(ask({ type: 'agenda', urgency: 2 }))).toBe('notice');
     expect(askBuzzKind(ask({ type: 'agenda', urgency: 1 }))).toBeUndefined();
     expect(askBuzzKind(ask({ type: 'agenda', urgency: 3, raisedBy: 'agent', from: 'f1' }))).toBeUndefined();
+    // A Request weighs as much; it has its own ways to the phone.
+    for (const urgency of [2, 3]) expect(askBuzzKind(ask({ type: 'agenda', urgency, request: 'own' }))).toBeUndefined();
   });
 
   test('an ordinary ask, a closed one, a snoozed one and one resting on its ferret never do', () => {

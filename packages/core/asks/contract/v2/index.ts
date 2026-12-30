@@ -94,6 +94,7 @@ export {
   REQUEST_PUSH_KIND,
   REQUEST_PUSH_TITLE,
   requestBuzzWords,
+  ringsAsNotice,
   type BuzzWords,
 } from './buzz-words.ts';
 export { AGENDA_PUSH_TITLE_LENGTH, AgendaIdSchema, MAX_AGENDA_SUBJECT_LENGTH } from '../snapshot/agenda.ts';

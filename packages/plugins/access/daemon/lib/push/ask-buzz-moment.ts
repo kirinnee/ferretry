@@ -7,14 +7,25 @@ import {
   buzzBody,
   buzzTitle,
   isRequestAsk,
-  NOTICE_BUZZ_URGENCY,
   requestBuzzWords,
+  ringsAsNotice,
 } from '@ferretry/core-asks/contract/v2';
 
-/** An ask as the buzz reads it: the full ask Asks keeps (v2 has no `blocking` flag; see {@link NOTICE_BUZZ_URGENCY}). */
+/** An ask as the buzz reads it: the full ask Asks keeps (v2 has no `blocking` flag; see {@link ringsAsNotice}). */
 export type BuzzableAsk = Pick<
   AskFull,
-  'id' | 'type' | 'state' | 'waiting' | 'title' | 'urgency' | 'about' | 'raisedBy' | 'from' | 'raiseKey' | 'raiser'
+  | 'id'
+  | 'type'
+  | 'state'
+  | 'waiting'
+  | 'title'
+  | 'urgency'
+  | 'about'
+  | 'raisedBy'
+  | 'from'
+  | 'raiseKey'
+  | 'raiser'
+  | 'request'
 > & { readonly decision?: BuzzDecision | undefined };
 
 /** An item in which the owner decides about a task (Asks' `decisionOf`), and where its buttons stand now. */
@@ -45,9 +56,7 @@ const isCardAsk = (ask: Pick<BuzzableAsk, 'about' | 'raisedBy'>): boolean =>
 export function askBuzzKind(ask: BuzzableAsk): AskBuzzKind | undefined {
   if (ask.state !== 'open' || ask.waiting !== 'owner') return undefined;
   if (isCardAsk(ask) || ask.decision !== undefined) return 'card-ask';
-  // A line the program itself puts up on the Agenda is a notice too: it rings only where it was raised as one that shall.
-  const tells = ask.type === 'notice' || (ask.type === 'agenda' && ask.raisedBy === 'daemon');
-  if (tells && ask.urgency >= NOTICE_BUZZ_URGENCY) return 'notice';
+  if (ringsAsNotice(ask)) return 'notice';
   return undefined;
 }
 
