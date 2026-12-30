@@ -612,7 +612,15 @@ export const isFerretryNoticeSend = (record: LedgerSendRecord): boolean =>
 /**
  * What the document of a send handed over through a FILE holds, or `undefined` for a send typed into the
  * agent directly. The send's stored message is exactly what the daemon wrote there, so the bubble can
- * draw the document's message — and name its files — before the document is ever read.
+ * draw the document's message — and name its files — before the document is ever read. A row whose pointer names this very
+ * send says it went through a file sooner than the ledger's next read does: without that the row had no words for a frame or two.
  */
-export const handedOverDraft = (record: LedgerSendRecord): ReturnType<typeof parseMessageAttachments> | undefined =>
-  record.path === 'turn-file' || record.path === 'native-file' ? parseMessageAttachments(record.message) : undefined;
+export const handedOverDraft = (
+  record: LedgerSendRecord,
+  pointer?: HandoffPointer,
+): ReturnType<typeof parseMessageAttachments> | undefined =>
+  record.path === 'turn-file' ||
+  record.path === 'native-file' ||
+  (pointer?.kind === 'queued' && pointer.sendId === record.sendId)
+    ? parseMessageAttachments(record.message)
+    : undefined;
