@@ -8,6 +8,7 @@ import type { KernelPorts } from '@ferretry/kernel/contract';
 import { DesignsDbFile } from '../contract/designs-db.ts';
 import { type DesignPage, formatTaskRef, MAX_HELD_LINE, type Task, type TaskId } from '../contract/index.ts';
 import type { LeadsAbove } from './adapters/asks.ts';
+import type { BoardDoor } from './board-door.ts';
 import { AsksDesignAsks } from './adapters/design-asks.ts';
 import { SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW } from './adapters/spec-asks.ts';
 import { SqliteDesignStore } from './adapters/store/design-store.ts';
@@ -49,10 +50,9 @@ export interface DesignWiringPorts {
   readonly host: WorkHost;
   readonly spec: Pick<SpecService, 'judgeDesign' | 'topicFor'>;
   readonly work: Pick<WorkService, 'move' | 'discoveryHolds'>;
-  readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'>;
-  /** The leads above a ferret: the question for a yes may be seen on their items too. */
-  readonly above?: LeadsAbove;
-  /** Whether a ferret can have an item now (the Agenda is on); with it off the question stands alone. */
+  readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'>;
+  readonly door: Pick<BoardDoor, 'raise'>;
+  /** Whether a ferret can have an item now (the Agenda is on); with it off only the task's page has the question. */
   readonly items?: () => boolean;
   readonly tell: TellLead | undefined;
   readonly lines: Pick<LeadLines, 'judge'>;
@@ -205,7 +205,7 @@ export function designWiring(wiring: DesignWiringPorts) {
         await wiring.spec.judgeDesign(task, textsOf(pages, text), newDecisions),
       topicFor: async (task, caller) => await wiring.spec.topicFor(task, caller),
     },
-    asks: new AsksDesignAsks(wiring.asks, wiring.above, wiring.items),
+    asks: new AsksDesignAsks(wiring.asks, wiring.door, wiring.items),
     move: async (task: Task, to, caller: BoardCaller, requestId) => {
       await wiring.work.move(
         task.id,
