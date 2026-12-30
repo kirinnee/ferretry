@@ -110,8 +110,9 @@ const SAMPLER = `(() => {
         pointer: /Read the (queued message )?file/.test(text),
         state: (el.querySelector('[data-handoff-state]') || {getAttribute: () => ''}).getAttribute('data-handoff-state') || '',
         picked: (text.match(/Picked/g) || []).length,
-        foot: (text.match(/Sending|Queued|Held|Delivered|Replied|Not delivered/) || [''])[0],
+        foot: (text.match(/Sending|Queued|Held|Delivered|Replied|Not delivered/) || [''])[0] + '/' + [...el.querySelectorAll('[class*="receipt"]')].map(r => (r.getAttribute('aria-label') || r.getAttribute('data-receipt') || r.className)).join('+').slice(0, 60),
         title: (text.match(/Plan the (free|work) garden/) || [''])[0],
+        head: text.slice(0, 40),
       };
     });
     const key = JSON.stringify(rows);
@@ -198,6 +199,7 @@ interface Row {
   picked: number;
   foot: string;
   title: string;
+  head: string;
 }
 interface Sample {
   t: number;
@@ -211,16 +213,14 @@ const samples = async (): Promise<{ pressed: number; log: Sample[] }> =>
 
 /** What the sampled life of one press must show, and the line that says so. */
 const judge = (label: string, title: string, log: Sample[], pressed: number, mustEnd: (last: Row) => boolean): Row => {
-  const mine = log
-    .map(sample => ({ t: sample.t, rows: sample.rows.filter(row => row.title === title || row.card || row.pointer) }))
-    .filter(sample => sample.t >= pressed);
+  const mine = log.map(sample => ({ t: sample.t, rows: sample.rows })).filter(sample => sample.t >= pressed);
   const sequence = mine.map(
     sample =>
       `+${sample.t - pressed}ms ` +
       sample.rows
         .map(
           row =>
-            `[${row.row || '-'} ${row.card ? 'card' : 'nocard'}${row.pointer ? ' POINTER' : ''} p${row.picked} ${row.foot || '-'} ${row.state || '-'}]`,
+            `[${row.title.slice(9, 13) || row.head.slice(0, 12)} ${row.row || '-'} ${row.card ? 'card' : 'nocard'}${row.pointer ? ' POINTER' : ''} p${row.picked} ${row.foot || '-'} ${row.state || '-'}]`,
         )
         .join(' '),
   );
@@ -296,6 +296,7 @@ describe('a long form answered in the page, from the press to read', () => {
       .waitForFunction(() => /Queued/u.test(document.body.innerText), null, { timeout: 60_000 })
       .catch(() => undefined);
     await sleep(2_000);
+    console.log(`STAND-IN FOLDER: ${JSON.stringify(await readdir(await standInDir()))}`);
     console.log(`QUEUED FILES while at work: ${JSON.stringify(await queuedFiles())}`);
     console.log(`TYPED while at work: ${JSON.stringify((await typedLines()).map(line => line.slice(0, 110)))}`);
     await pictures('long-press-queued');
