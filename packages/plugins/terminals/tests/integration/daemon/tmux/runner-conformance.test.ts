@@ -142,6 +142,7 @@ function tmuxWorld() {
       sleep: async ms => {
         for (const pane of panes.values()) pane.server.advance(ms);
       },
+      nowMs: () => 0,
     },
   });
 

@@ -14,9 +14,11 @@ import { SEND_NOW_CHORDS, type SendNowChord } from '@ferretry/core-ferrets/contr
 import {
   composerHoldsOtherText,
   composerInput,
+  composerLanding,
   countlessPasteOf,
   frameCursor,
   needsQueueKey,
+  PaneMovedError,
   queuedWhere,
   readComposer,
   slashMenuOtherCommand,
@@ -46,7 +48,12 @@ export interface PaneQueueOptions {
   readonly submitSettleMs?: number;
   /** How long to let the queue key take effect before the final proof. */
   readonly queueKeySettleMs?: number;
+  /** Times a submit key that met a moving screen (nothing reached the pane) is decided again. */
+  readonly movedLooks?: number;
 }
+
+/** The wait before each of those looks. */
+const MOVED_LOOK_MS = 10;
 
 const DEFAULTS = {
   // One: after a typing, only a PERSON (a forced retry) types the same send into this pane again —
@@ -58,6 +65,7 @@ const DEFAULTS = {
   pollMs: 250,
   submitSettleMs: 500,
   queueKeySettleMs: 300,
+  movedLooks: 12,
 } as const;
 
 /** Whether `keys` is exactly one of the chords a harness may name (`SEND_NOW_CHORDS`). */
@@ -112,45 +120,53 @@ export class TmuxPaneQueue {
     // Checked before ANY key: a chord that is not one a harness may name is never pressed (a lone `C-s` stashes the draft).
     if (sendNow !== undefined && !isSendNowChord(sendNow)) throw new PaneQueueError('that is not a send-now chord');
     const { evidence, chip } = await this.fill(session, text, beforeWrite);
-    // Somebody typed beside the payload after the fill: Enter would queue their words with it (B144).
-    const before = await captureFrame(this.tmux, session);
-    // &B153: a prompt or dialog that came up after the fill would take Enter as its answer.
-    if (blockedByDialog(before.visible))
-      throw new ComposerUnconfirmedError(
-        `the message was typed into tmux session ${session}, and a prompt came up on screen before Enter; Enter was not pressed`,
-        1,
-      );
-    // Enter runs the LIT ROW of an open slash menu, not the words typed: a half-typed `/cl` would run `/clear`.
-    const otherCommand = slashMenuOtherCommand(before.visible, text);
-    if (otherCommand !== undefined)
-      throw new ComposerUnconfirmedError(
-        `the message was typed into tmux session ${session}, and a menu is open whose lit row is ${otherCommand}, not the command written; Enter was not pressed`,
-        1,
-      );
-    // &B153: except the countless chip (`[Pasted text #30]`) Claude draws a one-line paste as, carrying the counter the
-    // fill read off the very frame that proved its own paste landed in an empty composer — the chip has no count.
-    // A person who replaced it draws a new counter.
-    const ownChip =
-      chip !== undefined &&
-      countlessPasteOf(composerInput(readComposer(before.visible, frameCursor(before))), text) === chip;
-    if (!ownChip && composerHoldsOtherText(before.visible, frameCursor(before), text))
-      throw new ComposerUnconfirmedError(
-        `the message was typed into tmux session ${session}, and other text joined it in the composer before Enter; Enter was not pressed`,
-        1,
-      );
-    // A harness that names a send-now chord sends with it, as ONE key press (never Enter, and never a lone key of it): the
-    // text leaves the composer, the running turn is cut and the message starts the next one.
-    const submitted =
-      sendNow === undefined
-        ? await this.tmux.sendKey(session, 'Enter').then(
-            () => true,
-            () => false,
-          )
-        : await this.tmux.sendKeys(session, sendNow).then(
-            () => true,
-            () => false,
-          );
-    if (!submitted) throw new PaneQueueError(`tmux could not submit into the queue of session ${session}`);
+    for (let looks = this.settings.movedLooks, refused = false; ; looks -= 1) {
+      // Somebody typed beside the payload after the fill: Enter would queue their words with it (B144).
+      const before = await captureFrame(this.tmux, session);
+      // &B153: a prompt or dialog that came up after the fill would take Enter as its answer.
+      if (blockedByDialog(before.visible))
+        throw new ComposerUnconfirmedError(
+          `the message was typed into tmux session ${session}, and a prompt came up on screen before Enter; Enter was not pressed`,
+          1,
+        );
+      // Enter runs the LIT ROW of an open slash menu, not the words typed: a half-typed `/cl` would run `/clear`.
+      const otherCommand = slashMenuOtherCommand(before.visible, text);
+      if (otherCommand !== undefined)
+        throw new ComposerUnconfirmedError(
+          `the message was typed into tmux session ${session}, and a menu is open whose lit row is ${otherCommand}, not the command written; Enter was not pressed`,
+          1,
+        );
+      // &B153: except the countless chip (`[Pasted text #30]`) Claude draws a one-line paste as, carrying the counter the
+      // fill read off the very frame that proved its own paste landed in an empty composer — the chip has no count.
+      // A person who replaced it draws a new counter.
+      const ownChip =
+        chip !== undefined &&
+        countlessPasteOf(composerInput(readComposer(before.visible, frameCursor(before))), text) === chip;
+      if (!ownChip && composerHoldsOtherText(before.visible, frameCursor(before), text))
+        throw new ComposerUnconfirmedError(
+          `the message was typed into tmux session ${session}, and other text joined it in the composer before Enter; Enter was not pressed`,
+          1,
+        );
+      // The row moved under the refused key, so what is on screen now is proven anew: the message is seen in the composer, or no key is pressed.
+      if (refused && composerLanding(before, text, evidence === 'placeholder') !== evidence)
+        throw new ComposerUnconfirmedError(
+          `the message was typed into tmux session ${session}, and the screen changed before Enter; Enter was not pressed`,
+          1,
+        );
+      try {
+        // A harness that names a send-now chord sends with it, as ONE key press (never Enter, and never a lone key of it): the
+        // text leaves the composer, the running turn is cut and the message starts the next one.
+        if (sendNow === undefined) await this.tmux.sendKey(session, 'Enter');
+        else await this.tmux.sendKeys(session, sendNow);
+        break;
+      } catch (error) {
+        // A new line of the answer came between the look and the key: tmux says it sent none, so it is decided again on a fresh frame.
+        if (!(error instanceof PaneMovedError) || looks === 0)
+          throw new PaneQueueError(`tmux could not submit into the queue of session ${session}`);
+        refused = true;
+        await this.sleep(MOVED_LOOK_MS);
+      }
+    }
     await this.sleep(this.settings.submitSettleMs);
     let frame = await captureFrame(this.tmux, session);
     // Tab moves a selection in a prompt that came up meanwhile: it is pressed only at an undialogued pane.
