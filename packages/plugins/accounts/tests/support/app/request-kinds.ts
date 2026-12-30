@@ -12,6 +12,7 @@ export const ACCOUNT_REQUEST_KINDS = [
   'accounts.sign-in-stop',
   'accounts.password-change',
   'accounts.ssh-grant',
+  'accounts.project-rule-fill',
 ] as const;
 
 /** The ids `request-kind.tsx` passes to `useRegisterRequestKind`, read from its source. */
