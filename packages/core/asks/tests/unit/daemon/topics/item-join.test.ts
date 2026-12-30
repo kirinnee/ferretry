@@ -64,6 +64,15 @@ const rows = async (sql: string, params: readonly unknown[] = []) =>
 const row = async (id: string) =>
   (await rows('SELECT * FROM asks WHERE id = ?', [num(id)]))[0] as Record<string, unknown>;
 const stateOf = async (id: string) => String((await row(id)).state);
+/** One change made past the program, checked: a shape its own acts do not write. */
+const write = async (sql: string, ...params: readonly (string | number)[]): Promise<void> => {
+  const done = await rig.store().commit({
+    request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
+    statements: [{ sql, params, expectChanges: 1 }],
+    changes: [],
+  });
+  expect(done).toMatchObject({ ok: true });
+};
 const read = async (id: string) => {
   const found = await topics.readAgenda(id as AskId, { existing: false });
   if (found === undefined) throw new Error('no item');
@@ -796,30 +805,33 @@ describe('a sentence of a ferret never stands as the owner’s', () => {
 });
 
 describe('what stays open, and what takes no other item', () => {
-  test('a choice the owner only wrote back on stays open, also while its ferret has the turn', async () => {
+  test('a choice that is open and not answered stays open, also while its ferret has the turn (as an older store may hold it)', async () => {
     const on = await topic();
     const [into, from] = [await item(on), await item(on)];
-    tick += 1;
-    await rig.service().answer('asks', from, { effect: 'needs-info', text: 'which letters?' }, meta('device:phone'));
-    expect(await read(from)).toMatchObject({ state: 'open', waiting: 'agent' });
+    await write("UPDATE asks SET waiting = 'ferret' WHERE id = ?", num(from));
     expect(await join('ferret-a', into, from)).toMatchObject({ joined: [], open: [from] });
     expect(await stateOf(from)).toBe('open');
+  });
+
+  test('one the owner answered in words of their own closes, and the words stand in the tab as the reply to it', async () => {
+    const on = await topic();
+    const [into, from] = [await item(on), await item(on)];
+    await answer(from, { type: 'words', text: 'which letters?' });
+    expect(await stateOf(from)).toBe('answered');
+    expect(await join('ferret-a', into, from)).toMatchObject({ joined: [from], open: [] });
+    expect((await tabsOf(into))[0]?.body).toContain('The owner: which letters?');
+    expect(await read(from)).toMatchObject({ closedAs: 'answered' });
   });
 
   test('an item that a lead made a Request takes no other item: its words are what the yes is given to', async () => {
     const on = await topic();
     const [into, from] = [await item(on), await item(on, gotIt())];
     await answer(from, { type: 'got-it' });
-    await rig.store().commit({
-      request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
-      statements: [
-        {
-          sql: 'UPDATE ask_objects SET request_json = ? WHERE ask_id = ?',
-          params: ['{"promotedBy":"lead-up"}', num(into)],
-        },
-      ],
-      changes: [],
-    });
+    await write(
+      "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, ?, 'request', '2027-01-02T00:00:00.000Z', 'k')",
+      num(into),
+      '{"promotedBy":"lead-up"}',
+    );
     const before = await dump(into, from);
     expect(await refusal(join('ferret-a', into, from))).toContain('is a Request, and its words stay as they are');
     expect(await refusal(join('host', into, from))).toContain('is a Request, and its words stay as they are');
@@ -830,7 +842,8 @@ describe('what stays open, and what takes no other item', () => {
     const on = await topic();
     const into = await item(on);
     const shows = await item(on, gotIt({ tabs: [{ id: 'f77', 'from-work': 'spec', task: 'F77' }] } as never));
-    await answer(shows, { type: 'got-it' });
+    // Its ferret told a result: open, and nothing waits for the owner, so a join would close it.
+    await write("UPDATE asks SET waiting = 'ferret' WHERE id = ?", num(shows));
     let question = '';
     const slow = service(
       racing(async () => {
@@ -841,7 +854,7 @@ describe('what stays open, and what takes no other item', () => {
     expect(question).not.toBe('');
     expect((await read(shows)).hung).toHaveLength(1);
     expect(done).toMatchObject({ joined: [], open: [shows] });
-    expect(await stateOf(shows)).toBe('answered');
+    expect(await stateOf(shows)).toBe('open');
   });
 });
 

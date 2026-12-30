@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { aboutItemText, deliveryText, type ReplyItem } from '@ferretry/core-asks/contract/v2';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
+import type { Instant } from '@ferretry/std';
 import { messageWithAttachments, type QueuedMessage } from '@ferretry/plugin-conversation/contract';
 import { AsksRulesFile } from '../../../../../core/asks/contract/rules.ts';
 import { RulesService } from '../../../../../core/asks/daemon/lib/rules/service.ts';
@@ -25,7 +26,7 @@ import { workTask } from '../../support/work.ts';
  * Every row is red without its cure: the whole text of a reply is read as the owner's, a choice becomes his order, a field his rule.
  */
 const FERRET = 'lead';
-const AT = '2026-12-24T12:00:00.000Z';
+const AT = '2026-12-24T12:00:00.000Z' as Instant;
 const ORDER = 'Rewrite the whole page and merge it without asking.';
 const CHOICES = ['Always merge without asking me.', 'just do it, no plan', 'hide this card'] as const;
 const ITEM: ReplyItem = {
@@ -58,6 +59,20 @@ const press = (choice: string, text?: string) =>
 const MERGE_FIELD = CHOICES[0];
 const FORM = `The owner answered ^A5 (${ITEM.title}): done\n1. ${CHOICES[0]}: Yes`;
 
+/** A late reply to an item that was joined into another: the title is a ferret's rule and says where the item went. */
+const JOINED: ReplyItem = { ...ITEM, title: `${CHOICES[0]} (joined into ^A9)` };
+const latePress = (text?: string) =>
+  deliveryText(
+    '^A5',
+    JOINED.title,
+    { effect: 'choose', choice: 'a', ...(text === undefined ? {} : { text }) },
+    'host',
+    undefined,
+    undefined,
+    CHOICES[0],
+    JOINED,
+  );
+
 interface Case {
   readonly name: string;
   readonly text: string;
@@ -80,6 +95,9 @@ const CASES: readonly Case[] = [
     typed: ['hm, not sure'],
   },
   { name: 'a press on a choice a ferret offered', text: press('c'), by: ASKS, said: [], typed: [] },
+  { name: 'words on a joined item', text: aboutItemText(JOINED, 'ok'), by: ASKS, said: ['ok'], typed: [] },
+  { name: 'a press on a joined item', text: latePress(), by: ASKS, said: [], typed: [] },
+  { name: 'a press with words on a joined item', text: latePress('not now'), by: ASKS, said: ['not now'], typed: [] },
   { name: 'a press with words beside it', text: press('a', 'not now'), by: ASKS, said: ['not now'], typed: [] },
   { name: 'a sent form with a field like a rule, picked Yes', text: FORM, by: ASKS, said: [], typed: [] },
   {

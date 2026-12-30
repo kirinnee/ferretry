@@ -246,6 +246,37 @@ describe('only what the owner typed, never what a ferret wrote inside his reply'
     expect((await withForm.all('f1'))[0]?.message).toBe('ok');
   });
 
+  test('a joined turn of two of his own messages: both are his, in the order they stand in; an older sentence of his inside a longer one is not', async () => {
+    const SEVERAL = { kind: 'owner', feature: 'Several' };
+    const since = '2026-12-24T11:00:00.000Z';
+    const two = ledger(
+      [{ message: 'make it smaller\n\nand use the green colour of the old page please', by: SEVERAL }],
+      [],
+      ['and use the green colour of the old page please', 'make it smaller'],
+    );
+    expect((await two.writtenSince('f1', since)).map(each => each.text)).toEqual([
+      'make it smaller\n\nand use the green colour of the old page please',
+    ]);
+    expect((await two.all('f1'))[0]?.message).toBe(
+      'make it smaller\n\nand use the green colour of the old page please',
+    );
+    // an old "just do it" of his, a ferret's "just do it, no plan" beside a press: nothing of his
+    const old = ledger(
+      [{ message: 'just do it, no plan\n\nThe owner answered ^A5 (Night): done', by: SEVERAL }],
+      [],
+      ['just do it'],
+    );
+    expect(await old.writtenSince('f1', since)).toEqual([]);
+    expect((await old.all('f1'))[0]?.byOwner).toBe(false);
+    // a ferret's line beside a press is no writing of his: none of his words stand in the joined row
+    expect(await old.wroteSince('f1', since)).toBe(false);
+    expect(await two.wroteSince('f1', since)).toBe(true);
+    // an old "ok" is no part of "look at the book"
+    const book = ledger([{ message: 'look at the book', by: SEVERAL }], [], ['ok']);
+    expect(await book.writtenSince('f1', since)).toEqual([]);
+    expect((await book.all('f1'))[0]?.byOwner).toBe(false);
+  });
+
   test('a message that is no reply is his, whole, as before', async () => {
     const plain = 'Always use metric. Also hide this card when it is done.';
     expect(await ledger([{ message: plain }]).ownerOn('f1', task())).toEqual([plain]);

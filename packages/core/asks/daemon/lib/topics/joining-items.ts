@@ -394,18 +394,11 @@ const isRequest = (side: Side): boolean => side.object.request_json !== null;
 const waits = (row: AskDb): boolean => row.state === 'open' && row.waiting === 'owner';
 
 /**
- * Open, and what it asked is not answered: also while the turn is its ferret's, for the owner may have written back without choosing. Only a result
- * its ferret told (a Got it that waits for no press) asks nothing, unless the last thing the owner did was to write back on it.
+ * Open, and what it asked is not answered, whoever has the turn. Only a result its ferret told (a Got it that waits for no press) asks nothing. What the
+ * owner answered in words of their own is answered: it sleeps, on no list of theirs.
  */
-async function unanswered(ctx: TopicsContext, side: Side): Promise<boolean> {
-  if (side.row.state !== 'open') return false;
-  if (waits(side.row) || side.stored.rounds.at(-1)?.action.type !== 'got-it') return true;
-  const last = await ctx.deps.store.one<{ effect: string }>({
-    sql: 'SELECT effect FROM ask_acts WHERE ask_id = ? ORDER BY seq DESC LIMIT 1',
-    params: [side.row.id],
-  });
-  return last?.effect === 'needs-info';
-}
+const unanswered = (side: Side): boolean =>
+  side.row.state === 'open' && (waits(side.row) || side.stored.rounds.at(-1)?.action.type !== 'got-it');
 
 /** Why an item is not closed by a join, in one sentence; `undefined`: it closes. */
 async function whyItStays(ctx: TopicsContext, from: Side, into: Side, same: boolean): Promise<string | undefined> {
@@ -415,7 +408,7 @@ async function whyItStays(ctx: TopicsContext, from: Side, into: Side, same: bool
     return `${ref} is a question of the program: it stays as it is, and ${other} and ${ref} name each other`;
   if (((await ctx.deps.store.one<{ n: number }>(planOpenActs(from.row.id)))?.n ?? 0) > 0)
     return `a question that waits for the owner stands on ${ref}: it stays open, and ${other} and ${ref} name each other`;
-  if (!(await unanswered(ctx, from))) return undefined;
+  if (!unanswered(from)) return undefined;
   if (!same)
     return `${ref} is not answered yet: it stays open, and ${other} and ${ref} name each other. If both ask the same thing, say it again with --same`;
   if (!waits(into.row))

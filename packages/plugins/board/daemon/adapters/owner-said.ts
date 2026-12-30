@@ -38,11 +38,45 @@ const folded = (text: string): string => text.replace(/\s+/gu, ' ').trim();
  */
 const isSeveral = (sent: Sent): boolean => sent.by?.feature === 'Several';
 
-/** His part of a joined turn: the longest of his words that stands in it; `undefined` when none does. */
-const partOf = (words: readonly string[], message: string): string | undefined =>
-  words
-    .filter(each => folded(each) !== '' && folded(message).includes(folded(each)))
-    .toSorted((one, other) => other.length - one.length)[0];
+/** Where `word` stands in `text` as a whole line of its own: after LF, at the start or behind the box marker, and up to LF or the end. */
+const wholeLineAt = (text: string, word: string): number => {
+  for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1)) {
+    const before = at === 0 || text[at - 1] === '\n' || text.slice(0, at).endsWith('In the message box: ');
+    const end = at + word.length;
+    if (before && (end === text.length || text[end] === '\n')) return at;
+  }
+  return -1;
+};
+
+/**
+ * HIS PART OF A JOINED TURN: all of his words that stand in it as whole lines, each once, the longest first and cut out of the text as it goes
+ * (an older "ok" of his is no part of "look at the book", nor his old "just do it" of a ferret's "just do it, no plan"), given in the order they
+ * stand in and joined by a blank line. `undefined` when none does.
+ */
+const joinedPartOf = (words: readonly string[], message: string): string | undefined => {
+  let rest = message;
+  const found: { readonly at: number; readonly text: string }[] = [];
+  for (const word of words.filter(each => each.trim() !== '').toSorted((one, other) => other.length - one.length)) {
+    const at = wholeLineAt(rest, word);
+    if (at < 0) continue;
+    found.push({ at, text: word });
+    rest = `${rest.slice(0, at)}${'\u0000'.repeat(word.length)}${rest.slice(at + word.length)}`;
+  }
+  return found.length === 0
+    ? undefined
+    : found
+        .toSorted((one, other) => one.at - other.at)
+        .map(each => each.text)
+        .join('\n\n');
+};
+
+/** His part of one message: the longest of his words that stands in it (a joined turn: all of them, as whole lines); `undefined` when none does. */
+const partOf = (words: readonly string[], sent: Sent): string | undefined =>
+  isSeveral(sent)
+    ? joinedPartOf(words, sent.message)
+    : words
+        .filter(each => folded(each) !== '' && folded(sent.message).includes(folded(each)))
+        .toSorted((one, other) => other.length - one.length)[0];
 /** A chat message about agenda items names them in front, by titles a ferret wrote: `[re ^A5 «title»] his words`. */
 const withoutTitles = (text: string): string => text.replace(/^\s*\[re .*?»\]\s*/su, '');
 
@@ -113,7 +147,7 @@ export class ConversationLedger {
     const his = sends.some(isSeveral) ? await this.hisWords(conversation, id) : [];
     return sends.map(sent => {
       // A joined turn is read through his part alone: with none found, none of it is his.
-      const part = isSeveral(sent) ? partOf(his, sent.message) : undefined;
+      const part = isSeveral(sent) ? partOf(his, sent) : undefined;
       const several = isSeveral(sent);
       return {
         sendId: sent.sendId,
@@ -147,7 +181,7 @@ export class ConversationLedger {
         .filter(sent => isHis(sent) && Date.parse(sent.acceptedAt) > Date.parse(since))
         .toSorted((one, other) => Date.parse(one.acceptedAt) - Date.parse(other.acceptedAt))
         .map(sent => ({
-          text: isSeveral(sent) ? (partOf(his, sent.message) ?? '') : ownWords(sent.message),
+          text: isSeveral(sent) ? (partOf(his, sent) ?? '') : ownWords(sent.message),
           at: sent.acceptedAt,
         }))
         // A press said nothing: only typed words are what he wrote.
@@ -159,10 +193,16 @@ export class ConversationLedger {
   async wroteSince(ferret: string, since: string): Promise<boolean> {
     const conversation = this.conversation();
     if (conversation === undefined) throw new Error('Conversation is off, so what the owner said cannot be read');
-    const sends = await this.sends(conversation, FerretIdSchema.parse(ferret));
-    // His typed words only: a press on a ferret's choice, or a reply that holds none of his own words, is not him writing.
+    const id = FerretIdSchema.parse(ferret);
+    const sends = await this.sends(conversation, id);
+    const his = sends.some(isSeveral) ? await this.hisWords(conversation, id) : [];
+    // His typed words only: a press on a ferret's choice, or a reply that holds none of his own words, is not him writing; of a turn of
+    // several messages joined, only his part counts.
     return sends.some(
-      sent => isHis(sent) && Date.parse(sent.acceptedAt) >= Date.parse(since) && ownWords(sent.message) !== '',
+      sent =>
+        isHis(sent) &&
+        Date.parse(sent.acceptedAt) >= Date.parse(since) &&
+        (isSeveral(sent) ? partOf(his, sent) !== undefined : ownWords(sent.message) !== ''),
     );
   }
 
@@ -199,9 +239,7 @@ export class ConversationLedger {
     const words = said.value.words.map(ownWords).filter(each => each !== '');
     const since = Date.parse(from ?? task.createdAt);
     const his = sends.filter(isHis);
-    const later = his
-      .filter(sent => Date.parse(sent.acceptedAt) >= since)
-      .flatMap(sent => partOf(words, sent.message) ?? []);
+    const later = his.filter(sent => Date.parse(sent.acceptedAt) >= since).flatMap(sent => partOf(words, sent) ?? []);
     const standsIn = (each: string, among: readonly Sent[]): boolean =>
       among.some(sent => folded(sent.message).includes(folded(each)));
     // Words that stand only in a message another wrote are that one's, whatever the task was made from.
