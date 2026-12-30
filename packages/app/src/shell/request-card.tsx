@@ -548,7 +548,8 @@ export function RequestHere({
   const stands = over === undefined && listed !== undefined && whole && !done;
   const version = card === undefined ? undefined : requestVersion(card);
   if (version !== undefined && first.current?.ask !== ask) first.current = { ask, version };
-  const changed = version !== undefined && first.current?.version !== version;
+  // The card that comes after the answer (an Undo) is the same Request going on, not another one in its place: no warning for it.
+  const changed = version !== undefined && first.current?.version !== version && card?.afterwards !== true;
   /** The machine lists it no more and has not said yet how it ended: nothing can be pressed, and soon the way to it stands in its place. */
   const left = card !== undefined && listed === undefined;
   const gone = useTooLong(left, REQUEST_WAITS.gone);

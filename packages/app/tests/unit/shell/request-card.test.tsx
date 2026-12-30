@@ -869,6 +869,18 @@ describe('a card with a press of its own after its Request was answered (the Und
     }
   });
 
+  it('says nothing of "the request changed" when the open card gives way to the Undo card of the same Request', async () => {
+    list([cardOf({ version: 'open-1', title: 'Change Limits for ferrets?' })]);
+    const page = await here({ surface: 'chat' });
+    await interact(() => list([undoCard({ version: 'gone-2' })]));
+    expect(page.find('[data-undo-line]')).not.toBeNull();
+    expect(page.find('[data-request-changed]')).toBeNull();
+    expect(page.root.textContent).not.toContain('The request changed');
+    // Another version of an open card is still said.
+    await interact(() => list([cardOf({ version: 'open-3' })]));
+    expect(page.find('[data-request-changed]')).not.toBeNull();
+  });
+
   it('is there for a page that is loaded anew while the seconds run: the first list that comes has it', async () => {
     const page = await here({ surface: 'chat', over: <RequestLine words="Allowed" who="you" when="3:14 PM" /> });
     expect(page.root.textContent).toBe('Allowed · you · 3:14 PM');
