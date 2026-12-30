@@ -360,7 +360,7 @@ describe('SecuritySurface', () => {
     run(() => surface.unmount());
   });
 
-  it('turns a dismissed passkey sheet into one sentence that ends with what the browser said, and keeps the list', async () => {
+  it('turns a dismissed passkey sheet into one short sentence that does not repeat the browser’s words, and keeps the list', async () => {
     // Arrange
     const surface = await mountSurface(machine([view()]), { credentials: credentials(named('NotAllowedError')) });
 
@@ -369,8 +369,9 @@ describe('SecuritySurface', () => {
 
     // Assert
     expect(text(surface)).toContain('did not finish');
-    // The browser's own words end the sentence: the same error is thrown when no prompt ever appeared (owner, 2026-11-18).
-    expect(text(surface)).toContain('The browser said: NotAllowedError');
+    // A cancelled check says nothing of the browser's words (they go to the console); the other kinds still do (owner, 2026-11-18).
+    expect(text(surface)).not.toContain('The browser said');
+    expect(text(surface)).not.toContain('NotAllowedError');
     should(marked(surface, 'data-security-add')).have.length(1);
     run(() => surface.unmount());
   });
