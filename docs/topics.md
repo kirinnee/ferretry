@@ -134,7 +134,7 @@ owner (who, what, why, **Undo** for 30 days; `GET /v1/tidy`, drawn under "Closed
 - **A lead that is gone**: any lead of the same project may close, open and join its topics, after the nearest living ferret above it was asked first. Gone is
   one that has **ended for good** (its record comes from the archive) or was **stopped for 72 hours** by its record, counted from its last stop, one a person started
   too (an open topic keeps its ferret out of the archive, so the archive alone would never let go of it). Asleep, restarting, moving or unreadable is living.
-  Deleting stays for a lead that ended for good. An open question of a stopped ferret keeps its topic open: the owner answers it, or the topic is joined into another and
+  Deleting stays for a lead that ended for good. An open question of a ferret that is gone keeps its topic open: the owner answers it, or the topic is joined into another and
   the question goes along. A refusal never says to write to a stopped ferret. One function decides it for every act: `standing` (`daemon/lib/topics/other-questions.ts`).
 - **What the owner did himself, only the owner takes back.** A ferret does not open what the owner closed or deleted, and does not delete what the owner closed.
 - **Close** archives (the word every build reads) and writes the fact `closed` (`by: ferret`); a new item of any ferret opens it again as for any archived topic.
