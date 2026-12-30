@@ -11,7 +11,9 @@ export type Dropper = DroppedBy | { readonly kind: 'unknown' };
 
 export const dropperOf = (task: Task, row: DroppedBy | undefined): Dropper => {
   if (row !== undefined) return row;
-  const actor = task.history.findLast(event => event.type === 'dropped')?.actor;
+  // Only the drop the task wears speaks: an older drop left in a story that was cut must never speak for a newer one (the row counts the same way).
+  const event = task.history.findLast(each => each.type === 'dropped' && each.at === task.dropped?.at);
+  const actor = event?.actor;
   if (actor === undefined) return { kind: 'unknown' };
   return actor.kind === 'ferret' ? { kind: 'ferret', ferret: actor.ferret } : { kind: actor.kind };
 };

@@ -118,6 +118,15 @@ describe('an OLD drop, with nothing written beside it', () => {
     expect((await bring(dropped(ferretActor('child'), { cut: true, notes: 30 }), OWNER)).said).toBe('back');
   });
 
+  test('an OLDER drop left in the story never speaks for the newer one the task wears', async () => {
+    // The ferret dropped it once (the story holds that), it was brought back, and the owner dropped it again: the story was cut after that, so the
+    // only drop it holds is the old one, at another instant than the one the task wears.
+    const old = dropped(ferretActor('child'));
+    const newer = { ...old, dropped: { reason: 'no', at: '2027-02-01T09:00:00.000Z' } } as Task;
+    for (const caller of [ferret('lead'), ferret('child')]) expect((await bring(newer, caller)).said).toBe(NOBODY);
+    expect((await bring(newer, OWNER)).said).toBe('back');
+  });
+
   test('the story names a ferret: the rule for that ferret', async () => {
     const task = dropped(ferretActor('child'));
     expect((await bring(task, ferret('child'))).said).toBe('back');
