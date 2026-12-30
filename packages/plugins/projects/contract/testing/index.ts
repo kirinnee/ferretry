@@ -59,10 +59,12 @@ export function fakeProjects(options: FakeProjectsOptions = {}): ProjectsApi {
       return ok(record);
     },
     settings: async () => undefined,
-    setAccounts: async (id, accounts) => {
+    setAccounts: async (id, accounts, was) => {
       const at = projects.findIndex(project => project.id === id);
       const found = projects[at];
       if (found === undefined) return err({ code: 'not_found', message: `no project ${id}` });
+      if (was !== undefined && JSON.stringify(found.accounts ?? []) !== JSON.stringify(was))
+        return err({ code: 'changed', message: 'the Git accounts of this project changed since they were shown' });
       const next = { ...found, ...(accounts.length === 0 ? {} : { accounts: [...new Set(accounts)] }) };
       projects[at] = next;
       return ok(next);

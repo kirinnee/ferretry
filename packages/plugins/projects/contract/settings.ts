@@ -101,6 +101,9 @@ export const PROJECT_SETTINGS_CONFIG = defineConfig({
   schema: ProjectSettingsSchema,
   axis: 'configure',
   loosens: projectSettingsLoosens,
+  // What a request that asks to change it says: the runtime is the login a ferret starts on, and unset means the machine's default.
+  names: { 'defaults.runtime': 'AI login (runtime) of its ferrets' },
+  inForce: written => ({ defaults: { runtime: written?.defaults?.runtime ?? 'the machine’s default runtime' } }),
 });
 
 /** The path of a project's settings file under `config/`, as the config routes name it. */

@@ -36,7 +36,7 @@ import {
   SETTINGS_PROPOSALS_STATE,
   SUGGESTIONS_STATE,
 } from './contract/index.ts';
-import { TREE_GIT_READS } from '@ferretry/kernel/contract';
+import { CONFIG_ASK_ITEMS, ConfigAskTitles, TREE_GIT_READS } from '@ferretry/kernel/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
 import { ConversationPort, ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
@@ -67,6 +67,8 @@ export default definePlugin({
       { hook: StartDecide },
       // The `+` menu of a ferret's composer: the machine's projects, by handle (Conversation reads it back through its one references route).
       { hook: ReferenceCatalog, key: '+' },
+      // A ferret's settings ask about a project's file shows the project by its name and handle, never by its number.
+      { hook: ConfigAskTitles, key: CONFIG_ASK_ITEMS },
     ],
   },
 

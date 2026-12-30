@@ -231,6 +231,8 @@ export const PROJECT_REFUSAL_CODES = [
   'different_repo',
   'gone',
   'tombstone_match',
+  /** A write that names what the record must still hold (`setAccounts`' `was`), and it holds something else now. */
+  'changed',
 ] as const;
 
 /**

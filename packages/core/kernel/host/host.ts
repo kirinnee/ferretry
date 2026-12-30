@@ -70,6 +70,9 @@ import {
   type DoctorFinding,
   DoctorChecks,
   MemoryBudgets,
+  ConfigAskTitles,
+  ConfigAskLists,
+  CONFIG_ASK_ITEMS,
   FerretAsksChanged,
   PluginsChanged,
 } from '../contract/kernel.ts';
@@ -950,6 +953,9 @@ async function bootLocked(
     asks: () => boundValue(HeldRequestAsksPort),
     ferrets: () => boundValue(AgentControlPort),
     memoryBytes: async () => await hooks.contributions(MemoryBudgets)[0]?.item.bytes(),
+    // What a person calls a project, and the Git accounts it links: read live, so a plugin that is off is simply not there.
+    title: () => liveItem(hooks.provider(ConfigAskTitles, CONFIG_ASK_ITEMS)),
+    list: () => liveItem(hooks.provider(ConfigAskLists, CONFIG_ASK_ITEMS)),
     nowMs: () => clock.nowMs(),
     after: (ms, fn) => clock.after(milliseconds(ms), fn),
     changed: open => events.publish(FerretAsksChanged, { open }),
@@ -2143,4 +2149,9 @@ async function doctorLines(
     }
   }
   return lines;
+}
+
+/** What a provide hook answers now, or nothing when its plugin is off or failed. */
+function liveItem<T>(provided: T | 'unavailable'): T | undefined {
+  return provided === 'unavailable' ? undefined : provided;
 }

@@ -18,6 +18,7 @@ import { gitAccountsProvides } from './provides.ts';
 import { SigningAgents, type listenSigningAgent } from './adapters/signing-agent.ts';
 import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
+import { projectAskList } from './features/ask-list/index.ts';
 import type { GpgListen } from './adapters/gpg-socket.ts';
 import { SignedOutNotices } from './features/signed-out/notices.ts';
 import { signInParts } from './lib/sign-in-parts.ts';
@@ -337,6 +338,10 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             projectKeys: async () => (await keyService.read()).keys,
           }),
           'ferret.changed': payload => asking.changed(payload),
+          'config.ask-list:projects': projectAskList({
+            projects: () => uses.projects.current(),
+            accounts: () => service.list(),
+          }),
           // A ferret in a project linked to an account pushes and signs as it (r9 B4); every ferret gets Ferretry's `gh` (B10).
           'launch.parts': () => [
             {

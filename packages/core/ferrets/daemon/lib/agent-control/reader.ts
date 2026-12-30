@@ -20,8 +20,10 @@ export function agentControlReader(
   callsignOf: (ferret: FerretId) => string | undefined = () => undefined,
   stateOf?: (ferret: FerretId) => string | undefined,
   owedReturn: (ferret: FerretId) => boolean = () => false,
+  roleOf?: (ferret: FerretId) => 'lead' | 'helper' | undefined,
 ): AgentControlReader {
   return {
+    ...(roleOf === undefined ? {} : { roleOf }),
     allows: async (ferret, kind) => (await agentControl(ferret))[SWITCH_OF_KIND[kind]] === true,
     callsignOf,
     ...(stateOf === undefined

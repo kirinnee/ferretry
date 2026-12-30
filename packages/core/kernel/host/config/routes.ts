@@ -69,7 +69,7 @@ export type Resolved = ConfigTarget & { readonly path: string };
  */
 export function configAccess(sources: ConfigRouteSources): {
   readonly resolve: (path: string) => Resolved | undefined;
-  readonly judge: (target: Resolved, act: ConfigAct) => ConfigAccessVerdict;
+  readonly judge: (target: Resolved, act: ConfigAct, also?: { readonly filesystem?: true }) => ConfigAccessVerdict;
   readonly writerOrFail: () => ConfigFilesWriter;
 } {
   const resolve = (path: string): Resolved | undefined => {
@@ -79,7 +79,7 @@ export function configAccess(sources: ConfigRouteSources): {
   };
 
   /** Gate's verdict for this call on this file. An absent judge, or one that throws, refuses. */
-  const judge = (target: Resolved, act: ConfigAct): ConfigAccessVerdict => {
+  const judge = (target: Resolved, act: ConfigAct, also?: { readonly filesystem?: true }): ConfigAccessVerdict => {
     try {
       const verdict = sources.admission()?.judgeConfigAccess?.({
         plugin: target.plugin,
@@ -87,6 +87,7 @@ export function configAccess(sources: ConfigRouteSources): {
         act,
         actor: currentActor(),
         standing: currentStanding(),
+        ...(also?.filesystem === true ? { alsoFilesystem: true as const } : {}),
       });
       if (verdict !== undefined) return verdict;
     } catch {

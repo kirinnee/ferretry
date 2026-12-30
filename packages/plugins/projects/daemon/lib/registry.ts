@@ -522,14 +522,29 @@ export class ProjectRegistry {
    * kept. An empty list takes the field away, so a project that never had accounts stays as it was written. The ids are
    * links only: nothing here asks whether an account exists, and a link outlives the account it names.
    */
-  async setAccounts(id: ProjectId, accounts: readonly string[]): Promise<Result<ProjectInfo, ProjectRefusal>> {
+  async setAccounts(
+    id: ProjectId,
+    accounts: readonly string[],
+    was?: readonly string[],
+  ): Promise<Result<ProjectInfo, ProjectRefusal>> {
     const unique = [...new Set(accounts)];
     let moved = false;
+    let stale = false;
     const set = await this.change(id, project => {
+      // `was` is the list the person was shown: compared here, in the update that writes, so two yeses in one second cannot both pass.
+      if (was !== undefined && JSON.stringify(project.accounts ?? []) !== JSON.stringify(was)) {
+        stale = true;
+        return project;
+      }
       const { accounts: _before, ...rest } = project;
       moved = JSON.stringify(project.accounts ?? []) !== JSON.stringify(unique);
       return unique.length === 0 ? rest : { ...rest, accounts: unique };
     });
+    if (stale)
+      return err({
+        code: 'changed',
+        message: 'the Git accounts of this project changed since they were shown, so nothing was linked',
+      });
     if (set.ok && moved) this.deps.accountsChanged?.(id);
     return set;
   }

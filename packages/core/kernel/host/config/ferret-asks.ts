@@ -17,10 +17,13 @@
  */
 import { createHash } from 'node:crypto';
 import type { Admission, AgentControlReader } from '../../contract/bound.ts';
+import type { ConfigAskList, ConfigAskTitle } from '../../contract/kernel.ts';
 import { ApiError, type ApiResponse, jsonResponse } from '../../contract/http.ts';
 import type { FerretId } from '../../contract/ids.ts';
 import {
   mayAskPlugin,
+  OUTSIDE_SETTING,
+  projectOfPath,
   FERRET_ASK_KEY_PREFIX,
   FERRET_ASK_WHY_MAX,
   type ConfigAskInput,
@@ -77,6 +80,13 @@ export const REFUSED_FOR_MS = 24 * 60 * 60 * 1000;
 export const LOOK_AGAIN_MS = 60_000;
 /** A ferret that is not there this long after it was first missed has ended: its ask leaves. */
 const AWAY_MS = 45_000;
+/** A sentence without its closing stops, to be followed by one of the caller's own. */
+const plainEnd = (text: string): string => text.replace(/[.\s]+$/u, '');
+/** Whether an ask names the Git accounts of a project: the one setting kept outside a file. */
+const carriesList = (changes: readonly { readonly path: string; readonly key: readonly string[] }[]): boolean =>
+  changes.some(
+    change => projectOfPath(change.path) !== undefined && change.key.length === 1 && change.key[0] === OUTSIDE_SETTING,
+  );
 const changed = (paths: readonly string[]): string =>
   `${paths.join(', ')} ${paths.length === 1 ? 'is' : 'are'} changed`;
 /** One that is owed its return (the computer started again; ferrets come back a few at a time) is waited for this long, and has ended then. */
@@ -91,6 +101,9 @@ export interface FerretAsksSources extends PluginSwitchSources {
   store: FerretAsksStore;
   /** What an Undo of a yes would put back, kept for a few seconds. */
   undoStore: FerretUndoStore;
+  /** What a person calls a project (`config.ask-title`), and the Git accounts it links (`config.ask-list`); `undefined` while nobody gives it. */
+  title?(): ConfigAskTitle | undefined;
+  list?(): ConfigAskList | undefined;
   /** Asks as bound now; absent while it is not serving: the card still stands in the app, only no item is made. */
   asks(): HeldRequestAsks | undefined;
   /** Who a ferret is and whether it is still there. */
@@ -162,7 +175,8 @@ const itemWords = (
     return {
       title: `${changeWords(files.map(settingsFileTitle), named)}?`,
       more: '',
-      what: `Changes ${files.map(file => `\`${file}\``).join(', ')}.`,
+      // A project's file is named by a number: the item says a project's settings, and the card says which.
+      what: `Changes ${files.map(file => (projectOfPath(file) === undefined ? `\`${file}\`` : "a project's settings")).join(', ')}.`,
     };
   }
   const title = `Turn ${row.to} ${names(row.asked)}?`;
@@ -318,6 +332,8 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
     writer: () => sources.writer(),
     resolve: (path: string) => access.resolve(path),
     memoryBytes: async () => await sources.memoryBytes(),
+    ...(sources.title === undefined ? {} : { title: sources.title }),
+    ...(sources.list === undefined ? {} : { list: sources.list }),
   };
   const preparedNow = async (row: SettingsRow): Promise<readonly PreparedFile[] | 'busy' | undefined> => {
     try {
@@ -329,7 +345,13 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
   };
   /** Every line and every loosening of an ask, as one digest: what a person reads. */
   const shownOf = (files: readonly PreparedFile[]): string =>
-    sha(JSON.stringify(files.map(file => [file.path, file.isNew, file.note ?? '', file.loosens, file.lines])), 40);
+    // The refs of a list kept outside the file are in it, with what it was: a name that now means another account is another card.
+    sha(
+      JSON.stringify(
+        files.map(file => [file.path, file.isNew, file.note ?? '', file.loosens, file.lines, file.outside ?? null]),
+      ),
+      40,
+    );
 
   /** What an ask is drawn from and answered against: the files as they are at this moment. */
   interface Now {
@@ -364,7 +386,11 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
     ...(row.wish === 'plugins'
       ? pluginsView(row)
       : {
-          names: pathsOf(row.changes).map(settingsFileTitle),
+          // A project is called by its name and handle (from the file as prepared now), never by its number.
+          names:
+            now.settings.length > 0
+              ? now.settings.map(file => file.title)
+              : pathsOf(row.changes).map(settingsFileTitle),
           files: now.settings.map(({ path, title, note, isNew, loosens, lines }) => ({
             ...(note === undefined ? {} : { note }),
             path,
@@ -690,6 +716,12 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
     throw new ApiError(status, sentence, code);
   };
 
+  /** Only a lead asks the owner; a helper is sent to its lead. A reader that cannot tell a role lets every ferret ask, as before. */
+  const leadsOnly = (ferret: FerretId): void => {
+    if (sources.ferrets()?.roleOf?.(ferret) === 'helper')
+      refuse(403, 'Only a lead asks the owner: ask your lead.', 'lead_only');
+  };
+
   const common = (ferret: FerretId, why: string) => {
     const raisedAt = new Date(sources.nowMs()).toISOString();
     const ferretName = sources.ferrets()?.callsignOf?.(ferret);
@@ -744,6 +776,7 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
 
   const askSettings: FerretAsks['askSettings'] = async (input, ferret) =>
     await inTurn(async () => {
+      leadsOnly(ferret);
       const why = plainWhy(input.why);
       const files = await prepareSettings(settings, input.changes);
       const paths = pathsOf(input.changes).join(', ');
@@ -763,6 +796,7 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
 
   const ask: FerretAsks['ask'] = async (input, ferret) =>
     await inTurn(async () => {
+      leadsOnly(ferret);
       const asked = [...new Set(input.ids)];
       const why = plainWhy(input.why);
       const { to } = input;
@@ -830,66 +864,107 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
     if (!opened.allowed) return opened.response;
     const done: string[] = [];
     const wroteEtag = new Map<string, string>();
+    /** A project whose file went in but whose Git accounts did not: the file stands changed, the list stands as it was. */
+    let listFailed: { readonly file: PreparedFile; readonly sentence: string } | undefined;
     try {
+      // Every right is asked before the first write: the settings file's, and for a project's Git accounts the filesystem's too.
       for (const file of files) {
-        const verdict = access.judge(file.target, 'confirm');
+        // The filesystem's configure beside the settings' own: the list a project's ferrets use is written there (and the hook knows no rights).
+        const verdict = access.judge(
+          file.target,
+          'confirm',
+          file.outside === undefined ? undefined : { filesystem: true },
+        );
         if (!verdict.allowed) return verdict.response;
       }
+      if (files.some(file => file.outside !== undefined) && sources.list?.() === undefined)
+        return refuse(
+          503,
+          'Git accounts is off, so a Git account cannot be linked. Nothing was changed.',
+          'unavailable',
+        );
       await markRow(row, 'writing');
+      // The file first, the list (more rights for the project's ferrets) last: nothing more is allowed than the file's part went in.
       for (const file of [...files].sort((a, b) => rankOf(a.path) - rankOf(b.path))) {
-        const wrote = await writer
-          .write(file.target, file.text, { ifMatch: file.etag, confirmedLoosening: true, byPerson: true })
-          .catch(() => undefined);
-        if (wrote?.kind !== 'written') break;
+        if (file.writes) {
+          const wrote = await writer
+            .write(file.target, file.text, { ifMatch: file.etag, confirmedLoosening: true, byPerson: true })
+            .catch(() => undefined);
+          if (wrote?.kind !== 'written') break;
+          wroteEtag.set(file.path, wrote.etag);
+        }
+        if (file.outside !== undefined) {
+          const { item, refs, was } = file.outside;
+          const result = await (sources.list?.()?.write(item, refs, was) ?? Promise.resolve(undefined)).catch(
+            () => undefined,
+          );
+          if (result?.ok !== true) {
+            listFailed = {
+              file,
+              sentence: plainEnd(safeSentence(result?.sentence ?? 'the Git accounts could not be written just now')),
+            };
+            break;
+          }
+        }
         done.push(file.path);
-        wroteEtag.set(file.path, wrote.etag);
       }
     } finally {
       opened.end();
     }
-    if (done.length === 0) {
+    if (done.length === 0 && wroteEtag.size === 0) {
       await markRow(row, 'open');
       return refuse(
         409,
-        'The settings could not be written just now. Nothing was changed: look at it again.',
+        listFailed === undefined
+          ? 'The settings could not be written just now. Nothing was changed: look at it again.'
+          : `${listFailed.sentence}. Nothing was changed: look at it again.`,
         'config_conflict',
       );
     }
-    const left = files.map(file => file.path).filter(path => !done.includes(path));
-    const kept = await undoing.begin({
-      id: row.id,
-      wish: 'settings',
-      names: done.map(settingsFileTitle),
-      ids: [],
-      ferret: row.ferret,
-      ...(row.ferretName === undefined ? {} : { ferretName: row.ferretName }),
-      raisedAt: row.raisedAt,
-      files: files
-        .filter(file => done.includes(file.path))
-        .map(file => ({
-          path: file.path,
-          existed: !file.isNew,
-          before: file.before,
-          afterEtag: wroteEtag.get(file.path) ?? '',
-        })),
-    });
-    if (left.length > 0) {
+    const left = files.map(file => file.path).filter(path => !done.includes(path) && path !== listFailed?.file.path);
+    // A change of Git accounts is not put back by Undo: it goes back only by the person's own hand, and the card says so.
+    const kept = files.some(file => file.outside !== undefined)
+      ? { says: 'No Undo is offered: a Git account link was part of it, and it goes back only by your own hand.' }
+      : await undoing.begin({
+          id: row.id,
+          wish: 'settings',
+          names: done.map(settingsFileTitle),
+          ids: [],
+          ferret: row.ferret,
+          ...(row.ferretName === undefined ? {} : { ferretName: row.ferretName }),
+          raisedAt: row.raisedAt,
+          files: files
+            .filter(file => done.includes(file.path))
+            .map(file => ({
+              path: file.path,
+              existed: !file.isNew,
+              before: file.before,
+              afterEtag: wroteEtag.get(file.path) ?? '',
+            })),
+        });
+    if (left.length > 0 || listFailed !== undefined) {
+      // One yes, two writes, and the second did not go in: each half is said as it stands now.
+      const stands = [
+        done.length > 0 ? `Changed: ${done.join(', ')}.` : '',
+        left.length > 0 ? `Not changed: ${left.join(', ')}, because it moved at that moment.` : '',
+        listFailed === undefined
+          ? ''
+          : `${listFailed.file.title}: the settings are changed${listFailed.file.writes ? '' : ' (none was to change)'}, the Git accounts are NOT and stand as they were: ${listFailed.sentence}.`,
+      ]
+        .filter(part => part !== '')
+        .join(' ');
       await leave(
         row,
-        `Changed: ${done.join(', ')}. Not changed: ${left.join(', ')}, because it moved at that moment.`,
-        `The owner allowed your ask, but only a part could be written. Changed: ${done.join(', ')}. Not changed: ${left.join(', ')}. Ask again for that part if you still need it.`,
+        stands,
+        `The owner allowed your ask, but only a part could be written. ${stands} Ask again for the rest if you still need it.`,
       );
       sources.changed(openCount());
       await tellOwed();
-      return refuse(
-        409,
-        `Only ${done.join(', ')} is changed; ${left.join(', ')} moved at that moment and is as it was.`,
-        'config_conflict',
-      );
+      return refuse(409, stands, 'config_conflict');
     }
     await leave(
       row,
-      kept.says === undefined ? 'Allowed.' : `Allowed. ${kept.says}`,
+      kept?.says === undefined ? 'Allowed.' : `Allowed. ${kept.says}`,
       `The owner allowed your ask: ${changed(done)} as you asked.`,
       { ends: 'approved' },
     );
@@ -906,7 +981,17 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
         const target =
           access.resolve(path) ??
           refuse(503, `this daemon has no ${path} to write, so nothing was changed`, 'unavailable');
-        const verdict = access.judge(target, body.answer === 'yes' && found?.wish === 'plugins' ? 'write' : 'discard');
+        // The Git accounts of a project are kept by Git accounts and written by the filesystem's right, not the settings'. A yes that carries them
+        // asks that right too, before anything is written; a no, which changes nothing, asks the file's alone.
+        const also =
+          body.answer === 'yes' && found?.wish === 'settings' && carriesList(found.changes)
+            ? { filesystem: true as const }
+            : undefined;
+        const verdict = access.judge(
+          target,
+          body.answer === 'yes' && found?.wish === 'plugins' ? 'write' : 'discard',
+          also,
+        );
         if (!verdict.allowed) return verdict.response;
       }
       const row =

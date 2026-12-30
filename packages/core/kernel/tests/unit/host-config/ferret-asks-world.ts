@@ -6,6 +6,7 @@ import type {
   ConfigReturnNote,
 } from '../../../contract/bound.ts';
 import { ApiError } from '../../../contract/http.ts';
+import type { ConfigAskList, ConfigAskTitle } from '../../../contract/kernel.ts';
 import type { FerretId } from '../../../contract/ids.ts';
 import type { ConfigAskInput, FerretAskView } from '../../../contract/ferret-ask.ts';
 import { type ConfigDeclaration, targetOfPath } from '../../../host/config/claims.ts';
@@ -64,6 +65,11 @@ interface Options {
   readonly fs?: ReturnType<typeof createMemoryHostFs>;
   readonly nowMs?: number;
   readonly noAsks?: true;
+  /** What a person calls a project, and the Git accounts it links; absent: nobody gives it (Projects or Git accounts is off). */
+  readonly title?: ConfigAskTitle;
+  readonly list?: ConfigAskList;
+  /** Which ferrets are helpers; a ferret named nowhere has no role (a reader that cannot say). */
+  readonly roles?: Readonly<Record<string, 'lead' | 'helper'>>;
   /** The memory of the computer, as measured; an error: nobody could say. */
   readonly memoryBytes?: number | Error;
   /** More settings files, and what stands in them. */
@@ -168,10 +174,13 @@ export async function world(options: Options = {}) {
     running: id => running[id],
     store,
     undoStore,
+    title: () => options.title,
+    list: () => options.list,
     asks: () => (options.noAsks === true ? undefined : asks),
     ferrets: () => ({
       callsignOf: ferret => (ferret === WREN ? 'wren' : undefined),
       standingOf: ferret => standing[ferret] ?? 'gone',
+      ...(options.roles === undefined ? {} : { roleOf: ferret => options.roles?.[ferret] }),
     }),
     memoryBytes: async () => {
       if (options.memoryBytes instanceof Error) throw options.memoryBytes;

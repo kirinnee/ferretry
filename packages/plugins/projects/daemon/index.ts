@@ -31,6 +31,7 @@ import { noteStartedFolder } from './lib/discover.ts';
 import { ProjectRegistry } from './lib/registry.ts';
 import { startDecision } from './features/archive/start.ts';
 import { launchRoots } from './features/launch-roots.ts';
+import { askTitle } from './features/ask-title.ts';
 import { folderToolsParts } from './features/folder-tools.ts';
 import { kernelDirenvPresent, kernelLinkedWorktree } from './adapters/folder-tools.ts';
 import { archiveRoute, folderRoute, goneRoutes, listRoute, registerRoute, renameRoute } from './lib/routes.ts';
@@ -164,6 +165,7 @@ export const implementProjects = (
               folder => machine.gitCommonDirectory(folder),
               () => machine.home(),
             ),
+          'config.ask-title:projects': askTitle(registry),
           'launch.roots:projects': launchRoots(
             registry,
             id => kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),

@@ -48,8 +48,15 @@ export interface ProjectsApi {
   homeProfileOf(id: ProjectId): Promise<string | undefined>;
   /** A project's own settings file (`config/projects/<id>.yaml`), parsed; `undefined` when it has none. Read-only: for the optional backup. */
   settings(id: ProjectId): Promise<ProjectSettings | undefined>;
-  /** Replaces the git accounts a project links (ids, in order). A link only; nothing asks whether the account exists. */
-  setAccounts(id: ProjectId, accounts: readonly string[]): Promise<Result<ProjectInfo, ProjectRefusal>>;
+  /**
+   * Replaces the git accounts a project links (ids, in order). A link only; nothing asks whether the account exists. With `was`, ONLY IF the
+   * project still links exactly those (compared inside the same serial update that writes): else nothing is written and the refusal is `changed`.
+   */
+  setAccounts(
+    id: ProjectId,
+    accounts: readonly string[],
+    was?: readonly string[],
+  ): Promise<Result<ProjectInfo, ProjectRefusal>>;
   /**
    * The folder explorer's gate for one request (Git accounts' copy reads the NAMES in a folder through it, and holds a folder
    * for a write only after its `verdict` accepts it). `outsideHome` is the caller's own decision for a place outside the home

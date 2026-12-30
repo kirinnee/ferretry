@@ -216,6 +216,8 @@ const FILE_TITLES: Readonly<Record<string, string>> = {
   'layout.yaml': 'Layout settings',
   layouts: 'Layout <name>',
   themes: 'Theme <name>',
+  // The file's name is a number: a person reads the project's NAME, which the card gets from the side (`config.ask-side`).
+  projects: 'Project settings',
 };
 
 /** What a person has to know of a file before a yes, whatever changes in it: what goes for good, what costs money, who reads it. */
@@ -304,12 +306,27 @@ export const ASKABLE_SETTINGS: Readonly<Record<string, readonly (readonly string
   'layout.yaml': [['layout'], ['theme'], ...PLACES.map(place => ['overrides', ...place])],
   layouts: [['id'], ...PLACES],
   themes: LOOKS,
+  // One project's settings: the runtime its ferrets start on (a name that already exists; it spends what that runtime spends).
+  projects: [['defaults', 'runtime']],
 };
 const ONE_OF_A_FOLDER = /^([a-z]+)\/[a-z][a-z0-9-]{0,63}\.yaml$/u;
+/** A project's settings file: its name is the project's id, a uuid that may begin with a digit. */
+const PROJECT_FILE = /^(projects)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.yaml$/u;
+
+/**
+ * The project a file path names, when it is a project's settings file; `undefined` for any other path. A ferret's ask may carry ONE more setting
+ * of such a file that is not in the file: `["accounts"]`, the Git accounts the project links (a list of account names), kept by Git accounts.
+ */
+export const projectOfPath = (path: string): string | undefined => PROJECT_FILE.exec(path)?.[2];
+/** The one setting of a project's file that is kept outside it. */
+export const OUTSIDE_SETTING = 'accounts';
 
 /** What may be asked for in a file that is only asked about; `undefined`: it is none of those, by its exact path. */
 const askableIn = (path: string): readonly (readonly string[])[] | undefined => {
-  const name = path.endsWith('.yaml') && !path.includes('/') ? path : ONE_OF_A_FOLDER.exec(path)?.[1];
+  const name =
+    path.endsWith('.yaml') && !path.includes('/')
+      ? path
+      : (ONE_OF_A_FOLDER.exec(path)?.[1] ?? PROJECT_FILE.exec(path)?.[1]);
   return name !== undefined && Object.hasOwn(ASKABLE_SETTINGS, name) ? ASKABLE_SETTINGS[name] : undefined;
 };
 /** Whether this is a file no ferret may write and may ask about. */

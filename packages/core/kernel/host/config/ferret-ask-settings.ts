@@ -11,10 +11,13 @@
  */
 import { editConfigText } from '@ferretry/std/yaml';
 import { HIDDEN_VALUE_TEXT, rawTextHoldsSecret } from '@ferretry/std/credential-words';
+import type { ConfigAskList, ConfigAskTitle } from '../../contract/kernel.ts';
 import {
   type ConfigAskInput,
   isAskedAbout,
   mayAskSetting,
+  OUTSIDE_SETTING,
+  projectOfPath,
   READ_WHOLE,
   settingsFileNote,
   settingsFileTitle,
@@ -58,12 +61,20 @@ export interface PreparedFile {
   readonly text: string;
   readonly loosens: readonly string[];
   readonly lines: readonly SettingLine[];
+  /** Whether the file's own text changes; `false`: only the list kept outside it does, and the file is not written. */
+  readonly writes: boolean;
+  /** The list kept outside the file that this ask changes (a project's Git accounts): what it is set to, and what it must still be. */
+  readonly outside?: { readonly item: string; readonly refs: readonly string[]; readonly was: readonly string[] };
 }
 
 export interface AskedSettingsSources {
   writer(): ConfigFilesWriter | undefined;
   resolve(path: string): Resolved | undefined;
   memoryBytes(): Promise<number | undefined>;
+  /** What a person calls a project (`config.ask-title`); `undefined` while nobody provides it. */
+  title?(): ConfigAskTitle | undefined;
+  /** The Git accounts of a project (`config.ask-list`); `undefined` while nobody provides it. */
+  list?(): ConfigAskList | undefined;
 }
 
 /** The longest value of one line, and of all lines of one ask: more is not read before a yes. */
@@ -257,6 +268,57 @@ export const pathsOf = (changes: readonly AskedSetting[]): readonly string[] => 
   ...new Set(changes.map(change => change.path)),
 ];
 
+/** The most Git accounts one ask names for one project (the registry keeps at most this many). */
+const MAX_OUTSIDE = 32;
+
+/**
+ * The list kept outside a project's file, as a person reads it: what it holds now, what the ask would make of it, and what a yes writes. `undefined`
+ * lines when it would stay as it is. Refuses in one sentence when nobody gives it, the project is not known, or a name is not one.
+ */
+async function outsideList(
+  sources: AskedSettingsSources,
+  item: string,
+  wished: unknown,
+): Promise<{
+  readonly line: SettingLine | undefined;
+  readonly outside: NonNullable<PreparedFile['outside']>;
+  /** What the change allows more of: ferrets of this project using accounts it did not link before. Empty when none is added. */
+  readonly more: readonly string[];
+}> {
+  const list =
+    sources.list?.() ??
+    refuse(503, 'Git accounts is off, so a Git account cannot be linked. Nothing was asked.', 'unavailable');
+  if (
+    !Array.isArray(wished) ||
+    wished.length > MAX_OUTSIDE ||
+    !wished.every(word => typeof word === 'string' && word !== '')
+  )
+    return refuse(
+      400,
+      `The Git accounts of a project are a list of at most ${String(MAX_OUTSIDE)} account names. Nothing was asked.`,
+      'bad_request',
+    );
+  const now = (await list.read(item)) ?? refuse(404, 'there is no such project', 'not_askable');
+  const next = await list.after(item, wished as readonly string[]);
+  if (!next.ok) return refuse(400, `${safeSentence(next.sentence)} Nothing was asked.`, 'bad_request');
+  const outside = { item, refs: next.refs, was: now.refs };
+  if (now.refs.length === next.refs.length && now.refs.every((ref, at) => ref === next.refs[at]))
+    return { line: undefined, outside, more: [] };
+  const said = (names: readonly string[]): string => names.map(name => safeSentence(name)).join(', ') || 'none';
+  // More accounts for a project is more rights for its ferrets: said on the card, and the ask always waits for a person's yes.
+  const added = next.refs.flatMap((ref, at) => (now.refs.includes(ref) ? [] : [safeSentence(next.names[at] ?? '')]));
+  return {
+    line: { key: OUTSIDE_SETTING, name: 'Git accounts', from: said(now.names), to: said(next.names) },
+    outside,
+    more:
+      added.length === 0
+        ? []
+        : [
+            `ferrets working in this project can then push and sign as ${added.join(', ')}; a project that already uses it keeps it, and this one gets it as well`,
+          ],
+  };
+}
+
 /**
  * What the changes make of every file as it stands now. Throws the sentence the ferret is told when one of them cannot be asked for; a file
  * that says so already has no lines.
@@ -290,22 +352,45 @@ export async function prepareSettings(
         'config_invalid',
       );
     const before: Mapping = isMapping(file.written) ? file.written : {};
-    const after = changes
-      .filter(change => change.path === path)
+    // A project's file may carry one setting that is not in it: the Git accounts it links, kept by Git accounts (`config.ask-list`).
+    const project = projectOfPath(path);
+    const here = changes.filter(change => change.path === path);
+    const listed =
+      project === undefined ? [] : here.filter(change => change.key.length === 1 && change.key[0] === OUTSIDE_SETTING);
+    if (listed.length > 1) refuse(400, 'Name the Git accounts of a project once. Nothing was asked.', 'bad_request');
+    // A project is shown by its name and handle, never by its number; one nobody knows cannot be asked about.
+    const named = project === undefined ? undefined : await sources.title?.()?.read(project);
+    if (project !== undefined && sources.title?.() !== undefined && named === undefined)
+      refuse(404, 'there is no such project', 'not_askable');
+    const kept =
+      listed[0] === undefined || project === undefined
+        ? undefined
+        : await outsideList(sources, project, listed[0].value);
+    const after = here
+      .filter(change => !listed.includes(change))
       .reduce((value: Mapping, change) => withSetting(value, change.key, change.value), before);
     const lines = linesOf(path, before, after);
     const note = settingsFileNote(path);
     const common = {
       target,
       path,
-      title: settingsFileTitle(path),
+      title: safeSentence(named ?? '') || settingsFileTitle(path),
+      ...(kept === undefined ? {} : { outside: kept.outside }),
       ...(note === undefined ? {} : { note }),
       isNew: !file.exists,
       etag: file.etag,
       before: file.text ?? '',
     };
     if (lines.length === 0) {
-      files.push({ ...common, text: file.text ?? '', loosens: [], lines: [] });
+      // Only the list outside the file changes, or nothing: the file stays as it is and is not written.
+      files.push({
+        ...common,
+        isNew: false,
+        text: file.text ?? '',
+        loosens: kept?.more ?? [],
+        lines: kept?.line === undefined ? [] : [kept.line],
+        writes: false,
+      });
       continue;
     }
     const text = editConfigText(file.exists ? file.text : undefined, after, before, schemaModeline(target.def, path));
@@ -332,8 +417,15 @@ export async function prepareSettings(
     files.push({
       ...common,
       text,
-      loosens: loosensHere(target, judged.sentences, before, after, memoryBytes).map(safeSentence),
-      lines: explained(target, lines, before, after, memoryBytes),
+      loosens: [
+        ...loosensHere(target, judged.sentences, before, after, memoryBytes).map(safeSentence),
+        ...(kept?.more ?? []),
+      ],
+      lines: [
+        ...explained(target, lines, before, after, memoryBytes),
+        ...(kept?.line === undefined ? [] : [kept.line]),
+      ],
+      writes: true,
     });
   }
   const all = files.flatMap(file => file.lines);

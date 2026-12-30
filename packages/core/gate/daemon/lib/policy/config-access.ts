@@ -93,6 +93,7 @@ export function judgeConfigAccess(input: ConfigAccessJudgement): ConfigAccessVer
   const axis = act === 'read' ? 'use' : 'configure';
   const capabilities: CapabilityName[] = [capability];
   if (path === 'browsers.yaml' && act !== 'read') capabilities.push('browser');
+  if (input.alsoFilesystem === true && act !== 'read') capabilities.push('filesystem');
   for (const demanded of capabilities) {
     const decision = governance.decide({ capability: CAPABILITIES[demanded], axis });
     if (!decision.allowed) {

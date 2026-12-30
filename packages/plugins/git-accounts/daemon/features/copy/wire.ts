@@ -31,7 +31,7 @@ function lazyProjects(current: () => ProjectsApi | undefined): ProjectsApi {
     mergeConsent: id => need().mergeConsent(id),
     homeProfileOf: id => need().homeProfileOf(id),
     settings: id => need().settings(id),
-    setAccounts: (id, accounts) => need().setAccounts(id, accounts),
+    setAccounts: (id, accounts, was) => need().setAccounts(id, accounts, was),
     folderGate: outsideHome =>
       need().folderGate?.(outsideHome) ??
       Promise.reject(new ApiError(503, 'Folders cannot be looked at.', GIT_ACCOUNT_CODES.invalidRequest)),

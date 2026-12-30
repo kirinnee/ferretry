@@ -4,6 +4,7 @@ import { BoardPort } from '@ferretry/plugin-board/contract';
 import { LoopsPort } from '@ferretry/plugin-loops/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
+import { CONFIG_ASK_ITEMS, ConfigAskLists } from '@ferretry/kernel/contract';
 import { definePlugin, panel, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { AccountsGitView, GIT_VIEW_KEY, SshAgentsPort } from '@ferretry/plugin-accounts/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
@@ -161,7 +162,13 @@ export default definePlugin({
   // A launch inside a project linked to an account gets that account's agent and git settings (B4).
   // Accounts shows each connected account's public facts beside the saved sign-ins (W4-5, `accounts.git-view`): read-only.
   hooks: {
-    takes: [{ hook: LaunchParts }, { hook: FerretChanged }, { hook: AccountsGitView, key: GIT_VIEW_KEY }],
+    takes: [
+      { hook: LaunchParts },
+      { hook: FerretChanged },
+      { hook: AccountsGitView, key: GIT_VIEW_KEY },
+      // A ferret's settings ask about one project: its Git accounts now and after, and the write that holds only if they stand as shown.
+      { hook: ConfigAskLists, key: CONFIG_ASK_ITEMS },
+    ],
     offers: [{ hook: GitAccountRetirers }],
   },
 

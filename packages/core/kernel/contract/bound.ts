@@ -166,6 +166,11 @@ export interface ConfigAccessJudgement {
   readonly actor: Actor;
   /** The standing admission put on the call in progress; absent when none is (a job) and on a member call. */
   readonly standing?: CallStanding;
+  /**
+   * Set by the kernel when the act also changes what a project links beyond its file (the Git accounts a ferret asked for): the caller then
+   * needs the filesystem's `configure` as well, and a device that lacks either is refused before anything is written.
+   */
+  readonly alsoFilesystem?: true;
 }
 
 /**
@@ -411,6 +416,11 @@ export interface AgentControlReader {
    * `ended` (stopped, its record kept), `gone` (no live record: archived or deleted). What a ferret asked of the owner leaves with it. Absent on a reader that cannot say: nothing leaves for this reason.
    */
   standingOf?(ferret: FerretId): 'here' | 'away' | 'ended' | 'gone';
+  /**
+   * Whether the ferret is a lead (started by a person) or a helper (started by another ferret); `undefined` for a ferret Ferrets does not hold.
+   * Only a lead asks the owner for anything (`plugin_ask`, `config_ask`); a helper is told to ask its lead. Absent on a reader that cannot say: every ferret may ask, as before.
+   */
+  roleOf?(ferret: FerretId): 'lead' | 'helper' | undefined;
 }
 
 export const AgentControlPort = defineBoundPort<AgentControlReader>('agent-control', 'ferrets');

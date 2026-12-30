@@ -34,5 +34,5 @@ export const projectsPort = (
   mergeConsent: async id => mergeConsentOf(config.collection(PROJECT_SETTINGS_CONFIG).get(id)),
   settings: async id => config.collection(PROJECT_SETTINGS_CONFIG).get(id),
   homeProfileOf: async id => homeProfileOf(config.collection(PROJECT_SETTINGS_CONFIG).get(id)),
-  setAccounts: (id, accounts) => registry.setAccounts(id, accounts),
+  setAccounts: (id, accounts, was) => registry.setAccounts(id, accounts, was),
 });
