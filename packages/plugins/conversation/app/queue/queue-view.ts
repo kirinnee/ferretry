@@ -6,6 +6,7 @@
 
 import { relativeTime } from '@ferretry/app';
 import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
+import { messageText } from '../composer/seam.ts';
 import { type OutboxEntry, type OutboxFile, WAITING_REASON } from '../composer/send-outbox.ts';
 import type { UploadedFile } from '../chat/own-message-files.ts';
 import { type QueuedForPage, WAIT_REASON_COPY } from './send-queue.ts';
@@ -47,6 +48,8 @@ export interface QueueRow {
   /** Nothing proves it arrived, and it has a send of its own to repeat (not a member of a combined turn): "Send again" is offered. */
   readonly resendable?: true;
   readonly refused?: true;
+  /** It waits no more; the page holds it because its editor is open or it still says something (`open-rows.ts`). */
+  readonly left?: true;
   /** Why it waits, when the daemon says (`QueuedMessage.waitReason`). */
   readonly waitReason?: NonNullable<QueuedMessage['waitReason']>;
 }
@@ -106,7 +109,7 @@ export const outboxRowOf = (ferret: string, entry: OutboxEntry): QueueRow => ({
   daemonId: entry.daemonId,
   ferretId: entry.ferretId,
   ferret,
-  text: entry.message,
+  text: messageText(entry.message, entry.references ?? [], entry.about),
   attachmentIds: entry.attachmentIds,
   ...(entry.files.length === 0 ? {} : { local: entry.files }),
   ...(entry.uploaded === undefined || entry.uploaded.length === 0
@@ -126,7 +129,36 @@ export const isWaitingRow = (row: QueueRow): boolean =>
   row.state === 'saved' || row.state === 'queued' || row.state === 'typing' || row.state === 'unconfirmed';
 
 /** Not yet typed into the ferret: the rows whose turn is still to come. */
-const isPendingRow = (row: QueueRow): boolean => row.state === 'saved' || row.state === 'queued';
+const isPendingRow = (row: QueueRow): boolean => row.left !== true && (row.state === 'saved' || row.state === 'queued');
+
+/** How many of these rows wait: a row that is only held does not. */
+export const waitingCount = (rows: readonly QueueRow[]): number =>
+  rows.filter(row => row.left !== true && isWaitingRow(row)).length;
+
+/** What a held row says in place of why it waits. */
+export const LEFT_WHY = 'it has left the queue';
+
+/**
+ * One ferret's rows with the held ones in the state they were taken up in, so none moves, leaves or changes its section under the
+ * person's hands. One that waits no more, or that the machine no longer lists, says that it has left.
+ */
+export const withOpenRows = (rows: readonly QueueRow[], open: Iterable<QueueRow>): readonly QueueRow[] => {
+  // Only what waited can have left: any other row (one nobody is sure of, while it is sent again) is shown as it is listed.
+  const held = new Map([...open].filter(isPendingRow).map(row => [row.id, row] as const));
+  if (held.size === 0) return rows;
+  const listed = rows.map(row => {
+    const was = held.get(row.id);
+    if (was === undefined) return row;
+    held.delete(row.id);
+    return isPendingRow(row)
+      ? { ...row, state: was.state }
+      : { ...was, why: LEFT_WHY, editable: false, left: true as const };
+  });
+  return [
+    ...listed,
+    ...[...held.values()].map(was => ({ ...was, why: LEFT_WHY, editable: false, left: true as const })),
+  ];
+};
 
 const isHeld = (row: QueueRow, now: number): boolean => row.holdUntil !== undefined && Date.parse(row.holdUntil) > now;
 
@@ -249,7 +281,8 @@ export const DUE_NOW_COPY = 'due now';
 export type RowSend = { readonly at: string } | { readonly due: true } | { readonly turn: true };
 
 export const rowSend = (row: QueueRow, nowMs: number): RowSend | undefined => {
-  if (row.state !== 'queued') return undefined;
+  // A row that is only held waits for nothing any more.
+  if (row.state !== 'queued' || row.left === true) return undefined;
   // Something other than the turn is in the way (a question, a draft, a stopped ferret…): the daemon can hold a
   // future-dated row behind it, so no clock time is promised — the row's own reason says what it waits for.
   if (row.waitReason !== undefined && row.waitReason !== 'busy') return undefined;

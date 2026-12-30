@@ -22,8 +22,9 @@ import {
 import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import { clipText } from '../../../contract/v2/text.ts';
+import { NEW_ITEM_REASON } from '../near.ts';
 import { insertMessage } from '../store/statements.ts';
-import { insertOffer } from '../hung/statements.ts';
+import { carriesNoYes, insertOffers } from '../hung/statements.ts';
 import { existingPatch, keepingGoal, projectionOfTopic } from './existing.ts';
 import {
   type ObjectDb,
@@ -36,7 +37,10 @@ import {
   wakeTopic,
   wordingOfObject,
 } from './statements.ts';
-import { closedSentenceOf } from './closing.ts';
+import { closedByFerret, closedSentenceOf, tellReopened } from './closing.ts';
+import { spokeWord } from './joining.ts';
+import { moving, UNBORN } from './joining-items.ts';
+import { type JoinedAtOnce, nothingMade } from './nothing-made.ts';
 import { MAX_MESSAGE, reused, noDocument, mark, numberOf, type Who, type CreateOptions } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
 import { NO_TOPIC, type NewObjectWrite, writeAs } from './no-topic.ts';
@@ -81,6 +85,15 @@ export async function objectOf(ctx: TopicsContext, id: number): Promise<ObjectDb
   return found;
 }
 
+export interface Made {
+  readonly id: AskId;
+  readonly etag: string;
+  readonly joined?: JoinedAtOnce;
+}
+
+/** How often an item that is to stand with another is decided anew while that one moves. */
+const ATTEMPTS = 5;
+
 /** Runs a create once per `(by, requestId)`; a retry gets the first result. */
 export async function createdOf(
   ctx: TopicsContext,
@@ -90,8 +103,8 @@ export async function createdOf(
   write: NewObjectWrite,
   who: Who,
   options: CreateOptions = {},
-): Promise<{ readonly id: AskId; readonly etag: string }> {
-  const run = async (): Promise<{ id: AskId; etag: string }> =>
+): Promise<Made> {
+  const run = async (): Promise<Made> =>
     (await ctx.receipts.once(by, requestId, digest, async () => {
       const made = await insertObjectOf(ctx, { caller: by, requestId, digest }, write, who, options);
       if (made === undefined)
@@ -100,9 +113,10 @@ export async function createdOf(
           'full',
         );
       return made;
-    })) as { id: AskId; etag: string };
+    })) as Made;
   // A ferret's creates go one at a time, so two at once cannot both pass the near check before either is written.
   const near = options.near;
+  if (options.standing !== undefined) return await ctx.creates.run(`ferret:${by}`, run);
   if (near === undefined || options.queued === true) return await run();
   const byFerret = async () => await ctx.creates.run(`ferret:${by}`, run);
   return near.scope === undefined ? await byFerret() : await ctx.creates.run(`topic:${near.scope}`, byFerret);
@@ -115,12 +129,13 @@ async function insertObjectOf(
   write: NewObjectWrite,
   who: Who,
   options: CreateOptions,
-): Promise<{ id: AskId; etag: string } | undefined> {
+  attempt = 1,
+): Promise<Made | undefined> {
   const { store, clock } = ctx.deps;
   const seen = await store.seen(request.caller, request.requestId);
   if (seen !== undefined) {
     if (seen.digest !== request.digest) throw reused(request.requestId);
-    return JSON.parse(seen.result) as { id: AskId; etag: string };
+    return JSON.parse(seen.result) as Made;
   }
   // A topic the owner closed: a ferret's own new item is refused with the sentence; what a part of the machine or a Request raises is
   // NEVER lost, it is raised on no topic and the topic stays shut (the guard in the SQL below holds the race the same way).
@@ -139,9 +154,17 @@ async function insertObjectOf(
     const sentence = await options.near.sentence();
     if (sentence !== undefined) throw new AskRefusedError(sentence, 'invalid');
   }
-  const id = await store.nextId();
-  const result = { id: idText(id), etag: etagOf(idText(id), 1) };
   const at = clock.now();
+  const standing = async (id: number) => await options.standing?.({ id, write: writeAs(placed, id), at });
+  // Every reason against it is found before a number is taken.
+  await standing(UNBORN);
+  const id = await store.nextId();
+  const stood = await standing(id);
+  const result: Made = {
+    id: idText(id),
+    etag: etagOf(idText(id), stood === undefined ? 1 : 2),
+    ...(stood === undefined ? {} : { joined: stood.joined }),
+  };
   const statements: Statement[] = [
     ...insertObject({
       id,
@@ -150,31 +173,36 @@ async function insertObjectOf(
       ...who,
       ...(options.about === undefined ? {} : { about: options.about }),
       at,
+      closesAtOnce: stood !== undefined,
       ...(options.raiseKey === undefined ? {} : { raiseKey: options.raiseKey }),
     }),
-    ...(options.offer === undefined
-      ? []
-      : [insertOffer(options.offer.ferret, options.offer.kind, options.offer.thing, id)]),
+    ...(options.offer === undefined ? [] : insertOffers(options.offer, id)),
     // The reason it is a new one is its first message, written with it.
     ...(options.near?.reason === undefined
       ? []
-      : [
-          insertMessage(
-            id,
-            request.caller,
-            clipText(`Why this is a new item: ${options.near.reason}`, MAX_MESSAGE),
-            at,
-          ),
-        ]),
+      : [insertMessage(id, request.caller, clipText(`${NEW_ITEM_REASON}${options.near.reason}`, MAX_MESSAGE), at)]),
     // The topic comes back in the same transaction (an archived one is open again), and a topic gone since is a refusal.
     ...(wake === undefined ? [] : [wakeTopic(wake, at)]),
   ];
+  // The item is written and stands with the other in one commit: nobody ever reads it open.
+  const alone = statements.length;
+  if (stood !== undefined) statements.push(carriesNoYes(id), ...stood.statements);
+  const touched = stood?.touched.filter(each => each !== id) ?? [];
   const done = await store.commit({
     request: { ...request, result: JSON.stringify(result) },
     statements,
-    changes: [mark(id), ...(wake === undefined ? [] : [mark(wake)])],
+    changes: [mark(id), ...(wake === undefined ? [] : [mark(wake)]), ...touched.map(mark)],
   });
   if (!done.ok && done.error.kind === 'stale') {
+    if (done.error.statement === alone)
+      throw nothingMade(
+        new AskRefusedError('a plan of yours waits for the yes of the owner on such an item', 'invalid'),
+      );
+    // The other one moved between the read and the write: it is decided anew, on what stands there now.
+    if (done.error.statement !== undefined && done.error.statement > alone) {
+      if (attempt >= ATTEMPTS) throw nothingMade(moving());
+      return await insertObjectOf(ctx, request, write, who, options, attempt + 1);
+    }
     if (wake !== undefined && done.error.statement === statements.length - 1) {
       // The close landed between the read and the write: a program's or a Request's item is raised again on no topic, a ferret's is refused.
       if (who.raisedBy !== 'agent' || write.request !== undefined)
@@ -188,8 +216,11 @@ async function insertObjectOf(
     return undefined;
   }
   const answer = unwrap(done);
-  if (!answer.replayed) ctx.deps.publish.changed({ ask: result.id });
-  return JSON.parse(answer.result) as { id: AskId; etag: string };
+  if (!answer.replayed) {
+    for (const each of [id, ...touched]) ctx.deps.publish.changed({ ask: idText(each) });
+    await stood?.tell?.();
+  }
+  return JSON.parse(answer.result) as Made;
 }
 
 /** Whether a write is a ferret's own on its own item with no Request: the only writer a topic the owner closed refuses. */
@@ -219,6 +250,8 @@ export async function replacedOf(
     readonly wake?: number | undefined;
     /** The page (without his ticks) differs from the stored one while the words may not: not a no-op. */
     readonly pageChanged?: boolean;
+    /** The owner wrote it: when topics are joined into it, the time is noted on the topic in the same commit (an Undo never gives back a wider word). */
+    readonly spoke?: boolean;
   }>,
 ): Promise<{ readonly etag: string; readonly changed: boolean }> {
   return (await ctx.receipts.once(by, requestId, digest, async () => {
@@ -234,7 +267,7 @@ export async function replacedOf(
       const decided = await decide(row);
       // After the writer's own checks, before anything is stored: every whole write of an agenda or a topic comes through here.
       requireRaiserForRight(by, { raiser: row.raiser, raiseKey: row.raise_key });
-      const { write, reopen, turn, pageChanged } = decided;
+      const { write, reopen, turn, pageChanged, spoke } = decided;
       let wake = decided.wake;
       // A topic the owner closed: only a ferret's own item without a Request is refused; the owner's write and a part's or a Request's next
       // word are written WITHOUT the wake, so the topic stays shut and no sentence meets a writer it was not meant for.
@@ -245,9 +278,22 @@ export async function replacedOf(
           wake = undefined;
         }
       }
+      const shut = wake === undefined || row.raised_by !== 'agent' ? undefined : await closedByFerret(ctx, wake);
       const current = etagOf(idText(row.id), row.version);
-      if (wordingOfObject(write) === row.wording && !reopen && pageChanged !== true)
+      if (wordingOfObject(write) === row.wording && !reopen && pageChanged !== true) {
+        // The same word again leaves no version, only the note that he said it.
+        if (spoke === true) {
+          const at = clock.now();
+          unwrap(
+            await store.commit({
+              request: { caller: by, requestId: `${requestId}:spoke`, digest, result: '{}' },
+              statements: [spokeWord(row.id, at)],
+              changes: [],
+            }),
+          );
+        }
         return { etag: current, changed: false };
+      }
       if (etag !== current)
         throw new AskRefusedError(
           `${ref} changed since you read it: read it again, then write the whole of it`,
@@ -259,6 +305,7 @@ export async function replacedOf(
       const at = clock.now();
       const statements = [
         ...rewriteObject({ id: row.id, version: row.version, write, reopen, turn, at, by }),
+        ...(spoke === true ? [spokeWord(row.id, at)] : []),
         ...(wake === undefined ? [] : [wakeTopic(wake, at)]),
       ];
       let done = await store.commit({
@@ -287,6 +334,9 @@ export async function replacedOf(
         );
       const answer = unwrap(done);
       if (!answer.replayed) ctx.deps.publish.changed({ ask: idText(row.id) });
+      // Only what this write really opened: a close of the owner that landed in between left it shut (written without the wake).
+      if (!answer.replayed && shut !== undefined && (await ctx.deps.store.ask(shut.id))?.state === 'open')
+        await tellReopened(ctx, by, shut, idText(row.id));
       return JSON.parse(answer.result) as { etag: string; changed: boolean };
     });
   })) as { etag: string; changed: boolean };

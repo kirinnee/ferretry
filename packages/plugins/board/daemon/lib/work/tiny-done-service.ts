@@ -1,6 +1,6 @@
 /**
- * WHEN A TINY TASK ENDS BY ITSELF (`tiny-done.ts` is the rule). The end of a ferret's turn puts the tasks it holds on a short list; once the ferret has been quiet
- * for the same half minute the result item waits, the Board looks once: moved, or left until its next turn ends. Nothing is stored.
+ * WHEN A TINY TASK'S RESULT IS TOLD (`tiny-done.ts` is the rule). The end of a ferret's turn puts the tasks it holds on a short list; once the ferret has been quiet
+ * for the same half minute the result item waits, the Board looks once: its lead gets a line, or it is left until its next turn ends.
  */
 import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
 import { effectiveAssignee } from '../board/index.ts';
@@ -8,7 +8,7 @@ import type { OwnItem } from './job-result.ts';
 import { isNotCommitted } from './not-committed.ts';
 import type { RealChange } from './real-change.ts';
 import { sinceStepBack } from './step-back.ts';
-import { endsByItself, toldAtWork, workBegan, workIsThere } from './tiny-done.ts';
+import { isToldOnItsItem, toldAtWork, workBegan, workIsThere } from './tiny-done.ts';
 
 export interface TinyDonePorts {
   readonly get: (id: TaskId) => Promise<Task | undefined>;
@@ -22,12 +22,12 @@ export interface TinyDonePorts {
   /** The tasks a watch runs on; `undefined`: nobody can say now. */
   readonly watched: () => Promise<readonly string[]>;
   readonly change: (task: Task) => Promise<RealChange>;
-  /** Whether its ferret was asked just now if it is still tiny (`outgrown.ts`), which is once; `atDone`: it would end now. */
-  readonly outgrown: (id: TaskId, atDone: boolean) => Promise<boolean>;
+  /** Whether its lead was asked just now if it is still tiny (`outgrown.ts`), which is once. */
+  readonly outgrown: (id: TaskId) => Promise<boolean>;
   /** Says on that item that the change is not committed and asks what to do; `false`: it says so already, or takes nothing more. */
   readonly sayNotCommitted: (item: OwnItem, ferret: string, key: string) => Promise<boolean>;
-  /** Moves it to done as its ferret's own done does; an open pull request or dependency holds it there too. */
-  readonly finish: (id: TaskId) => Promise<void>;
+  /** The owner has the result and the task stands at work: a line in its story and one for its lead, once for each `round` at work. */
+  readonly told: (task: Task, round: number) => Promise<void>;
   readonly warn: (message: string) => void;
 }
 
@@ -50,7 +50,7 @@ export class TinyDoneService {
   async tidy(): Promise<void> {
     if (!this.started) {
       try {
-        for (const task of await this.ports.atWork()) if (endsByItself(task)) this.waiting.add(task.id);
+        for (const task of await this.ports.atWork()) if (isToldOnItsItem(task)) this.waiting.add(task.id);
         this.started = true;
       } catch (error) {
         this.ports.warn(`the tiny tasks at work were not looked at after the start: ${String(error)}`);
@@ -68,16 +68,13 @@ export class TinyDoneService {
   /** Whether it is settled until its ferret's next turn ends. */
   private async look(id: TaskId): Promise<boolean> {
     const task = await this.ports.get(id);
-    if (task === undefined || !endsByItself(task)) return true;
+    if (task === undefined || !isToldOnItsItem(task)) return true;
     const ferret = effectiveAssignee(task);
     if (this.ports.now() - (this.ended.get(ferret) ?? 0) < QUIET_MS || (await this.ports.working(ferret))) return false;
-    // Done would end what still runs on it (a watch), and he would never hear what it sees. Asked first and again on every tick; who cannot say throws, and it waits.
+    // What still runs on it (a watch) is not over. Asked first and again on every tick; who cannot say throws, and it waits.
     if ((await this.ports.watched()).includes(id)) return false;
-    // Only after a turn since this start: the question starts a ferret that ended, and a restart of the daemon must not wake every one with an old task.
-    const asks = async (atDone: boolean): Promise<boolean> =>
-      this.ended.has(ferret) && (await this.ports.outgrown(id, atDone));
     // Asked after the turn that made it large, before he has to press anything about it.
-    if (await asks(false)) return true;
+    if (this.ended.has(ferret) && (await this.ports.outgrown(id))) return true;
     const alone = (await this.ports.heldBy(ferret)).every(held => held === id);
     // What he read before the task went back is about the work of then.
     const own = (await this.ports.own(ferret, id)).filter(item => sinceStepBack(task, item.at));
@@ -93,8 +90,7 @@ export class TinyDoneService {
       (await this.ports.sayNotCommitted(told, ferret, `${id}:${String(this.ports.now())}`))
     )
       return true;
-    if (await asks(true)) return true;
-    await this.ports.finish(id);
+    await this.ports.told(task, task.history.findLast(event => event.type === 'staged')?.seq ?? 0);
     return true;
   }
 }

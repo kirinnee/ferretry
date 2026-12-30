@@ -14,6 +14,7 @@ import { isBaseAddressName } from '@ferretry/std';
 import { cloudCredentialVariable, parseCloudCredential, templatePlaceholders } from './environment.ts';
 import {
   credentialCodexProvider,
+  credentialHalf,
   credentialHalves,
   credentialHarnesses,
   credentialEnvironments,
@@ -41,6 +42,25 @@ export const takesAddress = (credential: Credential): boolean =>
   (credential.token !== undefined &&
     credentialCodexProvider(credential) === undefined &&
     !credentialEnvironments(credential).some(env => Object.keys(env).some(isBaseAddressName)));
+
+/**
+ * WHERE THE LOGIN GOES, as its file says it: its `address`, or the one among the variables of the tool it is for (a one-year token through a gateway),
+ * or the one of its Codex provider, and whether it goes through a cloud. As written: a `${secret:NAME}` stays its name, no value is read. `''`: to its maker.
+ */
+export function addressOf(credential: Credential): string {
+  if (credential.address !== undefined) return credential.address;
+  const half = credentialHalf(credential, credential.harness);
+  const variables = Object.entries(half?.env ?? {});
+  return [
+    ...new Set([
+      ...(half?.codexProvider?.baseUrl === undefined ? [] : [half.codexProvider.baseUrl]),
+      ...variables.flatMap(([name, value]) => (isBaseAddressName(name) ? [value] : [])),
+      ...variables.flatMap(([name, value]) => (/_USE_[A-Z]+$/u.test(name) ? [`${name}=${value}`] : [])),
+    ]),
+  ]
+    .sort()
+    .join(' ');
+}
 
 /** Every rule that spans two fields, as sentences naming the field; empty when the login is usable. */
 export function credentialIssues(credential: Credential): readonly string[] {

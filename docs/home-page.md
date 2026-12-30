@@ -40,6 +40,17 @@ A plugin that is off leaves its place empty and the page closes over it.
 - An answer is sure only NOW: one from before the page was left, the tab was hidden (over 10 seconds) or the link dropped keeps its
   lines but says `reading` until its fresh read is in, and `failed` when that read fails (`computer-back.ts`). No timer is added for it.
 
+## The Warden offer
+
+A machine with no ANSWER of a person on record for the Warden's first-run page gets ONE quiet line in "Needs you": "Want the Warden to work
+harder?", with a Look button that opens the same page the setup rail draws (three choices, a masked Jev key row, an LLM account and daily limit),
+as a window with two ways out: Save and No thanks. The record is `state/warden/setup-answer.json` (`saved`, `skipped` or `declined`; no file,
+or a file the machine could not read, is "not answered" and an unreadable one shows nothing, never a loop of offers). It outlives restarts and
+updates, so No is remembered. `warden.yaml` is NOT the answer: the setup's own default writes it too, so machines set up before this page was
+asked, and machines whose file a default wrote, get the offer once. Warden's panel (`warden.warden-needs`) counts the line in what it says to
+the page and says `reading` while the record is being read. The setup's closing page carries the same offer as one box (subject
+`warden.offer` of the `onboarding.step` slot) so Express keeps its one press: nothing that costs money is chosen for anyone.
+
 ## The tools line
 
 While tmux is missing, "Needs you" holds ONE line, "No ferret can start yet: tmux is missing.", with an Install button that opens Settings ›
@@ -87,6 +98,12 @@ and nothing else: no route, no field, no timer, nothing stored, no new asking of
   ChatGPT (Codex), GLM, MiniMax, and any other provider with a measured week under its preset's label. A money login stays money.
 - **The number is the mean of the week's percent left** over the logins that COUNT: signed in, switched on, the week measured, and its
   reset still ahead. A login paused by its own money limit counts and says so. A login that is a key says "needs a key", not "signed out".
+- **Credits are ONE unit at both makers**: 1 credit = a week of Claude Pro (20 dollars), and one table
+  (`creditSizeOf` in `quota-together.ts`) gives the bars, Home, Status, the "comes back" line and the totals their sizes: Claude Pro 1,
+  Max 5, Ultra 10; Codex Plus 1, `prolite` (Pro 100) 5, `pro` (Pro 200) 10, `promax` (Pro 500) 25. The Codex sizes are **by price**:
+  OpenAI states no multiple of Plus, so the page says "Codex by price: OpenAI does not say how big each plan is." under the unit. Any
+  other plan word (team, business, free, an unknown one) has no size: it stands apart, named ("Size not known"), and is never a 0.
+  The week and the five hours of one login do not depend on its size.
 - **What does not count is named with its reason, never read as 0**: signed out, switched off, not known yet, "refilled Sunday
   10:00 AM, not read since" (its reset passed), and "not read for 9 days" (a week with no reset time, read over 7 days ago). The big
   number says what it stands on: "4 of 6 logins counted, 1 signed out" (who is missing, by reason). No login counting: no number, only the names.

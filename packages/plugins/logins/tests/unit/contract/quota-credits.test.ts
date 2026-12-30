@@ -4,7 +4,15 @@
  */
 import type { Instant } from '@ferretry/std';
 import { describe, expect, it } from 'bun:test';
-import { CREDIT_UNITS, creditsOf, creditText, notKnownWords } from '../../../contract/quota-credits.ts';
+import {
+  CREDIT_UNIT,
+  CREDIT_UNITS,
+  creditsOf,
+  creditText,
+  creditViews,
+  notKnownWords,
+} from '../../../contract/quota-credits.ts';
+import { CODEX_BY_PRICE, CODEX_PLAN_SIZES, CLAUDE_PLAN_SIZES, creditSizeOf } from '../../../contract/quota-together.ts';
 import type { LoginView } from '../../../contract/index.ts';
 import { sampleLogin } from '../../../contract/testing/index.ts';
 
@@ -52,7 +60,9 @@ describe('creditsOf', () => {
     expect(one?.line).toBe('10 of 15 credits left');
     // The percent stands once, as the big number; what the next refresh makes of it is said by credits too.
     expect(one?.becomes).toBe('Mon 10:00 AM: 67% becomes 93%');
-    expect(one?.unit).toBe('1 credit = a week of Pro');
+    expect(one?.unit).toBe(CREDIT_UNIT);
+    // Claude's sizes are the maker's own: no "by price" line.
+    expect(one?.note).toBeUndefined();
     // The two logins the percent is made of; the third (no plan word) is apart: "2 of 3 logins" is said from this count.
     expect(one?.counted).toBe(2);
   });
@@ -67,19 +77,68 @@ describe('creditsOf', () => {
     expect(notKnownWords(['a', 'b'])).toBe('Size not known for a, b: counted apart');
     expect(notKnownWords([])).toBeUndefined();
   });
-  it('Codex counts Plus as one credit; Pro has no size until the person says it, so it is apart', () => {
-    // plus: 50 used = 0.5 left of 1, gives back 0.5 = 100% of the total of 1.
+  it('Codex counts by price in the same unit: Plus 1, Pro 100 5, Pro 200 10, Pro 500 25; a plan word that is not one of them is apart, never 0', () => {
+    /*
+     * x plus (1): 50 used = 0.5 left, gives back 0.5.  y prolite (5): 10 used = 4.5 left, gives back 0.5.
+     * z pro (10): 20 used = 8 left, gives back 2.     w promax (25): 40 used = 15 left, gives back 10.   v team: not known, apart.
+     * Total 41, left 28, 28/41 = 68%. All four refill together (Mon 10:00 AM): +13 (13/41 = 32%), 68% becomes 100%.
+     */
     const [, second] = creditsOf(
-      [logins[0] as LoginView, codex('x', 'plus', 50, NOW + DAY), codex('y', 'pro', 10, NOW + DAY)],
+      [
+        logins[0] as LoginView,
+        codex('x', 'plus', 50, NOW + DAY),
+        codex('y', 'prolite', 10, NOW + DAY),
+        codex('z', 'pro', 20, NOW + DAY),
+        codex('w', 'promax', 40, NOW + DAY),
+        codex('v', 'team', 10, NOW + DAY),
+      ],
       NOW,
       ZONE,
     );
     expect(second?.id).toBe('chatgpt');
-    expect(second?.unit).toBe('1 credit = a week of Plus');
-    expect([second?.total, second?.left, second?.percent]).toEqual([1, 0.5, 50]);
-    expect(second?.line).toBe('0.5 of 1 credit left');
-    expect(second?.back.map(each => each.words)).toEqual(['Mon 10:00 AM +0.5 (50%)']);
+    expect(second?.unit).toBe(CREDIT_UNIT);
+    expect([second?.total, second?.left, second?.percent]).toEqual([41, 28, 68]);
+    expect(second?.line).toBe('28 of 41 credits left');
+    expect(second?.back.map(each => each.words)).toEqual(['Mon 10:00 AM +13 (32%)']);
+    expect(second?.becomes).toBe('Mon 10:00 AM: 68% becomes 100%');
+    expect(second?.counted).toBe(4);
     expect(second?.notKnown).toHaveLength(1);
+    // The quiet line that says the sizes are by price stands with the number.
+    expect(second?.note).toBe('Codex by price: OpenAI does not say how big each plan is.');
+    expect(CODEX_BY_PRICE).toBe(second?.note ?? '');
+  });
+  it('one table: the four Codex words are 1, 5, 10, 25 and the three Claude words 1, 5, 10, in the record every reader asks', () => {
+    expect(CODEX_PLAN_SIZES).toEqual({ plus: 1, prolite: 5, pro: 10, promax: 25 });
+    expect(CLAUDE_PLAN_SIZES).toEqual({ pro: 1, max: 5, ultra: 10 });
+    // The same word is read by the kind: Pro is 1 at Claude and 10 at Codex.
+    expect([creditSizeOf('claude', 'pro'), creditSizeOf('chatgpt', 'pro'), creditSizeOf('chatgpt', 'PromaX')]).toEqual([
+      1, 10, 25,
+    ]);
+    // Another maker, an unknown word, an inherited property name and no word are never a size, and never 0.
+    for (const [kind, word] of [
+      ['glm', 'pro'],
+      ['chatgpt', 'business'],
+      ['chatgpt', 'free'],
+      ['chatgpt', 'constructor'],
+      ['chatgpt', undefined],
+      ['claude', 'team'],
+    ] as const)
+      expect(creditSizeOf(kind, word)).toBeUndefined();
+  });
+  it('the unit is ONE definition read the same at both makers, and the page view carries the note with it', () => {
+    expect(CREDIT_UNITS.claude).toBe(CREDIT_UNITS.chatgpt);
+    expect(CREDIT_UNIT).toBe('1 credit = a week of Claude Pro ($20)');
+    const [first, second] = creditsOf([logins[0] as LoginView, codex('x', 'pro', 50, NOW + DAY)], NOW, ZONE);
+    const views = creditViews([first as never, second as never]);
+    expect(views.get('claude')?.unit).toBe(views.get('chatgpt')?.unit);
+    expect(views.get('claude')?.note).toBeUndefined();
+    expect(views.get('chatgpt')?.note).toBe(CODEX_BY_PRICE);
+    expect(views.get('chatgpt')?.line).toBe('5 of 10 credits left');
+  });
+  it('a Codex maker whose every login has an unknown plan has no total and no "by price" line', () => {
+    const [kind] = creditsOf([codex('v', 'team', 10, NOW + DAY)], NOW, ZONE);
+    expect([kind?.total, kind?.percent, kind?.note]).toEqual([undefined, undefined, undefined]);
+    expect(kind?.notKnown).toHaveLength(1);
   });
   it('a full week gives nothing back, and a refresh that already passed is not coming', () => {
     const [full] = creditsOf([claude('f', 'pro', 0, NOW + DAY), claude('p', 'pro', 50, NOW - 1)], NOW, ZONE);
@@ -112,7 +171,7 @@ describe('creditsOf', () => {
     expect(creditsOf([out], NOW, ZONE)).toEqual([]);
   });
   it('says what a credit is for each kind, once', () => {
-    expect(CREDIT_UNITS).toEqual({ claude: '1 credit = a week of Pro', chatgpt: '1 credit = a week of Plus' });
+    expect(CREDIT_UNITS).toEqual({ claude: CREDIT_UNIT, chatgpt: CREDIT_UNIT });
   });
 });
 

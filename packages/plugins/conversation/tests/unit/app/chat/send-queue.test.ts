@@ -1,11 +1,13 @@
-import { describe, expect, test } from 'bun:test';
-import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
+import { describe, expect, jest, test } from 'bun:test';
+import { queuePage, type QueuedMessage, sendPage } from '@ferretry/core-mailbox/contract';
 import { DaemonCallError } from '@ferretry/app';
 import { type CallHandler, fakeClient } from '../../../support/app/fake-client.ts';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
-import type { OutboxEntry } from '../../../../app/composer/send-outbox.ts';
+import type { OutboxEntry, OutboxReach } from '../../../../app/composer/send-outbox.ts';
 import {
+  ASK_LIMIT_MS,
   effectiveQueueState,
+  LOOK_LIMIT_MS,
   joinOutbox,
   joinQueue,
   QueueActionError,
@@ -222,14 +224,166 @@ describe('joinQueue', () => {
       ]);
     });
 
-    test('is left as it is for a typed message, a message of Ferretry, and a message of another ferret', () => {
-      const typed = joinQueue([row({ withdrawn: true })], [message({ waitReason: 'busy' })]);
+    test('is a wait too for a typed message and an answer on an item: the queue has it, whatever the last try of typing came to', () => {
+      for (const by of [undefined, { kind: 'owner' }, { kind: 'owner', feature: 'Asks' }])
+        for (const state of ['queued', 'typing', 'delivered'] as const) {
+          const held = message({ state, enqueuedAt: '2026-10-30T09:59:00.000Z', ...(by === undefined ? {} : { by }) });
+          const [joined] = joinQueue([row({ withdrawn: true, message: 'plain words' })], [held]);
+          expect(joined).toMatchObject({
+            message: 'plain words',
+            fate: state === 'delivered' ? 'delivered' : 'accepted',
+          });
+          expect(joined?.withdrawn).toBeUndefined();
+          // The ledger's row is made anew at every try; two that wait would change places by it.
+          if (state !== 'delivered') expect(joined?.acceptedAt).toBe('2026-10-30T09:59:00.000Z');
+        }
+      const typed = row({ withdrawn: true });
+      expect(joinQueue([typed], [message({ state: 'cancelled' })])[0]?.withdrawn).toBe(true);
+      expect(joinQueue([typed], [message()], new Set(['m1']))[0]?.withdrawn).toBe(true);
+    });
+
+    test('of an answer nothing was typed of: it waits, with its own words, until its next try stands for it, and is never there twice', () => {
+      const by = { kind: 'owner', feature: 'Asks' } as const;
+      const id = 'deliver:an_1';
+      const answer = (over: Partial<Record<keyof QueuedMessage, unknown>> = {}) =>
+        message({ id, by, text: 'chose ferns', state: 'failed', failure: 'its agent stopped; send it again', ...over });
+      const taken = row({
+        sendId: id,
+        withdrawn: true,
+        message: 'chose ferns\n\na letter',
+        by: { kind: 'owner', feature: 'Several' },
+      });
+      const ended = row({ sendId: id, fate: 'timed_out', unaccountedReason: 'ferret_ended', message: 'chose ferns' });
+      const seen = (rows: readonly LedgerSendRecord[]) =>
+        rows.map(at => [at.sendId, at.message, at.answerWaits, at.withdrawn]);
+
+      // Its row was taken back, never made, or ended with the ferret; the ferret is stopped, or runs.
+      for (const ledger of [[taken], [], [ended]]) {
+        expect(seen(joinQueue(ledger, [answer()], new Set(), true))).toEqual([
+          [id, 'chose ferns', 'stopped', undefined],
+        ]);
+        expect(seen(joinQueue(ledger, [answer()]))).toEqual([[id, 'chose ferns', 'again', undefined]]);
+        const second = answer({ id: `${id}~2`, state: 'queued' });
+        expect(joinQueue(ledger, [answer(), second]).map(at => at.sendId)).toEqual([`${id}~2`]);
+        const third = answer({ id: `${id}~3`, state: 'typing' });
+        expect(joinQueue(ledger, [answer(), answer({ id: `${id}~2` }), third]).map(at => at.sendId)).toEqual([
+          `${id}~3`,
+        ]);
+        // Another answer's try takes nothing away.
+        expect(joinQueue(ledger, [answer(), answer({ id: 'deliver:an_10~2' })])).toHaveLength(2);
+      }
+      // Taken back on this device: gone. Typed and lost, or perhaps landed: that is said, never "waits".
+      expect(joinQueue([taken], [answer()], new Set([id]), true)[0]).toMatchObject({ withdrawn: true });
+      for (const fate of ['timed_out', 'unaccounted'] as const)
+        expect(joinQueue([row({ sendId: id, fate })], [answer()], new Set(), true)[0]).toMatchObject({ fate });
+      expect(
+        joinQueue([row({ sendId: id, fate: 'timed_out' })], [answer()], new Set(), true)[0]?.answerWaits,
+      ).toBeUndefined();
+      // A typed message, and one of a ferret, keep today's words.
+      for (const other of [message({ state: 'failed' }), message({ state: 'failed', sender: 'agent', from: 'abc' })])
+        expect(joinQueue([], [other, message({ id: 'm1~2' })], new Set(), true).map(at => at.answerWaits)).toEqual([
+          undefined,
+          undefined,
+        ]);
+    });
+
+    test('of an answer that waited and is there since: it never says that it waits, however many messages came after it that day', () => {
+      const by = { kind: 'owner', feature: 'Asks' } as const;
+      const at = (n: number) => new Date(Date.parse('2026-10-30T10:00:00.000Z') + n * 1_000).toISOString();
+      const first = message({ id: 'deliver:an_1', by, state: 'failed', enqueuedAt: at(0), stateAt: at(1) });
+      const second = message({ id: 'deliver:an_1~2', by, state: 'delivered', enqueuedAt: at(2), stateAt: at(3) });
+      const arrived = row({ sendId: second.id, by, acceptedAt: at(2), fate: 'delivered' });
+      const ends = [
+        row({ sendId: first.id, by, acceptedAt: at(0), withdrawn: true }),
+        row({ sendId: first.id, by, acceptedAt: at(0), fate: 'timed_out', unaccountedReason: 'ferret_ended' }),
+      ];
+      // What the machine gives of each list: its newest hundred and whatever is open. In the ledger a turn of several is one row, so the two end apart.
+      for (const ledger of [[ends[0]!, arrived], [ends[1]!, arrived], [arrived]])
+        for (const later of [0, 97, 98, 99, 100, 101])
+          for (const rows of [0, 97, 98, 99, 100, 101].filter(count => count <= later)) {
+            const sends = [
+              ...ledger,
+              ...Array.from({ length: rows }, (_, n) =>
+                row({ sendId: `r${n}`, acceptedAt: at(10 + n), fate: 'delivered' }),
+              ),
+            ];
+            const queue = [
+              first,
+              second,
+              ...Array.from({ length: later }, (_, n) =>
+                message({ id: `r${n}`, state: 'delivered', enqueuedAt: at(10 + n) }),
+              ),
+            ];
+            const drawn = joinQueue(
+              sendPage(sends as never, { limit: 100 })?.sends as never,
+              queuePage(queue, { limit: 100 }, 's')?.messages ?? [],
+            );
+            const seen = drawn.filter(each => each.sendId === first.id && each.withdrawn !== true);
+            expect({ later, rows, seen: seen.map(each => each.fate) }).toEqual({ later, rows, seen: [] });
+          }
+
+      // Only its age proves it. The queue not read yet, one read a moment before the ledger, one that holds nothing but what waits: it stays.
+      const ended = ends[1]!;
+      const newest = Array.from({ length: 100 }, (_, n) =>
+        message({ id: `r${n}`, state: 'delivered', enqueuedAt: at(10 + n) }),
+      );
+      const drawn = (of: LedgerSendRecord, queue: readonly QueuedMessage[]) =>
+        joinQueue([of], queue).filter(each => each.sendId === of.sendId);
+      expect(drawn(ended, newest)).toEqual([]);
+      expect(drawn(ended, [])).toEqual([ended]);
+      expect(drawn({ ...ended, acceptedAt: at(11) }, newest)).toHaveLength(1);
+      expect(drawn(ended, [message({ id: 'r1', state: 'queued', enqueuedAt: at(10) })])).toHaveLength(1);
+      // An ordinary message of the owner, or another part of Ferretry's, has no next try: it still says that nobody is sure.
+      const { by: _by, ...plain } = ended;
+      expect(drawn(plain, newest)).toEqual([plain]);
+      expect(drawn({ ...ended, by: { kind: 'owner', feature: 'Writing' } }, newest)).toHaveLength(1);
+    });
+
+    // The first is a typed message, or an answer on an item, which names a part of Ferretry itself.
+    for (const first of [{ kind: 'owner' }, { kind: 'owner', feature: 'Asks' }] as const)
+      test(`of a turn of several, ${'feature' in first ? 'an answer' : 'a message'} first: while they wait each stands with its own words, files and author, at every try, and none twice`, () => {
+        const by = { kind: 'owner' } as const;
+        const whole = {
+          message: 'first words\n\nfrom rhett: a letter\n\nsecond words',
+          attachmentIds: ['att_1', 'att_2'],
+        };
+        const turn = (over: Partial<LedgerSendRecord> = {}) =>
+          row({ ...whole, by: { kind: 'owner', feature: 'Several' }, senderKind: 'human', ...over });
+        const waiting = (state: 'queued' | 'typing') => [
+          message({ state, by: first, text: 'first words', attachmentIds: ['att_1'] }),
+          message({ id: 'm2', state, sender: 'agent', from: 'abc', fromName: 'rhett', text: 'a letter' }),
+          message({ id: 'm3', state, by, text: 'second words', attachmentIds: ['att_2'] }),
+        ];
+        const own = (rows: readonly LedgerSendRecord[]) =>
+          rows.filter(each => each.senderKind === 'human').map(each => [each.sendId, each.message, each.attachmentIds]);
+        const each = [
+          ['m1', 'first words', ['att_1']],
+          ['m3', 'second words', ['att_2']],
+        ];
+        expect(own(joinQueue([turn()], waiting('typing')))).toEqual(each);
+        expect(own(joinQueue([turn({ withdrawn: true })], waiting('queued')))).toEqual(each);
+        expect(joinQueue([turn({ withdrawn: true })], waiting('queued')).map(at => [at.fate, at.withdrawn])).toEqual([
+          ['accepted', undefined],
+          ['accepted', undefined],
+          ['accepted', undefined],
+        ]);
+        expect(joinQueue([turn({ withdrawn: true })], waiting('queued'))[0]?.queue?.by).toEqual(first);
+        // One the owner took back meanwhile, and the turn that goes at last: the row is the whole turn again, and the page cuts it.
+        expect(joinQueue([turn({ withdrawn: true })], waiting('queued'), new Set(['m1']))[0]?.withdrawn).toBe(true);
+        const at = '2026-10-30T10:00:05.000Z';
+        const gone = waiting('typing').map(
+          part => ({ ...part, state: 'delivered', stateAt: at, deliveredAs: 'm1' }) as never,
+        );
+        expect(joinQueue([turn({ fate: 'delivered', fateAt: at })], gone)[0]?.message).toBe(whole.message);
+      });
+
+    test('is left as it is for a message of Ferretry and a message of another ferret', () => {
       const notice = joinQueue(
         [tombstone()],
         [spokenMessage({ sender: 'daemon', by: { kind: 'ferretry', feature: 'Warden' } })],
       );
       const peer = joinQueue([tombstone()], [spokenMessage({ sender: 'agent', from: 'abc', fromName: 'rhett' })]);
-      expect([typed[0]?.withdrawn, notice[0]?.withdrawn, peer[0]?.withdrawn]).toEqual([true, true, true]);
+      expect([notice[0]?.withdrawn, peer[0]?.withdrawn]).toEqual([true, true]);
     });
   });
 
@@ -704,6 +858,63 @@ describe('queueActions', () => {
     expect(takenBackIds().has('not-cancelled')).toBe(false);
   });
 
+  test('a 409 for an edit that was made already, its answer lost, is "saved": the words the ferret got are looked at first', async () => {
+    const LOOK = 'GET /v1/ferrets/:ferretId/sends/:sendId';
+    const refuse: CallHandler = () => {
+      throw new DaemonCallError(409, 'refused', 'server words');
+    };
+    const edit = async (look: CallHandler, outbox?: Parameters<typeof queueActions>[3]) =>
+      await queueActions(fakeClient({ [PATCH]: refuse, [LOOK]: look }), 's', () => undefined, outbox)
+        .edit({ sendId: 'm1' }, ' new words ')
+        .catch((reason: unknown) => (reason as QueueActionError).kind);
+    const has =
+      (message: string, fate = 'delivered') =>
+      (): unknown => ({ sendId: 'm1', message, fate });
+    expect(await edit(has('new words'))).toBe(true);
+    expect(await edit(has('old words'))).toBe('typed');
+    // It did not go: "saved" would hide that.
+    expect(await edit(has('new words', 'cancelled'))).toBe('typed');
+    expect(await edit(has('new words', 'timed_out'))).toBe('typed');
+    expect(
+      await edit(() => {
+        throw new DaemonCallError(503, 'unreachable', 'server words');
+      }),
+    ).toBe('typed');
+    // The same behind this device's own copy, which puts what the message is about in front of the words.
+    const outbox = {
+      edit: async (_id: string, text: string, ask?: (whole: string) => Promise<OutboxReach>) => {
+        await ask?.(`^A3 ${text.trim()}`);
+        return 'typed' as const;
+      },
+      cancel: async () => 'elsewhere' as const,
+    };
+    expect(await edit(has('^A3 new words'), outbox)).toBe(true);
+    expect(await edit(has('^A3 old words'), outbox)).toBe('typed');
+  });
+
+  test('a computer that refuses the edit and is then silent: the look ends by itself and the edit is too late', async () => {
+    jest.useFakeTimers();
+    try {
+      const looks: AbortSignal[] = [];
+      const silent = {
+        call: async (route: string, given: { readonly signal?: AbortSignal }) => {
+          if (route === PATCH) throw new DaemonCallError(409, 'refused', 'server words');
+          if (given.signal !== undefined) looks.push(given.signal);
+          return await new Promise(() => undefined);
+        },
+      };
+      const asked = queueActions(silent as never, 's', () => undefined)
+        .edit({ sendId: 'm1' }, 'new words')
+        .catch((reason: unknown) => (reason as QueueActionError).kind);
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      jest.advanceTimersByTime(LOOK_LIMIT_MS);
+      expect(await asked).toBe('typed');
+      expect(looks.map(signal => signal.aborted)).toEqual([true]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('any other failure is passed on as it came, and no client answers false', async () => {
     const { client } = recorder(500);
     const actions = queueActions(client, 's', () => undefined);
@@ -800,6 +1011,154 @@ describe('queueActions with an outbox', () => {
     const offline = queueActions(null, 's', () => undefined, outbox);
     expect(await offline.edit(record, 'x')).toBe(false);
     expect(await offline.cancel(record)).toBe(false);
+  });
+});
+
+describe('queueActions on a send that got no answer', () => {
+  const LOOK = 'GET /v1/ferrets/:ferretId/sends/:sendId';
+  const record = { sendId: 'o1' };
+  const failing = (status: number) => () => {
+    throw new DaemonCallError(status, 'refused', 'server words');
+  };
+  /** An outbox that asks, and gives back what it was told, as the real one does. */
+  const asking = () => {
+    const told: string[] = [];
+    const outbox = {
+      edit: async (_id: string, text: string, ask?: (text: string) => Promise<'never' | 'changed' | 'has'>) => {
+        const reach = (await ask?.(text)) ?? 'never';
+        told.push(reach);
+        return reach === 'has' ? ('typed' as const) : ('edited' as const);
+      },
+      cancel: async (_id: string, ask?: () => Promise<'never' | 'changed' | 'has'>) => {
+        const reach = (await ask?.()) ?? 'never';
+        told.push(reach);
+        return reach === 'has' ? ('typed' as const) : ('cancelled' as const);
+      },
+    };
+    return { told, outbox };
+  };
+
+  test('it waits in the queue: changed and taken back there, without a look at the record', async () => {
+    const { told, outbox } = asking();
+    const client = fakeClient({ [PATCH]: () => message(), [DELETE]: () => message() });
+    const actions = queueActions(client, 's', () => undefined, outbox);
+    expect(await actions.edit(record, 'x')).toBe(true);
+    expect(await actions.cancel(record)).toBe(true);
+    expect(told).toEqual(['changed', 'changed']);
+    expect(client.calls.map(call => call.route)).toEqual([PATCH, DELETE]);
+  });
+
+  test('the ferret has it, from the queue or typed at once: the person is told, and it is not marked taken back', async () => {
+    const answers: Readonly<Record<string, CallHandler>>[] = [
+      { [PATCH]: failing(409), [DELETE]: failing(409) },
+      { [PATCH]: failing(404), [DELETE]: failing(404), [LOOK]: () => ({ sendId: 'o1', fate: 'delivered' }) },
+    ];
+    for (const routes of answers) {
+      const { outbox } = asking();
+      const actions = queueActions(fakeClient(routes), 's', () => undefined, outbox);
+      for (const act of [actions.edit({ sendId: 'with-ferret' }, 'x'), actions.cancel({ sendId: 'with-ferret' })]) {
+        const error = await act.catch((reason: unknown) => reason);
+        expect((error as QueueActionError).kind).toBe('typed');
+      }
+    }
+    expect(takenBackIds().has('with-ferret')).toBe(false);
+  });
+
+  test('neither the queue nor the record knows it: it never came', async () => {
+    const { told, outbox } = asking();
+    const client = fakeClient({ [PATCH]: failing(404), [DELETE]: failing(404), [LOOK]: failing(404) });
+    const actions = queueActions(client, 's', () => undefined, outbox);
+    expect(await actions.edit(record, 'x')).toBe(true);
+    expect(await actions.cancel(record)).toBe(true);
+    expect(told).toEqual(['never', 'never']);
+  });
+
+  test('a record that says nothing was typed is not "the ferret has it"', async () => {
+    const lost = { [PATCH]: failing(404), [DELETE]: failing(404) };
+    const withdrawn = asking();
+    const one = queueActions(
+      fakeClient({ ...lost, [LOOK]: () => ({ sendId: 'o1', fate: 'accepted', withdrawn: true }) }),
+      's',
+      () => undefined,
+      withdrawn.outbox,
+    );
+    expect(await one.edit(record, 'x')).toBe(true);
+    expect(await one.cancel(record)).toBe(true);
+    expect(withdrawn.told).toEqual(['never', 'never']);
+
+    // Taken back on another device: a cancel is done, and an edit says so.
+    const cancelled = asking();
+    const two = queueActions(
+      fakeClient({ ...lost, [LOOK]: () => ({ sendId: 'o1', fate: 'cancelled' }) }),
+      's',
+      () => undefined,
+      cancelled.outbox,
+    );
+    expect(await two.cancel(record)).toBe(true);
+    expect(cancelled.told).toEqual(['changed']);
+    const error = await two.edit(record, 'x').catch((reason: unknown) => reason);
+    expect((error as QueueActionError).message).toContain('taken back already');
+  });
+
+  test('a deleted ferret: a cancel is done, an edit says why; any other refusal comes in the computer’s own words', async () => {
+    const { outbox } = asking();
+    const gone = queueActions(
+      fakeClient({ [PATCH]: failing(410), [DELETE]: failing(410) }),
+      's',
+      () => undefined,
+      outbox,
+    );
+    expect(await gone.cancel(record)).toBe(true);
+    expect(((await gone.edit(record, 'x').catch((reason: unknown) => reason)) as Error).message).toContain(
+      'was deleted',
+    );
+    const refused = queueActions(fakeClient({ [PATCH]: failing(403) }), 's', () => undefined, outbox);
+    expect(((await refused.edit(record, 'x').catch((reason: unknown) => reason)) as Error).message).toBe(
+      'server words',
+    );
+  });
+
+  test('a computer that never answers: the question ends by itself, its request is let go, and nothing was changed', async () => {
+    jest.useFakeTimers();
+    try {
+      const signals: AbortSignal[] = [];
+      const silent = {
+        call: async (_route: string, given: { readonly signal: AbortSignal }) => {
+          signals.push(given.signal);
+          return await new Promise(() => undefined);
+        },
+      };
+      const { told, outbox } = asking();
+      const asked = queueActions(silent as never, 's', () => undefined, outbox)
+        .cancel(record)
+        .catch((reason: unknown) => reason);
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      jest.advanceTimersByTime(ASK_LIMIT_MS - 1);
+      expect(signals.map(signal => signal.aborted)).toEqual([false]);
+      jest.advanceTimersByTime(1);
+      expect(((await asked) as QueueActionError).message).toContain('may already have this message');
+      expect(signals.map(signal => signal.aborted)).toEqual([true]);
+      expect(told).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a computer that does not answer, or no connection: nothing is changed, and the words say so', async () => {
+    for (const client of [
+      null,
+      fakeClient({ [PATCH]: failing(503), [DELETE]: failing(503) }),
+      fakeClient({ [PATCH]: failing(404), [DELETE]: failing(404), [LOOK]: failing(503) }),
+    ]) {
+      const { told, outbox } = asking();
+      const actions = queueActions(client, 's', () => undefined, outbox);
+      for (const act of [actions.edit(record, 'x'), actions.cancel(record)]) {
+        const error = await act.catch((reason: unknown) => reason);
+        expect((error as QueueActionError).kind).toBe('other');
+        expect((error as QueueActionError).message).toContain('may already have this message');
+      }
+      expect(told).toEqual([]);
+    }
   });
 });
 

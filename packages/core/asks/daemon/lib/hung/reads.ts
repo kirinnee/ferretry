@@ -4,6 +4,7 @@ import {
   type AskId,
   type FerretRequest,
   type HungAct,
+  type ItemPage,
   hungThingOf,
   requestSaid,
   type ShownRequest,
@@ -34,7 +35,8 @@ function actOf(row: HeldDb): HungAct | undefined {
     ...base,
     state: 'ended',
     ended: {
-      said: saidOf(answer),
+      // The yes was given where the thing itself stands (the task's own page): the question ended with it, and nobody answered the question.
+      said: answer === undefined && row.close_reason === 'approved' ? 'yes' : saidOf(answer),
       words: [row.label ?? undefined, typed].filter(each => each !== undefined).join(': '),
       at: (row.closed_at ?? '') as never,
       ...(answer === undefined || row.answered_by === null ? {} : { by: row.answered_by }),
@@ -68,6 +70,35 @@ export function shownRead(shown: readonly ShownDb[]): { readonly requests?: read
       };
     }),
   };
+}
+
+/** The id of a tab the machine adds: the file of a ferret that read the item brings it back, and that is no word of the ferret's. */
+export const actTabId = ({ kind, thing }: Pick<HungAct, 'kind' | 'thing'>): string => `${kind}-${thing.toLowerCase()}`;
+
+/**
+ * The page of an item with a tab for each thing whose yes stands on it: an item that only names its task has none of its own, and the button needs the
+ * text beside it. One written with no tabs has some then, so it does not say `leftOut: tabs` any more: a page draws none of those it is told to leave out.
+ * Only read so: what the ferret wrote stays as it is.
+ */
+export function withActTabs<P extends { readonly tabs?: ItemPage['tabs']; readonly leftOut?: ItemPage['leftOut'] }>(
+  page: P,
+  acts: readonly HungAct[],
+): P {
+  const tabs = page.tabs ?? [];
+  const missing = acts.filter(
+    (act, at) =>
+      (act.kind === 'spec' || act.kind === 'design') &&
+      !tabs.some(tab => 'fromWork' in tab && tab.fromWork === act.kind && tab.task === act.thing) &&
+      acts.findIndex(each => each.kind === act.kind && each.thing === act.thing) === at,
+  );
+  if (missing.length === 0) return page;
+  const taken = new Set(tabs.map(tab => tab.id));
+  const added = missing.map(({ kind, thing }) => {
+    const id = actTabId({ kind, thing });
+    return { id: taken.has(id) ? `${id}-yes` : id, fromWork: kind as 'spec' | 'design', task: thing };
+  });
+  const leftOut = page.leftOut?.filter(part => part !== 'tabs');
+  return { ...page, ...(leftOut === undefined ? {} : { leftOut }), tabs: [...tabs, ...added] };
 }
 
 /** The acts of an item and, for a question that is one itself, the item it stands on: what a read of either adds. */

@@ -10,7 +10,7 @@ import {
 } from '../../../contract/index.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
-import { boardTask, NOW } from '../../support/board.ts';
+import { boardTask, DIRECTORY, NOW } from '../../support/board.ts';
 import { named, rig, stageOf } from '../../support/work-plan-rig.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -180,19 +180,22 @@ describe('a breaker trip stalls the task under a hold only the owner lifts', () 
     );
   });
 
-  it('should refuse a lead moving it back to work, however it gets there (a direct move, or park then resume)', async () => {
-    const world = workWorld([make()]);
+  it('should refuse a helper that moves it back to work, also after its lead parked it; the lead goes, and says what is missing', async () => {
+    const CHILD = { kind: 'ferret', ferret: 'child' } as const;
+    const world = workWorld([make({}, { assignee: 'child' })], { helpers: DIRECTORY });
     await world.rounds.tripped('F12' as TaskId, trip);
 
-    const direct = await refusal(world.work.move('F12' as TaskId, { stage: 'work', reason: 'again' }, LEAD));
-    should(direct.code).equal('blocked-by');
-    should(direct.message).containEql('held for the owner');
-    // parking keeps the hold: the way round it is closed too
+    const direct = await refusal(world.work.move('F12' as TaskId, { stage: 'work', reason: 'again' }, CHILD));
+    should(direct.message).containEql('tell your lead');
+    // parking keeps the hold
     await world.work.move('F12' as TaskId, { stage: 'parked', reason: 'later' }, LEAD);
     should(stored(world).work.ownerHold).containEql({ ask: ASK });
-    const resume = await refusal(world.work.move('F12' as TaskId, { stage: 'work', reason: 'again' }, LEAD));
-    should(resume.code).equal('blocked-by');
+    const resume = await refusal(world.work.move('F12' as TaskId, { stage: 'work', reason: 'again' }, CHILD));
+    should(resume.message).containEql('tell your lead');
     should(stored(world).work.stage).equal('parked');
+    const moved = await world.work.move('F12' as TaskId, { stage: 'work', reason: 'again' }, LEAD);
+    should(moved.next).containEql('without the owner’s answer to the stop of its loop');
+    should(stored(world).work.stage).equal('work');
   });
 
   it('should let the owner send it back to work, which drops the hold, and let a lead drop the task', async () => {

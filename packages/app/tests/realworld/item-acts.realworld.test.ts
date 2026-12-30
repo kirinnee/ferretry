@@ -6,7 +6,8 @@
  * - the button is off until the whole spec stood on the screen with what to look at before it; words typed to the item press nothing;
  * - each yes is for its own task and version, on the board's own word; the last one gives the item back to its ferret;
  * - an item with one spec has the button at its bottom: first the way to the spec, then the yes;
- * - the item goes: the question that still waits stands alone.
+ * - "Open task" and "Open topic" open the original beside the item, which stays; a yes pressed on either is given on both at once;
+ * - the item goes: the question that still waits is in no list, can be answered on its task's page, and stands on the next item that shows it.
  *
  * Every word is made up. With FY_ITEM_ACTS_SHOTS_DIR set it saves pictures.
  */
@@ -179,17 +180,20 @@ const itemOf = (title: string, tasks: readonly string[], now: string) => ({
   after: 'Then I build it.',
   tabs: tasks.map(task => ({ id: task.toLowerCase(), 'from-work': 'spec', task })),
 });
-const show = async (title: string, tasks: readonly string[]): Promise<string> =>
+const show = async (title: string, tasks: readonly string[], over: object = {}): Promise<string> =>
   (
     (await call(
       'POST',
       '/v1/agendas',
       {
-        item: itemOf(
-          title,
-          tasks,
-          'The shop page takes six seconds to open on a phone. The cause is found, nothing is changed yet.\n\nRead each spec and approve it.',
-        ),
+        item: {
+          ...itemOf(
+            title,
+            tasks,
+            'The shop page takes six seconds to open on a phone. The cause is found, nothing is changed yet.\n\nRead each spec and approve it.',
+          ),
+          ...over,
+        },
       },
       TALK_FERRET,
     )) as { id: string }
@@ -274,7 +278,9 @@ test('three specs: one row, each its own yes in its own tab, and a list that tic
 
 test('one spec: the bottom button leads to it, then it is the yes; words press nothing; a new version takes its place', async () => {
   const id = await waiting('Empty the cache once');
-  const item = await show('The cache is full', [id]);
+  // The ferret wrote no tab, only which task it is about: the machine gives it the spec's.
+  const noTab = { tabs: 'not-needed', links: { tasks: [id] } };
+  const item = await show('The cache is full', [id], noTab);
   await writeSpec(id, 'Empty the cache');
   await until('one act', async () => (await actsOn(item)).length === 1);
   const [phone, desk] = windows.map(each => each.page);
@@ -301,11 +307,12 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
       await page.emulateMedia({ colorScheme: 'light' });
     }
   }
-  // The mark in the tab leads to the task itself, beside the chat.
+  // The mark in the tab leads to the task itself, beside the item, which stays.
   await desk.locator('[data-open-task]').filter({ visible: true }).first().click();
-  await sleep(3_000);
+  await own.waitFor({ timeout: 60_000 });
+  expect(desk.url()).toBe(itemUrl(item));
   await shot(desk, '7-task-beside');
-  // The chat under it offers no Got it: that would put the item away with its yes unanswered.
+  // Nothing beside the task offers a Got it: that would put the item away with its yes unanswered.
   expect(await desk.getByRole('button', { name: 'Got it' }).count()).toBe(0);
   // It was read to its end on the item: the task's own page says so, and its yes stands open at once.
   expect([(await own.innerText()).trim(), await own.isDisabled()]).toEqual(['Approve version 1', false]);
@@ -331,7 +338,7 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
     {
       etag: answered.etag,
       stillTrue: ['overview'],
-      item: itemOf('The cache is full', [id], 'Please press Approve below: words press nothing.'),
+      item: { ...itemOf('The cache is full', [id], 'Please press Approve below: words press nothing.'), ...noTab },
     },
     TALK_FERRET,
   );
@@ -355,12 +362,207 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
   });
 });
 
-test('the item goes, the question stays', async () => {
+/** The parts of the page that a press on "Open task" or "Open topic" moves, and what they hide of each other. */
+const placesOf = async (page: Page) =>
+  await page.evaluate(() => {
+    const seen = (selector: string) => {
+      const box = document.querySelector(selector)?.getBoundingClientRect();
+      if (box === undefined || box.width === 0 || box.height === 0) return undefined;
+      const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return { left: box.left, right: box.right, inSight: top?.closest(selector) !== null && top !== null };
+    };
+    return {
+      item: seen('.fy-overlay__panel'),
+      side: seen('[data-ferret-side]'),
+      tabs: [...document.querySelectorAll('[data-ferret-side] [data-phone-chip]')].map(
+        tab => tab.getAttribute('data-phone-chip') ?? '',
+      ),
+    };
+  });
+
+test('the task stands beside its item: one tab, the words typed stay, and one yes is given on both within a second', async () => {
+  const desk = windows[1]?.page;
+  if (desk === undefined) throw new Error('two windows are needed');
+  for (const pressedOn of ['the item', 'the task'] as const) {
+    const title = `Tidy shelf from ${pressedOn}`;
+    const id = await waiting(title);
+    const overview = [
+      { label: 'You wanted', text: `A tidy shelf, yes given on ${pressedOn}` },
+      { label: 'Found', text: 'Three boxes are empty' },
+    ];
+    const item = await show(`The shelf, by ${pressedOn}`, [id], {
+      overview,
+      tabs: 'not-needed',
+      links: { tasks: [id] },
+    });
+    await writeSpec(id, title);
+    await until('one act', async () => (await actsOn(item)).length === 1);
+    await desk.goto(itemUrl(item));
+    await desk.locator('[data-answer="act:read"]').click({ timeout: 90_000 });
+    const onItem = desk.locator('[data-answer="act:yes"]');
+    await readToTheEnd(desk, onItem, '12-beside');
+    const box = desk.locator('textarea, [contenteditable="true"]').filter({ visible: true }).last();
+    await box.click();
+    await desk.keyboard.type('a word for later');
+    const chosen = await desk.locator('[data-item-tab][aria-selected="true"]').allInnerTexts();
+    const open = desk.locator('[data-open-task]').filter({ visible: true }).first();
+    await open.click();
+    const onTask = desk.locator('[data-ferret-side] .fy-work-approve button');
+    await onTask.and(desk.locator(':enabled')).waitFor({ timeout: 60_000 });
+    await open.click();
+    await sleep(500);
+    const places = await placesOf(desk);
+    say(`beside: ${JSON.stringify(places)}`);
+    expect(desk.url()).toBe(itemUrl(item));
+    expect([places.item?.inSight, places.side?.inSight]).toEqual([true, true]);
+    expect(places.item?.right ?? 9_999).toBeLessThanOrEqual((places.side?.left ?? 0) + 1);
+    expect(places.tabs.filter(tab => tab.endsWith(`:${id}`))).toHaveLength(1);
+    expect(await desk.locator('[data-item-tab][aria-selected="true"]').allInnerTexts()).toEqual(chosen);
+    expect(await desk.getByText('a word for later').first().isVisible()).toBe(true);
+    expect(await desk.getByRole('button', { name: 'Got it' }).count()).toBe(0);
+    await shot(desk, `12-both-${pressedOn.replace('the ', '')}`);
+    // Watched from the page itself: from the press until the other place offers no yes any more.
+    const other = pressedOn === 'the item' ? '[data-ferret-side] .fy-work-approve button' : '[data-answer="act:yes"]';
+    await desk.evaluate(selector => {
+      const began = performance.now();
+      const at = globalThis as unknown as { given?: number };
+      at.given = undefined;
+      const look = (): void => {
+        const offers = [...document.querySelectorAll<HTMLButtonElement>(selector)].some(each => !each.disabled);
+        if (offers) requestAnimationFrame(look);
+        else at.given = performance.now() - began;
+      };
+      document.addEventListener('click', () => requestAnimationFrame(look), { once: true, capture: true });
+    }, other);
+    await (pressedOn === 'the item' ? onItem : onTask).click();
+    await desk.waitForFunction(() => (globalThis as unknown as { given?: number }).given !== undefined, null, {
+      timeout: 30_000,
+    });
+    const given = await desk.evaluate(() => (globalThis as unknown as { given: number }).given);
+    say(`a yes on ${pressedOn}: the other place offers none after ${String(Math.round(given))} ms`);
+    await until('the item has its yes', async () => (await actsOn(item))[0]?.ended?.said === 'yes');
+    // Whichever was pressed, the item says that it is approved.
+    await desk.locator('[data-act-ended="yes"]').waitFor({ timeout: 30_000 });
+    await sleep(1_500);
+    expect(await desk.locator(`${other}:enabled`).count()).toBe(0);
+    await shot(desk, `13-given-on-${pressedOn.replace('the ', '')}`);
+    expect(given, 'the other place has it within a second or two').toBeLessThan(2_000);
+    const told = (await call('GET', `/v1/ferrets/${TALK_FERRET}/sends`)) as { sends: readonly { message: string }[] };
+    const words = told.sends.map(send => send.message).filter(message => message.includes(id));
+    say(`the ferret was told: ${JSON.stringify(words.map(message => message.slice(0, 200)))}`);
+    expect(words.filter(message => /approved/iu.test(message)).length).toBeLessThanOrEqual(1);
+  }
+});
+
+test('"Open task" and a sign in the item\'s words: beside it where there is room, else to the chat, and Back is the item', async () => {
+  const id = await waiting('Paint the door');
+  const sign = `#T${topic.slice(1)}`;
+  const item = await show('The door is old', [id], {
+    overview: [
+      { label: 'You wanted', text: 'A blue door' },
+      { label: 'Found', text: 'The paint comes off' },
+    ],
+    now: `The door is old. It is all in ${sign} and in &${id}.\n\nRead the spec and approve it.`,
+  });
+  await writeSpec(id, 'Paint the door');
+  const [phone, desk] = windows.map(each => each.page);
+  if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
+  const steps = [
+    { page: desk, width: 1280, stays: true },
+    { page: desk, width: 860, stays: false },
+    { page: phone, width: 390, stays: false },
+  ];
+  for (const { page, width, stays } of steps) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const what of ['#T', '&F', 'Open task'] as const) {
+      await page.goto(itemUrl(item));
+      const sheet = page.locator('[data-overlay-screen]');
+      await sheet.waitFor({ timeout: 90_000 });
+      // Opened cold, the chat under the item comes a moment after it: a press before that finds no column yet and goes to the chat.
+      if (width > 767) await page.locator('.fy-ferret-row').waitFor({ state: 'attached', timeout: 60_000 });
+      if (what === 'Open task') {
+        const open = page.locator('[data-open-task]').filter({ visible: true }).first();
+        await until('the tab of the task', async () => {
+          await page.locator('[data-item-tab]').filter({ hasText: 'Paint the door' }).first().click();
+          return await open.isVisible();
+        });
+        await open.click();
+      } else {
+        const link = sheet
+          .locator('a, button')
+          .filter({ hasText: what === '#T' ? sign : id })
+          .filter({ visible: true });
+        await link.first().click({ timeout: 60_000 });
+      }
+      await sleep(1_500);
+      const places = await placesOf(page);
+      say(`${String(width)} ${what}: ${page.url().replace(/^.*\/d\/[^/]+/u, '')} ${JSON.stringify(places)}`);
+      await shot(page, `14-${what.replace(/[^a-z]/giu, '')}`);
+      if (stays) {
+        expect(page.url()).toBe(itemUrl(item));
+        expect([places.item?.inSight, places.side?.inSight]).toEqual([true, true]);
+      } else {
+        expect(page.url()).not.toBe(itemUrl(item));
+        expect(places.item).toBeUndefined();
+        await page.goBack();
+        await sheet.waitFor({ timeout: 30_000 });
+        expect(page.url()).toBe(itemUrl(item));
+      }
+    }
+  }
+  await desk.setViewportSize({ width: 1280, height: 844 });
+  await call('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, { action: 'dismiss', id: item }, TALK_FERRET);
+});
+
+test('the item goes, the question stays: in no list, open for its task, and on the next item', async () => {
   const id = await waiting('Count the visits');
   const item = await show('How many people come', [id]);
   await writeSpec(id, 'Count the visits');
   await until('one act', async () => (await actsOn(item)).length === 1);
   expect((await waits()).filter(title => title.includes('Count the visits'))).toEqual([]);
+  // The item asks something itself: its first line names the plan that waits beside that question, and leads to it.
+  const { etag } = (await call('GET', `/v1/agendas/${item}`)) as { etag: string };
+  await call(
+    'PUT',
+    `/v1/agendas/${item}`,
+    {
+      etag,
+      stillTrue: ['overview'],
+      item: {
+        ...itemOf(
+          'How many people come',
+          [id],
+          'You asked how many people come to the shop page. Two ways to count are ready, and each takes a day to build. Nothing is changed on the page yet.\n\nSay which one you want, and read the spec.',
+        ),
+        type: 'choice',
+        options: [
+          { label: 'By the day', detail: 'One number each evening.' },
+          { label: 'By the hour', detail: 'You see when it is full.' },
+        ],
+        recommended: 'By the day',
+        why: 'It is enough to see a trend.',
+      },
+    },
+    TALK_FERRET,
+  );
+  for (const { page } of windows) {
+    await page.goto(itemUrl(item));
+    const line = page.locator('[data-acts-to-list]').filter({ hasText: 'Also waiting for your yes: Count the visits' });
+    await line.waitFor({ timeout: 90_000 });
+    // In sight before the answers, with nothing rolled.
+    const box = await line.boundingBox();
+    const answers = await page.locator('[data-answer]').filter({ hasText: 'By the day' }).first().boundingBox();
+    expect((box?.y ?? 9_999) + (box?.height ?? 0)).toBeLessThan(answers?.y ?? 0);
+    await shot(page, '11-beside-a-question');
+    await line.click();
+    await page.locator(`[data-act="${id}"]`).filter({ visible: true }).waitFor({ timeout: 60_000 });
+  }
   await call('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, { action: 'dismiss', id: item }, TALK_FERRET);
-  await until('it stands alone', async () => (await waits()).includes('Approve the spec: Count the visits'));
+  await until('it is let go', async () => (await actsOn(item)).length === 0);
+  const about = async () => (await waits()).filter(title => title.includes('Count the visits'));
+  expect(await about()).toEqual([]);
+  expect(await call('GET', `/v1/board/tasks/${id}/spec`)).toMatchObject({ state: 'waiting-owner', canApprove: true });
+  const next = await show('How many people came', [id]);
+  await until('the next item has it', async () => (await actsOn(next)).some(act => act.state !== 'ended'));
+  expect(await about()).toEqual([]);
 });

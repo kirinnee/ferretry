@@ -1,4 +1,6 @@
 import { milliseconds } from '@ferretry/std';
+import { stopsJobsInWords, WARDEN_CONFIG, type WardenFile } from '../../contract/index.ts';
+import { jobsCanBeStopped } from '../lib/auto-move-ports.ts';
 import { MovePreflightRefusal } from '../lib/move-retry.ts';
 import { isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretId, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
@@ -11,8 +13,9 @@ import { WARDEN_SWEEP_ORIGIN } from '../lib/remedy.ts';
 import { movedSinceReset, sayNowOrTakeBack } from '../request-coach.ts';
 import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../lib/auto-move.ts';
 import { WardenAutoMoveService } from '../lib/auto-move-service.ts';
+import { BreakPassedError } from '../lib/auto-move-working.ts';
 import { gated } from '../lib/offline-guard.ts';
-import { stopJobsNotBuilt } from '../lib/auto-move-ports.ts';
+import { cutByTheMove, ferretAtBreak } from '../step-break.ts';
 import { parseStoredWardenConfig } from '../lib/config.ts';
 import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -185,13 +188,22 @@ function register({
       if (ferrets.backgroundJobs === undefined) throw new Error('Ferrets does not publish the background jobs');
       return await ferrets.backgroundJobs(sessionId as FerretId);
     },
-    // GAP(warden): a forced stop of the agent's jobs needs a ferret-and-pane scoped signal adapter with a verified start
-    // identity, the force setting and the owner hold re-validated at the signal boundary, and affirmative background
-    // provenance for selection (PR 4135). Until then nothing stops a process: `stopsJobs` is false, so even with
-    // "stop background jobs" on the move is held for the jobs, named, and this is never called.
-    stopsJobs: () => false,
-    stopJobs: stopJobsNotBuilt,
+    // The same jobs, stopped by Ferrets through the ferret's own runner: by number and start, below its own pane, never a kept job or a
+    // helper of the harness. An older Ferrets without it leaves the owner's setting without effect: the move is held for the jobs.
+    stopsJobs: () => ferrets.stopBackgroundJobs !== undefined && jobsCanBeStopped(kernel.selfCounters.platform),
+    // Nobody set it: from an hour after the quiet notice on, which Logins says and counts (`docs/auto-moves.md`).
+    stopsJobsFrom: async () =>
+      stopsJobsInWords((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile)
+        ? 0
+        : (await host.logins?.()?.autoMoveAnswers?.())?.jobsFrom,
+    stopJobs: async (sessionId, stillMay) => {
+      if (ferrets.stopBackgroundJobs === undefined) throw new Error('Ferrets cannot stop background jobs');
+      return await ferrets.stopBackgroundJobs(sessionId as FerretId, stillMay);
+    },
     move: async (sessionId, request) => {
+      let passed = false;
+      let paneLetGo = false;
+      let lookedAt = 0;
       const moved = await gated(late.outage, async () => {
         if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
         return await ferrets.move(sessionId as FerretId, request.agent, {
@@ -199,13 +211,31 @@ function register({
           actor: 'warden',
           movedBy: 'warden',
           ...(request.note === undefined ? {} : { note: request.note }),
+          // Everything that can refuse has passed at the LAST look alone: only a refusal after that one is of a ferret whose pane was let go.
+          lastLook: async when => {
+            lookedAt = kernel.clock.nowMs();
+            passed = request.atBreak === true && !(await ferretAtBreak(conversation, sessionId));
+            paneLetGo = when === 'last' && !passed;
+            return passed ? 'it had begun its next step' : undefined;
+          },
+          ...(request.atBreak === undefined
+            ? {}
+            : {
+                // The look and the end of the pane are two moments: a call that began between them is named to the ferret, never silent.
+                afterPane: async () => {
+                  const gapMs = kernel.clock.nowMs() - lookedAt;
+                  const cut = await cutByTheMove(conversation, sessionId, maskText);
+                  kernel.log.info('fleet.warden_working_move_gap', { sessionId, gapMs, cut: cut !== undefined });
+                  return cut;
+                },
+              }),
           expectedAgent: request.from,
           // The exact model and effort, held by Ferrets under its move lock: a plan that would change either is refused first.
           model: request.keep.model,
           keep: request.keep,
         });
       });
-      if (!moved.ok) throw new MovePreflightRefusal(moved.error);
+      if (!moved.ok) throw passed ? new BreakPassedError() : new MovePreflightRefusal(moved.error, paneLetGo);
     },
     // The same guarded resume every Warden act makes (`remedies.resume`: it refuses where today's authorizeResume does).
     resume: async (sessionId, message) => {
@@ -230,20 +260,20 @@ function register({
       return ferret === undefined ? undefined : (ferret.runtime ?? ferret.harness);
     },
     launchOf: async sessionId => {
-      return await ferrets.launchFacts(sessionId as FerretId).catch(() => undefined);
+      return await ferrets.moveKeep?.(sessionId as FerretId).catch(() => undefined);
     },
     conversationOf: async sessionId => await ferrets.boundConversation?.(sessionId as FerretId).catch(() => undefined),
     ledger: moveLedger,
     waits: new StateApprovedWaits(kernel.state),
-    withdraw: async (sessionId, from) => {
-      await agenda.withdrawMove(sessionId, from);
+    withdraw: async (sessionId, from, askId) => {
+      await agenda.withdrawMove(sessionId, from, askId);
     },
-    propose: async (proposal, because, reading, standing, ranOut) => {
+    propose: async (proposal, because, reading, standing, ranOut, why) => {
       try {
         const ferret = await ferrets.get(proposal.sessionId as FerretId).catch(() => undefined);
         await agenda.proposeMove(
           proposal,
-          proposalWords(proposal, ferret?.name ?? proposal.sessionId, because, reading, standing, ranOut),
+          proposalWords(proposal, ferret?.name ?? proposal.sessionId, because, reading, standing, ranOut, why),
         );
         return 'raised';
       } catch (error) {

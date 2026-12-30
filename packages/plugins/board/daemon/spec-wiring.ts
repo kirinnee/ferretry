@@ -27,6 +27,7 @@ import {
   SPEC_CHANGE,
   SPEC_NOT_NOW,
 } from './adapters/spec-asks.ts';
+import type { LeadsAbove } from './adapters/asks.ts';
 import { AsksSpecTopics } from './adapters/spec-topics.ts';
 import { BoardError, BoardUnavailableError } from './lib/board/index.ts';
 import {
@@ -39,7 +40,7 @@ import {
 } from './lib/work/spec-service.ts';
 import { asksMergedGreen } from './lib/work/github-moves.ts';
 import type { LeadLines } from './lib/work/lead-lines.ts';
-import { finishCommand, finishedByHand } from './lib/work/finish-line.ts';
+import { finishCommand, finishedByHand, finishWords } from './lib/work/finish-line.ts';
 import { roundsByHand, startsItsRounds } from './lib/work/rounds-by-hand.ts';
 import { noteOf, withParkNote, withYesNote } from './lib/work/owner-note.ts';
 import type { WorkHost, WorkPorts } from './lib/work/stage-service.ts';
@@ -54,8 +55,22 @@ export interface SpecWiringPorts {
   readonly host: WorkHost;
   readonly asks: Pick<
     AsksApiV2,
-    'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision' | 'topicFields' | 'setTopicAutonomy' | 'standingTopic'
+    | 'raiseAgenda'
+    | 'find'
+    | 'show'
+    | 'close'
+    | 'closeIfRevision'
+    | 'readAgenda'
+    | 'topicFields'
+    | 'readTopic'
+    | 'topicEnd'
+    | 'setTopicAutonomy'
+    | 'standingTopic'
   >;
+  /** The leads above a ferret: the question for a yes may be seen on their items too. */
+  readonly above?: LeadsAbove;
+  /** Whether a ferret can have an item now (the Agenda is on); with it off the question stands alone. */
+  readonly items?: () => boolean;
   /** Sends a line to the task's ferret, as the owner; absent when Asks cannot. */
   readonly tell: TellLead | undefined;
   /** Whether a line may be sent now: one to a stopped ferret may have to wait. */
@@ -99,12 +114,16 @@ const fitsLine = (told: SpecTold): string => {
   return `${did}${left}`;
 };
 
-/** What the task's lead is told: the decision, then what the owner wrote with it. */
+/**
+ * What the task's lead is told: the decision, what other plugins say of it, then what the owner wrote with it: last, so nothing behind it is
+ * read as their words.
+ */
 const leadLine = (
   told: SpecTold,
+  said: readonly string[],
   ...how: readonly [boardStarts: boolean, rounds: boolean, noLoop: boolean]
 ): string => {
-  const line = decisionLine(told, ...how);
+  const line = [decisionLine(told, ...how), ...said].join(' ');
   if (told.verb === 'approve') return withYesNote(line, told.note, `version ${String(told.version)}`);
   return told.verb === 'park' ? withParkNote(line, told.note) : line;
 };
@@ -129,9 +148,9 @@ const decisionLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noL
     if (rounds && startsItsRounds(told.task)) {
       // The owner said yes to a plan that says "no loop": an order to start rounds would undo that word, and rounds cost money.
       const approved = `The owner approved ${plan}${noLoop ? ', with no loop' : ''}`;
-      // A plan that says "merged green" is built by the merge of its pull request: no round reads such a plan.
+      // A plan that says "merged green" is checked by the merge of its pull request: no round reads such a plan.
       const step = asksMergedGreen(told.task.work.spec?.markdown)
-        ? 'build it yourself, open its pull request and see it merged green: the merge moves it to built, and it needs no rounds.'
+        ? `build it yourself, for it needs no rounds. ${finishWords(told.task)}`
         : noLoop
           ? `build it yourself, run its checks, then finish it with ${finishCommand(told.task)} and report.`
           : roundsByHand(told.task);
@@ -139,9 +158,7 @@ const decisionLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noL
         blocked ? `${approved}: it still waits for ${waiting}. When it is free, ${step}` : `${approved}: now ${step}`
       }${also}`;
     }
-    const finish = finishedByHand(told.task, !rounds || noLoop)
-      ? ` When it is built and checked, finish it with ${finishCommand(told.task)}.`
-      : '';
+    const finish = finishedByHand(told.task, !rounds || noLoop) ? ` ${finishWords(told.task)}` : '';
     return `${
       blocked
         ? `The owner approved ${plan}: it still waits for ${waiting}; go on when it is free.`
@@ -190,9 +207,8 @@ export function specWiring(wiring: SpecWiringPorts) {
             ferret: lead,
           })
         : undefined;
-    /** Board's own line, and after it what other plugins say of a task that was just approved. */
     const words = (of: SpecTold): string =>
-      [leadLine(of, boardStarts, wiring.rounds?.inUse() === true, noLoop), ...(said ?? [])].join(' ');
+      leadLine(of, said ?? [], boardStarts, wiring.rounds?.inUse() === true, noLoop);
     const line = words(event);
     const { tell } = wiring;
     // A task that still waits on another one is not started by the yes: its page says on what.
@@ -236,7 +252,7 @@ export function specWiring(wiring: SpecWiringPorts) {
     wiring.ports,
     wiring.host,
     new AsksSpecTopics(wiring.asks, wiring.projectName),
-    new AsksSpecAsks(wiring.asks),
+    new AsksSpecAsks(wiring.asks, wiring.above, wiring.items),
     {
       ...wiring.effects,
       told,

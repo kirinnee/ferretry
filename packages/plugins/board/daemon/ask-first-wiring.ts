@@ -16,6 +16,8 @@ export interface AskFirstNeeds {
   readonly boardOn: (ferret: string) => Promise<boolean>;
   readonly ledger: Pick<ConversationLedger, 'all' | 'written'>;
   readonly create: NewTaskPorts['create'];
+  readonly near: NewTaskPorts['near'];
+  readonly note: NewTaskPorts['note'];
 }
 
 /** The task of a wish before the work on it (docs/board.md "Every wish gets its task"): the rule its ferret hears, and the one command. */
@@ -42,6 +44,8 @@ export function askFirstWiring(needs: AskFirstNeeds) {
     newTask: (triage: NewTaskPorts['triage']): NewTriagedTask =>
       new NewTriagedTask({
         create: needs.create,
+        near: needs.near,
+        note: needs.note,
         triage,
         open: needs.heldBy,
         sent,

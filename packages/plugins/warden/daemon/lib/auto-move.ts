@@ -17,7 +17,7 @@
  * - Never onto the login that ran out — a second runtime on the same login shares its quota and its budget.
  * - Never to another provider unless the owner named that login: "any ready login" stays within the provider
  *   ({@link providerOf}, which reads the login's DECLARED provider first).
- * - A move to a DIFFERENT login is made by the Warden alone ONLY when the owner marked BOTH logins "allowed for automatic
+ * - A move to a DIFFERENT login is made by the Warden alone ONLY when BOTH logins are "allowed for automatic
  *   moves" (`auto-move-allowed.ts`); any other pair is PROPOSED to the owner as an approval (`auto-move-service.ts`), and
  *   made only once they approve.
  * - `login_ended` ferrets are SPREAD over the logins that can take them ({@link pickSpread}), never onto a login that has
@@ -47,7 +47,7 @@ import {
 } from './protocol.ts';
 import { z } from 'zod';
 import type { NearLimit } from './auto-move-near.ts';
-import { FailedMovesSchema, LaunchReadHoldSchema, MoveRetrySchema } from './move-retry-state.ts';
+import { AtWorkSchema, FailedMovesSchema, LaunchReadHoldSchema, MoveRetrySchema } from './move-retry-state.ts';
 import { moveEffortRefusal } from './move-effort.ts';
 import { QUOTA_RANK, quotaOf } from './foreign.ts';
 import { type PackFleetFacts, runtimeRefusal } from './foreign.ts';
@@ -85,6 +85,8 @@ export interface AutoMoveSubject {
   readonly signIn?: number;
   /** `rate_limited` only, before the cut: its login is NEAR its limit (`auto-move-near.ts`). Absent: it sits on a limit. */
   readonly near?: NearLimit;
+  /** `near` only: it is in the middle of a turn, and is moved at a break between two steps (`auto-move-working.ts`). Absent: it rests. */
+  readonly working?: true;
 }
 
 /** A Warden, or anything a Warden started, is never moved: it is supervision, not work. */
@@ -205,7 +207,7 @@ export interface MoveTargets {
   readonly tried: readonly MoveTargetTried[];
 }
 
-export const runtimeNamed = (runtime: FleetRuntimeView, name: string): boolean =>
+export const runtimeNamed = (runtime: Pick<FleetRuntimeView, 'name' | 'wrapper'>, name: string): boolean =>
   runtime.name === name || runtime.wrapper === name;
 
 /**
@@ -396,7 +398,7 @@ function nearEndRefusal(runtime: FleetRuntimeView, facts: PackFleetFacts): strin
  * next ferret goes where `(placed + 1) / weight` is smallest), so equal logins share evenly and a roomier one takes more.
  * A login with no fresh reading (a token login with no usage read, or a reading older than `staleAfterMs`) is UNKNOWN and is
  * not guessed at: it takes a ferret only when no ready login has a measured reading, and then they share evenly.
- * `placed` counts what this wave already sent where.
+ * `placed` counts what this wave already sent to each login, by its credential's id: two runtimes of one login share its room.
  */
 export function pickSpread(
   ready: readonly FleetRuntimeView[],
@@ -408,7 +410,7 @@ export function pickSpread(
   const rows = ready.flatMap((runtime, index) => {
     const left = measuredLeft[index];
     if (anyMeasured && left === undefined) return [];
-    return [{ runtime, weight: Math.max(1, left ?? 1), count: placed.get(runtime.wrapper) ?? 0 }];
+    return [{ runtime, weight: Math.max(1, left ?? 1), count: placed.get(runtime.credential.id) ?? 0 }];
   });
   return rows.toSorted(
     (a, b) =>
@@ -483,6 +485,22 @@ export function triedLine(tried: readonly MoveTargetTried[]): string {
 
 // ── The ledger ───────────────────────────────────────────────────────────────────────────────────
 
+const STOPPED_JOBS_KEPT = 20;
+const STOPPED_COMMAND_KEPT = 2_000;
+/** The jobs a ferret must still hear of (masked, bounded): what it takes to name each and start it again. */
+const StoppedJobsSchema = z
+  .array(
+    z.object({
+      pid: z.number().int().positive(),
+      command: z.string().min(1).max(STOPPED_COMMAND_KEPT),
+      /** The command is not what was run: a secret in it was taken out. */
+      masked: z.literal(true).optional(),
+    }),
+  )
+  .max(STOPPED_JOBS_KEPT);
+
+export type StoppedJob = z.infer<typeof StoppedJobsSchema>[number];
+
 /** What the Warden remembers about one ferret it moved, asked or held. */
 export interface AutoMoveSessionMemory {
   /** When it was moved, within the last hour. */
@@ -492,7 +510,16 @@ export interface AutoMoveSessionMemory {
     readonly at: string;
     readonly trigger: WardenAutoMoveTrigger;
     readonly from: string;
+    /** When the limit it began at ends (epoch milliseconds), where that is known. */
+    readonly reset?: number;
+    /** Since when the looks find the ferret at work, and so at no limit: see `settle`. */
+    readonly away?: number;
   };
+  /**
+   * Jobs the Warden stopped to move it, that it was NOT TOLD of yet: kept until the words that name them went out with a move or a
+   * resume, so a move that is refused after the stop, or a daemon that dies in between, never leaves the ferret waiting for a dead job.
+   */
+  readonly stoppedJobs?: z.infer<typeof StoppedJobsSchema>;
   /** The current live-confirmed stay; an approval must belong to it before it can authorize a move. */
   readonly stay?: { readonly from: string; readonly since: string };
   /** The limit episode whose permanent No was last explained in Activity. */
@@ -502,6 +529,8 @@ export interface AutoMoveSessionMemory {
   readonly retry?: z.infer<typeof MoveRetrySchema>;
   readonly failedMoves?: z.infer<typeof FailedMovesSchema>;
   readonly launchReadHold?: z.infer<typeof LaunchReadHoldSchema>;
+  /** Its move was refused because a turn of its own was running: nobody was told, and the next look tries again. */
+  readonly atWork?: z.infer<typeof AtWorkSchema>;
   /**
    * The owner was asked to approve moving it off `from` (an open or rejected proposal): "respect the No". Its OWN field,
    * because `held` is overwritten by later holds. This cache follows the live source; Asks remains authoritative across stays and never expires a No.
@@ -568,7 +597,7 @@ export interface AutoMoveMemory {
 
 /** The key of {@link AutoMoveMemory.loginYes}: the login the ferret stands on and the end it is in (its episode without a stay suffix). */
 export const loginYesKey = (from: string, episode: string): string =>
-  `${from}|${episode.replace(/(-s\d+)?(-w\d+)?$/, '')}`;
+  `${from}|${episode.replace(/(-s\d+)?(-hour)?(-w\d+)?$/, '')}`;
 
 export const withLoginNo = (memory: AutoMoveMemory, key: string, nowMs: number): AutoMoveMemory =>
   memory.loginNo?.[key] !== undefined
@@ -607,6 +636,31 @@ export function sessionMemory(memory: AutoMoveMemory, sessionId: string): AutoMo
   return memoryOf(memory, sessionId);
 }
 
+/** Jobs just stopped for a move: the ferret is owed the words that name them. The newest are kept when there are too many. */
+export function withStoppedJobs(
+  memory: AutoMoveMemory,
+  sessionId: string,
+  jobs: readonly StoppedJob[],
+): AutoMoveMemory {
+  if (jobs.length === 0) return memory;
+  return withSession(memory, sessionId, entry => ({
+    ...entry,
+    stoppedJobs: [
+      ...(entry.stoppedJobs ?? []),
+      ...jobs.map(job => ({ ...job, command: job.command.slice(0, STOPPED_COMMAND_KEPT) })),
+    ].slice(-STOPPED_JOBS_KEPT),
+  }));
+}
+
+export const owedJobs = (memory: AutoMoveMemory, sessionId: string): readonly StoppedJob[] =>
+  memoryOf(memory, sessionId).stoppedJobs ?? [];
+
+/** The ferret was told. */
+export function withoutStoppedJobs(memory: AutoMoveMemory, sessionId: string): AutoMoveMemory {
+  if (memoryOf(memory, sessionId).stoppedJobs === undefined) return memory;
+  return withSession(memory, sessionId, ({ stoppedJobs: _told, ...entry }) => entry);
+}
+
 /** The ferrets remembered as waiting for a limit to reset: the ones to look at again once Ferrets stops showing it. */
 export function waitingFerrets(memory: AutoMoveMemory): readonly string[] {
   return Object.entries(memory.sessions).flatMap(([id, session]) => (session.waiting === undefined ? [] : [id]));
@@ -617,6 +671,18 @@ const recent = (moves: readonly string[], nowMs: number): readonly string[] =>
 
 export function movesInLastHour(memory: AutoMoveMemory, sessionId: string, nowMs: number): number {
   return recent(memoryOf(memory, sessionId).moves, nowMs).length;
+}
+
+/** How long after a move a limit of the ferret is not yet believed. */
+const MOVED_JUST_NOW_MS = 5 * 60_000;
+
+/**
+ * Whether the ferret was moved so lately that a limit read of it can still be the OLD login's: its conversation goes along and ends on that
+ * limit until its first turn on the new login begins (seconds, minutes on a busy computer). Believed, it would send the ferret on to a third
+ * login, and count the login it has just reached as spent. A real limit of the new login is acted on when this is over.
+ */
+export function movedJustNow(memory: AutoMoveMemory, sessionId: string, nowMs: number): boolean {
+  return memoryOf(memory, sessionId).moves.some(at => Math.abs(nowMs - (instantMs(at) ?? 0)) < MOVED_JUST_NOW_MS);
 }
 
 /** A move made now: counted, and whatever it was waiting on or held for is over. */
@@ -636,6 +702,7 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
       moves.length === 0 &&
       session.stay === undefined &&
       session.asked === undefined &&
+      session.stoppedJobs === undefined &&
       session.held === undefined &&
       session.failedMoves === undefined &&
       session.proposed === undefined &&
@@ -693,11 +760,21 @@ const AutoMoveMemorySchema = z.object({
       moves: z.array(Instant).default([]),
       stay: z.object({ from: z.string().min(1), since: Instant }).optional(),
       vetoTold: z.string().min(1).optional(),
-      asked: z.object({ at: Instant, trigger: WardenAutoMoveTriggerSchema, from: z.string().min(1) }).optional(),
+      asked: z
+        .object({
+          at: Instant,
+          trigger: WardenAutoMoveTriggerSchema,
+          from: z.string().min(1),
+          reset: z.number().optional(),
+          away: z.number().optional(),
+        })
+        .optional(),
+      stoppedJobs: StoppedJobsSchema.optional(),
       held: z.string().min(1).optional(),
       retry: MoveRetrySchema.optional(),
       failedMoves: FailedMovesSchema.optional(),
       launchReadHold: LaunchReadHoldSchema.optional(),
+      atWork: AtWorkSchema.optional(),
       proposed: z
         .object({
           at: Instant,

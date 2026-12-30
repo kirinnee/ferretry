@@ -12,11 +12,14 @@ import { heldRead, type PluginClient } from '@ferretry/kernel/manifest';
 import { FerretQueueSchema, type QueuedMessage, QueueEditRequestSchema } from '@ferretry/core-mailbox/contract';
 import { readVoiceMessage } from '../../contract/voice-markers.ts';
 import type { LedgerSendRecord } from '../chat/send-ledger.ts';
+import { isSessionEndedTimeout } from '../chat/send-ledger.ts';
+import { messageText } from '../composer/seam.ts';
 import { markTakenBack } from './taken-back.ts';
 import {
   type OutboxEntry,
   type OutboxFile,
   type OutboxPhase,
+  type OutboxReach,
   type SendOutbox,
   WAITING_REASON,
 } from '../composer/send-outbox.ts';
@@ -197,23 +200,25 @@ const joinedFate = (row: LedgerSendRecord, state: QueuedMessage['state']): Ledge
   return row.fate === 'timed_out' || row.fate === 'unaccounted' ? 'accepted' : row.fate;
 };
 
-/** The person's own spoken words: sent by the owner, no ferret or Ferretry feature behind it, and the voice markers on it. */
-const isOwnSpoken = (message: QueuedMessage): boolean =>
+/** The owner's own message: typed, spoken, or an answer on an item; no ferret and nothing of Ferretry behind it. */
+const isOwners = (message: QueuedMessage): boolean =>
   message.sender === 'human' &&
   message.from === undefined &&
   message.fromName === undefined &&
-  (message.by === undefined || message.by.kind === 'owner') &&
-  readVoiceMessage(message.text) !== null;
+  (message.by === undefined || message.by.kind === 'owner');
+
+/** The person's own spoken words: the owner's message with the voice markers on it. */
+const isOwnSpoken = (message: QueuedMessage): boolean => isOwners(message) && readVoiceMessage(message.text) !== null;
 
 /**
  * The ledger row as the queue's word leaves it. A tombstone ("nothing was typed": the ferret was busy, so the typing was
- * refused) on a SPOKEN message of the person's, while the queue still holds the same message as waiting or has delivered it, is
+ * refused) on a message of the person's, while the queue still holds the same message as waiting or has delivered it, is
  * not a take-back: the queue goes on with it. Without this the tombstone kept its flag, the queue message counted as seen,
- * and the fold dropped the row, so the person's words stood nowhere. A message this device just took back never revives, and
- * a queue that cancelled the message keeps the tombstone (one it gave up: {@link givenBack}). A typed message keeps today's rule.
+ * and the fold dropped the row, so the person's words stood nowhere, not even on the device that sent them. A message this device just took back never revives, and
+ * a queue that cancelled the message keeps the tombstone (one it gave up: {@link givenBack}).
  */
 const revived = (row: LedgerSendRecord, message: QueuedMessage, takenBack: ReadonlySet<string>): LedgerSendRecord => {
-  if (row.withdrawn !== true || !isOwnSpoken(message) || takenBack.has(row.sendId)) return row;
+  if (row.withdrawn !== true || !isOwners(message) || takenBack.has(row.sendId)) return row;
   const live = message.state === 'queued' || message.state === 'typing' || isQueueArrived(message.state);
   if (!live) return row;
   const { withdrawn: _withdrawn, ...open } = row;
@@ -232,13 +237,70 @@ const givenBack = (row: LedgerSendRecord, message: QueuedMessage, takenBack: Rea
   return { ...open, fate: 'timed_out', fateAt: message.stateAt };
 };
 
+/** What an answer on an item is sent as: the owner's words, by Asks. */
+const ANSWERS = 'Asks';
+
+/** Asks sends an answer of which nothing was typed again under the next id: `<id>~2`, then `<id>~3`. */
+const nextTryOf = (sendId: string): string => {
+  const tried = /~([1-9][0-9]*)$/u.exec(sendId);
+  return tried === null ? `${sendId}~2` : `${sendId.slice(0, tried.index)}~${Number(tried[1]) + 1}`;
+};
+
+/**
+ * An answer the queue let go of with NOTHING typed (its row taken back, never made, or ended with its ferret) is not lost and not failed: it waits, and
+ * is sent again by itself. It stands with its own words. `undefined`: any other message, one that was typed, and one this device took back.
+ */
+const answerThatWaits = (
+  row: LedgerSendRecord | undefined,
+  message: QueuedMessage,
+  takenBack: ReadonlySet<string>,
+  ferretStopped: boolean,
+): LedgerSendRecord | undefined => {
+  if (message.state !== 'failed' || !isOwners(message) || senderOf(message)?.feature !== ANSWERS) return undefined;
+  if (takenBack.has(message.id)) return undefined;
+  if (row !== undefined && row.withdrawn !== true && !isSessionEndedTimeout(row)) return undefined;
+  return { ...synthesize(message), answerWaits: ferretStopped ? 'stopped' : 'again' };
+};
+
+/** The time of the oldest ENDED message the page of the queue holds: an ended one from before it has left the page by its age. */
+const endedSince = (queue: readonly QueuedMessage[]): number =>
+  Math.min(
+    ...queue
+      .filter(message => !isQueueWaiting(message.state) && message.state !== 'unconfirmed')
+      .map(message => Date.parse(message.enqueuedAt)),
+  );
+
+/**
+ * The rows without an answer whose next try stands for it, so it is never there twice. The machine gives an answer that ended with its ferret for good
+ * (its ledger row counts as open), but its message and its next try only among the newest of the queue: one that is older than all of those was tried
+ * again long ago. Only its age proves that: a queue read a moment before the ledger does not hold an answer that really waits either.
+ */
+const withoutTriedAgain = (
+  rows: readonly LedgerSendRecord[],
+  queue: readonly QueuedMessage[],
+): readonly LedgerSendRecord[] => {
+  const ids = new Set(rows.map(row => row.sendId));
+  const triedAgain = (row: LedgerSendRecord): boolean => {
+    if (row.answerWaits !== undefined) return ids.has(nextTryOf(row.sendId));
+    if (!isSessionEndedTimeout(row) || row.queue !== undefined || row.by?.feature !== ANSWERS) return false;
+    const since = endedSince(queue);
+    return Number.isFinite(since) && Date.parse(row.acceptedAt) < since;
+  };
+  return rows.some(triedAgain) ? rows.filter(row => !triedAgain(row)) : rows;
+};
+
 /** Takes the pieces of a ledger row that contradict "the agent has it" off a row that arrived. */
 const joinedRow = (
   held: LedgerSendRecord,
   message: QueuedMessage,
   takenBack: ReadonlySet<string>,
 ): LedgerSendRecord => {
-  const row = givenBack(revived(held, message, takenBack), message, takenBack);
+  const live = givenBack(revived(held, message, takenBack), message, takenBack);
+  // The ledger's row is made anew at every try of typing, so its time moves; a typed message that waits stands at the time it was sent.
+  const row =
+    isQueueWaiting(message.state) && isOwners(message) && !isOwnSpoken(message)
+      ? { ...live, acceptedAt: message.enqueuedAt }
+      : live;
   const view: QueueView = {
     ...viewOf(message),
     ...(isOwnSpoken(message) && (isQueueWaiting(message.state) || isQueueArrived(message.state))
@@ -255,11 +317,16 @@ const joinedRow = (
       queue: view,
     };
   }
-  // NEVER SENT, and the row is a TURN OF SEVERAL (it names a part of Ferretry where the message names none): the queue gives each of
-  // them back alone, so each stands with its own words, files and author. The row's text is the whole turn, other people's words too.
-  if (fate === 'timed_out' && row.by?.feature !== undefined && view.by?.feature === undefined)
+  // NEVER SENT, OR STILL WAITING, and the row is a TURN OF SEVERAL (it names another part of Ferretry than the message does): the queue
+  // gives each of them back alone, so each stands with its own words, files and author. The row's text is the whole turn, other people's words too.
+  if (
+    (fate === 'timed_out' || (isQueueWaiting(message.state) && row.withdrawn !== true)) &&
+    row.by?.feature !== undefined &&
+    row.by.feature !== view.by?.feature
+  )
     return {
       ...synthesize(message),
+      queue: view,
       fate,
       ...(row.unaccountedReason === undefined ? {} : { unaccountedReason: row.unaccountedReason }),
     };
@@ -289,6 +356,8 @@ export const joinQueue = (
   records: readonly LedgerSendRecord[],
   queue: readonly QueuedMessage[],
   takenBack: ReadonlySet<string> = new Set(),
+  /** The ferret is stopped: an answer that waits goes in when it runs again. */
+  ferretStopped = false,
 ): readonly LedgerSendRecord[] => {
   if (queue.length === 0) return records;
   const byId = new Map(queue.map(message => [message.id, message] as const));
@@ -297,10 +366,12 @@ export const joinQueue = (
     const message = byId.get(row.sendId);
     if (message === undefined) return row;
     seen.add(row.sendId);
-    return joinedRow(row, message, takenBack);
+    return answerThatWaits(row, message, takenBack, ferretStopped) ?? joinedRow(row, message, takenBack);
   });
-  for (const message of queue) if (!seen.has(message.id)) joined.push(synthesize(message));
-  return joined;
+  for (const message of queue)
+    if (!seen.has(message.id))
+      joined.push(answerThatWaits(undefined, message, takenBack, ferretStopped) ?? synthesize(message));
+  return withoutTriedAgain(joined, queue);
 };
 
 /**
@@ -334,6 +405,10 @@ type QueueCancel = (record: { readonly sendId: string }) => Promise<boolean>;
 export interface QueueActions {
   readonly edit: QueueEdit;
   readonly cancel: QueueCancel;
+  /** The person's "Send again" on a message this device keeps as refused; `false` when it was refused once more. */
+  readonly sendAgain?: (record: Pick<LedgerSendRecord, 'sendId'>) => Promise<boolean>;
+  /** Puts words the person wrote in an editor that can not be saved any more back into this chat's message box. */
+  readonly wordsBack?: (words: string) => void;
   /**
    * Called while a queued message's menu or editor is open, so the chat reads the queue on every poll tick for as long
    * as it is (a bare tick does not); returns the release. Absent: nothing to tell.
@@ -354,6 +429,18 @@ export class QueueActionError extends Error {
 
 const TYPED_COPY = 'It was just typed into the agent, so it can no longer be changed or taken back.';
 const UNKNOWN_COPY = 'The queue no longer has this message.';
+const DELETED_COPY = 'This ferret was deleted, so nothing goes to it any more.';
+const TAKEN_BACK_COPY = 'It was taken back already, here or on another device.';
+/**
+ * The longest the computer is asked about one message. While it is asked the message does not leave and the ones behind it
+ * wait, so a computer that is silent must not hold them. Long enough for a person to unlock the computer.
+ */
+export const ASK_LIMIT_MS = 30_000;
+/** The longest a refused edit waits for the look at what the ferret got; the person is waiting for "Saved" or the reason. */
+export const LOOK_LIMIT_MS = 5_000;
+/** A send that got no answer, and a machine that cannot be asked now: neither "changed" nor "taken back" would be true. */
+const NOT_ASKED_COPY =
+  'The computer may already have this message, and it does not answer right now. Try again when it does.';
 
 const refused = (reason: unknown): never => {
   const status = statusOf(reason);
@@ -370,22 +457,114 @@ export const queueActions = (
   client: QueueClient | null,
   ferretId: string,
   refresh: () => void,
-  outbox?: Pick<SendOutbox, 'edit' | 'cancel'>,
+  outbox?: Pick<SendOutbox, 'edit' | 'cancel'> & Partial<Pick<SendOutbox, 'sendAgain'>>,
   watch?: () => () => void,
 ): QueueActions => {
-  const run = async (
-    id: string,
-    change: { readonly route: 'PATCH'; readonly text: string } | { readonly route: 'DELETE' },
-  ): Promise<boolean> => {
-    if (client === null) return false;
+  type Change = { readonly route: 'PATCH'; readonly text: string } | { readonly route: 'DELETE' };
+  const change = async (asked: QueueClient, id: string, what: Change, signal?: AbortSignal): Promise<void> => {
     const params = { ferretId, messageId: id };
+    const more = signal === undefined ? {} : { signal };
+    if (what.route === 'PATCH')
+      await asked.call('PATCH /v1/ferrets/:ferretId/queue/:messageId', {
+        params,
+        body: QueueEditRequestSchema.parse({ text: what.text }),
+        ...more,
+      });
+    else await asked.call('DELETE /v1/ferrets/:ferretId/queue/:messageId', { params, ...more });
+  };
+  /** An answer that is neither "typed" nor "not found": nothing was changed, in the computer's own words when it gave some. */
+  const unanswered = (reason: unknown): never => {
+    const status = statusOf(reason);
+    if (status === 410) throw new QueueActionError(DELETED_COPY, 'unknown');
+    if (status !== undefined && status >= 400 && status < 500 && status !== 408) throw reason;
+    throw new QueueActionError(NOT_ASKED_COPY, 'other');
+  };
+  /**
+   * The same change on a message whose send got no answer. The queue's 404 alone does not say it never came: a message typed
+   * at once was never in the queue. So the send's own record is read too: `never` is no record, or one that says nothing was
+   * typed.
+   */
+  const asked = async (from: QueueClient, id: string, what: Change, signal: AbortSignal): Promise<OutboxReach> => {
     try {
-      if (change.route === 'PATCH')
-        await client.call('PATCH /v1/ferrets/:ferretId/queue/:messageId', {
-          params,
-          body: QueueEditRequestSchema.parse({ text: change.text }),
-        });
-      else await client.call('DELETE /v1/ferrets/:ferretId/queue/:messageId', { params });
+      await change(from, id, what, signal);
+      return 'changed';
+    } catch (reason) {
+      const status = statusOf(reason);
+      if (status === 409) return 'has';
+      // Taking back what was for a deleted ferret is done: nothing of it goes anywhere.
+      if (status === 410 && what.route === 'DELETE') return 'changed';
+      if (status !== 404) return unanswered(reason);
+    }
+    let record: { readonly withdrawn?: unknown; readonly fate?: unknown } | null;
+    try {
+      record = (await from.call('GET /v1/ferrets/:ferretId/sends/:sendId', {
+        params: { ferretId, sendId: id },
+        signal,
+      })) as typeof record;
+    } catch (reason) {
+      return statusOf(reason) === 404 ? 'never' : unanswered(reason);
+    }
+    if (record?.withdrawn === true) return 'never';
+    if (record?.fate !== 'cancelled') return 'has';
+    if (what.route === 'DELETE') return 'changed';
+    throw new QueueActionError(TAKEN_BACK_COPY, 'unknown');
+  };
+  const reach = async (id: string, what: Change): Promise<OutboxReach> => {
+    if (client === null) throw new QueueActionError(NOT_ASKED_COPY, 'other');
+    const limit = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const over = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new QueueActionError(NOT_ASKED_COPY, 'other'));
+        limit.abort();
+      }, ASK_LIMIT_MS);
+    });
+    try {
+      return await Promise.race([asked(client, id, what, limit.signal), over]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  /**
+   * "Too late", from a computer that does not look itself whether it made this very edit before (an older one; the answer to that Save
+   * was lost): the words the ferret got are read, and the same words mean that the edit was made. No answer in time says nothing.
+   */
+  const madeBefore = async (id: string, text: string): Promise<boolean> => {
+    if (client === null) return false;
+    const limit = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const over = new Promise<null>(resolve => {
+      timer = setTimeout(() => {
+        resolve(null);
+        limit.abort();
+      }, LOOK_LIMIT_MS);
+    });
+    try {
+      const look = client.call('GET /v1/ferrets/:ferretId/sends/:sendId', {
+        params: { ferretId, sendId: id },
+        signal: limit.signal,
+      });
+      const record = (await Promise.race([look, over])) as {
+        readonly message?: unknown;
+        readonly fate?: unknown;
+      } | null;
+      // As the queue keeps an edit: the request trims it.
+      const sent = QueueEditRequestSchema.parse({ text }).text;
+      return record?.message === sent && record.fate !== 'cancelled' && record.fate !== 'timed_out';
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const typed = (): never => {
+    refresh();
+    throw new QueueActionError(TYPED_COPY, 'typed');
+  };
+  const run = async (id: string, what: Change): Promise<boolean> => {
+    if (client === null) return false;
+    try {
+      await change(client, id, what);
     } catch (reason) {
       refresh();
       return refused(reason);
@@ -395,15 +574,42 @@ export const queueActions = (
   };
   return {
     ...(watch === undefined ? {} : { watch }),
+    ...(outbox?.sendAgain === undefined
+      ? {}
+      : {
+          sendAgain: async record => {
+            const went = (await outbox.sendAgain?.(record.sendId)) === true;
+            refresh();
+            return went;
+          },
+        }),
     edit: async (record, text) => {
-      if ((await outbox?.edit(record.sendId, text)) === 'edited') {
+      let sent = text;
+      const here = await outbox?.edit(record.sendId, text, async whole => {
+        sent = whole;
+        return await reach(record.sendId, { route: 'PATCH', text: whole });
+      });
+      if (here === 'typed') {
+        if (!(await madeBefore(record.sendId, sent))) return typed();
         refresh();
         return true;
       }
-      return await run(record.sendId, { route: 'PATCH', text });
+      if (here === 'edited') {
+        refresh();
+        return true;
+      }
+      try {
+        return await run(record.sendId, { route: 'PATCH', text });
+      } catch (reason) {
+        if (reason instanceof QueueActionError && reason.kind === 'typed' && (await madeBefore(record.sendId, text)))
+          return true;
+        throw reason;
+      }
     },
     cancel: async record => {
-      if ((await outbox?.cancel(record.sendId)) === 'cancelled') {
+      const here = await outbox?.cancel(record.sendId, async () => await reach(record.sendId, { route: 'DELETE' }));
+      if (here === 'typed') return typed();
+      if (here === 'cancelled') {
         markTakenBack(record.sendId);
         refresh();
         return true;
@@ -436,6 +642,8 @@ export interface OutboxView {
   readonly uploaded?: readonly UploadedFile[];
   /** The row is the machine's own; this device only keeps it drawn until the chat can show it (see {@link joinOutbox}). */
   readonly kept?: true;
+  /** An answer on an agenda item, not a message of the box: it is changed and taken back on the item, never here. */
+  readonly reply?: true;
 }
 
 /**
@@ -486,7 +694,8 @@ export const joinOutbox = (
       return {
         sendId: entry.id,
         acceptedAt: entry.createdAt,
-        message: entry.message,
+        // As the ferret will get it, so its card is whole at the press; Edit takes the person's own words out of it.
+        message: messageText(entry.message, entry.references ?? [], entry.about),
         attachmentIds: [...entry.attachmentIds],
         fate: delivered ? 'delivered' : 'accepted',
         // The machine's own word that it has it, so the row is held as "landing" until the transcript carries it.

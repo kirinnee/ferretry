@@ -7,7 +7,7 @@ import { manifestFragment, verb } from '@ferretry/kernel/manifest';
 const RULE_ID = { name: 'id', help: 'the rule, like R2' } as const;
 const WORDS = {
   name: 'words',
-  help: "the owner's own words: the one sentence that is the rule",
+  help: "the owner's own words: the one sentence that is the rule (- reads it from standard input)",
   variadic: true,
 } as const;
 

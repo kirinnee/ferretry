@@ -13,6 +13,7 @@ import {
   type ItemDocument,
   MAX_PART,
   NOT_NEEDED,
+  type OpenBeside,
   doneStepsOf,
   itemWords,
   needOf,
@@ -37,9 +38,10 @@ import {
   requireOwnerOrRaiser,
   threadProblem,
   topicReference,
+  askReference,
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
-import { nearItem, nearSentence } from '../near.ts';
+import { nearItems } from '../near.ts';
 import { askedAgain, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import {
   itemWithFact,
@@ -55,6 +57,7 @@ import { pointerProblem } from './pointer-step.ts';
 import { idNumber, idText } from '../store/rows.ts';
 import { storableText, UNSTORABLE_TEXT_MESSAGE } from '../../../contract/v2/text.ts';
 import { COUNTS_AS_OPEN, MAX_OPEN_PER_FERRET } from '../store/statements.ts';
+import { planLone } from '../hung/statements.ts';
 import { type ObjectDb, type ObjectWrite, planObject, tickPage, wordingOfObject } from './statements.ts';
 import {
   reused,
@@ -67,9 +70,16 @@ import {
   whoOf,
   type StoredAgenda,
 } from './service-parts.ts';
-import { topicRowOf, fitsOrRefuse, objectOf, createdOf, replacedOf } from './write-parts.ts';
-import { createTopic, nearTopics, nearOpen } from './topic-writes.ts';
+import { topicRowOf, fitsOrRefuse, objectOf, createdOf, type Made, replacedOf } from './write-parts.ts';
+import { closedSentenceOf } from './closing.ts';
+import { nothingMade, orNothingMade } from './nothing-made.ts';
+import { type BornItem, standsAtBirth, theirsOf } from './same-as.ts';
+import { followedTopic } from './joining.ts';
+import { noNeighbourSentence, takesItemsOf } from './neighbours.ts';
+import { openBeside } from './open-beside.ts';
+import { createTopic, itemRefusal, nearTopics, nearOpen, topicRefusal } from './topic-writes.ts';
 import { madeItsTopic, hasAgendas, projectedOf } from './agenda-writes.ts';
+import { standingOn } from './standing-items.ts';
 import { readAgenda } from './reads.ts';
 import {
   asksTheOwner,
@@ -88,6 +98,7 @@ import {
   type NewObjectWrite,
   requireNoneAllowed,
   requireSameTopic,
+  topicOf,
 } from './no-topic.ts';
 
 /** A new `got-it` nobody has to press is no item (owner, 25 Dec 2026: "a topic is not an agenda"): one sentence says where it goes. */
@@ -103,7 +114,8 @@ const refusePointer = (item: Pick<ItemDocument, 'type' | 'steps' | 'now'>): void
 /**
  * Creates an item: a topic when it names `newTopic` (one request makes both: the topic under an id derived from the request id, so a repeat
  * after a stop between the two finds the topic and makes only the item), then an agenda on it whose plain version is the projection and
- * whose `page` carries the rest. The writer is the owner, the topic's lead or its own raiser, as for any agenda.
+ * whose `page` carries the rest. The writer is the owner, the topic's lead or its own raiser, as for any agenda, or another ferret of the same
+ * project ({@link takesItemsOf}): its item stands there and stays its own, and nothing else on the topic moves.
  *
  * While topics are off no topic is made: `newTopic` (a file in the old words) is taken and left out, an item that names none is on none
  * (`no-topic.ts`), and one that names a topic that exists keeps that link. `topic` of the answer is then the item's own id.
@@ -115,7 +127,7 @@ export async function createItem(
   meta: RequestMeta,
   /** `near`: a ferret's item is compared with its own open ones, as `add` always was (felipe's check, one create at a time per ferret). */
   options: { readonly near?: boolean; readonly topicsOff?: true } = {},
-): Promise<{ readonly id: AskId; readonly etag: string; readonly topic: AskId }> {
+): Promise<Made & { readonly topic: AskId; readonly beside?: OpenBeside }> {
   const parsed = ItemCreateSchema.parse(input);
   const { requestId } = RequestMetaSchema.parse(meta);
   const by = actorOf(caller, meta.by, 'raise');
@@ -124,13 +136,22 @@ export async function createItem(
   const near = (options.near ?? true) && who.raisedBy === 'agent' && !isOwner(by);
   // Asked once: one write never sees topics both on and off.
   const off = topicsOff(ctx) || options.topicsOff === true;
-  const newTopic = off ? undefined : parsed.item.newTopic;
+  // One that stands with another ferret's makes no topic: an empty one would be left behind it.
+  const newTopic = off || parsed.sameAs !== undefined ? undefined : parsed.item.newTopic;
   const make = async (queued: boolean) =>
     await itemCreatedOf(ctx, caller, parsed, newTopic, off, requestId, by, who, meta, near, queued);
   // A new topic is compared with the ferret's own topics, made, and given its item in ONE turn of the ferret's queue: two equal adds at once make one.
-  return newTopic !== undefined && near
-    ? await ctx.creates.run(`ferret:${by}`, async () => await make(true))
-    : await make(false);
+  const made =
+    newTopic !== undefined && near
+      ? await ctx.creates.run(`ferret:${by}`, async () => await make(true))
+      : await make(false);
+  // After --new too: it is the only way on for a ferret that was refused for the very item it could join. The item stands: a list that cannot be
+  // read is left out and refuses nothing.
+  const beside =
+    near && made.joined === undefined
+      ? await openBeside(ctx, by, { ...parsed.item, id: made.id }).catch(() => undefined)
+      : undefined;
+  return beside === undefined ? made : { ...made, beside };
 }
 
 async function itemCreatedOf(
@@ -145,8 +166,8 @@ async function itemCreatedOf(
   meta: RequestMeta,
   near: boolean,
   queued: boolean,
-): Promise<{ readonly id: AskId; readonly etag: string; readonly topic: AskId }> {
-  const { item } = parsed;
+): Promise<Made & { readonly topic: AskId }> {
+  const { item, sameAs } = parsed;
   const writer = meta.by === undefined ? {} : { by: meta.by };
   const ask = item.overview?.[0]?.text ?? item.title;
   const digest = digestOf('item.create', parsed);
@@ -155,14 +176,27 @@ async function itemCreatedOf(
   const seen = await ctx.deps.store.seen(by, requestId);
   if (seen !== undefined) {
     if (seen.digest !== digest) throw reused(requestId);
-    const made = JSON.parse(seen.result) as { readonly id: AskId; readonly etag: string };
+    const made = JSON.parse(seen.result) as Made;
     const stored = await ctx.deps.store.one<ObjectDb>(planObject(idNumber(made.id)));
     return { ...made, topic: stored?.topic_id == null ? made.id : idText(stored.topic_id) };
   }
   if (who.raisedBy === 'agent' && !isOwner(by) && item.type === 'got-it' && item.ack === false)
     throw new AskRefusedError(off ? ASKS_NOTHING : ASKS_NOTHING_BUT_A_TOPIC, 'invalid');
   if (who.raisedBy === 'agent' && !isOwner(by)) refusePointer(item);
-  if (newTopic === undefined && item.topic === undefined) requireNoneAllowed(off, who, NAME_THE_ITEMS_TOPIC);
+  if (sameAs !== undefined && (who.raisedBy !== 'agent' || isOwner(by)))
+    throw new AskRefusedError('only a ferret makes an item that stands with one of another ferret', 'invalid');
+  if (sameAs !== undefined && parsed.newItem !== undefined)
+    throw new AskRefusedError(
+      'it asks the same (sameAs), or it is a new question (newItem): one of the two',
+      'invalid',
+    );
+  // Its own `topic:` stays as written; in place of a `newTopic:` it stands where the other one stands, also when it opens again.
+  const theirTopic =
+    sameAs !== undefined && item.newTopic !== undefined && !off
+      ? { on: await orNothingMade(async () => topicOf((await theirsOf(ctx, by, sameAs.id)).object)) }
+      : undefined;
+  if (newTopic === undefined && item.topic === undefined && theirTopic === undefined)
+    requireNoneAllowed(off, who, NAME_THE_ITEMS_TOPIC);
   if (newTopic !== undefined) {
     // Before the topic exists: the ferret's cap of open asks and the stored size are checked, so a refusal never leaves an empty topic behind.
     const counted = await ctx.deps.store.rows<{ n: number }>({
@@ -189,36 +223,32 @@ async function itemCreatedOf(
       topicId: 0,
       urgency: item.urgency ?? 1,
     });
-    // The new topic compared with the ferret's own open topics (a repeat of this request finds its own topic and is never refused here).
+    // The new topic compared with the open topics (a repeat of this request finds its own topic and is never refused here).
     if (near && parsed.newItem === undefined && !(await madeItsTopic(ctx, by, requestId))) {
-      const verdict = nearItem({ title: newTopic, ask, from: by, card: undefined }, await nearTopics(ctx, by));
-      if (verdict === undefined) {
-        // The same question under a NEW topic title is still the same question: felipe's rule compares the ferret's open agendas of every topic.
-        const same = nearItem(
-          { title: item.title, ask, from: by, card: undefined },
-          await nearOpen(ctx, by, 'agenda', undefined),
-        );
-        if (same !== undefined)
-          throw new AskRefusedError(
-            nearSentence(same, `^${same.item.id}`, 'fy', same.item.page === true ? 'item' : 'agenda', 'item'),
-            'invalid',
-          );
-      }
-      if (verdict !== undefined) {
-        const named = topicReference(verdict.item.id);
-        const empty = verdict.own && !(await hasAgendas(ctx, verdict.item.id));
+      const topics = nearItems({ title: newTopic, ask, from: by, card: undefined }, await nearTopics(ctx, by));
+      const repeated = topics.find(verdict => verdict.own && verdict.alike !== true);
+      if (repeated !== undefined && !(await hasAgendas(ctx, repeated.item.id))) {
+        const named = topicReference(repeated.item.id as AskId);
         throw new AskRefusedError(
-          empty
-            ? `${named} «${verdict.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${named.slice(1)}\` in your file instead of \`newTopic:\`.`
-            : nearSentence(verdict, named, 'fy', 'topic', 'item'),
+          `${named} «${repeated.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${named.slice(1)}\` in your file instead of \`newTopic:\`.`,
           'invalid',
         );
       }
+      const refused =
+        (await topicRefusal(ctx, topics, 'item')) ??
+        // The same question under a NEW topic title is still the same question: the open items of every topic are compared.
+        (await itemRefusal(
+          ctx,
+          nearItems({ title: item.title, ask, from: by, card: undefined }, await nearOpen(ctx, by, undefined)),
+          'item',
+          item.type,
+        ));
+      if (refused !== undefined) throw new AskRefusedError(refused, 'invalid');
     }
   }
   const topic: AskId | undefined =
     newTopic === undefined
-      ? item.topic
+      ? await followedTopic(ctx, theirTopic === undefined ? item.topic : theirTopic.on)
       : (
           await createTopic(
             ctx,
@@ -240,8 +270,24 @@ async function itemCreatedOf(
           )
         ).id;
   const topicRow = topic === undefined ? undefined : await topicRowOf(ctx, topic);
-  if (topicRow !== undefined && !(isOwner(by) || topicRow.raiser === by || topicRow.from_ferret === by))
-    throw new AskForbiddenError(`"${by}" is neither the owner nor the lead of ${topic}`);
+  const leads = topicRow === undefined || isOwner(by) || topicRow.raiser === by || topicRow.from_ferret === by;
+  if (!leads && !(who.raisedBy === 'agent' && (await takesItemsOf(ctx, by, topicRow)))) {
+    if (theirTopic !== undefined && sameAs !== undefined)
+      throw nothingMade(
+        new AskForbiddenError(
+          (await noNeighbourSentence(ctx, by, topicRow)) !== undefined
+            ? `yours and ${askReference(sameAs.id)} are not known to be in one project: only the owner joins items of two projects`
+            : `it would stand on ${topicReference(topic as AskId)}, where your items may not stand. Name one of your topics in the file (topic: T12)`,
+        ),
+      );
+    throw new AskForbiddenError(
+      (await noNeighbourSentence(ctx, by, topicRow)) ?? `"${by}" is neither the owner nor the lead of ${topic}`,
+    );
+  }
+  // It is closed the moment it is made, so it wakes no topic; one the owner closed takes it no more than any other.
+  const shut =
+    sameAs === undefined || topicRow?.kind !== 'topic' ? undefined : await closedSentenceOf(ctx, topicRow.id);
+  if (shut !== undefined) throw nothingMade(new AskRefusedError(shut, 'invalid'));
   const projection = await projectedOf(ctx, item, topic, by);
   const write: NewObjectWrite = {
     kind: 'agenda',
@@ -259,36 +305,34 @@ async function itemCreatedOf(
   };
   fitsOrRefuse(ctx, write);
   // On a new topic there is nothing open on it to be near: the reason of --new is still written on the item.
-  const compared = near && !queued;
+  const compared = near && !queued && sameAs === undefined;
   const reasoned = queued && near && parsed.newItem !== undefined;
   const made = await createdOf(ctx, by, requestId, digest, write, who, {
-    wake: topicRow?.kind === 'topic' ? topicRow.id : undefined,
+    wake: topicRow?.kind === 'topic' && sameAs === undefined ? topicRow.id : undefined,
+    ...(sameAs === undefined
+      ? {}
+      : { standing: async (made: BornItem) => await standsAtBirth(ctx, by, who, made, sameAs) }),
     ...(compared || reasoned
       ? {
           near: {
             reason: parsed.newItem?.reason,
             ...(queued || topic === undefined ? {} : { scope: topic }),
-            sentence: async () => {
-              const verdict = nearItem(
-                { title: item.title, ask, from: by, card: topic },
-                await nearOpen(ctx, by, 'agenda', topic),
-              );
-              return verdict === undefined
-                ? undefined
-                : nearSentence(
-                    verdict,
-                    `^${verdict.item.id}`,
-                    'fy',
-                    verdict.item.page === true ? 'item' : 'agenda',
-                    'item',
-                  );
-            },
+            sentence: async () =>
+              await itemRefusal(
+                ctx,
+                nearItems({ title: item.title, ask, from: by, card: topic }, await nearOpen(ctx, by, topic)),
+                'item',
+                item.type,
+              ),
           },
         }
       : {}),
     ...(queued ? { queued: true } : {}),
   });
-  return { ...made, topic: topic ?? made.id };
+  if (made.joined === undefined || theirTopic === undefined) return { ...made, topic: topic ?? made.id };
+  const where = topic === undefined ? 'on none, as' : `on ${topicReference(topic)}, the topic of`;
+  const note = `No topic was made: ${askReference(made.id)} stands ${where} ${askReference(made.joined.into)}`;
+  return { ...made, joined: { ...made.joined, notes: [...made.joined.notes, note] }, topic: topic ?? made.id };
 }
 
 /**
@@ -344,7 +388,9 @@ export async function finishAgenda(
   const leads = [FINISHED_LEAD, `${UNANSWERED_LEAD}${read.agenda.title}. `];
   const kept = last?.action.type === 'got-it' ? leads.find(own => read.agenda.whereWeAre.startsWith(own)) : undefined;
   // A Got it written after their reply ("I look it up") asks nothing, so nothing was left unanswered. A question asked since is.
-  const replied = answered || (last?.action.type === 'got-it' && lastAnswered(read.agenda.rounds) > 0);
+  // So was one that only told, when they pressed the yes that stood on it.
+  const pressed = read.hung?.some(act => act.ended?.by !== undefined) === true;
+  const replied = answered || (last?.action.type === 'got-it' && (pressed || lastAnswered(read.agenda.rounds) > 0));
   const lead = kept ?? (replied ? FINISHED_LEAD : `${UNANSWERED_LEAD}${read.agenda.title}. `);
   const words = `${lead}${text}`;
   const where = words.length > MAX_PART ? clipAtWord(words, MAX_PART, RESULT_TAIL) : words;
@@ -429,6 +475,27 @@ const sameAfterAnswer = (ref: AskRef, unchanged: readonly string[]): string =>
   `Not written: the owner answered this, and whereWeAre says word for word what they read before. Rewrite the whole item for their answer. If it still holds as it stands, say so: \`fy agenda put ${ref} --file f --still-true ${unchanged.join(',')}\`.`;
 
 /**
+ * The file with the tabs of the questions that stand with this item (`standing-items.ts`), as the join wrote them: its ferret's file may not hold one, and
+ * the owner would answer a question whose words are gone. Its ferret cannot take them away; an Undo of the join does.
+ */
+async function withStandingTabs(
+  ctx: TopicsContext,
+  id: number,
+  stored: StoredAgenda,
+  item: ItemReplace['item'],
+): Promise<ItemReplace['item']> {
+  const tabs = stored.page?.tabs ?? [];
+  if (tabs.length === 0) return item;
+  const standing = new Set((await standingOn(ctx.deps.store, id)).map(each => each.tab));
+  const kept = tabs.flatMap(tab =>
+    standing.has(tab.id) && 'body' in tab ? [{ id: tab.id, title: tab.title, body: tab.body }] : [],
+  );
+  if (kept.length === 0) return item;
+  const written = Array.isArray(item.tabs) ? item.tabs.filter(tab => !standing.has(tab.id)) : [];
+  return { ...item, tabs: [...written, ...kept] } as ItemReplace['item'];
+}
+
+/**
  * Rewrites an item whole, under the etag a read printed, in the agenda's own queue. The words go to the plain version again and the page is
  * built again; his ticks are NOT in the file: they are merged here from the stored page (kept for the same round and a step that still exists)
  * so a rewrite never drops them, and a rewrite after a reply adds the next round with none. The type may change; ticks go with the steps.
@@ -479,13 +546,16 @@ export async function replaceItem(
           `${ref} carries request fields (expiry, yes, match): it is written with today's body, not as an item`,
           'invalid',
         );
-      requireSameTopic(object, item.topic, off, { moved: 'the topic of an item cannot change', unnamed });
+      requireSameTopic(object, await followedTopic(ctx, item.topic), off, {
+        moved: 'the topic of an item cannot change',
+        unnamed,
+      });
       const topic = idText(object.topic_id as number);
       const stored = JSON.parse(object.body_json) as StoredAgenda;
       const answered = row.state === 'answered';
       const projection = await projectedOf(
         ctx,
-        item,
+        await withStandingTabs(ctx, row.id, stored, item),
         topic,
         by,
         (stored.page?.tabs ?? []).flatMap(tab => ('fromRequest' in tab ? [tab.fromRequest] : [])),
@@ -725,8 +795,21 @@ export async function addFact(
   meta: RequestMeta & { readonly by: string },
 ): Promise<boolean> {
   const read = await readAgenda(ctx, ref, { existing: false });
-  if (read === undefined || read.lead !== meta.by) return false;
+  // One that was joined is read on the other item, which is another ferret's: no fact is put on that one.
+  if (read === undefined || read.lead !== meta.by || read.joinedInto !== undefined) return false;
   const item = itemWithFact(read, fact);
   if (item === undefined) return false;
   return (await replaceItem(ctx, 'asks', ref, { etag: read.etag, item } as never, meta, { ferret: false })).changed;
+}
+
+/** What waits for the owner's yes, belongs to this ferret and stands on none of its items. */
+export async function loneYes(
+  ctx: TopicsContext,
+  ferret: string,
+): Promise<{ readonly kind: string; readonly thing: string } | undefined> {
+  const [row] = ((await ctx.deps.store.rows<{ readonly thing: string }>(planLone(ferret))) ?? []) as readonly {
+    readonly thing: string;
+  }[];
+  const [kind, thing] = row?.thing.split('/') ?? [];
+  return kind === undefined || thing === undefined ? undefined : { kind, thing };
 }

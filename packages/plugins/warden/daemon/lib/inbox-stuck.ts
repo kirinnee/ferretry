@@ -159,6 +159,20 @@ function intendedHold(message: QueuedMessage, view: WardenSessionView): boolean 
   return fyi && (message.waitReason === 'stopped' || isTerminalStatus(view.state.status));
 }
 
+/**
+ * Whether a message waits for the end of a turn that is really running (`busy`, a Codex ferret at work): the queue holds it on
+ * purpose, however long an honest step takes. Not when the ferret no longer reads `working`, or its screen stands still.
+ */
+function waitsForTurn(
+  message: QueuedMessage,
+  view: WardenSessionView,
+  nowMs: number,
+  limits: Readonly<Record<InboxUrgency, number>>,
+): boolean {
+  if (message.state !== 'queued' || message.waitReason !== 'busy' || view.state.turnState !== 'working') return false;
+  return !turnNeverEnds(view, message, nowMs, limits);
+}
+
 /** Messages the queue has not delivered, in the order they were accepted. */
 function undelivered(messages: readonly QueuedMessage[]): readonly QueuedMessage[] {
   return messages.filter(message => message.state === 'queued' || message.state === 'typing');
@@ -240,7 +254,9 @@ export function inboxStuckOf(
   nowMs: number,
   limits: Readonly<Record<InboxUrgency, number>> = INBOX_STUCK_LIMITS_MS,
 ): InboxStuckFlag | undefined {
-  const open = undelivered(messages).filter(message => !intendedHold(message, view));
+  const open = undelivered(messages).filter(
+    message => !intendedHold(message, view) && !waitsForTurn(message, view, nowMs, limits),
+  );
   let oldest: QueuedMessage | undefined;
   for (const message of open) {
     const due = inboxDueMs(message);

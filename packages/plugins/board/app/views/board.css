@@ -1528,6 +1528,7 @@
 
 /* ---- The Tasks tab, expanded over the chat ---------------------------------------------------------- */
 .fy-board-side__bar {
+  container: board-side-bar / inline-size;
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
@@ -1562,6 +1563,15 @@
   }
   .fy-board-side__view {
     min-height: 36px;
+  }
+}
+/* A narrow panel or a phone: the three views, Show private and Expand stay on one row. The words say it without the icons. */
+@container board-side-bar (max-width: 400px) {
+  .fy-board-side__view {
+    padding: 0 var(--gap-sm);
+  }
+  .fy-board-side__view svg {
+    display: none;
   }
 }
 .fy-board-side__title {

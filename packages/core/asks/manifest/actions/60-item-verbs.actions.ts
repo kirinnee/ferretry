@@ -2,7 +2,7 @@
  * The item verbs: `fy agenda add|put|show|ls|history|snooze|unsnooze|done|dismiss`, and Asks'. Each speaks the per-ferret item
  * routes (`/v1/ferrets/:ferretId/agenda…`), which are Asks' own: answering is a security act (§2.2). Asks is core, so a ferret can
  * raise, follow and answer its owner with the Agenda plugin off; the Agenda plugin adds only its own views (`fy agenda`, `open`,
- * `mode`, `clear`). The v4 verbs `edit rest log merge split step needs-info discuss surface send-now` are gone; `answer` and
+ * `mode`, `clear`) and `fy agenda merge`. The v4 verbs `edit rest log split step needs-info discuss surface send-now` are gone; `answer` and
  * `patch` are still known, only to say what to run instead.
  */
 import { manifestFragment, verb } from '@ferretry/kernel/manifest';
@@ -21,14 +21,14 @@ const SESSION: readonly VerbOptionDecl[] = [
 ];
 
 const DONE_OPTIONS: readonly VerbOptionDecl[] = [
-  { flag: '-n, --note <text>', help: 'a note recorded with the resolution' },
+  { flag: '-n, --note <text>', help: 'a note recorded with the resolution (- reads it from standard input)' },
   {
     flag: '--reason <text>',
-    help: 'why you close a question the owner has not answered (the owner sees it as withdrawn)',
+    help: 'why you close a question the owner has not answered (the owner sees it as withdrawn) (- reads it from standard input)',
   },
   {
     flag: '--result <text>',
-    help: 'when the work is done: what came out. The item becomes this result and a Got it; the old words stay in its log',
+    help: 'when the work is done: what came out. The item becomes this result and a Got it; the old words stay in its log (- reads it from standard input)',
   },
   {
     flag: '--ack | --no-ack',
@@ -37,9 +37,12 @@ const DONE_OPTIONS: readonly VerbOptionDecl[] = [
   { flag: '--approve | --reject', help: 'answer a permission ask' },
   { flag: '--choice <label>', help: 'answer a multiple-choice ask with one option label' },
   { flag: '--yes | --no', help: 'answer a yes-or-no item' },
-  { flag: '--good | --clarify <text>', help: 'answer an answer-review ask' },
-  { flag: '--answer <text>', help: 'answer an open question' },
-  { flag: '--other <text>', help: 'answer with your own words instead of the options' },
+  { flag: '--good | --clarify <text>', help: 'answer an answer-review ask (- reads it from standard input)' },
+  { flag: '--answer <text>', help: 'answer an open question (- reads it from standard input)' },
+  {
+    flag: '--other <text>',
+    help: 'answer with your own words instead of the options (- reads it from standard input)',
+  },
 ];
 
 const ADD_OPTIONS: readonly VerbOptionDecl[] = [
@@ -48,7 +51,14 @@ const ADD_OPTIONS: readonly VerbOptionDecl[] = [
     help: 'REQUIRED: the whole item as one file (type: todo, choice, form, long-form or got-it; topic: T12 or newTopic: "<title>"; links: {tasks: [F12]} for the board task it is about), or - for stdin. overview: up to 3 boxes of {label, text}, or left out; now: about 80 words, its last paragraph says what they do; tabs: or the word not-needed',
   },
   { flag: '--new', help: 'this is a different question from the near open item that refused it (needs --reason)' },
-  { flag: '--reason <why>', help: 'with --new: why it is a different question; shown on the item' },
+  {
+    flag: '--same-as <id>',
+    help: 'it asks what this open item of another ferret asks: the owner is asked once, there, your words stand with it whole, and the answer reaches you too (needs --reason)',
+  },
+  {
+    flag: '--reason <why>',
+    help: 'with --new: why it is a different question, shown on the item; with --same-as: why one answer settles both',
+  },
   { flag: '--json', help: 'print what was made as JSON' },
 ];
 
@@ -154,7 +164,10 @@ export default manifestFragment({
       withPlugin: 'agenda',
       summary: 'dismiss an item without answering it: recorded with who dismissed it',
       args: [ITEM_ID],
-      options: [...SESSION, { flag: '-n, --note <text>', help: 'a note recorded with the dismissal' }],
+      options: [
+        ...SESSION,
+        { flag: '-n, --note <text>', help: 'a note recorded with the dismissal (- reads it from standard input)' },
+      ],
     }),
   ],
 });

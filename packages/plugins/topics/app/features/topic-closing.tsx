@@ -3,10 +3,10 @@
  * Closing is the owner's press and the daemon decides it; a close never decides the questions on the topic (they stay in the Inbox), and the
  * line says so only when there are some. Words are plain and short; a failure says what did not happen and what to do.
  */
-import { AsksChangedV2, topicReference } from '@ferretry/core-asks/contract/v2';
+import { AsksChangedV2, type TidyLineView, topicReference } from '@ferretry/core-asks/contract/v2';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { closeTopic, openTopic, type TopicCall, type TopicWriteCall } from '../../contract/index.ts';
-import { readClosedCount, readClosedTopics, type TopicList } from '../lib/topic-list.ts';
+import { readClosedCount, readClosedTopics, readTidyLines, type TopicList } from '../lib/topic-list.ts';
 import type { TopicRuntime } from '../lib/topic-runtime.ts';
 import { Button, useLiveRead } from '../shell.ts';
 import { TopicRows } from './topic-rows.tsx';
@@ -158,6 +158,26 @@ export function ClosingStatus({ line, placed }: { readonly line: ClosingLine | n
   );
 }
 
+/** The day the Undo of a line ends, in Pacific time ("Jan 28"). */
+export const untilOf = (line: TidyLineView): string =>
+  new Date(line.until).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Los_Angeles' });
+
+/** One quiet line of what a ferret did by itself: "Zeus closed it: all done. Undo until Jan 28." */
+export function TidyWords({ line }: { readonly line: TidyLineView | undefined }) {
+  if (line === undefined) return null;
+  return (
+    <span className="fy-topic__muted fy-topic-closed__why" data-topic-tidy="">
+      {line.byName}{' '}
+      {line.kind === 'deleted'
+        ? 'deleted it'
+        : line.kind === 'joined'
+          ? `joined it into ${line.into === undefined ? 'another topic' : topicReference(line.into)}`
+          : 'closed it'}
+      {line.why === undefined ? '' : `: ${line.why.replace(/[.\s]+$/u, '')}`}. Undo until {untilOf(line)}.
+    </span>
+  );
+}
+
 /** What the foot reads: the whole list when it is opened (the id ends in ':all'), else one small page for the number. */
 const readFoot = (client: TopicCall, id: string): Promise<TopicList> =>
   id.endsWith(':all') ? readClosedTopics(client) : readClosedCount(client);
@@ -188,8 +208,14 @@ export function ClosedFoot({
   const last = useRef<TopicList | null>(null);
   if (state.kind === 'ready') last.current = state.value;
   const read = state.kind === 'ready' ? state.value : last.current;
-  if (read === null || read.rows.length === 0) return null;
-  const { rows, cut } = read;
+  // What ferrets closed or deleted by themselves in the last 30 days: who, why, and the Undo that is still there.
+  const tidy = useLiveRead(runtime.client, `${String(version)}:tidy`, readTidyLines, AsksChangedV2).state;
+  const lines = tidy.kind === 'ready' ? tidy.value : [];
+  const deleted = lines.filter(line => line.kind === 'deleted');
+  const closedBy = new Map(lines.filter(line => line.kind !== 'deleted').map(line => [line.ask, line]));
+  if ((read === null || read.rows.length === 0) && deleted.length === 0) return null;
+  const rows = read?.rows ?? [];
+  const cut = read?.cut ?? false;
   return (
     <section className="fy-topic__section" data-closed-topics="">
       <button
@@ -198,15 +224,27 @@ export function ClosedFoot({
         onClick={() => setShown(open => !open)}
         type="button"
       >
-        Closed ({cut ? `${rows.length}+` : rows.length})
+        Closed ({cut ? `${rows.length + deleted.length}+` : rows.length + deleted.length})
       </button>
       {shown ? (
         <ul className="fy-topic-closed">
           {rows.map(row => (
             <li className="fy-topic-closed__item" key={row.id}>
-              <TopicRows now={now} onOpen={onOpen} rows={[row]} />
+              <TopicRows now={now} onOpen={onOpen} rows={[row]} stands="Archived" />
+              <TidyWords line={closedBy.get(row.id)} />
               <Button onClick={() => onReopen(row.id)} size="sm" type="button" variant="quiet">
-                Open again
+                {closedBy.get(row.id)?.kind === 'joined' ? 'Undo' : 'Open again'}
+              </Button>
+            </li>
+          ))}
+          {deleted.map(line => (
+            <li className="fy-topic-closed__item" data-topic-deleted="" key={line.ask}>
+              <span>
+                {topicReference(line.ask)} {line.title}
+              </span>
+              <TidyWords line={line} />
+              <Button onClick={() => onReopen(line.ask)} size="sm" type="button" variant="quiet">
+                Bring back
               </Button>
             </li>
           ))}

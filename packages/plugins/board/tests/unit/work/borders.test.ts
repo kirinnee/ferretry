@@ -2,12 +2,17 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { BORDER_PART, borderLaunchSource, StartingTasks } from '../../../daemon/lib/work/borders.ts';
 
-const world = (text: string | undefined, focus: string | null = 'F1', starting = new StartingTasks()) => {
+const world = (
+  text: string | undefined,
+  focus: string | null = 'F1',
+  starting = new StartingTasks(),
+  assignee: string | null = null,
+) => {
   const asked: unknown[] = [];
   const source = borderLaunchSource({
     focusOf: async () => (focus === null ? null : ({ id: focus } as never)),
     startingOn: ferret => starting.of(ferret),
-    get: async id => (id === ('F1' as never) ? ({ id, projectId: 'shop' } as never) : undefined),
+    get: async id => (id === ('F1' as never) ? ({ id, projectId: 'shop', assignee } as never) : undefined),
     places: {
       border: async (...args) => {
         asked.push(args);
@@ -41,6 +46,16 @@ describe('what other plugins tell the ferret of a task at its start', () => {
     should(await world('Stay.', null, starting).parts()).eql([]);
     starting.note({ ferret: 'nova' as never, card: 'F1' as never });
     should(await world('Stay.', null, starting).parts()).eql([{ kind: 'instruction', id: BORDER_PART, text: 'Stay.' }]);
+  });
+
+  it('should say nothing of a start whose task is over: it was the ferret’s own, and it works on none now', async () => {
+    const starting = new StartingTasks();
+    starting.note({ ferret: 'nova' as never, card: 'F1' as never });
+    const over = world('Stay.', null, starting, 'nova');
+    should(await over.parts()).eql([]);
+    should(over.asked).eql([]);
+    should((await world('Stay.', null, starting, 'other').parts()).length).equal(1);
+    should((await world('Stay.', 'F1', starting, 'nova').parts()).length).equal(1);
   });
 
   it('should forget the oldest start past two hundred, and keep the newest', () => {

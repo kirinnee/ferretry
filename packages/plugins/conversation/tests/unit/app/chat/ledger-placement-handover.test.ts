@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { carriedNoteId, queuedMessageInstruction, turnFileInstruction } from '@ferretry/core-mailbox/contract';
+import {
+  carriedNoteId,
+  parseHandoffPointer,
+  queuedMessageInstruction,
+  turnFileInstruction,
+} from '@ferretry/core-mailbox/contract';
 import { conversationEntries } from '../../../../app/chat/conversation-rows.ts';
 import { timedRow } from '../../../support/chat-log-rows.ts';
 import {
@@ -82,6 +87,35 @@ describe('a send that has landed in the transcript before the daemon confirmed i
     expect(confirmed[1]?.send?.fate).toBe('delivered');
   });
 
+  test('that landed through a turn file the ledger has not named yet is one row at every moment, and no other row is kept back', () => {
+    const pointer = turnFileInstruction('/s/turns/turn-008.md');
+    const lands = (at: number) => user('t', pointer, at, { handoff: parseHandoffPointer(pointer) ?? undefined });
+    const { path: _path, turn: _turn, ...own } = send();
+    const ids = (row: TranscriptEntry, record: LedgerSendRecord, now: number) =>
+      placeLedgerRows([row], [record], T0 + now).map(each => each.id);
+
+    // Nobody can say yet whose the turn is: the message's own bubble alone. Named: that row, under the same key.
+    expect(ids(lands(1_000), own, 1_100)).toEqual([sendRowId('send-1')]);
+    expect(shape(placeLedgerRows([lands(1_000)], [{ ...own, path: 'turn-file', turn: 8 }], T0 + 1_200))).toEqual([
+      { id: sendRowId('send-1'), kind: 'user', send: 'send-1' },
+    ]);
+    // It was another's after all, or the ledger is not heard of: the row is drawn, for good.
+    expect(ids(lands(1_000), { ...own, path: 'turn-file', turn: 9 }, 1_200)).toEqual(['t', sendRowId('send-1')]);
+    expect(ids(lands(1_000), own, 4_000)).toEqual(['t', sendRowId('send-1')]);
+    // Nothing of the reader's is on its way that it could be: a row from before it, one typed as it is, a ferret's, one that is there; a clock that is off.
+    expect(ids(lands(-60_000), own, -59_900)).toContain('t');
+    expect(ids(lands(1_000), { ...own, path: 'direct' }, 1_100)).toContain('t');
+    expect(ids(lands(1_000), { ...own, from: 'mv-2' }, 1_100)).toContain('t');
+    expect(ids(lands(1_000), { ...own, fate: 'delivered', fateAt: iso(900) }, 1_100)).toContain('t');
+    expect(ids(lands(1_000), own, -300_000)).toContain('t');
+    // One that says it waits cannot have become it: stuck before the box, or in the queue for a reason. "Queued" with none may be a moment old.
+    expect(ids(lands(1_000), { ...own, stuckAt: iso(500) }, 1_100)).toContain('t');
+    const queue = { state: 'queued', stateAt: iso(0), revision: 1 } as const;
+    expect(ids(lands(1_000), { ...own, queue: { ...queue, waitReason: 'busy' } }, 1_100)).toContain('t');
+    expect(ids(lands(1_000), { ...own, queue }, 1_100)).toEqual([sendRowId('send-1')]);
+    expect(ids(user('u', 'other words', 1_000), own, 1_100)).toContain('u');
+  });
+
   test('is matched through whitespace a composer or a harness adds, and never across case', () => {
     expect(shape(placeLedgerRows([user('b', ' ship   it\n', 0)], [send()], T0))).toEqual([
       { id: sendRowId('send-1'), kind: 'user', send: 'send-1' },
@@ -122,6 +156,22 @@ describe('a send that has landed in the transcript before the daemon confirmed i
       { id: sendRowId('send-t'), kind: 'user', send: 'send-t' },
       { id: sendRowId('send-q'), kind: 'user', send: 'send-q' },
     ]);
+  });
+
+  test('an answer on an item that went as a queued file is its row: the file has a name made of the id', () => {
+    const typed = queuedMessageInstruction('/s/channel/queued-deliver__3a__an_1.md');
+    const pointer = parseHandoffPointer(typed);
+    if (pointer === null) throw new Error('no pointer');
+    const rows = placeLedgerRows(
+      [user('q', typed, undefined, { handoff: pointer })],
+      [
+        send({ sendId: 'deliver:an_2', path: 'native-file', fate: 'queued', message: 'another\nanswer' }),
+        send({ sendId: 'deliver:an_1', path: 'native-file', fate: 'queued', message: 'a long\nanswer' }),
+      ],
+      T0,
+    );
+    expect(shape(rows)).toContainEqual({ id: sendRowId('deliver:an_1'), kind: 'user', send: 'deliver:an_1' });
+    expect(shape(rows).filter(row => row.kind === 'user')).toHaveLength(1);
   });
 
   test('a turn file that carried several messages is one row; the members riding in it get no bubble of their own', () => {
@@ -182,6 +232,21 @@ describe('a send that has landed in the transcript before the daemon confirmed i
         { id: sendRowId('o3'), kind: 'user', send: 'o3' },
       ]);
       expect(rows.map(row => row.text)).toEqual(['one', 'two', 'three']);
+    });
+
+    test('a long answer and two messages sent as one queued file: the file is the first one’s, and each has its own row', () => {
+      const lead = 'deliver:an_1';
+      const answer = `answered\n${'fern '.repeat(120)}`;
+      const joined = [
+        { ...burst[0], sendId: lead, path: 'native-file', message: `${answer}\n\ntwo\n\nthree` } as LedgerSendRecord,
+        ...burst.slice(1).map(each => ({ ...each, queue: { ...queue, deliveredAs: lead } })),
+      ];
+      const typed = queuedMessageInstruction('/s/channel/queued-deliver__3a__an_1.md');
+      const handoff = parseHandoffPointer(typed) ?? undefined;
+      const rows = placeLedgerRows([user('t', typed, 1_000, { handoff })], joined, T0 + 5_000);
+
+      expect(shape(rows).map(row => row.send)).toEqual([lead, 'o2', 'o3']);
+      expect(rows.map(row => row.text.trim())).toEqual([answer.trim(), 'two', 'three']);
     });
 
     test('keeps every owner bubble visible even when the turn cannot be split, however long ago it landed', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { agendaAnswerId } from '../../../contract/v2/index.ts';
 import {
-  agendaAnswerId,
   etagTarget,
   pendingOf,
   pendingRefusal,

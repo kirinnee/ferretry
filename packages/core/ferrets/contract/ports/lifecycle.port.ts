@@ -13,7 +13,7 @@ import {
   type HarnessKey,
   type PackId,
 } from '../ids.ts';
-import type { AgentJob } from '../move.ts';
+import type { AgentJob, StoppedAgentJobs } from '../move.ts';
 import type { RunnerHandle } from '../kinds.ts';
 import type { PackedConversation } from '../kinds/harness.ts';
 
@@ -255,6 +255,8 @@ export interface ResumeOptions {
 export interface MoveFailure {
   readonly code: string;
   readonly reason: string;
+  /** Its safety check refused it while a turn of the ferret was running: nothing was touched, and the same move may go once the turn is over. */
+  readonly atWork?: true;
 }
 
 /** What a move may carry beyond where it goes (today's move request, minus what only the route sets). */
@@ -279,6 +281,19 @@ export interface MoveOptions {
   readonly conversation?: 'resume' | 'fresh' | 'previous' | 'convert';
   /** Words that open the turn the relaunched ferret is handed: why it was moved. */
   readonly note?: string;
+  /**
+   * Asked twice: `first` before anything is written of the move, where a sentence leaves no trace at all, and `last`
+   * as the LAST thing before the live pane is let go, when everything else that can refuse has passed: a sentence refuses the
+   * move with the ferret untouched and nothing written. For a move that may only happen at a certain moment of its turn. In this
+   * process only: no route sets it.
+   */
+  readonly lastLook?: (when: 'first' | 'last') => Promise<string | undefined>;
+  /**
+   * Asked once the old pane is gone and before the ferret is told anything on its new login: words that join what it is told, for what
+   * only shows then (a step that began after `lastLook` and was cut). It cannot refuse any more; one that throws adds nothing. In this
+   * process only: no route sets it.
+   */
+  readonly afterPane?: () => Promise<string | undefined>;
   /** `warden` for the Warden's own moves, so the turn is drawn as theirs. */
   readonly actor?: 'warden';
   /** Who asked, as history records it: `owner`, `session:<id>`, or `warden`. */
@@ -376,11 +391,25 @@ export interface LifecycleApi {
    */
   adoptTitle?(ferret: FerretId, title: string): Promise<'adopted' | 'kept'>;
   /**
+   * What a move that must change neither hands back as {@link MoveOptions.keep}: the model and effort the ferret runs on. As `launchFacts`,
+   * and also known for a ferret started with no model named that has not answered yet: it runs on the model its runtime launches with.
+   * `undefined`: not known. Rejects when its documents cannot be read. Unbound (no moves module): absent.
+   */
+  moveKeep?(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
+  /**
    * The Warden's alone (a refusal otherwise): the ferret's OWN background jobs — what its tool shell left running — that
    * keep a move from going ahead, read fresh from the move's own safety check. A job Ferretry keeps (`fy job`) rides the
    * move and is never listed. Empty when nothing of the agent's is in the way. Rejects when the pane cannot be read, so
    * nothing is moved on a guess (a pane that could not be observed is a rejection, never an empty list; one PROVED gone is
-   * empty). Unbound (no moves module): absent. GAP: there is no forced stop of these jobs — see PR 4135.
+   * empty). Unbound (no moves module): absent.
    */
   backgroundJobs?(ferret: FerretId): Promise<readonly AgentJob[]>;
+  /**
+   * The Warden's alone (a refusal otherwise): stops exactly the jobs {@link backgroundJobs} names, read afresh, with everything each of
+   * them started, and nothing else: never a job Ferretry keeps, a helper of the harness, a command it cannot prove to be a background
+   * job, or a process of another ferret. `stillMay` is asked once more when the jobs are known, right before the first signal: `false`
+   * stops nothing (`stopped` and `survivors` are then empty). Rejects when they cannot be read or this ferret's runner cannot end a
+   * single process; nothing was stopped then.
+   */
+  stopBackgroundJobs?(ferret: FerretId, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs>;
 }

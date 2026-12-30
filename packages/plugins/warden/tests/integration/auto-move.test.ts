@@ -35,6 +35,8 @@ class MovingFerrets extends FakeFerrets {
   readonly moves: { readonly ferret: string; readonly runtime: string; readonly options: MoveOptions }[] = [];
   refusal: string | undefined;
   refusalCode = 'refused';
+  /** The refusal comes after the live pane was let go: everything before it had passed. Else it comes between the two looks. */
+  letsGo = false;
   async move(
     ferret: FerretId,
     target: string,
@@ -43,6 +45,8 @@ class MovingFerrets extends FakeFerrets {
     this.moves.push({ ferret, runtime: target, options });
     const found = await this.get(ferret);
     if (found === undefined) return err({ code: 'not_found', reason: 'no such ferret' });
+    await options.lastLook?.('first');
+    if (this.letsGo) await options.lastLook?.('last');
     if (this.refusal !== undefined) return err({ code: this.refusalCode, reason: this.refusal });
     return ok(this.add({ ...found, runtime: target }));
   }
@@ -578,9 +582,7 @@ describe('the warden moving a ferret whose login hit its limit', () => {
       should(w.ferrets.moves).have.length(1);
     });
 
-    it('GAP: should hold for the jobs, naming them and stopping nothing, even when the owner turned force-stop on', async () => {
-      // A forced stop of the agent's jobs is not built (it needs a verified-identity signal adapter): the setting stays,
-      // and the Warden holds exactly as when stopping is not allowed.
+    it('should stop no job for a move the owner approved, also with force-stop on: the Yes waits', async () => {
       const w = worldWithJobs(true);
       w.ferrets.setBackgroundJobs(ferretId('f1'), [JOB]);
 
@@ -590,7 +592,7 @@ describe('the warden moving a ferret whose login hit its limit', () => {
       should(refusal).be.undefined();
       should(status.actions.some(action => action.detail.includes('pid 4242 (bun)'))).be.true();
       should(w.ferrets.moves).eql([]);
-      should('stopBackgroundJobs' in w.ferrets).be.false();
+      should(await w.ferrets.backgroundJobs(ferretId('f1'))).eql([JOB]);
     });
 
     it("should reach the move's own gate when the job read is rejected: its decision (here: go) controls the result", async () => {
@@ -668,6 +670,38 @@ describe('the warden moving a ferret whose login hit its limit', () => {
     should(absent.ferrets.moves).eql([]);
     should(await off.proposals()).eql([]);
     should(off.ferrets.moves).eql([]);
+  });
+});
+
+describe('a move before the limit that Ferrets refuses', () => {
+  it('should be told to nobody while the ferret was not touched, and as ever once its pane was let go', async () => {
+    for (const letsGo of [false, true]) {
+      // Arrange: it rests on a login at 96 percent, and another one has room.
+      const at = (id: string, usedPercent: number) =>
+        credential(id, {
+          allowAutoMove: true,
+          usage: {
+            at: '2026-11-07T12:00:00.000Z',
+            fiveHour: { usedPercent, resetsAt: '2026-11-07T15:00:00.000Z' },
+            weekly: {},
+          },
+        });
+      const w = world({
+        logins: () => ({ list: async () => ({ logins: [at('claude-a-login', 96), at('claude-b-login', 10)] }) }),
+      });
+      w.ferrets.setPaneLimits([]);
+      w.ferrets.setState(ferretId('f1'), 'idle');
+      w.ferrets.refusal = 'it started 1 helper that may still be running';
+      w.ferrets.letsGo = letsGo;
+
+      // Act
+      const status = await w.sweep();
+
+      // Assert
+      should(w.ferrets.moves).have.length(1);
+      should(status.actions.map(action => action.outcome)).eql(letsGo ? ['failed'] : []);
+      if (!letsGo) should(await daemonNotices(w.asks)).eql([]);
+    }
   });
 });
 

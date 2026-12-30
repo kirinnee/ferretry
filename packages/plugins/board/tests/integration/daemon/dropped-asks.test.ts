@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
-import { requiredSections, type Task, type TaskId, triageDepth } from '../../../contract/index.ts';
+import { requiredSections, type Task, type TaskId, triageDepth, workSpecOf } from '../../../contract/index.ts';
 import { DroppedAsks } from '../../../daemon/adapters/dropped-asks.ts';
 import { boardTask } from '../../support/board.ts';
 import { triage } from '../../unit/work/fixtures.ts';
@@ -109,7 +109,7 @@ describe('a task dropped while its plan waits for the yes', () => {
 
     expect(answer.status).toBe(400);
     expect(answer.body).toContain(
-      who === 'owner' ? `bring it back first (fy task bring-back ${id})` : 'Only the owner brings it back',
+      who === 'owner' ? `bring it back first (fy task bring-back ${id})` : 'only the owner brings it back',
     );
     expect((await w.store.get(id as never))?.work?.stage).toBe('dropped');
     expect(w.asked(id)).toEqual([GONE]);
@@ -124,9 +124,12 @@ describe('a task dropped while its plan waits for the yes', () => {
 
       const bring = async (by: string) =>
         await w.host.request('POST', `/v1/board/tasks/${id}`, { body: { action: 'bring-back' }, headers: as(by) });
-      const refused = await bring(`ferret:${LEAD}`);
-      expect([refused.status, refused.body]).toEqual([403, expect.stringContaining('only the owner may bring back')]);
-      expect(w.asked(id)).toEqual([GONE]);
+      // What the owner dropped, only the owner brings back; what a ferret dropped, that ferret brings back too (the next row).
+      if (who === 'owner') {
+        const refused = await bring(`ferret:${LEAD}`);
+        expect([refused.status, refused.body]).toEqual([403, expect.stringContaining('only the owner brings it back')]);
+        expect(w.asked(id)).toEqual([GONE]);
+      }
 
       expect((await bring('owner')).status).toBe(200);
       expect((await w.store.get(id as never))?.work?.stage).toBe('spec');
@@ -137,6 +140,27 @@ describe('a task dropped while its plan waits for the yes', () => {
       expect(w.asked(id)).toEqual([GONE, OPEN]);
     },
   );
+
+  test('the ferret that dropped it brings it back after thirty notes pushed the drop out of its story, and another ferret is refused by name', async () => {
+    const w = await world();
+    const id = await w.waiting();
+    await w.drop(id, `ferret:${LEAD}`);
+    for (let note = 0; note < 30; note += 1)
+      await w.post(`/v1/board/tasks/${id}`, { action: 'note', text: `later note ${String(note)}` }, 'owner');
+    // The story is a window now; who dropped it is kept beside the drop.
+    expect(await w.store.droppedBy(id as never)).toMatchObject({ kind: 'ferret', ferret: LEAD });
+    const bring = async (by: string) =>
+      await w.host.request('POST', `/v1/board/tasks/${id}`, { body: { action: 'bring-back' }, headers: as(by) });
+
+    const refused = await bring('ferret:somebody-else');
+    expect([refused.status, refused.body]).toEqual([403, expect.stringContaining('was dropped by')]);
+    expect((await bring(`ferret:${LEAD}`)).status).toBe(200);
+    expect((await w.store.get(id as never))?.dropped).toBeNull();
+    // A second drop by another is recorded anew: the first one never speaks for it.
+    await w.drop(id, 'owner');
+    expect(await w.store.droppedBy(id as never)).toMatchObject({ kind: 'owner' });
+    expect((await bring(`ferret:${LEAD}`)).status).toBe(403);
+  });
 
   test('a question that outlived its task goes after the next start, and one of a task that stands is left', async () => {
     const w = await world();
@@ -162,9 +186,10 @@ describe('the questions a dropped task leaves', () => {
   const played = (open: Readonly<Record<string, string>>, fails?: string) => {
     const closed: { id: string; at: number }[] = [];
     const warned: string[] = [];
+    let down = fails;
     const asks = {
       find: async ({ keyPrefix = '' }: { keyPrefix?: string }) => {
-        if (fails !== undefined) throw new Error(fails);
+        if (down !== undefined) throw new Error(down);
         return {
           rows: Object.keys(open)
             .filter(id => open[id]?.startsWith(keyPrefix) === true)
@@ -184,7 +209,10 @@ describe('the questions a dropped task leaves', () => {
         async () => task,
         message => void warned.push(message),
       );
-    return { service, closed, warned };
+    const back = () => {
+      down = undefined;
+    };
+    return { service, closed, warned, back };
   };
 
   test('its design goes with its plan, by the version that was read; one that is gone meanwhile is passed over', async () => {
@@ -194,11 +222,25 @@ describe('the questions a dropped task leaves', () => {
       A3: 'board.spec:F31:v1',
       A9: 'board.design:F3:v1',
     });
-    await service(undefined).over(dropped());
+    await service(dropped()).over(dropped());
     expect(closed).toEqual([
       { id: 'A1', at: 4 },
       { id: 'A2', at: 4 },
     ]);
+  });
+
+  test('a task that went back to its plan in the moment before the close keeps its question', async () => {
+    const { service, closed } = played({ A1: 'board.spec:F3:v1' });
+    await service(boardTask({ id: 'F3' as TaskId })).over(dropped());
+    expect(closed).toEqual([]);
+  });
+
+  test('a task that went on past a plan without a yes: the question about the plan goes, its design keeps its own', async () => {
+    const { service, closed } = played({ A1: 'board.spec:F3:v1', A2: 'board.design:F3:v1' });
+    const work = { kind: 'make', stage: 'work', spec: workSpecOf({ version: 1, markdown: '## Goal\n\nit is said\n' }) };
+    const past = boardTask({ id: 'F3' as TaskId, work: work as never });
+    await service(past).over(past);
+    expect(closed).toEqual([{ id: 'A1', at: 4 }]);
   });
 
   test('a task that stands, or is not there, keeps its question', async () => {
@@ -209,9 +251,27 @@ describe('the questions a dropped task leaves', () => {
     expect(closed).toEqual([]);
   });
 
+  test('Asks that cannot be read at the look: it says so and tries again the next time', async () => {
+    const { service, warned } = played({}, 'asks is down');
+    await service(undefined).look();
+    expect(warned).toEqual(['the questions nobody can answer any more were not looked at: Error: asks is down']);
+  });
+
   test('Asks that cannot be read never undoes the drop: the log says the question stays', async () => {
     const { service, warned } = played({}, 'asks is down');
     await service(undefined).over(dropped());
-    expect(warned).toEqual(['the questions about &F3, which was dropped, stay open: Error: asks is down']);
+    expect(warned).toEqual(['the questions about &F3, which is over, stay open: Error: asks is down']);
+  });
+
+  test('a look while Asks cannot be read breaks nothing and is told to the log; the next one takes the question back', async () => {
+    const { service, closed, warned, back } = played({ A1: 'board.spec:F3:v1' }, 'asks is down');
+    await service(dropped()).look();
+    expect(warned).toEqual(['the questions nobody can answer any more were not looked at: Error: asks is down']);
+    expect(closed).toEqual([]);
+
+    back();
+    await service(dropped()).look();
+    expect(closed).toEqual([{ id: 'A1', at: 4 }]);
+    expect(warned).toHaveLength(1);
   });
 });

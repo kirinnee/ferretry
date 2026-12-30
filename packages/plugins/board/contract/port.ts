@@ -1,7 +1,7 @@
 import { definePort } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import type { TaskId } from './refs.ts';
+import type { BoardProjectId, TaskId } from './refs.ts';
 import type {
   BoardMergeGateResponse,
   BoardQuery,
@@ -34,10 +34,11 @@ export interface OrphanedTasks {
 /** The most tasks one {@link BoardApi.family} or {@link BoardApi.tasksOf} answers. */
 export const TASK_FAMILY_LIMIT = 200;
 
-/** Tasks as the store holds them; `cut`: there are more than were read. */
+/** Tasks as the store holds them; `cut`: there are more than were read; `unread`: that many cannot be read, as when their history was deleted. */
 export interface TasksRead {
   readonly tasks: readonly Task[];
   readonly cut: boolean;
+  readonly unread?: number;
 }
 
 /** One task and what hangs below it. */
@@ -45,6 +46,34 @@ export interface TaskFamily {
   readonly task: Task;
   readonly below: readonly Task[];
   readonly cut: boolean;
+  readonly unread?: number;
+}
+
+/** A notice about a pull request that its ferret had the time to take and did not. */
+export interface PullNoticeDue {
+  readonly n: number;
+  /** The ferret that was told last. */
+  readonly ferret: FerretId;
+  /** The step the Board would take now. */
+  readonly next: 'again' | 'lead' | 'owner';
+}
+
+/** A notice nobody took: only the owner is left. */
+export interface PullNoticeLeft {
+  readonly n: number;
+  readonly line: string;
+  readonly since: string;
+}
+
+/**
+ * The way up of the notices nobody takes, for the Warden (docs/board.md "A pull request waits for nobody"). The Board keeps the clock, sends every message and
+ * holds the limits; the Warden, which knows why a ferret is silent, says which step comes. Asking is its sign of life: while it does not ask, the Board goes on alone.
+ */
+export interface PullNoticesWay {
+  due(): Promise<readonly PullNoticeDue[]>;
+  go(steps: readonly Pick<PullNoticeDue, 'n' | 'next'>[]): Promise<void>;
+  /** What is left for the owner now. */
+  left(): Promise<readonly PullNoticeLeft[]>;
 }
 
 /** A ferret's focus task, as `GET /v1/board/cards/:id` answers. */
@@ -82,6 +111,8 @@ export interface BoardApi {
    * for the Warden's stuck-work list, no route.
    */
   remindedAt(): Promise<Readonly<Record<string, string>>>;
+  /** Daemon-only, for the Warden; additive. */
+  readonly pullNotices?: PullNoticesWay;
   /** Daemon-only wait-list read: every open card/target pair, without pagination that could falsely close a wait. */
   cardWaits(): Promise<readonly CardWait[]>;
   /**
@@ -106,6 +137,11 @@ export interface BoardApi {
     ferrets: readonly FerretId[],
     options?: { readonly gone?: { readonly from: number; readonly to: number } },
   ): Promise<TasksRead>;
+  /**
+   * The public tasks of a project that were finished since `from` (epoch ms), not dropped and no part of another, the ones archived meanwhile too, the newest
+   * end first; bounded and `cut` as in {@link family}. Additive.
+   */
+  doneSince?(project: BoardProjectId, from: number): Promise<TasksRead>;
   create(by: FerretId | 'owner', request: TaskCreateRequest): Promise<Result<Task, BoardRefusal>>;
   act(by: FerretId | 'owner', id: TaskId, request: TaskActionRequest): Promise<Result<Task, BoardRefusal>>;
   /** `fy task progress`: replaces the parts named, keeps the rest. */

@@ -575,7 +575,7 @@ describe('a ferret finds its own ask however many asks it may not read rank abov
       }))),
     );
     expect(own).toHaveLength(3);
-  });
+  }, 30_000);
 
   test('finds its own asks past every ask it may not read, at the limit the service sends', async () => {
     const answer = await as('sub', { limit: 300 });

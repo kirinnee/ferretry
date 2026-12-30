@@ -9,7 +9,7 @@
  *   usage reading that is there already. No reading, a reading older than `staleAfterMs`, one from the future, or a
  *   login the pane says is cut: nobody moves (an old number can only lose room, never prove it).
  * - Only at a QUIET moment: its turn is over (`your-turn`), no program of its own runs, nothing of the owner's is open on it,
- *   nobody types in the box of a ferret the owner drives, and it was not moved within the hour. Anything else says nothing
+ *   nobody types in the box of a ferret the owner drives, and it was not moved `maxMovesPerHour` times within the hour. Anything else says nothing
  *   and is looked at again at the next sweep.
  * - Where to is today's rule unchanged (same model and harness, allowed logins alone, any other pair is a question to the
  *   owner, `minHeadroomPercent`), narrowed by three facts here: the target has a FRESH reading of its own, it is under the
@@ -89,7 +89,7 @@ export function nearReadingOf(runtime: FleetRuntimeView, facts: PackFleetFacts):
  * at least that full now: an old number can only lose room, never gain it. A reading with no stamp, from the future, or whose
  * reset has passed proves nothing. (A TARGET needs a fresh reading: an old number is no proof of room.)
  */
-function nearSourceReadingOf(runtime: FleetRuntimeView, facts: PackFleetFacts): NearLimit | undefined {
+export function nearSourceReadingOf(runtime: FleetRuntimeView, facts: PackFleetFacts): NearLimit | undefined {
   const fresh = nearReadingOf(runtime, facts);
   if (fresh !== undefined) return fresh;
   const credential = facts.credentials.find(row => row.id === runtime.credential.id);
@@ -224,7 +224,8 @@ export async function nearHold(
   config: WardenConfig,
   nowMs: number,
 ): Promise<string | undefined> {
-  if (movesInLastHour(memory, subject.id, nowMs) >= config.autoMove.maxMovesPerHour) return 'moved within the hour';
+  if (movesInLastHour(memory, subject.id, nowMs) >= config.autoMove.maxMovesPerHour)
+    return 'moved as often as one hour allows';
   // A move's own look: a page only counts when it stands with the owner.
   const owner = await ports
     .ownerHold(subject.id, { pages: 'with-owner' })
@@ -262,12 +263,13 @@ export function nearTargets(
   facts: PackFleetFacts,
   subject: AutoMoveSubject,
   config: WardenConfig,
-  placed: { has(wrapper: string): boolean },
+  /** The logins (their credentials' ids) that were given one. */
+  placed: { has(login: string): boolean },
 ): readonly FleetRuntimeView[] {
   const percent = nearLimitPercentOf(config.autoMove);
   const from = subject.near?.usedPercent ?? 100;
   return ready.filter(runtime => {
-    if (placed.has(runtime.wrapper)) return false;
+    if (placed.has(runtime.credential.id)) return false;
     const reading = nearTargetReadingOf(runtime, facts);
     return reading !== undefined && reading.usedPercent < percent && reading.usedPercent < from;
   });
@@ -286,10 +288,17 @@ export function nearNoRoomWords(
   terminal?: string,
   /** A login that has room is only not marked for automatic moves (this one, or the logins that have room): say so, not "no room". */
   notMarked?: string,
+  /** Every one of them has the switch on and only the hour after the notice still runs: when automatic moves begin, in words. */
+  begins?: string,
 ): { readonly detail: string; readonly key: string } {
   const near = subject.near;
   const resetMs = instantMs(near?.resetsAt);
   const reset = resetMs === undefined ? '' : ` It resets ${pacificOf(resetMs)}.`;
+  if (begins !== undefined)
+    return {
+      detail: `Not moved although ${becauseOf(subject)}: automatic moves begin ${begins}. Until then you can move it yourself: fy ferret move ${subject.id} -a <runtime>. Nothing is cut yet; it carries on where it is.${reset}`,
+      key: `near|${subject.agent}|${near?.window ?? ''}|${resetKey(near?.resetsAt)}|hour`,
+    };
   if (notMarked !== undefined)
     return {
       detail: `Not moved although ${becauseOf(subject)}: automatic moves are not allowed for ${notMarked}. Allow them in Settings, Logins, "Allow automatic moves", or move it yourself: fy ferret move ${subject.id} -a <runtime>. Nothing is cut yet; it carries on where it is.${reset}`,

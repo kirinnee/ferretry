@@ -14,8 +14,9 @@ import type { SendOutbox } from '../composer/send-outbox.ts';
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { RESEND_RISK_COPY } from '../chat/ledger-message.tsx';
 import { HandoffFiles, type HandoffFileSource, LocalPictures } from '../chat/handoff-message.tsx';
-import { type OwnMessageFiles, readOwnMessageFiles } from '../chat/own-message-files.ts';
+import { editOf, type OwnMessageFiles, readOwnMessageFiles } from '../chat/own-message-files.ts';
 import { daemonConnection } from '../composer/seam.ts';
+import { replyLineOf } from '../../contract/reply-line.ts';
 import { NOT_SURE_SENT } from '../../contract/send-words.ts';
 import {
   DUE_NOW_COPY,
@@ -36,6 +37,8 @@ import {
   searchTerm,
   TURN_ENDS_COPY,
   waitingCountLine,
+  waitingCount,
+  withOpenRows,
 } from './queue-view.ts';
 import {
   type QueueHistory,
@@ -44,6 +47,8 @@ import {
   readFerretQueuePage,
   refreshQueueHistory,
 } from './send-queue.ts';
+import { isTooLate, savingLate, wordsToBox } from './late-edit.ts';
+import { useOpenRows } from './open-rows.ts';
 import { QueueProse } from './queue-prose.tsx';
 import { QueueNoMatch, QueueSearch, QueueSearchStatus } from './queue-search.tsx';
 import './queue-page.css';
@@ -87,8 +92,11 @@ const sendCopy = (send: RowSend, lead: string): string => {
 const sendKey = (send: RowSend): string => ('due' in send ? 'due' : 'turn' in send ? 'turn' : send.at);
 
 export interface QueueRowHandlers {
-  readonly edit: (row: QueueRow, text: string) => Promise<void>;
+  /** `text` is the whole message; `words` are the person's own in it, when they changed them. */
+  readonly edit: (row: QueueRow, text: string, words?: string) => Promise<void>;
   readonly cancel: (row: QueueRow) => Promise<void>;
+  /** Told while a row's editor is open or it has something to say, so the page keeps it (`open-rows.ts`). */
+  readonly hold?: (row: QueueRow, open: boolean) => void;
   /** Sends a message nothing proves arrived once more, after its warning; only the All-queues page lists such a message. */
   readonly sendAgain?: (row: QueueRow) => Promise<void>;
 }
@@ -153,8 +161,9 @@ function QueueBody({
 }) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
-  // The words without the list the machine wrote under them; the files are drawn under the words, as in the chat.
-  const text = files === null ? row.text : files.message;
+  // The words without the list the machine wrote under them; the files are drawn under the words, as in the chat. A reply waiting here is one
+  // short line (what was done, the item's title): the item's question and choices are for the ferret, and Edit keeps only the person's own words.
+  const text = replyLineOf(files === null ? row.text : files.message);
   const clamped = needsClamp(text);
   return (
     <div className="fy-queue-message">
@@ -209,7 +218,9 @@ function QueueRowView({
       }),
     [row.text, row.ferretId, row.attachmentIds, row.uploaded],
   );
-  const words = files === null ? row.text : files.message;
+  // A reply keeps the item it is about: Edit changes the person's own words in it and nothing else.
+  const edit = editOf(row.text, files);
+  const words = edit?.words ?? '';
   const source = useMemo(
     () => ({ daemon: daemonConnection(row.daemonId), sessionId: row.ferretId }),
     [row.daemonId, row.ferretId],
@@ -222,12 +233,20 @@ function QueueRowView({
     pending,
     spinner,
     error: note,
+    clearError,
   } = useBusyAction(
     async (run: () => Promise<void>) => {
       await run();
     },
     { describeError: cause => (cause instanceof Error ? cause.message : 'That did not work.') },
   );
+  const { hold } = handlers;
+  const inHand = editing || pending || note !== null;
+  const rowNow = useRef(row);
+  rowNow.current = row;
+  useEffect(() => {
+    hold?.(rowNow.current, inHand);
+  }, [hold, inHand]);
   return (
     <li
       className="fy-queue-row"
@@ -258,7 +277,7 @@ function QueueRowView({
           </time>
         )}
       </p>
-      {editing ? (
+      {editing && edit !== undefined ? (
         <div className="fy-queue-edit">
           <textarea
             disabled={pending}
@@ -279,9 +298,16 @@ function QueueRowView({
               data-variant="primary"
               disabled={pending || (text.trim().length === 0 && (files === null || files.list === ''))}
               onClick={() =>
-                void act(() => handlers.edit(row, files === null ? text.trim() : `${text.trim()}${files.list}`)).then(
-                  done => done && setEditing(false),
-                )
+                void act(async () => {
+                  const mine = text.trim();
+                  try {
+                    await handlers.edit(row, edit.saved(mine), mine === words.trim() ? undefined : mine);
+                  } catch (error) {
+                    // Too late for ever: the new words are in the message box, and a second Save would put them there twice.
+                    if (isTooLate(error) && mine !== words.trim()) setEditing(false);
+                    throw error;
+                  }
+                }).then(done => done && setEditing(false))
               }
               type="button"
             >
@@ -308,6 +334,14 @@ function QueueRowView({
           {note}
         </p>
       )}
+      {row.left === true && note !== null && !editing ? (
+        <div className="fy-queue-actions">
+          {/* The row is here only for what it says: read, it goes. */}
+          <button className="fy-queue-action" onClick={clearError} type="button">
+            OK
+          </button>
+        </div>
+      ) : null}
       {row.resendable === true && sendAgain !== undefined && !resent ? (
         <QueueResend
           onSend={async () => {
@@ -319,17 +353,19 @@ function QueueRowView({
       ) : null}
       {row.editable && !editing ? (
         <div className="fy-queue-actions">
-          <button
-            className="fy-queue-action"
-            disabled={pending}
-            onClick={() => {
-              setText(words);
-              setEditing(true);
-            }}
-            type="button"
-          >
-            Edit
-          </button>
+          {edit === undefined ? null : (
+            <button
+              className="fy-queue-action"
+              disabled={pending}
+              onClick={() => {
+                setText(words);
+                setEditing(true);
+              }}
+              type="button"
+            >
+              Edit
+            </button>
+          )}
           <Button
             busy={spinner}
             busyLabel="Cancelling…"
@@ -420,7 +456,7 @@ export function QueuePageView({
   const matched = shown.some(group => rowsOf(group).length > 0);
   const canSearch = groups.some(group => group.rows.length > 0);
   const loadOlder = onLoadOlder;
-  const waiting = groups.reduce((sum, group) => sum + group.rows.filter(isWaitingRow).length, 0);
+  const waiting = groups.reduce((sum, group) => sum + waitingCount(group.rows), 0);
   const incomplete = error !== undefined || groups.some(group => group.unread !== undefined);
   const countLine = !incomplete
     ? waitingCountLine(waiting)
@@ -505,7 +541,7 @@ export function QueuePageView({
                     {showMachine ? <span className="fy-queue-machine">{group.machine}</span> : null}
                     <GroupNextSend group={group} now={now} />
                     {shown.length > 1 && group.unread === undefined ? (
-                      <span className="fy-queue-group-count">{`${group.rows.filter(isWaitingRow).length} waiting`}</span>
+                      <span className="fy-queue-group-count">{`${waitingCount(group.rows)} waiting`}</span>
                     ) : null}
                   </h2>
                   {group.unread === undefined ? null : (
@@ -576,7 +612,7 @@ function QueueSection({
       <h2 className="fy-queue-group-head">
         <span className="fy-queue-section-title">{title}</span>
         <span className="fy-queue-group-count" data-queue-section-count="">
-          {rows.length}
+          {waitingCount(rows)}
         </span>
         <span className="sr-only"> waiting</span>
       </h2>
@@ -680,6 +716,7 @@ function QueuePage({
   const [unread, setUnread] = useState(false);
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick(value => value + 1), []);
+  const open = useOpenRows();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `tick` re-reads after an edit or cancel.
   useEffect(() => {
@@ -720,21 +757,28 @@ function QueuePage({
   }, [client, ferretId, tick]);
 
   const sections = useMemo(
-    () => queueSections(ferretRows(daemon, ferretId, ferretId, queue?.messages ?? [], outbox)),
-    [daemon, ferretId, outbox, queue],
+    () =>
+      queueSections(
+        withOpenRows(ferretRows(daemon, ferretId, ferretId, queue?.messages ?? [], outbox), open.rows.values()),
+      ),
+    [daemon, ferretId, open.rows, outbox, queue],
   );
 
   const handlers = useMemo<QueueRowHandlers>(() => {
     const actions = queueActions(client, ferretId, refresh, outboxStore ?? undefined);
     return {
-      edit: async (row, text) => {
-        await actions.edit({ sendId: row.id }, text);
+      edit: async (row, text, words) => {
+        await savingLate(
+          async () => await actions.edit({ sendId: row.id }, text),
+          () => wordsToBox(row, words),
+        );
       },
       cancel: async row => {
         await actions.cancel({ sendId: row.id });
       },
+      hold: open.hold,
     };
-  }, [client, ferretId, outboxStore, refresh]);
+  }, [client, ferretId, open.hold, outboxStore, refresh]);
 
   return <QueueTabView handlers={handlers} inboxUnread={unread} loading={loading} sections={sections} />;
 }

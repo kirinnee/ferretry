@@ -20,12 +20,15 @@ import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef,
 import { createPortal } from 'react-dom';
 import type { AskRow } from '../../contract/index.ts';
 import { AgendaDrawer } from '../features/agenda/agenda-drawer.tsx';
-import { ChatAnswers } from '../features/agenda/chat-answers.tsx';
+import { AnsweredInChat } from '../components/answered-line.tsx';
+import { ChatAnswers, type ItemAtBox } from '../features/agenda/chat-answers.tsx';
+import { FerretEnd } from '../features/agenda/ferret-end.tsx';
 import { useAskList } from '../hooks/use-ask-list.ts';
 import { useFirstItem } from '../hooks/use-first-item.ts';
 import { useItemComes } from '../hooks/use-item-comes.ts';
 import { useAgendaLinks } from '../lib/agenda-links.ts';
-import { firstItem, openedByItself } from '../lib/first-item.ts';
+import { ferretOrder } from '../lib/ferret-order.ts';
+import { openedByItself } from '../lib/first-item.ts';
 import { useAgendaOverlay } from '../lib/use-agenda-overlay.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { ferretQuery } from '../lib/ask-find.ts';
@@ -62,10 +65,12 @@ function AgendaLine({
   runtime,
   ferret,
   inItem,
+  itemAtBox,
 }: {
   readonly runtime: AgendaRuntime;
   readonly ferret: string;
   readonly inItem: boolean;
+  readonly itemAtBox: ItemAtBox | undefined;
 }) {
   const daemon = runtime.connection.daemonId;
   const { open: openAgenda } = useAgendaOverlay();
@@ -74,6 +79,8 @@ function AgendaLine({
   const anchor = useRef<HTMLSpanElement>(null);
   const place = useDockPlace(anchor, 'agenda');
   const answersPlace = useDockPlace(anchor, 'chat-answers');
+  /** The item whose answers stand over the message box now. */
+  const [standing, setStanding] = useState<AskRow['id'] | undefined>(undefined);
   const close = useCallback(() => setOpen(false), []);
   const { list } = useAskList(runtime, ferretQuery(ferret), { names: false });
   // The harness's own card for a ferret's wait on a permission prompt or a dialog, while it is shown in this chat, says what the
@@ -115,7 +122,10 @@ function AgendaLine({
   useFirstItem({
     ferret: `${daemon}/${ferret}`,
     settled,
-    item: firstItem(groups),
+    item: ferretOrder(
+      groups.find(group => group.id === 'needs-you')?.rows ?? [],
+      runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon),
+    )[0],
     bare,
     busy,
     // The address is still the ferret's page, an item of it, or the item this page opened (which may stand under another board's name).
@@ -210,14 +220,27 @@ function AgendaLine({
       {answersPlace === null
         ? null
         : createPortal(
-            <ChatAnswers
-              ferret={ferret}
-              onOpen={row => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true })}
-              // Every row counts here, also one whose own card stands in this chat: two waits never show the answers of one.
-              // A list this device only held, or one cut short, does not know that it is the only one.
-              row={read && !list.held && !cut ? onlyWaiting(list.rows) : undefined}
-              runtime={runtime}
-            />,
+            <>
+              <AnsweredInChat ferret={ferret} onBack={({ ask }) => openAgenda({ daemon, ferret, ask, alone: true })} />
+              <FerretEnd
+                ferret={ferret}
+                list={list}
+                onList={drawn ? () => setOpen(true) : undefined}
+                onOpen={openItem}
+                runtime={runtime}
+                standing={standing}
+              />
+              <ChatAnswers
+                ferret={ferret}
+                itemAtBox={itemAtBox}
+                onOpen={row => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true })}
+                // Every row counts here, also one whose own card stands in this chat: two waits never show the answers of one.
+                // A list this device only held, or one cut short, does not know that it is the only one.
+                onStand={setStanding}
+                row={read && !list.held && !cut ? onlyWaiting(list.rows) : undefined}
+                runtime={runtime}
+              />
+            </>,
             answersPlace,
           )}
       {drawn && lead !== undefined
@@ -270,8 +293,9 @@ export function createAgendaLinePanel(runtime: AgendaRuntime) {
     const { subject } = props;
     if (subject === undefined || subject === '') return null;
     // The panel is also drawn in an item's own box (with the item): nothing opens by itself there.
-    const inItem = (props as { readonly item?: string }).item !== undefined;
+    const { item, itemAtBox } = props as { readonly item?: string; readonly itemAtBox?: ItemAtBox };
+    const inItem = item !== undefined;
     // A list left open belongs to that ferret: another chat starts closed.
-    return <AgendaLine inItem={inItem} key={subject} ferret={subject} runtime={runtime} />;
+    return <AgendaLine inItem={inItem} itemAtBox={itemAtBox} key={subject} ferret={subject} runtime={runtime} />;
   };
 }

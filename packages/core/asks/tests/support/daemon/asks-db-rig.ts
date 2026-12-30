@@ -50,8 +50,11 @@ export interface RigOptions {
   /** The values the rig's vault masks to begin with (see {@link AsksRig.secrets}). */
   readonly secrets?: readonly string[];
   readonly reach?: AsksServiceDeps['reach'];
+  readonly nameOf?: AsksServiceDeps['nameOf'];
   /** The service's timers (the apply deadline). Default: {@link inLoopTurns}; a test that needs others passes its own. */
   readonly after?: (ms: number, fn: () => void) => () => void;
+  /** Told after each commit that really wrote an outbox row (the daemon kicks the drain job here). */
+  readonly wrote?: () => void;
 }
 
 /**
@@ -105,7 +108,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
   let service: AsksService | undefined;
   const open = async (): Promise<void> => {
     db = await openWorkerDb({ workers, url: ASKS_WORKER_URL, def: AsksDbFile, clock, maxAttempts: OUTBOX_TRIES });
-    store = new AsksStore(db, ask => void published.changed.push({ ask }));
+    store = new AsksStore(db, ask => void published.changed.push({ ask }), options.wrote);
     service = new AsksService({
       store,
       // The scope keeps the real Vault's 64 KiB rule on a synchronous text, and masks what `secrets` holds now.
@@ -123,6 +126,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
       },
       tellers: options.tellers ?? new Set(['vault', 'accounts', 'board']),
       ...(options.reach === undefined ? {} : { reach: options.reach }),
+      ...(options.nameOf === undefined ? {} : { nameOf: options.nameOf }),
       ...(options.applyDeadlineMs === undefined ? {} : { applyDeadlineMs: options.applyDeadlineMs }),
       ...(options.warn === undefined ? {} : { warn: options.warn }),
     });

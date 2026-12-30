@@ -60,6 +60,31 @@ export function claudeToolShellPayload(argv: string): string | undefined {
   return payload === undefined ? undefined : unescapeSingleQuotes(payload).trim() || undefined;
 }
 
+/**
+ * The same shell by its two ends alone: a `zsh` or a `bash` that began with the snapshot and ends in `eval '<command>'` and the
+ * `pwd`. What stands between is not read: it changes from one release of Claude Code to the next, and with the shell and the
+ * person's own hooks (2.1.353 puts whole programs there).
+ */
+const CLAUDE_TOOL_SHELL_ENDS = new RegExp(
+  [
+    String.raw`^[\w./+-]*(?:zsh|bash) -c source [\w./+-]*shell-snapshots/[\w./+-]+\.sh 2>/dev/null \|\| true(?: && .*?)?`,
+    String.raw` && eval '((?:[^']|'"'"'|'\\'')*)'(?: < /dev/null)?`,
+    String.raw` && pwd -P >\| [\w./+-]*claude-[0-9a-f]+-cwd$`,
+  ].join(''),
+  'su',
+);
+
+/**
+ * The command the agent wrote, for a shell that is PROVED to be running it by now: a process of that command is its child. What
+ * stood before the command is over then, so it need not be known, and only the command itself can still do anything.
+ *
+ * Never for a shell nobody looked into: there {@link claudeToolShellPayload} asks for every character.
+ */
+export function claudeCommandUnderWay(argv: string): string | undefined {
+  const payload = CLAUDE_TOOL_SHELL_ENDS.exec(argv.trim())?.[1];
+  return payload === undefined ? undefined : unescapeSingleQuotes(payload).trim() || undefined;
+}
+
 /** The command the agent asked for, when `argv` is a harness's wrapper around it; otherwise `undefined`. */
 export function commandLabel(argv: string): string | undefined {
   const claude = CLAUDE_EVAL.exec(argv);

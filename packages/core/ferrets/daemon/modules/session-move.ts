@@ -8,6 +8,7 @@ import { StateMoveReportStore } from '../adapters/moves/state-move-report.ts';
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
 import { type DaemonStorage, InvalidStateDocumentError } from '../adapters/storage/session-storage.ts';
 import { agentJobsMessage, agentJobsMessageId } from '../lib/moves/agent-jobs.ts';
+import { launchToKeep } from '../lib/moves/login-plan.ts';
 import type { ObservedSession } from '../lib/moves/outcome-render.ts';
 import type { MovePreflight } from '../lib/moves/preflight-service.ts';
 import type { MovePane } from '../lib/moves/process-inventory-port.ts';
@@ -22,6 +23,8 @@ import { type LoginMoveNeeds, moveToLogin } from './move-login.ts';
 import { type RestartContext, type RestartNeeds, restartInPlace } from './restart-in-place.ts';
 import type { SessionDirectorySubsystem } from '../lib/session/directory/subsystem.ts';
 import { type SessionId, tryParseSessionId } from '../lib/session-id.ts';
+import { asksAboutLimit, limitCutTurn, turnFactsOf } from '../lib/session/observer/turn.ts';
+import type { TranscriptEvent } from '../lib/session/peers/transcript.ts';
 
 /**
  * Moving a live ferret onto another login of its harness (or restarting it where it is): `POST /v1/ferrets/:ferretId/move`,
@@ -75,6 +78,7 @@ export interface SessionMoveNeeds {
   // ─── other plugins' pieces (unbound until their owner lands) ───
   /** Conversation: the session's own transcript tail. */
   readonly transcripts: MoveTranscriptTail;
+  readonly turnRecords?: SessionMoveParts['turnRecords'];
   /** Terminals: the registered pane's identity. */
   readonly paneIdentity: SessionMoveParts['paneIdentity'];
   readonly modelPickedAt?: SessionMoveParts['modelPickedAt'];
@@ -115,6 +119,8 @@ interface SessionMoveParts {
    * no locatable transcript degrades to exactly the previous behaviour rather than to a guess.
    */
   readonly transcripts: MoveTranscriptTail;
+  /** The end of the ferret's transcript as the turn watch reads it, or `undefined` when it cannot be read; unbound, no limit is ever proved. */
+  readonly turnRecords?: (id: SessionId) => Promise<readonly TranscriptEvent[] | undefined>;
   /** The registered pane's identity (pane id, pid, process start), or nothing when none can be read. */
   readonly paneIdentity: (id: SessionId) => Promise<string | undefined>;
   /**
@@ -172,6 +178,10 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
     // got is not "free". An agent nothing runs (gone) is not in anybody's way.
     const asked = harness === undefined ? await parts.agentState?.(id).catch(() => 'unanswered' as const) : undefined;
     const agent = asked === 'busy' || asked === 'unanswered' ? asked : undefined;
+    // Read for a ferret at that question alone, and read now: a turn that began since stands at the end of its transcript.
+    const records = asksAboutLimit(state) ? await parts.turnRecords?.(id).catch(() => undefined) : undefined;
+    const cutByLimit =
+      records !== undefined && limitCutTurn(turnFactsOf(state), records, Date.parse(parts.clock.now()));
     return await parts.preflight.inspect(
       {
         sessionId: id,
@@ -179,6 +189,7 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
         pane: parts.pane(id),
         status: state.status,
         ...(state.turnState === undefined ? {} : { turnState: state.turnState }),
+        ...(cutByLimit ? { cutByLimit } : {}),
         ...(state.permissionRequest === undefined ? {} : { awaitingPermission: true }),
         turn: state.turn,
         // The state document's own record of the tool calls this session has open: ABSENT is unknown, never "none".
@@ -329,6 +340,30 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
       // does without the Warden — this read can never wedge a move that would otherwise go through.
       return parts.preflight.visibleJobs(await inspect(id, await subject(id)));
     },
+    keep: async reference => {
+      const id = existing(reference);
+      const { config, state } = await subject(id);
+      const known = launchToKeep(config, state, undefined);
+      const runtime = parts.restart.record(id)?.runtime;
+      if (known !== undefined || runtime === undefined) return known;
+      return launchToKeep(config, state, await parts.login.catalog(runtime).catch(() => undefined));
+    },
+    stopJobs: async (reference, stillMay) => {
+      const id = existing(reference);
+      // Under the ferret's own move lock: a move or a restart of a person's never meets a half-stopped tree.
+      return await parts.serial.run(id, async () => {
+        const pane = parts.pane(id);
+        if (pane.end === undefined)
+          throw new SessionMoveError('refused', 'its background jobs cannot be stopped one by one here');
+        const jobs = parts.preflight.stoppableJobs(await inspect(id, await subject(id)));
+        if (jobs.length === 0 || !(await stillMay())) return { stopped: [], survivors: [] };
+        const left = new Set(await pane.end(jobs.map(({ job, start }) => ({ pid: job.pid, start }))));
+        return {
+          stopped: jobs.filter(({ job }) => !left.has(job.pid)).map(({ job }) => job),
+          survivors: jobs.filter(({ job }) => left.has(job.pid)).map(({ job }) => job),
+        };
+      });
+    },
     askToStopJobs: async reference => await askToStopJobs(existing(reference)),
     conversionPreview: async (reference, request) => await conversionPreview(existing(reference), request),
     move: async (reference, request) => {
@@ -371,6 +406,7 @@ export const sessionMoveModule: SessionMoveModule = {
       reports: new StateMoveReportStore(state),
       clock,
       transcripts: needs.transcripts,
+      ...(needs.turnRecords === undefined ? {} : { turnRecords: needs.turnRecords }),
       paneIdentity: needs.paneIdentity,
       ...(needs.agentState === undefined ? {} : { agentState: needs.agentState }),
       ...(needs.modelPickedAt === undefined ? {} : { modelPickedAt: needs.modelPickedAt }),

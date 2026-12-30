@@ -131,10 +131,12 @@ export const WardenAutoMoveConfigSchema = z.strictObject({
   minHeadroomPercent: z.number().int().min(0).max(90),
   /** A login whose tightest fresh window is used this much has its idle ferrets moved at turn end; 100 = off (only a usage limit moves one). */
   nearLimitPercent: z.number().int().min(50).max(100),
+  /** The same for its WORKING ferrets, moved at a break between two steps; 100 = off (only a usage limit moves a working one). */
+  nearLimitWorkingPercent: z.number().int().min(50).max(100),
 });
 /**
  * ON by default (owner ruling 2026-11-15, !A527; v4 shipped it off): a ferret that runs out of tokens is moved to a login with
- * room BY ITSELF between two logins the owner marked "Allow automatic moves" (auto-move-allowed.ts, owner decision 17 Dec), and
+ * room BY ITSELF between two logins the owner did not take out (auto-move-allowed.ts, owner decision 29 Dec), and
  * PROPOSED to the owner for any other pair (the owner approves the move), or waits and resumes at the reset. An explicit `autoMove.enabled: false` in `warden.yaml` is kept as written, and
  * `targets` is a hard list: a non-empty one is the only place a ferret may be moved to.
  */
@@ -142,11 +144,12 @@ export const DEFAULT_WARDEN_AUTO_MOVE = {
   enabled: true,
   when: ['rate_limited', 'login_ended'],
   targets: [],
-  forceStopBackground: false,
-  waitMinutes: 10,
-  maxMovesPerHour: 1,
+  forceStopBackground: true,
+  waitMinutes: 5,
+  maxMovesPerHour: 3,
   minHeadroomPercent: 20,
   nearLimitPercent: 95,
+  nearLimitWorkingPercent: 98,
 } as const;
 
 /**
@@ -185,14 +188,15 @@ export const WardenConfigSchema = z.strictObject(ConfigShape);
 export type WardenConfig = z.infer<typeof WardenConfigSchema>;
 
 /**
- * What a machine's answer may leave out and the page still opens: the near-limit number, which a machine that predates it does not send. The
- * page offers no field for it for now, so it says nothing about it; the default stands in the parsed config (never written back).
+ * What a machine's answer may leave out and the page still opens: the two near-limit numbers, which a machine that predates them does not send.
+ * The page offers no field for them for now, so it says nothing about them; the defaults stand in the parsed config (never written back).
  */
 const withNearLimitDefault = (answer: unknown): unknown => {
   if (typeof answer !== 'object' || answer === null || !('autoMove' in answer)) return answer;
   const moving = (answer as { autoMove: unknown }).autoMove;
-  if (typeof moving !== 'object' || moving === null || 'nearLimitPercent' in moving) return answer;
-  return { ...answer, autoMove: { ...moving, nearLimitPercent: DEFAULT_WARDEN_AUTO_MOVE.nearLimitPercent } };
+  if (typeof moving !== 'object' || moving === null) return answer;
+  const { nearLimitPercent, nearLimitWorkingPercent } = DEFAULT_WARDEN_AUTO_MOVE;
+  return { ...answer, autoMove: { nearLimitPercent, nearLimitWorkingPercent, ...moving } };
 };
 const WardenConfigAnsweredSchema = z.preprocess(withNearLimitDefault, WardenConfigSchema);
 /**
@@ -313,25 +317,9 @@ export function effectiveWardenConfig(file: WardenFile): WardenConfig {
  * Reads the file as written, so a default never triggers it.
  */
 export function wardenNotes(written: unknown): readonly string[] {
-  const moving = (
-    written as
-      | { autoMove?: { when?: unknown; waitMinutes?: unknown; forceStopBackground?: unknown } }
-      | null
-      | undefined
-  )?.autoMove;
+  const moving = (written as { autoMove?: { when?: unknown } } | null | undefined)?.autoMove;
   const when = moving?.when;
-  // ONE warning per file: the sentences below share it. `waitMinutes` is in effect (a move the Warden makes by itself waits that long for
-  // the jobs to end); `forceStopBackground` stops nothing (the wiring's `stopsJobs` is false), so the Warden never stops a ferret's background
-  // jobs and does not move the ferret while they are still running after the wait.
-  const jobKeys = [
-    ...(moving?.forceStopBackground === true ? ['stopping background jobs (autoMove.forceStopBackground)'] : []),
-  ];
   const parts = [
-    ...(jobKeys.length === 0
-      ? []
-      : [
-          `Not in effect yet: ${jobKeys.join('; ')}. This version does not use it; a later update may, with the value that stands here. The Warden waits autoMove.waitMinutes for a ferret’s background jobs to end by itself, but does not stop them, and does not move a ferret while background jobs that block the move are still running after the wait.`,
-        ]),
     ...(Array.isArray(when) && when.some(trigger => NOT_ACTIVE_TRIGGERS.some(inactive => inactive === trigger))
       ? [
           `autoMove.when names "${NOT_ACTIVE_TRIGGERS.join('", "')}", which is not active yet: Ferretry stops a ferret at its login's hard spend limit but does not move it, so this does nothing.`,
@@ -469,14 +457,33 @@ function spendPaceLoosens(was: WardenConfig, now: WardenConfig): readonly string
 }
 
 /**
- * Between two logins the owner marked "Allow automatic moves" the Warden moves a ferret by itself; any other move it asks
+ * Between two logins that have "Allow automatic moves" on (every one, until the owner turns it off) the Warden moves a ferret by itself; any other move it asks
  * for first (auto-move-allowed.ts, owner decision 17 Dec).
  */
 const AUTO_MOVE_WORDS =
-  'The Warden may move a ferret to another login: by itself between logins you marked "Allow automatic moves", otherwise it asks you';
+  'The Warden may move a ferret to another login: by itself between logins that have "Allow automatic moves" on, otherwise it asks you';
 
 /** Moving a ferret acts only while the warden is on AND moving is. */
 const movesOn = (config: WardenConfig): boolean => config.enabled && config.autoMove.enabled;
+
+/** Whether the file says in words that background jobs in the way of a move may be stopped: then nobody has to be told first. */
+export const stopsJobsInWords = (file: WardenFile): boolean => file.autoMove?.forceStopBackground === true;
+
+/**
+ * What the owner has to hear, once, of the background jobs in the way of a move, while moving is on. `no`: the file itself holds a "no" to
+ * stopping them, written there by a person, or by the app of an older version, which wrote the whole section when one key of it was changed; it
+ * is never turned. `unset`: the file says nothing, so they are stopped by default. Nothing where the file says yes in words.
+ */
+export function jobsUnderMoves(
+  file: WardenFile,
+): { readonly says: 'no' | 'unset'; readonly minutes: number } | undefined {
+  const config = effectiveWardenConfig(file);
+  if (!movesOn(config) || stopsJobsInWords(file)) return undefined;
+  return {
+    says: file.autoMove?.forceStopBackground === false ? 'no' : 'unset',
+    minutes: config.autoMove.waitMinutes,
+  };
+}
 
 const AUTO_MOVE_TRIGGER_WORDS: Readonly<Record<(typeof WARDEN_AUTO_MOVE_TRIGGERS)[number], string>> = {
   rate_limited: 'whose login hit a usage limit',
@@ -494,7 +501,7 @@ function autoMoveLoosens(was: WardenConfig, now: WardenConfig): readonly string[
   const after = now.autoMove;
   return [
     ...(!(movesOn(was) && before.forceStopBackground) && movesOn(now) && after.forceStopBackground
-      ? ["The Warden may stop a ferret's background jobs to move it (not built yet)"]
+      ? ["The Warden may stop a ferret's background jobs to move it"]
       : []),
     // A trigger nothing acts on yet widens nothing: a file that still names it is never held for the owner.
     ...after.when
@@ -510,6 +517,11 @@ function autoMoveLoosens(was: WardenConfig, now: WardenConfig): readonly string[
     ...(after.nearLimitPercent < before.nearLimitPercent
       ? [
           `A ferret is moved off a login once it is ${String(after.nearLimitPercent)}% used (was ${String(before.nearLimitPercent)}%)`,
+        ]
+      : []),
+    ...(after.nearLimitWorkingPercent < before.nearLimitWorkingPercent
+      ? [
+          `A working ferret is moved off a login once it is ${String(after.nearLimitWorkingPercent)}% used (was ${String(before.nearLimitWorkingPercent)}%)`,
         ]
       : []),
     ...(after.minHeadroomPercent < before.minHeadroomPercent
@@ -997,6 +1009,11 @@ export const WardenConfigViewSchema = z.strictObject({
    * fact about a reference, never the key. Absent from a daemon that predates it: the card then says what it did.
    */
   jevKey: z.enum(['named', 'not_named']).optional(),
+  /**
+   * `true` while `warden.yaml` is there, does not check, and no good older copy is in effect: the machine then runs on its own fail-closed
+   * numbers (`config` holds them), so a screen must not show them as the owner's. Absent otherwise (a file that reads, or a kept good copy).
+   */
+  unreadable: z.literal(true).optional(),
   /** On a save that also moved login marks: every file it meant to write and which are in effect (`one-press.ts`). */
   onePress: OnePressReportSchema.optional(),
 });

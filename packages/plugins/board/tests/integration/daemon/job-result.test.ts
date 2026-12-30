@@ -60,6 +60,8 @@ const world = async (
   /** What the Board put on an item of the ferret. */
   const facts: { readonly item: string; readonly line?: string; readonly by: string; readonly requestId: string }[] =
     [];
+  /** The items of nova that are asked with another ferret's open one. */
+  const standing = new Set<string>();
   const base = await boot({
     store: new StubAsksV2Store(),
     through: view =>
@@ -67,12 +69,14 @@ const world = async (
         get: (target, name) =>
           name === 'readAgenda'
             ? async (id: string) => agendas.get(id)
-            : name === 'addFact'
-              ? async (item: string, fact: { line?: string }, meta: { by: string; requestId: string }) => {
-                  facts.push({ item, ...(fact.line === undefined ? {} : { line: fact.line }), ...meta });
-                  return true;
-                }
-              : (Reflect.get(target, name) as unknown),
+            : name === 'standingItems'
+              ? async (ferret: string) => (ferret === 'f1' ? [...standing] : [])
+              : name === 'addFact'
+                ? async (item: string, fact: { line?: string }, meta: { by: string; requestId: string }) => {
+                    facts.push({ item, ...(fact.line === undefined ? {} : { line: fact.line }), ...meta });
+                    return true;
+                  }
+                : (Reflect.get(target, name) as unknown),
       }),
     spawn: gitSaying(uncommitted, committed) as never,
     uses: { conversation: talk },
@@ -123,9 +127,15 @@ const world = async (
     await base.host.clock.advance(31_000);
     await sweep();
   };
+  /** The ferret has heard once that no item of its own tells the owner and said nothing for ten minutes: the Board's plain notice may come. */
+  const late = async () => {
+    await quiet();
+    await base.host.clock.advance(10 * 60_000 + 1_000);
+    await sweep();
+  };
   const items = () => base.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.result:'));
   /** The ferret's own item about its task, with one press; `named`: it names the task. */
-  const raisesItself = async (named = true) => {
+  const raisesItself = async (named = true, action = 'got-it') => {
     // The stand-in counts its own seconds from another day: it goes on from the Board's clock.
     base.asks.clock += Math.ceil((Date.parse(base.host.clock.now()) - Date.parse(base.asks.at())) / 1_000);
     const id = await base.asks.view('f1').raise(
@@ -149,10 +159,15 @@ const world = async (
           context: '',
         },
         links: { tasks: named ? [made.id] : [] },
-        rounds: [{ action: { type: 'got-it' } }],
+        rounds: [{ action: { type: action, ...(action === 'choice' ? { options: [] } : {}) } }],
       },
     });
     return id;
+  };
+  /** Its question closes; `beside`: because it is asked with another ferret's open one. */
+  const closes = async (id: Awaited<ReturnType<typeof raisesItself>>, beside: boolean) => {
+    if (beside) standing.add(id);
+    await base.asks.view('f1').close(id, { reason: 'withdrawn' }, { requestId: `closes:${id}` as never });
   };
   const read = async () => (await talk.sends(NOVA)).sends.map(sent => sent.message);
   /** The work begins now: whatever was told before is from before it. */
@@ -163,6 +178,15 @@ const world = async (
       const staged = { ...event, type: 'staged', from: 'triage', to: 'work', reason: null, lane: 'doing' };
       return { task: { ...task, history: [...task.history, staged] } as never, result: undefined };
     });
+  /** Everything its lead reads beside a message that comes anyway: each line is given once, so all are kept. */
+  const heard: string[] = [];
+  const told = async (): Promise<number> => {
+    const rules = base.contribution('ferret.work-rule') as readonly {
+      readonly item: { note(ferret: string): Promise<string | undefined> };
+    }[];
+    for (const rule of rules) heard.push((await rule.item.note(NOVA)) ?? '');
+    return heard.filter(line => line.includes(`The owner has the result of &${made.id}`)).length;
+  };
   const stageNow = async () => ((await base.store.get(made.id as never)) as { work: { stage: string } }).work.stage;
   return {
     ...base,
@@ -173,14 +197,30 @@ const world = async (
     turnEnds,
     sweep,
     quiet,
+    late,
     items,
     read,
     raisesItself,
+    closes,
     facts,
     beginsAgain,
     stageNow,
+    told,
   };
 };
+
+describe('a job whose ferret asked something', () => {
+  for (const beside of [true, false])
+    test(`its question ${beside ? 'is asked with another ferret’s open one: the Board tells nothing beside it' : 'was only taken back: the Board tells the result as ever'}`, async () => {
+      const w = await world();
+      w.says('The word is right now. I read the page again.');
+      await w.closes(await w.raisesItself(true, 'choice'), beside);
+      await w.stage('built');
+      await w.turnEnds();
+      await w.late();
+      expect(w.items()).toHaveLength(beside ? 0 : 1);
+    });
+});
 
 describe('a tiny job', () => {
   test('its ferret told the owner nothing: one plain item in its words, and never a second', async () => {
@@ -192,7 +232,16 @@ describe('a tiny job', () => {
     await w.turnEnds();
     expect(w.items()).toHaveLength(0);
     await w.quiet();
+    // The ferret hears it first, once; the owner has nothing yet.
+    expect(w.items()).toHaveLength(0);
+    expect((await w.read()).filter(text => text.includes('no item of yours tells the owner'))).toHaveLength(1);
+    await w.host.clock.advance(5 * 60_000);
+    await w.sweep();
+    expect(w.items()).toHaveLength(0);
+    await w.host.clock.advance(5 * 60_000 + 1_000);
+    await w.sweep();
     expect(w.items()).toHaveLength(1);
+    expect((await w.read()).filter(text => text.includes('no item of yours tells the owner'))).toHaveLength(1);
     const [item] = w.items();
     expect(item?.title).toBe('Done: Fix the typing mistake');
     expect(item?.why).toBe('It is finished.');
@@ -215,6 +264,22 @@ describe('a tiny job', () => {
     await w.host.stop();
   });
 
+  test('its ferret has ended: it is not started again only to hear where the result goes, and no note is left on the task', async () => {
+    const w = await world('act');
+    await w.stage('done', 'the old list is thrown away');
+    w.ferrets.setState(NOVA, 'stopped');
+    await w.sweep();
+    // The owner's plain notice stands on the first look, as before, and nothing woke the ended ferret for it.
+    expect(w.items()).toHaveLength(1);
+    expect(w.ferrets.resumes).toEqual([]);
+    expect(await w.read()).toEqual([]);
+    const task = (await w.store.get(w.id as never)) as { history: readonly { type: string; text?: string }[] };
+    expect(task.history.filter(event => event.type === 'note' && (event.text ?? '').includes('Not delivered'))).toEqual(
+      [],
+    );
+    await w.host.stop();
+  });
+
   test('its ferret raised the item itself: nothing more', async () => {
     const w = await world();
     await w.raisesItself();
@@ -229,7 +294,7 @@ describe('a tiny job', () => {
     const w = await world();
     await w.stage('built');
     await w.turnEnds();
-    await w.quiet();
+    await w.late();
     const [item] = w.items();
     if (item === undefined) throw new Error('there is no item');
     const before = (await w.read()).length;
@@ -260,7 +325,7 @@ describe('a tiny job', () => {
     const w = await world('make', 'tiny', ['src/badge.ts']);
     await w.stage('built');
     await w.turnEnds();
-    await w.quiet();
+    await w.late();
     const [item] = w.items();
     if (item === undefined) throw new Error('there is no item');
     expect(item.why).toBe('The change lies in the folder, not committed. It is finished.');
@@ -278,7 +343,7 @@ describe('a tiny job', () => {
     const w = await world('make', 'tiny', ['src/badge.ts']);
     await w.stage('built');
     await w.turnEnds();
-    await w.quiet();
+    await w.late();
     const [item] = w.items();
     if (item === undefined) throw new Error('there is no item');
     const before = (await w.read()).length;
@@ -290,22 +355,26 @@ describe('a tiny job', () => {
     await w.host.stop();
   });
 
-  test('its ferret told the result and says no done: the task ends by itself, and he gets no second item', async () => {
+  test('its ferret told the result and says no done: its lead reads that once, the task stays, and no second item comes', async () => {
     const w = await world('make', 'tiny', [], true, () => []);
     await w.raisesItself();
     await w.turnEnds();
-    expect(await w.stageNow()).toBe('work');
+    expect(await w.told()).toBe(0);
     await w.quiet();
-    expect(await w.stageNow()).toBe('done');
-    await w.sweep();
+    expect(await w.told()).toBe(1);
+    expect(await w.stageNow()).toBe('work');
+    await w.turnEnds();
+    await w.quiet();
+    expect(await w.told()).toBe(1);
     expect(w.items()).toHaveLength(0);
     await w.host.stop();
   });
 
-  test('it waits for a slot when the Board starts, and he has the result: it ends all the same, one on its way to a plan does not', async () => {
-    for (const [resumeTo, stands] of [
-      ['work', 'done'],
-      ['spec', 'stalled'],
+  test('it waits for a slot when the Board starts, and the owner has the result: its lead reads so all the same, and nothing of one on its way to a plan', async () => {
+    // With a place free the planner puts the first one back to work, and nothing else moves it.
+    for (const [resumeTo, lines, stands] of [
+      ['work', 1, 'work'],
+      ['spec', 0, 'stalled'],
     ] as const) {
       const w = await world('make', 'tiny', [], true);
       await w.raisesItself();
@@ -315,55 +384,56 @@ describe('a tiny job', () => {
       });
       // No turn of it ends any more: the look after the start finds it.
       await w.quiet();
+      expect(await w.told()).toBe(lines);
       expect(await w.stageNow()).toBe(stands);
       await w.host.stop();
     }
   });
 
-  test('with Loops switched off nothing can watch it: it ends by itself just the same', async () => {
+  test('with Loops switched off nothing can watch it: its lead reads it just the same', async () => {
     const w = await world('make', 'tiny', [], true);
     await w.raisesItself();
     await w.turnEnds();
     await w.quiet();
-    expect(await w.stageNow()).toBe('done');
+    expect(await w.told()).toBe(1);
     await w.host.stop();
   });
 
-  test('with nothing told, or no work in git, it stays at work', async () => {
+  test('with nothing told, or no work in git, nothing is said', async () => {
     const silent = await world('make', 'tiny', [], true, () => []);
     await silent.turnEnds();
     await silent.quiet();
-    expect(await silent.stageNow()).toBe('work');
+    expect(await silent.told()).toBe(0);
     await silent.host.stop();
     const begun = await world('make', 'tiny', [], false, () => []);
     await begun.raisesItself();
     await begun.turnEnds();
     await begun.quiet();
-    expect(await begun.stageNow()).toBe('work');
+    expect(await begun.told()).toBe(0);
     await begun.host.stop();
   });
 
-  test('its change is not committed: the item asks first and the task stays at work', async () => {
+  test('its change is not committed: the item asks first and nothing is said', async () => {
     const w = await world('make', 'tiny', ['src/badge.ts'], false, () => []);
     await w.raisesItself();
     await w.turnEnds();
     await w.quiet();
     expect(w.facts).toHaveLength(1);
-    expect(await w.stageNow()).toBe('work');
+    expect(await w.told()).toBe(0);
     await w.host.stop();
   });
 
-  test('a watch on the task, or a machine that cannot say, holds it at work', async () => {
+  test('a watch on the task, or a machine that cannot say: nothing is said until it is over', async () => {
     const on: string[] = [];
     const w = await world('make', 'tiny', [], true, () => on);
     on.push(w.id);
     await w.raisesItself();
     await w.turnEnds();
     await w.quiet();
-    expect(await w.stageNow()).toBe('work');
+    expect(await w.told()).toBe(0);
     on.length = 0;
     await w.sweep();
-    expect(await w.stageNow()).toBe('done');
+    expect(await w.told()).toBe(1);
     await w.host.stop();
     const broken = await world('make', 'tiny', [], true, () => {
       throw new Error('the watches cannot be read');
@@ -371,7 +441,7 @@ describe('a tiny job', () => {
     await broken.raisesItself();
     await broken.turnEnds();
     await broken.quiet();
-    expect(await broken.stageNow()).toBe('work');
+    expect(await broken.told()).toBe(0);
     await broken.host.stop();
   });
 
@@ -382,7 +452,7 @@ describe('a tiny job', () => {
     await w.beginsAgain();
     await w.stage('built');
     await w.turnEnds();
-    await w.quiet();
+    await w.late();
     expect(w.items()).toHaveLength(1);
     await w.host.stop();
   });

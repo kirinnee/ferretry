@@ -18,6 +18,7 @@ import type { SessionRelaunchSettings, SessionView } from '../../protocol/sessio
 import {
   AskToStopJobsRequestSchema,
   type AgentJob,
+  type StoppedAgentJobs,
   type AskToStopJobsResult,
   type ContextDowngrade,
   type ConversionPreview,
@@ -59,7 +60,7 @@ type RouteContext = CallContext;
  * The unattended callers — the warden's failover and the quota loop — send `false` and cannot
  * choose otherwise: a loop with no human watching may not decide that work is expendable. That holds
  * for `autoMove.forceStopBackground` too: it lets the Warden stop the ferret's own background jobs
- * (`move/stop-jobs.ts`), and the move that follows is unforced, so anything else in the way still
+ * (`stopJobs`), and the move that follows is unforced, so anything else in the way still
  * refuses it.
  *
  * A MOVE IS SAME-KIND, and `harness_mismatch` is the refusal that makes that true. The CLI has
@@ -126,6 +127,8 @@ export class SessionMoveError extends Error {
     message: string,
     /** The data behind the sentence: the inventory on a `refused`, the two windows on a `context_downgrade` (none when the target's window is unknown). */
     readonly data?: { readonly inflight?: MoveRefusal; readonly downgrade?: ContextDowngrade | undefined },
+    /** The safety check refused it while the ferret was working ({@link InflightReport.working}); never sent to a caller. */
+    readonly atWork = false,
   ) {
     super(message);
     this.name = 'SessionMoveError';
@@ -162,6 +165,10 @@ export interface SessionMoveSubsystem {
       readonly conversation?: MoveConversation;
       /** Words that open the turn the relaunched agent is handed — why it was moved. Never set by the route. */
       readonly note?: string;
+      /** Asked as the last thing before the live pane is let go (`MoveOptions.lastLook`), and once before anything is written: a sentence refuses. Never set by the route. */
+      readonly lastLook?: (when: 'first' | 'last') => Promise<string | undefined>;
+      /** Asked once the old pane is gone (`MoveOptions.afterPane`): words that join what the ferret is told. Never set by the route. */
+      readonly afterPane?: () => Promise<string | undefined>;
       /** Who moved it, so that turn is drawn as theirs. Never set by the route: the Warden's own moves only. */
       readonly actor?: 'warden';
       /** Who asked, as the journal records it: `owner`, `session:<id>` of the calling ferret, or `warden` for its own moves. */
@@ -197,6 +204,10 @@ export interface SessionMoveSubsystem {
    * Advisory — the move's own gate stays the final authority; no route serves it.
    */
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
+  /** The model and effort a move must not change (`MoveOptions.keep`); `undefined` when they are not known. No route serves it. */
+  keep(sessionId: string): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
+  /** Stops exactly those jobs, read afresh, once `stillMay` says yes right before the first signal. */
+  stopJobs(sessionId: string, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs>;
 }
 
 /** The HTTP status and code each refusal answers with. */

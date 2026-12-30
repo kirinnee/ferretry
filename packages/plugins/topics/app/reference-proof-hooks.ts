@@ -3,7 +3,7 @@
  * number (`#T12` is `A12`) and proves by ONE read of the topic itself: the number of an item is no topic, so its token stays text. It is this
  * plugin's own, so it stands on a machine without the Agenda.
  *
- * A press shows the topic beside the chat the words are in. Where there is no such chat (the Inbox, an item laid over the chat) it goes to
+ * A press shows the topic beside the chat the words are in, or that their item lies over. Where no such column is in sight (the Inbox, a phone) it goes to
  * the chat of the topic's OWN ferret with that topic open beside it, and Back leads to where the reader was.
  */
 
@@ -43,12 +43,7 @@ export const topicProof = (
       const topic = found(key);
       return topic === undefined ? undefined : { key, title: topic.title, state: topic.state };
     },
-    here: (key, { ferret }, opener) =>
-      ferret !== undefined &&
-      found(key) !== undefined &&
-      // Words in a page laid over the chat: the tab under it would open out of sight.
-      !opener?.closest('[data-overlay-screen]') &&
-      show({ daemon, ferret, topic: key }),
+    here: (key, { ferret }) => ferret !== undefined && found(key) !== undefined && show({ daemon, ferret, topic: key }),
     href: key => {
       const topic = found(key);
       return topic === undefined ? undefined : topicAddress({ daemon, ferret: topic.lead, topic: key });

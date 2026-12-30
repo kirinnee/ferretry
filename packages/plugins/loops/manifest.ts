@@ -1,3 +1,4 @@
+import { PlacesPort } from '@ferretry/core-asks/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { BoardPort } from '@ferretry/plugin-board/contract';
@@ -21,7 +22,7 @@ import actions, { data, hooks, ui } from './manifest/generated/actions.ts';
 /**
  * Two things over one file of rows (`loops.sqlite`), which this plugin owns:
  *  - WATCHES ("Watches" on screen): a probe on a timer that wakes a lead when something happened. On by itself: a watch starts no
- *    ferret and spends nothing, and its first check waits for the owner's yes.
+ *    ferret and spends nothing. One its ferret may run by itself begins at once; any other waits for the owner's yes.
  *  - LOOPS (PLAN §5): the loop files, a project's settings and the machine ceiling (all config, default-deny loosening), and the ROUND
  *    runner (E10) that drives a make task's rounds. A loop starts many ferrets, so this half runs only when the plugin `rounds`
  *    ("Loops" on screen, off until the owner's own line) asks for it through `RoundsHalfPort`; its routes, verbs, panels and words are there.
@@ -54,6 +55,8 @@ export default definePlugin({
     placement: PlacementPort,
     runtimes: RuntimesPort,
     decisions: DecisionPort,
+    /** What other plugins tell a reviewer of a task (docs/places.md). */
+    places: PlacesPort,
   },
   /** The loops half, built only when the `rounds` plugin asks for it. */
   provides: { half: RoundsHalfPort },

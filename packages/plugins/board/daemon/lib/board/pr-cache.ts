@@ -6,15 +6,13 @@
  * here is ONE write: the cache, the automatic links and the notes land together. A task's stage is moved by the Work
  * wiring from what this write cached (`work/github-moves.ts`), never by a lane trigger here.
  *
- * - **A PR closed unmerged** moves nothing: it adds a note and asks the watcher to nudge the task's ferret.
- *   CI going red moves nothing either; the task shows it, and its ferret is nudged once. Who that is — the
- *   assignee, else the nearest live lead — is decided where the message is sent (`notice-route.ts`).
+ * - **A PR closed unmerged** moves nothing: it adds a note, and CI going red adds none. Who has to hear of either is worked out from what is
+ *   true at every look (`lib/pulls`), never from having seen the change here.
  * - **`releasedIn` is immutable** once set: a later poll never rewrites the release a PR shipped in.
  */
 import {
   type Task,
   type TaskId,
-  formatTaskRef,
   type PrChangeKind,
   type PrChecks,
   type PrLink,
@@ -24,8 +22,6 @@ import {
   prCoversSpec,
 } from '../../../contract/index.ts';
 import { type TaskContext, requireStanding, withEvent } from './task-actions.ts';
-import type { PrAlertReason } from './notice-route.ts';
-import { chainOf, heldInNew } from '../work/triage-first.ts';
 import { prHistory, provisionalPr, reassociation, samePr, staleRelink } from '../../../contract/pr-selection.ts';
 
 /**
@@ -47,6 +43,10 @@ export interface PrObservation {
   readonly checksSha?: string | undefined;
   /** When the PR was opened; `null` or absent when GitHub did not say. */
   readonly createdAt?: string | null;
+  /** When anything last happened to it, by GitHub's clock; absent when GitHub did not say. */
+  readonly updatedAt?: string | undefined;
+  /** When it was closed or merged, by GitHub's clock; absent while it is open. */
+  readonly closedAt?: string | undefined;
   /** The branch the PR was opened from; absent when GitHub did not say (the cached one stays). */
   readonly headRef?: string | undefined;
   /** The branch the PR merges into as of this poll; absent when GitHub did not say (the cached one stays). */
@@ -57,6 +57,14 @@ export interface PrObservation {
   readonly changes?: PrChangeKind | undefined;
   /** The PR's head commit as of this poll; absent when GitHub did not say. A kind is kept only for the same commit. */
   readonly headSha?: string | undefined;
+  /** Whether a review asks for changes; absent when GitHub did not say. Not kept on the link: it is asked again at every look. */
+  readonly changesAsked?: boolean | undefined;
+  /** The newest review that asks for them; absent when GitHub did not say. */
+  readonly changesAskedBy?: string | undefined;
+  /** Its repository wants a review before it may be merged, and it has none yet. */
+  readonly reviewMissing?: true | undefined;
+  /** Whether it can not be merged into its base; absent while GitHub works it out. */
+  readonly conflict?: boolean | undefined;
   /** Set exactly when `state` is `merged`. */
   readonly mergedAt: string | null;
   readonly mergeSha: string | null;
@@ -64,8 +72,6 @@ export interface PrObservation {
 
 /** One poll's worth of facts for one task. */
 export interface PrUpdate {
-  /** The task has a merge the watcher saw for the first time since it started: only such a one is worth a word to its ferret. */
-  readonly newMerge?: true;
   /** PRs to link because a rule matched them, each with the rule's words. Already linked ones are skipped. */
   readonly link: readonly { readonly url: string; readonly because: string }[];
   readonly observed: readonly PrObservation[];
@@ -73,18 +79,9 @@ export interface PrUpdate {
   readonly releases: readonly { readonly url: string; readonly releasedIn: ReleasedIn }[];
 }
 
-/** A message the watcher queues about a task; WHO gets it is the sender's call (`notice-route.ts`). */
-interface PrNudge {
-  readonly reason: PrAlertReason;
-  readonly message: string;
-}
-
 export interface PrUpdateOutcome {
   /** The task as written, or `null` when the poll changed nothing on it. */
   readonly task: Task | null;
-  readonly nudges: readonly PrNudge[];
-  /** Set by the Work wiring: the task is a make task at `work` merged and green, and its spec does not ask for the automatic build. */
-  readonly declinedBuild?: true;
   /** Set by the service: the write moved something the clash queue judges (`queueMoved`), so the queue is owed a settle. */
   readonly queueMoved?: true;
 }
@@ -94,7 +91,7 @@ export interface PrUpdateOutcome {
  * takes): write one task's update, and settle the queue. Nothing else on the board can interleave between the calls.
  */
 export interface PrBatch {
-  /** One task's update; `cacheOnly` caches what GitHub said and moves no stage (the build waits for a settled queue). It never settles by itself. */
+  /** One task's update; `cacheOnly` caches what GitHub said and ends no task (a kept done waits for a settled queue). It never settles by itself. */
   recordPullRequests(
     id: TaskId,
     update: PrUpdate,
@@ -127,9 +124,6 @@ const unpolled = (url: string): PrLink | null => {
 interface LinkChange {
   readonly link: PrLink;
   readonly closedUnmerged: boolean;
-  readonly turnedRed: boolean;
-  /** The PR merged on this poll. */
-  readonly newlyMerged: boolean;
 }
 
 const factsDiffer = (before: PrLink, after: PrLink): boolean =>
@@ -220,8 +214,6 @@ const nextLink = (pr: PrLink, update: PrUpdate, now: string): LinkChange => {
   return {
     link,
     closedUnmerged: link.state === 'closed' && pr.state !== 'closed',
-    turnedRed: link.state === 'open' && link.checks === 'failing' && pr.checks !== 'failing',
-    newlyMerged: link.state === 'merged' && pr.state !== 'merged',
   };
 };
 
@@ -231,7 +223,6 @@ const nextLink = (pr: PrLink, update: PrUpdate, now: string): LinkChange => {
  */
 export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext): PrUpdateOutcome => {
   requireStanding('trigger', context.standing, task);
-  const ref = formatTaskRef(task);
   let next = task;
   for (const candidate of update.link) {
     const again = reassociation(
@@ -305,36 +296,9 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
   const changes = allChanges.filter(change => prCoversSpec(change.link, next.work) && !provisionalPr(change.link));
   const linksChanged = prs.length !== prHistory(next).length || prs.some((pr, index) => pr !== prHistory(next)[index]);
   if (linksChanged) next = { ...next, links: { ...next.links, prs } };
-  const nudges: PrNudge[] = [];
-  for (const change of changes) {
-    const name = `PR #${change.link.number}`;
-    if (change.closedUnmerged) {
-      next = withEvent(next, { type: 'note', text: `${name} was closed without merging` }, context);
-      nudges.push({
-        reason: 'closed-unmerged',
-        message: `${ref} ${name} was closed without merging. Reopen it, link its replacement, or drop the task.`,
-      });
-    }
-    // A task still in Triage (his ask nobody triaged, a task held under it, or one waiting for its spec and his yes): a merge moves
-    // nothing there, so the ferret (or its lead) is told, never left in silence.
-    const held = change.newlyMerged
-      ? heldInNew(
-          next,
-          chainOf(next, id => context.index.get({ id })),
-        )
-      : undefined;
-    if (held !== undefined) {
-      nudges.push({
-        reason: 'merged-held',
-        message: `${ref} ${name} merged, but ${ref} ${next.work.stage === 'spec' ? 'has no plan yet' : 'is still in Triage'}, so nothing moves it. ${held.sentence}`,
-      });
-    }
-    if (change.turnedRed) {
-      nudges.push({
-        reason: 'ci-failing',
-        message: `${ref} ${name} CI is red. Fix it, or note on the task why it can stay red.`,
-      });
-    }
+  for (const { link, closedUnmerged } of changes) {
+    if (closedUnmerged)
+      next = withEvent(next, { type: 'note', text: `PR #${String(link.number)} was closed without merging` }, context);
   }
-  return { task: next === task ? null : next, nudges };
+  return { task: next === task ? null : next };
 };

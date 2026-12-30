@@ -140,6 +140,8 @@ export interface LaneRef {
 /** A page of tasks and where the next one starts (`null` on the last page). */
 export interface TaskPage<Cursor> {
   readonly cards: readonly Task[];
+  /** How many tasks of this page stand there and cannot be read (damaged, or the history was deleted); absent when all could. */
+  readonly unread?: number;
   readonly next: Cursor | null;
 }
 
@@ -163,6 +165,12 @@ export interface ClosedCountScope {
   readonly visibility?: 'public' | 'private';
 }
 
+/** Where the next page of finished tasks starts: when the last one of this page ended, and its id. */
+export interface DonePageCursor {
+  readonly closedAt: string;
+  readonly id: TaskId;
+}
+
 /** Two instants as the store writes them (ISO, UTC). */
 export interface Between {
   readonly from: string;
@@ -183,6 +191,9 @@ export interface Between {
  * - {@link create} / {@link write}: ONE mutation per task write: the guarded card row, the new history rows, the
  *   change mark and the request row. A stale version is `version-conflict` and nothing is written.
  */
+/** Who dropped a task, as far as the board kept it: the owner, the daemon, or a ferret by its id. */
+export type DroppedBy = { readonly kind: 'owner' | 'daemon' } | { readonly kind: 'ferret'; readonly ferret: string };
+
 export interface BoardStore {
   read(scope?: BoardScope): Promise<BoardSnapshot>;
   /** One card; `tail` is how many of its newest events to read besides its structural ones (default 5). */
@@ -208,6 +219,14 @@ export interface BoardStore {
     lane: LaneRef,
     page: { readonly limit: number; readonly after?: LanePageCursor; readonly tail?: number },
   ): Promise<TaskPage<LanePageCursor>>;
+  /**
+   * One page of a project's public tasks that were finished since an instant and not dropped, ARCHIVED ones too, the newest end first.
+   * `after` is the cursor of the page before.
+   */
+  donePage(
+    project: BoardProjectId,
+    page: { readonly since: string; readonly limit: number; readonly after?: DonePageCursor; readonly tail?: number },
+  ): Promise<TaskPage<DonePageCursor>>;
   /**
    * A parent's live children (any visibility) by id, from the parent index; `after` is the last id of the page before. `gone`: the dropped
    * and the archived ones too.
@@ -239,6 +258,8 @@ export interface BoardStore {
    * reconciler's one read. Never a partial answer.
    */
   openIntents(): Promise<readonly Task[]>;
+  /** Who dropped the task, as it stands dropped now (kept for good beside the drop; the story is a window). `undefined`: not dropped, or nobody wrote it down (an older drop). */
+  droppedBy(id: TaskId): Promise<DroppedBy | undefined>;
   /** How many public, unarchived, not dropped cards each lane of the project holds, by lane id. */
   laneCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>>;
   /** The change counter now: a Find reads it before its rows, so a delta from it cannot miss a write. */

@@ -310,6 +310,7 @@ const unresolvedCause = (cause: LeadCause): boolean =>
     ? cause.outcome.status === 'left'
     : cause.kind !== 'unanswered' &&
       cause.kind !== 'finished' &&
+      cause.kind !== 'moved' &&
       cause.kind !== 'stop_unfinished' &&
       cause.kind !== 'slow_start' &&
       cause.kind !== 'tool_loop' &&
@@ -518,6 +519,7 @@ export class WardenLeadTeller {
           ? { diedAt: request.cause.diedAt }
           : request.cause.kind === 'unanswered' ||
               request.cause.kind === 'finished' ||
+              request.cause.kind === 'moved' ||
               request.cause.kind === 'stop_unfinished' ||
               request.cause.kind === 'slow_start' ||
               request.cause.kind === 'tool_loop' ||

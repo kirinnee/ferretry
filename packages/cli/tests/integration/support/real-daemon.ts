@@ -31,6 +31,10 @@ export interface SeededFerret {
   readonly mode: 'auto' | 'interactive';
   /** Who started it is not in its record, as in one from before that was kept. Absent: a person did. */
   readonly unknownBirth?: true;
+  /** The project it was started in, as its record says (a project's uuid). Absent: none was written. */
+  readonly project?: string;
+  /** The Claude Code runtime it runs as (its file is in the seed). Absent: a Codex ferret with none. */
+  readonly runtime?: string;
   /** The lead this ferret is a helper of. */
   readonly parent?: string;
   /** The folder it works in, below the one that holds the daemon's home and the person's (`user-home/…`). Absent: that one itself. */
@@ -61,7 +65,7 @@ export interface RealDaemon {
   /** The bearer a seeded ferret presents, for a raw request the CLI would refuse before sending (a fake value, this home only). */
   tokenOf(ferret: string): string;
   /** Runs `fy <args>` as a ferret (`actor` is its id) or as the owner (`'owner'`). */
-  fy(actor: string, args: readonly string[], folder?: string): Promise<RanFy>;
+  fy(actor: string, args: readonly string[], folder?: string, stdin?: string): Promise<RanFy>;
   /** Runs any program as it runs in that ferret's terminal, with `env` beside what the ferret has. */
   run(
     actor: string,
@@ -134,8 +138,10 @@ export async function bootRealDaemon(
       name: ferret.id,
       role: ferret.parent === undefined ? 'lead' : 'helper',
       ...(ferret.parent === undefined ? {} : { parent: ferret.parent }),
+      ...(ferret.project === undefined ? {} : { projectId: ferret.project }),
       mode: ferret.mode,
-      harness: 'codex',
+      harness: ferret.runtime === undefined ? 'codex' : 'claude-code',
+      ...(ferret.runtime === undefined ? {} : { runtime: ferret.runtime }),
       runner: 'tmux',
       folder,
       // 'starting', never a live-looking 'working'/'idle': the boot pass and the 30 s sweep settle a live record whose
@@ -313,8 +319,8 @@ export async function bootRealDaemon(
       return { status: response.status, text: await response.text() };
     },
     tokenOf: ferret => tokens[ferret] ?? '',
-    async fy(actor, args, folder = ROOT) {
-      return await daemon.run(actor, [...FY_COMMAND, ...args], folder);
+    async fy(actor, args, folder = ROOT, stdin = undefined) {
+      return await daemon.run(actor, [...FY_COMMAND, ...args], folder, {}, stdin);
     },
     async run(actor, cmd, folder, env = {}, stdin = undefined) {
       const proc = Bun.spawn({

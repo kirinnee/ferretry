@@ -897,7 +897,7 @@ export function SignInCard({
                   // At another step or address it is another button: its half second begins anew.
                   key={`${stepKey} ${hereOrigin ?? ''}`}
                   busy={sending}
-                  busyLabel="Sending…"
+                  busyLabel="Entering…"
                   className="min-h-[44px] w-full justify-center sm:w-auto"
                   data-input-send=""
                   disabled={off || !allFilled}

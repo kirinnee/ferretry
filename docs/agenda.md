@@ -114,21 +114,30 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
    one under the other. An answer is as tall as every other button (44 px under a finger) with its words in the middle. **One to three plain answers stand at the very bottom, right on the message box** (`dock-answers.tsx`; an agenda item's at the foot of the page where there is no message box), with their names alone, whatever tab is open; Now says what each one does. **What allows something stands there too, on this page and never in the chat** (a permission, a command, a push, a tool; up to four, two and two, for a yes that can last): its yes waits until the whole text it is about stood on the screen to its end, a line over the answers says so and leads there (not on a device that may not answer, where no yes comes), a No never waits, its button says what the program itself proved that it allows (`yes-says.ts`: Install this tool, Spend $0.40; never read from a ferret's words), and a press counts only when the button has stood still for half a second (`useStoodStill`), so words that change or a box that grows put no yes under a finger. **More than three plain answers of a ferret are a form**: one question to pick from, sent by the arrow of the message box (`lib/pick-form.ts`); what goes out is the picked answer. Never at the bottom: a yes with a word to type, an answer that needs words (but Change it, whose field opens right over the buttons; one begun on an earlier visit is one line there, that opens it) or a form; those are answered in the item. While one or more of several answers there end below the edge of the page, a row over the message box counts them ("3 answers below"): words, never a press, so nobody jumps over what stands before the answers (`answers-below.tsx`).
    **In the ferret's chat they stand on the message box too, without opening the item** (`chat-answers.tsx`): while EXACTLY ONE item of that ferret needs the owner, under its question in one line, which opens it.
    Only what the ferret asks for itself; never what gives a right (Asks' own list, `isRightQuestion`), and not when what is written about an answer (its detail, the question, what happens after it) says that it costs money, deletes or goes public. "Details" at the end of the question's line says that the item explains an answer. Where the box and the answers do not both fit (keyboard up, a file in the box), the answers fold away until they do and the line ends in "Answer": Send is never pushed off the screen (`hooks/use-foot-room.ts`). A press goes the page's own way (`hooks/use-give-answer.ts`), under the version it was drawn from; the words and files in
-   the chat's box do not go along and stay there. A refusal puts the buttons back and says why. **Below the answers stands only what is looked up.** That words are an answer too is said by the message box
+   the chat's box **go along** (the owner, 2026-12-29), a line over the answers says so before the press, and the box is empty afterwards; a file that is still uploading holds the press and says so. A refusal puts the words and the buttons back and says why. **Below the answers stands only what is looked up.** That words are an answer too is said by the message box
    itself ("Answer this item", behind a small tray; with words in it the tray and "Item"), by no line of the page (the owner, 2026-12-25). **Over its own ferret's chat the chat and its item share ONE message box** (the owner, 2026-12-28; `chat/item-box.ts` of Conversation): the item ends above the box at the foot of the chat, and
-   a line over it says whom the words go to ("To: ‹the item›" or "To: the chat"). One press changes that and the item stays open; a pencil on it says that unsent words wait on the other side. Each side keeps
-   its own words, files and dictation, so nothing written for one goes to the other. Words for the item that are out of sight never go with a pressed answer: the press brings them back and says so, the next one
-   sends both. An item with buttons says "Or say what you want instead". A link opened cold, or a reload, stands over that ferret's chat; over the home page where the machine has no such ferret (its own items). From the Inbox
+   **there is one arrow and no switch** (the owner, 2026-12-29: "it always writes to chat. but if we have an agenda, it is automatically a reply to agenda, with all info and choices of the agenda included").
+   Every message stands in the chat. While an item is in sight, open over the chat or with its answers right above the box, what is typed is a reply to it by itself: the ferret gets the item's sign, its title, what
+   it asked, every choice, the pressed one and the words. With no item in sight it is a plain message; closing the item, or the **✕** beside the question over the box, is the way to write about something else (the number at the box stays,
+   and the answers stand there again when the item asks something else). **What waits in the chat's box when an item opens is never taken along**: an open item has its own words, files and dictation, and a pencil on its box says that
+   unsent words wait in the chat; when the answers come over a box that holds words, the arrow sends those to the chat, and a line says so, until the box was empty once. **Typed words never allow anything**: about a permission, a plan, a
+   spec, a design or a Request they reach the ferret as words about that item, with the sentence that nothing was answered. An item with buttons says "Or say what you want instead". A link opened cold, or a reload, stands over that ferret's chat; over the home page where the machine has no such ferret (its own items). From the Inbox
    or over another ferret's chat the item keeps a box under itself. **Talk** can be started there too: the call is the chat's, its keys are in the call
    bar and never in this box, so nothing added to the answer is sent by the call. Not in Answer quickly and not on an item's page alone, where no chat lies under it. The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
    **A press goes on at once** (the owner, 2026-12-25: "it should be instant ... close or move on to the next agenda immediately"): the answer is kept on this device first (`features/outbox/`), and in the
    same frame **the next item that needs the owner** stands there, read ahead (the order of the list it stands in, then from the top; Requests first in Requests; never news or a secure entry; opened from a ferret's chat, only THAT ferret's items, the owner, 2026-12-26: "scope it to the current ferret ONLY"), or, when there is none,
    the place or the chat it all began in. A line in it says "Answered “<title>”: <answer>"; for half a second it takes no touch, so a double tap never answers it. The machine hears it behind that, once and only once, also over a reload or a lost line. Every answer goes this way: a choice, words, a
    form, a to-do, Approve, Got it, Not needed, Later, a tap on an Inbox row.
-   **Send with words in the box stays on the item.** A person writes many short lines one after the other, and the second one must never answer ANOTHER item: so only a press on a button (and the arrow with fields
-   and no words) goes on by itself. The page says "Sent to <ferret>." and one line leads on ("Next: <title>", or the way back when nothing is left). Every further line goes to the same ferret as a line about this item, on the
-   answer's own road (`{more}` at `POST /v1/agendas/:id/answer`), so it arrives after the answer; it answers nothing and moves nothing. When the ferret asks anew on the item, Send answers that. The item a press led to also takes
-   no Send for half a second.
+   **Its ferret's chat shows it from the press on** (the owner, 2026-12-29): the message the ferret will get, under the id the machine will send it as, by the machine's own functions (`contract/v2/reply-told.ts`: `toldOfReply`, `toldOfAct`,
+   `moreText`). At each step it says what a typed message says there: Sending, Queued on this phone (the machine is away or locked), Sent, Queued (the ferret is at work), or Not sent with the machine's sentence, and it offers only Copy: it is changed on the item. The words are a field (`told`) of the answer's own row in this device's outbox, so a
+   reload keeps them; once the machine took it, the message alone is kept there (a row of format 3, which no outbox ever sends) until the chat shows the machine's own row, at most a day. Agenda gives them to Conversation through the hook `conversation.device-replies`, and the machine's own row takes the place of this device's in the same draw. An id says which round was answered, so when another device answered it with other words both rows stand.
+   The machine says in its answer to the POST whom the words went to (`told`, a ferret or `null`); a row that is not its chat's goes at once, and one the machine took goes after a minute without a record of it. Nothing is shown early for a Later, a bare Got it on a
+   notice, a secret form, a closing that still has its Undo, a yes to a Request whose time is over, or a press in a place that has not read whose item it is (a topic's decisions): there the machine's own row comes, as before.
+   **Any reply moves on**, typed words like a pressed option: to the next item, or back to where it was opened (an item opened over a chat closes). A line says where the words went ("Sent to <ferret>, about “<title>”.") with
+   **Back to it**: over the next item for as long as that page is open, over the list or the ferret's message box for eight seconds. It opens the answered item again; every line sent there goes to the same ferret as a line about this item, on the
+   answer's own road (`{more}` at `POST /v1/agendas/:id/answer`), so it arrives after the answer; it answers nothing and moves nothing, and one press leads on ("Next: <title>"). When the ferret asks anew on the item, Send answers that. A typed reply
+   does not finish the item: it rests until the ferret has answered. The item a press led to also takes no Send for half a second.
+   **In Answer quickly** typed words pass the item like a press, and the deck keeps no page of its own for them: the bar says "Sent to <ferret>." and holds one quiet **Back to it**. It shows that item again before anything else, with the round that was answered, and what is sent there is a further line (`{more}`), never a second answer; a question the ferret asked anew on it is answered instead. It works in a review pass too. The page leaves again with the way on, and the mark ends when that page closes. An item skipped on the way keeps its count for the end of the deck.
    **What the machine refuses comes back**: the item is first in its list again with the reason ("Your answer did not count: this changed in the meantime. Look at it again."), and its page has the owner's words and picks in it. That refusal is kept on
    this device until its page was opened. An item that is in no list any more says so in one line over the list. **Where the machine
    cannot say whether an answer landed** (it went down in the middle of it) the item comes back the same way, with every word and pick, and says "Not sure this arrived"; it is not sent again by itself. An answer that has waited
@@ -148,14 +157,21 @@ the title is shown whole. The same rule leaves out an answer's small print that 
   tomorrow 9 AM, or a time of day some days ahead; today tomorrow 9 AM), and whether they are swiped, in a menu or buttons. A broken value falls back to these (the owner, 2026-12-23).
 
 - **No words that say nothing** (the owner, 2026-12-26): "What this is about" and "What I need from you" are headings for a screen reader only, no part has a button beside it, and the ferret
-  is named by the message box ("Reply to Nova…"). **"Ask about this"** in "…" puts a one-line quote of the item into the box, so what is typed is a question and never the answer.
-- **A message sent from there is an ordinary message** in the conversation that names the ask (`[re ^A3 …]`); the ask stays open. The box says so: a
-  small chip with the topic, which can be taken off for one plain message. Words
+  is named by the message box ("Reply to Nova…"). **"Ask about this"** in "…" puts a one-line quote of the item into the box.
+- **A message sent from there is an ordinary message** in the conversation that names the ask (`The owner wrote about ^A3 (title):`); the ask stays open. It carries the whole item: its title, its question
+  and every choice. Words
   typed before an option or Not needed is pressed go with that answer. A question is answered by Send itself.
 - **`‹ 3 of 8 ›` in the head** goes to the item before and the item after (the owner, 2026-12-27), and so do the left and right arrow keys, never while a person types. The list is the
   one the item was opened from: that ferret's items from its chat, else the Inbox under the filter the item stands in, over every ferret (`lib/item-steps.ts`). The address is replaced, so Back is still the
   way out, and typed words stay with their item. Alone in its list an item has none; Answer quickly keeps its own count and arrows. An answer still goes on inside one ferret (`lib/next-item.ts`).
-- **Skip sends nothing** (it is the way back) and leaves the words in the box. **Not needed closes the item at the press** (the owner, 2026-12-27: "not needed == dismissed") and
+- **One ferret's items have ONE order** (`lib/ferret-order.ts`): what the machine did not take first, then the questions, then the Got its, in each the urgent ones first and then the one that waited longest, so a new
+  item goes behind (the owner, 2026-12-29: "it should always be a queue, and it should always be behind"). The item its chat opens at is number 1 of the count; the arrows, the item after an answer, the
+  press on its number and its lists ask the same function. The item he stands on never moves away under him: only its number may change.
+- **Skip sends nothing** and leaves the words in the box. In a ferret's chat it goes on to the next item, as in Answer quickly; from the Inbox it is the way back, and the X always is.
+- **The end of one ferret's items** is said over its chat's message box (`features/agenda/ferret-end.tsx`, decided in `features/deck/deck-end.ts` like every other end): "You skipped 2. Look at them again?" with
+  **Look again** and an X, which stays until he acts (one skipped item that stands over the box with its answers is not asked about: it is there); else for eight seconds "Nothing more from Nova.", with "3 are put off. The next comes back at 4:00 PM today." and **Show them** when something is. It is about
+  that ferret, never about the inbox. Nothing is said while an item or a Request of that ferret waits, nor while its list is cut or not read. What he skipped is kept for this page load and this ferret only (`lib/ferret-pass.ts`).
+- **Not needed closes the item at the press** (the owner, 2026-12-27: "not needed == dismissed") and
   asks nothing first. One line says "Closed as not needed." with **Undo** for 8 seconds (`lib/not-needed.ts`): at the foot of the next item, right above its message box, so
   its arrows stay free; over a list or the chat at the top of the page.
   Until then the closing waits on this device (`features/outbox/held-answers.ts`): an Undo puts the item, its words and its picks back and the ferret never hears of it. A page that is
@@ -164,14 +180,20 @@ the title is shown whole. The same rule leaves out an answer's small print that 
 - **The title is the item's `title`**, and its one-line ask opens "What I need from you". An item with no title of its own shows the
   ask as its title.
 - A part another plugin owns (an approval, a sign-in, a secret) stands in the place of the options, drawn by that plugin.
-- **Words that quote a part are a question** (that is what "Ask about this" writes): Send sends them as a message and the item stays open, also where Send is
-  otherwise the answer. "It is my answer" beside the box says otherwise.
+- **Words that quote a part** (that is what "Ask about this" writes) are a reply like any other; nobody is asked whether they are a question or the answer. Only where a part of the program takes
+  the words themselves as its answer (a name, a branch) a quote keeps them from it: they go to the ferret as a message, one line says "Send asks your question; this stays open.", and the item stays.
 - **One send takes everything** (the owner, 2026-12-26: "we can always answer the form AND type in the composer. when sending, it should include the forms answer + the composer
   answer. the ferret will decide what to do"). Whatever is pressed on what a ferret asked, the answer carries the pick or the fields, the words in the message box and what is attached.
   A file goes as its `%attachment:` token and the send hands the file itself over with it, in the same message (`composer/answer-extras.ts` of Conversation, `withNamedFiles` of Mailbox); one that is
   still uploading holds the press and says so. Words alone stay words: never a pick, never an answered form.
+- **The message box is the only Send** (the owner, 2026-12-29: "in agenda, pressing any options should include the composer text ... agenda should never have a send. replying on the composer IS the send").
+  One question with options is answered **at the press, however many options it has**, also when a ferret wrote it as a form with that one question (`lib/one-question.ts`): nothing is marked first, no word is copied anywhere, and the
+  words in the box go along (`lib/box-words.ts`, the one reader of the box for the page and the chat). An answer that **needs** words (Change on the Board's plan and spec question, Not good on a review) goes with those in the box; over an
+  empty box it sends nothing yet: the box takes the caret, asks "What should change?" in grey, a line says that the box answers that now, with Cancel, and its Send gives that answer. Change may go empty (by a press, never by Enter); then the
+  ferret asks. It holds for the version on the screen only: when the item changes the box is the ferret's again, with its words in it. With several answers the grey line counts them ("Sends your 3 answers"). Words an earlier version of the
+  page kept in the box under Change stand in the message box, once.
 - **A form has no Send of its own** ("there's no need for the "send" button for forms. the send button of the composer covers it"): the arrow of the message box is awake as soon as one
-  field is filled, with an empty box too, and asleep with nothing at all. A form that holds only what an earlier round left in it is sent by a press, never by Enter in an empty box. A to-do keeps its button
+  field is filled, with an empty box too, and asleep with nothing at all; the grey line says "or just send" only while it is awake. A form that holds only what an earlier round left in it is sent by a press, never by Enter in an empty box. A to-do keeps its button
   while there is nothing to send with it. Where no message box can take the answer (an item of the machine, a ferret that moved away) the form draws its own Send.
 - What a part of the program asks, a Request, and a yes with a word to type take the press alone, as before: with words in the box the page says so and offers "pick without them".
   An asker that takes words with its answers names them (`wordsWith` of `AskSourceV2`; the read of an open item carries the list): the Board does, for its plan and design questions. There the line over the buttons says before the press that the words go along, with "Leave them here"; an older computer names none and the page does as before.
@@ -253,7 +275,7 @@ Declared gaps: the push itself and the two notification groups are the Surfaces 
 
 ## Topic autonomy and pinned suggestions
 
-The owner sets a topic's autonomy with `fy topic autonomy T12 own|ask`. `own` grants the topic's lead permission to keep working and merge; `ask` asks each time. An absent autonomy field means unanswered and behaves as `ask`. The owner can keep up to twelve suggestions with `fy topic pin A12 "text"` and remove one with `fy topic unpin A12 <pin-id>`. The fields travel in the whole document printed by `fy topic show A12 --yaml` and accepted by `fy topic put`; ferrets may preserve them but cannot change them.
+The owner sets a topic's autonomy with a press on the topic's page, "Ask me first" (`ask`) or "Keep going" (`own`), or with `fy topic autonomy T12 own|ask`. The two words stand on an open topic a ferret opened (`packages/plugins/topics/app/features/topic-word.tsx`); the project's own topic for approvals has none, because every plan there comes to the owner whatever is stored. A word said there, or with the command, also answers the Board's open question "How should this topic run?" (`SpecService.wordSaid`). `own` grants the topic's lead permission to keep working and merge; `ask` asks each time. An absent autonomy field means unanswered and behaves as `ask`. The owner can keep up to twelve suggestions with `fy topic pin A12 "text"` and remove one with `fy topic unpin A12 <pin-id>`. The fields travel in the whole document printed by `fy topic show A12 --yaml` and accepted by `fy topic put`; ferrets may preserve them but cannot change them.
 
 The board also asks this once per topic. **Its "Keep going on its own" is taken only from a paired device** (the app, on this computer too), as is the yes to a merge and to a push to the default branch: a yes that gives a right is never `fy`'s, the MCP server's, the Warden's or a ferret's. Those are refused with "Answer this one in the Ferretry app.", nothing is stored and the question stays open; a no is taken from anyone who may answer. The questions are known by their raiser and raise key, in one list (`right-questions.ts`). Such a question keeps its words: only the part that asked it writes them, and a yes names the version it was given to. One line of the list says `who: 'owner'`: the yes to a task's design, which lets nothing run or merge by itself, is taken from the owner's `fy` too, and keeps its words and its version all the same. Over the MCP server an item of the new form is answered only where a ferret asks for itself, with no Request on it ([mcp-connector.md](mcp-connector.md#what-a-tool-may-do-and-how)). What this does not close is in [security.md](security.md#what-this-does-not-protect).
 
@@ -833,6 +855,14 @@ Later is picked on (`viewer-time.ts` in the app). The page of an item that sleep
   "snoozed by the owner until …". A ferret cannot wake a snoozed item;
   it waits for the owner or the timer.
 - Only the owner snoozes and unsnoozes; only the daemon's own timer wakes. A notice is read, not snoozed.
+- **Until something happens**: beside the times, the "…" menu of an open item offers what THIS item names and what can still happen, at most three
+  lines: its task is done, a pull request of that task is merged, its ferret has finished or needs the owner. There is always a last time beside it (a
+  week on, 9:00; Change picks another). The Later is the ordinary one; the Agenda keeps what it waits for in `state/agenda/waits.json` and looks every
+  30 seconds at the FACT as it is stored (the ferret's record, the Board's task and what its watcher last read of the pull request), so a restart loses
+  nothing and nothing here asks GitHub. It brings the item back by the owner's own "Bring back now", and the page says why: "Back: pull request 41 was
+  merged." What can never happen any more (closed without a merge, a dropped task, a deleted ferret) brings it back at once, with that reason; where
+  nobody can say, it sleeps to its last time. A line counts only while the item sleeps until exactly its time, so an item brought back, put off again
+  or answered leaves nothing behind, and a version that does not know the file has ordinary Laters. Not for a Request: it stops work, so a time only.
 - **The app always offers it**: snooze and unsnooze go to the daemon like any other action, and whatever the
   daemon answers is shown as it said it — the app adds no "needs an update" wording of its own for a snooze.
 
@@ -1122,7 +1152,7 @@ and the entry in the app is the only sign.
 
 ## Verbs
 
-`fy agenda add | show | put | ls | history | snooze | unsnooze | done | dismiss`, and `fy agenda` (`open`), `fy agenda mode`, `fy agenda clear`
+`fy agenda add | show | put | ls | history | snooze | unsnooze | done | dismiss | merge`, and `fy agenda` (`open`), `fy agenda mode`, `fy agenda clear`
 
 | Verb                                     | Does                                                                                                                                                                |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1132,6 +1162,7 @@ and the entry in the app is the only sign.
 | `unsnooze <id>`                          | The owner's: bring a snoozed or resting item back to the list now.                                                                                                  |
 | `done <id>`                              | `--result "<text>"`: finish it (a Got it). Otherwise close it, optionally answering its ask (`--choice`, `--yes`, `--other`, `--reason`…). Quiet on a resting item. |
 | `dismiss <id>`                           | Close without answering; agents only their own. Quiet on a resting item.                                                                                            |
+| `merge <id…> --into <id> --why "…"`      | Join items into one; `--same` when they ask the same thing; `--undo <id>` takes it back ([Joining items](#joining-items)).                                          |
 | `ls` / `show <id>` / `history`           | Open items with their stage, turn, how long each has rested, and blocking fields / one item in full (`show --tab <name>` prints one tab) / the closed ones.         |
 | `open`, `mode`, `clear`                  | What waits on the owner; the agenda-mode switch of a ferret; the agent ferrets' backlog ([Clearing](#clearing-the-agent-ferrets-backlog)).                          |
 
@@ -1167,14 +1198,27 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   its window: the item only counts it, takes no "Got it" while one waits, and stays with him until he read it: a press on the item itself is its "Got it" too, one in the window (or a Request that ran out) is not. A ferret can show only its own Requests and its helpers';
   any other number is refused with one sentence that does not say whether it exists. `GET /v1/agendas/:id` gives `requests: [{id, state, ended?: {said, at, by}}]`:
   numbers and how each ended, never its words. `contract/v2/request-end.ts` owns how an end is read from the record.
-- **An item holds the yes to what it shows.** The Board's question about a spec or a design (raise key `board.spec:F12:v4`, `board.design:F12:v2`) stands on the newest
-  open item of that task's ferret that names it in a tab (`from-work: spec` or `design`), and is then no row of its own in any list or count. ONE such question: its
-  button is the bottom button of the item. SEVERAL, or an item that asks something itself: each has its own Approve in its own tab, and the tab "To do" lists them and
+- **An item holds the yes to what it shows.** The Board's question about a spec or a design (raise key `board.spec:F12:v4`, `board.design:F12:v2`) stands on the open
+  item of that task's ferret that is about the task, whichever of the two came first, and is then no row of its own in any list or count. An item is about a task when it shows its spec or design
+  in a tab (`from-work: spec`), links it (`links: {tasks: [F12]}`), or links none and names that ONE task in its words as `&F12`; of several the one with the tab has it, then the one about the fewest tasks,
+  then the newest. An item with no tab for it gets one when it is read, so the button never stands without its text; what the ferret wrote stays as it is. A new item that names no task while such
+  a question stands alone goes back to its ferret once, with the one line to add. When no item of the leading ferret has it, one of a ferret above it may (`alsoOn`: the one the owner talks to). A question raised with `onItemOnly` is
+  seen on an item and nowhere else. ONE such question: its
+  button is the bottom button of the item. SEVERAL, or an item that asks something itself: each has its own Approve in its own tab, and the tab "To do" lists them (the first line of "Now" leads there, or names the one yes that waits beside the item's own question) and
   ticks itself. "Got it" is not offered while one waits. A yes is taken only for the version that stood there whole, to its end, under what the Board says to look at
   first; it goes to the question itself (`POST /v1/agendas/:id/answer` with its version), waits for the machine and is never kept to be sent later.
-  - **Let go:** the item is closed, is deleted, or shows the thing no longer: the question stands in the list again in the same write.
+  - **Let go:** the item is closed, is deleted, or shows the thing no longer: the item lets the question go in the same write, with its button, also when the ferret closes an item
+    the owner has answered. It goes to another open item of that ferret that is about the same thing. With none it stands in the list by itself, or, raised with
+    `onItemOnly`, waits for the next item. The
+    answer of a command that closes such an item says which yes no open item shows now, and how to show it again.
   - **Words press nothing:** an answer in words to the item makes its questions rest (the machine refuses a yes) until the ferret writes the item again, or the owner
-    presses "Show the button now" (`POST /v1/agendas/:id/show-button`). After a day without a word from the ferret the question stands alone.
+    presses "Show the button now" (`POST /v1/agendas/:id/show-button`). After a day without a word from the ferret the question stands alone; for one raised with
+    `onItemOnly` the plugin that raised it says it sooner (the Board: [board.md](board.md)).
+  - **One press for one plan** (`daemon/lib/topics/one-press.ts`): an open item that shows a waiting plan in a tab of its own (`from-work: spec`) and asks nothing but "Build it" or a no
+    (No, Not now, Not yet, Later, Change it) loses that question: it becomes a `got-it` with the buttons of the plan alone, its last paragraph, its reasons and what each answer does move into the tab "Why build it", and its
+    ferret hears one answer. It happens when the item is written, when the plan is put up, and every half minute for what an older program left. The mark is what the ferret set, never a guess from its sentences:
+    an item that only names the task, shows two plans, is joined with another item, offers any other answer, or speaks of money, a sign-in, deleting or going public keeps its question, and its ferret is told in the answer
+    of the command. Never the other way: "Build it" is no yes to a plan that waits. GAP: between the two writes, well under a second, both can be pressed.
   - A read says `hung` (what stands on it), `on` (the item it stands on) and `rests`. Where a question stands is kept in the key ledger (`raise_keys`, names that begin with
     `#`, which no caller can use), so an older program shows each question alone, as it always did.
 - **A yes has one place.** A spec or a design that waits for the owner is only read in every item but the one that asks: there it says "Version 4
@@ -1271,11 +1315,36 @@ To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yam
 
 A ferret's `add` (a question or an update: a choice, a yes/no, a form, a reply) that repeats one of its own open items, or any ferret's open item on the same task, is refused
 with the command that rewrites it: `fy agenda put A12 --file f`. When the near item belongs to another ferret the sentence names whose it is and says to tell that ferret
-(`fy send`), never a command that would be refused. A different question passes with `--new --reason "<why>"`; the reason is the item's first message, written
-with it, and part of the request. `topic new` and `topic agenda new` are checked the same way against the ferret's open topics and the open agendas on that topic. Notices, approvals, inputs, tasks,
+(`fy send`), never a command that would be refused. For an open one of a ferret that lives, which the join would take, it names one command and
+nothing to write to that ferret: `fy agenda add --file <the same file> --same-as A12 --reason "<why>"`, with which the words stand on theirs and the answer reaches both. One
+that only tells may go to a question too; it is then asked whether what was found belongs to that question, so that the owner needs it to answer there. What is another one goes on with `--new --reason`. A different question passes with `--new --reason "<why>"`; the reason is the item's first message, written
+with it, and part of the request. `topic new` is checked the same way against the ferret's open topics and the 50 newest open ones of the other ferrets of its project; an item file
+and `topic agenda new` against the open ones on that topic, the ferret's own, and the 50 newest open ones of those ferrets, whatever topic they stand on. A ferret of another project, one with no project, one the Warden started and one whose record cannot be read are
+left out, and a saved secret in another ferret's words is masked; so is one in the title of any item a topic lists (`fy topic show`, `fy topic items`, `fy agenda all`), whoever reads. The page of `fy agenda all` names the open topics of those same ferrets on ONE line under its counts: how many, the newest five titles, and that an item may go on one that fits. Notices, approvals, inputs, tasks,
 reviews, a plugin's or the machine's raise and the owner are never compared. A near-looking pair is two titles that share most of their meaningful words (0.6; 0.3 on one task, or one title's words inside the other's);
 two titles that differ in exactly one meaningful word on each side are allowed unless on the same task. **Known miss:** "Allow network access" and "Allow disk access" on one task are refused; pass `--new --reason`. The check runs after a replay of the same request id and one
 ferret's raises (and one task's, and one topic's) go one at a time, so a lost response is replayed and two at once cannot both pass.
+
+**An item on another ferret's topic.** A like topic of one of those ferrets is not a dead end: a lead ferret puts its OWN item on it (`topic: T5`), as long as the topic is open and a
+ferret of the same project made it. **Which project a ferret works in has one answer**, for this, for what a ferret is told of others, and for whose topics and items a lead joins or tidies: the project its record names, else the one the Board finds for the folder in its record. A helper answers its root lead's project, and only when its own is the same, because the lead chooses its folder. Outside every project, with the Board off, or when it cannot be read, a ferret is in no project and shares none. The topic's text stays its lead's, a plugin's topic takes nobody's item, and neither a sub-ferret nor a ferret with no project puts one. `fy topic ls` lists the topics of every project, so the refusal for one of another project says so and names `newTopic:`. A task made from such an item (`fy task new --thread`) stands on no topic: what the owner said about how a topic runs was said to its lead. The item stays its maker's: the owner's answer goes
+to that ferret alone, `fy topic show` and `fy topic items` say whose it is, and the lead's own page names it as nothing for the lead to do. When the ferret of a like item or topic has
+ended, the refusal names the living ferret above it, or, with none, only `--new --reason`.
+
+**The same thing in other words** is told too (`alikeTo`, `packages/std/src/looks-alike.ts`): "New wood for the garden fence" finds "Garden fence posts". The words are
+compared by their stems ("fences", "fencing"), light words ("new", "approve") left out; two look alike when on average 0.6 of the words of each title stand in the other one, in
+its title or the first 300 characters of its ask, and at least two words are shared. Titles that name different numbers never do. The table of pairs the number rests on is the
+unit test: 13 of 15 same things are found, 2 of 15 different ones are told for nothing. One the owner answered is never told for its likeness alone.
+
+The refusal names **three at most**, the best ones, the ferret's own first: number, title, first line, whose it is, and the one command that puts the words there. With
+`--new --reason` the same command goes through and nothing is asked again. A new task is told by the same judge ([board.md](board.md#every-wish-gets-its-task)).
+
+**What else is open is told after an item is made.** Two questions that one answer settles are often in words no rule finds alike ("Pay of the driver", "Van and wheels"),
+so the maker is asked, and nothing is refused: the answer to an `add` carries `beside`, and `fy` prints it under its own line. It lists the open items of the OTHER ferrets of the
+maker's project that wait for the owner, a question beside questions and one that only tells (`got-it`) beside those that only tell: how many, and fifteen at most, each on one line with its number, title, whose it is and the owner's words quoted in it (else its first
+box), 60 characters of each, a saved secret masked. The likely ones stand first (the same words compared, the owner's quoted ones too), then the newest; that order is all the score
+does. What stands in it is what the join takes, asked by the join's own checks: never one about money, deleting something or going public, a plan or one a right hangs on, nor one with no room
+for another tab, and an item the join would refuse gets no list. A message that brought several wishes is quoted by several different items, so equal quotes alone say nothing. Nothing is told to the owner, to a ferret in no project,
+or with nothing open beside it. After `--new` it is told too: for a ferret that was refused for the very item it could join, that is the only way on; and a list that cannot be made leaves the item as it is.
 
 ### Headers are one short line
 
@@ -1367,9 +1436,16 @@ never removes a finished item. A bare `done` on a question nobody answered is re
   ("Merge PR 5144?" after a yes to 5143 is a new one), never the likeness two OPEN items are compared by; `--new --reason` passes. A result they pressed Got it on is over and never compared.
 - A part of the machine and a Request keep their way: their next round is the owner's.
 
+**What a ferret is told of an answer holds the item.** The text of an answer or of words about an item carries what the owner read: the question,
+every choice with the pressed one marked, and (for words that answer nothing) `Nothing was answered`. A form has a question per field. The text, its one-line
+rules for what a ferret wrote, the marker that keeps the owner's words whole and the reader are in [reference-standard.md](reference-standard.md#what-a-reply-from-an-item-holds);
+`typedWordsOf` is the one reading of what the owner TYPED.
+
 **Typed words answer an item a ferret raised.** Send on the item's page gives them as the reply `{ type: 'words', text }` (`POST /v1/agendas/:id/answer`, stored as an answer with effect `clarify`),
-so the item sleeps and the ferret gets them once, by the item's own delivery. Three things stay a chat message and leave the item open: a question asked with **Ask** on a part of it, a message whose
-"Reply to" was taken off, and words on what only a press answers (a part of the machine, a Request): the page then says `The answer needs the button.` An answer holds at most 2,048 characters and no file.
+so the item sleeps and the ferret gets them once, by the item's own delivery. Words that no answer can take stay a chat message about the item and leave it open: a quoted part of what a part of the program asks in words,
+and words on what only a press answers (a part of the machine, a Request): the page then says `The answer needs the button.` An answer holds at most 2,048 characters and no file.
+Longer words sent alone go as a message about the item, which stays open. Under answers that stand over the chat's own box a command (`/compact`, `!ls`) goes to the chat, and
+Interrupt & send is a message everywhere: neither ever answers.
 
 History keeps what he answered: the finishing row of an old-kind item stores the answer and the row it finished, so the Log shows the answer (and when he gave it) on the version he answered, before and after he taps Got it; a `needs info` reply is not an answer.
 
@@ -1379,6 +1455,56 @@ raise agenda items or notify the owner. You may read the agenda and report to yo
 `fy send` (labelled `--kind blocker|action|fyi`, [message-delivery.md](message-delivery.md#labels-and-combined-delivery)); the lead decides what the owner must see. `AgendaService.apply` is the one choke point; reads stay open.
 Their prompt carries no Agenda mode section even when the switch is on
 ([pack-mode.md](pack-mode.md#sub-ferret-limits)).
+
+### Joining items
+
+`fy agenda merge A7 [A9 …] --into A3 --why "…" [--same]` joins items into one (`POST /v1/agendas/:id/merge`, `:id` is the item they go into);
+`fy agenda merge --undo A7` takes a join back (`POST /v1/agendas/:id/unmerge`). The code is Asks' (`daemon/lib/topics/joining-items.ts`); the Agenda plugin declares the two
+addresses and the command and mounts Asks' handlers (`AsksApiV2.itemJoinRoutes`), as Topics does for topics, so with the Agenda off neither is there, and an item joined before still
+leads to the other. The shape is the one of
+[joining topics](topics.md#joining-topics).
+
+- **Who.** The owner any items. A lead its own and those of the ferrets below it, a helper only its own; a ferret always says why, and leaves a line with Undo
+  (`GET /v1/tidy`, `what: item`). What a lead left that is gone (ended for good, or stopped for 72 hours) follows the rule for topics. Two ferrets' items are joined only inside one project that is
+  known; Unfiled is no project. What the owner dismissed, or joined, only the owner touches: a join into it is theirs to take back too. A question of the program, and a Request, take no other item (its words are what the yes is given to).
+- **The old item is not written again.** It closes with one fact, `joined`, in its newest words row (the key `tidy`); its document, versions, answers and lines stay whole under its
+  number. The number leads to the END of the chain (`joinedInto` on its read), and its page says so with a press to go there and an Undo.
+  The Inbox says it under **Done** too, in one row that opens: which item went where, who joined it, why, and the Undo.
+- **The other gains one tab**: the old title, its words, what the owner answered and wrote in the order of time, its links, and where it all came from. A reply stands there as the reply to
+  the old item, never as an answer to this one. When it does not fit (20,000 characters a tab, 8 tabs, 64,000 in the plain text) the tab says where the words are, or the page names the old
+  item; no word is cut. An item without pages gets the same words as a section of its context.
+- **What waits for the owner stays open.** A Request, a question of the program, an item such a question stands on, and an item that is open and not answered (whoever has the turn) are only TIED: they move to
+  the other's topic when that is another open one (a ferret's own item only when it names its task and the owner has said nothing on it yet, so no word of theirs counts for other work), the two name each other (`beside` on both reads), and the answer of the command says so. Their version does not move, so a press on its way still
+  counts. `--same` says that both ask the same: then an open question of the ferret's own closes as withdrawn, never as answered, and stands whole in the tab (one of another ferret only when that one is below it or ended for good: a stopped one still wants its answer); only while the other still waits for
+  the owner, else it stays open.
+- **A lead's own question stands with another lead's** (`fy agenda merge A9 --into A7 --same --why "…"`, A9 its own and A7 another lead's of the same known project; `standing-items.ts`,
+  `standing-pass.ts`). The owner is asked once and both ferrets hear the answer.
+  - **What may.** Two plain items: both ask, both only tell and wait for a Got it, or A9 only tells and A7 asks: what A9 found lies in a tab before the owner answers, and its ferret hears the answer without being started for it. Never a question with one that only tells: a Got it there would be no answer to it (`standsWith`); open, waiting for the owner, no Request, no question of the program, none a yes hangs on, and nothing about money, deleting or going public (`isHeavy`: what
+    follows and the options by `saysHeavy`; the title of a question only for a sum, something deleted or something public; of one that only tells what follows its Got it is read for a sum, an act that spends or pays, something deleted or public, and its title only beside a question). The owner said nothing on A9 yet. Never the other way round, never by a helper. Without `--same` it is refused with the sentence that adds it; a ferret that stopped
+    less than 72 hours ago, no room for the tab, and a fourth question on one item are refused, and A9 stays as it is.
+  - **In one act, for a question that is not made yet:** `fy agenda add --file f --same-as A7 --reason "…"` (`sameAs: { id, why }` in the body of `POST /v1/agendas`, `same-as.ts`). The item and its join are ONE commit, so nobody ever sees or hears
+    of two. The checks are the join's own, asked of the item as it will be written; where one refuses, nothing is made (no item, no topic, no number), and the sentence says why and names `--new --reason`. When A7 moves in between it is all decided anew. A `topic:` in the
+    file stays as written; a `newTopic:` makes none, and the item stands on A7's topic, also when it opens again. An A7 that was joined on leads to the end of its chain; the ferret's own item, and the same title of the same ferret a second time, are refused with the number to use. The reason
+    stands in the history of the join, not on the owner's page. The answer carries `joined: { into, undoUntil, notes }` in place of `beside`. A daemon from before it refuses the field, and nothing is made.
+  - **When the owner puts away all the ferret of A9 has** (they stop it, or clear the list): the standing ends too (`end-standing.ts`, counted with the items). What is said on A7 is then not told to it and starts nobody, and A9 does not open again by itself; its tab stays.
+  - **What the owner sees.** A9 as a tab of A7, with its words, its options and whose it is, every known secret value masked. The title, the question and the buttons of A7 are unchanged. A rewrite of A7 keeps the tab.
+  - **What the ferret of A9 hears.** The very text the ferret of A7 gets, in the same commit, under a line that says whose item it is and that it is no yes for its own tasks, plans or topics. It is
+    a message of the other ferret and never counts as the owner's word. Only the owner's or Ferretry's own message may start a stopped ferret, so when the answer to a question finds it stopped, a line of Ferretry's goes first and starts it, as an answer to its own item would (not when somebody stopped it after the answer; `wake` in the row, `drainer.ts`). That line holds no word of the owner. Everything else starts nobody. The first answer (their own words too), or "Not needed", ends the standing; a line added to that answer is told too. What they ask
+    back is told and the question goes on standing; a Later is not told.
+  - **When nobody answers there** (A7 is withdrawn, finished without an answer, closed by a lead or because the owner stopped its ferret, made a Request or given a yes to carry), A9 is open again by itself, once, on its own topic, and its ferret is told. The tab goes off A7 while that is still open, but not off a Request or one a yes hangs on: those are not written again. In a chain the item
+    next to the closed end opens, and what stood with it goes on standing with it.
+  - **How it is kept.** The `joined` fact holds `stands: { heard }`, the number of the newest act of the owner that was told. A pass at the start and every 30 seconds tells what an older build took and opens what nobody
+    answered; its one read finds only what is due, by the ending `+stands` of the mark. Gap: a line added to an answer while an older build runs is told only to the ferret of A7.
+- **Writing on the old number.** A ferret is told where to write now. A reply or a line of the owner goes to the end of the chain and to its ferret, once: the ferret gets the ordinary
+  reply about the OLD item, whose title says where it went (`… (joined into ^A3)`), and on the other item only what the owner typed stands as the owner’s, and the Board does not count it for that item's task. The ferret that asked there hears of it too. What the owner
+  types beside "Not needed" on a page from before the join goes the same way.
+- **Undo, for 30 days**: open, answered or closed as it was, on its own topic again; the tab comes off unless it was written on since (then it stays, and the answer says so). What came in after
+  the join stays with the other. Chains go backwards: `undo ^A3 into ^A2 first`.
+- **One commit** for each old item, made against both versions; an answer, a line or a tick of the owner that lands meanwhile makes it look again. The tab moves the version of the item it goes onto,
+  so a reply to THAT item sent in the same moment is refused as changed, as at any rewrite, and its page reads again with the words still in the box.
+- **No table, no column.** Joined items are found through `ask_objects.verify_pending` (`joined:<instant>`), which every build reads for topics only; the time an answered item ended is the time of
+  its reply and is left alone. An older build shows an ordinary archived item and the tab. If it writes the item with the tab again, only the list of joined numbers is lost.
+- Gap: items of the older kind (a notice, a flat question) are not joined.
 
 ### The agenda home
 
@@ -1781,7 +1907,13 @@ A person who stops a ferret (its Actions menu, a list row's menu, the Stop besid
 says "Willow has 3 open agenda items. Close them as not needed too?" with **Stop and close them**, **Stop only** and **Cancel**; with none it
 asks only about the stop. A ferret that died, one that another ferret stopped and `fy stop` ask nothing and close nothing.
 
-- Ferrets draws the window (`stop-ferret.tsx`) and offers the app hook `ferrets.open-items`; the Agenda provides it (`count`, `closeAll`).
+- Ferrets draws the window (`stop-ferret.tsx`) and offers the app hook `ferrets.open-items`; the Agenda provides it (`count`, `closeAll`, `putAside`).
+- **The window goes at the press.** A stop takes some seconds, and it runs behind: the page's own line says "Willow is being stopped.", then what came of
+  it. With **Stop and close them** the items leave every list and number of this device at the same moment (`put-aside.ts`, by the rule the machine closes
+  by), though the machine still has them. When the stop or the closing is refused the line says so and the lists are read again: what is open then is what
+  the machine says. A second press while it runs asks nothing. A page that is closed in those seconds has stopped the ferret, and its items stay open.
+- **A lost answer is not a refusal** (`lost-stop.ts`): when the connection goes away meanwhile, the ferret is looked at for as long as a stop can take. Seen
+  stopped, its items are closed as if the answer had come; else the line says that it may still be running.
 - **Route:** `POST /v1/agenda/clear-agents` with `{ "ferret": "<id>" }` (and `dryRun`): that one ferret's open items, whatever its mode. A
   Request, a topic and a task's own ask (the approval of a plan) are neither counted nor closed. Owner only.
 - The ferret is stopped **first**, its items are closed after, each as **dismissed**: a question that would give a right is only closed, never
@@ -1841,7 +1973,19 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     The item scrolls between that line and the message box, which are always in sight; on a phone both are one line high. Every option is the same size, one under the other, the pick only a small badge.
   - **Order**: in the Inbox most urgent first, then the one waiting longest; Requests are one queue, the oldest first. The list is taken once when the
     deck opens, from the rows of the SAME place and filter; an item answered, put off or closed elsewhere drops out, one raised since
-    waits for **All sorted**, which offers it.
+    waits for the end of the deck, which offers it.
+  - **The end of the deck** (`features/deck/deck-end.ts`, `deck-end.tsx`, `use-deck-lap.ts`) says what is open and never says "empty" while one waits.
+    It is one block a little above the middle: the heading, what else is true, what the last act did with its way back ("Answered: Monday", **Back to it**), and the
+    presses. No X stands beside it: **Back to Inbox** is the way out, and Escape.
+    SKIPPED left: "You skipped 3. Look at them again?" with one filled button, **Review skipped**, which starts the deck anew with those alone in the
+    order they were shown (swipes and keys work there too), and a quiet **Later** that closes. A skip in the review asks the same question again;
+    a pass never starts by itself. Nothing skipped: "Your inbox is empty." and the way back, unless something is put off (below) or open elsewhere, then "All sorted." and
+    a line: items that are open in the list now and were not skipped in this pass are named as new ("2 new items came in while you sorted.") with
+    **Sort the new ones** (quiet when Review skipped is also there; filled when it is alone). That covers items raised since, and an item answered or put off
+    here that the list dropped and holds again (a Later fell due, something reopened it); an item only on its way out of the list is not counted.
+    Typed values stay in the list and are named. An item under Later is not open, but the inbox is not "empty" either, whenever it was put there: the end says "3 are put off. The next comes back at 4:00 PM today."
+    with **Show them**, which opens the list under Later; the Inbox says the same line under "All done". An Undo takes it back.
+    A refused answer comes again at the end of the pass, before the question.
   - **A swipe never answers.** Touch only (the gesture's `pointerType`, never the width: a mouse uses the buttons). **Left is Skip**:
     nothing is sent, the item stays open, the next item. **Right is Later**: the page's own snooze, sent at once, to tomorrow 9:00 in the
     device's own time zone; the bar then says "Back at 9:00 AM tomorrow · Change · Undo" until the next act. Change offers 1 hour, 4 hours,
@@ -1855,12 +1999,12 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     scrolling; an item rewritten while the finger was down is not put off and says "This changed. Look again.". Words in the message box
     stay there for Skip and Later (the page keeps drafts on this device); they never travel with a Later.
   - **An answer is only pressed**, on the page, and goes out at once through the page's own path. The item
-    leaves on the press, the bar says "Answered: <the answer>" and the next item comes. **Words sent with the arrow leave the item where it is**, for a further line, and "Next: <title>", a swipe and the arrow keys lead on from it. Refused: the deck says so, and the item comes
+    leaves on the press, the bar says "Answered: <the answer>" and the next item comes. Words sent from the message box move on in the same way. Refused: the deck says so, and the item comes
     again at the end with the reason and the owner's words. The page's own Skip is the same Skip as left; "Not needed" closes at the press, and its Undo brings the item again at the end.
   - **What a swipe does** comes from one small object (`features/deck/deck-actions.ts`: left, right, the default time), so a setting
     can replace it later. The times are one pure function each (`later-times.ts`).
   - **Reduced motion** (the system's or Settings › Appearance › Motion) keeps the item still and shows the pill over the middle of it.
-    Focus lands on the next item. Escape on All sorted goes back to the list. X goes back to the list: nothing waits in the deck.
+    Focus lands on the next item. Escape on the end of the deck goes back to the list. The item's X goes back to the list: nothing waits in the deck.
 
 - **A machine whose boards could not be read says so on its own line, and why** — "Couldn't read 3 items on Office
   EC2 — the machine hit an error. Trying again." The reason is the last failed read's: `the machine hit an error` (a
@@ -1958,7 +2102,7 @@ Plan to approve, Tracker, Test; a resolved row shows the last stage it had) and 
 **Overview** keeps one line — "2 need you · 1 resting · 0 snoozed · 5 resolved" — with an **Open Agenda** button into the
 tab, so the two cannot disagree. The tab is hidden while the agenda has nothing on it and agenda mode is off.
 
-The task panel has no Items view: the Tasks tab is **Kanban** or **List** (List by default). A task's ask is an item on an
+The task panel has no Items view: the Tasks tab is **Board**, **List** or **Table** (List by default). A task's ask is an item on an
 agenda, so it appears here and in the Inbox, and a task ask swipes as an item's answer does (**→ Done**, **← Not good**,
 **↓ Skip**) wherever its ask is drawn.
 
@@ -2251,7 +2395,7 @@ and items and are not kept twice. A ferret writes it down so that it is read aga
 
 - **Store:** one small file per ferret, `state/asks/rules/<ferret>.json` (format 1, `0600`, atomic). 20 in force at most; of the ended ones the
   newest 100 stay; `R1`, `R2` … are never used twice. A damaged file reads as no rules, is said so, and is never written over.
-- **Verbs** (the ferret's own rules, decided by its credential): `fy agenda rule add "<words>"`, `fy agenda rule replace R2 "<words>"`,
+- **Verbs** (the ferret's own rules, decided by its credential): `fy agenda rule add "<words>"` (or `add -`: the words are read from standard input), `fy agenda rule replace R2 "<words>"`,
   `fy agenda rule drop R2`, `fy agenda rules [--all]`. (`fy rules` is about sign-ins and is not this.) The same words again (spaces and
   capitals ignored) make nothing new. `add` answers with every rule in force, so the ferret compares at that moment: same subject =
   `replace`; unclear = ask on the agenda.
@@ -2282,7 +2426,7 @@ This is a plain question of the program or a Request (a permission, a merge, a n
 
 - **No ask, no box.** "What I need from you" is drawn only with words of an ask that are not the title again; it is never filled from the title (`saidOnce` in `lib/ask-view.ts`). An item that only tells something (a Got it, a notice) says so in one small line, "For you to know", over its button.
 - **The label stands above its words, at every width**, as one quiet line; the words have the whole width. There is no label column at 1280. A box is about half the height it was.
-- **Short top boxes.** A named box shows two lines at 1280 and three at 390; more opens with "More", and nothing is cut without it (`ask-section.tsx`, `data-top`).
+- **Whole top boxes.** A named box shows all its words, with no "More", up to ten lines (owner, 28 Dec: "dont cut off with elipsis, we want to read the full thing"); only a wall of text over ten lines folds, and then "More" opens it (`ask-section.tsx`, `data-top`; the same on a phone, on a wide page and for words that begin with a quote).
 - **The answers stand under the last top box, in the whole width.** The need is drawn in two places (`AskNeed` with `part`): its box, with the ask in a few words and "3 questions below" (a press jumps to them), and its answers: the options, the buttons, a form. Never a field, a list or a button inside a top box.
 - **What may be left out may be null** (`nullsAsWords` in `contract/v2/item-page.ts`): `null` is no tab of its own for tabs, and "Nothing follows." for after (which stays stored as words, so an older reader still reads it). A null part is not drawn.
 - **An ask that only says the title again draws no box.** The page alone decides it (`saidOnce` in `app/lib/ask-view.ts`): a need equal to the title, or only a start of it, is no ask; a need that begins like the title and says more is drawn whole. The daemon refuses nothing and leaves nothing out of what a ferret wrote.

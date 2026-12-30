@@ -29,28 +29,21 @@ import {
   firstTaskRefIn,
   formatTaskRef,
   isTerminalStage,
-  livePrs,
   MAX_TASK_BRIEF_LENGTH,
   type TaskMessage,
   type TaskRef,
-  tinyAndClear,
   UNFILED_PROJECT_ID,
 } from '../../../contract/index.ts';
 import type { BoardSwitchReader } from '../projects/board-switch.ts';
-import type { AlertAbout } from './alert-sends.ts';
 import { effectiveAssignee } from './authority.ts';
 import { FIRST_MESSAGE } from './held-ready.ts';
-import type { MakeUp } from './missed-done.ts';
 import { BoardError } from './errors.ts';
 import { taskCategory } from './graph.ts';
 import type { BoardDiagnostics, ProjectBoards, ProjectAdopter, FerretFocus } from './ports.ts';
 import type { BoardService, TaskHolders, SignalDoneOutcome } from './service.ts';
 import { clip } from './signal-done.ts';
-import { doneButAtWork } from '../work/finish-line.ts';
-import { standingKey, unreviewedDoneWords } from '../work/review-gate.ts';
-import { type CourseRead, courseUnreadWords } from '../work/course.ts';
-import type { StillTiny } from '../work/outgrown-service.ts';
-import { type ReviewMarks, reviewStandingOf } from '../work/review-marks.ts';
+import { helperDoneLine, helperOnLine, helperUnderLine, staysLine } from '../lead-news/words.ts';
+import { isUntriaged } from '../work/quick-path.ts';
 
 /** The longest ask a task keeps; a longer brief is cut, and the brief field says so. */
 export const MAX_ASK_LENGTH = MAX_TASK_BRIEF_LENGTH;
@@ -98,26 +91,12 @@ export interface FerretTasksPorts {
   readonly diagnostics: BoardDiagnostics;
   /** The shipped command name, so every command a note prints exists after a rename. */
   readonly bin: string;
-  /** Says something to a ferret as the board (Conversation, when it is on); `key` makes a resend one message. Absent: it is only logged. */
-  readonly tell?: (ferret: string, message: string, key: string, about?: AlertAbout) => Promise<void>;
-  /** The one question to a tiny task that grew, for the ferret that is about to say done; `say` it once that is noted. Absent: nobody asks. */
-  readonly outgrown?: {
-    atDone(ferret: string): Promise<StillTiny | undefined>;
-    /** `wakes: false`: it starts nobody. */
-    say(question: StillTiny, wakes?: boolean): Promise<void>;
-  };
+  /** One line for the lead of a task, beside its next message: it wakes nobody. Absent: nobody is told. */
+  readonly news?: (task: Task, key: string, line: string) => Promise<void>;
   /** Whether the ferret only answered a question of the owner's (`held-ready.ts`). Absent: nobody looks. */
   readonly plainAnswer?: (ferret: string) => Promise<boolean>;
-  /** Which tasks a round passed: a done at work with no pass is told the one next step (absent: nothing is asked). */
-  readonly reviews?: Pick<ReviewMarks, 'standing' | 'unseen'>;
   /** Why the owner's start may not take the task: a live ferret (not `own`, the one it started) has it, or it waits for his yes. Absent: nobody looks. */
   readonly takenBefore?: (task: TaskId, own?: string) => Promise<string | undefined>;
-  /** Whoever takes part in a task beside its own ferret: a done says what still holds it at work. Absent: nobody. */
-  readonly course?: Pick<CourseRead, 'hold'>;
-  /** Asks the owner about a task no review can run for, BEFORE the gate is read; `words` when the gate's own sentence would not be true, `ended` when there is nothing left to say: the task ended on an earlier yes to the same work. */
-  readonly unreviewed?: (
-    task: TaskId,
-  ) => Promise<{ readonly words?: string; readonly key?: string; readonly ended?: true }>;
 }
 
 /** Where a delegated task's parent came from: the brief that names it, or the lead's explicit focus task. */
@@ -237,7 +216,7 @@ export const taskFooterLine = (
   bin: string,
   parent: TaskRef | null = null,
 ): string =>
-  `Your task is ${formatTaskRef({ id })} on the ${project === undefined ? "project's" : project} board${parent === null ? '' : `, under ${formatTaskRef(parent)}`}; the daemon moves it for you (\`${bin} task note\` adds progress).`;
+  `Your task is ${formatTaskRef({ id })} on the ${project === undefined ? "project's" : project} board${parent === null ? '' : `, under ${formatTaskRef(parent)}`}; your lead moves it (\`${bin} task note\` adds progress).`;
 
 /** A task request the daemon fills for a start. */
 const startRequest = (fields: {
@@ -381,9 +360,10 @@ export class FerretTasks {
     delegation: Delegation,
     ferret: string,
     stop: (reason: string) => Promise<void>,
+    name = ferret,
   ): Promise<{ readonly opened?: OpenedTask; readonly refusal?: string }> {
     try {
-      return { opened: await this.handOver(delegation, ferret) };
+      return { opened: await this.handOver(delegation, ferret, name) };
     } catch (error) {
       const refusal = `${formatTaskRef({ id: delegation.id })} could not be handed to the new session: ${said(error)}`;
       await stop(refusal).catch((stopped: unknown) => {
@@ -480,7 +460,8 @@ export class FerretTasks {
       const owner = delegation?.lead ?? start.ferret;
       const from = delegation?.lead ?? start.parent;
       const brief = delegation?.brief ?? start.brief;
-      if (delegation?.existing === true) return await this.handOver(delegation, start.ferret);
+      if (delegation?.existing === true)
+        return await this.handOver(delegation, start.ferret, start.name ?? start.ferret);
       // A start with no delegation makes its own task only where the board is on and takes tasks (an archived project's does not).
       if (
         delegation === undefined &&
@@ -547,6 +528,9 @@ export class FerretTasks {
       parent === null
         ? undefined
         : (await this.ports.board.snapshotOf([parent.id])).cards.find(task => task.id === parent.id);
+    // Its lead goes on, and hears what is left to do for the wish itself.
+    if (over !== undefined && isUntriaged(over))
+      await this.ports.news?.(over, 'untriaged', helperUnderLine(over, start.name ?? start.ferret));
     if (
       over === undefined ||
       over.work.triage === undefined ||
@@ -590,69 +574,9 @@ export class FerretTasks {
     }
   }
 
-  /**
-   * Why a `fy new` by `lead` must wait: the task the lead is anchored on is itself still in Triage under the owner's own ask that nobody
-   * triaged. The sentence names the triage command and the way for other work. `undefined` when it may go on (no anchor, an anchor at
-   * work or past it, a triaged ask, an agent's task).
-   */
-  async newUnderRefusal(lead: string): Promise<string | undefined> {
-    const anchor = await this.ports.focus.anchorOf(lead);
-    const held = anchor === null ? undefined : await this.ports.board.heldInNew(anchor.id);
-    // Only the owner's untriaged ask holds a start: under a task of its own the helper starts, with no task (`openPart`).
-    return held?.kind !== 'triage' || held.his !== true
-      ? undefined
-      : `${held.sentence} Work that is not part of it goes under another task of yours: \`${this.ports.bin} new --task <other task>\`, or \`${this.ports.bin} task focus <other task>\` first and then \`${this.ports.bin} new\`.`;
-  }
-
   /** What a start says of a task that stays in Triage (the one answer {@link BoardService.heldInNew} gives), else `undefined`. */
   private async heldSaid(card: Task): Promise<string | undefined> {
     return (await this.ports.board.heldInNew(card.id).catch(() => undefined))?.sentence;
-  }
-
-  /**
-   * What the reader does after the triage, worded for WHO reads it: the ferret that said done itself says it again; a lead reading
-   * about its helper finishes the task by stage (a `signal done` from a lead ends the lead and finishes the task it has in focus).
-   */
-  private doneAgain(kind: 'triage' | 'waits' | 'spec', task: Task, saidItself: boolean): string {
-    if (kind !== 'triage') return '';
-    const bin = this.ports.bin;
-    const ref = formatTaskRef(task);
-    return saidItself
-      ? ` Then say done again (\`${bin} signal done\`): until it is triaged the done is not kept.`
-      : ` Then finish ${ref} yourself, with \`${bin} task stage\`: ${this.finishWords(task, bin)}. Do not run \`${bin} signal done\`: it ends you and finishes the task you have in focus.`;
-  }
-
-  /** The stage commands that finish `task` once it is triaged: a PR still open must merge first (a stage move does not look at PRs). */
-  private finishWords(task: Task, bin: string): string {
-    if (livePrs(task).some(pr => pr.state !== 'merged' && pr.state !== 'closed'))
-      return `its PR is still open: wait for the merge (a green merge moves it to built), then \`${bin} task stage ${task.id} done\``;
-    if (task.work.kind !== 'make') return `\`${bin} task stage ${task.id} done\``;
-    // A helper's task under the owner's ask takes the quick path once that ask is triaged: built, then done. The owner's own ask is judged by its triage.
-    return task.parent !== null
-      ? `\`${bin} task stage ${task.id} built\`, and then \`${bin} task stage ${task.id} done\``
-      : `if you triaged it tiny: \`${bin} task stage ${task.id} built\`, and then \`${bin} task stage ${task.id} done\`; otherwise its plan, a yes, and then build it, run its checks and finish it the same way`;
-  }
-
-  /**
-   * A done on a task that is still in Triage moves nothing: say so to the ferret that signalled it or, for a
-   * helper's task, to its owner, so it is never silent. Never rejects.
-   */
-  private async stillNew(ferret: string, task: Task, wakes: boolean): Promise<void> {
-    try {
-      const held = await this.ports.board.heldInNew(task.id);
-      if (held === undefined || this.ports.tell === undefined) return;
-      const to = task.owner === ferret ? ferret : task.owner;
-      await this.ports.tell(
-        to,
-        `${formatTaskRef(task)} ${task.work.stage === 'spec' ? 'has no plan yet' : 'is still in Triage'}, so ${ferret}'s done moves nothing${held.kind === 'spec' ? '' : ' yet'}. ${held.sentence}${this.doneAgain(held.kind, task, to === ferret)}`,
-        `still-new-${task.id}-${held.kind}`,
-        // The ferret that said done has ended its launch by that very done: this notice is what wakes it to triage the task, so it
-        // starts an ended ferret again (never one the owner or the Warden stopped: then it is a note on the task).
-        { task: task.id, start: wakes },
-      );
-    } catch (error) {
-      this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} is still in Triage: ${said(error)}`);
-    }
   }
 
   /** Whether a lead's new task may go on `projectId`: its board is on, or the parent (already judged) is on it. */
@@ -664,7 +588,7 @@ export class FerretTasks {
   }
 
   /** The existing task, assigned to the session just started (by the lead, or by the owner); it keeps its owner and its parent. */
-  private async handOver(delegation: Delegation, ferret: string): Promise<OpenedTask> {
+  private async handOver(delegation: Delegation, ferret: string, name: string): Promise<OpenedTask> {
     const held = delegation.held;
     if (held === undefined)
       throw new Error(`${formatTaskRef({ id: delegation.id })} was not judged before it was handed over`);
@@ -678,7 +602,13 @@ export class FerretTasks {
       return undefined;
     });
     const card = await this.workStarted(task, ferret);
-    const triage = await this.heldSaid(card);
+    const kept = await this.ports.board.heldInNew(card.id).catch(() => undefined);
+    // A helper triages nothing: what is left to do for the task is a line for the lead that handed it over.
+    if (kept !== undefined && kept.kind !== 'spec' && delegation.byOwner !== true) {
+      await this.ports.news?.(card, 'untriaged', helperOnLine(card, name, kept));
+      return { card, ...(project === undefined ? {} : { project }), notes: [kept.sentence] };
+    }
+    const triage = kept?.sentence;
     return {
       card,
       ...(project === undefined ? {} : { project }),
@@ -688,106 +618,29 @@ export class FerretTasks {
   }
 
   /**
-   * `fy signal done` on the board: the note ({@link BoardService.signalDone}). Nothing is
-   * typed into the lead's chat: the done message reaches it through `fy wait`, in the ferret's own words,
-   * and the board shows the note. Never rejects: the signal is already recorded. A board that could not be reached is said (`unavailable`),
-   * for the caller tries again. `madeUp`: a done the board missed (`missed-done.ts`), whose caller has asked the first question already.
+   * `fy signal done` on the board ({@link BoardService.signalDone}): a lead's ends its task, and a helper's is one line for its lead. Never rejects: the
+   * signal is already recorded. A board that could not be reached is said (`unavailable`), for the caller tries again. `still`: a done the board missed
+   * (`missed-done.ts`), whose caller has asked the first question already.
    */
   async signalled(
     ferret: string,
     message: string | undefined,
-    madeUp?: MakeUp,
+    still?: (task: Task) => boolean,
   ): Promise<SignalDoneOutcome | null | { readonly unavailable: string }> {
-    const wakes = madeUp?.wakes ?? true;
     // A question was answered, and the ferret says that it is through: nothing was worked on, so there is nothing to triage.
-    if (madeUp === undefined && (await this.ports.plainAnswer?.(ferret)) === true) return null;
-    const question = await this.ports.outgrown?.atDone(ferret);
-    let outcome: SignalDoneOutcome | null;
+    if (still === undefined && (await this.ports.plainAnswer?.(ferret)) === true) return null;
     try {
-      outcome = await this.ports.board.signalDone(ferret, message, question !== undefined, madeUp?.still);
+      const outcome = await this.ports.board.signalDone(ferret, message, still);
+      if (outcome?.reportOf !== undefined && !isTerminalStage(outcome.task.work.stage))
+        await this.ports.news?.(outcome.task, `done-${ferret}`, helperDoneLine(outcome.task, outcome.reportOf));
+      if (outcome?.stays !== undefined)
+        await this.ports.news?.(outcome.task, 'stays', staysLine(outcome.task, outcome.stays));
+      return outcome;
     } catch (error) {
-      // A new try would count as "done said again", which the question lets through: it is asked, and that is all.
-      if (question === undefined && !(error instanceof BoardError)) return { unavailable: said(error) };
+      if (!(error instanceof BoardError)) return { unavailable: said(error) };
       this.ports.diagnostics.warn(`could not record ${ferret}'s done on its task: ${said(error)}`);
-      // Its line stands in the story already, so nobody asks a second time.
-      if (question !== undefined) await this.ports.outgrown?.say(question, wakes);
       return null;
     }
-    if (question !== undefined) await this.ports.outgrown?.say(question, wakes);
-    else if (outcome !== null) {
-      await this.stillUnanswered(ferret, outcome.task, wakes);
-      await this.stillNew(ferret, outcome.task, wakes);
-      await this.stillUnreviewed(ferret, outcome.task, wakes);
-    }
-    return outcome;
-  }
-
-  /** A done with no words on a Discovery does not end it, for nobody would know what was found: its ferret is told once. Never rejects. */
-  private async stillUnanswered(ferret: string, task: Task, wakes: boolean): Promise<void> {
-    if (task.work.kind !== 'find-out' || task.work.stage !== 'work' || task.work.triage?.quick !== true) return;
-    if (task.work.answer !== undefined || this.ports.tell === undefined || (task.assignee ?? task.owner) !== ferret)
-      return;
-    await this.ports
-      .tell(
-        ferret,
-        `${formatTaskRef(task)} is a Discovery and still open: it ends with what you found. ${this.ports.bin} task answer ${task.id} --text "<the answer>"`,
-        `unanswered-done-${task.id}`,
-        { task: task.id, start: wakes },
-      )
-      .catch((error: unknown) =>
-        this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} has no answer: ${said(error)}`),
-      );
-  }
-
-  /**
-   * A done on a make task at work that no round passed moves nothing: say so to the ferret that signalled it or, for a helper's task,
-   * to its owner, with the one next step (the rounds, or the command that finishes it where none run), so it is never silent. What somebody still holds comes first: a held task is not the ferret's to finish. Never rejects.
-   */
-  private async stillUnreviewed(ferret: string, task: Task, wakes: boolean): Promise<void> {
-    try {
-      if (this.ports.reviews === undefined || this.ports.tell === undefined) return;
-      if (await this.stillHeld(ferret, task, wakes)) return;
-      const asked = await this.ports.unreviewed?.(task.id);
-      if (asked?.ended === true) return;
-      const standing = await reviewStandingOf(task, this.ports.reviews);
-      const words = unreviewedDoneWords(task, standing) ?? doneButAtWork(task, standing);
-      if (words === null) return;
-      const to = task.owner === ferret ? ferret : task.owner;
-      await this.ports.tell(
-        to,
-        `${ferret}'s done leaves ${formatTaskRef(task)} at work: ${asked?.words ?? words}`,
-        `unreviewed-done-${task.id}-v${String(task.work.spec?.version ?? 0)}-${asked?.key ?? standingKey(standing)}`,
-        // As `stillInNew`: the done itself ended it, so the next step starts it again. Where the owner is asked instead, it waits for him.
-        // A tiny, clear task is no case for the owner (nothing is asked): its ferret ended with its done, so the next step starts it.
-        {
-          task: task.id,
-          start:
-            wakes &&
-            (asked?.key === undefined || (tinyAndClear(task.work.triage) && standingKey(standing) !== 'none-unseen')),
-        },
-      );
-    } catch (error) {
-      this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} was not reviewed: ${said(error)}`);
-    }
-  }
-
-  /** The same for what a source of `board.course` holds back: its own words, once per hold. A task that is not at work is held by nothing. */
-  private async stillHeld(ferret: string, task: Task, wakes: boolean): Promise<boolean> {
-    if (task.work.stage !== 'work' || this.ports.course === undefined || this.ports.tell === undefined) return false;
-    const hold = await this.ports.course
-      .hold(task)
-      .catch(() => ({ why: courseUnreadWords(task.id), asksOwner: undefined, key: undefined }));
-    if (hold === undefined) return false;
-    await this.ports.tell(
-      task.owner === ferret ? ferret : task.owner,
-      `${ferret}'s done leaves ${formatTaskRef(task)} at work: ${hold.why}`,
-      `held-done-${task.id}-${new Bun.CryptoHasher('sha256')
-        .update(`${hold.key ?? ''}\n${hold.why}`)
-        .digest('hex')
-        .slice(0, 16)}`,
-      { task: task.id, start: wakes && hold.asksOwner !== true },
-    );
-    return true;
   }
 
   /** The repository's board for a session on the Unfiled board; `null` when it stays where it is. */

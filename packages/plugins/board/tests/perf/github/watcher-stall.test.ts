@@ -1,5 +1,4 @@
 import { afterEach, describe, it } from 'bun:test';
-import {} from '../../support/board.ts';
 import should from 'should';
 import { BoardService, type PrBatch } from '../../../daemon/lib/board/index.ts';
 import {
@@ -89,7 +88,7 @@ afterEach(async () => {
   for (const rig of rigs.splice(0)) await rig.dispose();
 });
 const rigged = async (): Promise<BoardDbRig> => {
-  const rig = await boardDbRig();
+  const rig = await boardDbRig(undefined, { realTime: true });
   rigs.push(rig);
   return rig;
 };
@@ -143,7 +142,7 @@ describe('the watcher tick on a 3,600-card board', () => {
       sessions: { cwdOf: async () => null },
       projects,
       transcripts: { tail: async () => ({ kind: 'unresolved' }) },
-      nudges: { send: async () => undefined },
+      pulls: { followed: async () => [], owe: async () => undefined, look: async () => undefined },
       clock: { now, random: () => 0.5, yieldToLoop },
       diagnostics,
       unfiled: new UnfiledRefiler({

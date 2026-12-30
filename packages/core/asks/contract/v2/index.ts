@@ -19,6 +19,7 @@ export * from './page.ts';
 export * from './item-page.ts';
 export * from './item-talk.ts';
 export * from './item-words.ts';
+export * from './open-beside.ts';
 export * from './links.ts';
 export * from './receipts.ts';
 export * from './right-questions.ts';
@@ -34,6 +35,8 @@ export * from './changes.ts';
 export * from './topics.ts';
 export * from './topic-cards.ts';
 export * from './topic-close.ts';
+export * from './topic-join.ts';
+export * from './item-join.ts';
 export * from './topic-groups.ts';
 export * from './topic-read.ts';
 export * from './questions.ts';
@@ -48,6 +51,16 @@ export { ANSWER_ON_ITEM, parseAgendaMessage } from '../snapshot/agenda-message.t
 export * from './commit-press.ts';
 export * from './delivery.ts';
 export * from './delivery-text.ts';
+export * from './reply-told.ts';
+export * from './reply-item.ts';
+export {
+  type AddedPart,
+  type AskedPart,
+  cutAddedPart,
+  FILE_LIST_HEADING,
+  splitFileList,
+  withoutOurParts,
+} from './reply-part.ts';
 export * from './document.ts';
 
 /**
@@ -94,6 +107,7 @@ export {
   REQUEST_PUSH_KIND,
   REQUEST_PUSH_TITLE,
   requestBuzzWords,
+  ringsAsNotice,
   type BuzzWords,
 } from './buzz-words.ts';
 export { AGENDA_PUSH_TITLE_LENGTH, AgendaIdSchema, MAX_AGENDA_SUBJECT_LENGTH } from '../snapshot/agenda.ts';
@@ -127,6 +141,7 @@ export {
   hungThingOf,
   nothingPressed,
   PRESS_FIRST,
+  shownNoMore,
   WORDS_FIRST,
 } from './hung.ts';
 export {

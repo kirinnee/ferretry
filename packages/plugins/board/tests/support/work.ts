@@ -19,6 +19,7 @@ import {
   type TopicFields,
 } from '../../daemon/lib/work/spec-service.ts';
 import { ProveService } from '../../daemon/lib/work/prove-service.ts';
+import type { SeenNow } from '../../daemon/lib/work/seen-words.ts';
 import { RoundOutcomeService } from '../../daemon/lib/work/round-outcome-service.ts';
 import { AnswerService } from '../../daemon/lib/work/answer-service.ts';
 import { type WorkPorts, WorkService } from '../../daemon/lib/work/stage-service.ts';
@@ -60,12 +61,18 @@ export const workWorld = (
     readonly autonomyFails?: string;
     /** Reading which agenda is the open yes fails (Asks is down). */
     readonly openFails?: string;
+    /** Where the owner sees the open question about a plan; absent: it stands alone. */
+    readonly seen?: SeenNow;
     /** The first withdrawal of an ask is lost (the process ended after the write, before its follow-up). */
     readonly firstWithdrawalLost?: boolean;
     /** The build has topics: a task with none is put on its project's ONE standing approvals topic. */
     readonly standingTopics?: boolean | 'throws' | 'raced';
     /** Topics are switched off on this machine. */
     readonly topicsOff?: true;
+    /** Ending the question about a topic's word fails (Asks is down at that moment). */
+    readonly autonomyWithdrawFails?: true;
+    /** Topics that were joined into another (by topic id): the id the number leads to. */
+    readonly endsAt?: Readonly<Record<string, string>>;
     /** What a pause does (E6's hook); absent: none. */
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
     /** Told when a task a helper holds under his ask could not start after the triage (the holder and why). */
@@ -76,6 +83,8 @@ export const workWorld = (
     readonly loopsOn?: boolean;
     /** The GitHub repository of the task's project when rounds are in use (default one); `null`: the project names none. */
     readonly repository?: string | null;
+    /** Whether a task that was joined into this one brought the word along that its plans are asked about; absent: none did. */
+    readonly joinedAsks?: SpecEffects['joinedAsks'];
     /** What is asked before a move is written (the wiring's `beforeMove`); absent: nothing. */
     readonly beforeMove?: ConstructorParameters<typeof WorkService>[3];
     /** His "Build it" that is the yes to a plan already; absent: nobody looks for one. */
@@ -180,6 +189,8 @@ export const workWorld = (
     raised: async entry => everRaised.has(entry),
     open: async entry => {
       if (options.openFails !== undefined) throw new Error(options.openFails);
+      if (raised.autonomy.some(each => `autonomy:${each.topic.id}` === entry))
+        return raised.withdrawn.includes(entry) ? undefined : 'A77';
       const found = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u.exec(entry);
       const draft = raised.approvals.findLast(
         each => each.task.id === found?.[1] && String(each.version) === found?.[2],
@@ -189,6 +200,7 @@ export const workWorld = (
         ? undefined
         : `A${String(raised.approvals.indexOf(draft) + 1)}`;
     },
+    seen: async entry => ((await asks.open(entry)) === undefined ? undefined : options.seen),
     last: async entry => {
       const id = await asks.open(entry);
       if (id !== undefined) return { id, state: 'open' };
@@ -200,15 +212,21 @@ export const workWorld = (
       const reason = raised.closed.findLast(each => each.entry === entry)?.reason;
       return { id: `A${String(at + 1)}`, state: reason === 'changes-asked' || reason === 'not-now' ? 'no' : 'over' };
     },
-    takeBack: async entry => {
+    takeBack: async (entry, note, reason) => {
       if (options.answeringNow === true) return 'busy';
       const id = await asks.open(entry);
+      if (reason !== undefined && id !== undefined) {
+        raised.withdrawn.push(entry);
+        raised.closed.push({ entry, reason, note });
+        return { id };
+      }
       const draft = id === undefined ? undefined : raised.approvals[Number(id.slice(1)) - 1];
       if (id === undefined || draft === undefined) return undefined;
       takenBack.add(draft);
       return { id };
     },
     withdraw: async (entry, reason, note) => {
+      if (options.autonomyWithdrawFails === true && entry.startsWith('autonomy:')) throw new Error('asks is down');
       if (options.firstWithdrawalLost === true && !lost) {
         lost = true;
         throw new Error('the process ended before the follow-up');
@@ -220,7 +238,12 @@ export const workWorld = (
   const standingMade: string[] = [];
   const topics: SpecTopics = {
     off: () => options.topicsOff === true,
+    saidOn: async topic => options.topics?.[topic.id]?.autonomy,
     fieldsOf: async topic => (options.topicsOff === true ? undefined : options.topics?.[topic.id]),
+    endOf: async topic => {
+      const end = options.endsAt?.[topic.id];
+      return end === undefined ? topic : { ...topic, id: end };
+    },
     // A build with standing topics makes ONE per project and hands the same one back.
     standing: async project => {
       if (options.standingTopics === 'throws') throw new Error('asks is down');
@@ -248,6 +271,7 @@ export const workWorld = (
         }
       : {}),
     ...(options.hisPress === undefined ? {} : { hisPress: options.hisPress }),
+    ...(options.joinedAsks === undefined ? {} : { joinedAsks: options.joinedAsks }),
     ...(options.designUnsettled === undefined ? {} : { designUnsettled: options.designUnsettled }),
   });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.

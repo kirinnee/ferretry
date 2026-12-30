@@ -177,6 +177,16 @@ describe('FileConversationDescriber.preview', () => {
     expect(preview?.messages.map(message => message.text)).toEqual(['Fix the cart total', 'Now ship it']);
   });
 
+  test('masks each message as written before it makes the line, when it is handed the vault’s scrub', async () => {
+    const files = new FakeFiles({ [FILE]: transcript });
+    const scrubbing = async <T>(work: (scrub: (text: string) => string) => T): Promise<T> =>
+      work(text => text.replaceAll('cart', 'basket'));
+
+    const preview = await new FileConversationDescriber(files, parsers).preview(candidate(), undefined, scrubbing);
+
+    expect(preview?.messages.map(message => message.text)).toEqual(['Fix the basket total', 'Now ship it']);
+  });
+
   test("takes a Codex conversation's id from its own record, not from the file's name", async () => {
     const source = '/host/codex/sessions/2026/10/10/rollout-x.jsonl';
     const files = new FakeFiles({ [source]: [codexMeta, codexUser('Plan the offsite')].join('\n') });

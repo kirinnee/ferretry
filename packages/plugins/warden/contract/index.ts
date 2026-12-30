@@ -10,3 +10,4 @@ export * from './dialog-rules.ts';
 export * from './decision.ts';
 export * from './decision-config.ts';
 export * from './stops.ts';
+export * from './setup-answer.ts';

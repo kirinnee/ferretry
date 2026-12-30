@@ -33,7 +33,7 @@ describe('the word of whoever keeps a ferret’s work', () => {
 
     should(await wordOfRules(ports, F1, 'prompt')).equal('note of one\nnote of two');
     should(await wordOfRules(ports, F1, 'hand-over')).equal('no, says one');
-    should(asked).eql(['note f1', 'note f1', 'hand-over f1']);
+    should(asked).eql(['note f1', 'note f1', 'hand-over f1', 'hand-over f1']);
     should(warned).eql([]);
   });
 
@@ -49,6 +49,20 @@ describe('the word of whoever keeps a ferret’s work', () => {
     const { ports, warned } = ask([{ handOver: broken }]);
     should(await wordOfRules(ports, F1, 'hand-over')).equal(undefined);
     should(warned).eql(['a work rule could not answer f1 (hand-over): TypeError']);
+  });
+
+  it('should wait for all of them at once: two slow ones cost one wait', async () => {
+    const order: string[] = [];
+    const slow = (name: string) => ({
+      note: async () => {
+        order.push(`asked ${name}`);
+        await Bun.sleep(1);
+        order.push(`said ${name}`);
+        return name;
+      },
+    });
+    should(await wordOfRules(ask([slow('one'), slow('two')]).ports, F1, 'prompt')).equal('one\ntwo');
+    should(order.slice(0, 2)).eql(['asked one', 'asked two']);
   });
 
   it('should let the ferret go on when a rule is late, inside the time a harness waits for the daemon', async () => {

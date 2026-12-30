@@ -36,7 +36,7 @@ import {
   useHeadCovered,
   usePageCovered,
 } from '@ferretry/app';
-import type { LiveActivityFeed } from '@ferretry/app';
+import { isCommandWords, type LiveActivityFeed } from '@ferretry/app';
 import { cn, useEnterPause } from '@ferretry/app/ui';
 import {
   FERRETS_FILE_OPEN_HOOK,
@@ -53,27 +53,17 @@ import {
   type ConversationRestingProps,
   CONVERSATION_COMPOSER_SLOT,
   type ComposerAccount,
+  type ConversationItemAtBox,
 } from '../../contract/index.ts';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AttachmentGalleryProvider } from '../composer/attachment-gallery.tsx';
-import { composerApi } from '../composer/composer-api.ts';
+import { type ComposerApi, composerApi } from '../composer/composer-api.ts';
 import type { FormFields } from '../composer/app-draft-note.tsx';
-import { Composer, type ComposerSent } from '../composer/composer.tsx';
+import { Composer } from '../composer/composer.tsx';
 import { useComposerPreferences } from '../composer/use-composer-preferences.ts';
-import { useWordsWait } from '../composer/item-sign.tsx';
-import { daemonConnection, daemonFerretKey, daemonFerretScope, withReferencePrefix } from '../composer/seam.ts';
-import { BoxToLine } from './box-to.tsx';
-import { itemBoxKey, offerItemPlace, setBoxTo, useItemBox } from './item-box.ts';
+import { type AboutItem, clientAbout, daemonConnection } from '../composer/seam.ts';
+import { itemBoxKey, offerItemPlace, useItemBox } from './item-box.ts';
 import {
   type PendingQuestion,
   type QuestionAnswerApi,
@@ -111,27 +101,25 @@ import { useChatScrollbarGutter } from './use-chat-scrollbar-gutter.ts';
 import { hideWaiting } from './waiting-fold.ts';
 import { McpAppMountScope } from '../render/mcp-app-mount.tsx';
 import { useMcpAppScope } from './mcp-app-scope.ts';
-import { AboutAskChip } from './about-ask-chip.tsx';
 import { EndedUnderAsk, type FerretRest } from './ended-under-ask.tsx';
 import { NotSentNotice } from './not-sent-notice.tsx';
 import { NotStartedNotice } from './not-started-notice.tsx';
 import { DockWorkPlace } from './dock-work-place.tsx';
-import { plainUnderAsk } from './plain-under-ask.ts';
 import { LazyNoticeHost } from '../lazy-notice-host.tsx';
 import { useChatRequests } from './chat-requests-view.tsx';
 
 /**
  * The ask this conversation is drawn under (Agenda's `agenda.conversation` slot): what the owner types here is a reply
  * to THAT item, so the composer keeps the item's own draft (never the ferret's chat box), the message carries its
- * reference (`!A3 …`, delivered as `[re !A3 …]`), and the host hears once a message about it was accepted.
+ * whole item (`aboutItemText`), and the host hears once a message about it was accepted.
  */
 export interface AskReply {
   /** The item the reply is about (`A3`). */
   readonly id: string;
-  /** What the item is about: the chip on the message box names it. */
+  /** What the item is about: a screen reader hears it with the message box. */
   readonly topic?: string | undefined;
-  /** A message typed under the item was accepted. */
-  readonly onReplied?: ((sent: ComposerSent) => void) | undefined;
+  /** A message typed under the item stands in the chat. */
+  readonly onReplied?: (() => void) | undefined;
   /** The words of a reply that was taken back: they go in the box once. */
   readonly restore?: string | undefined;
   readonly onRestored?: (() => void) | undefined;
@@ -144,12 +132,16 @@ export interface AskReply {
   readonly formChanges?: number | undefined;
   /** What the item's own fields hold ({@link FormFields}): the arrow sends them with the words, also with an empty box. */
   readonly fields?: FormFields | undefined;
+  /** What the empty box says in grey while its Send answers the item, in place of its own line. */
+  readonly says?: string | undefined;
   /** Told whether the box can take words now, at first and on every change. */
   readonly onUsable?: ((usable: boolean) => void) | undefined;
   /** Told the words in the box, at first and on every change. */
   readonly onDraft?: ((words: string) => void) | undefined;
-  /** Bumped when a part of the ask is asked about: the chip is back, so the question names the ask. */
-  readonly asked?: number | undefined;
+  /** The item as it stands on the screen: a message typed under it carries all of it to the ferret. */
+  readonly about?: AboutItem | undefined;
+  /** The most letters the answer of Send holds: longer words go as a message about the item. */
+  readonly most?: number | undefined;
   /**
    * Who gets an answer pressed on the item, for the line over the box of a ferret that has ended: this ferret (which starts it again when it has ended) or the
    * plugin that raised the item. Absent: it has no button to press.
@@ -161,15 +153,6 @@ export interface AskReply {
   readonly tasks?: readonly string[] | undefined;
   /** The item is the yes to the plan of its one task: what starts its ended ferret again is said by the plugin that takes the yes, in that same place. */
   readonly yes?: true | undefined;
-  /** The box stands at the foot of its ferret's own chat, in the place of the chat's box (`item-box.ts`). Absent: under the item, as a box of its own. */
-  readonly oneBox?:
-    | {
-        /** The words go to the chat now: this box is out of sight, with what stands in it. */
-        readonly away: boolean;
-        readonly toChat: () => void;
-        readonly toItem: () => void;
-      }
-    | undefined;
 }
 
 export interface SessionChatPageProps {
@@ -381,61 +364,59 @@ export function SessionChatPage({
   const askId = ask?.id;
   // Under an overlay (an agenda item over this chat) the chat's own box goes on living, but out of reach: no focus, no Tab, no shortcut.
   // Never taken out of the tree, which would end its call and drop its uploads. What runs in it is shown over the item (usePageStripPlace).
-  // An item of THIS ferret has its box in the same place (`item-box.ts`); while the words go to the chat, this one stands there and is in reach.
-  const oneBox = ask?.oneBox;
+  // An item of THIS ferret has its box in the same place (`item-box.ts`): while one stands there, this one is out of reach with what waits in it.
   const lends = askId === undefined && !embedded && session.movedTo === undefined;
   const boxKey = itemBoxKey(daemonId, ferretId);
   const itemBox = useItemBox(boxKey);
-  const overItem = lends && itemBox.item !== undefined ? itemBox.item : undefined;
-  const itemInBox = overItem !== undefined && itemBox.to === 'item';
+  const overItem = lends && itemBox.item !== undefined;
   const itemPlace = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const place = itemPlace.current;
     return lends && place !== null ? offerItemPlace(boxKey, place) : undefined;
   }, [lends, boxKey]);
-  /** Something unsent waits in the other of the two boxes: the item's, seen from the chat's, or the chat's own, seen from the item's. */
-  const otherWaits = useWordsWait(
-    daemonFerretKey(daemonFerretScope(daemonConnection(daemonId), ferretId, overItem?.id)),
-  );
-  const covered = usePageCovered() && (overItem === undefined || itemInBox);
+  const covered = usePageCovered();
   const headCovered = useHeadCovered();
   const pauseEnter = useEnterPause(covered ? 'under' : 'front', false);
-  const askReplied = ask?.onReplied;
   const answerForm = ask?.answerForm;
-  // The chip on the box says a message is about the item; taken off, the next message is plain chat, and the chip is back after it.
-  const chipKey = `${daemonId}/${ferretId}/${askId ?? ''}`;
-  const isPlain = () => plainUnderAsk.has(chipKey);
-  const plain = useSyncExternalStore(plainUnderAsk.subscribe, isPlain, isPlain);
-  // In the one box a plain message is written with "To: the chat"; the item's words are always about the item.
-  const aboutAsk = askId !== undefined && (oneBox !== undefined || !plain);
-  const setAboutAsk = useCallback((about: boolean) => plainUnderAsk.set(chipKey, !about), [chipKey]);
-  const partAsked = ask?.asked ?? 0;
-  // A part was asked about: the question names the ask, so a chip that was taken off is back.
-  useEffect(() => {
-    if (partAsked > 0) setAboutAsk(true);
-  }, [partAsked, setAboutAsk]);
-  // At the PRESS, not the receipt: a second message sent before the first one landed names the item again.
-  const onSending = useCallback(() => setAboutAsk(true), [setAboutAsk]);
-  // A plain message that did not go comes back into the box as a plain one: never under the chip, where Send may be an answer. Each press
-  // keeps the callback of ITS render, so two messages on their way never mix up which one was plain.
-  const onSendFailed = useCallback(() => {
-    if (plain) setAboutAsk(false);
-  }, [plain, setAboutAsk]);
-  const forForm = answerForm !== undefined && aboutAsk;
-  const onSent = useCallback(
-    (sent?: ComposerSent) => {
-      setPinSignal(signal => signal + 1);
-      onRefresh?.();
-      // Only a message gets here: an answer goes through `onFormSend`, and the Inbox is told nothing of it.
-      if (sent !== undefined) askReplied?.(sent);
-    },
-    [onRefresh, askReplied],
-  );
-  // The ask's reply carries its reference; the ferret's own chat box has none, and keeps the composer's default calls.
+  // ONE BOX, ONE ARROW (the owner, 2026-12-29): with an item in sight, over the chat or as its answers right above this box, what is typed is a
+  // reply to it; with none it is a plain message. Closing the item is the way to write about something else.
+  const [atBox, setAtBox] = useState<ConversationItemAtBox>();
+  const besideBox = askId === undefined ? atBox : undefined;
+  // As it stands at the press: read then, so the box keeps one way of sending while the item is read anew.
+  const aboutItem = useRef(ask?.about);
+  aboutItem.current = ask?.about;
+  const sendForm = answerForm ?? besideBox?.send;
+  const plainApi = useMemo(() => composerApi(client), [client]);
+  const onSent = useCallback(() => {
+    setPinSignal(signal => signal + 1);
+    onRefresh?.();
+  }, [onRefresh]);
+  // A reply that is no answer is a message that carries the whole item; a plain message keeps the composer's default calls.
   const askApi = useMemo(
-    () => (askId === undefined ? undefined : withReferencePrefix(composerApi(client), () => (aboutAsk ? [askId] : []))),
-    [client, askId, aboutAsk],
+    () =>
+      askId === undefined
+        ? undefined
+        : clientAbout(
+            plainApi,
+            () => [askId],
+            () => aboutItem.current,
+          ),
+    [plainApi, askId],
   );
+  /** What is no answer under the item in sight goes as a message: a command to the agent itself (from the chat's own box), a text too long for an answer with the item. */
+  const formLeaves = (words: string): ComposerApi | undefined => {
+    const typed = words.trim();
+    if (besideBox === undefined) return ask?.most !== undefined && typed.length > ask.most ? askApi : undefined;
+    if (isCommandWords(typed)) return plainApi;
+    const { longer } = besideBox;
+    return longer === undefined || typed.length <= longer.than
+      ? undefined
+      : clientAbout(
+          plainApi,
+          () => [longer.item.id],
+          () => ({ item: longer.item }),
+        );
+  };
   // LIVE is not WORKING. `running` means the agent's terminal is up; whose turn it is comes from the daemon's turn
   // watcher (`state.turnState`, read through `session-activity.ts`). The pane is Terminals' to read, and the line says
   // what the harness itself says on it, so the page reads one visible frame through Terminals' snapshot route while the
@@ -678,7 +659,7 @@ export function SessionChatPage({
       {/* Under an open ask only the composer is drawn: the ask IS the reader's view of the conversation, and its X leads to the whole one. */}
       {askId !== undefined ? null : (
         // Behind an open item the messages are not in reach either: Tab goes from the item to the box below it.
-        <div className="fy-chat-log" inert={overItem !== undefined}>
+        <div className="fy-chat-log" inert={overItem}>
           <div className="fy-chat-log__messages" data-chat-messages="" ref={messagesRef}>
             <McpAppMountScope.Provider value={mcpApps}>
               <QuestionPickContext.Provider value={lentPick}>
@@ -707,7 +688,7 @@ export function SessionChatPage({
       <PageCoveredProvider value={covered}>
         <div
           className="fy-chat-input"
-          {...(lends ? { 'data-chat-foot': itemInBox ? 'away' : 'here' } : {})}
+          {...(lends ? { 'data-chat-foot': overItem ? 'away' : 'here' } : {})}
           data-safe-bottom=""
           data-session-input=""
           inert={covered}
@@ -719,7 +700,9 @@ export function SessionChatPage({
             {/* What the ferret is stopped on (Claude Code's permission and dialog cards): drawn by their plugin, above the composer. */}
             <PanelSlot
               daemon={daemonId}
-              props={askId === undefined ? { ...aboveComposer } : { ...aboveComposer, item: askId }}
+              props={
+                askId === undefined ? { ...aboveComposer, itemAtBox: setAtBox } : { ...aboveComposer, item: askId }
+              }
               slot={CONVERSATION_ABOVE_COMPOSER_SLOT}
               quietWhenOff
               subject={ferretId}
@@ -795,7 +778,7 @@ export function SessionChatPage({
                   <EndedUnderAsk
                     name={agentName}
                     rest={restUnderAsk}
-                    sendStarts={!(forForm && ask?.answersGoTo === 'plugin') && !yesSaysIt}
+                    sendStarts={!(answerForm !== undefined && ask?.answersGoTo === 'plugin') && !yesSaysIt}
                     why={session.notStarted?.why}
                   />
                 )}
@@ -808,28 +791,10 @@ export function SessionChatPage({
                     subject={ferretId}
                   />
                 )}
-                {oneBox !== undefined ? (
-                  <BoxToLine
-                    closed={ask?.closed === true}
-                    onSwitch={oneBox.toChat}
-                    to="item"
-                    topic={ask?.topic ?? `^${askId ?? ''}`}
-                    waits={otherWaits}
-                  />
-                ) : askId !== undefined ? (
-                  <AboutAskChip about={aboutAsk} onChange={setAboutAsk} topic={ask?.topic ?? `^${askId}`} />
-                ) : overItem === undefined ? null : (
-                  <BoxToLine
-                    onSwitch={() => setBoxTo(boxKey, 'item')}
-                    to="chat"
-                    topic={overItem.topic}
-                    waits={otherWaits}
-                  />
-                )}
                 {/* THE DOCK'S WORK PLACE: over the box, under every notice; an item's box draws none (the item's page owns what stands over it). */}
                 {askId === undefined ? (
                   // The answers of the item that stands open over the chat are the item's own, right above this box.
-                  <DockWorkPlace answers={overItem === undefined}>
+                  <DockWorkPlace answers={!overItem}>
                     {busy && !compacting ? (
                       <LiveActivityLine
                         activity={pane.activity}
@@ -858,10 +823,11 @@ export function SessionChatPage({
                         ? { harness: session.config.harness }
                         : { harness: { unreadable: session.config.harness } })}
                     {...(askId === undefined ? {} : { draftSlot: askId })}
-                    {...(forForm
+                    {...(sendForm !== undefined
                       ? {
-                          // A form card's Send answers THE FORM, from the press itself: never a chat message, never the outbox.
-                          onFormSend: answerForm,
+                          // An item's Send answers IT, from the press itself: never a chat message, never the outbox.
+                          onFormSend: sendForm,
+                          formLeaves,
                           ...(ask?.fields === undefined ? {} : { formFields: ask.fields }),
                           ...(ask?.formChanges === undefined ? {} : { clearErrorOn: ask.formChanges }),
                         }
@@ -870,26 +836,32 @@ export function SessionChatPage({
                     {...(ask?.onRestored === undefined ? {} : { onRestored: ask.onRestored })}
                     // Said in the shut box itself, so nothing moves when the first read answers.
                     {...(undecided ? { placeholder: 'Opening this ferret…' } : {})}
-                    // Under an item the box says what its words are: the answer of this item, or (the item taken off) a message to the ferret.
+                    // Under an item the box says what its words are: a reply to this item, or, once it is closed, to the ferret.
                     {...(askId !== undefined && !undecided
-                      ? aboutAsk
-                        ? {
-                            placeholder:
-                              ask?.closed === true
-                                ? `Reply to ${agentName}…`
-                                : ask?.fields !== undefined && forForm
+                      ? {
+                          placeholder:
+                            ask?.closed === true
+                              ? `Reply to ${agentName}…`
+                              : ask?.says !== undefined && answerForm !== undefined
+                                ? ask.says
+                                : // Only where Send is awake with an empty box: with nothing ticked or filled in it asks for words.
+                                  ask?.fields !== undefined && ask.fields !== 'empty' && answerForm !== undefined
                                   ? 'Add words, or just send'
                                   : ask?.answersGoTo === undefined
                                     ? 'Answer this item'
                                     : 'Or say what you want instead',
-                            answering: ask?.topic ?? 'this item',
-                          }
-                        : { placeholder: `Reply to ${agentName}…` }
-                      : {})}
-                    {...(oneBox === undefined ? {} : { outOfSight: oneBox.away, onWanted: oneBox.toItem })}
-                    {...(askId === undefined ? {} : { onSending, onSendFailed })}
+                          answering: ask?.topic ?? 'this item',
+                        }
+                      : besideBox === undefined || undecided
+                        ? {}
+                        : {
+                            placeholder: besideBox.says ?? 'Or say what you want instead',
+                            answering: besideBox.title,
+                          })}
                     {...(ask?.onDraft === undefined ? {} : { onDraftChange: ask.onDraft })}
                     onSent={onSent}
+                    // Only a message gets here: an answer goes through `onFormSend`, and the Inbox is told nothing of it.
+                    {...(ask?.onReplied === undefined ? {} : { onInChat: ask.onReplied })}
                   />,
                 )}
               </>
@@ -900,9 +872,9 @@ export function SessionChatPage({
       {lends ? (
         <div
           className="fy-item-box"
-          data-chat-foot={itemInBox ? 'here' : 'away'}
-          {...(overItem === undefined ? {} : { 'data-ask-reply': '' })}
-          inert={!itemInBox}
+          data-chat-foot={overItem ? 'here' : 'away'}
+          {...(overItem ? { 'data-ask-reply': '' } : {})}
+          inert={!overItem}
           ref={itemPlace}
         />
       ) : null}

@@ -6,18 +6,18 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   1. Split it into its wishes: every order, question, thing to remember.
   2. Read everything open: `fy agenda all`; in full what a wish may touch (`fy agenda show <id> --yaml`).
   3. Place every wish where it belongs, else new. Unclear, and the difference matters: an item that asks.
-  4. What you do not finish in this reply is written down in their exact words, on an item if it has no better place. What they order to hold from now on ("Always use metric.") is a rule: `fy agenda rule add "<their whole sentence>"`; a newer one: `fy agenda rule replace R2 "<it>"`. What you learn from a correction is a lesson.
-- **Every such message ends on an item.** It belongs to an open one: rewrite that one, never a second "noted" item beside it. Else a `got-it`: small answers to one message share ONE. Only "thanks" or "ok" gets none.
+  4. What you do not finish in this reply is written down in their exact words, on an item if it has no better place. What they order to hold from now on ("Always use metric.") is a rule: `fy agenda rule add - <<'EOF'`, their whole sentence, `EOF`; a newer one: `fy agenda rule replace R2 -` likewise. What you learn from a correction is a lesson.
+- **Every such message ends on an item.** It belongs to an open one: rewrite that one. Else a `got-it`: small answers to one message share ONE. Only "thanks" or "ok" gets none.
 - **Two answers that serve them better TOGETHER, in one look, are ONE item** ("How fast is A?", later "and B?"), in a table. The same subject, or an "and", is no reason.
 - **An answer starts with their exact words:** `> <question>`, an empty line, the answer. One quote per question, also in a reply on an item and in `tabs`.
-- **Before you end the turn:** `fy agenda all`, read every item: is every answer on one?
+- **Before you end the turn:** `fy agenda all`, read every item: is every answer on one, and no two for one thing?
 - **Decide yourself what you can**, go on, and name your choice in the answer: never disturb them for it, nor with progress. Ask what only they can decide: a big idea of theirs, money, a limit they set, anything hard to undo. Wait with that part only.
 - "Can it do X?", and X would be work: ONE `choice`: the answer, what you would build, "Build it" or "No". Build nothing before.
 - Only the owner answers an item; in a text it is `^A3`, also where a rule says `!A3`.
 
 ### Items
 
-- One thing, one item (dependent things: one `form`): before a new one, close or join what is settled (a Got it they have not pressed is not). New, in one command:
+- One thing, one item (dependent things: one `form`): before a new one, close or join what is settled (a Got it they have not pressed is not). Two for one thing: all of it into the older (`put`), then `fy agenda dismiss <other> --note "now in ^A3"`. New, in one command:
   ```text
   fy agenda add --file - <<'E'
   type: got-it

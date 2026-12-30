@@ -104,3 +104,13 @@
 # deleted-agent-leaves-its-home (what a deletion takes and what it leaves): the whole file alone on a test server, the mean of two runs (18.2 and 17.9 s; Dec 29): one real
 # daemon, two restarts, so not a sit-heavy file. The first GitHub round replaces it.
 18.0	packages/plugins/runtimes/tests/sit/deleted-agent-leaves-its-home.sit.test.ts
+30.0	packages/plugins/codex/tests/sit/model-list.test.ts
+# move-before-the-limit (a ferret leaves its login before the limit, at rest and at work): each the whole file alone on a loaded test server, one real daemon each, no restart
+# (Claude: two of its three rows, Dec 30). The third row and the whole Codex file are walked every night only (config/full-tests.txt; about 120 s and 280 s): in a round the Codex file starts nothing. The first GitHub round replaces them.
+85.0	packages/plugins/runtimes/tests/sit/move-before-the-limit-claude.sit.test.ts
+0.1	packages/plugins/runtimes/tests/sit/move-before-the-limit-codex.sit.test.ts
+# move-at-the-limit: one run on a test server (65.4 s; Dec 30), 35 s of it the start of a real daemon with two logins. The first GitHub round
+# replaces it.
+65.0	packages/plugins/runtimes/tests/sit/move-at-the-limit.sit.test.ts
+# limit-question: one run on a test server (42.3 s; Dec 30), most of it the start of a real daemon with two logins. The first GitHub round replaces it.
+42.3	packages/plugins/runtimes/tests/sit/limit-question.sit.test.ts

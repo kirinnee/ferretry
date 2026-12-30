@@ -12,12 +12,15 @@ import { importPasskeyProofExemption } from './import-passkey-proof-exemption.ts
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
 import { mergeGrantStoresExemption } from './merge-grant-stores-exemption.ts';
+import { ownerWordsDoorsExemption } from './owner-words-doors-exemption.ts';
 import { secureCopyOriginExemption } from './secure-copy-origin-exemption.ts';
 import { modelSwitchOwnerPathExemption } from './model-switch-owner-path-exemption.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { registryRunInstalledExemption } from './registry-run-installed-exemption.ts';
+import { wardenSettingsRouteExemption } from './warden-settings-route-exemption.ts';
 import { registryRunPublishExemption } from './registry-run-publish-exemption.ts';
 import { registryRunNpmExemption } from './registry-run-npm-exemption.ts';
+import { standingWakeExemption } from './standing-wake-exemption.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { tailBrokenIdExemption } from './tail-broken-id-exemption.ts';
 import { tailFenceExemption } from './tail-fence-exemption.ts';
@@ -27,6 +30,8 @@ import { wardenWorktreeTrashExemption } from './warden-worktree-trash-exemption.
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
 import { packStartPrinterExemption } from './pack-start-printer-exemption.ts';
 import { queuedLaunchExemption } from './queued-launch-exemption.ts';
+import { dddWithUlExemption } from './ddd-with-ul-exemption.ts';
+import { loginsRealAsksExemption } from './logins-real-asks-exemption.ts';
 import { ulRealAsksExemption } from './ul-real-asks-exemption.ts';
 import { usageArchivedExemption } from './usage-archived-exemption.ts';
 import { valueWindowExemption } from './value-window-exemption.ts';
@@ -315,9 +320,17 @@ const ROWS: readonly Row[] = [
       '@ferretry/plugin-lessons',
       '@ferretry/plugin-shells',
       '@ferretry/plugin-voice',
-      '@ferretry/plugin-warden',
     ].includes(toPkg.name) &&
     (to === 'app' || to === 'tests'),
+
+  // An answer on an agenda item stands in the chat from the press on: that no draw is without it, or has it twice, is only true of the two REAL
+  // halves together (Agenda's outbox and the chat's join). One named test file of Conversation may reach that outbox.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-conversation' &&
+    inside(edge) === 'tests/unit/app/chat/chat-screen.test.tsx' &&
+    toPkg.name === '@ferretry/plugin-agenda' &&
+    to === 'app',
 
   // THIRD EXEMPTION: Gate's loosening judge decides what a remote device's import may put into effect, and the proof that one
   // import is ONE act on one passkey (C59 O5-10b) needs that judge over the REAL halves that write (Runtimes, Claude Code).
@@ -450,6 +463,7 @@ const ROWS: readonly Row[] = [
 
   // The exemptions named in their own files, each with its own reason.
   ({ edge }) => registryRunInstalledExemption(edge), // Exact registry proof seam
+  ({ edge }) => wardenSettingsRouteExemption(edge), // The Warden settings answer over a real daemon's route
   ({ edge }) => registryRunPublishExemption(edge), // Exact registry proof seam
   ({ edge }) => registryRunNpmExemption(edge), // Exact registry proof seam
   ({ edge }) => importPasskeyProofExemption(edge), // The exact-selection import passkey proof over real halves
@@ -466,6 +480,8 @@ const ROWS: readonly Row[] = [
   ({ edge }) => tailHostExemption(edge), // The Tail link's daemon end and the Tail host's own database, named in its own file
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half
   ({ edge }) => ulRealAsksExemption(edge), // UL's one integration file over the real Asks
+  ({ edge }) => loginsRealAsksExemption(edge), // Logins' one integration file over the real Asks: who raised the item and its key
+  ({ edge }) => dddWithUlExemption(edge), // ddd's one integration file with the real UL beside it
   ({ edge }) => wardenMoveApprovalExemption(edge), // One real Asks/Warden approval-race integration test
   ({ edge }) => wardenBootRecoveryExemption(edge), // Warden's boot handoff proof drives core's real boot job
   ({ edge }) => streamingRealRedactionExemption(edge), // Live replies' real-redaction test
@@ -476,8 +492,10 @@ const ROWS: readonly Row[] = [
   ({ edge }) => usageArchivedExemption(edge), // Insights keep an archived ferret: the real Ferrets archive beside the real Usage half
   ({ edge }) => packStartPrinterExemption(edge), // the Pack card reads what the real `fy new` printed
   ({ edge }) => queuedLaunchExemption(edge), // A restored queued start over the real required LaunchGate and Packs admission
+  ({ edge }) => ownerWordsDoorsExemption(edge), // One Board test walks every door that reads the owner's words, over the real Conversation reader and Asks rules
   ({ edge }) => heldWholeSaveExemption(edge), // A waiting config change is not released by a whole-text save: real route, admission, step-up and savers
   ({ edge }) => daemonOptionsExemption(edge), // The walks' compiled daemon has the engine options of a real one, from their one place
+  ({ edge }) => standingWakeExemption(edge), // The answer that wakes a ferret: Asks' real outbox and drainer over the real Mailbox
   ({ edge }) => wardenWorktreeTrashExemption(edge), // The hourly worktree cleanup's data-safety proof: Warden's feature over Tidy's verdict and Core's trash
 ];
 

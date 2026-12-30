@@ -28,11 +28,13 @@ import {
   type BoardEventsPage,
   type ClosedCountScope,
   type BoardChanges,
+  type DonePageCursor,
   type LanePageCursor,
   type LaneRef,
   type TaskPage,
   BoardError,
   type BoardStore,
+  type DroppedBy,
   type WriteGuard,
   type WriteOptions,
   type WriteStamp,
@@ -237,6 +239,13 @@ export class MemoryBoardStore implements BoardStore {
     return this.find(id);
   }
 
+  /** Who dropped each task, as the row beside the drop would say (the real store writes it with the drop); none unless a test says. */
+  readonly droppers = new Map<TaskId, DroppedBy>();
+
+  async droppedBy(id: TaskId): Promise<DroppedBy | undefined> {
+    return this.find(id)?.dropped === null ? undefined : this.droppers.get(id);
+  }
+
   async many(ids: readonly TaskId[]): Promise<readonly Task[]> {
     return ids.flatMap(id => this.find(id) ?? []);
   }
@@ -386,6 +395,27 @@ export class MemoryBoardStore implements BoardStore {
               (own.ordKey === after.ordKey && own.updatedAt === after.updatedAt && own.idk > after.idk)
             );
           });
+    const shown = rest.slice(0, page.limit);
+    const last = shown.at(-1);
+    return { cards: shown, next: rest.length > shown.length && last !== undefined ? key(last) : null };
+  }
+
+  async donePage(
+    project: BoardProjectId,
+    page: { readonly since: string; readonly limit: number; readonly after?: DonePageCursor },
+  ): Promise<TaskPage<DonePageCursor>> {
+    const { after } = page;
+    const key = (task: Task): DonePageCursor => ({ closedAt: MemoryBoardStore.touched(task), id: task.id });
+    const rest = [...this.cards.values()]
+      .filter(task => task.projectId === project && task.laneId === 'done' && task.dropped === null)
+      .filter(task => taskVisibility(task) === 'public' && key(task).closedAt >= page.since)
+      .sort((left, right) => key(right).closedAt.localeCompare(key(left).closedAt) || left.id.localeCompare(right.id))
+      .filter(
+        task =>
+          after === undefined ||
+          key(task).closedAt < after.closedAt ||
+          (key(task).closedAt === after.closedAt && task.id > after.id),
+      );
     const shown = rest.slice(0, page.limit);
     const last = shown.at(-1);
     return { cards: shown, next: rest.length > shown.length && last !== undefined ? key(last) : null };

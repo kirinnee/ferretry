@@ -126,6 +126,10 @@ export const standingOf = (
   return 'reader';
 };
 
+/** Who leads a task: its own ferret, a lead above that one or above who holds it, or a ferret nobody started that holds it. */
+export const leadsTask = async (standing: BoardStanding, helper: () => Promise<boolean>): Promise<boolean> =>
+  standing === 'assignee' ? !(await helper()) : ['owner', 'ancestor', 'assignee-lead'].includes(standing);
+
 /** Whether a standing admits an operation. */
 export const mayDo = (operation: BoardOperation, standing: BoardStanding): boolean =>
   OPERATION_STANDINGS[operation].includes(standing);
@@ -169,8 +173,6 @@ export const claimRefusalMessage = (task: Pick<Task, 'id' | 'owner' | 'assignee'
   if (caller.kind !== 'ferret')
     return `claim is a ferret's: ${ref} is taken with \`fy task assign ${task.id} <ferret>\``;
   if (caller.ferret === effectiveAssignee(task)) return `${ref} is already yours`;
-  if (caller.ferret === task.owner)
-    return `you own ${ref}: take it with \`fy task assign ${task.id} ${caller.ferret}\``;
   return `only a ferret below the ferret holding ${ref} may claim it (held by ${effectiveAssignee(task)}); a task held by a ferret outside your lineage is theirs: ask your lead`;
 };
 

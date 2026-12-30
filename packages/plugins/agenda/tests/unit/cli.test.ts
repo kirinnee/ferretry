@@ -154,3 +154,72 @@ describe('fy agenda clear: it says so when it cleared less than it listed', () =
     ).toHaveLength(0);
   });
 });
+
+describe('fy agenda merge', () => {
+  const joined = {
+    into: 'A3',
+    joined: ['A7'],
+    open: ['A9'],
+    already: [],
+    tabs: 1,
+    notes: ['A note.'],
+    undoUntil: '2027-01-28T06:00:00.000Z',
+  };
+
+  test('sends the items, the reason and --same to the item they go into, and says what closed, what stays and how to take it back', async () => {
+    const t = world({ 'POST /v1/agendas/:id/merge': joined });
+    expect(
+      await t.verb('agenda merge', { args: ['A7', '^A9'], options: { into: 'A3', why: 'one subject', same: true } }),
+    ).toBe(0);
+    const call = t.calls.find(each => each.route === 'POST /v1/agendas/:id/merge');
+    expect(call?.init).toMatchObject({
+      params: { id: 'A3' },
+      body: { from: ['A7', 'A9'], why: 'one subject', same: true },
+    });
+    expect(t.out.join('')).toBe(
+      [
+        '^A7 joined into ^A3',
+        '^A9 and ^A3 name each other now',
+        'A note.',
+        'take it back with: fy agenda merge --undo A7 (until Jan 27)',
+        'take it back with: fy agenda merge --undo A9 (until Jan 27)',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  test('--undo takes it back; a call that names nothing, or a topic, says what to write and asks nothing', async () => {
+    const t = world({ 'POST /v1/agendas/:id/unmerge': { undone: true, item: 'A7', from: 'A3', notes: [] } });
+    expect(await t.verb('agenda merge', { args: [], options: { undo: 'A7' } })).toBe(0);
+    expect(t.out.join('')).toContain('^A7 stands on its own again');
+    const wrong = world({});
+    expect(await wrong.verb('agenda merge', { args: [], options: { into: 'A3' } })).toBe(1);
+    expect(await wrong.verb('agenda merge', { args: ['T7'], options: { into: 'A3' } })).toBe(1);
+    expect(wrong.err.join('')).toContain('fy agenda merge A7 --into A3 --why');
+    expect(wrong.err.join('')).toContain('fy topic merge joins topics');
+    expect(wrong.calls).toEqual([]);
+  });
+
+  test('a call that finds everything joined says so, and an item without a number says what to write', async () => {
+    const t = world({
+      'POST /v1/agendas/:id/merge': { ...joined, joined: [], open: [], already: ['A7'], notes: [] },
+    });
+    expect(await t.verb('agenda merge', { args: ['A7'], options: { into: 'A3', why: 'x' } })).toBe(0);
+    expect(t.out.join('')).toBe('nothing to join: ^A7\n');
+    // A reason names the number itself: it is not said twice.
+    const tied = world({
+      'POST /v1/agendas/:id/merge': {
+        ...joined,
+        joined: [],
+        open: [],
+        already: ['A7'],
+        notes: ['^A7 is not answered yet'],
+      },
+    });
+    expect(await tied.verb('agenda merge', { args: ['A7'], options: { into: 'A3', why: 'x' } })).toBe(0);
+    expect(tied.out.join('')).toBe('nothing to join\n^A7 is not answered yet\n');
+    const wrong = world({});
+    expect(await wrong.verb('agenda merge', { args: ['A7'], options: {} })).toBe(1);
+    expect(wrong.err.join('')).toContain('name the items and where they go');
+  });
+});

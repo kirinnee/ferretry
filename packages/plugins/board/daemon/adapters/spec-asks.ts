@@ -19,8 +19,9 @@ import {
 import { deriveTaskTitle, NEW_WORK_TITLE } from '../lib/board/task-title.ts';
 import { DONE_BY_MERGE, MERGED_GREEN } from '../lib/work/loop-decisions.ts';
 import { planItemWords } from '../lib/work/plan-item.ts';
+import type { SeenNow } from '../lib/work/seen-words.ts';
 import { wholeName } from '../lib/work/whole-words.ts';
-import { boardKeyOf, leadOf } from './asks.ts';
+import { boardKeyOf, buildAskedOn, leadOf, type LeadsAbove, seenNow, seenOnItemOf } from './asks.ts';
 
 /** The options of the owner's yes to a spec. A reply names an option by its id, and these ids are the one spelling. */
 export { SPEC_APPROVE };
@@ -41,6 +42,8 @@ const NO_REASONS: ReadonlySet<string> = new Set(['changes-asked', 'not-now', 're
 
 /** Between an entry and the id of the item whose place the new one took: a raise key is used once, so the second item of one version has its own. */
 const AFTER = ':after-';
+/** Between a topic's question and its later round (asked again after a join of the topic was taken back): `:r2`, `:r3` … */
+const ROUND = ':r';
 
 /** The same act is the same request id, so a retry is a replay and never a second agenda. */
 const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
@@ -60,7 +63,15 @@ const AUTONOMY_TOPIC = 80;
  * through the committed-answer feed (`spec-wiring.ts`), never through a hook that runs before it is recorded.
  */
 export class AsksSpecAsks implements SpecAsks {
-  constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>) {}
+  constructor(
+    private readonly asks: Pick<
+      AsksApiV2,
+      'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision' | 'readAgenda'
+    >,
+    private readonly above?: LeadsAbove,
+    /** Whether a ferret can have an item now: the Agenda is on. */
+    private readonly items?: () => boolean,
+  ) {}
 
   async approval(draft: SpecApprovalDraft): Promise<void> {
     const make = draft.task.work?.kind === 'make';
@@ -127,7 +138,13 @@ export class AsksSpecAsks implements SpecAsks {
 
   async autonomy(draft: AutonomyDraft): Promise<void> {
     const topic = draft.title === undefined ? undefined : wholeName(draft.title, AUTONOMY_TOPIC);
-    await this.raise(autonomyEntry(draft.topic), undefined, {
+    // The question a join ended is no asking, and Asks takes a raise key once: the next round has a key of its own (`:r2`, `:r3` …), numbered by
+    // the rounds that stand, so two raises at one moment meet on ONE key.
+    const entry = autonomyEntry(draft.topic);
+    const earlier = await this.rows(entry, ['open', 'answered', 'dismissed', 'archived']);
+    // The same look as `raised`: a question that stands, or that ended any way but with a join, is asked no more (two plans approved at about the same time ask once).
+    if (await this.standing(earlier)) return;
+    await this.raise(earlier.length === 0 ? entry : `${entry}${ROUND}${String(earlier.length + 1)}`, undefined, {
       agenda: {
         title: 'How should this topic run?',
         topic: AskIdSchema.parse(draft.topic.id),
@@ -179,7 +196,18 @@ export class AsksSpecAsks implements SpecAsks {
   }
 
   async raised(entry: string): Promise<boolean> {
-    return (await this.rows(entry, ['open', 'answered', 'dismissed', 'archived'])).length > 0;
+    return await this.standing(await this.rows(entry, ['open', 'answered', 'dismissed', 'archived']));
+  }
+
+  /** Whether the rounds read stand as an asking. */
+  private async standing(rows: readonly AskRow[]): Promise<boolean> {
+    for (const row of rows) {
+      if (row.state === 'open' || row.state === 'answered') return true;
+      // A question a join withdrew (it was about the joined topic alone) is no asking: after an Undo the topic is asked again, as its next round.
+      // One the owner answered, dismissed or closed stays the last word, and is asked no more.
+      if ((await this.asks.show(row.id))?.closeReason !== 'superseded') return true;
+    }
+    return false;
   }
 
   async open(entry: string): Promise<string | undefined> {
@@ -197,7 +225,19 @@ export class AsksSpecAsks implements SpecAsks {
     return { id: newest.id, state: no ? 'no' : 'over' };
   }
 
-  async takeBack(entry: string, note: string): Promise<{ readonly id: string } | 'busy' | undefined> {
+  async seen(entry: string): Promise<SeenNow | undefined> {
+    const question = await this.open(entry);
+    const seen = question === undefined ? undefined : await seenNow(this.asks, question);
+    if (seen === undefined || seen === 'nowhere') return seen;
+    const alsoAsks = await buildAskedOn(this.asks, seen.item);
+    return { ...seen, ...(alsoAsks === undefined ? {} : { alsoAsks }) };
+  }
+
+  async takeBack(
+    entry: string,
+    note: string,
+    reason: 'superseded' | 'withdrawn' = 'superseded',
+  ): Promise<{ readonly id: string } | 'busy' | undefined> {
     const [row] = await this.rows(entry, ['open']);
     const read = row === undefined ? undefined : await this.asks.show(row.id);
     if (row === undefined || read === undefined) return undefined;
@@ -205,7 +245,7 @@ export class AsksSpecAsks implements SpecAsks {
     const closed = await this.asks.closeIfRevision(
       row.id,
       read.version,
-      { reason: 'superseded', note },
+      { reason, note },
       { requestId: requestIdOf('spec-take-back', row.id, String(read.version)) },
     );
     return closed.consumed ? { id: row.id } : 'busy';
@@ -216,7 +256,11 @@ export class AsksSpecAsks implements SpecAsks {
     const key = boardKeyOf(entry);
     const own = await this.asks.find({ key, state });
     const later = await this.asks.find({ keyPrefix: `${key}${AFTER}`, state });
-    return [...own.rows, ...later.rows];
+    // The later rounds of a topic's question (`:r2` …) are the same question asked again.
+    const rounds = entry.startsWith('autonomy:')
+      ? await this.asks.find({ keyPrefix: `${key}${ROUND}`, state })
+      : { rows: [] };
+    return [...own.rows, ...later.rows, ...rounds.rows];
   }
 
   /** `ferret`: whose chat has the question, and whose item it stands on when one shows the spec; the key alone says what the yes is for. */
@@ -224,6 +268,7 @@ export class AsksSpecAsks implements SpecAsks {
     const key = boardKeyOf(entry);
     // Never dropped without a word: the spec still stands, a note on its task says this, and `fy task approve` says the yes.
     if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
-    await this.asks.raiseAgenda(input, { requestId: requestIdOf('spec', key), raiseKey: key }, ferret);
+    const seen = await seenOnItemOf(ferret, this.above, this.items);
+    await this.asks.raiseAgenda(input, { requestId: requestIdOf('spec', key), raiseKey: key, ...seen }, ferret);
   }
 }

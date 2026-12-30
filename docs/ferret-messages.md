@@ -239,6 +239,14 @@ item or from the ledger record) is never the owner's bubble: it is one compact s
 "Board" as the sender, the sentence as it is, and the task (`&F412`) and the PR (`PR #930`, when the task links
 it) as links (`BoardNudgeRow`, `packages/pwa/src/components/agent-message-rows.tsx`).
 
+**What the owner decided.** The answer to a plan or a design reaches the ferret through Asks, for the owner, as a sentence of the Board's with the
+next step and its command in it. On the owner's side of the chat it reads what they did and nothing they did not write: "You approved the plan of
+&F1", and under it every word they typed with it, their comments on a design too (`packages/plugins/conversation/app/chat/decided-line.ts`; Copy
+gives the same). The words typed as the answer to a GitHub question stand there the same way. Whose line it is comes from the id of the send
+(`tell:board:…`), never from its words. Any other line a part of Ferretry sends for the owner (`tell:…`) holds no word of theirs, so it is the
+quiet "Ferretry · Agenda" row and never a bubble. The sentences are pinned at both ends by one file,
+`packages/plugins/conversation/tests/support/told-lines.json`.
+
 ## The Warden and the board
 
 The Warden reads the board (`board-design.md` §3.4). Its orphaned-task message is a plain sentence, from
@@ -275,7 +283,7 @@ The Warden reads the board (`board-design.md` §3.4). Its orphaned-task message 
   or a verdict's resume or restart — and the ferret has a focus task, its turn names the task: id, title,
   lane, the ask and every clarification verbatim, its links and its last five history lines
   (`packages/daemon/src/lib/warden/focus-task.ts`). A ferret with no task gets the turn it got before. The closing line
-  tells a lead to move the task as it works; a sub-ferret, who may not, is told its task moves itself.
+  tells a lead to move the task as it works; a sub-ferret, who may not, is told that its lead moves it and that `fy signal done` tells the lead.
   An interactive ferret never gets a task typed into its terminal.
 
 Declared gaps:

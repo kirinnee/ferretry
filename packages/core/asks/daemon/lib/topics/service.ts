@@ -1,13 +1,30 @@
-import { type AgendaRaise, InMemoryReceipts, type RaiseMeta } from '../../../contract/v2/index.ts';
+import {
+  actorOf,
+  AgendaReplyInputSchema,
+  type AgendaRaise,
+  AskRefusedError,
+  type AskRef,
+  InMemoryReceipts,
+  isOwner,
+  type RaiseMeta,
+  type RequestMeta,
+} from '../../../contract/v2/index.ts';
 import { KeyedQueue } from '../keyed-queue.ts';
 import * as agendaWrites from './agenda-writes.ts';
 import * as answers from './answers.ts';
 import { type Rest, type TopicsContext, type TopicsServiceDeps, topicsOff } from './context.ts';
 import * as itemWrites from './item-writes.ts';
 import * as lifecycle from './lifecycle.ts';
+import * as onePress from './one-press.ts';
 import * as ownAgendaParts from './own-agendas.ts';
 import * as cards from './cards.ts';
 import * as closing from './closing.ts';
+import * as joining from './joining.ts';
+import * as items from './joining-items.ts';
+import * as standing from './standing-pass.ts';
+import * as ending from './end-standing.ts';
+import * as deleting from './deleting.ts';
+import * as tidy from './tidy.ts';
 import * as reads from './reads.ts';
 import { readTalk } from './talk.ts';
 import * as topicWrites from './topic-writes.ts';
@@ -48,6 +65,9 @@ export class TopicsService {
     return topicWrites.nearOpen(this.#ctx, ...args);
   }
 
+  ownStanding(...args: Rest<typeof ownAgendaParts.ownStanding>) {
+    return ownAgendaParts.ownStanding(this.#ctx, ...args);
+  }
   ownAgendas(...args: Rest<typeof ownAgendaParts.ownAgendas>) {
     return ownAgendaParts.ownAgendas(this.#ctx, ...args);
   }
@@ -56,17 +76,25 @@ export class TopicsService {
     return ownAgendaParts.ownTopics(this.#ctx, ...args);
   }
 
-  replaceTopic(...args: Rest<typeof topicWrites.replaceTopic>) {
-    return topicWrites.replaceTopic(this.#ctx, ...args);
+  /** A whole write of a topic: a joined one answers with where it went (nothing is written, the writer's words are kept by the writer). */
+  async replaceTopic(...args: Rest<typeof topicWrites.replaceTopic>) {
+    const joined = await joining.joinedRefusal(this.#ctx, args[1]);
+    if (joined !== undefined) throw new AskRefusedError(joined.sentence, 'invalid');
+    // The owner's own write may be about the word: it is noted in the commit of the write itself, so an Undo never gives back a wider one.
+    return await topicWrites.replaceTopic(this.#ctx, ...args);
   }
 
   createAgenda(...args: Rest<typeof agendaWrites.createAgenda>) {
     return agendaWrites.createAgenda(this.#ctx, ...args);
   }
 
-  raiseAgenda(caller: string, input: AgendaRaise, meta: RaiseMeta, ferret?: string) {
+  async raiseAgenda(caller: string, input: AgendaRaise, meta: RaiseMeta, ferret?: string) {
     // Through this class's own `createAgenda`, as before the cut: a case that wraps it sees this raise.
-    return agendaWrites.raiseAgenda(this.#ctx, caller, input, meta, (...args) => this.createAgenda(...args), ferret);
+    const make: typeof this.createAgenda = (...args) => this.createAgenda(...args);
+    const made = await agendaWrites.raiseAgenda(this.#ctx, caller, input, meta, make, ferret);
+    // The question is asked, whatever becomes of the other one: the clock looks again.
+    if (ferret !== undefined) await onePress.foldAll(this.#ctx).catch(() => undefined);
+    return made;
   }
 
   oneOff(
@@ -83,7 +111,7 @@ export class TopicsService {
   }
 
   replaceAgenda(...args: Rest<typeof agendaWrites.replaceAgenda>) {
-    return agendaWrites.replaceAgenda(this.#ctx, ...args);
+    return items.orWhereItWent(this.#ctx, args[1], async () => await agendaWrites.replaceAgenda(this.#ctx, ...args));
   }
 
   madeItsTopic(...args: Rest<typeof agendaWrites.madeItsTopic>) {
@@ -94,16 +122,30 @@ export class TopicsService {
     return agendaWrites.hasAgendas(this.#ctx, ...args);
   }
 
+  /** What waits for the owner's yes, belongs to this ferret and stands on none of its items: `{ kind: 'spec', thing: 'F12' }`. */
+  loneYes(ferret: string) {
+    return itemWrites.loneYes(this.#ctx, ferret);
+  }
+
   createItem(...args: Rest<typeof itemWrites.createItem>) {
     return itemWrites.createItem(this.#ctx, ...args);
   }
 
   finishAgenda(...args: Rest<typeof itemWrites.finishAgenda>) {
-    return itemWrites.finishAgenda(this.#ctx, ...args);
+    return items.orWhereItWent(this.#ctx, args[0], async () => await itemWrites.finishAgenda(this.#ctx, ...args));
   }
 
   replaceItem(...args: Rest<typeof itemWrites.replaceItem>) {
-    return itemWrites.replaceItem(this.#ctx, ...args);
+    return items.orWhereItWent(this.#ctx, args[1], async () => await itemWrites.replaceItem(this.#ctx, ...args));
+  }
+
+  /** The item's own "Build it?" gives way to the Approve of the plan on it (`one-press.ts`): what its ferret is told, and the etag when it was written. */
+  onePress(ref: AskRef) {
+    return onePress.foldOne(this.#ctx, ref);
+  }
+
+  onePressAll() {
+    return onePress.foldAll(this.#ctx);
   }
 
   addFact(...args: Rest<typeof itemWrites.addFact>) {
@@ -111,16 +153,46 @@ export class TopicsService {
   }
 
   tickItem(...args: Rest<typeof itemWrites.tickItem>) {
-    return itemWrites.tickItem(this.#ctx, ...args);
+    return items.orWhereItWent(this.#ctx, args[1], async () => await itemWrites.tickItem(this.#ctx, ...args));
   }
 
-  answerAgenda(...args: Rest<typeof answers.answerAgenda>) {
-    return answers.answerAgenda(this.#ctx, ...args);
+  /** A reply to a round; the owner's reply to an item that was joined goes as words to where the item went. */
+  async answerAgenda(
+    ...args: Rest<typeof answers.answerAgenda>
+  ): Promise<Awaited<ReturnType<typeof answers.answerAgenda>> & items.Sent> {
+    const [caller, ref, input, meta, options] = args;
+    try {
+      return await answers.answerAgenda(this.#ctx, ...args);
+    } catch (error) {
+      const by = actorOf(caller, meta.by, 'answer');
+      if (!(error instanceof AskRefusedError) || options?.inChat === true) throw error;
+      const sent = isOwner(by)
+        ? await items.replyAtEnd(this.#ctx, by, ref, AgendaReplyInputSchema.parse(input), meta)
+        : undefined;
+      if (sent !== undefined) return sent;
+      const sentence = await items.joinedItemSentence(this.#ctx, ref);
+      throw sentence === undefined ? error : new AskRefusedError(sentence, 'closed');
+    }
   }
 
-  /** One more line of the owner on an item they answered (`AsksService.addWords`). */
-  async addWords(...args: Parameters<TopicsContext['deps']['asks']['addWords']>): Promise<void> {
-    await this.#ctx.deps.asks.addWords(...args);
+  /** One more line of the owner on an item they answered (`AsksService.addWords`); on one that was joined it goes to where the item went. */
+  async addWords(caller: string, ref: AskRef, words: string, meta: RequestMeta): Promise<items.Sent> {
+    for (;;) {
+      try {
+        return await this.#ctx.deps.asks.addWords(
+          caller,
+          ref,
+          words,
+          meta,
+          async row => await items.refuseIfJoined(this.#ctx, row),
+        );
+      } catch (error) {
+        if (!(error instanceof items.ItemWasJoined)) throw error;
+        const sent = await items.lineAtEnd(this.#ctx, actorOf(caller, meta.by, 'answer'), ref, words, meta);
+        // Nothing: it was taken back in this very moment, so the line belongs on the item again.
+        if (sent !== undefined) return sent;
+      }
+    }
   }
 
   readTopic(...args: Rest<typeof reads.readTopic>) {
@@ -156,12 +228,65 @@ export class TopicsService {
     return reads.topics(this.#ctx, ...args);
   }
 
-  closeTopic(...args: Rest<typeof closing.closeTopic>) {
-    return closing.closeTopic(this.#ctx, ...args);
+  /** Closes a topic; a joined one answers with where it went (it is archived by the join, and nothing is to close). */
+  async closeTopic(...args: Rest<typeof closing.closeTopic>) {
+    const joined = await joining.joinedRefusal(this.#ctx, args[1]);
+    if (joined !== undefined) throw new AskRefusedError(joined.sentence, 'invalid');
+    return await closing.closeTopic(this.#ctx, ...args);
   }
 
-  openTopic(...args: Rest<typeof closing.openTopic>) {
-    return closing.openTopic(this.#ctx, ...args);
+  tidyLines(...args: Rest<typeof tidy.readLines>) {
+    return tidy.readLines(this.#ctx, ...args);
+  }
+
+  async deleteTopic(...args: Rest<typeof deleting.deleteTopic>) {
+    const joined = await joining.joinedRefusal(this.#ctx, args[1]);
+    if (joined !== undefined) throw new AskRefusedError(joined.sentence, 'invalid');
+    return await deleting.deleteTopic(this.#ctx, ...args);
+  }
+
+  /** Opens a topic again; on a joined topic the owner's open IS the Undo of the join, and a ferret is told where it went. */
+  async openTopic(...args: Rest<typeof closing.openTopic>) {
+    const joined = await joining.joinedRefusal(this.#ctx, args[1]);
+    if (joined === undefined) return await closing.openTopic(this.#ctx, ...args);
+    if (!isOwner(args[0])) throw new AskRefusedError(joined.sentence, 'invalid');
+    return { opened: (await joining.unjoinTopic(this.#ctx, args[0], args[1])).undone };
+  }
+
+  /** Joins topics into one (the owner, or the lead that may), and takes a join back. */
+  joinTopics(...args: Rest<typeof joining.joinTopics>) {
+    return joining.joinTopics(this.#ctx, ...args);
+  }
+
+  unjoinTopic(...args: Rest<typeof joining.unjoinTopic>) {
+    return joining.unjoinTopic(this.#ctx, ...args);
+  }
+
+  /** Joins agenda items into one (the owner, or the ferret that may), and takes a join back. */
+  joinItems(...args: Rest<typeof items.joinItems>) {
+    return items.joinItems(this.#ctx, ...args);
+  }
+
+  endStanding(...args: Rest<typeof ending.endStanding>) {
+    return ending.endStanding(this.#ctx, ...args);
+  }
+  unjoinItem(...args: Rest<typeof items.unjoinItem>) {
+    return items.unjoinItem(this.#ctx, ...args);
+  }
+
+  /** What a ferret reads that acts on an item that was joined; `undefined`: it was not. */
+  joinedItemSentence(...args: Rest<typeof items.joinedItemSentence>) {
+    return items.joinedItemSentence(this.#ctx, ...args);
+  }
+
+  /** The topic a number leads to through joins (the END of the chain); the number itself when it was never joined. */
+  topicEnd(...args: Rest<typeof joining.endOf>) {
+    return joining.endOf(this.#ctx, ...args);
+  }
+
+  /** The topics that lead to this one through joins, the topic first. */
+  topicsJoinedAll(...args: Rest<typeof joining.joinedAll>) {
+    return joining.joinedAll(this.#ctx, ...args);
   }
 
   topicCards(...args: Rest<typeof cards.topicCards>) {
@@ -170,6 +295,11 @@ export class TopicsService {
 
   dueTopics(...args: Rest<typeof lifecycle.dueTopics>) {
     return lifecycle.dueTopics(this.#ctx, ...args);
+  }
+
+  /** What is due for the questions that stand with another's: told, or open again. */
+  standingPass(...args: Rest<typeof standing.standingPass>) {
+    return standing.standingPass(this.#ctx, ...args);
   }
 
   reconcileArchivedTopics(...args: Rest<typeof lifecycle.reconcileArchivedTopics>) {

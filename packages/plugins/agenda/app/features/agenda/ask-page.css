@@ -66,7 +66,7 @@
   padding: var(--gap-sm) var(--ask-inset) 0;
 }
 /* "Open the new item" can stand there alone: an item that gave way to a new one, closed without a note. */
-.fy-ask-state:not(:has(> .fy-ask-page__meta, > button, > [data-ask-sleeps])) {
+.fy-ask-state:not(:has(> .fy-ask-page__meta, > button, > [data-ask-sleeps], > [data-ask-joined])) {
   display: none;
 }
 .fy-ask-page__title {
@@ -98,7 +98,10 @@
     display: inline-block;
   }
   /* Nor over a yes that can last: its four answers stand in sight without a scroll, and that comes first. */
-  .fy-ask-sheet:is([data-lasting], :has(> .fy-ask-state > :is(.fy-ask-page__meta, button, [data-ask-sleeps])))
+  .fy-ask-sheet:is(
+      [data-lasting],
+      :has(> .fy-ask-state > :is(.fy-ask-page__meta, button, [data-ask-sleeps], [data-ask-joined]))
+    )
     .fy-ask-page__title
     > :is(.fy-item-number, [data-number-card]) {
     display: none;
@@ -271,23 +274,10 @@
   max-height: 24em;
   overflow: hidden;
 }
-/* A top card: three lines on a phone, two from 640 px (of the card's own width), at the words' line height of 1.45. */
+/* A top card is shown WHOLE up to ten lines, at the words' line height of 1.45 (owner, 28 Dec: "dont cut off with elipsis, we want to read the full thing"): only a wall of
+   text over ten lines folds, with its "More". The same on a phone and on a wide page, and for words that begin with a quote. */
 .fy-ask-part__text[data-brief][data-top] {
-  max-height: 4.35em;
-}
-@container (min-width: 640px) {
-  .fy-ask-part__text[data-brief][data-top] {
-    max-height: 2.9em;
-  }
-}
-/* Words that begin with a quote: the quote and the first lines under it stand in the part shown (about six lines). */
-.fy-ask-part__text[data-brief][data-top][data-quoted] {
-  max-height: 9em;
-}
-@container (min-width: 640px) {
-  .fy-ask-part__text[data-brief][data-top][data-quoted] {
-    max-height: 7.5em;
-  }
+  max-height: 14.5em;
 }
 .fy-ask-part__text[data-brief='cut'] {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 2em), transparent);
@@ -711,10 +701,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-/* The box says itself whom the reply goes to ("Reply to <ferret>…"). The ferret's model, effort and quota stay under it as in the chat (the owner, 2026-12-26). */
-.fy-ask-reply [data-about-ask='on'] {
-  display: none;
-}
 /* A panel with nothing to say takes no room, so the options come up sooner. */
 .fy-ask-reply .fy-panel:empty {
   display: none;
@@ -798,27 +784,6 @@
   color: var(--fg);
   white-space: pre-wrap;
   user-select: text;
-}
-/* The box under Change on the Board's plan question: the words, then Send and Cancel, each a 44px target. */
-.fy-ask-change {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap-sm);
-  margin-top: var(--gap-sm);
-  /* Scrolled into view as a whole, a little clear of the screen's edge and of a phone's keyboard. */
-  scroll-margin-block: var(--gap-md);
-}
-.fy-ask-change .fy-ask-page__note {
-  min-height: 6rem;
-}
-.fy-ask-change__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--gap-sm);
-}
-.fy-ask-change .kt-btn {
-  min-height: 2.75rem;
-  padding-inline: var(--gap-md);
 }
 .fy-ask-unsent__actions {
   display: flex;
@@ -1193,4 +1158,16 @@
   gap: var(--gap-md);
   min-width: 0;
   scroll-margin-top: 12px;
+}
+
+/*
+ * The notes slot under the facts at the head of an item: its boxes take no room of their own (a slot that draws nothing leaves no gap), and
+ * what is drawn there stands in the page's own inset, as the facts above it do.
+ */
+.fy-slot[data-slot='agenda.item-notes'],
+.fy-slot[data-slot='agenda.item-notes'] > .fy-panel {
+  display: contents;
+}
+.fy-slot[data-slot='agenda.item-notes'] > .fy-panel > * {
+  margin: var(--gap-sm) var(--ask-inset) 0;
 }

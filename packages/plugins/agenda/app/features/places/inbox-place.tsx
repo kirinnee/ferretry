@@ -6,6 +6,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
+import { useItemWaits } from '../../hooks/use-item-waits.ts';
 import { useAskList, type ShownAskList } from '../../hooks/use-ask-list.ts';
 import { useJustAsked } from '../../hooks/use-just-asked.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
@@ -20,6 +21,9 @@ import type { RequestsFeed } from './requests-feed.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
 import { answeredWord } from '../agenda/answered-by.ts';
 import { useRowMenu } from '../agenda/row-menu.tsx';
+import { JoinedItems, useJoinedItems } from './joined-items.tsx';
+import { putOffOf } from '../deck/deck-end.ts';
+import { PutOffLine } from '../deck/put-off-line.tsx';
 import { InboxRow } from './inbox-row.tsx';
 import { NoticePile } from './notice-pile.tsx';
 import { PlaceStatus } from './place-status.tsx';
@@ -73,6 +77,7 @@ export function InboxPlace({
   onOpenTopic,
   onStale,
   onSortable,
+  onLater,
   requests,
 }: {
   readonly runtime: AgendaRuntime;
@@ -89,10 +94,14 @@ export function InboxPlace({
   readonly onStale: (id: string) => void;
   /** Tells the page which rows "Answer quickly" (the button in the head's line) would open the deck over: Needs you and Updates only; Later and Done are not waiting. */
   readonly onSortable: (rows: readonly AskRow[] | undefined) => void;
+  /** Shows what is put off. */
+  readonly onLater: () => void;
 }) {
   // Done is the only filter that reads the closed list: the others draw from the page's one open read.
   const closed = useAskList(runtime, CLOSED_QUERY, { names: false, enabled: filter === 'done' });
   const showing = filter === 'done' ? closed : open;
+  // An item that was joined into another is put away, so the closed list does not hold it: Done says it with its Undo.
+  const joined = useJoinedItems(runtime, filter === 'done');
   // What the machine did not take is kept on this device until the owner has seen it: such an item stands first, with the reason.
   const { offered, answer, refusedOf, kept, fresh } = useRowAnswers({ runtime, shown: topics.shown, onStale });
   const rows =
@@ -118,6 +127,8 @@ export function InboxPlace({
   // Asked only when "All done" is about to be said: a list that is read to its end and holds nothing for you.
   const clear = filter === 'needs' && rows.length === 0 && open.list.complete && !open.list.held && !open.list.failed;
   const justAsked = useJustAsked(runtime, clear);
+  // Nothing waits, and something is put off: said under it, with the way there.
+  const putOff = clear ? putOffOf([...inboxRows(open.list.rows, 'later'), ...requests.parked]) : undefined;
   const notDone = clear && justAsked !== 'no' ? NOT_ALL_DONE[justAsked] : undefined;
   // No answer in the menu: an Inbox row has its one-tap answer on its face.
   const { doorOf, menu } = useRowMenu({
@@ -131,8 +142,10 @@ export function InboxPlace({
     },
   });
 
+  const { waits } = useItemWaits(runtime);
   const drawn = (row: AskRow) => (
     <InboxRow
+      waitsFor={row.snoozedUntil === undefined ? undefined : waits.waits.find(each => each.ask === row.id)?.on.short}
       answer={filter === 'done' ? undefined : offered(row)}
       answeredBy={answeredWord(row, open.names)}
       from={ferretLabel(open.names, ferretOf(row))}
@@ -163,10 +176,12 @@ export function InboxPlace({
         empty={notDone ?? (requests.clear ? EMPTY[filter] : EMPTY_BESIDE_REQUESTS[filter])}
         list={showing.list}
         // A Request put off stands under Later in the fold above this list: the list is not empty to the eye, so it says nothing is put away.
-        none={rows.length === 0 && !(filter === 'later' && requests.parked.length > 0)}
+        none={rows.length === 0 && joined.lines.length === 0 && !(filter === 'later' && requests.parked.length > 0)}
         // An open Request waits on the owner in its own group, so there is nothing to cheer (or to call done) beside it.
         pose={notDone !== undefined || !requests.clear ? undefined : filter === 'needs' ? 'cheer' : 'sit'}
       />
+      {putOff === undefined || putOff.count === 0 ? null : <PutOffLine onShow={onLater} putOff={putOff} />}
+      <JoinedItems lines={joined.lines} onBack={joined.reload} onOpen={onOpen} runtime={runtime} />
       <ul className="fy-asks__rows" inert={fresh}>
         {current.map(drawn)}
       </ul>

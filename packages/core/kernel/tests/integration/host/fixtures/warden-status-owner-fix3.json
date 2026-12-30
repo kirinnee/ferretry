@@ -14,11 +14,12 @@
         "enabled": true,
         "when": ["rate_limited", "login_ended"],
         "targets": [],
-        "forceStopBackground": false,
-        "waitMinutes": 10,
-        "maxMovesPerHour": 1,
+        "forceStopBackground": true,
+        "waitMinutes": 5,
+        "maxMovesPerHour": 3,
         "minHeadroomPercent": 20,
-        "nearLimitPercent": 95
+        "nearLimitPercent": 95,
+        "nearLimitWorkingPercent": 98
       },
       "layers": {
         "jev": false,
@@ -188,11 +189,12 @@
         "enabled": true,
         "when": ["rate_limited", "login_ended"],
         "targets": [],
-        "forceStopBackground": false,
-        "waitMinutes": 10,
-        "maxMovesPerHour": 1,
+        "forceStopBackground": true,
+        "waitMinutes": 5,
+        "maxMovesPerHour": 3,
         "minHeadroomPercent": 20,
-        "nearLimitPercent": 95
+        "nearLimitPercent": 95,
+        "nearLimitWorkingPercent": 98
       },
       "layers": {
         "jev": false,

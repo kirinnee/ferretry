@@ -17,7 +17,7 @@ import type {
   StartFailure,
   TranscriptEntry,
 } from '@ferretry/core-ferrets/contract';
-import { PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
+import { PERSON_ORIGIN, queuedMessageName } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { RouteHandler, StatePort } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -31,7 +31,16 @@ import daemon from '../../../daemon/index.ts';
 import { StateSendLedger } from '../../../daemon/delivery/adapters/index.ts';
 import { StateQueueStore } from '../../../daemon/queue/adapters/index.ts';
 import { askDeliveryOf } from '../../../daemon/delivery/adapters/ask-delivery.ts';
-import { AGENDA_NOTES, queuedPayloadInstruction, turnInstruction } from '@ferretry/core-mailbox/contract';
+import { OutboxDrainer } from '../../../../../core/asks/daemon/lib/drainer.ts';
+import { START_TRIES } from '../../../../../core/asks/daemon/lib/store/outbox-tries.ts';
+import { toldBeside } from '../../../../../core/asks/daemon/lib/topics/standing-items.ts';
+import { asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
+import {
+  AGENDA_NOTES,
+  parseHandoffPointer,
+  queuedPayloadInstruction,
+  turnInstruction,
+} from '@ferretry/core-mailbox/contract';
 import { parseSessionId } from '../../../daemon/seams/ferret-id.ts';
 import { callOf } from '../../support/mount-call.ts';
 import { memoryStatePort } from '../../support/state.ts';
@@ -709,6 +718,35 @@ describe('BG-053 a send queued by file is ledgered native-file, with the pointer
     expect((await api().sends(F1)).sends).toMatchObject([{ sendId: 'send-q-3', fate: 'queued' }]);
     expect(ferrets.queued.map(entry => entry.text)).toEqual([queuedPayloadInstruction(ferrets.fileOf('send-q-3'))]);
     await host.stop();
+  });
+
+  test('a long answer on an item goes to a ferret at work at once, once, and is proved by its pointer; a second hand-over types nothing', async () => {
+    for (const sendId of ['deliver:an_a8e93694', 'deliver:an_a8e93694~2', 'more:agd_1/0b5e-81']) {
+      const { host, ferrets, api, stored, advance } = await conversation(f => {
+        f.busy = true;
+        f.fileOf = id => `/state/channel/queued-${queuedMessageName(id)}.md`;
+      });
+      const words = 'FIXTURE answered\n1. fern\n2. rose\n3. moss\n4. ivy\n5. sage';
+      await api().send(F1, { kind: 'owner' }, { message: words, sendId });
+
+      const pointer = queuedPayloadInstruction(ferrets.fileOf(sendId));
+      expect(parseHandoffPointer(pointer)).toMatchObject({ kind: 'queued', sendId });
+      expect(ferrets.files).toEqual([{ sendId, payload: words }]);
+      expect(ferrets.queued.map(entry => entry.text)).toEqual([pointer]);
+      await api().send(F1, { kind: 'owner' }, { message: words, sendId });
+      expect(ferrets.queued).toHaveLength(1);
+
+      ferrets.transcript = [userEntry(pointer)];
+      await advance(3_000);
+      expect(await stored(sendId)).toMatchObject({ fate: 'delivered', path: 'native-file' });
+      // The queue looks again each minute at what it holds; the ferret comes to rest.
+      ferrets.busy = false;
+      await advance(130_000, 5_000);
+      expect(ferrets.queued).toHaveLength(1);
+      expect(ferrets.typed).toEqual([]);
+      expect(ferrets.documents).toEqual([]);
+      await host.stop();
+    }
   });
 
   test('BG-053 a Ferrets with no queued-file writer leaves the file to its own queue, ledgered inline as before', async () => {
@@ -2323,6 +2361,100 @@ describe('an answer through the real mailbox is typed once, and only when it was
       expect(ferrets.typed).toHaveLength(1);
       await host.stop();
     });
+
+  /**
+   * The ferret F3 gave its question up for one of F1, and the owner said something on that: the row Asks writes, in its real outbox. Each `look` is a
+   * drainer of its own, as after a restart of the daemon in between, on the real mailbox, which lets no message of another ferret start one that is stopped.
+   */
+  const standing = async (built: Parameters<typeof hookOf>[0], what: 'answered' | 'back' | 'away' | 'more') => {
+    const rig = await asksRig();
+    const commit = async (statements: { sql: string; params: never[] }[], outbox: ReturnType<typeof toldBeside> = []) =>
+      expect(
+        await rig.store().commit({
+          request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
+          statements,
+          changes: [],
+          outbox: [...outbox],
+        }),
+      ).toMatchObject({ ok: true });
+    await commit(
+      [],
+      toldBeside(
+        [{ id: 9, ferret: 'f3', heard: 0, v: 1, done: false, tells: false }],
+        { id: 7, ferret: 'f1', name: 'Theo', asks: true },
+        { what, text: 'FIXTURE the sweet ones', sendId: 'deliver:an_70', at: '2026-11-07T09:30:00.000Z' },
+      ),
+    );
+    const look = async (times: number, advance: (ms: number) => Promise<void>) => {
+      for (let n = 0; n < times; n += 1) {
+        await commit([{ sql: 'UPDATE outbox SET lease_until = 0', params: [] }]);
+        const delivery = () => hookOf(built) as never;
+        await new OutboxDrainer({
+          store: rig.store(),
+          delivery,
+          nowMs: () => Date.now(),
+          warn: () => undefined,
+        }).drain();
+        await advance(2_000);
+      }
+    };
+    return { look, dispose: async () => await rig.dispose() };
+  };
+  const WAKE = 'tell:asks:wake:stands:A9:deliver:an_70';
+  const early = '2026-11-07T09:00:00.000Z';
+  const late = '2026-11-07T09:45:00.000Z';
+  for (const row of [
+    { when: 'sleeps since before the answer', what: 'answered', at: early, cause: 'ended', starts: true },
+    { when: 'was stopped by the owner before the answer', what: 'answered', at: early, cause: 'stopped', starts: true },
+    { when: 'was stopped by the owner after the answer', what: 'answered', at: late, cause: 'stopped', starts: false },
+    { when: 'sleeps while the owner asks something back', what: 'back', at: early, cause: 'ended', starts: false },
+    { when: 'sleeps while the owner puts it away', what: 'away', at: early, cause: 'ended', starts: false },
+    { when: 'sleeps while a line is added', what: 'more', at: early, cause: 'ended', starts: false },
+  ] as const)
+    test(`J7 the ferret of a question that stood with another ${row.when}: ${row.starts ? 'started once' : 'not started'}; once it runs it has the words once, as the other ferret's`, async () => {
+      const { host, ferrets, built, api, advance } = await conversation(f =>
+        f.add({ id: F3, state: 'stopped', stateAt: row.at as Instant, cause: { kind: row.cause } } as never),
+      );
+      const { look, dispose } = await standing(built, row.what);
+      await look(3, advance);
+      const started = ferrets.resumed.map(each => each.message ?? '');
+      expect(started).toEqual(row.starts ? [expect.stringContaining('^A9 was answered with ^A7')] : []);
+      expect(started.join('')).not.toContain('the sweet ones');
+      expect(ferrets.typed).toEqual([]);
+
+      ferrets.setState(F3, 'idle');
+      await look(3, advance);
+      // A message of one ferret to another is held a minute in the mailbox.
+      await advance(62_000);
+      expect(ferrets.resumed).toHaveLength(row.starts ? 1 : 0);
+      const { sends } = await api().sends(F3);
+      const words = sends.filter(each => each.message.includes('the sweet ones'));
+      expect(words).toEqual([expect.objectContaining({ from: 'f1' })]);
+      expect(ferrets.typed).toHaveLength(1);
+      expect(sends.filter(each => !words.includes(each)).map(each => each.sendId)).toEqual(row.starts ? [WAKE] : []);
+      await dispose();
+      await host.stop();
+    });
+
+  test('J8 the start of that ferret is refused: tried as often as for an answer of its own and no more, and once it runs it has the words once and no waking line', async () => {
+    const { host, ferrets, built, advance } = await conversation(f => {
+      f.add({ id: F3, state: 'stopped', stateAt: early as Instant, cause: { kind: 'ended' } } as never);
+      f.resumeAs = 'refuses';
+    });
+    const { look, dispose } = await standing(built, 'answered');
+    await look(START_TRIES + 4, advance);
+    expect(ferrets.resumed).toHaveLength(START_TRIES);
+    expect(ferrets.typed).toEqual([]);
+    ferrets.resumeAs = 'carries';
+    ferrets.setState(F3, 'idle');
+    await look(3, advance);
+    // A message of one ferret to another is held a minute in the mailbox.
+    await advance(62_000);
+    expect(ferrets.resumed).toHaveLength(START_TRIES);
+    expect(ferrets.typed).toHaveLength(1);
+    await dispose();
+    await host.stop();
+  });
 
   test('J6 waits behind a dialog, then the ferret STOPS and the message fails, then it runs again: the answer is typed ONCE', async () => {
     const { host, ferrets, built, api, advance } = await conversation();

@@ -4,6 +4,7 @@ import { ApiError } from '@ferretry/kernel/contract';
 import type { RunnerHandle } from '../../../../contract/index.ts';
 import { ferretId, T0 } from '../../../../contract/testing/index.ts';
 import type { FerretSessionPort } from '../../../../daemon/lib/ferrets/service.ts';
+import { SessionMoveError } from '../../../../daemon/lib/runtime/mounts/session-move.ts';
 import { additivesFixture } from './additives-fixture.ts';
 
 const quietSession: FerretSessionPort = { prepare: async () => {}, stamp: async () => {}, carry: async () => {} };
@@ -125,6 +126,31 @@ test('a move whose mover fails for any other reason rejects as it came', async (
     throw new Error('mover broke');
   };
   await expect(f.service.move(f.id, 'other-runtime', { origin: PERSON_ORIGIN })).rejects.toThrow('mover broke');
+});
+
+test('a move its safety check refused says whether a turn of the ferret was running', async () => {
+  const f = additivesFixture();
+  const refusedWith = async (error: SessionMoveError) => {
+    f.ports.move = async () => await Promise.reject(error);
+    const answer = await f.service.move(f.id, 'other-runtime', { origin: PERSON_ORIGIN });
+    return answer.ok ? undefined : answer.error;
+  };
+  const inflight = (status: string) => ({
+    inflight: { status, turn: 4, blockedBy: 'unknown' as const, items: [], restartsWithCli: 0 },
+  });
+
+  expect(await refusedWith(new SessionMoveError('refused', 'a command runs', inflight('running'), true))).toEqual({
+    code: 'refused',
+    reason: 'a command runs',
+    atWork: true,
+  });
+  const resting = { code: 'refused', reason: 'a job runs' };
+  expect(await refusedWith(new SessionMoveError('refused', 'a job runs', inflight('running')))).toEqual(resting);
+  expect(await refusedWith(new SessionMoveError('refused', 'a job runs'))).toEqual(resting);
+  expect(await refusedWith(new SessionMoveError('unavailable', 'no'))).toEqual({
+    code: 'unavailable',
+    reason: 'no',
+  });
 });
 
 test('a launch lets the harness use every runner member, not only start and resume', async () => {

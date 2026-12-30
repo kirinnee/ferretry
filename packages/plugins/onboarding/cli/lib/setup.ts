@@ -1,7 +1,8 @@
 /**
  * `daemon setup`: the first run at a terminal, ONE QUESTION AT A TIME (v4's words and order): install what is missing,
  * then for each tool found "use your login and setup?", then each runtime's name, then ONE reviewed `setup.import`
- * change that imports what was chosen.
+ * change that imports what was chosen, then ONE block about how the Warden helps (`warden-setup.ts`: rules, Jev, the LLM
+ * Warden; the free answer is the default and the Jev key is typed hidden).
  *
  * It never re-implements the import: it calls the routes Runtimes serves to the app (the machine, the scan, a staged
  * proposal, its apply, the tool install) and asks the questions. It needs a person: with nobody to ask it refuses and
@@ -27,6 +28,7 @@ import {
   ToolInstallResultSchema,
 } from '@ferretry/plugin-runtimes/contract';
 import type { OnboardOutput, OnboardPrompt } from './ports.ts';
+import { askWarden } from './warden-setup.ts';
 
 type Harness = HarnessScan['harness'];
 
@@ -287,8 +289,11 @@ async function interview(deps: SetupDeps, prompt: OnboardPrompt, flags: SetupFla
   );
   if (!flags.json) out.report(renderChangeView(view));
   if (flags.dryRun) {
-    out.report(flags.json ? JSON.stringify({ change: view }, null, 2) : 'Dry run: nothing was changed.');
-    return 0;
+    if (flags.json) out.report(JSON.stringify({ change: view }, null, 2));
+    // The Warden's questions are asked in a dry run too, but it asks for no secret and writes nothing.
+    const code = await askWarden(deps, prompt, flags);
+    if (!flags.json) out.report('Dry run: nothing was changed.');
+    return code;
   }
   const outcome = AccountChangeOutcomeSchema.parse(
     await client.call(ROUTES.apply, { params: { proposalId: view.id }, body: ProposalApplyRequestSchema.parse({}) }),
@@ -299,7 +304,8 @@ async function interview(deps: SetupDeps, prompt: OnboardPrompt, flags: SetupFla
   else out.warn(rendered.text);
   if (!rendered.ok) return 1;
   if (!flags.json) await reportNext(deps, include);
-  return 0;
+  // After the runtimes exist: the LLM Warden is asked to run on one of them.
+  return await askWarden(deps, prompt, flags);
 }
 
 /**

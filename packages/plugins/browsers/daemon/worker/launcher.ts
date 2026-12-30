@@ -610,7 +610,7 @@ class LeasedBrowser implements BrowserAutomation {
     // Chrome is reaped HERE, by the daemon that spawned it, either way — a worker that would not die, or one that
     // died first, is no reason to leave a browser up (and the worker's process group is not signalled: GAP).
     const chromeGone =
-      this.chrome === undefined || (await reapChrome(this.clock, this.chrome, 'SIGTERM', this.shutdownTimeoutMs));
+      this.chrome === undefined || (await reapChrome(this.clock, this.chrome, 'SIGINT', this.shutdownTimeoutMs));
     await this.relay?.close().catch(() => undefined);
     // An X server of its own lives exactly as long as its Chrome: nothing is drawing on it once Chrome is confirmed gone.
     if (chromeGone) await this.display?.close().catch(() => undefined);
@@ -660,7 +660,8 @@ class RemoteBrowser extends LeasedBrowser {
 const CHROME_SHUTDOWN_TIMEOUT_MS = 2_000;
 
 /**
- * Escalates until Chrome is gone and reports WHETHER IT ACTUALLY WENT. A signal is a request, not an
+ * Escalates until Chrome is gone and reports WHETHER IT ACTUALLY WENT. The first signal is SIGINT, never SIGTERM: SIGTERM ends Chrome
+ * without writing what is younger than its last write (a sign-in cookie of a day among it), SIGINT is its orderly shutdown. A signal is a request, not an
  * outcome: a browser routinely traps SIGTERM so it can close its profile cleanly, so releasing a
  * profile lease on the strength of having sent one is how a second Chrome opens over a live one.
  *
@@ -672,7 +673,7 @@ const CHROME_SHUTDOWN_TIMEOUT_MS = 2_000;
 async function reapChrome(
   clock: Clock,
   chrome: ChromeChild,
-  first: 'SIGTERM' | 'SIGKILL',
+  first: 'SIGINT' | 'SIGKILL',
   timeoutMs: number = CHROME_SHUTDOWN_TIMEOUT_MS,
 ): Promise<boolean> {
   signalChrome(chrome, first);
@@ -685,7 +686,7 @@ async function reapChrome(
 const succeeded = (): boolean => true;
 const failed = (): boolean => false;
 
-function signalChrome(chrome: ChromeChild, signal: 'SIGTERM' | 'SIGKILL'): void {
+function signalChrome(chrome: ChromeChild, signal: 'SIGINT' | 'SIGKILL'): void {
   try {
     chrome.kill(signal);
   } catch {
@@ -716,7 +717,7 @@ interface ChromeChild {
   readonly exited: Promise<number | null>;
   /** `undefined` while it runs; `null` when a signal ended it. */
   exitCode(): number | null | undefined;
-  kill(signal: 'SIGTERM' | 'SIGKILL'): void;
+  kill(signal: 'SIGINT' | 'SIGKILL'): void;
 }
 
 function chromeChild(child: ChildHandle): ChromeChild {

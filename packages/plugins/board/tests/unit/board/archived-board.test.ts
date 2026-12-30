@@ -213,7 +213,7 @@ describe('an archived project’s board, every other write', () => {
     // Act
     const outcome = await new BoardService(ports).recordPullRequests('F1', update);
     // Assert
-    should(outcome).deepEqual({ task: null, nudges: [] });
+    should(outcome).deepEqual({ task: null });
     should(ports.store.writes).be.empty();
     should(ports.store.cards.get('F1')).equal(task);
   });

@@ -2,6 +2,7 @@ import type { LeadCause } from './lead-report.ts';
 import type { WardenAction, WardenAutoMoveTrigger, WardenConfig } from './protocol.ts';
 import type { AgentJob, PackFleetFacts } from './foreign.ts';
 import type { AutoMoveMemory, AutoMoveSessionMemory } from './auto-move.ts';
+import type { AskedWhy } from './auto-move-allowed.ts';
 import type { WardenSessionView } from './types.ts';
 import type { MoveProposal } from './move-proposal.ts';
 import type { TellLead } from './lead-teller.ts';
@@ -15,6 +16,12 @@ export interface StoppedAgentJobs {
   readonly stopped: readonly AgentJob[];
   readonly survivors: readonly AgentJob[];
 }
+
+/**
+ * Whether a ferret's jobs can be stopped one by one on this computer (`docs/config-files.md`): the check needs to see where a command writes and
+ * when it started, and only Linux shows both.
+ */
+export const jobsCanBeStopped = (platform: string): boolean => platform === 'linux';
 
 interface WardenAutoMoveNotice {
   readonly sessionId: string;
@@ -67,18 +74,36 @@ export interface WardenAutoMovePorts {
   after?(delayMs: number, action: () => void): () => void;
   /** The ferret's own background jobs that keep the move's safety check from passing. Throws when it cannot look. */
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
-  /** Stop the ferret's own jobs under its own pane, and nothing else. */
-  stopJobs(sessionId: string): Promise<StoppedAgentJobs>;
+  /**
+   * Stop the jobs {@link blockingJobs} names, read afresh, and nothing else. `stillMay` is asked right before the first signal: `false`
+   * stops nothing. Throws when this ferret's jobs cannot be stopped at all (nothing was stopped then).
+   */
+  stopJobs(sessionId: string, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs>;
   /**
    * Whether this wiring can stop the ferret's jobs at all; absent means it can. Answering `false` makes the owner's
    * `forceStopBackground` inert: the move is held for the jobs exactly as when stopping is not allowed, and
    * {@link stopJobs} is never called.
    */
   stopsJobs?(): boolean;
-  /** Move the ferret — same session — to `agent`. `note` opens the turn it is handed (a move made before the cut sends none: its turn is over). Throws when it did not move. */
+  /**
+   * From when (epoch milliseconds) jobs may be stopped: zero where the file says so in words, else an hour after the owner was told that they are.
+   * `undefined`: they were not told yet, or it cannot be known; the move is then held for the jobs. The member absent: always.
+   */
+  stopsJobsFrom?(): Promise<number | undefined>;
+  /**
+   * Move the ferret — same session — to `agent`. `note` opens the turn it is handed (a resting ferret moved before the cut gets none: its turn
+   * is over). `atBreak`: it is working, so it is read once more, as the last thing before its pane goes, that it stands between two steps;
+   * `BreakPassedError` when it does not (nothing was touched). Throws when it did not move.
+   */
   move(
     sessionId: string,
-    request: { readonly agent: string; readonly from: string; readonly note?: string; readonly keep: MoveKeep },
+    request: {
+      readonly agent: string;
+      readonly from: string;
+      readonly note?: string;
+      readonly keep: MoveKeep;
+      readonly atBreak?: true;
+    },
   ): Promise<void>;
   /**
    * Resume the ferret in place — the guarded resume every Warden act shares, as the Warden's own origin — when the
@@ -107,7 +132,7 @@ export interface WardenAutoMovePorts {
   agentOf(sessionId: string): Promise<string | undefined>;
   /**
    * The model (its exact selector, `[1m]` included) and the effort the ferret runs on NOW, read live; `undefined` when they
-   * cannot be established (no model recorded, the ferret is gone). A failed read throws. Every move is refused without it.
+   * cannot be established (none recorded and none its runtime is known to launch with, the ferret is gone). A failed read throws. Every move is refused without it.
    */
   launchOf(sessionId: string): Promise<MoveKeep | undefined>;
   /**
@@ -139,6 +164,8 @@ export interface WardenAutoMovePorts {
     standing?: number,
     /** For a question that follows a Yes which ran out: what the owner reads first ("your earlier Yes ran out after 60 minutes: …"). */
     ranOut?: string,
+    /** Why it is asked although both logins have the switch on (`askedWhy`). */
+    why?: AskedWhy,
   ): Promise<'raised' | { readonly refused: string }>;
   /**
    * Put the ferret on the ONE machine notice of ferrets that wait for a login or could not move (never a notice of its own).
@@ -170,9 +197,10 @@ export interface WardenAutoMovePorts {
   readonly stops?: LimitStopPort;
   /**
    * Closes the open question "Move X to Y?" about a ferret's ENDED login (the login works again before the owner answered). Absent, or a
-   * failure: the question stays and a Yes then says the login works again, so nothing is moved.
+   * failure: the question stays and a Yes then says the login works again, so nothing is moved. With `askId`: exactly that question, whatever asked it,
+   * while it is open; one he answered in the meantime stays answered.
    */
-  withdraw?(sessionId: string, from: string): Promise<void>;
+  withdraw?(sessionId: string, from: string, askId?: string): Promise<void>;
   /** Exact approvals and original raise times on this source login, including archived owner answers. Throws on unknown. */
   approvals(
     sessionId: string,
@@ -235,9 +263,6 @@ export interface Considered {
   readonly moved: boolean;
   /** The owner's Yes was taken and waits for the ferret's background jobs to end: nothing was moved, and nothing is refused. */
   readonly waiting?: true;
+  /** A working ferret had begun its next step when its pane was about to go: nothing was touched, its next break is tried. */
+  readonly breakPassed?: true;
 }
-
-/** The wiring's `stopJobs` until forced stopping is built (declared GAP): it says so and stops nothing. `stopsJobs` is false, so the mover never reaches it. */
-export const stopJobsNotBuilt = async (): Promise<StoppedAgentJobs> => {
-  throw new Error('Stopping a ferret\u2019s background jobs is not built (GAP(warden))');
-};

@@ -187,6 +187,24 @@ const ITEM = {
   },
 };
 
+/** `?item=6`: a NOTICE a program raised, with a few lines of "What this is about" and of "Context" (`&wall=1`: a wall of text, over ten lines). */
+const NOTICE_ABOUT =
+  'The garden login stopped working at ten past two in the morning. The shed key it uses was changed on Tuesday, and the old one no longer opens the gate. Nothing was lost, but the watering plan waits until a new key is saved.';
+const NOTICE_CONTEXT =
+  'The key was changed by the neighbour who keeps the shed. The login was set up in May, and it has run every morning since then without a stop.';
+const NOTICE_WALL =
+  ' The plan has twelve steps, and each of them needs the gate, the tap and the old hose in turn, so none of them can start before the key works.'.repeat(
+    5,
+  );
+const noticeScene = new URLSearchParams(location.search).get('item') === '6';
+const wall = new URLSearchParams(location.search).get('wall') === '1';
+const NOTICE = {
+  ...row(60, { type: 'notice', raisedBy: 'daemon', title: 'The garden login has to sign in again', from: undefined }),
+  why: wall ? NOTICE_ABOUT + NOTICE_WALL : NOTICE_ABOUT,
+  context: wall ? NOTICE_CONTEXT + NOTICE_WALL : NOTICE_CONTEXT,
+  version: 1,
+};
+
 /** `?item=2`: the same item, but its yes needs a typed word (the typed-yes look: one warning edge, locked and awake). */
 const RISKY_ACTION = {
   type: 'choice',
@@ -393,6 +411,8 @@ const CHANGES: ChangeReads = {
 
 /** `&asleep=1`: the open item is put off, until it is brought back. */
 let asleep = params.get('asleep') === '1';
+/** The item was joined into another (`into`), or stands open beside one (`beside`). */
+const joined = params.get('joined');
 
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
   if (topicScene) return topicAnswerFor(route, id);
@@ -400,16 +420,25 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
     asleep = false;
     return { ok: true };
   }
+  if (route === 'GET /v1/agenda/asks/:ask' && noticeScene) return NOTICE;
+  if (route === 'GET /v1/agendas/:id' && noticeScene && id === ITEM.id)
+    throw Object.assign(new Error('not an agenda'), { status: 404, code: 'not_found' });
   if (route === 'GET /v1/agenda/asks/:ask')
     return {
       ...row(60, { type: 'agenda', title: ITEM_TITLE, from: undefined }),
       why: ITEM_TITLE,
       howToResolve: 'Where shall it stand this year?',
       version: 1,
+      ...(joined === 'into' ? { state: 'archived' } : {}),
       ...(asleep ? { waiting: 'snoozed', snoozedUntil: new Date(NOW + 15 * 3_600_000).toISOString() } : {}),
     };
   if (route === 'GET /v1/agenda/asks/:ask/:child') return pageOf([]);
-  if (route === 'GET /v1/agendas/:id' && id === ITEM.id) return itemOf();
+  if (route === 'GET /v1/agendas/:id' && id === ITEM.id)
+    return {
+      ...itemOf(),
+      ...(joined === 'into' ? { state: 'archived', closedAs: 'dismissed', joinedInto: 'A3' } : {}),
+      ...(joined === 'beside' ? { beside: ['A3'] } : {}),
+    };
   if (route === 'GET /v1/agendas/:id/talk') return SHOP_TALK;
   if (route === 'GET /v1/ferrets')
     return answered || notices
@@ -448,6 +477,25 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
     if (stale) throw Object.assign(new Error('the agenda changed'), { status: 409, code: 'ask_changed' });
     return { answered: true };
   }
+  if (route === 'GET /v1/tidy')
+    return {
+      lines: ['A41', 'A42'].map((ask, index) => ({
+        id: 41 + index,
+        ask,
+        title:
+          index === 0
+            ? 'Which bed first?'
+            : 'Where do the young apple trees go, and who waters them while everybody is away?',
+        kind: 'joined',
+        what: 'item',
+        into: 'A3',
+        byName: 'Mira',
+        why: 'both ask which bed is watered first',
+        at: '2026-12-08T10:00:00.000Z',
+        until: '2027-01-07T20:00:00.000Z',
+        live: params.get('joined') === 'done',
+      })),
+    };
   if (route === 'GET /v1/audit') return { records: [], kept: [], keptTotal: 0, unreadable: 0 };
   if (route === 'GET /v1/search')
     return {
@@ -534,10 +582,11 @@ if (root !== null)
     ) : params.get('item') === '1' ||
       params.get('item') === '2' ||
       params.get('item') === '3' ||
-      params.get('item') === '4' ? (
+      params.get('item') === '4' ||
+      params.get('item') === '6' ? (
       <RouterProvider>
         <div className="fy-main" style={{ height: '100vh' }}>
-          <AskPage ask={ITEM.id} onBack={() => undefined} runtime={runtime} />
+          <AskPage ask={ITEM.id} onBack={() => undefined} onItem={() => undefined} runtime={runtime} />
         </div>
       </RouterProvider>
     ) : (

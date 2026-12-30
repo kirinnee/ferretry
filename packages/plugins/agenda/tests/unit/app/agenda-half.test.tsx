@@ -3,12 +3,23 @@
  * to the shell (device views, background views, hooks, nav badge, forget) is present and works.
  */
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
-import { isFerretsOpenItems } from '@ferretry/core-ferrets/contract';
+import {
+  ensureDom,
+  interact,
+  type Mounted,
+  mount,
+  noteClientDaemon,
+  RouterProvider,
+  settleUntil,
+} from '@ferretry/app/testing';
+import { type FerretsOpenItems, isFerretsOpenItems } from '@ferretry/core-ferrets/contract';
+import { isConversationDeviceReplies } from '@ferretry/plugin-conversation/contract';
 import type { AppComponent, PanelProps, ScreenProps } from '@ferretry/kernel/manifest';
 import { Component, createElement, type ReactNode, Suspense } from 'react';
 import { lazyComponent } from '../../../app/lazy.ts';
 import app from '../../../app/index.ts';
+import { daemonId } from '../../../app/lib/machine.ts';
+import { putAside } from '../../../app/lib/put-aside.ts';
 import manifest from '../../../manifest.ts';
 import { askWorld, page, row } from '../../support/app/ask-world.ts';
 
@@ -63,6 +74,46 @@ describe('the half’s surfaces', () => {
     ]);
     expect((half?.panels['notification-mute'] as AppComponent<PanelProps> | undefined)?.({} as never)).toBeNull();
     expect((half?.panels['needs-you'] as AppComponent<PanelProps> | undefined)?.({} as never)).toBeNull();
+  });
+
+  test('an open chat loads the card of a reply before any press: it draws in its first frame, with nothing in its place', async () => {
+    const { client } = clientOf();
+    const half = app.build?.({ manifest, client });
+    const { hooks } = (
+      app as unknown as { readonly shell: { readonly hooks: Record<string, (at: object) => unknown> } }
+    ).shell;
+    expect(isConversationDeviceReplies(hooks['conversation.device-replies']?.({ daemon: 'daemon-a', client }))).toBe(
+      true,
+    );
+    await new Promise(resolve => setTimeout(resolve, 0));
+    let stoodIn = 0;
+    const InItsPlace = () => {
+      stoodIn += 1;
+      return null;
+    };
+    const text = 'The owner answered ^A1 (Which bed first): chose\nFerns (ferns)';
+    view = await mount(
+      createElement(
+        RouterProvider,
+        null,
+        createElement(
+          Suspense,
+          { fallback: createElement(InItsPlace) },
+          createElement(
+            half?.panels['agenda-message'] as never,
+            {
+              subject: 'ferret-1',
+              entry: { id: 'r1', kind: 'user', text },
+              onItsWay: true,
+              fallback: 'the raw words',
+            } as never,
+          ),
+        ),
+      ),
+    );
+    expect(stoodIn).toBe(0);
+    expect(view.container.textContent).toContain('Which bed first');
+    expect(view.container.textContent).not.toContain('the raw words');
   });
 
   test('draws the Agenda screen from one list request of the items and one of the Requests (the topics it adds chips from are read after, by their own query)', async () => {
@@ -124,7 +175,15 @@ describe('what Agenda provides to the shell', () => {
 
   test('provides ferrets.open-items over a machine’s client, for the window that stops a ferret', () => {
     const { client } = clientOf();
-    expect(isFerretsOpenItems(provides.hooks?.['ferrets.open-items']?.({ client } as never))).toBe(true);
+    noteClientDaemon(client, 'daemon-a');
+    const items = provides.hooks?.['ferrets.open-items']?.({ client } as never);
+    expect(isFerretsOpenItems(items)).toBe(true);
+    const here = daemonId('daemon-a');
+    const mine = row(1, { from: 'w1' });
+    const end = (items as FerretsOpenItems).putAside?.('w1');
+    expect(putAside.hides(here, mine, 0)).toBe(true);
+    end?.(false);
+    expect(putAside.hides(here, mine, 0)).toBe(false);
   });
 
   test('forgets a machine’s queued answers when the person unpairs it', async () => {

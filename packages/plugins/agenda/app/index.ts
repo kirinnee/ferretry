@@ -12,6 +12,7 @@ import { fleetIn } from './lib/agenda-fleet.ts';
 import { deviceFilterStore } from './lib/device-filter-store.ts';
 import { needsYouOf } from './lib/needs-you-hook.ts';
 import { openItemsOf } from './lib/open-items-hook.ts';
+import { putAside } from './lib/put-aside.ts';
 
 type Surfaces = {
   readonly screens: Record<string, AppComponent<ScreenProps>>;
@@ -23,7 +24,11 @@ type Surfaces = {
  * The view module (React), loaded on first use. The specifier is a Vite dynamic-import variable (`./views/*.tsx`), so
  * the registry generator, which only inspects this module, never loads React.
  */
-const loadSurfaces = (): Promise<Record<string, unknown>> => import(`./views/${'surfaces'}.tsx`);
+let views: Record<string, unknown> | undefined;
+const loadSurfaces = async (): Promise<Record<string, unknown>> => {
+  views ??= (await import(`./views/${'surfaces'}.tsx`)) as Record<string, unknown>;
+  return views;
+};
 
 /** A `device.settings` panel (no daemon, no client), loaded on first use with the rest of the surfaces. */
 const deviceSetting = (id: 'notification-mute') =>
@@ -46,13 +51,24 @@ const fleet = {};
  */
 const half = implementApp(manifest, {
   build: ({ client }) => {
-    let surfaces: Promise<Surfaces> | undefined;
-    const surfacesOf = (): Promise<Surfaces> => {
-      surfaces ??= loadSurfaces().then(module =>
-        (module.createSurfaces as (client: PluginClient, holder: object) => Surfaces)(client, fleet),
-      );
+    let surfaces: Surfaces | undefined;
+    const made = (module: Record<string, unknown>): Surfaces => {
+      surfaces ??= (module.createSurfaces as (client: PluginClient, holder: object) => Surfaces)(client, fleet);
       return surfaces;
     };
+    const surfacesOf = async (): Promise<Surfaces> => made(await loadSurfaces());
+    const lazyCard = lazyComponent<PanelProps>(
+      async () => (await surfacesOf()).panels['agenda-message'] as AppComponent<PanelProps>,
+    );
+    /**
+     * The card of a reply. Where the views are here already it draws in its FIRST frame: a lazy part always leaves one frame to what stands
+     * in for it, and in a chat that was the text the ferret gets (the hook below loads the views as soon as a chat is open).
+     */
+    const card: AppComponent<PanelProps> = props =>
+      (
+        (views === undefined ? undefined : (made(views).panels['agenda-message'] as AppComponent<PanelProps>)) ??
+        lazyCard
+      )(props);
     const screen = (id: 'agenda' | 'agenda-ask') =>
       lazyComponent<ScreenProps>(async () => (await surfacesOf()).screens[id] as AppComponent<ScreenProps>);
     return {
@@ -81,9 +97,7 @@ const half = implementApp(manifest, {
           async () => (await surfacesOf()).panels['topic-log'] as AppComponent<PanelProps>,
         ),
         // Conversation's `conversation.row-body` slot: the owner's reply on an item drawn as its card instead of its words.
-        'agenda-message': lazyComponent<PanelProps>(
-          async () => (await surfacesOf()).panels['agenda-message'] as AppComponent<PanelProps>,
-        ),
+        'agenda-message': card,
         // Drawn from `shell.navPanels` below (no machine), never from a machine's half.
         'needs-you': () => null,
       },
@@ -173,25 +187,43 @@ export default provideToShell(half, {
   // His half-filled forms for that machine go too (hooks/use-kept.ts), as the message box's drafts do.
   forget: daemon =>
     Promise.all([
-      import('./lib/agenda-fleet.ts').then(({ fleetIn }) => fleetIn(fleet).answers.outbox.wipe(daemon)),
+      import('./lib/agenda-fleet.ts').then(({ fleetIn }) => {
+        const { answers } = fleetIn(fleet);
+        answers.replies.forget(daemon);
+        return answers.outbox.wipe(daemon);
+      }),
       import('./hooks/use-kept.ts').then(({ forgetKeptFor }) => forgetKeptFor(daemon)),
     ]).then(([wiped]) => wiped),
   // Ferrets' list gathers the ferrets that wait on the owner (`ferrets.needs-you`); which they are is this half's fact.
   hooks: {
     // Over the device's one ask store (the nav panel and the badge read the same list), so the list is read once.
     'ferrets.needs-you': ({ client }) =>
-      needsYouOf(client, fleetIn(fleet).store, titles =>
-        fleetIn(fleet)
-          .runtimeOf(client as RuntimeClient)
-          .names.learn(titles),
+      needsYouOf(
+        client,
+        fleetIn(fleet).store,
+        titles =>
+          fleetIn(fleet)
+            .runtimeOf(client as RuntimeClient)
+            .names.learn(titles),
+        () => {
+          const { daemonId } = fleetIn(fleet).runtimeOf(client as RuntimeClient).connection;
+          return fleetIn(fleet)
+            .answers.outbox.refusals()
+            .filter(each => each.daemonId === daemonId);
+        },
       ),
     // A person who stops a ferret is asked whether its open items are closed too: Ferrets asks, this half counts and closes them.
     'ferrets.open-items': ({ client }) =>
-      openItemsOf(client as RuntimeClient, () =>
-        fleetIn(fleet)
-          .runtimeOf(client as RuntimeClient)
-          .refresh(),
+      openItemsOf(client as RuntimeClient, ferret =>
+        // The runtime of this machine listens to it, so it is there first.
+        putAside.put(fleetIn(fleet).runtimeOf(client as RuntimeClient).connection.daemonId, ferret),
       ),
+    // An answer on an item stands in its ferret's chat at the press: Conversation draws what this device still holds of it.
+    'conversation.device-replies': ({ daemon }) => {
+      // A chat is open: the card of an answer must be here before the press.
+      void loadSurfaces().catch(() => undefined);
+      return fleetIn(fleet).answers.replies.hookFor(daemon);
+    },
     ...referenceProofHooks,
   },
   // The count on the Agenda nav entry: this machine's share of the Inbox page's own number (`lib/inbox-count.ts`),

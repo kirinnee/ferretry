@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { alertFallback, MAX_LINEAGE_DEPTH, noticeRecipient } from '../../../daemon/lib/board/index.ts';
+import { MAX_LINEAGE_DEPTH, noticeRecipient } from '../../../daemon/lib/board/index.ts';
 import { liveSession, rosterOf } from './support.ts';
 
 /** Which session a board alert is for: the walk up the leads, and what happens when the walk cannot go on. */
@@ -65,17 +65,5 @@ describe('the walk up the leads', () => {
 
     // Assert
     should(noticeRecipient(roster, { owner: 'owner', assignee: 'child' })).be.null();
-  });
-});
-
-describe('who a PR alert falls back to when nobody is alive', () => {
-  it('should send a red CI to the card’s working ferret, its assignee else its owner', () => {
-    should(alertFallback({ owner: 'owner', assignee: 'child' }, 'ci-failing')).equal('child');
-    should(alertFallback({ owner: 'owner', assignee: null }, 'ci-failing')).equal('owner');
-  });
-
-  it('should send a PR closed unmerged to the card’s owner, whoever is assigned', () => {
-    should(alertFallback({ owner: 'owner', assignee: 'child' }, 'closed-unmerged')).equal('owner');
-    should(alertFallback({ owner: 'owner', assignee: null }, 'closed-unmerged')).equal('owner');
   });
 });

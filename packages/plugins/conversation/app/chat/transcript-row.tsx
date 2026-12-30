@@ -7,9 +7,11 @@ import {
 import { type ReactNode, useState } from 'react';
 import { isBoardNudge } from '../transcript/board-nudge.ts';
 import { ferretryFeatureOf } from '../composer/ferretry-sender.ts';
+import { decidedLine, heldBack } from './decided-line.ts';
 import { parseInstructionsUpdate } from '../transcript/instructions-update.ts';
 import { handedOverDraft, isFerretryNoticeSend, isOwnSend, ledgerPlacementCopy } from './ledger-placement.ts';
 import { clockOfInstant, useShownWords } from '@ferretry/app';
+import { type OwnerReplyPart, readOwnerReply } from '@ferretry/core-asks/contract/v2';
 import { OwnText } from '../hypermedia/own-text.tsx';
 import { stripFraming } from './message-framing.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
@@ -269,9 +271,12 @@ function OwnSendRow({
   readonly onDismiss?: SendDismiss | undefined;
   readonly onCollapse?: SendExpand | undefined;
 }) {
-  const pointer = entry.kind === 'user' ? entry.handoff : undefined;
+  // What the owner decided is said in their own words here; the sentence the ferret got is not theirs, whichever way it travelled.
+  const decided = decidedLine(record);
+  const pointer = entry.kind === 'user' && decided === undefined ? entry.handoff : undefined;
   const { reading, source } = useHandoffReading(pointer?.name);
-  const draft = handedOverDraft(record);
+  const draft = decided === undefined ? handedOverDraft(record, pointer) : undefined;
+  const held = decided === undefined ? undefined : heldBack(record);
   const travelling = entry.kind === 'ledger';
   const boundary = travelling ? ledgerPlacementCopy(entry.placement ?? 'chronological') : undefined;
   const viaFile = pointer !== undefined || draft !== undefined;
@@ -289,6 +294,7 @@ function OwnSendRow({
         <OwnMessageRow
           actions={actions}
           answered={answered}
+          decided={decided}
           entry={entry}
           record={record}
           rhythm={rhythm}
@@ -310,12 +316,21 @@ function OwnSendRow({
               id={entry.id}
               onItsWay={travelling}
               record={record}
-              text={travelling ? record.message : entry.text}
+              text={decided ?? (travelling ? record.message : entry.text)}
             >
-              <OwnWords id={entry.id} onItsWay={travelling} text={travelling ? record.message : entry.text} />
+              <OwnWords
+                id={entry.id}
+                onItsWay={travelling}
+                text={decided ?? (travelling ? record.message : entry.text)}
+              />
             </OwnMessageBody>
           )}
           <OutboxFiles record={record} />
+          {held === undefined ? null : (
+            <p className="m-0 pt-1 text-meta text-muted" data-held-back="">
+              {held}
+            </p>
+          )}
           {boundary === undefined ? null : (
             <span className="sr-only" data-ledger-boundary>
               {boundary}
@@ -441,6 +456,7 @@ function OwnMessageRow({
   receipt,
   actions,
   sendRow,
+  decided,
 }: {
   readonly entry: TranscriptEntry;
   readonly rhythm: Record<string, string | undefined>;
@@ -457,9 +473,11 @@ function OwnMessageRow({
   readonly sendRow?: 'travelling' | 'landed';
   /** The receipt when the ledger holds no `record` of the send but its state is known another way. */
   readonly receipt?: SendReceipt | undefined;
+  /** What the owner decided, when the message is that ({@link decidedLine}): what Copy gives, as on the screen. */
+  readonly decided?: string | undefined;
 }) {
   const [viaOpen, setViaOpen] = useState(false);
-  const copyText = useOwnWords(entry.text, record);
+  const copyText = useOwnWords(decided ?? entry.text, record);
   return (
     <article
       className="fy-message fy-message-user"
@@ -505,6 +523,19 @@ function OwnMessageRow({
 }
 
 /**
+ * An answer on an item before its card is there: which item, and what was pressed or typed, small and quiet. Never the text the ferret gets.
+ */
+function QuietReply({ reply }: { readonly reply: OwnerReplyPart }) {
+  const said = [reply.choice, reply.words].filter(part => part !== undefined && part !== '').join(' · ');
+  return (
+    <div className="text-[11px] text-muted" data-quiet-reply="">
+      <p>{reply.items.map(item => item.title ?? item.id).join(', ')}</p>
+      <p>{said === '' ? 'Answered' : said}</p>
+    </div>
+  );
+}
+
+/**
  * The reader's own words, literal — or whatever the panels of `conversation.row-body` draw for them: Agenda's compact
  * card when the daemon worded them about agenda items (an answer from a card, a reply naming `!A45`). One component
  * either way, so the bubble stays ONE element from sent to answered (a send on its way is offered with `onItsWay`).
@@ -518,7 +549,16 @@ function OwnWords({
   readonly text: string;
   readonly onItsWay?: boolean;
 }) {
-  return <RowBodySlot fallback={<OwnText body={stripFraming(text).body} />} id={id} onItsWay={onItsWay} text={text} />;
+  const { body } = stripFraming(text);
+  const reply = onItsWay ? readOwnerReply(body)?.parts[0] : undefined;
+  return (
+    <RowBodySlot
+      fallback={reply === undefined ? <OwnText body={body} /> : <QuietReply reply={reply} />}
+      id={id}
+      onItsWay={onItsWay}
+      text={text}
+    />
+  );
 }
 
 /**

@@ -11,8 +11,8 @@ import {
   type AskFull,
   ferretsOfAsk,
   listedBoard,
-  NOTICE_BUZZ_URGENCY,
   RequestIdSchema,
+  ringsAsNotice,
 } from '@ferretry/core-asks/contract/v2';
 import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
@@ -24,6 +24,7 @@ import {
   type FerretId,
   headerValue,
   jsonResponse,
+  NoEffectError,
   queryValue,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
@@ -38,14 +39,20 @@ import {
   DaemonAgendaAnswerSchema,
   DAEMON_AGENDA_ID,
   DaemonAgendaSchema,
+  isCardAsk,
   NoticesActedSchema,
   NoticesActSchema,
   PushSeenRequestSchema,
   PushSeenResponseSchema,
+  CanWaitSchema,
+  WAIT_TASKS_MAX,
+  WaitPutSchema,
+  WaitsSchema,
 } from '../contract/index.ts';
 import type { AccessBuzzApi } from '../contract/others.ts';
 import { parseBody } from './lib/body.ts';
 import type { Notices } from './lib/notices.ts';
+import type { ItemWaits } from './lib/waits.ts';
 import { MISSING_REQUEST_ID, REQUEST_ID_HEADER, REQUEST_ID_REUSED, requestPrincipal } from './lib/caller.ts';
 import type { BuzzLedger } from './lib/buzz-service.ts';
 import { waitingOnOwner } from './lib/buzz-policy.ts';
@@ -55,31 +62,34 @@ import { AgendaModeError, type AgendaModeService } from './lib/agenda-mode.ts';
 import { MachineAgendaError, type MachineAgendaView } from './lib/machine-agenda.ts';
 import type { AgendaRollup } from './lib/rollup.ts';
 import type { AskChildName, AskReads } from './lib/ask-reads.ts';
-import { isCardAsk } from './lib/card-ask.ts';
 import { markSeen, type SeenStore, tagsToClear } from './lib/seen.ts';
 
 /** A strong validator over the page's exact JSON as served. */
 const entityTag = (body: string): string => `"${createHash('sha256').update(body).digest('base64url')}"`;
 
 const OWNER_ONLY = 'only the owner answers the machine agenda';
+const OWNER_WAITS = 'only the owner puts an item off until something happens';
 
 /**
- * Whether an ask made a buzz of its own: a task's ask (an item that only wants a Got it makes none), or a notice that is urgent (G: v2 has no `blocking`
- * flag; urgency from NOTICE_BUZZ_URGENCY is its stand-in).
+ * Whether an ask made a buzz of its own: a task's ask (an item that only wants a Got it makes none), or one that was raised to ring ({@link ringsAsNotice},
+ * the rule Access rings by).
  */
-const askBuzzes = (ask: Pick<AskFull, 'about' | 'gotIt' | 'raisedBy' | 'type' | 'urgency'>): boolean =>
-  (isCardAsk(ask) && ask.gotIt === undefined) || (ask.type === 'notice' && ask.urgency >= NOTICE_BUZZ_URGENCY);
+const askBuzzes = (ask: Pick<AskFull, 'about' | 'gotIt' | 'raisedBy' | 'request' | 'type' | 'urgency'>): boolean =>
+  (isCardAsk(ask) && ask.gotIt === undefined) || ringsAsNotice(ask);
 
 /** What the routes are built from. */
 export interface AgendaRouteParts {
   readonly rollup: AgendaRollup;
   readonly reads: AskReads;
+  readonly waits: Pick<ItemWaits, 'list' | 'canWait' | 'put'>;
   readonly notices: Pick<Notices, 'act'>;
   readonly clearer: AgendaAgentClearer;
   readonly modes: AgendaModeService;
   readonly machine: MachineAgendaView;
   readonly asks: Pick<AsksApiV2, 'show' | 'find'>;
   readonly ferrets: Pick<FerretsApi, 'mayTouch'>;
+  /** Asks' own handlers for joining items; absent on a build of Asks without them. */
+  readonly joins: AsksApiV2['itemJoinRoutes'];
   readonly ledger: Pick<BuzzLedger, 'forFerret'>;
   readonly seen: SeenStore;
   readonly access: () => Pick<AccessBuzzApi, 'clear'> | undefined;
@@ -197,6 +207,10 @@ const askParam = (call: CallContext): string => {
 
 const CHILDREN: ReadonlySet<string> = new Set(['tabs', 'messages', 'versions']);
 
+const noJoins = async (): Promise<never> => {
+  throw new NoEffectError(503, 'joining items is not available on this build', 'unavailable');
+};
+
 /** The routes Agenda declares, one handler each (today's descriptors live in the manifest). */
 export function agendaRoutes(parts: AgendaRouteParts) {
   const ferretMayTouch = (call: CallContext, target: string): void => {
@@ -211,6 +225,8 @@ export function agendaRoutes(parts: AgendaRouteParts) {
   };
 
   return {
+    'POST /v1/agendas/:id/merge': parts.joins?.['POST /v1/agendas/:id/merge'] ?? noJoins,
+    'POST /v1/agendas/:id/unmerge': parts.joins?.['POST /v1/agendas/:id/unmerge'] ?? noJoins,
     'GET /v1/agenda/open': (async call => {
       const page = AgendaOpenPageSchema.parse(await parts.rollup.page(queryOf(call)));
       // The tag is a digest of the exact page served, so a device that holds this page asks again for the cost of a header (`304`).
@@ -291,6 +307,28 @@ export function agendaRoutes(parts: AgendaRouteParts) {
       const request = await parseBody(call.request, NoticesActSchema);
       const done = await parts.notices.act(request, requestPrincipal(call.credential)).catch(machineFailure);
       return jsonResponse(NoticesActedSchema.parse({ done }));
+    }) satisfies RouteHandler,
+
+    // Later until something happens. The owner's only: the words name ferrets, tasks and pull requests.
+    'GET /v1/agenda/waits': (async call => {
+      ownerOnly(call, OWNER_WAITS);
+      return jsonResponse(WaitsSchema.parse(await parts.waits.list()));
+    }) satisfies RouteHandler,
+
+    'GET /v1/agenda/waits/:ask': (async call => {
+      ownerOnly(call, OWNER_WAITS);
+      const tasks = (queryValue(call.request, 'tasks') ?? '')
+        .split(',')
+        .filter(id => /^[BFIC][1-9][0-9]{0,8}$/u.test(id));
+      const can = await parts.waits.canWait(askParam(call), tasks.slice(0, WAIT_TASKS_MAX)).catch(machineFailure);
+      return jsonResponse(CanWaitSchema.parse({ can }));
+    }) satisfies RouteHandler,
+
+    'PUT /v1/agenda/waits/:ask': (async call => {
+      ownerOnly(call, OWNER_WAITS);
+      const { on, until, tasks } = await parseBody(call.request, WaitPutSchema);
+      await parts.waits.put(askParam(call), on, until, tasks).catch(machineFailure);
+      return jsonResponse({ kept: true });
     }) satisfies RouteHandler,
 
     'POST /v1/push/seen': (async call => {

@@ -24,7 +24,8 @@ import type { OnDeviceVoices } from '../../lib/stt/on-device-voices.ts';
 import { type DictationEngineId, isOnDeviceEngine } from '../../lib/stt/stt-settings.ts';
 import { EngineCardGrid } from '../engine-card/engine-card-grid.tsx';
 import { EngineTrialControl, pageClock, TRIAL_EXPLANATION, type TrialClock } from './engine-trial-control.tsx';
-import { soundSentences } from '../../lib/stt/where-sound-goes.ts';
+import { lightestEngineFits, readDeviceMemoryGb } from '../../lib/stt/machine-voice.ts';
+import { NO_ENGINE_FITS, soundSentences } from '../../lib/stt/where-sound-goes.ts';
 import { BROWSER_ACTIVE_NOTE, BROWSER_ENGINE_LABEL, NO_ENGINE_NOTE } from './voice-engine-choice.tsx';
 
 export type { TrialClock } from './engine-trial-control.tsx';
@@ -117,6 +118,8 @@ export interface EngineSectionProps {
   readonly machineDefault?: 'parakeet' | 'browser' | null;
   /** The computer that dictates for this device because no engine fits it, by name; `null` while the device does it itself. */
   readonly computer?: string | null;
+  /** `navigator.deviceMemory` in GB, or `null` when the browser does not say. The page's own by default; a suite gives its own. */
+  readonly deviceMemoryGb?: number | null;
 }
 
 export function EngineSection({
@@ -130,7 +133,10 @@ export function EngineSection({
   deviceClass,
   machineDefault = null,
   computer = null,
+  deviceMemoryGb = readDeviceMemoryGb(),
 }: EngineSectionProps) {
+  // No engine fits this device's memory: no Install and no Try it for an on-device engine (Remove stays, below).
+  const tooLittleMemory = !lightestEngineFits(deviceMemoryGb);
   const voiceFor = (model: OnDeviceModel): OnDeviceVoice | null => voices?.get(model.id) ?? null;
   // The engine Try it uses, and the card shown as selected: the chosen one, else the one the microphone dictates with
   // (the machine's default, else this device's: Parakeet 110M), the same order dictation reads. Nothing is written until a
@@ -158,6 +164,7 @@ export function EngineSection({
             deviceClass={deviceClass}
             models={models}
             off={false}
+            deviceMemoryGb={deviceMemoryGb}
           />
           <p
             className={cn('fy-vs-note', value === null && computer === null && 'text-muted')}
@@ -192,6 +199,8 @@ export function EngineSection({
                 {browserSupport.reason}
               </span>
             )
+          ) : tooLittleMemory ? (
+            <span className="fy-vs-note">{NO_ENGINE_FITS}</span>
           ) : trialVoice === null ? (
             <span className="fy-vs-note">Install an engine to try it.</span>
           ) : (

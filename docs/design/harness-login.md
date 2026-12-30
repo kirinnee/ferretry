@@ -419,6 +419,19 @@ closing (`lastCode: expired`), and Codex exiting after the address was delivered
 "Codex could not finish signing in with that address"). On a desktop host Codex may also open the page
 in that machine's own browser; finishing there completes the flow directly, with nothing to paste.
 
+**Codex ends only when its last page is asked for.** It redeems the code, saves the login, and redirects to its own
+`/success` on the same listener; the program exits when that page is requested (read in the source of 0.156.1, 0.163.0
+and 0.170.0, seen running at 0.170.0). A browser requests it by itself. So the delivery makes that one request too, once,
+only for exactly that page on this machine and port, and without the query Codex puts on it (it holds the person's
+identity token, and Codex does not read it back). No other redirect is followed.
+
+**A saved login is never waited for, nor thrown away.** Codex saves the new login before it answers. The daemon looks at
+the store just before it hands the address over: 0.156.1 and later empty it when a sign-in begins, so it holds no usable
+login then, and one found afterwards is the one this sign-in made. Where an older login still stands (a version that leaves
+it), the look counts for nothing and only the program's own end is believed. Otherwise the daemon looks for the login five seconds after an answer that did not end the program, and before a Cancel, a start-over or
+the end of the window takes effect; when it is there, the sign-in is complete. The request that carried the address is
+answered after at most five seconds, as `finishing`, however slow the provider is.
+
 ### 4.3 Does a re-login flow need to reach the operator when a token expires?
 
 **Mostly no, and the mechanism people reach for does not exist for this.**
@@ -857,8 +870,7 @@ needs_you`) and nothing is tried — part C is what asks. It is marked only when
   its expiry known, listed well before its renewal is due) and every tool with a known end (`ToolRenewals.askItems`). Several due together
   are one Request in the refresher's order (agent logins, tools, MCP servers; soonest first inside a group), under the one problem key
   `signin:renewals:machine` (`raiseRequest`, place `request`, default `park`, expiry = the earliest end it lists, urgency 3 so it appears
-  in Requests). Each agent login has an **Open this sign-in** link to its own Settings › Sign-ins page, under the existing authorization
-  checks. When the
+  in Requests). Each login's line says only when it ends, and the last line says where to go (Settings › Logins). No address is written in a Request's text, for the page drops one on purpose: the way is a button the item page draws over the answers, decided by the Request's problem key (`agenda/app/features/agenda/item/notice-ways.tsx`). When the
   list changes the old Request is ended (`cleared`) and a new one lists the whole list; when nothing is left it ends (`resolved`, or
   `cleared` if one lapsed). **The first notice is silent; one push is asked for (`requestPush`) when an item has 10 minutes left**, once
   per unresolved login on its Request (countdown estimate jitter keeps the same identity). A positive decision delivers one generic push

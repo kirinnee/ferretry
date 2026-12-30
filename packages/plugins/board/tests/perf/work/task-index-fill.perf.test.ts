@@ -38,7 +38,7 @@ const bench = async (
   label: string,
   shapes: readonly { readonly tasks: number; readonly words: number }[],
 ): Promise<void> => {
-  rig = await boardDbRig();
+  rig = await boardDbRig(undefined, { realTime: true });
   const total = shapes.reduce((sum, shape) => sum + shape.tasks, 0);
   // Tasks stored with no index (the insert trigger is dropped so the seed is quick) and no marker: a file made before the index.
   const statements: { sql: string; params?: readonly unknown[] }[] = [

@@ -934,6 +934,16 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         set.add(entry);
         return () => void set.delete(entry);
       },
+      names(def): readonly string[] | undefined {
+        own(def);
+        const declaration = declared(pluginId, def as ConfigDef);
+        if (!loaded) return undefined;
+        return [...settled.values()].flatMap(({ slot, evaluated }) =>
+          slot.declaration === declaration && slot.name !== undefined && statusOf(evaluated).state !== 'absent'
+            ? [slot.name]
+            : [],
+        );
+      },
       fileState(def, name): ConfigFileStatus {
         own(def);
         const declaration = declared(pluginId, def as ConfigDef) as ConfigDeclaration;
