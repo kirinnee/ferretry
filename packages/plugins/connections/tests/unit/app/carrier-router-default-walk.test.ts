@@ -76,7 +76,8 @@ describe('the unchosen default walks the tunnel first when the machine published
   test('a tunnel that does not answer: the relay carries, and the choice says the tunnel was passed over, and why', async () => {
     const t = await walk([PUBLISHED_RELAY, PUBLISHED_TUNNEL], { kind: 'dead' }, 'relay', false);
     expect(t.answer).toMatchObject({ ok: true });
-    expect(t.dialled).toEqual([TUNNEL_HOST, RELAY_HOST]);
+    // The third dial is the page's first look for a better way, made once the relay carries (nothing chosen moves once, like Auto).
+    expect(t.dialled).toEqual([TUNNEL_HOST, RELAY_HOST, TUNNEL_HOST]);
     expect(carriedOver(t.r.fx)).toEqual(['/v1/carriers relay']);
     const choice = t.r.router.choice(t.r.fx.daemonId);
     expect(choice).toMatchObject({ ok: true, method: { kind: 'relay' } });

@@ -38,7 +38,7 @@ test('the selector offers the unchosen Default AND a strict "Relay only" as two 
   );
   expect(html).toContain('data-carrier-preference="default"');
   expect(html).toContain('Default (Auto)');
-  expect(html).toContain('Its tunnel if it has one, else a relay.');
+  expect(html).toContain('Auto: whichever answers first, then a better way.');
   expect(html).toContain('data-carrier-preference-option="relay"');
   expect(html).toContain('Relay only');
   expect(html).toContain('Through a relay server.');

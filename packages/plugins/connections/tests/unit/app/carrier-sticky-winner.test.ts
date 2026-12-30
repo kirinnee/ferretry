@@ -167,7 +167,8 @@ describe('the first race decides, and every later walk on the page uses that win
 
     expect(carriedOver(r.fx)).toEqual(['/v1/carriers relay', '/v1/carriers relay', '/v1/carriers relay']);
     // One tunnel dial (the race's lead) and three relay dials (the race's follower, then two walks that joined it).
-    expect(hostsOf(r.network.dialled).filter(host => host === TUNNEL_HOST)).toHaveLength(1);
+    // ...and the page's first look for a better way, made once the relay carries (nothing chosen moves once, like Auto).
+    expect(hostsOf(r.network.dialled).filter(host => host === TUNNEL_HOST)).toHaveLength(2);
     expect(hostsOf(r.network.dialled).filter(host => host === RELAY_HOST)).toHaveLength(3);
     expect(reason()).toContain('Cloudflare tunnel was slower (no answer within');
     r.fx.layer.close();

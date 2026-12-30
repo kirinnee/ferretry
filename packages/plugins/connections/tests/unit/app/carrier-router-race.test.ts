@@ -212,7 +212,8 @@ describe('a healthy tunnel and a stalled one', () => {
     r.timers.fireExactly(HEAD_START_MS);
     expect(await pending).toBe(200);
 
-    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST]);
+    // The third dial is the page's first look for a better way, made once the relay carries (nothing chosen moves once, like Auto).
+    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST, TUNNEL_HOST]);
     expect(carriedOver(r.fx)).toEqual(['/v1/carriers relay']);
     const choice = r.router.choice(r.fx.daemonId);
     expect(choice).toMatchObject({ ok: true, method: { kind: 'relay' } });
@@ -235,7 +236,8 @@ describe('a healthy tunnel and a stalled one', () => {
   test('(c) a tunnel that refuses: the relay is dialled at once, not at the head start', async () => {
     const { r, ask } = await open({ [TUNNEL_HOST]: { kind: 'dead' }, [RELAY_HOST]: carries('relay') });
     expect(await ask()).toBe(200);
-    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST]);
+    // The third dial is the page's first look for a better way, made once the relay carries (nothing chosen moves once, like Auto).
+    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST, TUNNEL_HOST]);
     expect(carriedOver(r.fx)).toEqual(['/v1/carriers relay']);
     const choice = r.router.choice(r.fx.daemonId);
     const skips = choice?.ok === true ? choice.passedOver : [];
@@ -269,7 +271,8 @@ describe('replay safety: only the leg whose first frame came first speaks', () =
     await pause();
     r.timers.fireExactly(HEAD_START_MS);
     await pause();
-    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST]);
+    // The third dial is the page's first look for a better way, made once the relay carries (nothing chosen moves once, like Auto).
+    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST, TUNNEL_HOST]);
 
     // Both daemons answer in one turn: the tunnel's frame is first.
     gate.release(TUNNEL_HOST);
@@ -314,7 +317,8 @@ describe('(e) the winner fails before the daemon accepts it', () => {
       [RELAY_HOST]: carries('relay'),
     });
     expect(await ask()).toBe(200);
-    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST]);
+    // The third dial is the page's first look for a better way, made once the relay carries (nothing chosen moves once, like Auto).
+    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST, TUNNEL_HOST]);
     expect(carriedOver(r.fx)).toEqual(['/v1/carriers relay']);
     r.fx.layer.close();
   });
@@ -349,7 +353,8 @@ describe('(f) a session ended mid-race closes every socket it holds', () => {
     await pause();
     r.timers.fireExactly(HEAD_START_MS);
     await pause();
-    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST]);
+    // The third dial is the page's first look for a better way, made once the relay carries (nothing chosen moves once, like Auto).
+    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST, TUNNEL_HOST]);
 
     r.router.clearDaemon(r.fx.daemonId);
     expect(String(await pending)).toMatch(/unpaired|re-paired|no longer|cleared/u);
@@ -553,7 +558,8 @@ describe('(i) a winner that says ready and then goes silent', () => {
     r.timers.fireExactly(TUNNEL_DEADLINE_MS);
     expect(await pending).toBe(200);
 
-    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST]);
+    // The third dial is the page's first look for a better way, made once the relay carries (nothing chosen moves once, like Auto).
+    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, RELAY_HOST, TUNNEL_HOST]);
     expect(carriedOver(r.fx)).toEqual(['/v1/carriers relay']);
     expect(gate.closed).toContain(TUNNEL_HOST);
     r.fx.layer.close();
