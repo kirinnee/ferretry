@@ -328,7 +328,7 @@ export function readOwnerReply(whole: string): OwnerReply | undefined {
   // The list of files the machine puts under a message is no word of the person's and no part of the reply.
   const { bare } = splitFileList(whole);
   // A box or a transcript may have made every line end `\r\n`: the reply is read the same.
-  const text = bare.includes('\r') ? bare.replace(/\r\n?/gu, '\n') : bare;
+  const text = bare.includes('\r') ? bare.replace(/\r\n/gu, '\n') : bare;
   const read = readSmoothed(text);
   // Trailing spaces added on the way: when our part is not found in the text as it stands, it is looked for once more with every line's end trimmed.
   if (
