@@ -274,23 +274,10 @@
   max-height: 24em;
   overflow: hidden;
 }
-/* A top card: three lines on a phone, two from 640 px (of the card's own width), at the words' line height of 1.45. */
+/* A top card is shown WHOLE up to ten lines, at the words' line height of 1.45 (owner, 28 Dec: "dont cut off with elipsis, we want to read the full thing"): only a wall of
+   text over ten lines folds, with its "More". The same on a phone and on a wide page, and for words that begin with a quote. */
 .fy-ask-part__text[data-brief][data-top] {
-  max-height: 4.35em;
-}
-@container (min-width: 640px) {
-  .fy-ask-part__text[data-brief][data-top] {
-    max-height: 2.9em;
-  }
-}
-/* Words that begin with a quote: the quote and the first lines under it stand in the part shown (about six lines). */
-.fy-ask-part__text[data-brief][data-top][data-quoted] {
-  max-height: 9em;
-}
-@container (min-width: 640px) {
-  .fy-ask-part__text[data-brief][data-top][data-quoted] {
-    max-height: 7.5em;
-  }
+  max-height: 14.5em;
 }
 .fy-ask-part__text[data-brief='cut'] {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 2em), transparent);

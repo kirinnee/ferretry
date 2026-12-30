@@ -143,6 +143,39 @@ describe('changing a message that still waits', () => {
     should(await service.list(ID)).deepEqual([{ ...cancelled, version: 3 }]); // enqueued, edited, cancelled: its third line
   });
 
+  it('should answer an edit it already made as made once the message has gone on, and refuse any other words', async () => {
+    const { store, service } = subject();
+    await service.enqueue(ID, { id: 'm1', sender: 'human', text: 'ship it' });
+    await service.edit(ID, 'm1', 'ship it now');
+    await store.append(ID, {
+      v: 1,
+      kind: 'moved',
+      at: '2026-10-30T14:00:00.000Z' as Instant,
+      id: 'm1',
+      state: 'typing',
+    });
+    const before = await service.list(ID);
+
+    const again = await service.edit(ID, 'm1', 'ship it now');
+    const first = await service.edit(ID, 'm1', 'ship it').catch((error: unknown) => error);
+
+    should(again).containEql({ state: 'typing', text: 'ship it now', revision: 2 });
+    should((first as QueueRefused).refusal).equal('not_waiting');
+    should(await service.list(ID)).deepEqual(before); // nothing was written for either
+  });
+
+  it('should refuse an edit of a message that did not go, also with the words it holds', async () => {
+    for (const state of ['cancelled', 'failed'] as const) {
+      const { store, service } = subject();
+      await service.enqueue(ID, { id: 'm1', sender: 'human', text: 'ship it' });
+      await store.append(ID, { v: 1, kind: 'moved', at: '2026-10-30T14:00:00.000Z' as Instant, id: 'm1', state });
+
+      const refused = await service.edit(ID, 'm1', 'ship it').catch((error: unknown) => error);
+
+      should((refused as QueueRefused).refusal).equal('not_waiting');
+    }
+  });
+
   it('should refuse a message it does not hold, and one that no longer waits', async () => {
     const { service } = subject();
     await service.enqueue(ID, { id: 'm1', sender: 'human', text: 'ship it' });
