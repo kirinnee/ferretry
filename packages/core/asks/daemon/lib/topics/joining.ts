@@ -37,7 +37,7 @@ import { type AskDb, idText } from '../store/rows.ts';
 import { closedOf, mayTidy } from './closing.ts';
 import { mark, numberOf } from './service-parts.ts';
 import { type ObjectDb, type ObjectWrite, planObject, rewriteObject, sizeProblem } from './statements.ts';
-import { tidyFact, tidyFactOf } from './tidy.ts';
+import { type TidyFact, tidyFact, tidyFactOf } from './tidy.ts';
 import type { TopicsContext } from './context.ts';
 
 /** The board of everything that is in no project (a folder outside a repository): not a project two leads can share. */
@@ -67,6 +67,10 @@ interface Moved {
   readonly was: 'open' | 'archived';
   /** When it was put away, if it was: Undo gives it back (the join itself dates the topic from the join, so its line stands for 30 days from then). */
   readonly closedAt?: string | null;
+  /** The joined topic stood closed or deleted: its Undo stamps that again at the new version. */
+  readonly closedKept?: boolean;
+  /** The line with Undo the joined topic had (a ferret closed or deleted it): the join wrote over it, the Undo of the join writes it back with its own dates. */
+  readonly line?: TidyFact;
   /** The ask numbers of the items that stood on it (the SQL of the same commit wrote them). */
   readonly items?: readonly number[];
   /** The tabs added to the target: their ids and a digest of what was written, so Undo takes off only what is still as written. */
@@ -271,6 +275,34 @@ function tabsFor(
     body: `This topic was joined here. Its words, tabs and answers stay whole under ${label}: open ${label} to read them.`,
   };
   return fits([...target, pointer]) ? { tabs: [pointer], whole: false } : { tabs: [], whole: false };
+}
+
+/**
+ * What a topic that stands closed or deleted keeps while its version moves in a join or an Undo: its `closed` fact (and the line with Undo
+ * beside it) counts only at the version it was made at, so the new version carries it on, in the SAME commit. Run after the statements that
+ * move the version: a row that has the key is stamped again, a new words row gets it from the one before.
+ */
+const standing = (id: number, keys: readonly ('closed' | 'tidy')[]): Statement[] =>
+  keys.flatMap(key => {
+    const before = `(SELECT p.content_json -> '$.${key}' FROM ask_versions p WHERE p.ask_id = ? AND p.v < ${newestRow} AND json_valid(p.content_json) ORDER BY p.v DESC LIMIT 1)`;
+    return [
+      {
+        sql: `UPDATE ask_versions SET content_json = json_set(content_json, '$.${key}', json_set(json(${before}), '$.v', (SELECT version FROM asks WHERE id = ?)))
+              WHERE ask_id = ? AND v = ${newestRow} AND json_valid(content_json) AND json_extract(content_json, '$.${key}') IS NULL AND ${before} IS NOT NULL`,
+        params: [id, id, id, id, id, id, id],
+      },
+      {
+        sql: `UPDATE ask_versions SET content_json = json_set(content_json, '$.${key}.v', (SELECT version FROM asks WHERE id = ?))
+              WHERE ask_id = ? AND v = ${newestRow} AND json_valid(content_json) AND json_extract(content_json, '$.${key}.v') IS NOT NULL`,
+        params: [id, id, id],
+      },
+    ];
+  });
+
+/** The line with Undo a topic has now (closed or deleted by a ferret), to keep inside the fact of the join. */
+async function lineOf(ctx: TopicsContext, id: number): Promise<{ readonly line?: TidyFact }> {
+  const fact = await tidyFactOf(ctx, id);
+  return fact !== undefined && (fact.kind === 'closed' || fact.kind === 'deleted') ? { line: fact } : {};
 }
 
 /** The rewrite of the target with `document` (the version it was read at is the guard). */
@@ -512,6 +544,8 @@ export async function joinTopics(
       moved: {
         was: from.state === 'open' ? 'open' : 'archived',
         closedAt: from.closed_at,
+        closedKept: (await closedOf(ctx, from)) !== undefined,
+        ...(await lineOf(ctx, from.id)),
         tabs: gained.tabs.map(tab => ({ id: tab.id, sha: shaOf(tab) })),
         word: { before, set },
       } satisfies Moved,
@@ -551,6 +585,9 @@ export async function joinTopics(
         // The items change the topic they stand on; nothing else of them is touched.
         { sql: 'UPDATE ask_objects SET topic_id = ? WHERE topic_id = ?', params: [into.id, from.id] },
         ...(rewrite?.statements ?? []),
+        ...(rewrite !== undefined && (await closedOf(ctx, into)) !== undefined
+          ? standing(into.id, ['closed', 'tidy'])
+          : []),
         writeJoinedFrom(into.id, joinedFrom),
       ],
       changes: [mark(from.id), mark(into.id)],
@@ -679,6 +716,9 @@ export async function unjoinTopic(ctx: TopicsContext, by: string, ref: AskRef): 
   if (further !== undefined)
     throw new AskRefusedError(`undo ${text(target.id)} into ${text(further.into)} first`, 'invalid');
   if (ferret !== undefined) await mayTidy(ctx, by, target, 'Taking a join back', undefined, false);
+  const shutTarget = await closedOf(ctx, target);
+  if (ferret !== undefined && shutTarget?.by === 'owner')
+    throw new AskForbiddenError(`${text(target.id)} was closed by the owner: only the owner takes this join back`);
   const moved = fact.moved;
   const intoObject = await store.one<ObjectDb>(planObject(target.id));
   if (intoObject === undefined) throw new AskRefusedError(`${text(target.id)} has no words`, 'invalid');
@@ -738,6 +778,7 @@ export async function unjoinTopic(ctx: TopicsContext, by: string, ref: AskRef): 
         params: [from.id, target.id, JSON.stringify(moved.items ?? [])],
       },
       ...(rewrite?.statements ?? []),
+      ...(rewrite !== undefined && shutTarget !== undefined ? standing(target.id, ['closed', 'tidy']) : []),
       writeJoinedFrom(target.id, remaining),
       // The topic is as it was; its version moves, so the fact ends by itself and a second Undo finds nothing.
       {
@@ -746,6 +787,17 @@ export async function unjoinTopic(ctx: TopicsContext, by: string, ref: AskRef): 
         params: [moved.was, moved.closedAt ?? null, from.id, from.version],
         expectChanges: 1,
       },
+      // A topic that stood closed or deleted before the join is closed as it was: its fact is stamped at the new version.
+      ...(moved.closedKept === true ? standing(from.id, ['closed']) : []),
+      ...(moved.line === undefined
+        ? []
+        : [
+            {
+              sql: `UPDATE ask_versions SET content_json = json_set(content_json, '$.tidy', json_set(json(?), '$.v', (SELECT version FROM asks WHERE id = ?)))
+                    WHERE ask_id = ? AND v = ${newestRow} AND json_valid(content_json)`,
+              params: [JSON.stringify(moved.line), from.id, from.id, from.id],
+            },
+          ]),
     ],
     changes: [mark(from.id), mark(target.id)],
   });
