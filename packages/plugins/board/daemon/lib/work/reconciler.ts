@@ -129,6 +129,8 @@ export interface ReconcilerPorts {
     key: string,
     about?: { readonly task: TaskId; readonly start: boolean },
   ) => Promise<void>;
+  /** One line for the task's lead, beside its next message: why nobody was started. It wakes nobody. */
+  readonly waits?: (task: Task, why: string) => Promise<void>;
   /** Makes the ferret's focus the task. */
   readonly focus: (ferret: string, task: Task) => Promise<void>;
   /**
@@ -443,7 +445,8 @@ export class Reconciler {
           await this.close(task, intent, { kind: 'cancelled', why: step.why }, tally);
           return 'stop';
         case 'refuse':
-          await this.close(task, intent, { kind: 'refused', code: step.code, why: step.why, after: 0 }, tally);
+          if (await this.close(task, intent, { kind: 'refused', code: step.code, why: step.why, after: 0 }, tally))
+            await this.ports.waits?.(task, step.why);
           return 'stop';
         case 'giveUp':
           // a release the switch (or a board that kept changing) held back keeps the intent open: it is made, then the intent closes, once it can be

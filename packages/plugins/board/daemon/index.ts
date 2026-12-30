@@ -35,6 +35,7 @@ import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
 import { triageNewRoutes } from './routes/triage-new.ts';
+import { waitsLine } from './lib/lead-news/words.ts';
 import { StartingTasks } from './lib/work/borders.ts';
 import { boardPlaces } from './places.ts';
 import { withPlaces, workRoutes, workSubsystem } from './routes/work.ts';
@@ -102,6 +103,7 @@ export default implementDaemon(manifest, {
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       answers: stateOf('answers') as BoardDefs['answers'],
       heldLines: stateOf('held-lines') as BoardDefs['heldLines'],
+      leadNews: stateOf('lead-news') as BoardDefs['leadNews'],
       reviews: stateOf('reviews') as BoardDefs['reviews'],
       loops: stateOf('loops') as BoardDefs['loops'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
@@ -228,6 +230,7 @@ export default implementDaemon(manifest, {
             },
           ),
         ),
+        waits: async (task, why) => await world.leadNews.tell(task, 'waits', waitsLine(task, why)),
         // A unit's next step goes straight to its agent as one durable send, read back from the Mailbox's own ledger (E6h item 7).
         handOver: new HandOverSender(() => ctx.uses.conversation.current(), {
           warn: message => kernel.log.warn(message),
@@ -437,8 +440,15 @@ export default implementDaemon(manifest, {
         // The session archive (Ferrets): every task's owner, assignee, drop and lane category, read afresh each pass.
         // Off until the owner names an age; a read that fails keeps every ferret live.
         'session.archive-keeps': () => [{ id: 'board', item: boardArchiveKeeps(service) }],
-        // Beside a message that goes in, and before a commit, a push or a pull request: the wish gets its task first.
-        'ferret.work-rule': () => [{ id: 'board', item: world.askFirst.rule }],
+        // Beside a message that goes in, and before a commit, a push or a pull request: the wish gets its task first. What happened to its tasks
+        // since its last turn is a word of its own, so one that is late takes the other one not along.
+        'ferret.work-rule': () => [
+          { id: 'board', item: world.askFirst.rule },
+          {
+            id: 'board-news',
+            item: { note: async ferret => await world.leadNews.take(ferret), handOver: async () => undefined },
+          },
+        ],
         // What a launch's compaction texts say of the ferret's task (core's frame, Board's words), only while Board is on.
         'launch.parts': () =>
           boardLaunchParts(kernel, stateOf('planning-skill'), {

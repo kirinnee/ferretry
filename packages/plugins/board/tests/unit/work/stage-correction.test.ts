@@ -11,7 +11,6 @@ import {
 import { BoardError } from '../../../daemon/lib/board/index.ts';
 import { mergedAll } from '../../../daemon/lib/work/github-moves.ts';
 import { correctedWork, roadTo } from '../../../daemon/lib/work/stage-correction.ts';
-import { leaveNote } from '../../../daemon/lib/work/owner-go.ts';
 import { isDeed, yesThatCounts } from '../../../daemon/lib/work/his-yes.ts';
 import { lastStepBack, standsAt, wentBackOf } from '../../../daemon/lib/work/step-back.ts';
 import { AGENT_ASK, DIRECTORY, NOW } from '../../support/board.ts';

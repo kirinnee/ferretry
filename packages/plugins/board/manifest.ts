@@ -75,6 +75,7 @@ import {
   TOPIC_HEALTH_SLOT,
   DECISION_ACTION_SLOT,
   HeldLinesFileSchema,
+  LeadNewsFileSchema,
   TaskWorkStarted,
 } from './contract/index.ts';
 import { DEFAULT_ON } from './contract/default-on-file.ts';
@@ -100,6 +101,15 @@ const HELD_LINES = defineState({
   maxBytes: 3 * 1024 * 1024,
   format: 1,
   schema: HeldLinesFileSchema,
+});
+/** What happened to a task that its lead has not heard yet: laid beside the next message it gets. Damaged: nothing waits, each stands in its task's story. */
+const LEAD_NEWS = defineState({
+  name: 'lead-news',
+  path: 'lead-news.json',
+  store: 'json',
+  maxBytes: 1024 * 1024,
+  format: 1,
+  schema: LeadNewsFileSchema,
 });
 /** How far the board has read Asks' answers (an answer committed while the board was off is owed). */
 const ANSWERS = defineState({
@@ -1412,6 +1422,7 @@ export default definePlugin({
       DEFAULT_ON,
       SWEEP,
       HELD_LINES,
+      LEAD_NEWS,
       ANSWERS,
       REVIEWS,
       LOOPS,

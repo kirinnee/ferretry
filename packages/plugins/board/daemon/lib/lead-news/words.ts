@@ -1,0 +1,35 @@
+/** The lines a lead reads, in one form: what happened, and the one command that is its own to run. Pure. */
+import { formatTaskRef, type CardStage, livePrs, type Task } from '../../../contract/index.ts';
+import { triageFirstSentence } from '../work/triage-first.ts';
+import { prStillOpen } from '../work/quick-path.ts';
+
+type Named = Pick<Task, 'id'>;
+
+const move = (task: Named, stage: CardStage): string => `fy task stage ${task.id} ${stage}`;
+
+/** `&F12 merged (next: fy task stage F12 built).` `how`: what is no plain merge about it; `first`: what comes before that move. */
+export const mergedLine = (task: Pick<Task, 'id' | 'work'>, how = '', first?: string): string =>
+  `${formatTaskRef(task)} merged${how} (next: ${first === undefined ? '' : `${first}, then `}${move(task, task.work.kind === 'make' ? 'built' : 'done')}).`;
+
+export const endedLine = (task: Named): string =>
+  `${formatTaskRef(task)} is built and merged, and its plan asks for no proof (next: ${move(task, 'done')}).`;
+
+export const toldLine = (task: Named): string =>
+  `The owner has the result of ${formatTaskRef(task)} (next: ${move(task, 'done')}).`;
+
+export const begunLine = (task: Named): string =>
+  `${formatTaskRef(task)} has your first change and nobody is on it (next: fy task claim ${task.id}).`;
+
+/** A helper's own done is a report: its lead reads who said it. */
+export const helperDoneLine = (task: Pick<Task, 'id' | 'links' | 'work'>, helper: string): string =>
+  `${helper} says ${formatTaskRef(task)} is done${livePrs(task).some(prStillOpen) ? ', and its pull request is still open' : ''} (next: ${move(task, 'done')}).`;
+
+/** A helper starts all the same under a wish nobody triaged: its lead reads what is left to do for the wish. */
+export const helperUnderLine = (wish: Named, helper: string): string =>
+  `${helper} started for ${formatTaskRef(wish)} with no task of its own. ${triageFirstSentence(wish)}`;
+
+/** The Board gives a task no ferret by itself; `why` is the reason in its story. */
+export const waitsLine = (task: Named, why: string): string => `${formatTaskRef(task)} waits: ${why}.`;
+
+/** Everything new, in one line. */
+export const newsWords = (lines: readonly string[]): string => `Since your last turn: ${lines.join(' ')}`;

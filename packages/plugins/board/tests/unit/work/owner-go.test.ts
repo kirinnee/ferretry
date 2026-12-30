@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import type { Task, TaskId } from '../../../contract/index.ts';
-import { claimedGo, leaveIn, leaveNote, messageWith, quotesIn, saysGo } from '../../../daemon/lib/work/owner-go.ts';
+import { leaveNote, type Task, type TaskId } from '../../../contract/index.ts';
+import { claimedGo, leaveIn, messageWith, quotesIn, saysGo } from '../../../daemon/lib/work/owner-go.ts';
 import { correctedWork } from '../../../daemon/lib/work/stage-correction.ts';
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
 import { APPROVED_SPEC, workTask, workWorld } from '../../support/work.ts';

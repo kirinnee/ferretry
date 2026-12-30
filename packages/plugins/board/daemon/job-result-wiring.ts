@@ -55,8 +55,8 @@ export interface ResultNeeds {
   /** The open tasks a ferret holds, and the move to done of one whose result he has; absent: no task ends by itself here. */
   readonly tinyDone?: {
     readonly heldBy: (ferret: string) => Promise<readonly Pick<Task, 'id' | 'owner' | 'assignee'>[]>;
-    readonly finish: (id: TaskId) => Promise<void>;
-    readonly outgrown: (id: TaskId, atDone: boolean) => Promise<boolean>;
+    readonly told: (task: Task, round: number) => Promise<void>;
+    readonly outgrown: (id: TaskId) => Promise<boolean>;
     /** The tasks a watch runs on; `undefined`: nobody can say. */
     readonly watched: () => Promise<readonly string[]>;
   };
@@ -237,7 +237,7 @@ export function resultWiring(needs: ResultNeeds) {
     tinyDone === undefined || change === undefined
       ? undefined
       : new TinyDoneService({
-          ...{ now: needs.now, own, change, warn: needs.warn, finish: tinyDone.finish, watched: tinyDone.watched },
+          ...{ now: needs.now, own, change, warn: needs.warn, told: tinyDone.told, watched: tinyDone.watched },
           outgrown: tinyDone.outgrown,
           get: async id => await needs.store.get(id, { tail: HISTORY }),
           atWork: async () => await needs.store.workAt(['work', 'stalled']),

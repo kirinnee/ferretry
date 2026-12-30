@@ -48,10 +48,10 @@ import {
   MAX_TASK_NOTE_LENGTH,
   workLaneOfTask,
 } from '../../../contract/index.ts';
-import type { BoardCaller, BoardStanding } from '../board/authority.ts';
+import { type BoardCaller, type BoardStanding, leadsTask } from '../board/authority.ts';
 import { BoardError, BoardUnavailableError } from '../board/errors.ts';
 import { BoardIndex } from '../board/graph.ts';
-import { helperRefusal, NO_HELPERS } from '../board/helper-limits.ts';
+import { helperRefusal, isHelper, NO_HELPERS } from '../board/helper-limits.ts';
 import type { BoardThreads, BoardWrite, WriteOptions, WriteStamp } from '../board/ports.ts';
 import { queueMoved } from '../board/queue-view.ts';
 import { type FollowUps, heldThenFollowed } from '../board/section-followups.ts';
@@ -102,7 +102,7 @@ import { type CourseRead, courseUnreadWords } from './course.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
 import type { RoundRuns } from './round-runs.ts';
 import { freeSpecDecision } from './spec-rules.ts';
-import { type Correction, correctedWork, roadTo } from './stage-correction.ts';
+import { type Correction, correctedWork, openNote, openWords, roadTo } from './stage-correction.ts';
 import { isFinished, isPhase, rank, standsAt } from './step-back.ts';
 import {
   NEEDS_UNBLOCKED,
@@ -235,16 +235,8 @@ const quickly = (task: Task, part: PartOf | undefined): Task =>
           },
         };
 
-/** What is still open after a ferret said where a task stands, as its story says it. */
-const openNote = (notes: readonly string[], without: readonly string[]): string =>
-  openWords(notes, without).slice(0, MAX_TASK_NOTE_LENGTH);
-
-/** What a move left behind: `moved without the owner’s yes to its plan; still open: …`. */
-const openWords = (notes: readonly string[], without: readonly string[]): string =>
-  [
-    ...(without.length === 0 ? [] : [`moved without ${without.join(', and without ')}`]),
-    ...(notes.length === 0 ? [] : [`still open: ${notes.join('; ')}`]),
-  ].join('; ');
+const NO_DESIGN_YES = 'the owner’s yes to its design';
+const STILL_RUNS = 'the end of what still runs on it';
 
 /** Runs a check that refuses; for a lead what is missing is said (`what`) and refuses nothing, also when it cannot be read just now. */
 const missing = async (leads: boolean, what: string, check: () => Promise<void>): Promise<readonly string[]> => {
@@ -270,8 +262,6 @@ export class WorkService {
       id: TaskId,
       request: WorkStageRequest,
       caller: BoardCaller,
-      /** The lead of the task asks: nothing but a false word of the owner's is refused. */
-      leads: boolean,
     ) => Promise<((task: Task) => Promise<void>) | undefined>,
     /** The owner's open question about the plan, when a ferret moves the task out of its plan or back to it. Absent: nobody is asked anything. */
     private readonly plans?: PlanQuestion,
@@ -699,7 +689,7 @@ export class WorkService {
     const seen = await this.answerOf(stamp);
     if (seen !== undefined) return this.repeated(seen.answer);
     const checked = await this.orTwin(stamp, async () => {
-      await this.requireMayMove(caller, await this.requireTask(id), 'correct');
+      await this.requireLeads(caller, await this.requireTask(id));
     });
     if ('twin' in checked) return checked.twin;
     const task = await this.requireTask(id);
@@ -762,15 +752,22 @@ export class WorkService {
   }
 
   /**
-   * WHO LEADS THE CARD: its own ferret, a lead above that one or above who holds it, or a ferret nobody started that holds it. A helper that
-   * only holds the card does not. The Board holds a lead back with nothing (the owner, 29 Dec 2026: "the board is really the ferret's tool").
+   * WHO LEADS THE CARD ({@link leadsTask}). A helper that only holds the card does not. The Board holds a lead back with nothing (the owner, 29 Dec 2026: "the board is really the ferret's tool").
    */
   private async leadsCard(caller: BoardCaller, task: Task): Promise<boolean> {
     if (caller.kind !== 'ferret') return false;
-    const standing = await this.host.standing(caller, task);
-    if (standing !== 'assignee') return standing === 'owner' || standing === 'ancestor' || standing === 'assignee-lead';
-    // One whose lead cannot be read is taken for a helper: the lead itself is never asked here.
-    return (await (this.ports.helpers ?? NO_HELPERS).leadOf(caller.ferret).catch(() => 'unread')) === undefined;
+    return leadsTask(
+      await this.host.standing(caller, task),
+      async () => await isHelper(this.ports.helpers ?? NO_HELPERS, caller.ferret),
+    );
+  }
+
+  /** What a task goes to done without, beyond its own row (`lead-done.ts`): a yes to its design, and the end of what still runs on it. */
+  async lacking(task: Task): Promise<readonly string[]> {
+    return [
+      ...(await missing(true, NO_DESIGN_YES, async () => await this.ports.designGo?.(task, 'done', false))),
+      ...(await missing(true, STILL_RUNS, async () => await this.requireNothingHolds(task))),
+    ];
   }
 
   /** What a ferret's correction gives the task: the rules with what the store says about it, on the row the write holds. */
@@ -785,11 +782,7 @@ export class WorkService {
     const decided = correctedWork(held, request, now, { waiting, holds, parts, review, leave, leads });
     if (!decided.ok) throw refusal(decided.error);
     if (review === undefined) return decided.value;
-    const holding = await missing(
-      leads,
-      'the end of what still runs on it',
-      async () => await this.requireNothingHolds(held),
-    );
+    const holding = await missing(leads, STILL_RUNS, async () => await this.requireNothingHolds(held));
     return { ...decided.value, without: [...decided.value.without, ...holding] };
   }
 
@@ -805,7 +798,7 @@ export class WorkService {
     const seen = await this.answerOf(stamp);
     if (seen !== undefined) return this.repeated(seen.answer);
     const checked = await this.orTwin(stamp, async () => {
-      await this.requireMayMove(caller, await this.requireTask(id), ferret ? 'correct' : 'move');
+      await this.requireLeads(caller, await this.requireTask(id));
     });
     if ('twin' in checked) return checked.twin;
     const standing = await this.requireTask(id);
@@ -816,7 +809,7 @@ export class WorkService {
       );
     const leads = await this.leadsCard(caller, standing);
     const without: string[] = [];
-    const onHisWord = await this.beforeMove?.(id, request, caller, leads);
+    const onHisWord = await this.beforeMove?.(id, request, caller);
     // Somebody moved it there while this was asked: nothing is left to move.
     const moved = ferret && standing.work.stage !== request.stage ? await this.ports.store.get(id) : undefined;
     if (moved?.work.stage === request.stage)
@@ -871,7 +864,7 @@ export class WorkService {
         async current => {
           const stored0 = this.requireCard(current, id);
           // Standing is judged on the row this write holds (as `act` does): a ferret reassigned since the read above moves nothing.
-          await this.requireMayMove(caller, stored0, ferret ? 'correct' : 'move');
+          await this.requireLeads(caller, stored0);
           // A part of a triaged task begins with the smallest record that is true, and so does a task from before that has none.
           const begun =
             ferret && request.stage === 'work' && stored0.dropped === null && part !== 'none'
@@ -900,7 +893,7 @@ export class WorkService {
           const undesigned =
             caller.kind === 'owner'
               ? []
-              : await missing(leads, 'the owner’s yes to its design', async () => {
+              : await missing(leads, NO_DESIGN_YES, async () => {
                   await this.ports.designGo?.(held, request.stage, leave);
                 });
           let decided: Omit<Correction, 'notes' | 'without'> & Partial<Pick<Correction, 'notes' | 'without'>>;
@@ -1296,11 +1289,23 @@ export class WorkService {
     return machineId;
   }
 
-  /** The caller may move this task: the board's own `move` standings, so a triage and a stage move never widen them. */
-  async requireMayMove(caller: BoardCaller, task: Task, operation: 'move' | 'correct' = 'move'): Promise<void> {
-    const standing = await this.host.standing(caller, task);
-    // Only who may drop a task takes a drop back: a helper does not undo what its lead dropped.
-    requireStanding(operation === 'correct' && task.dropped !== null ? 'drop' : operation, standing, task);
+  /** The caller may work on this task: the board's own `move` standings, so a triage never widens them. */
+  async requireMayMove(caller: BoardCaller, task: Task): Promise<void> {
+    requireStanding('move', await this.host.standing(caller, task), task);
+  }
+
+  /** ONLY A LEAD MOVES A TASK (`fy task stage`), the owner aside: a helper says what it did, and its lead says where the task stands. */
+  private async requireLeads(caller: BoardCaller, task: Task): Promise<void> {
+    requireStanding(caller.kind === 'ferret' ? 'correct' : 'move', await this.host.standing(caller, task), task);
+    if (caller.kind !== 'ferret' || (await this.leadsCard(caller, task))) return;
+    const helpers = this.ports.helpers ?? NO_HELPERS;
+    const lead = (await helpers.leadOf(caller.ferret).catch(() => undefined)) ?? task.owner;
+    const to = await helpers.addressOf(lead).catch(() => lead);
+    const ref = formatTaskRef(task);
+    throw new BoardError(
+      'forbidden',
+      `only who leads ${ref} moves it, so tell your lead: fy send ${to} "${ref}: <what you did, and where it stands>". You still note on it, link its pull request or branch, claim it, and say done: fy signal done "<what you did>"`,
+    );
   }
 
   /** Whether the record is acceptable for the task as it stands, before the write reserves anything for its route. */

@@ -16,6 +16,7 @@ import {
   type CardPhase,
   type CardStage,
   formatTaskRef,
+  MAX_TASK_NOTE_LENGTH,
   moveTo,
   phaseContextOf,
   type Task,
@@ -66,6 +67,17 @@ export interface Correction extends StageChange {
 
 const refuse = (message: string, code: BoardErrorCode = 'invalid'): BoardResult<never, WorkRefusal> =>
   boardErr({ code, message });
+
+/** What a move left behind: `moved without the owner’s yes to its plan; still open: …`. */
+export const openWords = (notes: readonly string[], without: readonly string[]): string =>
+  [
+    ...(without.length === 0 ? [] : [`moved without ${without.join(', and without ')}`]),
+    ...(notes.length === 0 ? [] : [`still open: ${notes.join('; ')}`]),
+  ].join('; ');
+
+/** The same, as the task's story says it. */
+export const openNote = (notes: readonly string[], without: readonly string[]): string =>
+  openWords(notes, without).slice(0, MAX_TASK_NOTE_LENGTH);
 
 const refs = (waiting: readonly Waiting[]): string => waiting.map(each => formatTaskRef(each.ref)).join(', ');
 

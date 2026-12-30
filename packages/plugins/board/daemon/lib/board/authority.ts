@@ -126,6 +126,10 @@ export const standingOf = (
   return 'reader';
 };
 
+/** Who leads a task: its own ferret, a lead above that one or above who holds it, or a ferret nobody started that holds it. */
+export const leadsTask = async (standing: BoardStanding, helper: () => Promise<boolean>): Promise<boolean> =>
+  standing === 'assignee' ? !(await helper()) : ['owner', 'ancestor', 'assignee-lead'].includes(standing);
+
 /** Whether a standing admits an operation. */
 export const mayDo = (operation: BoardOperation, standing: BoardStanding): boolean =>
   OPERATION_STANDINGS[operation].includes(standing);

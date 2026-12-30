@@ -37,7 +37,7 @@ import {
   type PrUpdate,
   type PrUpdateOutcome,
 } from '../board/index.ts';
-import { hasNewMerge, mayMoveByPr } from '../work/github-moves.ts';
+import { isDoneDue } from '../work/lead-done.ts';
 import type { FerretTranscriptTail } from '../board/transcript-events.ts';
 import {
   isIssueCard,
@@ -159,10 +159,6 @@ export class GitHubWatcher {
   private readonly offset = new Map<string, number>();
   /** Release tags already known NOT to contain a merge, keyed `repo#sha`: each pair is compared once. */
   private readonly notIn = new Map<string, Set<string>>();
-  /** Per task: the revision at which a write read its spec and found it does not ask for the automatic build (one entry per task). */
-  private readonly declined = new Map<Task['id'], number>();
-  /** Tasks with a merge seen since this start, until a write has judged it: the one it was seen in only caches, and the checks may still run. */
-  private readonly newlyMerged = new Set<Task['id']>();
   /** The keys warned about, so each problem is reported once until it clears. */
   private readonly warned = new Set<string>();
   /** Per task: what its ferret's work showed at the transcript stamp it was read at. Bounded by the linkable tasks. */
@@ -258,7 +254,7 @@ export class GitHubWatcher {
     const wrote = new Set<string>();
     const board = this.ports.board;
     if (board.batch === undefined) {
-      // A board that cannot batch settles every write itself (a build check there reads the queue that write just settled).
+      // A board that cannot batch settles every write itself (a kept done there reads the queue that write just settled).
       for (const { task, update } of changes) {
         if (this.stopped) break;
         const outcome = await this.write(task, seen => board.recordPullRequests(task.id, update, seen));
@@ -610,23 +606,21 @@ export class GitHubWatcher {
       standing: 'daemon',
       index,
     });
-    // A stable cache can still hold a build: a make task at work whose PRs are all merged and green goes to the write, which
-    // reads its spec (a summary carries none) and moves it only when the spec asks for nothing more; a write that read the spec
-    // and found it does not ask is remembered (`declined`), so that task costs no write until it changes.
-    return dry.task !== null || (mayMoveByPr(task) && this.declined.get(task.id) !== taskRevision(task));
+    // A stable cache can still hold a done that was kept: a task that owes one and has no open pull request left goes to the write.
+    return dry.task !== null || isDoneDue(task);
   }
 
   /**
    * One tick's writes, inside the board's dependency section (nothing else queue-dependent runs between them, and nothing here waits on
    * anything outside the board: the nudges are sent after). ORDER keeps the speed from costing a rule. Every changed task is written
-   * CACHE-ONLY (what GitHub said; no stage move, no build check: that check reads the STORED clash waits). The queue is settled once,
+   * CACHE-ONLY (what GitHub said; no task ends: that reads the STORED clash waits). The queue is settled once,
    * and only when a write changed what it judges (or a settle is owed): a tick that moved nothing there reads the board no more. Only
-   * after a settle that SUCCEEDED are the tasks that may build asked, on the live row each cache write answered, and a build that moves
-   * the queue settles it before the next one is asked. A settle that failed runs no build check this tick and is owed.
+   * after a settle that SUCCEEDED are the tasks that owe a kept done asked, on the live row each cache write answered, and one that moves
+   * the queue settles it before the next one is asked. A settle that failed ends no task this tick and is owed.
    */
   private async batched(batch: PrBatch, changes: readonly Change[], wrote: Set<string>): Promise<readonly Sent[]> {
     const sent: Sent[] = [];
-    const builds: { readonly live: Task; readonly update: PrUpdate }[] = [];
+    const owing: { readonly live: Task; readonly update: PrUpdate }[] = [];
     let queueChanged = this.owed;
     for (const { task, update } of changes) {
       if (this.stopped) break;
@@ -634,21 +628,18 @@ export class GitHubWatcher {
       if (outcome === undefined) continue;
       sent.push([task, outcome]);
       if (outcome.task !== null) wrote.add(task.id);
-      if (outcome.task !== null && hasNewMerge(task, outcome.task)) this.newlyMerged.add(task.id);
       queueChanged ||= outcome.queueMoved === true;
-      builds.push({ live: outcome.task ?? task, update });
+      owing.push({ live: outcome.task ?? task, update });
     }
     this.owed = queueChanged;
     if (queueChanged && (this.stopped || !(await this.settle(batch)))) return sent;
-    for (const { live, update } of builds) {
+    for (const { live, update } of owing) {
       if (this.stopped) break;
-      if (!mayMoveByPr(live) || this.declined.get(live.id) === taskRevision(live)) continue;
+      if (!isDoneDue(live)) continue;
       // `unnamed`: a cache write changes no history, so it keeps the revision, and the same edge name would be answered from the cache
-      // write's stored answer; the build is state-based (stage work, merged, green, no wait) and idempotent.
-      const asked = this.newlyMerged.has(live.id) ? { ...update, newMerge: true as const } : update;
-      const outcome = await this.write(live, () => batch.recordPullRequests(live.id, asked, undefined, false));
+      // write's stored answer; the end is state-based (a done kept, no open pull request, no wait) and idempotent.
+      const outcome = await this.write(live, () => batch.recordPullRequests(live.id, update, undefined, false));
       if (outcome === undefined) continue;
-      this.newlyMerged.delete(live.id);
       sent.push([live, outcome]);
       if (outcome.task !== null) wrote.add(live.id);
       this.owed = outcome.queueMoved === true;
@@ -679,7 +670,6 @@ export class GitHubWatcher {
     try {
       const outcome = await send(taskRevision(task));
       this.warned.delete(`card:${task.id}`);
-      if (outcome.declinedBuild === true && outcome.task === null) this.declined.set(task.id, taskRevision(task));
       return outcome;
     } catch (error) {
       this.warnOnce(`card:${task.id}`, `GitHub watcher: could not update ${formatTaskRef(task)}: ${detail(error)}`);
