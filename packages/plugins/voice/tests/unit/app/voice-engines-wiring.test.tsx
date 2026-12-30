@@ -15,6 +15,7 @@ const client = { call: async () => ({}) } as never;
 const assets = {
   sherpa: { workerUrl: '/assets/sherpa-worker-cccc.js', runtimeUrl: '/assets/asr-dddd.wasm' },
   google: { workerUrl: '/assets/google-worker-eeee.js', runtimeUrl: '/assets/audio-ffff.wasm' },
+  tiny: { workerUrl: '/assets/tiny-worker-gggg.js', runtimeUrl: '/assets/tinyasr-hhhh.wasm' },
 };
 
 let mounted: Mounted | null = null;

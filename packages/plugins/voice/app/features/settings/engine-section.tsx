@@ -22,10 +22,10 @@ import {
   type DefaultContext,
   defaultOnDeviceEngine,
   effectiveEngine,
-  lightEngineFor,
+  visibleModels,
 } from '../../lib/stt/engine-defaults.ts';
 import { ON_DEVICE_MODELS, type OnDeviceModel } from '../../lib/stt/model-catalog.ts';
-import { MEASURED_LANGUAGES, TINY_LANGUAGES, isTinyPackId } from '../../lib/stt/tiny-packs.ts';
+import { MEASURED_LANGUAGES, TINY_LANGUAGES } from '../../lib/stt/tiny-packs.ts';
 import { formatMegabytes } from '../../lib/stt/model-store.ts';
 import type { OnDeviceVoice } from '../../lib/stt/on-device-voice.ts';
 import type { OnDeviceVoices } from '../../lib/stt/on-device-voices.ts';
@@ -178,8 +178,7 @@ export function EngineSection({
   // card is pressed.
   const trialEngine = effectiveEngine(value, machineDefault, defaults);
   // One TinyASR card, the pack of the language in use (and the pack that was chosen, if the language moved since).
-  const shownPack = lightEngineFor(defaults.language);
-  const shown = models.filter(model => !isTinyPackId(model.id) || model.id === shownPack || model.id === value);
+  const shown = visibleModels(models, defaults.language, value);
   const offeredVoice = lighterVoiceOf(
     voices,
     { engine: value, lighterNotNow },

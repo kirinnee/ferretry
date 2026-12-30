@@ -103,16 +103,22 @@ const engines = (container: HTMLElement): string[] =>
   [...container.querySelectorAll<HTMLElement>('.fy-engine-card')].map(node => node.dataset.engine ?? '');
 
 describe('<VoiceStep>', () => {
-  it('shows at once with no title or button of its own, Parakeet 110M chosen, and the three engines with Off', async () => {
+  it('shows at once with no title or button of its own, the default chosen (TinyASR, on a device that holds nothing), and the engines with Off', async () => {
     const { calls, host } = fakeHost();
     const view = await mount(<VoiceStep {...voiceProps({ step: host })} />);
     expect(view.container.querySelector('h2')).toBeNull();
     expect(view.container.querySelector('.fy-voice-step-line')?.textContent?.length).toBeLessThanOrEqual(160);
-    expect(view.container.querySelector<HTMLElement>('[data-engine="parakeet-tdt-110m"]')?.dataset.selected).toBe(
+    expect(view.container.querySelector<HTMLElement>('[data-engine="tinyasr-en-ru-uk"]')?.dataset.selected).toBe(
       'true',
     );
     expect(calls).toEqual(['ready']);
-    expect(engines(view.container)).toEqual(['parakeet-tdt-110m', 'google-audio-transcriber', 'browser', 'off']);
+    expect(engines(view.container)).toEqual([
+      'parakeet-tdt-110m',
+      'google-audio-transcriber',
+      'tinyasr-en-ru-uk',
+      'browser',
+      'off',
+    ]);
     await view.unmount();
   });
 

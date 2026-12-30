@@ -177,12 +177,12 @@ describe('TinyAsr', () => {
     const { tiny } = await loaded({
       afterFinish: '[{"text":"I"},{"text":"don"},{"text":"\'t","join":true},{"text":"know"},{"text":".","join":true}]',
     });
-    should(tiny.whole(new Float32Array(10), 'en')).equal("I don't know.");
+    should(tiny.whole(new Float32Array(10), 'en', 1)).equal("I don't know.");
   });
 
   it('answers an empty text when the program wrote nothing, and still gives everything back', async () => {
     const { tiny, recorded } = await loaded();
-    should(tiny.whole(new Float32Array(0), 'en')).equal('');
+    should(tiny.whole(new Float32Array(0), 'en', 1)).equal('');
     should(recorded.pushes).eql([]);
     should(recorded.freed).equal(1);
     should(recorded.allocated.size).equal(0);
@@ -190,7 +190,7 @@ describe('TinyAsr', () => {
 
   it('ignores an answer that is not a list of words', async () => {
     const { tiny } = await loaded({ afterFinish: '{"text":"nope"}' });
-    should(tiny.whole(new Float32Array(10), 'en')).equal('');
+    should(tiny.whole(new Float32Array(10), 'en', 1)).equal('');
   });
 
   it('gives the file and every buffer back when the program throws in the middle of a take', async () => {

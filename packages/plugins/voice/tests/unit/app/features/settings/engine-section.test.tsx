@@ -151,8 +151,8 @@ describe('<EngineSection>', () => {
   it('draws the cards, the Try it row and the downloaded list, and chooses through the one change port', async () => {
     const chosen: string[] = [];
     const view = await mount(<EngineSection {...props({ onChange: engine => chosen.push(engine) })} />);
-    // Exactly the shipped engines: Parakeet 110M, Parakeet 0.6B · live, and the browser's own.
-    expect(view.container.querySelectorAll('.fy-engine-card').length).toBe(3);
+    // Parakeet 110M, Parakeet 0.6B · live, the one TinyASR card of the language, and the browser's own.
+    expect(view.container.querySelectorAll('.fy-engine-card').length).toBe(4);
     expect(view.container.querySelector('[data-engine="off"]')).toBeNull();
     const radio = must(
       view.container.querySelector<HTMLInputElement>('input[type="radio"][value="browser"]'),

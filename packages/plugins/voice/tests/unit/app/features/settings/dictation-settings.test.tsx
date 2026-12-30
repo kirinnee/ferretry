@@ -17,7 +17,6 @@ import {
   USER_CONTEXT_EXPLANATION,
 } from '../../../../../app/features/settings/dictation-settings.tsx';
 import { BROWSER_ACTIVE_NOTE } from '../../../../../app/features/settings/voice-engine-choice.tsx';
-import { defaultEngineNote } from '../../../../../app/features/settings/engine-section.tsx';
 import { ON_DEVICE_MODELS } from '../../../../../app/lib/stt/model-catalog.ts';
 import {
   DEFAULT_STT_SETTINGS,
@@ -142,17 +141,22 @@ describe('<DictationSettings> after dictating', () => {
 describe('<DictationSettings>', () => {
   it('offers every catalog model and browser voice side by side, the browser one labelled with where its audio goes', async () => {
     const view = await mount(<DictationSettings {...settingsProps()} />);
-    // Exactly three engines: Parakeet 110M, Parakeet 0.6B · live and the browser's own.
-    expect(view.container.querySelectorAll('.fy-engine-card').length).toBe(ON_DEVICE_MODELS.length + 1);
+    // Parakeet 110M, Parakeet 0.6B · live, the one TinyASR card (the pack of the page's language) and the browser's own.
+    expect(view.container.querySelectorAll('.fy-engine-card').length).toBe(4);
     const section = engineSection(view.container);
-    for (const model of ON_DEVICE_MODELS) {
+    const shown = [...section.querySelectorAll<HTMLElement>('.fy-engine-card')].map(card => card.dataset.engine ?? '');
+    expect(shown.filter(id => id.startsWith('tinyasr-'))).toHaveLength(1);
+    for (const model of ON_DEVICE_MODELS.filter(entry => entry.family !== 'tinyasr')) {
       expect(section.querySelector(`[data-engine="${model.id}"]`)).not.toBeNull();
-      expect(radio(view.container, model.id).checked).toBe(model.id === 'parakeet-tdt-110m');
     }
+    // Exactly one card reads as chosen on a device that never chose: the engine it dictates with, marked "Default".
+    const selected = [...section.querySelectorAll<HTMLElement>('.fy-engine-card[data-selected="true"]')];
+    expect(selected).toHaveLength(1);
+    expect(selected[0]?.textContent).toContain('Default');
     expect(section.querySelector('[data-engine="browser"]')?.textContent).toContain('Not on device');
     // Nobody has chosen yet: Parakeet 110M reads as selected, and the screen names what this device dictates with meanwhile.
     expect(radio(view.container, 'browser').checked).toBe(false);
-    expect(section.textContent).toContain(defaultEngineNote({ language: 'en', held: { classic: true, light: false } }));
+    expect(section.textContent).toContain('Nothing chosen yet');
     await view.unmount();
   });
 

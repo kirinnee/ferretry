@@ -14,7 +14,7 @@ import {
   installViewOf,
 } from '../../../../../app/features/engine-card/engine-card-grid.tsx';
 import { engineBars } from '../../../../../app/features/engine-card/engine-numbers.ts';
-import { onDeviceModel } from '../../../../../app/lib/stt/model-catalog.ts';
+import { ON_DEVICE_MODELS, onDeviceModel } from '../../../../../app/lib/stt/model-catalog.ts';
 import {
   ModelInstallError,
   type ModelInstaller,
@@ -191,7 +191,8 @@ describe('<EngineCardGrid>', () => {
   it('lists the catalog, the browser voice and Off as one radio group with a single name', async () => {
     const view = await mount(<EngineCardGrid {...gridProps()} />);
     const radios = [...view.container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
-    expect(radios).toHaveLength(2 + 2);
+    // The grid lists every engine it is given: the catalog, the browser voice and Off (the section picks one TinyASR card).
+    expect(radios).toHaveLength(ON_DEVICE_MODELS.length + 2);
     expect(new Set(radios.map(radio => radio.name)).size).toBe(1);
     expect(radios.some(radio => radio.checked)).toBe(false);
     expect(radios.every(radio => radio.tabIndex <= 0)).toBe(true);

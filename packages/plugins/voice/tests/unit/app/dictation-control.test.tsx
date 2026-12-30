@@ -673,10 +673,7 @@ describe('<DictationControl> insert straight away', () => {
 
 describe('<DictationControl> names the engine that will listen', () => {
   it('says Parakeet transcribes on this device when it is chosen and available', async () => {
-    const voice = {
-      model: onDeviceModel('parakeet-tdt-110m'),
-      support: { available: true },
-    } as unknown as OnDeviceVoice;
+    const voice = fakeVoice(onDeviceModel('parakeet-tdt-110m') as (typeof ON_DEVICE_MODELS)[number], true);
     const store = {
       voices: new OnDeviceVoices([voice]),
       carrier: { fetch: async () => new Response() },

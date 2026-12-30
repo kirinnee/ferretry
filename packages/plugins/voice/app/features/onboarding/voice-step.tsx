@@ -25,7 +25,8 @@ import { StepDemo } from '@ferretry/app';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { SttSettings, SttSettingsPatch } from '../../lib/stt/stt-settings.ts';
 import type { BrowserRecognitionSupport } from '../../lib/stt/browser-recognition.ts';
-import { defaultOnDeviceEngine } from '../../lib/stt/engine-defaults.ts';
+import { defaultOnDeviceEngine, visibleModels } from '../../lib/stt/engine-defaults.ts';
+import { ON_DEVICE_MODELS } from '../../lib/stt/model-catalog.ts';
 import { useDefaultContext } from '../../hooks/use-default-context.ts';
 import type { OnDeviceVoices } from '../../lib/stt/on-device-voices.ts';
 import { EngineCardGrid, type EngineChoice } from '../engine-card/engine-card-grid.tsx';
@@ -82,7 +83,8 @@ export function VoiceStep({
   // Until a card is pressed the pick is what the device holds, and nothing held yet reads as this device's default, shown
   // chosen so Next accepts it, when this browser can run it (a default that cannot run here is never chosen for anyone).
   const [pressed, setPick] = useState<EngineChoice | null>(null);
-  const defaultEngine = defaultOnDeviceEngine(useDefaultContext(voices, settings));
+  const defaults = useDefaultContext(voices, settings);
+  const defaultEngine = defaultOnDeviceEngine(defaults);
   const pick = pressed ?? saved ?? (voices?.get(defaultEngine)?.support.available === true ? defaultEngine : null);
   const writer = useRef({ update, persisted });
   writer.current = { update, persisted };
@@ -108,6 +110,7 @@ export function VoiceStep({
         voices={voices}
         browserSupport={browserSupport}
         defaultEngine={defaultEngine}
+        models={visibleModels(ON_DEVICE_MODELS, defaults.language, pick)}
         brief
         onBusy={label => step?.busy(label)}
       />

@@ -22,7 +22,7 @@
 
 import type { OnDeviceModelId } from './model-catalog.ts';
 import type { DictationEngineId } from './stt-settings.ts';
-import { tinyPackFor } from './tiny-packs.ts';
+import { isTinyPackId, tinyPackFor } from './tiny-packs.ts';
 
 export type DeviceClass = 'phone' | 'computer';
 
@@ -67,6 +67,19 @@ export const UNKNOWN_CONTEXT: DefaultContext = { held: NOTHING_READ, language: n
 
 /** The TinyASR pack of a language, as the engine id; `null` when TinyASR does not have the language. */
 export const lightEngineFor = (language: string | null): OnDeviceModelId | null => tinyPackFor(language)?.id ?? null;
+
+/**
+ * The engines a list offers: one TinyASR card, the pack of the language in use (and the pack that was chosen, if the language
+ * moved since), never all three packs. Every other engine stays.
+ */
+export const visibleModels = <T extends { readonly id: string }>(
+  models: readonly T[],
+  language: string | null,
+  chosen: string | null,
+): readonly T[] => {
+  const pack = lightEngineFor(language);
+  return models.filter(model => !isTinyPackId(model.id) || model.id === pack || model.id === chosen);
+};
 
 /** The on-device engine a device that never chose dictates with. */
 export const defaultOnDeviceEngine = (context: DefaultContext): OnDeviceModelId => {
