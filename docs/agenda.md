@@ -1879,7 +1879,13 @@ A person who stops a ferret (its Actions menu, a list row's menu, the Stop besid
 says "Willow has 3 open agenda items. Close them as not needed too?" with **Stop and close them**, **Stop only** and **Cancel**; with none it
 asks only about the stop. A ferret that died, one that another ferret stopped and `fy stop` ask nothing and close nothing.
 
-- Ferrets draws the window (`stop-ferret.tsx`) and offers the app hook `ferrets.open-items`; the Agenda provides it (`count`, `closeAll`).
+- Ferrets draws the window (`stop-ferret.tsx`) and offers the app hook `ferrets.open-items`; the Agenda provides it (`count`, `closeAll`, `putAside`).
+- **The window goes at the press.** A stop takes some seconds, and it runs behind: the page's own line says "Willow is being stopped.", then what came of
+  it. With **Stop and close them** the items leave every list and number of this device at the same moment (`put-aside.ts`, by the rule the machine closes
+  by), though the machine still has them. When the stop or the closing is refused the line says so and the lists are read again: what is open then is what
+  the machine says. A second press while it runs asks nothing. A page that is closed in those seconds has stopped the ferret, and its items stay open.
+- **A lost answer is not a refusal** (`lost-stop.ts`): when the connection goes away meanwhile, the ferret is looked at for as long as a stop can take. Seen
+  stopped, its items are closed as if the answer had come; else the line says that it may still be running.
 - **Route:** `POST /v1/agenda/clear-agents` with `{ "ferret": "<id>" }` (and `dryRun`): that one ferret's open items, whatever its mode. A
   Request, a topic and a task's own ask (the approval of a plan) are neither counted nor closed. Owner only.
 - The ferret is stopped **first**, its items are closed after, each as **dismissed**: a question that would give a right is only closed, never
