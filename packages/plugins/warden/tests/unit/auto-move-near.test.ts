@@ -290,8 +290,8 @@ describe('where to: fresh, under the threshold, with more room than the source, 
   });
 
   it('should give each login one ferret in a sweep', () => {
-    expect(targetsOf({ b: 10, c: 10 }, ['claude-b-wrapper'])).toEqual(['claude-c']);
-    expect(targetsOf({ b: 10 }, ['claude-b-wrapper'])).toEqual([]);
+    expect(targetsOf({ b: 10, c: 10 }, ['claude-b-login'])).toEqual(['claude-c']);
+    expect(targetsOf({ b: 10 }, ['claude-b-login'])).toEqual([]);
   });
 
   it('should word the no-room line with the window and its reset, and key it by login and window', () => {

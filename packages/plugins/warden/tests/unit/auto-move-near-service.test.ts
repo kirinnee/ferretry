@@ -77,6 +77,8 @@ interface Parts {
   readonly ferrets?: number;
   /** What Logins' fresh read does to the targets: `fills` stamps them now (at their percent), `nothing` leaves them old, `throws` fails. Absent: no such port. */
   readonly refresh?: 'fills' | 'nothing' | 'throws' | 'hangs';
+  /** Every target runtime stands on ONE login, the one of the first: an added login brings a runtime of its own name. */
+  readonly oneLogin?: boolean;
   /** The targets are the terminal's own sign-ins (`store: host`). */
   readonly hostTargets?: boolean;
   /** How old each named target's reading is, in seconds (names as in `others`); the rest follow `targetAge`. */
@@ -104,11 +106,13 @@ function rig(parts: Parts = {}) {
     facts({
       runtimes: [
         runtime('claude-a'),
-        ...Object.keys(others).map(name =>
-          runtime(
-            `claude-${name}`,
-            parts.hostTargets === true ? { credential: { id: `claude-${name}-login`, store: 'host' } } : {},
-          ),
+        ...Object.keys(others).map((name, _index, [first]) =>
+          runtime(`claude-${name}`, {
+            credential: {
+              id: `claude-${parts.oneLogin === true ? first : name}-login`,
+              store: parts.hostTargets === true ? 'host' : 'ferretry',
+            },
+          }),
         ),
       ],
       credentials: [
@@ -689,6 +693,23 @@ describe('moving a ferret before its login is cut off', () => {
       await r.begin(NOW + 15_000);
       expect(await r.atBreak('s2', NOW + 15_000)).toMatchObject({ moved: true });
     });
+  });
+
+  it('should send one ferret to a LOGIN in a look, however many runtimes stand on it, at rest and at work', async () => {
+    const resting = rig({ oneLogin: true });
+    await resting.sweep([view('s1'), view('s2')]);
+    expect(resting.moves.map(move => move.sessionId)).toEqual(['s1']);
+    const r = rig({ source: 98, oneLogin: true });
+    await r.begin();
+    expect(await r.atBreak('s1')).toMatchObject({ moved: true });
+    expect(await r.atBreak('s2')).toMatchObject({ moved: false });
+    await r.begin(NOW + 5_000);
+    expect(await r.atBreak('s2', NOW + 5_000)).toMatchObject({ moved: false });
+    expect(r.moves).toHaveLength(1);
+    // Two logins with a runtime each take one each.
+    const two = rig();
+    await two.sweep([view('s1'), view('s2')]);
+    expect(two.moves).toHaveLength(2);
   });
 
   describe('a move before the limit that Ferrets refuses', () => {

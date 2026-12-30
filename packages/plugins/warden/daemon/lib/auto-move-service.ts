@@ -309,7 +309,7 @@ export class WardenAutoMoveService {
   private readonly numbersFoundNone = new Map<string, { readonly at: number; readonly reset: number | undefined }>();
 
   /** The logins a near-limit ferret was already moved to in this look: one per login, the rest wait for the next look's fresh reading. */
-  private readonly nearPlaced = { has: (wrapper: string): boolean => this.limiter.placed(wrapper) >= 1 };
+  private readonly nearPlaced = { has: (login: string): boolean => this.limiter.placed(login) >= 1 };
 
   /**
    * What ONE look may move and ask: at most three ferrets moved for a usage limit, one question per source login (an ended login too), the same
@@ -325,7 +325,7 @@ export class WardenAutoMoveService {
    */
   private readonly waitingLaunch = new Map<string, { readonly reset: string; readonly launch: string }>();
 
-  /** The facts one look reads ONCE for every ferret at a usage limit, and how many of them each login was given so far. */
+  /** The facts one look reads ONCE for every ferret at a usage limit, and how many of them each login (its credential's id) was given so far. */
   private lookFacts: PackFleetFacts | undefined;
   private readonly lookPlaced = new Map<string, number>();
   /** The ferrets this look found at a limit: an open question about one that is not among them is moot. */
@@ -338,8 +338,8 @@ export class WardenAutoMoveService {
   private waitsUnread = false;
   /** How many ferrets stand at a limit (or near it) on each login this look: the question about one says how many others wait behind it. Empty outside a look. */
   private lookAtLimit: ReadonlyMap<string, number> = new Map();
-  /** Where ferrets were moved to in the last ten minutes: a login's own number moves later than the ferrets do. */
-  private placedLog: { readonly at: number; readonly target: string }[] = [];
+  /** The logins (their credentials' ids) ferrets were moved to in the last ten minutes: a login's own number moves later than the ferrets do. */
+  private placedLog: { readonly at: number; readonly login: string }[] = [];
 
   constructor(private readonly ports: WardenAutoMovePorts) {}
 
@@ -355,7 +355,7 @@ export class WardenAutoMoveService {
       this.lookPlaced.clear();
       this.wentOn.clear();
       for (const placed of this.placedLog)
-        this.lookPlaced.set(placed.target, (this.lookPlaced.get(placed.target) ?? 0) + 1);
+        this.lookPlaced.set(placed.login, (this.lookPlaced.get(placed.login) ?? 0) + 1);
       const stored = await this.load();
       // A sweep snapshot never establishes a departure or discards an owner veto.
       const loginOf = new Map<string, string | undefined>();
@@ -822,7 +822,7 @@ export class WardenAutoMoveService {
     await this.exclusive(async () => {
       this.limiter.begin();
       for (const placed of this.placedLog)
-        if (nowMs - placed.at < WORKING_ROUND_EVERY_MS) this.limiter.take(placed.target);
+        if (nowMs - placed.at < WORKING_ROUND_EVERY_MS) this.limiter.take(placed.login);
     });
   }
 
@@ -1473,9 +1473,11 @@ export class WardenAutoMoveService {
       return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${owner}.`);
     const result = await this.carryOut(subject, config, memory, nowMs, target, because);
     if (!result.moved) return result;
-    this.lookPlaced.set(target.wrapper, (this.lookPlaced.get(target.wrapper) ?? 0) + 1);
-    this.limiter.take(target.wrapper);
-    this.placedLog.push({ at: nowMs, target: target.wrapper });
+    // By LOGIN, never by runtime: an added login brings a runtime of its own name, and both fill the same windows.
+    const login = target.credential.id;
+    this.lookPlaced.set(login, (this.lookPlaced.get(login) ?? 0) + 1);
+    this.limiter.take(login);
+    this.placedLog.push({ at: nowMs, login });
     // A moved ferret's end is dealt with: it is not parked (and so not resumed) as a ferret left on its dead login.
     return endedKey === undefined
       ? result
@@ -1714,7 +1716,7 @@ export class WardenAutoMoveService {
       );
     }
     this.limiter.asking(subject.agent);
-    this.lookPlaced.set(target.wrapper, (this.lookPlaced.get(target.wrapper) ?? 0) + 1);
+    this.lookPlaced.set(target.credential.id, (this.lookPlaced.get(target.credential.id) ?? 0) + 1);
     await this.ports.proposed?.(subject.id).catch(() => undefined);
     this.ports.journal.record('fleet.warden_move_proposed', {
       sessionId: subject.id,

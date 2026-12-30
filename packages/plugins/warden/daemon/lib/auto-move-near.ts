@@ -263,12 +263,13 @@ export function nearTargets(
   facts: PackFleetFacts,
   subject: AutoMoveSubject,
   config: WardenConfig,
-  placed: { has(wrapper: string): boolean },
+  /** The logins (their credentials' ids) that were given one. */
+  placed: { has(login: string): boolean },
 ): readonly FleetRuntimeView[] {
   const percent = nearLimitPercentOf(config.autoMove);
   const from = subject.near?.usedPercent ?? 100;
   return ready.filter(runtime => {
-    if (placed.has(runtime.wrapper)) return false;
+    if (placed.has(runtime.credential.id)) return false;
     const reading = nearTargetReadingOf(runtime, facts);
     return reading !== undefined && reading.usedPercent < percent && reading.usedPercent < from;
   });

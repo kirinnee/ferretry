@@ -398,7 +398,7 @@ function nearEndRefusal(runtime: FleetRuntimeView, facts: PackFleetFacts): strin
  * next ferret goes where `(placed + 1) / weight` is smallest), so equal logins share evenly and a roomier one takes more.
  * A login with no fresh reading (a token login with no usage read, or a reading older than `staleAfterMs`) is UNKNOWN and is
  * not guessed at: it takes a ferret only when no ready login has a measured reading, and then they share evenly.
- * `placed` counts what this wave already sent where.
+ * `placed` counts what this wave already sent to each login, by its credential's id: two runtimes of one login share its room.
  */
 export function pickSpread(
   ready: readonly FleetRuntimeView[],
@@ -410,7 +410,7 @@ export function pickSpread(
   const rows = ready.flatMap((runtime, index) => {
     const left = measuredLeft[index];
     if (anyMeasured && left === undefined) return [];
-    return [{ runtime, weight: Math.max(1, left ?? 1), count: placed.get(runtime.wrapper) ?? 0 }];
+    return [{ runtime, weight: Math.max(1, left ?? 1), count: placed.get(runtime.credential.id) ?? 0 }];
   });
   return rows.toSorted(
     (a, b) =>
