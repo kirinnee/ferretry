@@ -31,6 +31,7 @@ import { WardenDemo } from './warden-demo.tsx';
 import {
   choiceLine,
   UNREADABLE_FILE_LINE,
+  UNREADABLE_SAVE_LINE,
   USUAL_CAPS,
   choiceOf,
   choiceSpends,
@@ -258,6 +259,9 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
     const save = async (signal: AbortSignal): Promise<void> => {
       if (heldSaid.current) return;
       const answer: WardenSetupAnswer = skipping.current ? 'skipped' : 'saved';
+      // Asked fresh at the press for the free card as well: the file may have broken while the page was open.
+      const fresh = await deps.client.config();
+      const unreadable = loaded.unreadable || fresh.unreadable === true;
       let pick: WardenLlmPick | undefined;
       if (choice === 'llm') {
         const account = usableAccounts(loaded.accounts === 'off' ? [] : loaded.accounts).find(
@@ -294,6 +298,8 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
       const patch = patchFor(choice, { base: loaded.config, fresh: loaded.fresh, llm: pick });
       // A page opened and saved untouched writes nothing new: no change and no key to name is no request.
       const nothing = Object.keys(patch).length === 0 && !nameKey;
+      // A file the machine cannot read is never written over by a setup page: what the owner wrote in it stays as it is.
+      if (unreadable && !nothing) throw new Error(UNREADABLE_SAVE_LINE);
       // The person said no while the key was being read: nothing is sent, so no passkey is asked for what they skipped.
       if (signal.aborted) return;
       const result = nothing ? {} : await deps.client.updateConfig(patch, { nameJevKey: nameKey, signal });

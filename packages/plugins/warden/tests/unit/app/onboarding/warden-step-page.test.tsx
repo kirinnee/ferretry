@@ -94,6 +94,8 @@ const open = async (scene: Scene = {}) => {
   /** The key read answers only when this settles (set after the page has loaded: the save is still reading it when Skip is pressed). */
   let keyHold: Promise<void> | undefined;
   let refusals = 0;
+  /** The file broke after the page had loaded. */
+  let broke = false;
   const closes: number[] = [];
   let config = wardenConfig({ accounts: [], ...(scene.config ?? {}) });
   const view = (extra: Partial<WardenConfigView> = {}): WardenConfigView => ({
@@ -101,7 +103,7 @@ const open = async (scene: Scene = {}) => {
     accounts: [],
     warnings: [],
     jevKey: stored === 'not_named' ? 'not_named' : 'named',
-    ...(scene.badFile === true ? { unreadable: true as const } : {}),
+    ...(scene.badFile === true || broke ? { unreadable: true as const } : {}),
     ...extra,
   });
   const deps: WardenStepDeps = {
@@ -170,6 +172,9 @@ const open = async (scene: Scene = {}) => {
     keys,
     answers,
     closed: () => closes.length,
+    breakFile: () => {
+      broke = true;
+    },
     holdKey: (hold: Promise<void>) => {
       keyHold = hold;
     },
@@ -837,6 +842,41 @@ describe('a machine that already has settings', () => {
     expect(text).not.toContain('$0.01');
     expect(text).toContain('Up to $0.50 a day.');
     expect(text).toContain('Up to $2 a day.');
+  });
+
+  it('a file that cannot be read is never written over: Next on a paid card sends nothing and says so, Skip still goes on', async () => {
+    const failClosed = { jevUsdPerDay: 0.01, investigationUsdPerDay: 0.01, maxInvestigationsPerHour: 1 };
+    const { page, run, patches, answers } = await open({
+      exists: true,
+      badFile: true,
+      stored: 'set',
+      config: { caps: failClosed },
+    });
+    await pick(page, 'jev');
+    await expect(interact(() => run.runCommit())).rejects.toThrow('warden.yaml cannot be read');
+    expect(patches).toEqual([]);
+    expect(answers).toEqual([]);
+    await press(page, 'Skip');
+    await settle();
+    expect(patches).toEqual([]);
+    expect(answers).toEqual(['skipped']);
+  });
+
+  it('a file that breaks while the page is open is asked again at the press: a paid card and the free card send nothing', async () => {
+    const { page, run, patches, breakFile } = await open({ exists: true, stored: 'set' });
+    await pick(page, 'jev');
+    breakFile();
+    await expect(interact(() => run.runCommit())).rejects.toThrow('warden.yaml cannot be read');
+    await pick(page, 'rules');
+    await interact(() => run.runCommit()).catch(() => undefined);
+    expect(patches).toEqual([]);
+  });
+
+  it('an unreadable file with nothing picked is left alone, and Next goes on writing nothing', async () => {
+    const failClosed = { jevUsdPerDay: 0.01, investigationUsdPerDay: 0.01, maxInvestigationsPerHour: 1 };
+    const { run, patches } = await open({ exists: true, badFile: true, config: { caps: failClosed } });
+    await interact(() => run.runCommit());
+    expect(patches).toEqual([]);
   });
 
   it('a file that is only missing caps (it reads fine) shows its own limits and no unreadable line', async () => {

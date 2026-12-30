@@ -52,6 +52,8 @@ const WardenViewSchema = z.looseObject({
     accounts: z.array(WardenAccountSchema),
   }),
   jevKey: z.enum(['named', 'not_named']).optional(),
+  /** `true` while `warden.yaml` cannot be read and no good copy is in effect: the numbers in `config` are the machine's fail-closed ones. */
+  unreadable: z.literal(true).optional(),
 });
 const SecretNamesSchema = z.looseObject({ secrets: z.array(z.looseObject({ name: z.string() })) });
 const ReplySchema = z.looseObject({ held: z.array(z.string()).optional() });
@@ -404,6 +406,13 @@ export async function askWarden(deps: SetupDeps, prompt: OnboardPrompt, flags: S
   let keyWritten = false;
   try {
     const view = WardenViewSchema.parse(await client.call(ROUTES.config));
+    if (view.unreadable === true) {
+      // A file the machine cannot read is never written over by a setup: what the owner wrote in it stays as it is.
+      say(
+        `warden.yaml cannot be read right now, so nothing was asked and nothing was changed. Fix the file, then run \`${deps.bin} daemon setup\` again.`,
+      );
+      return 0;
+    }
     const accounts = availableAccounts(RuntimeCatalogSchema.parse(await client.call(ROUTES.runtimes)).runtimes);
     const { caps } = view.config;
     say(

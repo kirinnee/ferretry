@@ -104,6 +104,8 @@ export class ConfigWardenConfigStore implements WardenConfigStore {
    * reference and no value, so a caller learns nothing it did not know.
    */
   async nameJevKey(): Promise<readonly string[]> {
+    // The caller write takes no `within`: it lays a section whole, which over a file that does not check would drop what the owner wrote there.
+    if (this.config.fileState(WARDEN_CONFIG).state === 'invalid') throw new WardenConfigRefused(DOES_NOT_CHECK_WORDS);
     return outcomeOf(
       await this.config.writeAsCaller(WARDEN_CONFIG, undefined, { patch: { jev: { key: WARDEN_JEV_KEY_REFERENCE } } }),
     );
@@ -124,15 +126,24 @@ export class ConfigWardenConfigStore implements WardenConfigStore {
    */
   async write(config: WardenConfig, patch: WardenConfigPatch, options?: WardenSaveOptions): Promise<readonly string[]> {
     const naming = options?.nameJevKey === true;
+    const state = this.config.fileState(WARDEN_CONFIG).state;
+    // Nothing of the file is in effect (it does not check and no good copy is kept): a save would send the section whole over text it
+    // cannot read, and the owner's own lines in it would be gone. It is refused and not a byte is written.
+    if (this.unreadable()) throw new WardenConfigRefused(UNREADABLE_SAVE_WORDS);
+    // Naming rides a write that takes no `within`, so over a file that does not check it is refused as a whole, before anything is written.
+    if (naming && state === 'invalid') throw new WardenConfigRefused(DOES_NOT_CHECK_WORDS);
     // Read BEFORE anything of the file is: the one write below is pinned to it, so a file that moved since is refused.
     const etag = naming ? await this.config.etag(WARDEN_CONFIG) : undefined;
-    const beside = this.config.fileState(WARDEN_CONFIG).state === 'held';
+    const held = state === 'held';
+    // Beside a held edit, or over a file that does not check (a good older copy is in effect): the kernel makes the patch to BOTH versions,
+    // key by key, so the owner's other lines in the text stay.
+    const beside = held || state === 'invalid';
     const named = patch as Record<string, unknown>;
     const keys = Object.keys(named).filter(key => named[key] !== undefined);
     // A save naming no key has nothing to make to either version. Beside a held edit it is refused as before, writing
     // nothing; with nothing held it writes nothing either, and only names the key when asked.
     if (keys.length === 0) {
-      if (beside) throw new WardenConfigHeld();
+      if (held) throw new WardenConfigHeld();
       return naming ? await this.nameJevKey() : [];
     }
     const values = config as unknown as Record<string, unknown>;
@@ -180,6 +191,11 @@ export class ConfigWardenConfigStore implements WardenConfigStore {
     return naming ? [...saved, ...(await this.nameJevKey())] : saved;
   }
 }
+
+const UNREADABLE_SAVE_WORDS =
+  'Ferretry cannot read warden.yaml, so nothing was saved and your file is untouched. Fix the file in Settings, then try again.';
+const DOES_NOT_CHECK_WORDS =
+  'warden.yaml does not check yet, so the Jev key cannot be named in it. Nothing was saved. Fix the file in Settings, then try again.';
 
 /** What a write came to, for the settings route: the sentences of what waits for the owner, or a refusal thrown. */
 function outcomeOf(result: ConfigWriteOutcome): readonly string[] {

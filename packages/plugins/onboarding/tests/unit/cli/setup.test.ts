@@ -1117,6 +1117,22 @@ describe('daemon setup › how the Warden helps', () => {
     expect(off.bodies(W.patch)).toEqual([{ enabled: true, layers: { jev: false, llm: false } }]);
   });
 
+  test('a warden.yaml that cannot be read is never written over: nothing is asked, nothing is sent, and the word says so', async () => {
+    const result = await run({
+      answers: ['y'],
+      secrets: [''],
+      routes: {
+        [W.file]: { exists: true },
+        [W.secrets]: { secrets: [{ name: 'JEV_API_KEY' }] },
+        [W.config]: { ...wardenConfig({ jevKey: 'named' }), unreadable: true },
+      },
+    });
+    expect(result.code).toBe(0);
+    expect(result.bodies(W.patch)).toEqual([]);
+    expect(result.asked).not.toContain('Pick 1, 2 or 3 [1]:');
+    expect(result.report.join('\n')).toContain('warden.yaml cannot be read right now');
+  });
+
   test('Enter all the way on a machine that already runs the LLM Warden changes nothing: the brackets are what stands', async () => {
     const result = await run({
       answers: ['y', '', '', '', ''],
