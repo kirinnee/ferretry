@@ -32,7 +32,8 @@ import {
 import { addUp, spendOfFerret } from './sums.ts';
 
 export interface WishDeps {
-  readonly board: Pick<BoardApi, 'card' | 'family' | 'tasksOf'>;
+  /** `undefined`: Board is off, so there is no task to ask about. */
+  readonly board: () => Pick<BoardApi, 'card' | 'family' | 'tasksOf'> | undefined;
   readonly ferrets: Pick<FerretsApi, 'get'>;
   readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'readAgenda'>;
   /** `undefined`: Usage is off, and only the clock is known. */
@@ -93,7 +94,8 @@ export class WishReader {
   constructor(private readonly deps: WishDeps) {}
 
   async read(id: TaskId): Promise<Wish> {
-    const { board } = this.deps;
+    const board = this.deps.board();
+    if (board === undefined) throw new ApiError(503, 'Board is off, so there are no tasks.', 'plugin_unavailable');
     if (board.family === undefined || board.tasksOf === undefined)
       throw new ApiError(503, 'This Board cannot say what hangs below a task.', 'plugin_unavailable');
     const found = await board.family(id);
@@ -116,8 +118,7 @@ export class WishReader {
   }
 
   async #read(id: TaskId, found: TaskFamily): Promise<Looked> {
-    const { board, nowMs } = this.deps;
-    const now = nowMs();
+    const now = this.deps.nowMs();
     const { task } = found;
     const start = startOf(task);
     const notes: string[] = [];
@@ -142,7 +143,13 @@ export class WishReader {
     const read = await this.#did(shown);
     const { stretches, ferrets, byPart, several } = this.#each(shown, read, whole);
 
-    const view = found.task.dependsOn.length === 0 ? undefined : await board.card(id).catch(() => undefined);
+    const view =
+      found.task.dependsOn.length === 0
+        ? undefined
+        : await this.deps
+            .board()
+            ?.card(id)
+            .catch(() => undefined);
     const still = new Set((view?.blockedBy ?? []).map(({ id: each }) => each as string));
     const clock = oneClock(
       [...stretches, ...asked.waits, ...noRoomOf(task, whole), ...blockedOf(task, still, whole)],
@@ -213,7 +220,7 @@ export class WishReader {
     whole: Range,
   ): Promise<{ readonly holds: readonly Hold[]; readonly cut: boolean }> {
     const known = new Set(family.map(({ id }) => id));
-    const read = await this.deps.board.tasksOf?.(ferrets as unknown as readonly FerretId[]);
+    const read = await this.deps.board()?.tasksOf?.(ferrets as unknown as readonly FerretId[]);
     const rest = (read?.tasks ?? []).filter(({ id }) => !known.has(id));
     return { holds: this.#holds(rest, whole), cut: read?.cut === true };
   }
@@ -251,7 +258,9 @@ export class WishReader {
     }
     const free = helpers.filter(({ task }) => task === undefined).map(({ id }) => id);
     const theirs =
-      free.length === 0 ? [] : ((await this.deps.board.tasksOf?.(free as unknown as readonly FerretId[]))?.tasks ?? []);
+      free.length === 0
+        ? []
+        : ((await this.deps.board()?.tasksOf?.(free as unknown as readonly FerretId[]))?.tasks ?? []);
     const known = new Set<string>(family.map(({ id }) => id));
     const elsewhere = new Set(
       theirs

@@ -9,7 +9,7 @@ import { WishReader } from './lib/wish.ts';
 export default implementDaemon(manifest, {
   build: ({ needs, uses, kernel }) => {
     const wishes = new WishReader({
-      board: needs.board,
+      board: () => uses.board.current(),
       ferrets: needs.ferrets,
       asks: needs.asks,
       usage: () => uses.usage.current(),

@@ -149,7 +149,7 @@ export const reader = (world: World): { readonly wishes: WishReader; readonly as
   const [first] = world.tasks;
   const wishes = new WishReader({
     nowMs: () => ms(world.now),
-    board: {
+    board: () => ({
       card: async id => world.tasks.find(each => each.id === id),
       family: async id =>
         first?.id !== id
@@ -163,7 +163,7 @@ export const reader = (world: World): { readonly wishes: WishReader; readonly as
         ),
         cut: false,
       }),
-    },
+    }),
     ferrets: { get: async id => (world.ferrets ?? []).find(each => each.id === id) },
     asks: {
       find: async ({ in: scope }: { readonly in: string }) => {

@@ -86,6 +86,7 @@ export const PLUGIN_ASKS: Readonly<Record<string, PluginAskRule>> = {
   // Nothing more is allowed or spent by these.
   board: { on: true, off: true },
   ddd: { on: true, off: true },
+  dora: { on: true, off: true },
   feed: { on: true, off: true },
   layouts: { on: true, off: true },
   lessons: { on: true, off: true },
