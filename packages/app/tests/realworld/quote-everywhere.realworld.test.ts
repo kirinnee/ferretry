@@ -27,11 +27,26 @@ const PLACES = [
     token: '^A1',
   },
 ] as const;
-/** Pages that have no message box of their own but a ferret that does: the quote goes behind the unsent words of that ferret (zoe leads both). */
+/** Pages that have no message box of their own but a ferret that does (hadi: listed, and with no open question that would cover his chat): the quote goes behind the unsent words of that ferret. */
 const TO_FERRET = [
   {
     name: 'topic',
-    path: '/d/ws/topic/A7?topic=1&tab=page:status&',
+    path: '/d/ws/topic/A7?topic=1&lead=hadi&tab=page:status&',
+    words: 'The badge is drawn in the menu',
+    token: '#T7',
+  },
+  {
+    name: 'task',
+    path: '/d/ws/task/F9?',
+    words: 'a dropped charge is money',
+    token: '&F9',
+  },
+] as const;
+/** The ferret of the thing is not on the machine's list (gone or archived): there is no box to put it in, so it is copied. */
+const COPIED = [
+  {
+    name: 'topic',
+    path: '/d/ws/topic/A7?topic=1&lead=gone-ferret&tab=page:status&',
     words: 'The badge is drawn in the menu',
     token: '#T7',
   },
@@ -85,6 +100,26 @@ describe('quote on every surface', () => {
             await run.shot(page, `${place.name}-quoted-${width}-${scheme}`);
             expect(run.errors).toEqual([]);
           }));
+      for (const place of COPIED)
+        it(`${place.name} at ${width} px, ${scheme}: copied with its reference where its ferret has no box`, () =>
+          scene.open(
+            { width, height: 900, scheme },
+            async (page, run) => {
+              await run.goto(`${place.path}${look}`);
+              await settled(page, { within: 30_000 });
+              await mark(page, place.words, phone);
+              expect(await page.locator(BUTTON).innerText()).toContain('Copy quote');
+              await run.shot(page, `${place.name}-marked-${width}-${scheme}`);
+              await press(page, phone);
+              await page.waitForSelector('[data-page-line="answer"]');
+              expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+                `${place.token}\n> ${place.words}`,
+              );
+              await run.shot(page, `${place.name}-copied-${width}-${scheme}`);
+              expect(run.errors).toEqual([]);
+            },
+            { context: { permissions: ['clipboard-read', 'clipboard-write'] } },
+          ));
       for (const place of TO_FERRET)
         it(`${place.name} at ${width} px, ${scheme}: put behind the words of its own ferret, which the name on the line leads to`, () =>
           scene.open({ width, height: 900, scheme }, async (page, run) => {
@@ -105,15 +140,15 @@ describe('quote on every surface', () => {
                 handle => handle.jsonValue() as Promise<string>,
                 () => page.locator(BUTTON).innerText(),
               );
-            expect(label).toBe('Quote to Zoe');
+            expect(label).toBe('Quote to Hadi');
             await run.shot(page, `${place.name}-marked-${width}-${scheme}`);
             await press(page, phone);
             const line = page.locator('[data-page-line="answer"]');
             await line.waitFor({ timeout: 30_000 });
-            expect(await line.innerText()).toContain("The quote is in Zoe's message box.");
+            expect(await line.innerText()).toContain("The quote is in Hadi's message box.");
             await run.shot(page, `${place.name}-said-${width}-${scheme}`);
             // The name is the way to the chat; the quote stands in its box, behind what was there, under its reference.
-            await line.getByRole('link', { name: 'Zoe' }).click();
+            await line.getByRole('link', { name: 'Hadi' }).click();
             await page.waitForSelector(BOX, { timeout: 60_000 });
             await settled(page, { within: 30_000 });
             // The ferret's own box may stand under an open item of its agenda (the link leads to its chat, which that item covers).

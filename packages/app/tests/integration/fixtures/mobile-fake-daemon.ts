@@ -2562,13 +2562,14 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
   }),
   ...cardRoutes(),
   // `?topic=1`: the machine keeps the one invented topic the invented agenda item stands in.
+  // `&lead=<id>` names the ferret it belongs to now (zoe unless said).
   ...(new URLSearchParams(globalThis.location?.search ?? '').get('topic') === '1'
     ? {
         'GET /v1/topics/A7': () => ({
           id: 'A7',
           etag: 'e1',
           state: 'open',
-          lead: 'zoe',
+          lead: new URLSearchParams(globalThis.location?.search ?? '').get('lead') ?? 'zoe',
           topic: {
             title: 'A quieter badge',
             premise: 'The badge in the corner should inform and not alarm.',
