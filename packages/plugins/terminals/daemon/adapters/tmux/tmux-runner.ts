@@ -65,6 +65,7 @@ import { LaunchGuardRefusal, RealHarnessRefusedError, type TmuxLaunchGuard } fro
 import { TMUX_PROGRAM } from './kernel-tmux-process.ts';
 import { ENVIRONMENT_NAME, type ServerLauncher, TmuxServerLauncher } from './server-launch.ts';
 import {
+  DEFAULT_TREE_END_TIMES,
   type DoomedProcess,
   endDoomed,
   nameDoomed,
@@ -775,13 +776,26 @@ export class TmuxRunner implements Runner {
         return true;
       }
     };
+    const sleep = this.options.sleep ?? (async () => {});
     try {
-      const sleep = this.options.sleep ?? (async () => {});
       await endDoomed(host, doomed, `the jobs of ${ferret}`, sleep, this.options.treeEnd, name);
     } catch (error) {
       if (error instanceof StillRunningError) leaves(error.left);
-      // It broke off half way (a tree that could not be read again): each process that was named is looked at anew.
-      else for (const process of doomed) if (await runs(process.pid, process.start)) leaves([process]);
+      else {
+        // It broke off half way (a tree that could not be read again): each process that was named is looked at anew. One that got its
+        // signal needs a moment to go, so it is given the time a step has: "still runs" is said of what then still does.
+        const { stepMs, pollMs } = this.options.treeEnd ?? DEFAULT_TREE_END_TIMES;
+        const running = async (): Promise<readonly DoomedProcess[]> => {
+          const found = await Promise.all(doomed.map(async each => ((await runs(each.pid, each.start)) ? [each] : [])));
+          return found.flat();
+        };
+        let left = await running();
+        for (let waited = 0; left.length > 0 && waited < stepMs; waited += pollMs) {
+          await sleep(pollMs);
+          left = await running();
+        }
+        leaves(left);
+      }
     }
     const still: number[] = [];
     for (const { pid, start } of targets)

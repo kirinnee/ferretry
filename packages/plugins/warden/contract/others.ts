@@ -77,6 +77,11 @@ export interface LoginFactsApi {
     readonly addresses: Readonly<Record<string, string>>;
     readonly from?: number;
   }>;
+  /**
+   * Hand over how to ask whether the settings keep background jobs in the way of an automatic move: Logins says it in its one quiet line
+   * about those moves. Absent: a Logins without it, and nothing is said.
+   */
+  movesHeldByJobs?(ask: () => Promise<boolean>): void;
 }
 export const LoginsPort = definePort<LoginFactsApi>('logins');
 

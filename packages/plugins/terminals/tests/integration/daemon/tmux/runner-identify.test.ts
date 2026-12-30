@@ -248,11 +248,11 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
     ],
   ] as const)
     it.skipIf(!linux)(`should say what ended and what still runs when ${name} after the first signal`, async () => {
-      // Arrange — one job that goes at the first signal, one that hears none; every look after a signal fails
+      // Arrange — one job that goes at the first signal but needs a moment for it, one that hears none; every look after a signal fails
       let signalled = false;
       const { runner, handle, host, rootPid } = await pane(
         undefined,
-        ['sh', '-c', `sleep 301 & sh -c 'trap "" TERM; while :; do sleep 0.2; done' & wait`],
+        ['sh', '-c', `sh -c 'trap "sleep 0.3; exit 0" TERM; while :; do sleep 0.1; done' & sh -c 'trap "" TERM; while :; do sleep 0.2; done' & wait`],
         real => ({
           signal: (pid, signal) => {
             real.signal(pid, signal);
@@ -265,12 +265,12 @@ describe('TmuxRunner.endDescendants over a real tmux server', () => {
       await waitFor(async () => {
         const read = await host.tree(rootPid);
         jobs = (read.kind === 'read' ? read.rows : [])
-          .filter(row => row.ppid === rootPid && /^(?:sleep 301|sh -c trap)/u.test(row.argv))
+          .filter(row => row.ppid === rootPid && row.argv.startsWith('sh -c trap'))
           .map(row => ({ pid: row.pid, start: String(row.start), argv: row.argv }));
         return jobs.length === 2;
       }, 'both jobs');
-      const deaf = jobs.find(job => job.argv.startsWith('sh'))!;
-      const other = jobs.find(job => job.argv.startsWith('sleep'))!;
+      const deaf = jobs.find(job => !job.argv.includes('exit 0'))!;
+      const other = jobs.find(job => job.argv.includes('exit 0'))!;
 
       // Act
       const left = await runner.endDescendants(

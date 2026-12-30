@@ -1,4 +1,4 @@
-import { milliseconds } from '@ferretry/std';
+import { milliseconds, seconds } from '@ferretry/std';
 import type { LoginsDaemonContext } from '../health/index.ts';
 import { StateNoticeMemory } from './memory.ts';
 import { LoginNotices } from './service.ts';
@@ -20,6 +20,23 @@ const NOTICE_PASS_INTERVAL_MS = 5 * 60_000;
  */
 const SUBSCRIPTION_REMINDERS_ENABLED = false;
 
+/** How long the plugin that moves ferrets may take to say whether background jobs hold a move: it reads one file. */
+const JOBS_HOLD_ANSWER = seconds(5);
+
+/** Its answer, or `false` when it takes too long: a question nobody ever answers holds no notice. */
+async function answerInTime(
+  clock: LoginsDaemonContext['kernel']['clock'],
+  ask: () => Promise<boolean>,
+): Promise<boolean> {
+  const late = Promise.withResolvers<boolean>();
+  const cancel = clock.after(JOBS_HOLD_ANSWER, () => late.resolve(false));
+  try {
+    return await Promise.race([ask(), late.promise]);
+  } finally {
+    cancel();
+  }
+}
+
 /**
  * The "a login ended" notice's registration seam: ONE machine agenda item per login and sign-in, edited and never
  * duplicated, closed when the login is signed in again, plus the once-only token reminder.
@@ -28,8 +45,9 @@ export function registerNotices(
   context: LoginsDaemonContext,
   reader: LoginNoticeReader,
   noLoginEver: () => Promise<boolean>,
-): LoginNotices {
+): { readonly notices: LoginNotices; readonly movesHeldByJobs: (ask: () => Promise<boolean>) => void } {
   const { clock, jobs, log, state } = context.kernel;
+  let jobsHold: (() => Promise<boolean>) | undefined;
   const notices = new LoginNotices({
     asks: () => context.uses.asks.current(),
     reader,
@@ -38,6 +56,7 @@ export function registerNotices(
     noLoginEver,
     warn: (message, fields) => log.warn(message, fields),
     subscriptionReminders: SUBSCRIPTION_REMINDERS_ENABLED,
+    jobsHold: () => jobsHold,
   });
   jobs.add({
     id: LOGIN_NOTICES_JOB,
@@ -46,5 +65,12 @@ export function registerNotices(
       await notices.reconcile(signal);
     },
   });
-  return notices;
+  return {
+    notices,
+    // The answer comes after the first pass of a start: look again now, not in five minutes.
+    movesHeldByJobs: ask => {
+      jobsHold = async () => await answerInTime(clock, ask);
+      jobs.kick(LOGIN_NOTICES_JOB);
+    },
+  };
 }
