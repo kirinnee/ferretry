@@ -64,9 +64,23 @@ const labelOf = (label: string): string => {
   return clip(MORE.test(plain) ? `“${plain}”` : plain, MAX_CHOICE);
 };
 
-/** The lines for the questions of an item; `picked` are the ids the person pressed (marked in words, `(picked)`). */
-export function askedLines(item: ReplyItem, picked: readonly string[] = []): readonly string[] {
+/**
+ * The picks of one question: an old kind of ask joins several picks into one string (`a, b`), which is split here unless the whole is a choice's own id
+ * (`Both, half a can each`).
+ */
+const picksOf = (question: ReplyQuestion, given: readonly string[]): readonly string[] =>
+  given.flatMap(pick => (question.choices.some(choice => choice.id === pick) ? [pick] : pick.split(', ')));
+
+/**
+ * The lines for the questions of an item. `pickedBy` are the ids the person pressed (marked in words, `(picked)`): one list for an item that is one
+ * question, or, for a form, what each question holds by its own id (a question that is a field is marked only by ITS field's value).
+ */
+export function askedLines(
+  item: ReplyItem,
+  pickedBy: readonly string[] | ((question: ReplyQuestion) => readonly string[]) = [],
+): readonly string[] {
   return item.questions.flatMap((question: ReplyQuestion) => {
+    const picked = picksOf(question, typeof pickedBy === 'function' ? pickedBy(question) : pickedBy);
     const lines = [`${ASKED}${clip(lineOf(question.question), MAX_QUESTION)}`];
     const all = question.choices;
     if (all.length === 0) return lines;
@@ -109,18 +123,25 @@ interface Fence {
   readonly at: number;
   readonly from: number;
   readonly to: number;
+  /** The count did not land on the end of the words: the marker goes and nothing is protected. */
+  readonly lost?: true;
 }
 
-/** The first marker in a text, when it is whole and the words it counts end at a line end; else none (the text is read as it stands). */
+/**
+ * The first marker in a text. When the words it counts end at a line end the count is trusted. When the text was changed on the way (a kept secret
+ * masked, a line shortened, signs counted another way) the count does not land: the marker is still ours and comes out, but it counts nothing
+ * (`to === from`, `lost`), and the text is read as it stands: our part is cut at its LAST opening line and nothing of a ferret's is the person's.
+ */
 export function fenceOf(text: string): Fence | undefined {
   const found = MARKER.exec(text);
   if (found === null) return undefined;
   const end = found.index + found[0].length;
-  if (text[end] !== '\n') return undefined;
+  const at = found.index + (found[1]?.length ?? 0);
+  if (text[end] !== '\n') return { at, from: end, to: end, lost: true };
   const from = end + 1;
   const to = from + Number(found[2]);
-  if (to > text.length || (to < text.length && text[to] !== '\n')) return undefined;
-  return { at: found.index + (found[1]?.length ?? 0), from, to };
+  if (to > text.length || (to < text.length && text[to] !== '\n')) return { at, from, to: from, lost: true };
+  return { at, from, to };
 }
 
 /** The text without its marker line: the words as they stand. */
@@ -160,7 +181,7 @@ export interface Cut {
 /** Our last line off the end of a text, when the whole last line is what the machine writes and it stands after the counted words. */
 const withoutOurLastLine = (text: string, protectedEnd: number): string => {
   const at = text.lastIndexOf('\n');
-  if (at < 0 || at + 1 < protectedEnd || !isNothingPressedLine(text.slice(at + 1))) return text;
+  if (at < 0 || at + 1 < protectedEnd || !isNothingPressedLine(text.slice(at + 1).trimEnd())) return text;
   return text.slice(0, at);
 };
 
@@ -179,11 +200,15 @@ export function cutAddedPart(text: string): Cut {
   }
   for (let at = lines.length - 1; at >= 1; at -= 1) {
     const line = lines[at] as string;
-    if (!(line.startsWith(ASKED) || line.startsWith(NOTHING_ANSWERED)) || lines[at - 1] !== '') continue;
+    // A box or a transcript may smooth a line's end (`\r\n`, trailing spaces): none of our lines ends in white space, so it is not looked at.
+    if (!(line.startsWith(ASKED) || line.startsWith(NOTHING_ANSWERED)) || (lines[at - 1] as string).trim() !== '') continue;
     if ((offsets[at] as number) < (fence?.to ?? 0)) break;
     let end = at;
-    while (end < lines.length && lines[end] !== '') end += 1;
-    const part = readPart(lines.slice(at, end));
+    while (end < lines.length && (lines[end] as string).trim() !== '') end += 1;
+    const block = lines.slice(at, end).map(each => each.trimEnd());
+    // The machine's own line stands under our part, and a reply of a burst may be followed by another message: the line ends its block, whole, and is ours.
+    if (block.length > 1 && isNothingPressedLine(block[block.length - 1] as string)) block.pop();
+    const part = readPart(block);
     if (part === undefined) continue;
     const above = lines.slice(0, at - 1).join('\n');
     const after = end < lines.length ? lines.slice(end + 1).join('\n') : '';
@@ -250,6 +275,26 @@ function readChoices(list: string): Pick<AskedPart, 'choices' | 'more'> | undefi
   return { choices, ...(more === undefined ? {} : { more }) };
 }
 
+// ─── the list of files the machine puts at the very end ───────────────────────────────────────────────────
+
+/**
+ * The heading of the list the mailbox writes UNDER a message that has files (`ATTACHED_FILES` in core-mailbox's turn-handoff.ts, which owns it: this contract
+ * may not import the mailbox, so a test in the conversation plugin pins the two to the same words). The list is the machine's, never a word of the owner's.
+ */
+export const FILE_LIST_HEADING = '\n\nAttached files — open them from these paths:\n';
+
+/** A text with the list of files at its very end taken off, and that list as it stood (every line of it `- path (type)…`; anything else is no list). */
+export function splitFileList(text: string): { readonly bare: string; readonly list: string } {
+  const at = text.lastIndexOf(FILE_LIST_HEADING);
+  if (at < 0) return { bare: text, list: '' };
+  const lines = text
+    .slice(at + FILE_LIST_HEADING.length)
+    .replace(/\n+$/u, '')
+    .split('\n');
+  if (lines.some(line => !line.startsWith('- '))) return { bare: text, list: '' };
+  return { bare: text.slice(0, at), list: text.slice(at) };
+}
+
 // ─── a text that is not one reply ───────────────────────────────────────────────────────────────────────
 
 /** Every counted stretch of the person's words in a text (a burst holds several), each with the marker line that counts it. */
@@ -279,7 +324,9 @@ function fenceRegions(
  * one reply (a chat line, an answer, a chat line), where our part stands in the MIDDLE. What stays is the person's or someone else's, never a
  * ferret's question or choice. The person's counted words are kept as they are.
  */
-export function withoutOurParts(text: string): string {
+export function withoutOurParts(whole: string): string {
+  const bare = splitFileList(whole).bare;
+  const text = bare.includes('\r') ? bare.replace(/\r\n?/gu, '\n') : bare;
   const regions = fenceRegions(text);
   const inside = (at: number): boolean => regions.some(region => at >= region.at && at < region.to);
   const kept: string[] = [];

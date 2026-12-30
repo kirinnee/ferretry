@@ -53,12 +53,15 @@ export function deliveryText(
     choiceLabel === undefined ? undefined : lineOf(choiceLabel),
   );
   if (item === undefined) return text;
-  const values = Object.values(answer.values ?? {}).flatMap(value =>
-    typeof value === 'string' ? [value] : [...value],
+  const valueOf = (id: string): readonly string[] => {
+    const value = answer.values?.[id];
+    return value === undefined ? [] : typeof value === 'string' ? [value] : [...value];
+  };
+  // A permission is pressed as Approve or Reject (its effect), a choice by its id; a form's pick belongs to ITS field alone (two fields may share a label).
+  const pressed = [...(answer.choice === undefined ? [] : [answer.choice]), answer.effect];
+  const added = askedLines(item, question =>
+    question.id === undefined ? [...pressed, ...Object.values(answer.values ?? {}).flat()] : valueOf(question.id),
   );
-  // A permission is pressed as Approve or Reject (its effect), a choice by its id, a form's pick by its label.
-  const picked = [...(answer.choice === undefined ? [] : [answer.choice]), answer.effect, ...values];
-  const added = askedLines(item, picked);
   return added.length === 0 ? text : [text, '', ...added].join('\n');
 }
 
