@@ -4,7 +4,6 @@ import { AsksSpecTopics } from '../../../daemon/adapters/spec-topics.ts';
 const topics = (topicsOnFor?: (ferret: string) => Promise<boolean>) =>
   new AsksSpecTopics({
     topicFields: async () => ({ autonomy: 'own', pinned: [], title: 'A topic' }),
-    standingTopic: undefined,
     ...(topicsOnFor === undefined ? {} : { topicsOnFor }),
   } as never);
 const TOPIC = { id: 'A1' } as never;
@@ -28,23 +27,27 @@ describe('the word on a topic as a plan reads it, by the ferret that sends the p
   });
 });
 
-describe('where a topic leads through joins, as a plan reads it', () => {
-  const ending = (end: string | undefined) =>
-    new AsksSpecTopics({
-      topicFields: async () => ({ autonomy: 'own', pinned: [], title: 'A topic' }),
-      standingTopic: undefined,
-      ...(end === undefined ? {} : { topicEnd: async () => end }),
-    } as never);
+describe('what the owner SAID on a topic, as a plan reads it', () => {
+  const said = async (over: object) =>
+    await new AsksSpecTopics({
+      topicFields: async () => ({ autonomy: 'ask', pinned: [], title: 'A topic' }),
+      readTopic: async (id: string) => ({ state: 'open', topic: id === 'A4' ? { autonomy: 'ask' } : {} }),
+      ...over,
+    } as never).fieldsOf(TOPIC);
 
-  test('a topic joined into another leads to the end of the chain, the ferret that owns it stays named', async () => {
-    expect(await ending('A4').endOf({ ferret: 'lead-1', id: 'A9' } as never)).toEqual({ ferret: 'lead-1', id: 'A4' });
+  test('only the stored word of an open topic counts, at the end of its joins', async () => {
+    // The "ask" of the read is the default there: nobody said it.
+    expect(await said({})).toEqual({ title: 'A topic', autonomy: 'ask', pinned: [] });
+    expect((await said({ topicEnd: async () => 'A4' }))?.saidAsk).toBe(true);
+    const closed = { topicEnd: async () => 'A4', readTopic: async () => ({ state: 'archived', topic: { autonomy: 'ask' } }) };
+    expect((await said(closed))?.saidAsk).toBeUndefined();
+    expect((await said({ readTopic: undefined }))?.saidAsk).toBeUndefined();
   });
 
-  test('a topic never joined, a build that knows no join, and a word that is no topic number lead to themselves', async () => {
-    const topic = { ferret: 'lead-1', id: 'A9' } as never;
-    expect(await ending('A9').endOf(topic)).toBe(topic);
-    expect(await ending(undefined).endOf(topic)).toBe(topic);
-    const odd = { ferret: 'lead-1', id: 'not-a-topic' } as never;
-    expect(await ending('A4').endOf(odd)).toBe(odd);
+  test('a topic that cannot be read says so; one that is gone, or a word that is no topic number, is none', async () => {
+    const away = async () => Promise.reject(new Error('down'));
+    expect(await said({ readTopic: away })).toEqual({ autonomy: undefined, pinned: [], unread: true });
+    expect(await said({ topicFields: async () => undefined })).toBeUndefined();
+    expect(await topics().fieldsOf({ id: 'not-a-topic' } as never)).toBeUndefined();
   });
 });

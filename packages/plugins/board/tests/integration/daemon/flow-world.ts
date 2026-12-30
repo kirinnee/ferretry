@@ -63,6 +63,7 @@ const through = (view: AsksApiV2, told: Told | undefined): AsksApiV2 =>
     new Proxy(view, {
       get: (target, property) => {
         if (property === 'topicFields') return async () => ({ autonomy: 'ask', pinned: [], title: 'Garden' });
+        if (property === 'readTopic') return async () => ({ state: 'open', topic: { autonomy: 'ask' } });
         if (property === 'tell' && told !== undefined)
           return async (ferret: string, line: string, sendId: string) => {
             if (told.has(sendId)) return 'known';

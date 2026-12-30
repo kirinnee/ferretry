@@ -401,7 +401,7 @@ export class AnswerService {
     );
     const lacks = [
       ...(changedUnasked(task) ? ['a yes to the change its pull request makes'] : []),
-      ...(design === true ? ['the owner’s yes to its design'] : []),
+      ...(design === true ? ['a yes to its design'] : []),
     ];
     return lacks.length === 0 ? undefined : `ended without ${lacks.join(', and without ')}`;
   }

@@ -79,7 +79,7 @@ describe('the item about a design', () => {
       reason,
     ) as DesignItem['body']['reasons'];
     const weigh =
-      '**Before you say yes:** The work can touch data, money or something people use now, or is hard to undo. You were asked about an earlier version and did not say yes to it.';
+      '**Before you say yes:** The work changes stored data, or is hard to undo. You were asked about an earlier version and did not say yes to it.';
     expect(designItemWords(item({ reasons })).whereWeAre.split('\n\n').at(-1)).toBe(weigh);
     const decisions = [{ page: 'rain', words: 'a second tank' }];
     expect(designItemWords(item({ reasons, decisions })).whereWeAre.split('\n\n').slice(-2)).toEqual([
