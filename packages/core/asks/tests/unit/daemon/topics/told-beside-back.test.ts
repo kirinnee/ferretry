@@ -3,7 +3,7 @@ import { questionBackLine } from '../../../../contract/v2/index.ts';
 import { toldBeside } from '../../../../daemon/lib/topics/standing-items.ts';
 
 const standing = [{ id: 9, ferret: 'f-mara', heard: 1, v: 1, done: false, tells: false }];
-const there = { id: 7, ferret: 'f-theo', name: 'Theo' };
+const there = { id: 7, ferret: 'f-theo', name: 'Theo', asks: true };
 const said = `Which door is older?\n${questionBackLine('^A7')}`;
 
 const textOf = (what: 'back' | 'answered'): string => {
