@@ -109,16 +109,8 @@ export class StuckWorkSweep {
         () => 'typed' as const,
         (error: unknown) => (error instanceof OfflineRefusedError ? ('offline' as const) : ('failed' as const)),
       );
-    for (const planned of plan.tell) {
-      let tell: Omit<typeof planned, 'instead'> = planned;
-      let typed = await type(tell.sessionId, tell.message);
-      // The ferret itself cannot be typed to (it stands at a dialog, it refuses): its lead hears in its place, before the owner does.
-      if (typed === 'failed' && planned.instead !== undefined) {
-        tell = planned.instead;
-        for (const key of tell.keys) things[key] = { ...(things[key] ?? { since: now }), told: tell.sessionId };
-        await ports.write({ firstLook: plan.memory.firstLook, things });
-        typed = await type(tell.sessionId, tell.message);
-      }
+    for (const tell of plan.tell) {
+      const typed = await type(tell.sessionId, tell.message);
       if (typed === 'typed') {
         ports.log('warden.stuck_work_told', { sessionId: tell.sessionId, things: tell.keys.length });
         continue;
