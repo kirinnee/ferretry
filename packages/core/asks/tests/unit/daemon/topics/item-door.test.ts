@@ -688,6 +688,22 @@ describe('the checks a ferret meets (checks on)', () => {
     const { error } = jsonBody(again) as { error: string };
     expect([again.status, error]).toEqual([400, expect.stringContaining('the owner already answered this')]);
     expect(error).not.toContain('gone');
+    // The way the ferret takes after the first sentence (it says what still holds) is the same answer: the owner is not asked again what they answered.
+    const named = await send(
+      'PUT',
+      `/v1/agendas/${made.id}`,
+      agentIn(LEAD),
+      {
+        etag: (await read(made.id)).etag,
+        item: todo(topic.id, { ...choice, where: 'The base is level, and dry.' }),
+        stillTrue: ['recommended', 'options'],
+      },
+      { strict: true },
+    );
+    expect([named.status, (jsonBody(named) as { error?: string }).error]).toEqual([
+      400,
+      expect.stringContaining('the owner already answered this'),
+    ]);
   });
 
   test('finished: the lines over it stay, and the result is all of "Now"', async () => {
