@@ -49,7 +49,7 @@ import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
 import { insertMessage } from '../store/statements.ts';
 import type { Told } from '../service.ts';
-import { mayTidyEnded } from './closing.ts';
+import { mayTidyGone } from './closing.ts';
 import type { TopicsContext } from './context.ts';
 import { type Beside, itemKeysOf, planItemKeys, writeItemKey } from './item-keys.ts';
 import {
@@ -191,7 +191,7 @@ async function mayJoin(ctx: TopicsContext, by: string, row: AskDb): Promise<stri
   if (lead === by) return by;
   if ((await ctx.deps.isHelper?.(by)) === true)
     throw new AskForbiddenError(`${ref} is not yours, and a helper joins only its own items: ask your lead to do it`);
-  if ((await ctx.deps.isLeadOf?.(by, lead)) !== true) await mayTidyEnded(ctx, by, lead, ref);
+  if ((await ctx.deps.isLeadOf?.(by, lead)) !== true) await mayTidyGone(ctx, by, lead, ref);
   return by;
 }
 

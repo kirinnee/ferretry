@@ -88,7 +88,10 @@ const readable = async (ctx: TopicsContext, verdicts: readonly NearVerdict[]): P
     if (at < 0) return verdict;
     const words = { title: masked[at * 2] ?? '', ask: masked[at * 2 + 1] ?? '' };
     const stand = stands[at];
-    const gone = stand?.state === 'ended-led' ? { above: stand.above } : stand?.state === 'ended' ? {} : undefined;
+    const gone =
+      stand === undefined || stand.state === 'living'
+        ? undefined
+        : { how: howItStands(stand), ...(stand.above === undefined ? {} : { above: stand.above }) };
     return { ...verdict, item: { ...verdict.item, ...words, ...(gone === undefined ? {} : { gone }) } };
   });
 };
