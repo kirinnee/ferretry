@@ -246,7 +246,7 @@ describe('the Codex harness and the shared history pool', () => {
       );
       const send = async (text: string) => await w.harness.inject?.(spec.ferret, text);
       const write = async (type: string) => await appendFile(file, row('event_msg', { type, turn_id: 'next' }));
-      return { ...w, send, write };
+      return { ...w, send, write, gate: async () => await w.harness.queueGate?.(spec.ferret) };
     };
 
     for (const [when, events] of [
@@ -257,6 +257,7 @@ describe('the Codex harness and the shared history pool', () => {
         const w = await after(events);
         expect(await w.send('the next message')).toBe('unavailable');
         expect(w.queueRuns).toEqual([]);
+        expect(await w.gate()).toBe('shut');
       });
 
     for (const [when, events] of [

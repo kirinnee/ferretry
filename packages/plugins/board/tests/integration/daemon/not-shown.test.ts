@@ -128,7 +128,7 @@ const world = async (owner = LEAD) => {
   return {
     ...{ ...base, id, on, rests, led, metas, notes, talk, question, later, words, stage },
     plans: () => of('spec').map(ask => ask.state),
-    notices: () => of('not-shown'),
+    notices: () => base.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.not-shown:') === true),
   };
 };
 
@@ -236,6 +236,25 @@ describe('a plan no item shows', () => {
     const heard = (await w.talk.sends(ferretId('f5'))).sends.map(each => each.message);
     expect(heard).toEqual([expect.stringContaining('no open item of yours names')]);
     expect(w.notices()).toHaveLength(0);
+    await w.host.stop();
+  });
+
+  test('while not every ferret is read Asks hears nothing about who leads: the question stays on the item of the lead above', async () => {
+    const w = await world();
+    const before = w.led.get(w.question.raiseKey ?? '');
+    expect(before).toEqual({ ferret: LEAD, alsoOn: ['f0'] });
+    const calls: unknown[] = [];
+    const { set } = w.led;
+    w.led.set = (key, leads) => {
+      calls.push(leads);
+      return set.call(w.led, key, leads);
+    };
+    Object.assign(w.ferrets, { rosterComplete: async () => false });
+    await w.later(1);
+    expect(calls).toEqual([]);
+    Object.assign(w.ferrets, { rosterComplete: async () => true });
+    await w.later(1);
+    expect(calls).toEqual([before]);
     await w.host.stop();
   });
 

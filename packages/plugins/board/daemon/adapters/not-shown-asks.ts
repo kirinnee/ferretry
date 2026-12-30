@@ -60,7 +60,14 @@ export class NotShownAsks implements Pick<NotShownPorts, 'questions'> {
     const key = (await this.asks.show(AskIdSchema.parse(question.id)))?.raiseKey;
     // A person who has the task shows nothing on an item: the notice says it.
     if (ferret === undefined || key === undefined || this.asks.leadsNow === undefined) return false;
-    const { alsoOn } = await seenOnItemOf(ferret, this.above);
+    let leads: readonly string[];
+    try {
+      leads = (await this.above?.(ferret)) ?? [];
+    } catch {
+      // Who stands above is not known now: said without them, the question would leave the item of a lead above, where the owner may be reading it.
+      return false;
+    }
+    const { alsoOn } = await seenOnItemOf(ferret, async () => leads);
     return await this.asks.leadsNow(key, { ferret, ...(alsoOn === undefined ? {} : { alsoOn }) });
   }
 
