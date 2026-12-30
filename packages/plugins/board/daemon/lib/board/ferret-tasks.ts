@@ -42,7 +42,7 @@ import { taskCategory } from './graph.ts';
 import type { BoardDiagnostics, ProjectBoards, ProjectAdopter, FerretFocus } from './ports.ts';
 import type { BoardService, TaskHolders, SignalDoneOutcome } from './service.ts';
 import { clip } from './signal-done.ts';
-import { helperDoneLine, helperUnderLine, staysLine } from '../lead-news/words.ts';
+import { helperDoneLine, helperOnLine, helperUnderLine, staysLine } from '../lead-news/words.ts';
 import { isUntriaged } from '../work/quick-path.ts';
 
 /** The longest ask a task keeps; a longer brief is cut, and the brief field says so. */
@@ -360,9 +360,10 @@ export class FerretTasks {
     delegation: Delegation,
     ferret: string,
     stop: (reason: string) => Promise<void>,
+    name = ferret,
   ): Promise<{ readonly opened?: OpenedTask; readonly refusal?: string }> {
     try {
-      return { opened: await this.handOver(delegation, ferret) };
+      return { opened: await this.handOver(delegation, ferret, name) };
     } catch (error) {
       const refusal = `${formatTaskRef({ id: delegation.id })} could not be handed to the new session: ${said(error)}`;
       await stop(refusal).catch((stopped: unknown) => {
@@ -459,7 +460,8 @@ export class FerretTasks {
       const owner = delegation?.lead ?? start.ferret;
       const from = delegation?.lead ?? start.parent;
       const brief = delegation?.brief ?? start.brief;
-      if (delegation?.existing === true) return await this.handOver(delegation, start.ferret);
+      if (delegation?.existing === true)
+        return await this.handOver(delegation, start.ferret, start.name ?? start.ferret);
       // A start with no delegation makes its own task only where the board is on and takes tasks (an archived project's does not).
       if (
         delegation === undefined &&
@@ -586,7 +588,7 @@ export class FerretTasks {
   }
 
   /** The existing task, assigned to the session just started (by the lead, or by the owner); it keeps its owner and its parent. */
-  private async handOver(delegation: Delegation, ferret: string): Promise<OpenedTask> {
+  private async handOver(delegation: Delegation, ferret: string, name: string): Promise<OpenedTask> {
     const held = delegation.held;
     if (held === undefined)
       throw new Error(`${formatTaskRef({ id: delegation.id })} was not judged before it was handed over`);
@@ -600,7 +602,13 @@ export class FerretTasks {
       return undefined;
     });
     const card = await this.workStarted(task, ferret);
-    const triage = await this.heldSaid(card);
+    const kept = await this.ports.board.heldInNew(card.id).catch(() => undefined);
+    // A helper triages nothing: what is left to do for the task is a line for the lead that handed it over.
+    if (kept !== undefined && kept.kind !== 'spec' && delegation.byOwner !== true) {
+      await this.ports.news?.(card, 'untriaged', helperOnLine(card, name, kept));
+      return { card, ...(project === undefined ? {} : { project }), notes: [kept.sentence] };
+    }
+    const triage = kept?.sentence;
     return {
       card,
       ...(project === undefined ? {} : { project }),

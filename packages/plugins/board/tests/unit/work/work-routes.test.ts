@@ -187,7 +187,10 @@ describe('what a paired device may do on the Board (the REAL grant rule)', () =>
     const actor = calls[0]?.args[2];
     const history = [{ type: 'staged', to: 'work', actor }];
     return (
-      startAuthorityRefusal({ ...workTask({ kind: 'find-out', triage: triage() }), history } as never) === undefined
+      (await startAuthorityRefusal(
+        { ...workTask({ kind: 'find-out', triage: triage() }), history } as never,
+        async () => undefined,
+      )) === undefined
     );
   };
 

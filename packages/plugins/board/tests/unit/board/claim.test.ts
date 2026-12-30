@@ -191,21 +191,40 @@ describe('claiming a card', () => {
     should(byDaemon.code).equal('forbidden');
   });
 
-  it('should say a card is already yours, and that an owner takes its own card with assign', async () => {
+  it('should say a card is already yours', async () => {
     // Arrange
-    const { service } = treeWith(
-      { owner: 'lead', assignee: 'child' },
-      { id: 'F2', owner: 'child', assignee: 'grandchild' },
-    );
+    const { service } = treeWith({ owner: 'lead', assignee: 'child' });
 
     // Act
     const mine = await refusal(service.act('F1', claim, ferret('child')));
-    const owned = await refusal(service.act('F2', claim, ferret('child')));
 
     // Assert
     should(mine.message).equal('&F1 is already yours');
-    should(owned.message).equal('you own &F2: take it with `fy task assign F2 child`');
   });
+
+  it.each([
+    ['its own card', { owner: 'child', assignee: 'grandchild' }],
+    ['a card its helper’s helper owns', { owner: 'grandchild', assignee: null }],
+    ['a card of another ferret that its helper holds', { owner: 'stranger', assignee: 'grandchild' }],
+  ] as const)(
+    'should let a lead take back %s from the helper that holds it, and journal from whom',
+    async (_what, held) => {
+      // Arrange
+      const { ports, service } = treeWith(held);
+
+      // Act
+      await service.act('F1', claim, ferret('child'));
+
+      // Assert
+      const stored = ports.store.cards.get('F1');
+      should(stored?.assignee).equal('child');
+      should(
+        stored?.history.some(
+          each => each.type === 'assigned' && each.to === 'child' && each.claimedFrom === 'grandchild',
+        ),
+      ).be.true();
+    },
+  );
 
   it('should let the claimer write to the card it now holds, and journal it as the ferret’s', async () => {
     // Arrange
