@@ -16,7 +16,7 @@ import golden from './fixtures/warden-status-owner-fix3.json';
  * Audit A fix 4: the owner's and an enrolled device's `GET /v1/warden/status` are BYTE FOR BYTE what they were before
  * the ferret projection existed. The golden bodies were captured from the audit-A fix 3 tip (a82d7fafe6) over this same
  * deterministic fixture: an empty Warden, then flags, actions, a blessing, a fingerprint, spawn and sweep times, a
- * target and a pack investigation, daily aggregates, a report and 55 Jev checks. `mcpOutdated` (#4123) and the owner-only `notices` (#4278: the Warden's own open machine notices, read from Asks) and `ferretNotices` (its open notices about ferrets) are the fields added since. The owner is the admin bearer over the
+ * target and a pack investigation, daily aggregates, a report and 55 Jev checks. `mcpOutdated` (#4123) and the owner-only `notices` (#4278: the Warden's own open machine notices, read from Asks) and `ferretNotices` (its open notices about ferrets) are the fields added since; `autoMove.forceStopBackground` and `waitMinutes` show the defaults of today (on, 5 minutes). The owner is the admin bearer over the
  * stand-in admission's `ownerStanding` (the kernel cannot import Gate's daemon); the person is its `deviceStanding`. Both must also equal each other.
  */
 
@@ -191,6 +191,23 @@ test('audit A fix 4 the owner and a person read the same bytes the fix 3 tip ser
     expect(canonical(populated.owner)).toBe(JSON.stringify(golden.populated));
     expect(populated.person).toBe(populated.owner);
     expect(JSON.parse(populated.person).notices).toEqual([]);
+  } finally {
+    await host.stop();
+  }
+});
+
+test('what the owner wrote about the background jobs in the way of a move is served as written, never as today’s default', async () => {
+  const host = await world();
+  try {
+    host.setConfig('warden.yaml', { autoMove: { forceStopBackground: false, waitMinutes: 10 } });
+
+    const { owner } = await bodiesOf(host);
+
+    expect(JSON.parse(owner).config.autoMove).toEqual({
+      ...golden.baseline.config.autoMove,
+      forceStopBackground: false,
+      waitMinutes: 10,
+    });
   } finally {
     await host.stop();
   }
