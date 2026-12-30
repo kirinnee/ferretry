@@ -9,6 +9,7 @@ export const ASKS = 'mwbn0201-5e55c4ee';
 /** Nobody can say how this one was launched. */
 export const UNKNOWN = 'mwbn0202-5e55c4ee';
 const FOLDER = 'user-home/orchard';
+export const NOT_YET = "NOT WATCHING YET: it waits for the owner's yes";
 
 /** A real daemon with these two ferrets in one folder of files, one of them a secret and one a link to it. */
 export async function lookWorld(harness: 'claude-code' | 'codex' = 'claude-code') {
