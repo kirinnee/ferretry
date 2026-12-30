@@ -25,7 +25,7 @@ import { livePrs, prHistory, prIdentity } from '../../../contract/pr-selection.t
 
 /** About once a minute while a repository has an open PR linked. */
 export const POLL_OPEN_MS = 60_000;
-/** Every ten minutes otherwise, and after `gh` is found missing or signed out. */
+/** Every ten minutes otherwise, and at most so long after looks GitHub did not answer. */
 export const POLL_IDLE_MS = 10 * 60_000;
 /** How often the watcher wakes to see which repositories are due. */
 export const WATCH_TICK_MS = 30_000;
@@ -60,9 +60,14 @@ export const isIssueCard = (task: Task): boolean => ISSUE_URL.test(task.ask.sour
 /** A delay moved by up to {@link WATCH_JITTER} either way; `random` is in [0, 1). */
 export const jittered = (ms: number, random: number): number => Math.round(ms * (1 + (random * 2 - 1) * WATCH_JITTER));
 
-/** How long until a repository is polled again. */
-export const pollDelay = (open: boolean, random: number): number =>
-  jittered(open ? POLL_OPEN_MS : POLL_IDLE_MS, random);
+/** The wait after the first look GitHub did not answer; it doubles up to {@link POLL_IDLE_MS}. */
+export const POLL_MISSED_MS = 30_000;
+
+/** How long until a repository is polled again. `missed`: it gave no answer, and how often in a row before that. */
+export const pollDelay = (open: boolean, random: number, missed?: number): number => {
+  if (missed !== undefined) return jittered(Math.min(POLL_IDLE_MS, POLL_MISSED_MS * 2 ** Math.min(missed, 10)), random);
+  return jittered(open ? POLL_OPEN_MS : POLL_IDLE_MS, random);
+};
 
 /** Whether GitHub can still change what a link caches. */
 export const needsPoll = (pr: PrLink): boolean =>

@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type {
+  OnMergeRequest,
   WorkMoveResponse,
   WorkStageRequestInput,
   WorkTriageNewRequestInput,
@@ -51,6 +52,7 @@ class FakeWork {
   }
 
   readonly answers: { id: string; request: unknown }[] = [];
+  readonly onMerges: { id: string; request: OnMergeRequest }[] = [];
   readonly unknowns: { id: string; request: unknown }[] = [];
 
   async answer(id: string, request: unknown) {
@@ -60,6 +62,11 @@ class FakeWork {
 
   async unknown(id: string, request: unknown) {
     this.unknowns.push({ id, request });
+    return this.reply;
+  }
+
+  async onMerge(id: string, request: OnMergeRequest) {
+    this.onMerges.push({ id, request });
     return this.reply;
   }
 
@@ -547,6 +554,40 @@ describe('WorkController.triage', () => {
 
     // Assert
     should((error as Error).message).equal('socket closed');
+  });
+});
+
+describe('WorkController.onMerge', () => {
+  const PR = 'https://github.com/pebble/garden/pull/7';
+
+  it('should send where it goes, from where and for which one, or take it back, and say what the Board says', async () => {
+    const { gateway, output, work } = controller();
+    gateway.reply = moveOf({ kind: 'make', stage: 'work' }, { next: '&F7: it goes from work to built.' });
+    await work.onMerge('F7', ' built ', { from: 'work', pr: PR });
+    await work.onMerge('F7', 'done', {});
+    await work.onMerge('F7', '', { off: true });
+    gateway.reply = moveOf({ kind: 'make', stage: 'work' });
+    await work.onMerge('F7', 'done', {});
+    await work.onMerge('F7', 'done', { json: true });
+
+    should(gateway.onMerges.map(each => each.request).slice(0, 3)).eql([
+      { to: 'built', from: 'work', pr: PR },
+      { to: 'done' },
+      { off: true },
+    ]);
+    should(output.lines[0]).equal('&F7: it goes from work to built.');
+    should(output.lines[3]).equal('&F7');
+    should(JSON.parse(output.lines[4] ?? '')).have.property('card');
+  });
+
+  it('should refuse no stage, one that is none, and a stage beside --off', async () => {
+    const { gateway, work } = controller();
+    should(await refusal(work.onMerge('F7', '', {}))).match(
+      /say where it goes, or --off: fy task on-merge F7 <stage>/u,
+    );
+    should(await refusal(work.onMerge('F7', 'done', { off: true }))).match(/say where it goes, or --off/u);
+    should(await refusal(work.onMerge('F7', 'nowhere', {}))).match(/no stage a merge moves a task between/u);
+    should(gateway.onMerges).eql([]);
   });
 });
 

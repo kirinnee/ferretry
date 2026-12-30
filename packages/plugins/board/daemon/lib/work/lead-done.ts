@@ -17,7 +17,8 @@ import { backAtWork } from './slot-wait.ts';
 import { correctedWork, openNote, roadTo } from './stage-correction.ts';
 import { isPhase } from './step-back.ts';
 
-const REASON = 'its lead said done';
+/** How the story names a move made by a done that was kept. */
+export const DONE_REASON = 'its lead said done';
 
 type DoneContext = Pick<TaskContext, 'now' | 'actor'>;
 
@@ -64,7 +65,7 @@ export const endedByLead = (
   ]);
   let ended = task;
   for (const stage of roadTo(task, 'done')) {
-    const decided = correctedWork(ended, { stage, reason: REASON }, context.now, { review });
+    const decided = correctedWork(ended, { stage, reason: DONE_REASON }, context.now, { review });
     if (!decided.ok) return task;
     const { work, from, to, reason } = decided.value;
     for (const each of decided.value.notes) notes.add(each);

@@ -1,12 +1,10 @@
 import { describe, it } from 'bun:test';
-import type { Task, TaskId, TaskView, PrLink } from '../../../contract/index.ts';
+import type { Task, TaskId, TaskView } from '../../../contract/index.ts';
 import should from 'should';
 import {
   AlertSurface,
   type InteractionMode,
-  applyPrUpdate,
   BoardAlerts,
-  BoardIndex,
   noticeRecipient,
   nudgeRecipient,
   planSweep,
@@ -71,88 +69,7 @@ const roster = (leadInteractive: boolean) =>
 const MODES = (leadInteractive: boolean) =>
   ({ lizzette: leadInteractive ? 'interactive' : 'auto', child: 'auto' }) as const;
 
-const link: PrLink = {
-  url: 'https://github.com/kirinnee/ferretry/pull/940',
-  number: 940,
-  repo: 'kirinnee/ferretry',
-  state: 'open',
-  draft: false,
-  checks: 'pending',
-  mergedAt: null,
-  mergeSha: null,
-  releasedIn: null,
-  polledAt: NOW,
-};
-const prTask = boardTask({
-  laneId: 'review',
-  owner: 'lizzette',
-  assignee: 'child',
-  links: { prs: [link], branch: null, commits: [], docs: [] },
-});
-
-/** The PR alerts the GitHub watcher raises for one observation of the task's PR. */
-const prAlerts = (observed: { readonly state: 'open' | 'closed'; readonly checks: 'pending' | 'failing' }) =>
-  applyPrUpdate(
-    prTask,
-    {
-      link: [],
-      observed: [{ url: link.url, draft: false, mergedAt: null, mergeSha: null, ...observed }],
-      releases: [],
-    },
-    {
-      now: NOW,
-      actor: { kind: 'daemon' },
-      standing: 'daemon',
-      index: new BoardIndex([prTask], 'machine-1'),
-    },
-  ).nudges;
-
-/** Sends each PR alert where the watcher's nudge path routes it. */
-const sendPrAlerts = async (leadInteractive: boolean, nudges: ReturnType<typeof prAlerts>) => {
-  const world = alertWorld(MODES(leadInteractive));
-  const recipient = noticeRecipient(roster(leadInteractive), prTask);
-  const outcomes = await Promise.all(
-    nudges.map(async nudge => await world.alerts.send(recipient?.ferret ?? 'nobody', nudge.message)),
-  );
-  return { ...world, outcomes };
-};
-
 describe('board alerts to an interactive session', () => {
-  it('should journal a red CI on the interactive lead instead of typing it, and type it into an automatic one', async () => {
-    // Arrange
-    const nudges = prAlerts({ state: 'open', checks: 'failing' });
-    const message = '&F1 PR #940 CI is red. Fix it, or note on the task why it can stay red.';
-    should(nudges.map(nudge => nudge.message)).eql([message]);
-
-    // Act
-    const interactive = await sendPrAlerts(true, nudges);
-    const automatic = await sendPrAlerts(false, nudges);
-
-    // Assert
-    should(interactive.outcomes).eql(['withheld']);
-    should(interactive.sent).be.empty();
-    should(interactive.withheld).eql([`lizzette: ${message}`]);
-    should(automatic.outcomes).eql(['sent']);
-    should(automatic.sent).eql([`lizzette: ${message}`]);
-    should(automatic.withheld).be.empty();
-  });
-
-  it('should journal a PR closed unmerged on the interactive lead instead of typing it', async () => {
-    // Arrange
-    const nudges = prAlerts({ state: 'closed', checks: 'pending' });
-    const message = '&F1 PR #940 was closed without merging. Reopen it, link its replacement, or drop the task.';
-    should(nudges.map(nudge => nudge.message)).eql([message]);
-
-    // Act
-    const interactive = await sendPrAlerts(true, nudges);
-    const automatic = await sendPrAlerts(false, nudges);
-
-    // Assert
-    should(interactive.sent).be.empty();
-    should(interactive.withheld).eql([`lizzette: ${message}`]);
-    should(automatic.sent).eql([`lizzette: ${message}`]);
-  });
-
   it('should journal a stale nudge on the interactive lead instead of typing it', async () => {
     // Arrange: the task went back to the lead the owner chats with when its ferret ended, and sat there.
     const stale: TaskView = {

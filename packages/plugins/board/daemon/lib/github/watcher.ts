@@ -13,7 +13,7 @@
  *      minute out while it has an open PR, ten minutes out when it has none;
  *   4. looks for the first release containing each merge (`releases.ts`), at a bounded number of compares;
  *   5. writes each task that changed through `BoardService.recordPullRequests`, as the daemon, and queues
- *      the nudges that write handed back;
+ *      nothing is told here: `lib/pulls` says after every tick what is true now;
  *   6. refiles the Unfiled tasks that belong on a project's board (`unfiled.ts`): a PR in its repository, or
  *      the folder the task's ferret works in.
  *
@@ -38,6 +38,7 @@ import {
   type PrUpdateOutcome,
 } from '../board/index.ts';
 import { isDoneDue } from '../work/lead-done.ts';
+import type { Followed, PullWatch, Seen } from '../pulls/looks.ts';
 import type { FerretTranscriptTail } from '../board/transcript-events.ts';
 import {
   isIssueCard,
@@ -59,7 +60,6 @@ import {
 import type {
   GhOutcome,
   GhRunner,
-  PrNudgeSender,
   ProjectFolders,
   FerretFolders,
   WatchedBoard,
@@ -76,7 +76,7 @@ import {
 import { compareArguments, MAX_COMPARES_PER_PR, releaseCandidates, releasedIn, tagContains } from './releases.ts';
 import { createdPrUrls, TRANSCRIPT_EVENTS_SCANNED } from './transcript.ts';
 import { type ProjectRemote, readProjectRemotes, type UnfiledRefiler } from './unfiled.ts';
-import { prHistory, reassociation } from '../../../contract/pr-selection.ts';
+import { prHistory, reassociation, samePr } from '../../../contract/pr-selection.ts';
 
 /** Waits `ms` on the kernel clock; rejects once `signal` aborts. */
 export type WatchSleep = (ms: number, signal: AbortSignal) => Promise<void>;
@@ -88,7 +88,8 @@ export interface GitHubWatcherPorts {
   readonly sessions: FerretFolders;
   readonly projects: ProjectFolders;
   readonly transcripts: FerretTranscriptTail;
-  readonly nudges: PrNudgeSender;
+  /** Says after every look what is true of each pull request, and carries out what a lead said for a merge. */
+  readonly pulls: PullWatch;
   readonly clock: WatcherClock;
   readonly diagnostics: BoardDiagnostics;
   /** The Unfiled board's refile step, handed the projects' repositories this tick read. */
@@ -137,8 +138,34 @@ interface Change {
   readonly update: PrUpdate;
 }
 
-/** A task and what its write answered, for the nudges sent once the batch has ended. */
-type Sent = readonly [Task, PrUpdateOutcome];
+/** Whether an update brings the word of a merge or a close the task does not have yet. */
+const bringsMerge = ({ task, update }: Change): boolean =>
+  update.observed.some(
+    pr => pr.state !== 'open' && prHistory(task).find(each => samePr(each.url, pr.url))?.state !== pr.state,
+  );
+
+/** What one look found, as `lib/pulls` reads it: `tasks` as they are now, `before` as they were when it began. */
+const seenOf = (
+  tasks: readonly Task[],
+  before: readonly Task[],
+  answers: ReadonlyMap<string, RepositoryAnswer>,
+): Seen => {
+  const answered = new Map<string, NonNullable<ReturnType<Seen['answered']['get']>>>();
+  for (const { prs, branches, talk } of answers.values())
+    for (const { number, observation } of [...[...branches.values()].flat(), ...prs.values()]) {
+      const repo = prUrlParts(observation.url)?.repo;
+      const said = talk.get(number);
+      if (repo !== undefined)
+        answered.set(prKey(repo, number), { pr: observation, ...(said === undefined ? {} : { talk: said }) });
+    }
+  return {
+    tasks,
+    checksBefore: new Map(
+      before.flatMap(task => prHistory(task).map(pr => [prKey(pr.repo, pr.number), pr.checks] as const)),
+    ),
+    answered,
+  };
+};
 
 /** What a task's ferret's folder and transcript showed: the branch checked out, the `gh pr create` URLs. */
 interface FerretWork {
@@ -147,6 +174,9 @@ interface FerretWork {
 }
 
 const NO_WORK: FerretWork = { branch: null, urls: [] };
+
+/** What GitHub says when it wants to be left alone for a while. */
+const RATE_LIMITED = /rate limit|HTTP 429|abuse detection/iu;
 
 const detail = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -159,6 +189,8 @@ export class GitHubWatcher {
   private readonly offset = new Map<string, number>();
   /** Release tags already known NOT to contain a merge, keyed `repo#sha`: each pair is compared once. */
   private readonly notIn = new Map<string, Set<string>>();
+  /** How often in a row a repository (or `gh` itself) gave no answer. */
+  private readonly missed = new Map<string, number>();
   /** The keys warned about, so each problem is reported once until it clears. */
   private readonly warned = new Set<string>();
   /** Per task: what its ferret's work showed at the transcript stamp it was read at. Bounded by the linkable tasks. */
@@ -221,7 +253,8 @@ export class GitHubWatcher {
     const watched = await this.unarchived(tasks.filter(task => isWatched(task) && !isSettled(task)));
     const projects = await this.projectRemotes(nowMs);
     const candidates = await this.candidates(watched, projects);
-    const polls = this.polls(watched, candidates);
+    const followed = await this.ports.pulls.followed();
+    const polls = this.polls(watched, candidates, followed);
     const fresh = this.freshRepositories(watched);
     const { answers, reachable, polled } = await this.poll(polls, nowMs, fresh);
     // How many tasks hold each PR: one that only THIS task holds, under an older spec version, may be linked again for the spec that stands.
@@ -236,6 +269,7 @@ export class GitHubWatcher {
     const index = new BoardIndex(tasks, '');
     // WHAT to write is decided first, with every GitHub read behind it; the writes then run as ONE critical section (`board.batch`).
     const changes: Change[] = [];
+    const latest = new Map(watched.map(task => [task.id, task]));
     for (const task of watched) {
       if (this.stopped) break;
       const update = await this.updateFor(
@@ -251,6 +285,7 @@ export class GitHubWatcher {
       // The deciding no longer waits on a write between tasks, so the event loop is handed a turn every few: a slice stays short.
       if (changes.length % CHANGES_PER_SLICE === 0) await this.ports.clock.yieldToLoop?.();
     }
+    await this.ports.pulls.owe(changes.filter(bringsMerge).map(({ task }) => task.id));
     const wrote = new Set<string>();
     const board = this.ports.board;
     if (board.batch === undefined) {
@@ -258,15 +293,15 @@ export class GitHubWatcher {
       for (const { task, update } of changes) {
         if (this.stopped) break;
         const outcome = await this.write(task, seen => board.recordPullRequests(task.id, update, seen));
-        if (outcome === undefined) continue;
-        await this.nudge(task, outcome);
-        if (outcome.task !== null) wrote.add(task.id);
+        if (outcome === undefined || outcome.task === null) continue;
+        wrote.add(task.id);
+        latest.set(task.id, outcome.task);
       }
     } else if (!this.stopped && (changes.length > 0 || this.owed)) {
-      for (const [task, outcome] of await board.batch(batch => this.batched(batch, changes, wrote)))
-        await this.nudge(task, outcome);
+      for (const task of await board.batch(batch => this.batched(batch, changes, wrote))) latest.set(task.id, task);
     }
     written.push(...wrote);
+    if (!this.stopped) await this.ports.pulls.look(seenOf([...latest.values()], watched, answers));
     const refiled = this.stopped ? [] : await this.ports.unfiled.run(projects);
     return { polled, written, refiled, reachable };
   }
@@ -387,13 +422,23 @@ export class GitHubWatcher {
   private polls(
     watched: readonly Task[],
     candidates: ReadonlyMap<string, TaskCandidates>,
+    followed: readonly Followed[],
   ): ReadonlyMap<string, RepositoryPoll> {
-    const polls = new Map<string, { repo: string; numbers: Set<number>; branches: Set<string>; releases: boolean }>();
+    const polls = new Map<
+      string,
+      { repo: string; numbers: Set<number>; branches: Set<string>; talk: Set<number>; releases: boolean }
+    >();
     const entry = (repo: string) => {
       const key = repoKey(repo);
       const existing = polls.get(key);
       if (existing !== undefined) return existing;
-      const created = { repo, numbers: new Set<number>(), branches: new Set<string>(), releases: false };
+      const created = {
+        repo,
+        numbers: new Set<number>(),
+        branches: new Set<string>(),
+        talk: new Set<number>(),
+        releases: false,
+      };
       polls.set(key, created);
       return created;
     };
@@ -406,6 +451,11 @@ export class GitHubWatcher {
       for (const candidate of candidates.get(task.id)?.branches ?? [])
         entry(candidate.repo).branches.add(candidate.branch);
     }
+    for (const { repo, number, talk } of followed) {
+      const poll = entry(repo);
+      poll.numbers.add(number);
+      if (talk) poll.talk.add(number);
+    }
     for (const key of this.offset.keys()) if (!polls.has(key)) this.offset.delete(key);
     return new Map(
       [...polls].map(([key, poll]) => [
@@ -414,6 +464,7 @@ export class GitHubWatcher {
           repo: poll.repo,
           numbers: this.window(key, [...poll.numbers]),
           branches: [...poll.branches],
+          talk: [...poll.talk],
           releases: poll.releases,
         },
       ]),
@@ -477,7 +528,7 @@ export class GitHubWatcher {
       const outcome = await this.ports.gh.run(args);
       for (const asked of fresh.get(key) ?? []) this.looked.add(asked);
       if (this.unreachable(outcome)) {
-        for (const pending of polls.keys()) this.due.set(pending, nowMs + pollDelay(false, this.ports.clock.random()));
+        for (const pending of polls.keys()) this.due.set(pending, nowMs + this.again('gh'));
         return { answers, reachable: false, polled };
       }
       polled.push(poll.repo);
@@ -486,10 +537,12 @@ export class GitHubWatcher {
       if (answer === null) {
         const why = outcome.kind === 'failed' ? outcome.detail : 'GitHub answered with no repository';
         this.warnOnce(`repo:${key}`, `GitHub watcher: could not poll ${poll.repo}: ${why}`);
-        this.due.set(key, nowMs + pollDelay(false, this.ports.clock.random()));
+        this.due.set(key, nowMs + this.again(key, outcome.kind === 'failed' && RATE_LIMITED.test(outcome.detail)));
         continue;
       }
       this.warned.delete(`repo:${key}`);
+      this.missed.delete(key);
+      this.missed.delete('gh');
       this.offset.set(key, (this.offset.get(key) ?? 0) + poll.numbers.length);
       answers.set(key, answer);
       const open = [...answer.prs.values(), ...[...answer.branches.values()].flat()].some(
@@ -498,6 +551,13 @@ export class GitHubWatcher {
       this.due.set(key, nowMs + pollDelay(open, this.ports.clock.random()));
     }
     return { answers, reachable: true, polled };
+  }
+
+  /** How long until it is asked again after no answer: soon at first and longer each time, so a short outage costs no ten minutes. GitHub's own limit waits its whole time. */
+  private again(key: string, isLimited = false): number {
+    const times = this.missed.get(key) ?? 0;
+    this.missed.set(key, times + 1);
+    return pollDelay(false, this.ports.clock.random(), isLimited ? undefined : times);
   }
 
   /** Whether an outcome says GitHub cannot be reached from this host at all; warns once if so. */
@@ -612,22 +672,24 @@ export class GitHubWatcher {
 
   /**
    * One tick's writes, inside the board's dependency section (nothing else queue-dependent runs between them, and nothing here waits on
-   * anything outside the board: the nudges are sent after). ORDER keeps the speed from costing a rule. Every changed task is written
+   * anything outside the board: what is true is said after). ORDER keeps the speed from costing a rule. Every changed task is written
    * CACHE-ONLY (what GitHub said; no task ends: that reads the STORED clash waits). The queue is settled once,
    * and only when a write changed what it judges (or a settle is owed): a tick that moved nothing there reads the board no more. Only
    * after a settle that SUCCEEDED are the tasks that owe a kept done asked, on the live row each cache write answered, and one that moves
    * the queue settles it before the next one is asked. A settle that failed ends no task this tick and is owed.
    */
-  private async batched(batch: PrBatch, changes: readonly Change[], wrote: Set<string>): Promise<readonly Sent[]> {
-    const sent: Sent[] = [];
+  private async batched(batch: PrBatch, changes: readonly Change[], wrote: Set<string>): Promise<readonly Task[]> {
+    const sent: Task[] = [];
     const owing: { readonly live: Task; readonly update: PrUpdate }[] = [];
     let queueChanged = this.owed;
     for (const { task, update } of changes) {
       if (this.stopped) break;
       const outcome = await this.write(task, seen => batch.recordPullRequests(task.id, update, seen, true));
       if (outcome === undefined) continue;
-      sent.push([task, outcome]);
-      if (outcome.task !== null) wrote.add(task.id);
+      if (outcome.task !== null) {
+        sent.push(outcome.task);
+        wrote.add(task.id);
+      }
       queueChanged ||= outcome.queueMoved === true;
       owing.push({ live: outcome.task ?? task, update });
     }
@@ -640,8 +702,10 @@ export class GitHubWatcher {
       // write's stored answer; the end is state-based (a done kept, no open pull request, no wait) and idempotent.
       const outcome = await this.write(live, () => batch.recordPullRequests(live.id, update, undefined, false));
       if (outcome === undefined) continue;
-      sent.push([live, outcome]);
-      if (outcome.task !== null) wrote.add(live.id);
+      if (outcome.task !== null) {
+        sent.push(outcome.task);
+        wrote.add(live.id);
+      }
       this.owed = outcome.queueMoved === true;
       if (this.owed && !(await this.settle(batch))) break;
     }
@@ -674,19 +738,6 @@ export class GitHubWatcher {
     } catch (error) {
       this.warnOnce(`card:${task.id}`, `GitHub watcher: could not update ${formatTaskRef(task)}: ${detail(error)}`);
       return undefined;
-    }
-  }
-
-  /** Queues the nudges a write asked for. */
-  private async nudge(task: Task, outcome: PrUpdateOutcome): Promise<void> {
-    for (const nudge of outcome.nudges) {
-      await this.ports.nudges
-        .send(task, nudge.message, nudge.reason)
-        .catch((error: unknown) =>
-          this.ports.diagnostics.warn(
-            `GitHub watcher: could not nudge anyone about ${formatTaskRef(task)}: ${detail(error)}`,
-          ),
-        );
     }
   }
 
