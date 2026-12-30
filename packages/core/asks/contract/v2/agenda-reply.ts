@@ -21,6 +21,7 @@ import { FORM_NOT_FILLED_IN } from './delivery-text.ts';
 import { ASK_REFERENCE_SIGIL_CLASS } from '../snapshot/ask-reference.ts';
 import { COMMIT_LABEL, COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import { optionIds } from './item-page.ts';
+import { type AskedPart, cutAddedPart } from './reply-part.ts';
 
 /** What a reply says happened, as the card's header names it. */
 export type OwnerReplyKind = 'answer' | 'done' | 'dismissed' | 'needs-info' | 'discuss' | 're';
@@ -50,6 +51,10 @@ export interface OwnerReplyPart {
   readonly act?: string;
   /** The task (`F2`) a Board result item's press is about, when the reply is about a task and not an agenda item. */
   readonly task?: string;
+  /** What the item asked, as the person read it, when the text says (the added part): each question with its choices, the pressed one marked. */
+  readonly asked?: readonly AskedPart[];
+  /** The words answered nothing: only a press on the item counts (the line our part ends with). */
+  readonly nothingAnswered?: true;
 }
 
 /** A text made of replies only: one, or a burst. */
@@ -68,7 +73,15 @@ const DISMISSED = new RegExp(
   'u',
 );
 /** Where a burst's next reply starts: a blank line, then the opening of a delivered reply. */
-const NEXT = new RegExp(String.raw`\n\n(?=The owner (?:answered|dismissed) ${ASK_REFERENCE_SIGIL_CLASS}A[1-9])`, 'u');
+const NEXT = new RegExp(
+  String.raw`\n\n(?=The owner (?:answered|dismissed|wrote about) ${ASK_REFERENCE_SIGIL_CLASS}A[1-9])`,
+  'u',
+);
+/** `The owner wrote about ^A6 (title):` and the words: a further line on an item, which answers nothing. */
+const WROTE_ABOUT = new RegExp(
+  String.raw`^The owner wrote about ${ASK_REFERENCE_SIGIL_CLASS}${ID} \(([^\n]*)\):(?:\n([\s\S]*))?$`,
+  'u',
+);
 /** The references at the very start of an owner's chat message (`^A6 `, `^A6, ^A7: `), then the words. */
 const LEADING = new RegExp(
   String.raw`^\s*((?:${ASK_REFERENCE_SIGIL_CLASS}A[1-9][0-9]*(?![\w-])[\s,;:]*)+)([\s\S]*)$`,
@@ -117,6 +130,9 @@ const isIdOf = (label: string, id: string): boolean => {
 };
 
 const readDelivered = (form: string): OwnerReplyPart | undefined => {
+  const wrote = WROTE_ABOUT.exec(form);
+  if (wrote !== null)
+    return { kind: 're', items: [{ id: wrote[1] as string, title: wrote[2] as string }], words: (wrote[3] ?? '').trim() };
   const dismissed = DISMISSED.exec(form);
   if (dismissed !== null)
     return {
@@ -168,9 +184,19 @@ const fromBoardForm = (text: string): OwnerReply | undefined => {
 const fromDelivered = (text: string): OwnerReply | undefined => {
   const parts: OwnerReplyPart[] = [];
   for (const form of text.trim().split(NEXT)) {
-    const part = readDelivered(form);
+    // The part ours adds at the end of a reply (what the item asked) is read off first; what stays is the reply of today.
+    const { above, part: added } = cutAddedPart(form);
+    const part = readDelivered(above);
     if (part === undefined) return undefined;
-    parts.push(part);
+    parts.push(
+      added === undefined
+        ? part
+        : {
+            ...part,
+            ...(added.asked.length === 0 ? {} : { asked: added.asked }),
+            ...(added.nothingAnswered === undefined ? {} : { nothingAnswered: true as const }),
+          },
+    );
   }
   return { parts };
 };

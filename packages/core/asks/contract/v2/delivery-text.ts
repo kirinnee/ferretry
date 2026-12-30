@@ -3,6 +3,8 @@ import type { AgendaFormField } from '../snapshot/agenda.ts';
 import { isOwner } from './authority.ts';
 import { COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import type { AnswerInput } from './input.ts';
+import { askedLines, cutAddedPart, END_OF_WORDS, oneLine } from './reply-part.ts';
+import type { ReplyItem } from './reply-item.ts';
 
 /**
  * What a ferret is told when its ask is acted on: one short message, typed into its terminal once (the send id is the
@@ -32,6 +34,31 @@ export function deliveryText(
   fields?: readonly AgendaFormField[],
   steps?: StepsNote,
   /** The label of the picked option as the owner saw it, when the item holds one: said as `label (id)`; the answer itself keeps the id. */
+  choiceLabel?: string,
+  /**
+   * The item as the person READ it: its question and ALL its choices, the pressed one marked, said after a blank line (`reply-part.ts`). Without it
+   * the text is letter for letter what it always was. The title is one line either way: a ferret's words never start a line of ours.
+   */
+  item?: ReplyItem,
+): string {
+  const text = told(ref, oneLine(title), answer, by, fields, steps, choiceLabel);
+  if (item === undefined) {
+    // No part of ours below: the owner's words must not end in lines that read as one.
+    return cutAddedPart(text).part === undefined ? text : `${text}\n\n${END_OF_WORDS}`;
+  }
+  const values = Object.values(answer.values ?? {}).flatMap(value => (typeof value === 'string' ? [value] : [...value]));
+  const picked = [...(answer.choice === undefined ? [] : [answer.choice]), ...values];
+  const added = askedLines(item, picked);
+  return added.length === 0 ? text : [text, '', ...added].join('\n');
+}
+
+function told(
+  ref: string,
+  title: string,
+  answer: AnswerInput,
+  by: string,
+  fields?: readonly AgendaFormField[],
+  steps?: StepsNote,
   choiceLabel?: string,
 ): string {
   const who = isOwner(by) ? 'The owner' : `Your lead ${by}`;
