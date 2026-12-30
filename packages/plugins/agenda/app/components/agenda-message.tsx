@@ -20,21 +20,13 @@
  * from sent to landed.
  */
 
-import type { OwnerReply, OwnerReplyKind, OwnerReplyPart } from '@ferretry/core-asks/contract/v2';
+import type { AskedPart, OwnerReply, OwnerReplyKind, OwnerReplyPart } from '@ferretry/core-asks/contract/v2';
 import { Check } from 'lucide-react';
 import { type MouseEvent, useId, useState } from 'react';
 import { browserClipboardWriter, type ClipboardWriter, CopyButton, Markdown, useReferenceSurface } from '../shell.ts';
 
-/** One question the reply was about, as the reader (`readOwnerReply`) gives it back: its choices, the pressed one marked. */
-export interface AskedQuestion {
-  readonly question: string;
-  readonly choices: readonly { readonly label: string; readonly picked?: true }[];
-  /** How many more choices the text itself cut off (its own "and 3 more"). */
-  readonly more?: number;
-}
-
-/** What the reader adds to a part when the text carries the item as it was read. */
-type PartWithItem = OwnerReplyPart & { readonly asked?: readonly AskedQuestion[]; readonly nothingAnswered?: true };
+/** One question the reply was about, as the one reader (`readOwnerReply`) gives it back: its choices, the pressed one marked. */
+export type AskedQuestion = AskedPart;
 
 /** More than this many choices, or any one this long (letters), and the card folds them. */
 export const FOLD_OVER = 6;
@@ -151,7 +143,7 @@ function AskedBlock({ asked }: { readonly asked: AskedQuestion }) {
   );
 }
 
-function ReplyPart({ part, titleOf }: { readonly part: PartWithItem; readonly titleOf: ReplyTitleLookup }) {
+function ReplyPart({ part, titleOf }: { readonly part: OwnerReplyPart; readonly titleOf: ReplyTitleLookup }) {
   const titles = part.items
     .map(item => item.title ?? titleOf(item.id))
     .filter((title): title is string => title !== undefined && title !== '');
@@ -222,7 +214,7 @@ export function OwnerReplyCards({
     <div className="fy-agenda-msg" data-agenda-message={reply.parts.length > 1 ? 'batch' : 'single'} onClick={press}>
       {reply.parts.map((part, at) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: the parts are a fixed reading of one text, in its order
-        <ReplyPart key={at} part={part as PartWithItem} titleOf={titleOf} />
+        <ReplyPart key={at} part={part} titleOf={titleOf} />
       ))}
       {/* Out of sight at rest, in the page for the keyboard and a screen reader; shown while it has focus. */}
       <button

@@ -16,7 +16,10 @@ describe('the reply card in the chat', () => {
             await run.goto(`/?theme=watercolour-${mode}&style=paint&state=${state}`);
             await page.waitForSelector('[data-agenda-message]');
             await settled(page);
-            await run.shot(page, `reply-card-${state}-${width}-${mode}`);
+            // Only the bubble: a whole-screen picture of a short card is mostly empty ground and heavy to carry back from a server.
+            const dir = process.env.FY_REPLY_CARD_SHOTS_DIR ?? '';
+            if (dir !== '')
+              await page.locator('main').screenshot({ path: `${dir}/reply-card-${state}-${width}-${mode}.png` });
             const seen = await page.evaluate(() => {
               const card = document.querySelector('.fy-agenda-msg') as HTMLElement;
               const rect = card.getBoundingClientRect();
