@@ -4,8 +4,8 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
  * THE COMMAND `fy task triage` PRINTS FOR A WATCH STARTS AS IT STANDS, over a real daemon with the real `fy`. A real ferret typed it, the watch waited
- * for a yes, and the ferret told its owner that it watched. `free` is a ferret whose runtime runs commands unasked and that was launched so; of
- * `asks` no launch is known, so its watch waits.
+ * for a yes, and the ferret told its owner that it watched. A watch now simply starts, for a runtime that runs commands unasked and for a Claude one that
+ * asks before each (its own runtime asked when the command was typed): nobody is asked again, and the last line says so.
  */
 setDefaultTimeout(120_000);
 const FREE = 'mwbn0101-5e55c4ee';
@@ -76,21 +76,21 @@ describe('the printed command of a watch', () => {
     expect(started.out).toContain('now: running');
   });
 
-  it('with no end given it takes 30 days by itself, says so, and starts', async () => {
+  it('with no end given it runs until it is stopped, says so on its last line, and starts', async () => {
     const started = await daemon.fy(FREE, without(await printed(FREE, 'The lamps by the gate'), '--until'));
     expect(started.code, started.err).toBe(0);
-    expect(started.out).toMatch(/^No --until was given, so it ends by itself on .+ Pacific\.$/mu);
-    expect(lastLine(started.out), started.out).toMatch(/^WATCHING until .+ Pacific$/u);
+    expect(started.out).not.toMatch(/No --until was given/u);
+    expect(lastLine(started.out), started.out).toBe('WATCHING until it is stopped');
   });
 
-  it('one that must ask is running nowhere, and its last line says that nothing is watched', async () => {
+  it('a Claude ferret whose runtime asks before each command starts it too: nobody is asked again', async () => {
     const args = await printed(ASKS, 'The kettle in the kitchen');
     const started = await daemon.fy(ASKS, args);
     const shown = await daemon.fy(ASKS, ['watch', 'show', args[2] ?? '']);
     for (const said of [started, shown]) {
       expect(said.code, said.err).toBe(0);
-      expect(lastLine(said.out), said.out).toBe("NOT WATCHING YET: it waits for the owner's yes");
-      expect(said.out).not.toMatch(/running/u);
+      expect(lastLine(said.out), said.out).toMatch(/^WATCHING until .+ Pacific$/u);
+      expect(said.out).not.toMatch(/waits for the owner/u);
     }
   });
 });
