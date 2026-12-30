@@ -56,7 +56,10 @@ const waysIn = (root: ParentNode): readonly string[] =>
 /** Whether the way stands before the answers ("Got it") in the page, with nothing of the item between them but the answers' own box. */
 const overTheAnswers = (root: ParentNode): boolean => {
   const way = root.querySelector('[data-notice-ways]');
-  const answers = root.querySelector('.fy-ask-page__answers');
+  const answers =
+    root.querySelector('.fy-ask-page__answers') ??
+    [...root.querySelectorAll('button')].find(each => /got it/i.test(each.textContent ?? '')) ??
+    null;
   return (
     way !== null && answers !== null && Boolean(way.compareDocumentPosition(answers) & Node.DOCUMENT_POSITION_FOLLOWING)
   );

@@ -40,7 +40,6 @@ import {
 import { DaemonResponseError } from '../../lib/agenda-call.ts';
 import { type AgendaFleet, fleetIn } from '../../lib/agenda-fleet.ts';
 import { SESSION_AGENDA_ACT } from '../../lib/agenda-wire.ts';
-import { readAgendaRound } from '../../lib/agenda-round.ts';
 import { type AnswerBody, askAnswers, ferretOf } from '../../lib/ask-answer.ts';
 import { ME_REQUESTS_QUERY, readAsk, readAskPage, readAskTabs } from '../../lib/ask-find.ts';
 import { type AskTabText, plainTitle } from '../../lib/ask-view.ts';
@@ -48,8 +47,6 @@ import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import { daemonId } from '../../lib/machine.ts';
 import { yesWords } from '../../lib/yes-end.ts';
 import { yesSays } from '../../lib/yes-says.ts';
-import { type WayPage, waysOf } from '../agenda/ask-renderers.tsx';
-import { NoticeWays } from '../agenda/item/notice-ways.tsx';
 import { mergeWordsBeside, useMergeQuestion } from '../agenda/merge-question.tsx';
 
 /** A decided card stays this long to say what was sent, then the window leaves by itself when nothing else waits. */
@@ -57,42 +54,6 @@ const DECIDED_STAYS_MS = 3_000;
 
 /** What a decided card says in place of its buttons. */
 export const sentWords = (label: string): string => `Sent: ${label}`;
-
-/** The longest the window waits for the one more read that tells which page a question is about: a slow read leaves the card as it was. */
-const WAY_READ_MS = 3_000;
-
-/**
- * The pages of Settings a question is about, for the card of the window: only a question Logins raised itself with no key (the sign-in asked for ahead
- * of time) has any, and which it is the Request's own problem key tells, so ONE more read, for that row alone. A read that fails or is slow gives no way
- * (the card stands whole, as it was); a Request that ended while it was read gives `null`, so no way is drawn on a card that is gone.
- */
-const waysBeside = async (
-  client: Parameters<typeof readAgendaRound>[0],
-  ask: AskFull,
-): Promise<readonly WayPage[] | null> => {
-  if (ask.raiser !== 'logins' || ask.raisedBy !== 'daemon' || (ask.raiseKey ?? null) !== null) return [];
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const round = await Promise.race([
-      readAgendaRound(client, ask.id),
-      new Promise<undefined>(resolve => {
-        timer = setTimeout(() => resolve(undefined), WAY_READ_MS);
-      }),
-    ]);
-    if (round === undefined) return [];
-    if (round.state !== 'open') return null;
-    return waysOf({
-      raiser: ask.raiser,
-      raisedBy: ask.raisedBy,
-      raiseKey: ask.raiseKey,
-      problemKey: round.request?.problemKey,
-    });
-  } catch {
-    return [];
-  } finally {
-    clearTimeout(timer);
-  }
-};
 
 /** The most questions one machine's window lists; a longer list is cut here, and the rest are still on their own pages. */
 export const MOST_CARDS = 100;
@@ -119,10 +80,6 @@ interface CardProps {
   readonly mayAnswer?: boolean;
   readonly onDone: (only?: 'yes') => void;
   readonly onRefresh: () => void;
-  /** The pages of Settings the question is about, read BEFORE the card is drawn (none: the card is what it was). */
-  readonly ways?: readonly WayPage[];
-  /** Puts the window off, so a page it sends the person to stays in sight (the window alone gives it). */
-  readonly later?: (() => void) | undefined;
 }
 
 /** One right question: its words, then each button the question carries with what that button reaches. */
@@ -136,8 +93,6 @@ export function RightQuestionCard({
   mayAnswer = true,
   onDone,
   onRefresh,
-  ways = [],
-  later,
 }: CardProps) {
   // On an item the answers stand at its bottom, away from the box: Merge stands there with No, in one row. Everywhere else the box draws its own button.
   const merge = useMergeQuestion(
@@ -215,10 +170,6 @@ export function RightQuestionCard({
         </p>
       )}
       {mayAnswer ? null : <OfferedNames names={answers.map(answer => yesSays(ask, answer.label, beside?.yes))} />}
-      {sent === null && (surface === undefined || surface === 'window') ? (
-        // Drawn here only: the item page and the chat draw their own, so it never stands twice.
-        <NoticeWays daemon={daemon} onFollow={later} pages={ways} />
-      ) : null}
       {sent !== null || !mayAnswer ? null : (
         <RequestButtons
           // Said beside the buttons it holds, wherever they stand.
@@ -397,8 +348,6 @@ export function rightQuestionKind(
           return failure instanceof DaemonResponseError && failure.status === 404 ? null : unread();
         }
         if (ask.state !== 'open') return null;
-        const way = await waysBeside(client, ask);
-        if (way === null) return null;
         const held = tabsKept.get(`${ask.id}@${String(ask.version)}`);
         let tabs: readonly AskTabText[] = held ?? [];
         let tabsRead = held !== undefined;
@@ -434,10 +383,8 @@ export function rightQuestionKind(
               mayAnswer={mayAnswer}
               onDone={hooks.onDone}
               onRefresh={hooks.onRefresh}
-              later={hooks.later}
               tabs={tabs}
               tabsRead={tabsRead}
-              ways={way}
             />
           ),
         };
