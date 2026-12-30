@@ -104,8 +104,8 @@ export type RequiredChecks =
 
 /**
  * What the board's merge gate says about one pull request, three ways that never share a value: `free` (the gate was read and
- * nothing holds it), `held` (the sentence says what does) and `unknown` (the waits could not be read or the place cannot be
- * told; the optional sentence says why). A path that gates a merge refuses on both `held` and `unknown`.
+ * nothing waits), `held` (the sentence says what should merge first) and `unknown` (the waits could not be read or the place cannot be
+ * told; the optional sentence says why). It is for a ferret to know, beside its merge: it refuses none.
  */
 export type MergeHold =
   | { readonly kind: 'free' }
@@ -166,10 +166,10 @@ export interface PullsApi {
    */
   poke(request: PokeRequest): Promise<PokeAnswer>;
   /**
-   * What the board's merge gate holds this pull request for at merge time (owner, #3576): the task waits (a stack, a dependency, a
-   * clash) AND the project's repo order. A merge path that is not the owner's asks it before any merge goes out. The answer is
-   * typed so "nothing holds it" is never the same value as "it could not be read": see {@link MergeHold}. It REJECTS when the
-   * board cannot be read, and the caller treats that as `unknown` too ("not now").
+   * What the board's merge gate says should merge before this pull request (owner, #3576): the task waits (a stack, a dependency, a
+   * clash) AND the project's repo order. A ferret's merge says it in its answer and is not held back by it. The answer is
+   * typed so "nothing waits" is never the same value as "it could not be read": see {@link MergeHold}. It REJECTS when the
+   * board cannot be read, and the caller treats that as `unknown` too.
    */
   mergeOrder(repo: { readonly owner: string; readonly name: string }, number: number): Promise<MergeHold>;
   /**

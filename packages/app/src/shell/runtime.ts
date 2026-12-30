@@ -481,6 +481,17 @@ export class ShellRuntime {
     return standing.state === 'blocked' && standing.reason === 'off';
   }
 
+  /**
+   * Whether `packageId` is closed on `daemon` because this app and the computer are different builds, while the computer itself is open: then the
+   * one line at the top of the page (`shell/behind-bar.tsx`) names it and holds the press that ends it.
+   */
+  partClosed(daemon: string, packageId: string): boolean {
+    const connection = this.#connections.get(daemon);
+    if (connection?.kind !== 'connected' || this.wholeDaemonLine(daemon) !== undefined) return false;
+    const standing = connection.client.standing(packageId);
+    return standing.state === 'blocked' && standing.reason === 'different';
+  }
+
   /** Whether `daemon` says it runs in simple mode and `packageId` asked to show none of its UI there (`hidesUi`): a deep link does not bring it back. */
   uiHidden(daemon: string, packageId: string): boolean {
     const connection = this.#connections.get(daemon);
@@ -554,12 +565,7 @@ export class ShellRuntime {
    * that is closed as a whole (a core piece) has its own full page: none here. Opens no connection.
    */
   partsClosed(daemon: string): readonly string[] {
-    const connection = this.#connections.get(daemon);
-    if (connection?.kind !== 'connected' || this.wholeDaemonLine(daemon) !== undefined) return [];
-    return this.surfaces.flatMap(entry => {
-      const standing = connection.client.standing(entry.id);
-      return standing.state === 'blocked' && standing.reason === 'different' ? [this.titleOf(entry.id)] : [];
-    });
+    return this.surfaces.flatMap(entry => (this.partClosed(daemon, entry.id) ? [this.titleOf(entry.id)] : []));
   }
 
   /** The one line a blocked package shows on this daemon, or `undefined` when it may run. */

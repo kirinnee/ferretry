@@ -1,8 +1,8 @@
 /**
- * WORK BEGINS WHEN IT IS SEEN (docs/board.md "The status moves by itself"). A plan with its yes stands in Ready until a ferret is on it. The ferret that owns the
- * task often just goes on, and says so to nobody: the first file it changes, or its first commit, puts it on the task (Doing).
+ * WORK THAT BEGAN UNSAID (docs/board.md "Only a lead moves a task"). A plan with its yes stands in Ready until a ferret is on it. The ferret that owns the
+ * task often just goes on, and says so to nobody: its first changed file, or its first commit, is told to it as one line, with the command that puts it on the task.
  *
- * EVIDENCE, NOT INFERENCE: only what the ferret did itself, after the task last moved or changed hands. So a second look finds nothing left to do, and what a
+ * EVIDENCE, NOT INFERENCE: only what the ferret did itself, after the task last moved or changed hands. So what a
  * person set by hand is never turned round by something from before; where a person took the ferret off, only a person or a claim puts somebody on it. Reading moves nothing. A task that waits on another one, or is held for the owner, stays.
  * Only the task the ferret has in focus: a change for another wish says nothing of this one. Silence when unsure.
  */
@@ -33,8 +33,9 @@ export const mayBegin = (
   !emptiedByHand(task);
 
 /** When the task last moved or changed hands: only what is younger counts. */
-export const settledAt = (task: Pick<Task, 'history' | 'createdAt'>): string =>
-  task.history.findLast(event => event.type === 'staged' || event.type === 'assigned')?.at ?? task.createdAt;
+const settled = (task: Pick<Task, 'history'>) =>
+  task.history.findLast(event => event.type === 'staged' || event.type === 'assigned');
+export const settledAt = (task: Pick<Task, 'history' | 'createdAt'>): string => settled(task)?.at ?? task.createdAt;
 
 const after = (at: string | undefined, since: string): boolean => Date.parse(at ?? '') > Date.parse(since);
 
@@ -63,8 +64,8 @@ export interface WorkBeginsPorts {
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
   readonly changedSince: (ferret: string, folder: string, since: string) => Promise<readonly string[]>;
   readonly waits: (task: Task) => Promise<boolean>;
-  /** Puts the ferret on the task, in one write that asks `still` of the task as it is stored then. */
-  readonly begin: (id: TaskId, ferret: string, still: (task: Task) => boolean) => Promise<void>;
+  /** It was seen: a line in the task's story and one for its lead, once for each `round` of the task. */
+  readonly began: (task: Task, round: number) => Promise<void>;
   /** The open tasks, and the ferrets in the middle of a turn: a long turn is not waited for. */
   readonly tasks: () => Promise<readonly Task[]>;
   readonly working: () => Promise<ReadonlySet<string>>;
@@ -72,6 +73,9 @@ export interface WorkBeginsPorts {
 }
 
 export class WorkBegins {
+  /** The rounds that were told: nobody reads a conversation again for one. */
+  private readonly told = new Map<TaskId, number>();
+
   constructor(private readonly ports: WorkBeginsPorts) {}
 
   /** Looks once at what the ferret did. Never rejects. */
@@ -79,10 +83,13 @@ export class WorkBegins {
     try {
       const task = await this.ports.onIt(ferret);
       if (task === undefined || !mayBegin(task, ferret)) return;
+      const round = settled(task)?.seq ?? 0;
+      if (this.told.get(task.id) === round) return;
       const since = settledAt(task);
       const turn = youngerThan(lastTurn(await this.ports.tail(ferret, BOARD_CHECK_TAIL)), since);
       if (turn.events.length === 0 || !(await this.changed(ferret, turn)) || (await this.ports.waits(task))) return;
-      await this.ports.begin(task.id, ferret, held => mayBegin(held, ferret) && settledAt(held) === since);
+      await this.ports.began(task, round);
+      this.told.set(task.id, round);
     } catch (error) {
       this.ports.warn(
         `whether ${ferret} began its task was not seen: ${error instanceof Error ? error.message : String(error)}`,

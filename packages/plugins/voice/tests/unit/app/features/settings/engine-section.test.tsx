@@ -12,6 +12,7 @@ import {
   type TrialClock,
 } from '../../../../../app/features/settings/engine-section.tsx';
 import { BROWSER_ACTIVE_NOTE, NO_ENGINE_NOTE } from '../../../../../app/features/settings/voice-engine-choice.tsx';
+import { NO_ENGINE_FITS, TOO_LITTLE_MEMORY } from '../../../../../app/lib/stt/where-sound-goes.ts';
 import { ON_DEVICE_MODELS, type OnDeviceModel } from '../../../../../app/lib/stt/model-catalog.ts';
 import type { ModelInstaller, ModelInstallOptions, ModelStoreStatus } from '../../../../../app/lib/stt/model-store.ts';
 import {
@@ -177,6 +178,57 @@ describe('<EngineSection>', () => {
     await settle();
     expect(view.container.querySelector('[data-downloaded]')).toBeNull();
     await view.unmount();
+  });
+
+  it('on a device with too little memory offers no Install and no Try it, and says why on the card and in Try it', async () => {
+    const view = await mount(
+      <EngineSection
+        {...props({
+          value: 'google-audio-transcriber' as never,
+          models: [STREAMING],
+          voices: new OnDeviceVoices([voiceFor(new Store())]),
+          deviceMemoryGb: 0.5,
+        })}
+      />,
+    );
+    await settle();
+    const texts = [...view.container.querySelectorAll('button')].map(candidate => candidate.textContent ?? '');
+    expect(texts.some(text => text.includes('Install'))).toBe(false);
+    expect(texts.some(text => text.includes('Try it'))).toBe(false);
+    const card = must(
+      view.container.querySelector<HTMLElement>('[data-engine="google-audio-transcriber"]'),
+      'its card',
+    );
+    expect(card.getAttribute('data-disabled')).toBe('true');
+    expect(card.textContent).toContain(TOO_LITTLE_MEMORY);
+    expect(view.container.textContent).toContain(NO_ENGINE_FITS);
+    await view.unmount();
+  });
+
+  it('on that device an engine installed earlier can still be removed, and a device that fits still offers Install', async () => {
+    const store = installedStore();
+    const view = await mount(
+      <EngineSection
+        {...props({ models: [STREAMING], voices: new OnDeviceVoices([voiceFor(store)]), deviceMemoryGb: 0.5 })}
+      />,
+    );
+    await settle();
+    const row = must(
+      view.container.querySelector<HTMLElement>('[data-downloaded="google-audio-transcriber"]'),
+      'the row',
+    );
+    await interact(() => button(row, 'Remove').click());
+    expect(store.removes).toBe(1);
+    await view.unmount();
+    const fits = await mount(
+      <EngineSection
+        {...props({ models: [STREAMING], voices: new OnDeviceVoices([voiceFor(new Store())]), deviceMemoryGb: 8 })}
+      />,
+    );
+    await settle();
+    expect(button(fits.container, 'Install')).toBeTruthy();
+    expect(fits.container.textContent).not.toContain(TOO_LITTLE_MEMORY);
+    await fits.unmount();
   });
 
   it('tries the chosen installed engine without changing which one is in use', async () => {

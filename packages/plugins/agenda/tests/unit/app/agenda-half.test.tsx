@@ -5,6 +5,7 @@
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import { isFerretsOpenItems } from '@ferretry/core-ferrets/contract';
+import { isConversationDeviceReplies } from '@ferretry/plugin-conversation/contract';
 import type { AppComponent, PanelProps, ScreenProps } from '@ferretry/kernel/manifest';
 import { Component, createElement, type ReactNode, Suspense } from 'react';
 import { lazyComponent } from '../../../app/lazy.ts';
@@ -63,6 +64,46 @@ describe('the half’s surfaces', () => {
     ]);
     expect((half?.panels['notification-mute'] as AppComponent<PanelProps> | undefined)?.({} as never)).toBeNull();
     expect((half?.panels['needs-you'] as AppComponent<PanelProps> | undefined)?.({} as never)).toBeNull();
+  });
+
+  test('an open chat loads the card of a reply before any press: it draws in its first frame, with nothing in its place', async () => {
+    const { client } = clientOf();
+    const half = app.build?.({ manifest, client });
+    const { hooks } = (
+      app as unknown as { readonly shell: { readonly hooks: Record<string, (at: object) => unknown> } }
+    ).shell;
+    expect(isConversationDeviceReplies(hooks['conversation.device-replies']?.({ daemon: 'daemon-a', client }))).toBe(
+      true,
+    );
+    await new Promise(resolve => setTimeout(resolve, 0));
+    let stoodIn = 0;
+    const InItsPlace = () => {
+      stoodIn += 1;
+      return null;
+    };
+    const text = 'The owner answered ^A1 (Which bed first): chose\nFerns (ferns)';
+    view = await mount(
+      createElement(
+        RouterProvider,
+        null,
+        createElement(
+          Suspense,
+          { fallback: createElement(InItsPlace) },
+          createElement(
+            half?.panels['agenda-message'] as never,
+            {
+              subject: 'ferret-1',
+              entry: { id: 'r1', kind: 'user', text },
+              onItsWay: true,
+              fallback: 'the raw words',
+            } as never,
+          ),
+        ),
+      ),
+    );
+    expect(stoodIn).toBe(0);
+    expect(view.container.textContent).toContain('Which bed first');
+    expect(view.container.textContent).not.toContain('the raw words');
   });
 
   test('draws the Agenda screen from one list request of the items and one of the Requests (the topics it adds chips from are read after, by their own query)', async () => {

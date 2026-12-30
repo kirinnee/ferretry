@@ -3,6 +3,8 @@ import { ensureDom, mount, type Mounted, runAsync } from '@ferretry/app/testing'
 import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
 import { MemoryOutboxBackend, SendOutbox } from '../../../../app/composer/send-outbox.ts';
 import { sendNotSentAgain } from '../../../../app/queue/not-sent.ts';
+import { QueueActionsContext } from '../../../../app/queue/queue-actions-context.tsx';
+import { queueActions } from '../../../../app/queue/send-queue.ts';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 
 ensureDom();
@@ -35,6 +37,62 @@ const draw = async (sent: LedgerSendRecord, onRetry?: () => Promise<boolean>): P
 };
 const buttons = (root: HTMLElement): HTMLButtonElement[] =>
   [...root.querySelectorAll('button')].filter(each => each.textContent === 'Send again');
+
+describe('under a message this device keeps because it was refused', () => {
+  const kept = (reason: string): LedgerSendRecord =>
+    record({
+      fate: 'accepted',
+      queue: { state: 'queued', stateAt: '2026-10-30T10:00:01.000Z', revision: 0 },
+      outbox: { reason, refused: true, position: 1, of: 1 },
+    });
+
+  test('stand why, Send again and Drop; each press asks this device, and nothing goes by itself', async () => {
+    const asked: string[] = [];
+    let refreshed = 0;
+    const actions = queueActions(null, 's1', () => (refreshed += 1), {
+      edit: async () => 'elsewhere',
+      cancel: async id => {
+        asked.push(`drop ${id}`);
+        return 'cancelled';
+      },
+      sendAgain: async id => {
+        asked.push(`again ${id}`);
+        return true;
+      },
+    });
+    const view = await mount(
+      <QueueActionsContext.Provider value={actions}>
+        <TranscriptRow
+          entry={
+            {
+              id: 'send:panel-1',
+              kind: 'ledger',
+              text: 'x',
+              ledger: kept('written Oct 29, 10:01. It stood behind.'),
+              settled: 'fresh',
+            } as never
+          }
+        />
+      </QueueActionsContext.Provider>,
+    );
+    views.push(view);
+    const panel = view.container.querySelector('[data-kept-here-message]');
+    expect(panel?.textContent).toContain('Not sent: written Oct 29, 10:01. It stood behind.');
+    const press = async (label: string) =>
+      await runAsync(async () =>
+        [...(panel?.querySelectorAll('button') ?? [])].find(each => each.textContent === label)?.click(),
+      );
+    expect(asked).toEqual([]);
+    await press('Send again');
+    await press('Drop');
+    expect(asked).toEqual(['again panel-1', 'drop panel-1']);
+    expect(refreshed).toBe(2);
+  });
+
+  test('without a way to send from here there are no buttons, and one that only waits has none either', async () => {
+    expect((await draw(kept('no'))).querySelector('[data-kept-here-message]')).toBeNull();
+  });
+});
 
 describe('under a message that was never sent', () => {
   test('stand its words, one sentence and one button, which sends it with no warning before it', async () => {

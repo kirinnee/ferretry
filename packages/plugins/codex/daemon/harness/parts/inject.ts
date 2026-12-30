@@ -174,7 +174,7 @@ const MAX_INJECT_BYTES = 64 * 1024;
 const PLAIN_THREAD = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 
 /** The recorded launch selects the shared protocol link or the typed TUI's existing queue. */
-export const injectPart: HarnessPart<'inject' | 'sendProtocol' | 'deliveryChannel'> = ({
+export const injectPart: HarnessPart<'inject' | 'sendProtocol' | 'deliveryChannel' | 'queueGate'> = ({
   options,
   kernel,
   locate,
@@ -231,8 +231,7 @@ export const injectPart: HarnessPart<'inject' | 'sendProtocol' | 'deliveryChanne
     if (thread === undefined || !PLAIN_THREAD.test(thread)) return unavailable('the conversation is not proved');
     // Codex starts nothing from its queue after a turn that was cut off, until something is typed in its window: a message
     // queued now would be acknowledged and stay there. Typed, it runs, and Codex then gives out what its queue still holds.
-    if ((await rollouts.lastTurn(ferret)) === 'aborted')
-      return unavailable('Codex holds its queue after a cut-off turn');
+    if ((await rollouts.queueGate(ferret)) === 'shut') return unavailable('Codex holds its queue after a cut-off turn');
     const location = await locate();
     if (location.outcome !== 'located') return unavailable('Codex could not be located');
     const sqlite = await launchedSqliteHome(ferret);
@@ -264,6 +263,7 @@ export const injectPart: HarnessPart<'inject' | 'sendProtocol' | 'deliveryChanne
   };
 
   return {
+    queueGate: ferret => rollouts.queueGate(ferret),
     deliveryChannel: async ferret => {
       try {
         const recorded = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);

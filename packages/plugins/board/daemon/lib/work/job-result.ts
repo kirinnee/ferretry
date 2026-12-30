@@ -232,6 +232,8 @@ export interface OwnItem {
   readonly open: boolean;
   /** Whether it only wants to be read. */
   readonly gotIt: boolean;
+  /** The ferret that raised it; absent: the one whose items were asked for. */
+  readonly by?: string;
 }
 
 /** Whether the owner reads the result of this job there already, so that nothing more is said. */

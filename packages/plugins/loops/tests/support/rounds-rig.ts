@@ -178,6 +178,9 @@ export class Fakes {
       return true;
     },
   };
+  /** What other plugins tell a reviewer, and for which task and project they were asked. */
+  border: string | undefined;
+  readonly borderAsked: (readonly [string, string])[] = [];
   /** Who makes each runtime the tests name. */
   makerByRuntime = new Map([
     ['claude-build', 'anthropic'],
@@ -234,6 +237,10 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
       commands: fakes.commands,
       wake: fakes.wake,
       limits: fakes.limits,
+      border: async (task, project) => {
+        fakes.borderAsked.push([task, project]);
+        return fakes.border;
+      },
       family: new RunFamily({
         ended: new EndedRuns(w.db),
         active: async () => await runs.active(),

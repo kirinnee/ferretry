@@ -49,6 +49,7 @@ export {
   ChoiceList,
   composeQuotedDraft,
   composerQuoteTarget,
+  isCommandWords,
   databaseName,
   daemonFerretScope,
   daemonOfClient,

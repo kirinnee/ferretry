@@ -732,6 +732,11 @@ export class ConversationIndex {
     await flush();
   }
 
+  /** One read of the vault's values for `work`: the same scrub the rows of this index are made with. */
+  async scrubbed<T>(work: (scrub: ScrubText) => T): Promise<T> {
+    return await this.#scrub(work);
+  }
+
   /** One read of the vault's values for the whole batch. */
   async #scrub<T>(work: (scrub: ScrubText) => T): Promise<T> {
     return this.needs.scrubbing === undefined ? work(NO_VALUES) : await this.needs.scrubbing(work);

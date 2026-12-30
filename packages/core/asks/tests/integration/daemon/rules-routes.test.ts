@@ -113,7 +113,7 @@ describe('the rules over the real routes', () => {
     await rules.add('stop asking me before small fixes');
     expect(out.at(-1)).toContain('Rule R1 written down.');
     expect(out.at(-1)).toContain('stop asking me before small fixes');
-    expect(out.at(-1)).toContain('Same subject as an older one? `fy agenda rule replace <id> "<words>"`');
+    expect(out.at(-1)).toContain("Same subject as an older one? `fy agenda rule replace <id> - <<'EOF'`");
 
     await rules.replace('R1', 'ask me only before anything that costs money');
     expect(out.at(-1)).toContain('R1 is replaced by R2');

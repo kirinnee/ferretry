@@ -21,7 +21,11 @@ afterEach(async () => {
   mounted = null;
 });
 
-const FIELDS = [{ id: 'region', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] }];
+// Two questions: one alone is answered by the press and keeps nothing half-filled.
+const FIELDS = [
+  { id: 'region', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] },
+  { id: 'note', type: 'text', label: 'Anything else?' },
+];
 const agendaOf = (state: 'open' | 'answered') => ({
   id: 'A9',
   etag: state === 'open' ? 'etag-1' : 'etag-2',
@@ -166,12 +170,12 @@ describe('an agenda item answered elsewhere while this device was offline', () =
     ].find(each => each.textContent?.includes('EU'));
     await interact(() => (row?.querySelector<HTMLInputElement>('input') ?? row)?.click());
     await spin();
-    expect(root.querySelector('[data-form-count]')?.textContent).toContain('1 of 1 answered');
+    expect(root.querySelector('[data-form-count]')?.textContent).toContain('1 of 2 answered');
     go(false);
     go(true);
     await afterTheReturn();
     expect(offersTheForm(root)).toBe(true);
-    expect(root.querySelector('[data-form-count]')?.textContent).toContain('1 of 1 answered');
+    expect(root.querySelector('[data-form-count]')?.textContent).toContain('1 of 2 answered');
   });
 
   it('one return after a long absence is ONE read of the ask and ONE of its round', async () => {

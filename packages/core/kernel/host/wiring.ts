@@ -24,6 +24,7 @@ import { updateHostFor } from './adapters/update-host.ts';
 import { createConfigFiles } from './config/index.ts';
 import { heldMakersFile, heldMakersStore } from './config/held-makers.ts';
 import { ferretAsksFile, ferretAsksStore } from './config/ferret-asks-state.ts';
+import { ferretUndoFile, ferretUndoStore } from './config/ferret-undo-state.ts';
 import type { ConfigJudge, HostAdapters, HostConfig, PluginStateHandle } from './host.ts';
 import { type LogSink, scopedLog } from './log.ts';
 import { nodeExecutableProbe } from './adapters/executable.ts';
@@ -207,6 +208,7 @@ export function configService(
       credentialRecordReferences: plugin => service.credentialRecordReferences(plugin),
       heldMakers: () => heldMakersStore(createStatePort({ home, pluginId: 'kernel', files: [heldMakersFile], fs })),
       ferretAsks: () => ferretAsksStore(createStatePort({ home, pluginId: 'kernel', files: [ferretAsksFile], fs })),
+      ferretUndo: () => ferretUndoStore(createStatePort({ home, pluginId: 'kernel', files: [ferretUndoFile], fs })),
       writer: () => service.writer(),
       status: () => service.status(),
       acknowledge: (path, text) => service.acknowledge(path, text),

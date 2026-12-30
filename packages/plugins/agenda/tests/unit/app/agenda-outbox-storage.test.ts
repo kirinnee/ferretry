@@ -70,6 +70,30 @@ describe('IndexedDbAgendaOutboxBackend', () => {
     expect((await new IndexedDbAgendaOutboxBackend(fake.factory).all()).map(item => item.id)).toEqual(['b']);
   });
 
+  test('a landed message is kept beside the answers and is none of them, for this outbox and for one from before it', async () => {
+    const fake = fakeFactory();
+    const backend = new IndexedDbAgendaOutboxBackend(fake.factory);
+    await backend.put(entry('a'));
+    const row = {
+      format: 3,
+      id: 'landed:b',
+      daemonId: 'd',
+      createdAt: '2026-12-29T20:00:00.000Z',
+      told: { id: 'deliver:an_1', ferret: 'f', text: 'The owner answered ^A1 (Bed): done' },
+      sure: true,
+      since: 1,
+    } as const;
+    await backend.keepLanded(row);
+    fake.rows.set('junk', { format: 3 });
+    expect((await backend.all()).map(item => item.id)).toEqual(['a']);
+    expect(await backend.landed()).toEqual([row]);
+    // The rule every older page reads the store with: the formats it knows, 1 and 2.
+    expect([1, 2]).not.toContain((fake.rows.get('landed:b') as { format: number }).format);
+    await backend.dropLanded('landed:b');
+    expect(await backend.landed()).toEqual([]);
+    expect((await backend.all()).map(item => item.id)).toEqual(['a']);
+  });
+
   test('reads a row of another format as absent', async () => {
     const fake = fakeFactory();
     const backend = new IndexedDbAgendaOutboxBackend(fake.factory);

@@ -160,6 +160,38 @@ for (const width of [390, 1280]) {
     );
   }
 }
+for (const width of [390, 1280])
+  check(`under Done the items that were joined open from one row, whole and with their presses, at ${width}`, () =>
+    scene.open({ width, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?theme=watercolour-light&style=paint&place=inbox&answered=1&joined=done');
+      await page.waitForSelector('[data-inbox-filter="done"]');
+      await page.click('[data-inbox-filter="done"]');
+      await page.waitForSelector('[data-joined-items]');
+      expect(await page.textContent('[data-joined-items]')).toBe('Joined into another item (2)');
+      await page.click('[data-joined-items] .fy-ask-row__open');
+      await page.waitForSelector('[data-joined-item="A42"]');
+      await settled(page);
+      const lines = await page.$$eval('[data-joined-item]', nodes =>
+        nodes.map(node => {
+          const box = node.getBoundingClientRect();
+          return {
+            inside: box.left >= 0 && box.right <= innerWidth && node.scrollWidth <= node.clientWidth + 1,
+            presses: [...node.querySelectorAll('button')].map(press => {
+              const at = press.getBoundingClientRect();
+              const top = document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2);
+              return at.right <= innerWidth && (top === press || press.contains(top)) ? press.textContent : 'hidden';
+            }),
+          };
+        }),
+      );
+      expect(lines).toEqual([
+        { inside: true, presses: ['Open ^A41', 'Undo'] },
+        { inside: true, presses: ['Open ^A42', 'Undo'] },
+      ]);
+      await run.shot(page, `done-joined-items-${width}`);
+      expect(run.errors).toEqual([]);
+    }),
+  );
 check(
   'under Done the quiet line says who answered for him, whole and on one line at 390, however long the topic is',
   () =>
@@ -847,6 +879,42 @@ for (const width of [390, 1280])
       await page.waitForSelector('[data-ask-sleeps]', { state: 'detached' });
       const line = await page.evaluate(() => document.querySelector('.fy-ask-state')?.getBoundingClientRect().height);
       expect(line, 'awake: no empty line is left').toBe(0);
+      expect(run.errors).toEqual([]);
+    }),
+  );
+
+for (const [width, joined] of [
+  [390, 'into'],
+  [1280, 'into'],
+  [390, 'beside'],
+] as const)
+  check(`an item that was joined (${joined}) says so in sight, with its presses, at ${width}`, () =>
+    scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
+      await run.goto(`/?theme=watercolour-light&style=paint&item=1&joined=${joined}`);
+      await page.waitForSelector('[data-ask-joined]');
+      await settled(page);
+      const look = await page.evaluate(() => {
+        const inSight = (selector: string): boolean => {
+          const part = document.querySelector(selector);
+          const rect = part?.getBoundingClientRect();
+          if (part == null || rect === undefined || rect.height === 0 || rect.right > window.innerWidth) return false;
+          const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+          return top !== null && (part.contains(top) || top.contains(part));
+        };
+        return {
+          line: inSight('[data-ask-joined] p'),
+          open: inSight('[data-ask-joined-open="A3"]'),
+          undo: inSight('[data-ask-joined-undo]'),
+          words: document.querySelector('[data-ask-joined] p')?.textContent,
+        };
+      });
+      expect(look).toEqual({
+        line: true,
+        open: true,
+        undo: joined === 'into',
+        words: joined === 'into' ? 'Joined into ^A3. What you write here goes there.' : 'Goes together with ^A3',
+      });
+      await run.shot(page, `item-joined-${joined}-${width}`);
       expect(run.errors).toEqual([]);
     }),
   );

@@ -29,7 +29,7 @@ const displayNameOf = (name: string, project: string): string => {
 
 export class AsksSpecTopics implements SpecTopics {
   constructor(
-    private readonly asks: Pick<AsksApiV2, 'topicFields' | 'standingTopic' | 'topicsOnFor'>,
+    private readonly asks: Pick<AsksApiV2, 'topicFields' | 'standingTopic' | 'topicsOnFor' | 'topicEnd'>,
     private readonly projectName: (project: BoardProjectId) => Promise<string> = async project => project,
   ) {}
 
@@ -54,6 +54,14 @@ export class AsksSpecTopics implements SpecTopics {
     } catch {
       return undefined;
     }
+  }
+
+  /** Where a topic leads through joins: Asks' ONE function; an Asks that has none (an older build) joins nothing. */
+  async endOf(topic: AskRef): Promise<AskRef> {
+    const id = AskIdSchema.safeParse(topic.id);
+    if (!id.success) return topic;
+    const end = await this.asks.topicEnd?.(id.data);
+    return end === undefined || end === topic.id ? topic : { ...topic, id: end };
   }
 
   async fieldsOf(topic: AskRef, ferrets?: readonly string[]): Promise<TopicFields | undefined> {

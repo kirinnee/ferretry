@@ -630,7 +630,7 @@ function InputForm({
             ) : (
               <Button
                 busy={sending}
-                busyLabel="Sending…"
+                busyLabel="Entering…"
                 className="min-h-[44px] justify-center"
                 data-input-send=""
                 disabled={off || !ready}
@@ -639,7 +639,7 @@ function InputForm({
                 type="submit"
                 variant="primary"
               >
-                Send
+                Enter it
               </Button>
             )}
           </div>

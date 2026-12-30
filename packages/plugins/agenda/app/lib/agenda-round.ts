@@ -13,14 +13,27 @@ import { AGENDA_ONE } from './agenda-wire.ts';
 /** What the page draws of one agenda: the words and the current round's action. */
 export type AgendaRound = Pick<
   AgendaRead,
-  'id' | 'etag' | 'state' | 'action' | 'request' | 'closedAs' | 'hung' | 'requests' | 'on' | 'rests' | 'wordsWith'
+  | 'id'
+  | 'etag'
+  | 'state'
+  | 'action'
+  | 'request'
+  | 'closedAs'
+  | 'hung'
+  | 'requests'
+  | 'on'
+  | 'rests'
+  | 'wordsWith'
+  | 'joinedInto'
+  | 'joinedHere'
+  | 'beside'
 > & {
   readonly answering?: true | undefined;
   readonly agenda: Pick<AgendaRead['agenda'], 'premise' | 'context' | 'whereWeAre' | 'links' | 'rounds'>;
 };
 
 /** Whether a read body is the shape the page draws (it never draws a body it could not read whole). */
-const isRound = (value: unknown): value is AgendaRound => {
+export const isRound = (value: unknown): value is AgendaRound => {
   const body = value as Partial<AgendaRound> | null;
   return (
     typeof body === 'object' &&
@@ -34,10 +47,23 @@ const isRound = (value: unknown): value is AgendaRound => {
   );
 };
 
+/** The rounds read last on each machine, the newest last: what a press that names no round (Not needed) was about. */
+const LAST = new WeakMap<object, Map<string, AgendaRound>>();
+const LAST_HELD = 20;
+
 export const readAgendaRound = async (client: AgendaCall, id: string): Promise<AgendaRound | undefined> => {
   const body = await agendaCall(client, AGENDA_ONE, { params: { id } });
-  return isRound(body) ? body : undefined;
+  if (!isRound(body)) return undefined;
+  const last = LAST.get(client) ?? new Map<string, AgendaRound>();
+  last.delete(id);
+  last.set(id, body);
+  for (const old of [...last.keys()].slice(0, -LAST_HELD)) last.delete(old);
+  LAST.set(client, last);
+  return body;
 };
+
+/** The round of this item as it was read last, if it was. */
+export const lastRoundOf = (client: object, id: string): AgendaRound | undefined => LAST.get(client)?.get(id);
 
 /** What the owner says to the current round: a pick (`text`: the words that go with it, at most 2,048 characters), `got-it`, `later` (the daemon sets the return time), or a filled form. */
 export type AgendaRoundReply =

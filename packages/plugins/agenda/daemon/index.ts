@@ -33,6 +33,7 @@ import { StateForgetter } from './adapters/state-forget.ts';
 import {
   StateModeStore,
   StateNoticesStore,
+  StateWaitsStore,
   StateNudgeStore,
   StateRestNudgeStore,
   StateSeenStore,
@@ -59,10 +60,15 @@ import { AgendaRollup } from './lib/rollup.ts';
 import { AskReads } from './lib/ask-reads.ts';
 import { readRows } from './lib/find-pages.ts';
 import { markSeenOnce } from './lib/seen.ts';
+import { ItemWaits } from './lib/waits.ts';
+import { boardWaits, ferretWaits } from './adapters/wait-sources.ts';
 import { agendaRoutes } from './routes.ts';
 
 const REFERENCE_MENU_HOOK = `reference.catalog:${ASK_REFERENCE_SIGIL}` as const;
 const TOPIC_MENU_HOOK = `reference.catalog:${TOPIC_REFERENCE_SIGIL}` as const;
+
+/** How often what an item waits for is looked up: as often as Asks wakes a Later. */
+const WAITS_LOOK_MS = 30_000;
 
 /** The command the nudge's words name (the product's one binary). */
 const BINARY_NAME = 'fy';
@@ -303,6 +309,25 @@ export default implementDaemon(manifest, {
       },
     });
 
+    const waits = new ItemWaits({
+      store: new StateWaitsStore(state),
+      sources: [boardWaits(() => uses.board.current()), ferretWaits(ferrets)],
+      show: async ask => await asks.show(ask),
+      // The owner's own "Bring back now" by the door each kind has: an agenda object takes the owner act, every other item the snooze.
+      bringBack: async (ask, requestId) => {
+        const meta = { requestId: requestId as never, by: 'host' };
+        if (ask.type === 'agenda') await asks.ownerAction({ action: 'unsnooze', ask: ask.id }, meta);
+        else await asks.snooze(ask.id, { until: null }, meta);
+      },
+      now: () => String(clock.now()),
+      warn,
+    });
+    kernel.jobs.add({
+      id: 'item-waits',
+      schedule: { every: milliseconds(WAITS_LOOK_MS) },
+      run: async () => await waits.look(),
+    });
+
     const api: AgendaApi = {
       open: async query => await rollup.page(query),
       daemonAgenda: async () => await machine.list(),
@@ -342,12 +367,14 @@ export default implementDaemon(manifest, {
       routes: agendaRoutes({
         rollup,
         reads,
+        waits,
         notices,
         clearer,
         modes,
         machine,
         asks,
         ferrets,
+        joins: asks.itemJoinRoutes,
         ledger,
         seen,
         access: () => uses.access.current(),

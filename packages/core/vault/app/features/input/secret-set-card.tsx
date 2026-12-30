@@ -136,7 +136,7 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
   const typedCount = secretRows.filter(row => !written.has(row.id) && filled[row.id] === true).length;
   const wouldStayEmpty = left - typedCount;
   const finishWords =
-    written.size === 0 && !typedAny ? 'Send without any' : `Finish without the other ${wouldStayEmpty}`;
+    written.size === 0 && !typedAny ? 'Finish without any' : `Finish without the other ${wouldStayEmpty}`;
   const refusedKey = refusedRows.map(row => row.id).join(',');
   useEffect(() => {
     // The refused row comes into view; the line above the button is where the next press is.

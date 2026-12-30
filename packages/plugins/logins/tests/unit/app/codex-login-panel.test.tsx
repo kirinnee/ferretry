@@ -273,11 +273,12 @@ describe('CodexLoginPanel with a link', () => {
     expect(texts(view)).toContain('This account doesn’t allow device codes');
   });
 
-  it('says Codex is finishing once the address is delivered, and can still be cancelled', () => {
+  it('says the address was taken and who is asked, and can still be cancelled', () => {
     let cancels = 0;
     const view = mount({ flow: codexFlow('finishing'), linked: true, onCancel: () => (cancels += 1) });
 
-    expect(texts(view)).toContain('Codex is finishing the sign-in…');
+    expect(texts(view)).toContain('The address you pasted');
+    expect(texts(view)).toContain('Got it. Asking ChatGPT, this usually takes a few seconds.');
     run(() => buttonNamed(view, 'Cancel').props.onClick());
     expect(cancels).toBe(1);
   });

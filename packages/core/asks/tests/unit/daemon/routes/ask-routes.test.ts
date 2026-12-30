@@ -7,10 +7,13 @@ import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { ZodError } from 'zod';
 import {
+  answerSendId,
   type AskKind,
   AskRefusedError,
   DEFAULT_HOW_TO_RESOLVE,
+  deviceGiver,
   NOTICE_BUZZ_URGENCY,
+  requestAnswerId,
 } from '../../../../contract/v2/index.ts';
 import { AskUnavailableError } from '../../../../daemon/lib/store/ports.ts';
 import { AsksRetentionDb } from '../../../../daemon/adapters/store/retention-db.ts';
@@ -123,6 +126,28 @@ describe('the list is the snapshot the app reads', () => {
       .view('asks')
       .show(raised?.id as never);
     expect([shown?.state, shown?.answeredBy]).toEqual(['answered', 'host']);
+  });
+
+  test('an answer and a "not needed" say the id their words go to the ferret under; the giver’s device can work it out itself', async () => {
+    const said: string[] = [];
+    for (const [n, act] of [{ action: 'resolve' }, { action: 'dismiss' }].entries()) {
+      const added = await send(GIVER, agentIn(GIVER), { ...ADD, subject: `Ship part ${n}?` });
+      const { id } = AgendaSnapshotSchema.parse(jsonBody(added)).items[0] ?? {};
+      const response = act.action === 'resolve' ? { response: { kind: 'multiple-choice', choice: 'Yes' } } : {};
+      const headers = { ...(device('phone') as object), 'x-fy-request-id': `given-${n}` };
+      const answered = jsonBody(await send(GIVER, headers, { ...act, id, ...response })) as { send?: string };
+      said.push(answered.send ?? 'none');
+      expect(answered.send).toBe(answerSendId(requestAnswerId(deviceGiver('phone'), `given-${n}`)));
+      // An act that tells nobody names none.
+      const again = await send(GIVER, agentIn(GIVER), { ...ADD, subject: `Wait for part ${n}?` });
+      const waits = AgendaSnapshotSchema.parse(jsonBody(again)).items[0]?.id;
+      const snoozed = await send(GIVER, human, { action: 'snooze', id: waits, until: '2026-12-09T13:00:00.000Z' });
+      expect([snoozed.status, 'send' in (jsonBody(snoozed) as object)]).toEqual([200, false]);
+      expect((await send(GIVER, human, { action: 'dismiss', id: waits })).status).toBe(200);
+    }
+    const stored = await rig.db().read<{ id: string }>('SELECT effect_id AS id FROM outbox');
+    const effects = stored.ok ? stored.value.map(row => row.id) : [];
+    expect(effects).toEqual(expect.arrayContaining(said));
   });
 
   test('an option keeps the words the command line gave it (optionDetails), for the page to draw', async () => {

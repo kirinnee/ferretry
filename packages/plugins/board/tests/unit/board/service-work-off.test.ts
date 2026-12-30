@@ -64,4 +64,27 @@ describe('a new task while Work is off for the ferret that asks', () => {
     should(again.card.id).equal(first.card.id);
     should(cards.size).equal(1);
   });
+
+  it('should run a look before the making only when a task is really made: not while Work is off, not for a repeat', async () => {
+    const on = { now: false };
+    const { service, cards } = boardWhere(on);
+    let looks = 0;
+    const look = async (): Promise<void> => {
+      looks += 1;
+    };
+
+    await service.create(orchard, lead, 'orchard-2', look).catch(() => undefined);
+    should(looks).equal(0);
+    on.now = true;
+    await service.create(orchard, lead, 'orchard-2', look);
+    await service.create(orchard, lead, 'orchard-2', look);
+    should([looks, cards.size]).deepEqual([1, 1]);
+
+    const refused = async (): Promise<void> => {
+      throw new BoardError('invalid', 'one like it is open');
+    };
+    const error = await service.create(orchard, lead, 'orchard-3', refused).catch((thrown: unknown) => thrown);
+    should((error as BoardError).message).equal('one like it is open');
+    should(cards.size).equal(1);
+  });
 });

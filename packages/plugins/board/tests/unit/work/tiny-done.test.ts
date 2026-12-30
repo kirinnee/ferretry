@@ -3,7 +3,7 @@ import should from 'should';
 import type { Task, TaskId } from '../../../contract/index.ts';
 import type { OwnItem } from '../../../daemon/lib/work/job-result.ts';
 import type { RealChange } from '../../../daemon/lib/work/real-change.ts';
-import { endsByItself, toldAtWork, workBegan, workIsThere } from '../../../daemon/lib/work/tiny-done.ts';
+import { isToldOnItsItem, toldAtWork, workBegan, workIsThere } from '../../../daemon/lib/work/tiny-done.ts';
 import { type TinyDonePorts, TinyDoneService } from '../../../daemon/lib/work/tiny-done-service.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -43,18 +43,18 @@ const read = (more: Partial<Extract<RealChange, { kind: 'read' }>> = {}): RealCh
 });
 const UNCOMMITTED = read({ commits: [], uncommitted: ['src/ago.js'] });
 
-describe('which task ends by itself', () => {
+describe('which task it is said of', () => {
   it('should be his own tiny ask at work, and no other', () => {
-    should(endsByItself(task())).be.true();
-    should(endsByItself(task({ stage: 'stalled', resumeTo: 'work' }))).be.true();
-    should(endsByItself(task({ stage: 'stalled', resumeTo: 'spec' }))).be.false();
-    should(endsByItself(task({ triage: triage({ size: 'small' }) }))).be.false();
-    should(endsByItself(task({ triage: triage({ size: 'tiny' }) }))).be.false();
-    should(endsByItself(task({ stage: 'built' }))).be.false();
-    should(endsByItself(task({ doneSignalledAt: T(3) }))).be.false();
-    should(endsByItself(task({}, { parent: { id: 'F9' } }))).be.false();
-    should(endsByItself(task({}, { askedBy: 'ferret' }))).be.false();
-    for (const kind of ['watch', 'find-out', 'act']) should(endsByItself(task({ kind }))).be.false();
+    should(isToldOnItsItem(task())).be.true();
+    should(isToldOnItsItem(task({ stage: 'stalled', resumeTo: 'work' }))).be.true();
+    should(isToldOnItsItem(task({ stage: 'stalled', resumeTo: 'spec' }))).be.false();
+    should(isToldOnItsItem(task({ triage: triage({ size: 'small' }) }))).be.false();
+    should(isToldOnItsItem(task({ triage: triage({ size: 'tiny' }) }))).be.false();
+    should(isToldOnItsItem(task({ stage: 'built' }))).be.false();
+    should(isToldOnItsItem(task({ doneSignalledAt: T(3) }))).be.false();
+    should(isToldOnItsItem(task({}, { parent: { id: 'F9' } }))).be.false();
+    should(isToldOnItsItem(task({}, { askedBy: 'ferret' }))).be.false();
+    for (const kind of ['watch', 'find-out', 'act']) should(isToldOnItsItem(task({ kind }))).be.false();
   });
   it('should count its work from the last time it was at work', () => {
     should(workBegan(task())).equal(T(1));
@@ -110,9 +110,9 @@ const rig = () => {
     unread: false,
     asked: [] as string[],
     takes: true,
-    finished: [] as TaskId[],
-    /** When its ferret is asked whether it is still tiny: after a turn, or only right before the end. */
-    outgrown: undefined as 'after-turn' | 'at-done' | undefined,
+    told: [] as [TaskId, number][],
+    /** Its lead was asked just now whether it is still tiny. */
+    outgrown: false,
     atWork: [] as Task[],
     fails: false,
     warned: [] as string[],
@@ -135,12 +135,12 @@ const rig = () => {
       return world.watched;
     },
     change: async () => world.change,
-    outgrown: async (_id, atDone) => world.outgrown === (atDone ? 'at-done' : 'after-turn'),
+    outgrown: async () => world.outgrown,
     sayNotCommitted: async each => {
       world.asked.push(each.id);
       return world.takes;
     },
-    finish: async id => void world.finished.push(id),
+    told: async (each, round) => void world.told.push([each.id, round]),
     warn: message => void world.warned.push(message),
   };
   const service = new TinyDoneService(ports);
@@ -152,13 +152,13 @@ const rig = () => {
   return { world, service, turn };
 };
 
-describe('a tiny task that ends by itself', () => {
-  it('should be done once he has the result, the commit is there and its ferret is quiet (02a as it was)', async () => {
+describe('a tiny task whose result is told', () => {
+  it('should be told once he has the result, the commit is there and its ferret is quiet (02a as it was)', async () => {
     const { world, service, turn } = rig();
     await turn();
-    should(world.finished).eql([ID]);
+    should(world.told).eql([[ID, 1]]);
     await service.tidy();
-    should(world.finished).have.length(1);
+    should(world.told).have.length(1);
   });
   it('should not end on the result he read before it went back from done: he has to see the new one', async () => {
     const { world, turn } = rig();
@@ -177,23 +177,23 @@ describe('a tiny task that ends by itself', () => {
       ] as unknown as Task['history'],
     };
     await turn();
-    should(world.finished).eql([]);
+    should(world.told).eql([]);
     world.items = [{ ...(read as OwnItem), at: T(5) }];
     await turn();
-    should(world.finished).eql([ID]);
+    should(world.told).eql([[ID, 99]]);
   });
   it('should wait for the quiet half minute, and while its ferret works on', async () => {
     const { world, service } = rig();
     await service.turnEnded('nova');
     await service.tidy();
-    should(world.finished).eql([]);
+    should(world.told).eql([]);
     world.working = true;
     world.now += 60_000;
     await service.tidy();
-    should(world.finished).eql([]);
+    should(world.told).eql([]);
     world.working = false;
     await service.tidy();
-    should(world.finished).eql([ID]);
+    should(world.told).eql([[ID, 1]]);
   });
   it('should ask about the commit first, and end when he left it', async () => {
     const { world, turn } = rig();
@@ -201,32 +201,30 @@ describe('a tiny task that ends by itself', () => {
     world.items = [item({ offersCommit: false })];
     await turn();
     should(world.asked).eql(['A2']);
-    should(world.finished).eql([]);
+    should(world.told).eql([]);
     world.items = [item({ gotIt: false })];
     await turn();
-    should(world.finished).eql([]);
+    should(world.told).eql([]);
     world.items = [item({ gotIt: false, open: false, answered: 'left' })];
     await turn();
     should(world.asked).have.length(1);
-    should(world.finished).eql([ID]);
+    should(world.told).eql([[ID, 1]]);
   });
-  it('should not end in the turn its ferret was asked whether it is still tiny, and end after the next one', async () => {
-    for (const when of ['after-turn', 'at-done'] as const) {
-      const { world, turn } = rig();
-      world.outgrown = when;
-      await turn();
-      should(world.finished).eql([]);
-      world.outgrown = undefined;
-      await turn();
-      should(world.finished).eql([ID]);
-    }
+  it('should say nothing in the turn its lead was asked whether it is still tiny, and after the next one', async () => {
+    const { world, turn } = rig();
+    world.outgrown = true;
+    await turn();
+    should(world.told).eql([]);
+    world.outgrown = false;
+    await turn();
+    should(world.told).eql([[ID, 1]]);
   });
   it('should end when the item takes no question any more', async () => {
     const { world, turn } = rig();
     world.change = UNCOMMITTED;
     world.takes = false;
     await turn();
-    should(world.finished).eql([ID]);
+    should(world.told).eql([[ID, 1]]);
   });
   it('should stay where it is without a result, with two tasks, or when git shows no work', async () => {
     const { world, turn } = rig();
@@ -240,7 +238,7 @@ describe('a tiny task that ends by itself', () => {
     await turn();
     world.task = undefined;
     await turn();
-    should(world.finished).eql([]);
+    should(world.told).eql([]);
   });
   it('should ask again when git had no time, and after a failure', async () => {
     const { world, service, turn } = rig();
@@ -249,11 +247,11 @@ describe('a tiny task that ends by itself', () => {
     world.fails = true;
     await service.tidy();
     should(world.warned).have.length(1);
-    should(world.finished).eql([]);
+    should(world.told).eql([]);
     world.fails = false;
     world.change = read();
     await service.tidy();
-    should(world.finished).eql([ID]);
+    should(world.told).eql([[ID, 1]]);
   });
   it('should stay while a watch runs on it or nobody can say, after a start too, and end once none does', async () => {
     const { world, service } = rig();
@@ -263,10 +261,10 @@ describe('a tiny task that ends by itself', () => {
     world.unread = false;
     world.watched = [ID];
     await service.tidy();
-    should(world.finished).eql([]);
+    should(world.told).eql([]);
     world.watched = ['F2'];
     await service.tidy();
-    should(world.finished).eql([ID]);
+    should(world.told).eql([[ID, 1]]);
   });
   it('should look once after a start at what was left at work', async () => {
     const { world, service } = rig();
@@ -276,6 +274,6 @@ describe('a tiny task that ends by itself', () => {
     world.fails = false;
     world.atWork = [task(), task({ stage: 'built' }, { id: 'F3' })];
     await service.tidy();
-    should(world.finished).eql([ID]);
+    should(world.told).eql([[ID, 1]]);
   });
 });

@@ -253,7 +253,7 @@ export const PHONE_NO_NUMBER = 'Open the notice on your phone and approve it.';
 export const PERSON_WORDS =
   'This step is yours. Do it on the page in the browser tab; Ferretry goes on when it is done.';
 export const STOP_WORDS = 'Stop';
-export const SEND_WORDS = 'Send';
+export const SEND_WORDS = 'Enter it';
 
 // ─── every field at once, and a saved account ──────────────────────────────────────────────────────────────────────────
 

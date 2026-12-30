@@ -26,8 +26,26 @@ export function projectSpaces(place: ProjectPlace | undefined): WordSpace[] {
   return [...repo, { kind: 'project', id: place.project }];
 }
 
-/** The reverse of {@link projectSpaces} for one namespace id. */
-export function projectPlaceOf(id: string): ProjectPlace {
-  const at = id.indexOf(SEPARATOR);
-  return at < 0 ? { project: id } : { project: id.slice(0, at), repo: id.slice(at + 1) };
+/** What stands before the key of a part in the id of a part's namespace (a control character: no project, path or key holds one). */
+const PART = '\u0001';
+
+/**
+ * The namespaces of the PARTS of a project (`parts:` of its `UL.yaml`), for the part keys a text belongs to, nearest first: for each part,
+ * the repository's own file and then the project folder's, as the words of the whole project are. The id is the one of
+ * {@link projectSpaces} and the part's key.
+ */
+export function partSpaces(place: ProjectPlace | undefined, keys: readonly string[]): WordSpace[] {
+  return keys.flatMap(key => projectSpaces(place).map(space => ({ ...space, id: `${space.id}${PART}${key}` })));
+}
+
+/** The reverse of {@link projectSpaces} and {@link partSpaces} for one namespace id. */
+export function projectPlaceOf(id: string): ProjectPlace & { readonly part?: string } {
+  const cut = id.indexOf(PART);
+  const part = cut < 0 ? undefined : id.slice(cut + PART.length);
+  const place = cut < 0 ? id : id.slice(0, cut);
+  const at = place.indexOf(SEPARATOR);
+  return {
+    ...(at < 0 ? { project: place } : { project: place.slice(0, at), repo: place.slice(at + 1) }),
+    ...(part === undefined ? {} : { part }),
+  };
 }
