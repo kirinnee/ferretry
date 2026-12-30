@@ -191,6 +191,9 @@ export interface Between {
  * - {@link create} / {@link write}: ONE mutation per task write: the guarded card row, the new history rows, the
  *   change mark and the request row. A stale version is `version-conflict` and nothing is written.
  */
+/** Who dropped a task, as far as the board kept it: the owner, the daemon, or a ferret by its id. */
+export type DroppedBy = { readonly kind: 'owner' | 'daemon' } | { readonly kind: 'ferret'; readonly ferret: string };
+
 export interface BoardStore {
   read(scope?: BoardScope): Promise<BoardSnapshot>;
   /** One card; `tail` is how many of its newest events to read besides its structural ones (default 5). */
@@ -255,6 +258,8 @@ export interface BoardStore {
    * reconciler's one read. Never a partial answer.
    */
   openIntents(): Promise<readonly Task[]>;
+  /** Who dropped the task, as it stands dropped now (kept for good beside the drop; the story is a window). `undefined`: not dropped, or nobody wrote it down (an older drop). */
+  droppedBy(id: TaskId): Promise<DroppedBy | undefined>;
   /** How many public, unarchived, not dropped cards each lane of the project holds, by lane id. */
   laneCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>>;
   /** The change counter now: a Find reads it before its rows, so a delta from it cannot miss a write. */
