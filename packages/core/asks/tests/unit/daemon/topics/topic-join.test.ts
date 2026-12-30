@@ -720,3 +720,108 @@ describe('the Board finds a task’s topic through the one function', () => {
     await topics.unjoinTopic('host', from);
   });
 });
+
+describe('PROBES', () => {
+  const busy = () =>
+    new TopicsService({
+      ...deps(),
+      activity: (() => ({ runningOn: async () => 1, active: async () => [] })) as never,
+    } as never);
+  const own = async (id: AskId) =>
+    await raw("UPDATE ask_objects SET body_json = json_set(body_json, '$.autonomy', 'own') WHERE ask_id = ?", [
+      number(id),
+    ]);
+  test('P1 siblings: undo of one never widens for the other', async () => {
+    const [t4, t9, t11] = [await made(), await made(), await made()];
+    await own(t4);
+    tick += 1;
+    await topics.joinTopics('host', t4, { from: [t9] });
+    tick += 1;
+    await topics.joinTopics('host', t4, { from: [t11] });
+    tick += 1;
+    await topics.unjoinTopic('ferret-a', t9);
+    expect((await fields.topicFields(t11))?.autonomy).toBe('ask');
+  });
+  test('P2 a ferret undo after the owner said ask himself', async () => {
+    const [t4, t9] = [await made(), await made()];
+    await own(t4);
+    tick += 1;
+    await topics.joinTopics('ferret-a', t4, { from: [t9], why: 'same' });
+    tick += 1;
+    const read = await topics.readTopic(t4, { existing: false });
+    await topics.replaceTopic(
+      'asks',
+      t4,
+      { etag: read!.etag, topic: { ...read!.topic, premise: 'His own words now.', autonomy: 'ask' } } as never,
+      meta('device:phone'),
+    );
+    tick += 1;
+    await topics.unjoinTopic('ferret-a', t9);
+    expect((await fields.topicFields(t4))?.autonomy).toBe('ask');
+  });
+  test('P3 a task that runs does not end the join', async () => {
+    const [t4, t9] = [await made(), await made()];
+    tick += 1;
+    await topics.joinTopics('host', t4, { from: [t9] });
+    tick += 1;
+    await busy().touch(t9);
+    expect([await stateOf(t9), await topics.topicEnd(number(t9))]).toEqual(['archived', number(t4)]);
+  });
+  test('P3b a task that runs does not bring back what was deleted', async () => {
+    const t9 = await made();
+    tick += 1;
+    await topics.deleteTopic('host', t9, undefined);
+    tick += 1;
+    await busy().touch(t9);
+    expect(await stateOf(t9)).toBe('archived');
+  });
+  test('P4 delete then open is no way around the owner close', async () => {
+    const t9 = await made();
+    tick += 1;
+    await topics.closeTopic('host', t9, 'done');
+    tick += 1;
+    await topics.deleteTopic('ferret-a', t9, 'tidy').catch(() => undefined);
+    tick += 1;
+    await topics.openTopic('ferret-a', t9).catch(() => undefined);
+    expect(await stateOf(t9)).toBe('archived');
+  });
+  test('P4b what the owner deleted only the owner brings back', async () => {
+    const t9 = await made();
+    tick += 1;
+    await topics.deleteTopic('host', t9, undefined);
+    tick += 1;
+    await topics.openTopic('ferret-a', t9).catch(() => undefined);
+    expect(await stateOf(t9)).toBe('archived');
+  });
+  test('P5 a ferret rewrites its item under the old number', async () => {
+    const [t4, t9] = [await made(), await made()];
+    tick += 1;
+    const write = agenda(t9);
+    const id = (await topics.createAgenda('asks', write, meta('ferret-a'))).id;
+    tick += 1;
+    await topics.joinTopics('host', t4, { from: [t9] });
+    tick += 1;
+    const read = await topics.readAgenda(id, { existing: false });
+    const said = await topics
+      .replaceAgenda(
+        'asks',
+        id,
+        { etag: read!.etag, agenda: { ...write.agenda, premise: 'New words.' } } as never,
+        meta('ferret-a'),
+      )
+      .then(
+        () => 'taken',
+        e => String(e.message),
+      );
+    expect(said).toBe('taken');
+  });
+  test('P6 a topic put away long ago and joined now has its line', async () => {
+    const [t4, t9] = [await made(), await made()];
+    tick += 1;
+    await topics.closeTopic('ferret-a', t9, 'done');
+    await raw("UPDATE asks SET closed_at = '2026-10-01T00:00:00.000Z' WHERE id = ?", [number(t9)]);
+    tick += 1;
+    await topics.joinTopics('ferret-a', t4, { from: [t9], why: 'same' });
+    expect((await topics.tidyLines({})).lines.some(line => line.ask === t9)).toBe(true);
+  });
+});
