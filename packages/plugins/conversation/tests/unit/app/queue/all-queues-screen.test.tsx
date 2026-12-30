@@ -3,6 +3,8 @@ import { DaemonCallError } from '@ferretry/app';
 import { ensureDom, RouterProvider, render, runAsync, settleUntil } from '@ferretry/app/testing';
 import { ferretSummary } from '@ferretry/core-ferrets/contract/testing';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
+import { showBox } from '../../../../app/composer/instant-send.ts';
+import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { MemoryOutboxBackend } from '../../../../app/composer/send-outbox.ts';
 import {
   createDaemonOutbox,
@@ -181,6 +183,38 @@ describe('AllQueuesScreen', () => {
     expect(client.callsTo(EDIT).map(call => [call.params.ferretId, call.params.messageId])).toEqual([['f2', 'q2']]);
     await press('q1', 'Cancel message');
     expect(client.callsTo(CANCEL).map(call => [call.params.ferretId, call.params.messageId])).toEqual([['f1', 'q1']]);
+  });
+
+  test('an edit that comes too late puts the new words into the box of that row’s own ferret', async () => {
+    const client = daemon({
+      f1: { messages: [queued('q1', 'for casen')] },
+      f2: { messages: [queued('q2', 'for mira', 1)] },
+    });
+    client.on(EDIT, () => {
+      throw new DaemonCallError(409, 'send_refused', 'typed');
+    });
+    const shown = { f1: '', f2: '' };
+    const gone = (['f1', 'f2'] as const).map(id =>
+      showBox(daemonFerretScope(daemonConnection('d1'), id), {
+        read: () => shown[id],
+        write: words => {
+          shown[id] = words;
+        },
+      }),
+    );
+    open(client);
+    await read();
+    await press('q2', 'Edit');
+    await runAsync(async () =>
+      mounted!.root
+        .findByProps({ 'data-queue-row': 'q2' })
+        .findByType('textarea')
+        .props.onChange({ target: { value: 'better words' } }),
+    );
+    await press('q2', 'Save');
+    await settleUntil(() => shown.f2 !== '', 'the words are back', runAsync);
+    for (const each of gone) each();
+    expect(shown).toEqual({ f1: '', f2: 'better words' });
   });
 
   test('Send again on a message nobody is sure of forces that very send, on its own ferret', async () => {

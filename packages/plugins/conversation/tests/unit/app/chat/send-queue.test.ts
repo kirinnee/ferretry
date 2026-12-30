@@ -3,10 +3,11 @@ import { queuePage, type QueuedMessage, sendPage } from '@ferretry/core-mailbox/
 import { DaemonCallError } from '@ferretry/app';
 import { type CallHandler, fakeClient } from '../../../support/app/fake-client.ts';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
-import type { OutboxEntry } from '../../../../app/composer/send-outbox.ts';
+import type { OutboxEntry, OutboxReach } from '../../../../app/composer/send-outbox.ts';
 import {
   ASK_LIMIT_MS,
   effectiveQueueState,
+  LOOK_LIMIT_MS,
   joinOutbox,
   joinQueue,
   QueueActionError,
@@ -881,7 +882,7 @@ describe('queueActions', () => {
     ).toBe('typed');
     // The same behind this device's own copy, which puts what the message is about in front of the words.
     const outbox = {
-      edit: async (_id: string, text: string, ask?: (whole: string) => Promise<unknown>) => {
+      edit: async (_id: string, text: string, ask?: (whole: string) => Promise<OutboxReach>) => {
         await ask?.(`^A3 ${text.trim()}`);
         return 'typed' as const;
       },
@@ -889,6 +890,29 @@ describe('queueActions', () => {
     };
     expect(await edit(has('^A3 new words'), outbox)).toBe(true);
     expect(await edit(has('^A3 old words'), outbox)).toBe('typed');
+  });
+
+  test('a computer that refuses the edit and is then silent: the look ends by itself and the edit is too late', async () => {
+    jest.useFakeTimers();
+    try {
+      const looks: AbortSignal[] = [];
+      const silent = {
+        call: async (route: string, given: { readonly signal?: AbortSignal }) => {
+          if (route === PATCH) throw new DaemonCallError(409, 'refused', 'server words');
+          if (given.signal !== undefined) looks.push(given.signal);
+          return await new Promise(() => undefined);
+        },
+      };
+      const asked = queueActions(silent as never, 's', () => undefined)
+        .edit({ sendId: 'm1' }, 'new words')
+        .catch((reason: unknown) => (reason as QueueActionError).kind);
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      jest.advanceTimersByTime(LOOK_LIMIT_MS);
+      expect(await asked).toBe('typed');
+      expect(looks.map(signal => signal.aborted)).toEqual([true]);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test('any other failure is passed on as it came, and no client answers false', async () => {

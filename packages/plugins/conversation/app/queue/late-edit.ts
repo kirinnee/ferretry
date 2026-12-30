@@ -16,6 +16,11 @@ export const LEFT_WHILE_EDITED_COPY = `It has left the queue, so it can no longe
 /** The same, when an earlier Save got no answer and the computer still does not say which words the ferret has. */
 export const UNSURE_WHILE_EDITED_COPY = `The ferret took this message, and the computer does not say whether it has your change. ${WORDS_BACK_COPY} Send them only if the message above has the old ones.`;
 
+/** While that is asked, for at most {@link ASK_AGAIN_LIMIT_MS}: the words stand in it, so they are never out of sight. */
+export const askingAboutEdit = (words: string): string =>
+  `The ferret took this message. Looking whether it has your change: ${words}`;
+export const ASK_AGAIN_LIMIT_MS = 8_000;
+
 /** The edit can never be made: typed, or gone. Any other failure changed nothing, and the editor keeps the words. */
 export const isTooLate = (error: unknown): error is QueueActionError =>
   error instanceof QueueActionError && error.kind !== 'other';

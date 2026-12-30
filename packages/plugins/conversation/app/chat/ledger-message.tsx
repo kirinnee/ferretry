@@ -48,7 +48,14 @@ import { peerFrom } from './peer-message.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import { KeptHerePanel, NotSentPanel } from './not-sent-panel.tsx';
 import { isNotSent } from '../queue/not-sent.ts';
-import { isTooLate, LEFT_WHILE_EDITED_COPY, savingLate, UNSURE_WHILE_EDITED_COPY } from '../queue/late-edit.ts';
+import {
+  ASK_AGAIN_LIMIT_MS,
+  askingAboutEdit,
+  isTooLate,
+  LEFT_WHILE_EDITED_COPY,
+  savingLate,
+  UNSURE_WHILE_EDITED_COPY,
+} from '../queue/late-edit.ts';
 import { effectiveQueueState, type QueueActions } from '../queue/send-queue.ts';
 import { ContextMenu, type ContextMenuItem, type MenuAnchor } from '@ferretry/app/ui';
 import { Textarea } from '@ferretry/app/ui';
@@ -115,6 +122,8 @@ interface Note {
   readonly left?: true;
   /** Nobody knows whether the edit was made: the sentence stands alone, without "was not saved" before it. */
   readonly unsure?: true;
+  /** That is being asked right now: no failure, and no alert. */
+  readonly asking?: true;
 }
 
 const refusal = (error: unknown): string | undefined =>
@@ -467,22 +476,41 @@ function useLedgerActions({
     setEditing(false);
     setNote(null);
     const last = tried.current;
-    if (last !== null && last.words === draft.trim() && queueApi !== null) void askAboutTried(queueApi, last.text);
-    else if (newWordsBack()) setNote({ kind: 'edit', result: 'error', message: LEFT_WHILE_EDITED_COPY, left: true });
+    if (last !== null && last.words === draft.trim() && queueApi !== null) void askAboutTried(queueApi, last);
+    // Other words were saved without an answer before these: the ferret may have those, so nothing is claimed about them.
+    else if (newWordsBack())
+      setNote(
+        last === null
+          ? { kind: 'edit', result: 'error', message: LEFT_WHILE_EDITED_COPY, left: true }
+          : { kind: 'edit', result: 'error', message: UNSURE_WHILE_EDITED_COPY, left: true, unsure: true },
+      );
   });
 
   /** These very words were saved once without an answer: the computer is asked again, and an edit it did make is answered as made. */
-  const askAboutTried = async (api: QueueActions, text: string): Promise<void> => {
+  const askAboutTried = async (
+    api: QueueActions,
+    last: { readonly words: string; readonly text: string },
+  ): Promise<void> => {
+    setNote({ kind: 'edit', result: 'error', message: askingAboutEdit(last.words), left: true, asking: true });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const over = new Promise<false>(resolve => {
+      timer = setTimeout(() => resolve(false), ASK_AGAIN_LIMIT_MS);
+    });
+    let unsure = true;
     try {
-      if (await api.edit(record, text)) return;
+      if (await Promise.race([api.edit(record, last.text), over])) return setNote(null);
     } catch (error) {
-      if (isTooLate(error)) {
-        if (newWordsBack()) setNote({ kind: 'edit', result: 'error', message: LEFT_WHILE_EDITED_COPY, left: true });
-        return;
-      }
+      unsure = !isTooLate(error);
+    } finally {
+      clearTimeout(timer);
     }
-    if (newWordsBack())
-      setNote({ kind: 'edit', result: 'error', message: UNSURE_WHILE_EDITED_COPY, left: true, unsure: true });
+    if (!newWordsBack()) return setNote(null);
+    setNote({
+      kind: 'edit',
+      result: 'error',
+      left: true,
+      ...(unsure ? { message: UNSURE_WHILE_EDITED_COPY, unsure: true } : { message: LEFT_WHILE_EDITED_COPY }),
+    });
   };
 
   const saveEdit = async (): Promise<void> => {
@@ -622,7 +650,11 @@ function useLedgerActions({
 
   const again = queueApi?.sendAgain;
   const failure =
-    note?.result === 'error' ? (
+    note?.asking === true ? (
+      <div className="mx-panel mb-2 whitespace-pre-wrap break-words text-[11px] text-muted" role="status">
+        {note.message}
+      </div>
+    ) : note?.result === 'error' ? (
       <div className="mx-panel mb-2 text-[11px] text-err" role="alert">
         {note.unsure === true
           ? ''

@@ -437,7 +437,7 @@ const TAKEN_BACK_COPY = 'It was taken back already, here or on another device.';
  */
 export const ASK_LIMIT_MS = 30_000;
 /** The longest a refused edit waits for the look at what the ferret got; the person is waiting for "Saved" or the reason. */
-const LOOK_LIMIT_MS = 5_000;
+export const LOOK_LIMIT_MS = 5_000;
 /** A send that got no answer, and a machine that cannot be asked now: neither "changed" nor "taken back" would be true. */
 const NOT_ASKED_COPY =
   'The computer may already have this message, and it does not answer right now. Try again when it does.';

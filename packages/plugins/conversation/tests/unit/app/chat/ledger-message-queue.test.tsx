@@ -6,6 +6,7 @@ import { LedgerMessage } from '../../../../app/chat/ledger-message.tsx';
 import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
 import { QueueActionsContext } from '../../../../app/queue/queue-actions-context.tsx';
 import { QueueActionError, type QueueActions } from '../../../../app/queue/send-queue.ts';
+import { ASK_AGAIN_LIMIT_MS } from '../../../../app/queue/late-edit.ts';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 import {
   actionKeys,
@@ -321,7 +322,7 @@ describe('editing a queued message', () => {
     });
 
     /** A Save whose answer was lost, then the ferret takes the message; `then` is what the computer says when it is asked again. */
-    const lostAnswer = async (then: () => Promise<boolean>, message = 'ship the tool group') => {
+    const lostAnswer = async (then: () => Promise<boolean>, message = 'ship the tool group', more?: string) => {
       const back: string[] = [];
       const asked: string[] = [];
       const own: QueueActions = {
@@ -343,9 +344,10 @@ describe('editing a queued message', () => {
       await type(r, 'new words');
       await tap(find(r, 'data-ledger-edit-save'));
       expect(find(r, 'data-ledger-edit')).toBeDefined();
+      if (more !== undefined) await type(r, more);
       await runAsync(async () => r.update(drawn(queued('delivered', { fate: 'delivered', message }))));
       expect(r.root.findAll(node => node.props['data-ledger-edit'] !== undefined)).toHaveLength(0);
-      return { back, asked, said: textOfNode(r.root) };
+      return { back, asked, said: textOfNode(r.root), row: r };
     };
 
     test('a Save whose answer was lost, and the ferret has the new words: nothing comes back and nothing is called unsaved', async () => {
@@ -359,6 +361,31 @@ describe('editing a queued message', () => {
       }, 'new words');
       expect(shown.back).toEqual([]);
       expect(shown.said).not.toContain('not saved');
+    });
+
+    test('while the computer is asked again the new words stand on the row, and a silent one is given up', async () => {
+      const real = globalThis.setTimeout;
+      const limits: (() => void)[] = [];
+      globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) =>
+        ms === ASK_AGAIN_LIMIT_MS ? (limits.push(run), 0) : real(run, ms, ...rest)) as typeof setTimeout;
+      try {
+        const silent = await lostAnswer(async () => await new Promise<boolean>(() => undefined));
+        expect(silent.back).toEqual([]);
+        expect(silent.said).toContain('Looking whether it has your change: new words');
+        expect(silent.said).not.toContain('not saved');
+        await runAsync(async () => limits.shift()?.());
+        expect(silent.back).toEqual(['new words']);
+        expect(textOfNode(silent.row.root)).toContain('does not say whether it has your change');
+      } finally {
+        globalThis.setTimeout = real;
+      }
+    });
+
+    test('words typed on after a Save without an answer: they come back whole, and the row does not claim to know about the first', async () => {
+      const more = await lostAnswer(async () => true, 'ship the tool group', 'new words and more');
+      expect(more.asked).toEqual(['new words']);
+      expect(more.back).toEqual(['new words and more']);
+      expect(more.said).toContain('does not say whether it has your change');
     });
 
     test('a Save whose answer was lost, and the ferret has the old words: the new ones come back once', async () => {
