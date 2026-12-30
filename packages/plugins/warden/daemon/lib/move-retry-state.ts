@@ -14,6 +14,8 @@ export const FailedMovesSchema = z.object({
   /** The limit's reset time once it was known: a key made before it was known (`since:`) stays this episode when it appears. */
   reset: z.number().optional(),
 });
+/** Since when the move of `key`'s limit is refused because a turn of the ferret runs, and when it was last. */
+export const AtWorkSchema = z.object({ key: z.string(), since: z.number(), last: z.number() });
 export const LaunchReadHoldSchema = z.object({
   key: z.string(),
   looks: z.number(),

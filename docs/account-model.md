@@ -148,6 +148,12 @@ change, like every other. There are three ways to choose, and they ask the same 
   is set up on _machine_ yet", with the way back.
 - **`fy daemon setup`** asks the same questions in a terminal, one at a time. With no terminal it
   refuses and names `fy runtime link`.
+  After the runtimes are named and applied it asks ONE more block, how the Warden helps: rules only
+  (the default, free), + Jev, or + the LLM Warden (an account of this machine, a small model by the catalog's
+  `fast` tier, else `balanced`, never `best`, and a daily limit). A Jev key is typed with no echo and goes only
+  to the secret store; `warden.yaml` changes through `PATCH /v1/warden/config`, and an edit the daemon holds
+  for the owner is said as "Waiting for your OK", never as an error. A machine that already has a
+  `warden.yaml` is asked only "Change how the Warden helps?" (default no).
 - **`fy runtime link claude|codex`** imports one tool with no questions, for scripts, under
   `--name <runtime>` or the suggested name (`claude-default`).
 

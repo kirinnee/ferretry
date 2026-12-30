@@ -13,7 +13,9 @@ import { WARDEN_SWEEP_ORIGIN } from '../lib/remedy.ts';
 import { movedSinceReset, sayNowOrTakeBack } from '../request-coach.ts';
 import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../lib/auto-move.ts';
 import { WardenAutoMoveService } from '../lib/auto-move-service.ts';
+import { BreakPassedError } from '../lib/auto-move-working.ts';
 import { gated } from '../lib/offline-guard.ts';
+import { cutByTheMove, ferretAtBreak } from '../step-break.ts';
 import { parseStoredWardenConfig } from '../lib/config.ts';
 import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -199,6 +201,9 @@ function register({
       return await ferrets.stopBackgroundJobs(sessionId as FerretId, stillMay);
     },
     move: async (sessionId, request) => {
+      let passed = false;
+      let paneLetGo = false;
+      let lookedAt = 0;
       const moved = await gated(late.outage, async () => {
         if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
         return await ferrets.move(sessionId as FerretId, request.agent, {
@@ -206,13 +211,31 @@ function register({
           actor: 'warden',
           movedBy: 'warden',
           ...(request.note === undefined ? {} : { note: request.note }),
+          // Everything that can refuse has passed at the LAST look alone: only a refusal after that one is of a ferret whose pane was let go.
+          lastLook: async when => {
+            lookedAt = kernel.clock.nowMs();
+            passed = request.atBreak === true && !(await ferretAtBreak(conversation, sessionId));
+            paneLetGo = when === 'last' && !passed;
+            return passed ? 'it had begun its next step' : undefined;
+          },
+          ...(request.atBreak === undefined
+            ? {}
+            : {
+                // The look and the end of the pane are two moments: a call that began between them is named to the ferret, never silent.
+                afterPane: async () => {
+                  const gapMs = kernel.clock.nowMs() - lookedAt;
+                  const cut = await cutByTheMove(conversation, sessionId, maskText);
+                  kernel.log.info('fleet.warden_working_move_gap', { sessionId, gapMs, cut: cut !== undefined });
+                  return cut;
+                },
+              }),
           expectedAgent: request.from,
           // The exact model and effort, held by Ferrets under its move lock: a plan that would change either is refused first.
           model: request.keep.model,
           keep: request.keep,
         });
       });
-      if (!moved.ok) throw new MovePreflightRefusal(moved.error);
+      if (!moved.ok) throw passed ? new BreakPassedError() : new MovePreflightRefusal(moved.error, paneLetGo);
     },
     // The same guarded resume every Warden act makes (`remedies.resume`: it refuses where today's authorizeResume does).
     resume: async (sessionId, message) => {

@@ -127,6 +127,8 @@ export class SessionMoveError extends Error {
     message: string,
     /** The data behind the sentence: the inventory on a `refused`, the two windows on a `context_downgrade` (none when the target's window is unknown). */
     readonly data?: { readonly inflight?: MoveRefusal; readonly downgrade?: ContextDowngrade | undefined },
+    /** The safety check refused it while the ferret was working ({@link InflightReport.working}); never sent to a caller. */
+    readonly atWork = false,
   ) {
     super(message);
     this.name = 'SessionMoveError';
@@ -163,6 +165,10 @@ export interface SessionMoveSubsystem {
       readonly conversation?: MoveConversation;
       /** Words that open the turn the relaunched agent is handed — why it was moved. Never set by the route. */
       readonly note?: string;
+      /** Asked as the last thing before the live pane is let go (`MoveOptions.lastLook`), and once before anything is written: a sentence refuses. Never set by the route. */
+      readonly lastLook?: (when: 'first' | 'last') => Promise<string | undefined>;
+      /** Asked once the old pane is gone (`MoveOptions.afterPane`): words that join what the ferret is told. Never set by the route. */
+      readonly afterPane?: () => Promise<string | undefined>;
       /** Who moved it, so that turn is drawn as theirs. Never set by the route: the Warden's own moves only. */
       readonly actor?: 'warden';
       /** Who asked, as the journal records it: `owner`, `session:<id>` of the calling ferret, or `warden` for its own moves. */
