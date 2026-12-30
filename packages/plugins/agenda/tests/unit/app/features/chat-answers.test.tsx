@@ -1061,11 +1061,12 @@ describe('what is typed in the chat’s box', () => {
   });
 
   it('names an item that really changed by its title, never with the old choices, until it is read anew', async () => {
-    const { world, told, type, settle } = await over({ draft: '' }, [agenda(1), agenda(2)]);
+    // Numbers of its own: what another file of this run put away stays away.
+    const { world, told, type, settle } = await over({ draft: '' }, [agenda(33), agenda(34)]);
     await type('both');
     expect(told.at(-1)?.about.map(({ item }) => item.questions.length)).toEqual([1, 1]);
-    world.table.world.daemon.agendas.A1 = undefined;
-    world.list(agenda(1, { title: 'Friday or Sunday?' }), agenda(2));
+    world.table.world.daemon.agendas.A33 = undefined;
+    world.list(agenda(33, { title: 'Friday or Sunday?' }), agenda(34));
     await settle();
     expect(told.at(-1)?.about.map(({ item }) => [item.title, item.questions.length])).toEqual([
       ['Friday or Sunday?', 0],
