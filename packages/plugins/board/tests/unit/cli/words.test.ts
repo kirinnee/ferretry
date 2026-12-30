@@ -56,6 +56,19 @@ describe('Board takes the owner’s words from standard input when a single "-" 
     expect(reads).toEqual([]);
   });
 
+  test('a failure that is not a refusal of the words passes through as it is', async () => {
+    const broken = boardWords(
+      {
+        readText: async () => {
+          throw new Error('the pipe broke');
+        },
+      },
+      { isTty: false, stdinIsTty: false } as unknown as TerminalIo,
+      'fy',
+    );
+    await expect(broken(invocation(['F12', '-']), { verb: 'task clarify', from: 1 })).rejects.toThrow('the pipe broke');
+  });
+
   test('a file that is "-" reads standard input too: the words cannot also come from it', async () => {
     const { taker, reads } = take('words');
     const both = taker(invocation([], { ask: '-', file: '-' }), {
