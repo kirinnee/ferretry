@@ -200,7 +200,7 @@ const world = async (
     await base.host.settle();
   };
   /** The ferret's own item about its task, with one press; `named`: it names the task. */
-  const raisesItself = async (named = true, action = 'got-it', about = 'ferret') => {
+  const raisesItself = async (named = true, action = 'got-it') => {
     // The stand-in counts its own seconds from another day: it goes on from the Board's clock.
     base.asks.clock += Math.ceil((Date.parse(base.host.clock.now()) - Date.parse(base.asks.at())) / 1_000);
     const id = await base.asks.view('f1').raise(
@@ -208,13 +208,16 @@ const world = async (
         kind: 'choice',
         title: 'The word is right now',
         why: 'You asked for it.',
-        about: about === 'task' ? { kind: 'task', ref: made.id } : { kind: 'ferret', ref: 'f1' },
+        about: { kind: 'ferret', ref: 'f1' },
         raisedBy: 'agent',
         options: [{ label: 'Got it' }, { label: 'Not yet' }],
         from: 'f1',
       } as never,
       { requestId: 'own-1' },
     );
+    // The real Asks files it as an item, under its ferret and never under a task; the stand-in raises none.
+    const kept = base.asks.asks.get(id);
+    if (kept !== undefined) base.asks.asks.set(id, { ...kept, full: { ...kept.full, type: 'agenda' } });
     agendas.set(id, {
       agenda: {
         ...{
@@ -444,7 +447,7 @@ describe('a tiny job', () => {
     await told.turnEnds();
     await told.late();
     expect((await told.view()).badges).toContain('needs-you');
-    await told.raisesItself(true, 'got-it', 'task');
+    await told.raisesItself();
     await told.sweep();
     expect((await told.view()).badges).not.toContain('needs-you');
     await told.host.stop();
