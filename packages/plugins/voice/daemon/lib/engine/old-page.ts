@@ -7,11 +7,20 @@
  * `stopWords`, `waiting` and `tooSlow` came later than those and have flags of their own, because the pages in between already ask for `detail`.
  */
 import type { CallContext } from '@ferretry/kernel/contract';
-import type { ReplyVoiceView, VoiceEngineView, VoiceFailure, VoiceRuntime } from '../../../contract/index.ts';
+import type {
+  ReplyVoiceView,
+  SpokenLanguage,
+  VoiceEngineView,
+  VoiceFailure,
+  VoiceRuntime,
+} from '../../../contract/index.ts';
 import {
+  TinyLanguageSchema,
   VOICE_DETAIL_QUERY,
+  VOICE_LANGUAGE_QUERY,
   VOICE_PACE_QUERY,
   VOICE_STOP_WORDS_QUERY,
+  VOICE_TINY_QUERY,
   VOICE_WAITING_QUERY,
 } from '../../../contract/index.ts';
 
@@ -22,10 +31,30 @@ const wantsDetail = (call: CallContext): boolean => asksFor(call, VOICE_DETAIL_Q
 const plainRuntime = ({ detail: _detail, ...rest }: VoiceRuntime): Omit<VoiceRuntime, 'detail'> => rest;
 const plainFailure = ({ detail: _detail, ...rest }: VoiceFailure): Omit<VoiceFailure, 'detail'> => rest;
 
+/** What the page says its person speaks (`?language=de`); any word that is not one of TinyASR's languages is `other`, and none at all is an older page. */
+export function languageOf(call: CallContext): SpokenLanguage {
+  const said = call.request?.query?.get(VOICE_LANGUAGE_QUERY)?.[0];
+  if (said === undefined) return undefined;
+  const read = TinyLanguageSchema.safeParse(said);
+  return read.success ? read.data : 'other';
+}
+
+/** The view for a page that does not know TinyASR: it runs as a fast engine, and only Google's two models are offered, where one of them is what was picked or runs. */
+function withoutTiny({ lighter: _lighter, runtime, choice, ...rest }: VoiceEngineView): VoiceEngineView {
+  const options = choice?.options.filter(option => option.id === 'google' || option.id === 'google-small') ?? [];
+  return {
+    ...rest,
+    ...(runtime === undefined ? {} : { runtime: runtime.kind === 'tiny' ? { ...runtime, kind: 'native' } : runtime }),
+    ...(choice !== undefined && options.length > 1 && options.some(option => option.id === choice.selected)
+      ? { choice: { ...choice, options } }
+      : {}),
+  };
+}
+
 /** The engine view as it was before the fields the caller did not ask for: nothing in it an older page's strict schema does not know. */
 export function engineAnswer({ stopWords, waiting, ...view }: VoiceEngineView, call: CallContext): VoiceEngineView {
   return {
-    ...detailAnswer(view, call),
+    ...detailAnswer(asksFor(call, VOICE_TINY_QUERY) ? view : withoutTiny(view), call),
     ...(stopWords !== undefined && asksFor(call, VOICE_STOP_WORDS_QUERY) ? { stopWords } : {}),
     ...(waiting === true && asksFor(call, VOICE_WAITING_QUERY) ? { waiting } : {}),
   };

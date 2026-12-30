@@ -6,6 +6,7 @@ import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import voice from '../../../daemon/index.ts';
 import { type WarmDeps, warmRoutes } from '../../../daemon/lib/stream/warm.ts';
 import manifest from '../../../manifest.ts';
+import { warmCall } from '../../support/daemon/warm-call.ts';
 
 const rig = (
   options: {
@@ -13,9 +14,11 @@ const rig = (
     readonly reply?: 'ready' | 'absent';
     readonly fails?: boolean;
     readonly pressed?: () => void;
+    readonly language?: string;
   } = {},
 ) => {
   const did: string[] = [];
+  const asked: (string | undefined)[] = [];
   const logged: [string, unknown][] = [];
   let held: Promise<void> | undefined;
   const run = async (what: string): Promise<never[]> => {
@@ -26,8 +29,8 @@ const rig = (
   };
   const deps = {
     engine: {
-      view: async () => ({ state: options.speech ?? 'ready' }),
-      warm: async () => void (await run('speech')),
+      view: async (language?: string) => (void asked.push(language), { state: options.speech ?? 'ready' }),
+      warm: async (language?: string) => (void asked.push(language), void (await run('speech'))),
     },
     reply: {
       view: async () => ({ state: options.reply ?? 'ready' }),
@@ -38,14 +41,14 @@ const rig = (
   } as unknown as WarmDeps;
   const route = warmRoutes(deps)['POST /v1/voice/warm'];
   const press = async () => {
-    const response = await route();
+    const response = await route(warmCall(options.language));
     await new Promise(resolve => setTimeout(resolve, 0));
     return response;
   };
   const hold = (until: Promise<void>): void => {
     held = until;
   };
-  return { did, logged, press, hold };
+  return { did, asked, logged, press, hold };
 };
 
 describe('POST /v1/voice/warm: a call was opened, so the models load before its stream does', () => {
@@ -54,6 +57,17 @@ describe('POST /v1/voice/warm: a call was opened, so the models load before its 
     expect((await r.press()).status).toBe(202);
     expect(r.did.sort()).toEqual(['reply', 'speech']);
     expect(r.logged).toEqual([]);
+  });
+
+  test.each([
+    ['de', 'de'],
+    ['ja', 'other'],
+    ['EN', 'other'],
+    [undefined, undefined],
+  ])('the language a page names (%s) is asked for: %s', async (language, told) => {
+    const r = rig({ language });
+    await r.press();
+    expect(r.asked).toEqual([told, told] as (string | undefined)[]);
   });
 
   test('is said to be a press before anything loads, so voice that was kept off may try again', async () => {

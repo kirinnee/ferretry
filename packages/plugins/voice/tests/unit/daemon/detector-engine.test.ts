@@ -113,6 +113,8 @@ class ThreadFake implements SpeechThread {
         return { id: 1, ok: true as const, kind: 'release' as const };
       case 'probe':
         return { id: 1, ok: true as const, kind: 'probe' as const, version: 'x' };
+      default:
+        throw new Error('not used here');
     }
   }
   async terminate() {
