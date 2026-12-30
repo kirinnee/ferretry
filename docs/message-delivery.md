@@ -52,6 +52,9 @@ this page, which is still how a message reaches the pane.
   a send of this session's OWN, typed by the daemon and never submitted, is not a person's: the deliverer has
   the send path finish it (`clearOwnDraft`) and goes on, or — when the Enter does not take — names it as the
   message's `waitBehind` ([below](#b144-a-ferret-idle-behind-its-own-unsent-message)).
+  Any other text in the box is somebody's to decide about, and until then every message waits. So the app shows it, under the oldest message
+  that waits for it, with **Send it** and **Clear it** (`GET /v1/ferrets/:ferretId/box` reads the text, `POST …/composer` acts, and only while
+  the box still holds exactly that text; both need `terminal.use`). A call says it in one sentence, since a spoken message that waits counts as sent.
   A ferret that has not started because the computer cannot take it yet (overloaded, low on memory or disk) waits in the
   **start line**, and its message keeps the reason `launching` — the send answer and the queue are unchanged. The true
   reason is its own small read, `GET /v1/ferrets/:ferretId/start-wait` (`{ "note": "…" }`, or `{}` when the ferret is not in

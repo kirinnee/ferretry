@@ -24,9 +24,9 @@ export interface OccupiedComposerNoticeProps {
 
 export function OccupiedComposerNotice({ draft, busy, failure, onResolve }: OccupiedComposerNoticeProps) {
   return (
-    <section aria-label="Unsent text in the agent’s box" className="fy-occupied-composer" data-occupied-composer="">
+    <section aria-label="Unsent text in the ferret’s box" className="fy-occupied-composer" data-occupied-composer="">
       <p className="fy-occupied-composer__ask">
-        The agent’s message box already has text that wasn’t sent. Yours is waiting until that’s dealt with.
+        The ferret’s message box already has text that wasn’t sent. Yours is waiting until that’s dealt with.
       </p>
       <p className="fy-occupied-composer__draft">“{draftQuote(draft)}”</p>
       {onResolve === undefined ? null : (
