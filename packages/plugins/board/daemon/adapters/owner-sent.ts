@@ -1,4 +1,4 @@
-import { readOwnerReply } from '@ferretry/core-asks/contract/v2';
+import { readOwnerReply, withoutOurParts } from '@ferretry/core-asks/contract/v2';
 import type { Sent } from '../lib/ask-first/owner-messages.ts';
 
 /** A message as the send ledger names it: who sent it, and by which door. */
@@ -26,7 +26,8 @@ const wordsOf = (words: string): string => BESIDE.exec(words)?.[1] ?? (FILLED_IN
 /** What the owner typed, without the ids and titles of the items in front of it. */
 const typedIn = (message: string): string => {
   const reply = readOwnerReply(message);
-  if (reply === undefined) return message;
+  // Not one reply (a turn of several messages joined): a ferret's question and choices are taken out wherever they stand, the rest stays.
+  if (reply === undefined) return withoutOurParts(message);
   return reply.parts
     .map(part => (part.kind === 'done' || part.act?.startsWith('sent,') === true ? wordsOf(part.words) : part.words))
     .join('\n');
