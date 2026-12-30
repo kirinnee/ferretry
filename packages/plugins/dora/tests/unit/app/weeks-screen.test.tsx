@@ -83,8 +83,8 @@ describe('the page of the last weeks', () => {
       'Last 7 days: 2 finished, half of them within 5 h',
     ]);
     expect(bars.map(bar => [...bar.children].map(each => each.textContent))).toEqual([
-      ['1', '1h', 'Nov 2'],
-      ['0', '–', 'Nov 9'],
+      ['1', '1h', 'Nov\n2'],
+      ['0', '–', 'Nov\n9'],
       ['2', '5h', 'Today'],
     ]);
     const share = (bar: Element | undefined) => (bar as HTMLElement).style.getPropertyValue('--share');

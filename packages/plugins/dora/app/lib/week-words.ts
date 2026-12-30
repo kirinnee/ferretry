@@ -8,8 +8,9 @@ const day = (at: string): string => new Date(at).toLocaleDateString('en-US', { m
 export const weekTitle = (week: Pick<Week, 'from' | 'to'>, back: number): string =>
   back === 0 ? 'Last 7 days' : `${day(week.from)} to ${day(week.to)}`;
 
-/** Under a bar: the day the week ended. */
-export const weekEnd = (week: Pick<Week, 'to'>, back: number): string => (back === 0 ? 'Today' : day(week.to));
+/** Under a bar: the day the week ended, the month over the day (a phone has 44 dots for it). */
+export const weekEnd = (week: Pick<Week, 'to'>, back: number): string =>
+  back === 0 ? 'Today' : day(week.to).replace(' ', '\n');
 
 /** Over a bar, where there is room for five letters: `45m`, `5h`, `1.2d`, `12d`. */
 export function shortLength(ms: number): string {
