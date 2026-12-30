@@ -146,7 +146,7 @@ describe('an OLD drop, with nothing written beside it', () => {
     // A lead ABOVE the caller dropped it: that one is asked, even by the ferret that holds the task.
     const above = { kind: 'ferret', ferret: 'lead' } as const;
     expect((await bring(dropped(ferretActor('lead')), ferret('child'), { row: above })).said).toBe(
-      '&F1 was dropped by lizzette, a lead above you: ask lizzette',
+      '&F1 was dropped by lead, a lead above you: ask lead',
     );
     expect((await bring(dropped(ferretActor('lead')), ferret('lead'), { row: above })).said).toBe('back');
   });
