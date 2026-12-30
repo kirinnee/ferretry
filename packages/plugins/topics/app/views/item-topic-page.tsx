@@ -17,6 +17,7 @@ import {
   useQuoteSource,
   useRouter,
 } from '../shell.ts';
+import { useQuoteTo } from '../lib/topic-quote-to.ts';
 
 export function createItemTopicPage(client: PluginClient) {
   const daemon = daemonOfClient(client);
@@ -24,9 +25,11 @@ export function createItemTopicPage(client: PluginClient) {
     const { navigate } = useRouter();
     const covers = useOverlayOwnChat() !== undefined;
     const shown = isItemTopicPageSlotProps(props) ? props.subject : undefined;
+    // Where the words go when no message box is in front: the chat in front, else the topic's own ferret.
+    const to = useQuoteTo(client, daemon, isItemTopicPageSlotProps(props) ? props.lead : undefined);
     // Words marked on this page are the topic's, not the item's it stands in.
     const quoted = useQuoteSource(
-      daemon === undefined || shown === undefined ? undefined : { daemon, token: topicReference(shown) },
+      daemon === undefined || shown === undefined ? undefined : { daemon, token: topicReference(shown), to },
     );
     if (!isItemTopicPageSlotProps(props)) return null;
     const { subject: topic, lead } = props;

@@ -42,6 +42,7 @@ import { useOpenAgendas } from '../hooks/use-open-agendas.ts';
 import { useTopic } from '../hooks/use-topic.ts';
 import { heldTabs, type TopicTabId, updatedAgo } from '../lib/topic-model.ts';
 import { pageAddress, readTabAddress, type TopicTabKey, tabAddress } from '../lib/topic-pages.ts';
+import { useQuoteTo } from '../lib/topic-quote-to.ts';
 import type { TopicRuntime } from '../lib/topic-runtime.ts';
 import {
   Button,
@@ -54,6 +55,7 @@ import {
   PanelSlot,
   pagePanelId,
   pageTabId,
+  type QuoteTo,
   useQuoteSource,
   type ShownText,
   ShownTextProvider,
@@ -106,6 +108,7 @@ function TopicFrame({
   id,
   state,
   shown,
+  to,
   onBack,
   children,
 }: {
@@ -114,11 +117,13 @@ function TopicFrame({
   readonly state?: string;
   /** What the page shows, for the words that explain its texts (read once for the page). */
   readonly shown?: ShownText;
+  /** The ferret words marked here go to when no message box is in front (see `useQuoteTo`); none: they are copied. */
+  readonly to?: QuoteTo | undefined;
   readonly onBack: (() => void) | undefined;
   readonly children: ReactNode;
 }) {
   const Box = onBack === undefined ? 'div' : 'main';
-  const quoted = useQuoteSource(daemon === undefined ? undefined : { daemon, token: topicReference(id) });
+  const quoted = useQuoteSource(daemon === undefined ? undefined : { daemon, token: topicReference(id), to });
   return (
     <div className="fy-topic-box" ref={quoted}>
       <Box className="fy-topic" data-state={state} data-topic={id}>
@@ -212,6 +217,7 @@ function ReadyTopic({
   readonly now: number | undefined;
 }) {
   const { client, daemon } = runtime;
+  const to = useQuoteTo(client, daemon, topic.lead);
   const base = useId();
   const tabs = useTopicTabs(daemon);
   // What only the board knows of the topic, as its health line says it; nothing until it has.
@@ -281,7 +287,7 @@ function ReadyTopic({
     return pageTabId(base, pageAddress(pageToOpen(group, inside ? openPage : read.get(group.name)).id));
   };
   return (
-    <TopicFrame daemon={daemon} id={id} onBack={onBack} shown={{ topic: id, stamp }} state={topic.state}>
+    <TopicFrame daemon={daemon} id={id} onBack={onBack} shown={{ topic: id, stamp }} state={topic.state} to={to}>
       <header className="fy-topic__head">
         <TitleLine onList={onList}>
           <div className="fy-topic__headline">

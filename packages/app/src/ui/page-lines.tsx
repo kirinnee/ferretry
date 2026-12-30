@@ -66,6 +66,7 @@ function Line({
       <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         <p className="m-0" data-page-line-words="">
           {machine === null ? null : `On ${machine}: `}
+          {line.before}
           <Whose line={line} />
           {line.says}
         </p>

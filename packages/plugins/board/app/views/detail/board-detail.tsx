@@ -6,13 +6,14 @@
  * The task is read through the board store (one source of truth with the Board).
  */
 
-import { useQuoteSource, useViewPlace } from '@ferretry/app';
+import { getForegroundPinScope, quoteToFirst, useAppHook, useQuoteSource, useViewPlace } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
+import { CONVERSATION_KEEP_WORDS_HOOK, CONVERSATION_PROVIDED_APP_HOOKS } from '@ferretry/plugin-conversation/contract';
 import { ArrowLeft } from 'lucide-react';
 import { Component, type ErrorInfo, type KeyboardEvent, type ReactNode, useEffect, useState } from 'react';
 import { formatTaskRef, parseTaskRef, type TaskId } from '../../../contract/index.ts';
 import { type BoardMachine, useBoardTask } from '../../hooks/use-board.ts';
-import type { FerretNames } from '../../lib/board-present.ts';
+import { type FerretNames, fallbackFerretName } from '../../lib/board-present.ts';
 import type { DaemonBoardStore } from '../../lib/board-store.ts';
 import { TaskReferences } from '../task-references.tsx';
 import { LeadsHere, type ShowItself } from './task-joined.tsx';
@@ -84,7 +85,18 @@ export function BoardDetail(props: BoardDetailProps) {
   // A joined task that is read by itself, on the page that was opened for `on`.
   const [aside, setAside] = useState<{ readonly on: string; readonly id: TaskId } | null>(null);
   const itself = aside?.on === taskId ? aside.id : undefined;
-  const quoted = useQuoteSource(ref.ok && daemon !== undefined ? { daemon, token: label } : undefined);
+  // Where words marked here go when no message box is in front: the chat this page was opened from, else the ferret that works the task,
+  // each only while the machine lists it by name (a ferret that is gone or archived has no box, and the quote is copied).
+  const [lead, setLead] = useState<string | undefined>(undefined);
+  const provided = useAppHook(daemon, CONVERSATION_KEEP_WORDS_HOOK);
+  const keeper = CONVERSATION_PROVIDED_APP_HOOKS[CONVERSATION_KEEP_WORDS_HOOK](provided) ? provided : undefined;
+  const listed = (id: string | undefined) =>
+    id === undefined
+      ? undefined
+      : { id, name: props.names(id) === fallbackFerretName(id) ? undefined : props.names(id) };
+  const opened = getForegroundPinScope();
+  const to = quoteToFirst([listed(opened?.daemonId === daemon ? opened?.ferretId : undefined), listed(lead)], keeper);
+  const quoted = useQuoteSource(ref.ok && daemon !== undefined ? { daemon, token: label, to } : undefined);
   return (
     <article
       aria-label={`Task ${label}`}
@@ -117,6 +129,7 @@ export function BoardDetail(props: BoardDetailProps) {
             {...props}
             id={itself ?? ref.value.id}
             itself={itself !== undefined}
+            onLead={setLead}
             onItself={id => setAside(id === null ? null : { on: taskId, id })}
           />
         </TaskErrorBoundary>
@@ -130,9 +143,15 @@ export function BoardDetail(props: BoardDetailProps) {
 }
 
 function LoadedTask(
-  props: BoardDetailProps & { readonly id: TaskId; readonly itself: boolean; readonly onItself: ShowItself },
+  props: BoardDetailProps & {
+    readonly id: TaskId;
+    readonly itself: boolean;
+    readonly onItself: ShowItself;
+    /** Told which ferret works the task shown (its assignee, else its owner): the page's quote goes there. */
+    readonly onLead: (ferret: string | undefined) => void;
+  },
 ): ReactNode {
-  const { store, machine, id, itself, onItself, onNavigate, onTitle } = props;
+  const { store, machine, id, itself, onItself, onLead, onNavigate, onTitle } = props;
   const state = useBoardTask(store, machine.connection, id);
   // Its number leads to the task it was joined into, unless the reader asked for this one.
   const end = itself ? undefined : state.task?.joinedInto?.id;
@@ -140,6 +159,10 @@ function LoadedTask(
   useEffect(() => {
     if (title !== undefined) onTitle?.(title);
   }, [title, onTitle]);
+  const lead = state.task?.assignee ?? state.task?.owner ?? undefined;
+  useEffect(() => {
+    onLead(lead);
+  }, [lead, onLead]);
   const label = formatTaskRef({ id });
   if (state.missing) {
     return (

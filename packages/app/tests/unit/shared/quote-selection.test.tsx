@@ -3,7 +3,14 @@ import type { ReactNode } from 'react';
 import { clearForegroundPinScope, setForegroundPinScope } from '../../../src/compose/ferret-scope.ts';
 import { registerComposerQuoteTarget } from '../../../src/compose/quote.ts';
 import { ownMarks } from '../../../src/shared/own-marks.ts';
-import { deliverQuote, QuoteSelection, QuoteSource } from '../../../src/shared/quote-selection.tsx';
+import {
+  deliverQuote,
+  type QuoteKeeper,
+  QuoteSelection,
+  QuoteSource,
+  type QuoteTo,
+  quoteToFirst,
+} from '../../../src/shared/quote-selection.tsx';
 import { forgetPageLines, pageLines } from '../../../src/ui/page-line-store.ts';
 import { interact, mount, must, pressKey } from '../../support/dom.ts';
 
@@ -297,6 +304,71 @@ describe('the Quote button', () => {
     await view.unmount();
   });
 
+  it('puts the words behind the ferret of the thing itself, never replaces and never sends, and says so with the ferret as the way there', async () => {
+    const kept: [string, string][] = [];
+    const to: QuoteTo = { ferret: 'willow', name: 'Willow', keep: words => void kept.push(['willow', words]) };
+    const view = await mount(
+      page(
+        <QuoteSource daemon="d1" to={to} token="&F101">
+          <p id="task">a dropped charge is money</p>
+        </QuoteSource>,
+      ),
+    );
+    await markAll('task');
+    expect(must(button(), 'the button').textContent).toBe('Quote to Willow');
+    expect(button()?.dataset.quoteButton).toBe('ferret');
+    await interact(async () => {
+      must(button(), 'the button').click();
+      await frame();
+    });
+    expect(kept).toEqual([['willow', '&F101\n> a dropped charge is money']]);
+    expect(copied).toEqual([]);
+    const [line] = pageLines.read();
+    expect([line?.before, line?.name, line?.says, line?.ferret, line?.stays]).toEqual([
+      'The quote is in ',
+      'Willow',
+      "'s message box.",
+      'willow',
+      true,
+    ]);
+    await view.unmount();
+  });
+
+  it('puts it in the box in front first when there is one, and a long name is cut only on the button', async () => {
+    openBox();
+    const kept: string[] = [];
+    const to: QuoteTo = { ferret: 'willow', name: 'Willow-the-long-named-one', keep: words => void kept.push(words) };
+    const view = await mount(
+      page(
+        <QuoteSource daemon="d1" to={to} token="&F101">
+          <p id="task">a dropped charge is money</p>
+        </QuoteSource>,
+      ),
+    );
+    await markAll('task');
+    expect(must(button(), 'the button').textContent).toBe('Quote');
+    await interact(async () => {
+      must(button(), 'the button').click();
+      await frame();
+    });
+    expect(draft).toContain('&F101\n> a dropped charge is money');
+    expect(kept).toEqual([]);
+    await view.unmount();
+    const none = await mount(
+      page(
+        <QuoteSource daemon="d1" to={to} token="&F101">
+          <p id="task">a dropped charge is money</p>
+        </QuoteSource>,
+      ),
+    );
+    for (const close of boxes) close();
+    boxes = [];
+    await markAll('task');
+    expect(button()?.textContent).toBe('Quote to Willow-the-long-named-one');
+    expect(button()?.querySelector('.truncate')?.textContent).toBe('Willow-the-long-named-one');
+    await none.unmount();
+  });
+
   it('says so when the browser does not allow the copy', async () => {
     const view = await mount(
       <>
@@ -400,5 +472,50 @@ describe('the Quote button', () => {
     await interact(() => must(button(), 'the button').dispatchEvent(down));
     expect(down.defaultPrevented).toBe(true);
     await view.unmount();
+  });
+});
+
+describe('the ferret a quote goes to', () => {
+  const kept: [string, string][] = [];
+  const keeper: QuoteKeeper = { keep: (ferret, words) => void kept.push([ferret, words]) };
+
+  it('is the first that the machine lists by name, the chat in front before the thing’s own', () => {
+    const to = quoteToFirst(
+      [
+        { id: 'front', name: 'Ana' },
+        { id: 'own', name: 'Bo' },
+      ],
+      keeper,
+    );
+    expect([to?.ferret, to?.name]).toEqual(['front', 'Ana']);
+    to?.keep('words');
+    expect(kept).toEqual([['front', 'words']]);
+  });
+
+  it('passes over a ferret the machine does not list (gone or archived), and a blank name', () => {
+    expect(
+      quoteToFirst(
+        [
+          { id: 'front', name: undefined },
+          { id: 'own', name: 'Bo' },
+        ],
+        keeper,
+      )?.ferret,
+    ).toBe('own');
+    expect(
+      quoteToFirst(
+        [
+          { id: 'front', name: '  ' },
+          { id: 'own', name: 'Bo' },
+        ],
+        keeper,
+      )?.ferret,
+    ).toBe('own');
+  });
+
+  it('is none for nobody listed, no id, or no Conversation on the machine: the quote is copied', () => {
+    expect(quoteToFirst([undefined, { id: 'own', name: undefined }, { id: '', name: 'X' }], keeper)).toBeUndefined();
+    expect(quoteToFirst([{ id: 'own', name: 'Bo' }], undefined)).toBeUndefined();
+    expect(quoteToFirst([], keeper)).toBeUndefined();
   });
 });

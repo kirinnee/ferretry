@@ -1,7 +1,9 @@
 /**
  * QUOTE, ON EVERY SURFACE (Kirin, 27 December 2026: "quote in composer should be allowed EVERYWHERE"). Mark words on a surface
  * and one small button stands at them; a press puts them, under the reference of the thing they were marked in (`^A12`, `#T12`,
- * `&F12`), into the message box in front of the reader. With no box in reach the button says "Copy quote" and copies the same text.
+ * `&F12`), into the message box in front of the reader. With no box in reach the button says "Quote to <name>" where the thing has a ferret
+ * of its own that is still there (the chat the page was opened from, else the lead of a task or the ferret of a topic), and puts the words behind
+ * what that ferret's message box holds; else "Copy quote", which copies the same text. Nothing is ever sent.
  *
  * ONE WAY FOR ALL. A surface says only WHAT it shows (`useQuoteSource` on its own element, or `<QuoteSource>` around a part); the
  * frame mounts the one `<QuoteSelection />` that listens, places the button and delivers. A surface inside a surface (a topic's page in
@@ -27,8 +29,48 @@ import { Button } from '../ui/primitives.tsx';
 import { AtMarkedWords, type MarkedPlace } from './at-marked-words.tsx';
 import { ownMarks } from './own-marks.ts';
 
+/** The ferret a thing has of its own, where the words go when no box is in front. Said by the surface from the machine's own data, never from the page's words. */
+export interface QuoteTo {
+  readonly ferret: string;
+  /** The ferret's own name, as the machine lists it. */
+  readonly name: string;
+  /** Puts words behind what the ferret's message box holds (Conversation's `keep-words`); never sends. */
+  readonly keep: (words: string) => void;
+}
+
+/** What Conversation's `keep-words` hook gives. */
+export interface QuoteKeeper {
+  readonly keep: (ferret: string, words: string) => void;
+}
+
+/** A ferret a quote could go to: its id, and the name the machine lists it by (`undefined`: not listed, so gone or archived and with no message box). */
+export interface QuoteCandidate {
+  readonly id: string;
+  readonly name: string | undefined;
+}
+
+/**
+ * The ferret a quote goes to, from the ferrets a thing may have, MOST WANTED FIRST (the chat the page was opened from, then the thing's own
+ * ferret): the first that the machine lists with a name. `undefined` when none is, or without the hook (Conversation is not there): the quote
+ * is then copied. The name is the machine's own, never read out of a page.
+ */
+export const quoteToFirst = (
+  candidates: readonly (QuoteCandidate | undefined)[],
+  keeper: QuoteKeeper | undefined,
+): QuoteTo | undefined => {
+  if (keeper === undefined) return undefined;
+  for (const candidate of candidates) {
+    const { id, name } = candidate ?? { id: '', name: undefined };
+    if (id !== '' && name !== undefined && name.trim() !== '')
+      return { ferret: id, name, keep: words => keeper.keep(id, words) };
+  }
+  return undefined;
+};
+
 /** What a surface shows, for a quote from it. */
 export interface QuoteSourceOf extends QuoteFrom {
+  /** The ferret of the thing itself: the quote goes to its message box when none is in front. Absent: the quote is copied. */
+  readonly to?: QuoteTo | undefined;
   /** The machine the thing is on: its reference means nothing on another one. */
   readonly daemon: string;
   /** Where IN the thing the marked words are (a file's lines): asked with the marks, and its answer stands in place of `token` and `note`. */
@@ -103,10 +145,10 @@ const readMarked = (): Marked | undefined => {
   if (source === undefined) return undefined;
   const text = selection.toString();
   if (sourcedQuote(text) === '') return undefined;
-  const { daemon, token, note, at } = source;
+  const { daemon, token, note, at, to } = source;
   return {
     text,
-    source: { daemon, ...(at?.(range) ?? { token, note }) },
+    source: { daemon, ...(to === undefined ? {} : { to }), ...(at?.(range) ?? { token, note }) },
     range: range.cloneRange(),
     clear: () => selection.removeAllRanges(),
   };
@@ -158,6 +200,16 @@ export const deliverQuote = (
           { kind: 'answer', says: ': the quote is in the message box.' },
         );
     });
+    return;
+  }
+  if (source.to !== undefined) {
+    const { ferret, name, keep } = source.to;
+    keep(sourcedQuote(text, source));
+    // The ferret's name is the way to its chat; the line stays until it is dismissed or another quote takes its place.
+    pageLines.say(
+      { ...about, ferret },
+      { kind: 'answer', before: 'The quote is in ', says: "'s message box.", name, stays: true },
+    );
     return;
   }
   void write(sourcedQuote(text, source)).then(
@@ -236,7 +288,7 @@ export function QuoteSelection({ write = browserClipboardWriter() }: { readonly 
     <AtMarkedWords layer={layer} range={marked.range}>
       <Button
         className="select-none shadow-popover"
-        data-quote-button={box === null ? 'copy' : 'box'}
+        data-quote-button={box !== null ? 'box' : source.to === undefined ? 'copy' : 'ferret'}
         icon={<MessageSquareQuote aria-hidden="true" size={14} />}
         onClick={press}
         // The press must not take the marks away from the words it is about.
@@ -250,8 +302,17 @@ export function QuoteSelection({ write = browserClipboardWriter() }: { readonly 
         size="sm"
         type="button"
       >
-        {box === null ? 'Copy quote' : 'Quote'}
+        {box !== null ? 'Quote' : source.to === undefined ? 'Copy quote' : <QuoteToName name={source.to.name} />}
       </Button>
     </AtMarkedWords>
+  );
+}
+
+/** "Quote to <name>", the name cut where the button has no more room (the line the page says has it whole). */
+function QuoteToName({ name }: { readonly name: string }) {
+  return (
+    <>
+      Quote to <span className="inline-block max-w-[12ch] truncate align-bottom">{name}</span>
+    </>
   );
 }

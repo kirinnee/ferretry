@@ -24,6 +24,8 @@ export interface PageLineWords {
   readonly kind: 'answer' | 'refused';
   /** The sentence. With a ferret it goes straight on after the name: ` was not stopped: …`, `: Pack mode is off.` */
   readonly says: string;
+  /** Words before the ferret's name (`The quote is in ` + name + `'s message box.`); the name stays the way to its chat. */
+  readonly before?: string | undefined;
   /** The ferret's name, when the caller holds it; else the one last read for this ferret. */
   readonly name?: string | undefined;
   /** What the daemon said beyond its sentence, folded away. */
