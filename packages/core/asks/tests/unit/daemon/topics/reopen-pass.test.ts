@@ -482,7 +482,8 @@ describe('asking back is no answer', () => {
       num(other.theirs),
     );
     await unheardAnswer(mine);
-    expect(await pass()).toBe(2);
+    // The two of this one, and the answer the other question's ferret did not hear.
+    expect(await pass()).toBe(3);
     expect(await stateOf(mine)).toBe('archived');
     const told = await handedOf('mara', theirs);
     expect(told).toHaveLength(2);
