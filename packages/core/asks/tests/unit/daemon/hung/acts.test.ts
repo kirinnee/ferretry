@@ -356,6 +356,23 @@ describe('one question for one plan: an item that is about the task has its yes,
     expect(await rig.service().leadsNow('board', 'board.spec:F404:v1', { ferret: JAY })).toBe(false);
     expect(await states(next)).toEqual([['F1', 1, 'ended']]);
   });
+  test('another ferret leads it in the very moment the owner answers: the answer stays on the item it was given on', async () => {
+    const host = await write([], linked('F1'));
+    const question = await ask('F1');
+    const store = rig.store();
+    const commit = store.commit.bind(store);
+    let answered = false;
+    store.commit = async mutation => {
+      if (!answered) {
+        answered = true;
+        await approve(question);
+      }
+      return await commit(mutation);
+    };
+    expect(await rig.service().leadsNow('board', 'board.spec:F1:v1', { ferret: 'f-jay' })).toBe(false);
+    expect(answered).toBe(true);
+    expect(await states(host)).toEqual([['F1', 1, 'ended']]);
+  });
   test('seen on an item only stays so under another lead', async () => {
     const question = await ask('F1', 1, WREN, undefined, { onItemOnly: true });
     await rig.service().leadsNow('board', 'board.spec:F1:v1', { ferret: 'f-jay' });
