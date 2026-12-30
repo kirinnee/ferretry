@@ -1,0 +1,93 @@
+/**
+ * THE END OF ONE FERRET'S ITEMS, over the message box of its chat, where "Answered: Monday" stands: what `deck-end.ts` says of it. The question about
+ * the skipped ones stays until he acts; what only tells goes by itself. While something of this ferret waits, a Request too, or while it is not known
+ * that nothing does, nothing is said.
+ */
+
+import { X } from 'lucide-react';
+import { useSyncExternalStore } from 'react';
+import type { AskRow } from '../../../contract/index.ts';
+import { useAskList } from '../../hooks/use-ask-list.ts';
+import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import { ferretRequestsQuery } from '../../lib/ask-find.ts';
+import type { AskList } from '../../lib/ask-store.ts';
+import { ferretLabel } from '../../lib/ferret-names.ts';
+import { ferretOrder } from '../../lib/ferret-order.ts';
+import { ferretPass } from '../../lib/ferret-pass.ts';
+import { inboxRows } from '../../lib/places.ts';
+import { Button } from '../../shell.ts';
+import { ferretEnd, REVIEW_FERRET, mayBeMore, putOffOf } from '../deck/deck-end.ts';
+import { PutOffLine } from '../deck/put-off-line.tsx';
+
+export function FerretEnd({
+  runtime,
+  ferret,
+  list,
+  onOpen,
+  onList,
+}: {
+  readonly runtime: AgendaRuntime;
+  readonly ferret: string;
+  /** This ferret's own list, as the number beside the message box counts it. */
+  readonly list: AskList;
+  readonly onOpen: (row: AskRow) => void;
+  /** Opens this ferret's list, where what he put off stands. */
+  readonly onList: (() => void) | undefined;
+}) {
+  const daemon = runtime.connection.daemonId;
+  const of = `${daemon}/${ferret}`;
+  const read = () => ferretPass.of(of);
+  const pass = useSyncExternalStore(ferretPass.subscribe, read, read);
+  const names = useSyncExternalStore(runtime.names.subscribe, runtime.names.getSnapshot, runtime.names.getSnapshot);
+  // Read at the end only: a Request of this ferret is no item, and "nothing more" would be wrong beside one.
+  const requests = useAskList(runtime, ferretRequestsQuery(ferret), { names: false, enabled: pass?.ended === true });
+  if (pass?.ended !== true) return null;
+  // Whatever the number counts, also an item another ferret raised about this one.
+  const needs = ferretOrder(inboxRows(list.rows, 'needs'), []);
+  const end = ferretEnd({
+    name: ferretLabel(names, ferret) ?? 'this ferret',
+    needs,
+    skipped: pass.skipped,
+    requests: requests.list.rows.filter(row => row.request !== undefined && row.state === 'open' && row.waiting === 'owner').length,
+    unknown: mayBeMore(list, requests.list),
+    putOff: putOffOf(inboxRows(list.rows, 'later')),
+  });
+  if (end === undefined) return null;
+  if (end.kind === 'skipped')
+    return (
+      <div className="fy-ferret-end" data-ferret-end="skipped" role="status">
+        <span>{end.title}</span>
+        <Button
+          data-ferret-end-again=""
+          onClick={() => {
+            const first = needs.find(row => pass.skipped.has(row.id));
+            ferretPass.again(of);
+            if (first !== undefined) onOpen(first);
+          }}
+          type="button"
+          variant="secondary"
+        >
+          {REVIEW_FERRET}
+        </Button>
+        <Button
+          aria-label="Put this away, they stay on your agenda"
+          data-ferret-end-away=""
+          onClick={() => ferretPass.away(of)}
+          type="button"
+          variant="quiet"
+        >
+          <X aria-hidden="true" size={16} />
+        </Button>
+      </div>
+    );
+  if (!pass.news) return null;
+  return (
+    <div className="fy-ferret-end" data-ferret-end={end.kind} role="status">
+      {end.putOff === undefined ? (
+        <span>{end.title}</span>
+      ) : (
+        <PutOffLine before={end.title} onShow={onList} putOff={end.putOff} />
+      )}
+    </div>
+  );
+}

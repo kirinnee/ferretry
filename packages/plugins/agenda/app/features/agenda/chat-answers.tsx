@@ -27,6 +27,7 @@ import { useFresh } from '../../hooks/use-fresh.ts';
 import { useGiveAnswer } from '../../hooks/use-give-answer.ts';
 import { forgetKept, peekKept } from '../../hooks/use-kept.ts';
 import { useMayAnswer } from '../../hooks/use-may-answer.ts';
+import { onwardTo } from '../../hooks/use-next-item.ts';
 import { takesWords } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { choiceSent, NOT_SURE, refusedLine } from '../../lib/answer-words.ts';
@@ -178,8 +179,8 @@ function Answers({
     id: row.id,
     subject: shown,
     roundEtag: ready?.state === 'open' ? ready.etag : undefined,
-    // The chat stays: there is nowhere to go on to.
-    leaving: () => undefined,
+    // The chat stays: there is nowhere to go on to, and this was the only one that waited.
+    leaving: () => onwardTo(undefined, () => ferretPass.end(`${daemon}/${ferret}`)),
     readAgain: () => {
       reload();
       setTurn(last => last + 1);

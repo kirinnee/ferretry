@@ -1,18 +1,20 @@
 /**
- * WHAT THE END OF THE DECK COUNTS (docs/agenda.md "Answer quickly"). Pure: nothing here reads or draws.
+ * WHAT THE END IS, for every view that comes to one: Answer quickly ({@link endCounts}), the chat of one ferret ({@link ferretEnd}) and the Inbox's own
+ * list (docs/agenda.md "Answer quickly"). Pure: nothing here reads or draws.
  *
  * SKIPPED  items skipped in this pass that are still open in the list now (answered or closed elsewhere drops out).
  * NEW      items open in the list that were not skipped in this pass and are not on their way out: the ones the deck did not open with,
  *          and the ones answered or put off here that the list dropped and holds again (a Later fell due, something reopened them).
  * TYPED    typed values and secrets: never in the deck, always in the list.
- * PUT OFF  a Later the machine took and no Undo took back. Not open; the end only says how many come back.
+ * PUT OFF  everything under Later, whenever it was put there, and a Later of this pass the list does not show yet. Not open, and not "empty" either.
  * ELSEWHERE what is open and the deck does not hold: the Requests (a list of their own), the rows of the other filter, and whatever a cut read
  *          may still hide. Never "empty" while one waits or while the read was cut.
- * EMPTY    skipped, new, typed and elsewhere are all 0 and the read was not cut. Never "empty" while one waits.
+ * EMPTY    skipped, new, typed, elsewhere and put off are all 0 and the read was not cut. Never "empty" while one waits.
  */
 
 import type { AskRow } from '../../../contract/index.ts';
 import type { AskList } from '../../lib/ask-store.ts';
+import { backAt } from '../../lib/later-times.ts';
 import { type InboxFilter, inboxRows } from '../../lib/places.ts';
 import { arrivals, isTyped } from './deck-order.ts';
 
@@ -48,6 +50,24 @@ export const elsewhereOf = (
   cut,
 });
 
+/** What is put off: how many, and when the first of them comes back (none while no row says so). */
+export interface PutOff {
+  readonly count: number;
+  readonly next: Date | undefined;
+}
+
+/** `waits`: what stands under Later in the lists. `sent`: put off a moment ago with its time, before the lists show it. */
+export const putOffOf = (
+  waits: readonly Pick<AskRow, 'id' | 'snoozedUntil'>[],
+  sent: ReadonlyMap<string, Date> = new Map(),
+): PutOff => {
+  const until = new Map<string, number>(waits.map(row => [row.id, Date.parse(row.snoozedUntil ?? '')]));
+  // The last word of this device is the newer one: a time changed a moment ago.
+  for (const [id, at] of sent) until.set(id, at.getTime());
+  const times = [...until.values()].filter(time => !Number.isNaN(time));
+  return { count: until.size, next: times.length === 0 ? undefined : new Date(Math.min(...times)) };
+};
+
 type Read = Pick<AskList, 'next' | 'held' | 'failed' | 'complete'>;
 
 /**
@@ -66,9 +86,10 @@ export interface EndCounts<Row extends Counted> {
   /** The rows that came after the deck opened, in the order the deck would take them. */
   readonly fresh: readonly Row[];
   readonly typed: number;
-  readonly putOff: number;
+  readonly putOff: PutOff;
   readonly elsewhere: Elsewhere;
-  readonly empty: boolean;
+  /** Nothing is open anywhere. With something put off that is not "empty". */
+  readonly allDone: boolean;
 }
 
 export const endCounts = <Row extends Counted>(input: {
@@ -80,7 +101,10 @@ export const endCounts = <Row extends Counted>(input: {
   readonly order: readonly Id[];
   readonly rows: readonly Row[];
   readonly skipped: ReadonlySet<string>;
-  readonly putOff: ReadonlySet<string>;
+  /** Put off in this deck, with the time each comes back. */
+  readonly putOff: ReadonlyMap<string, Date>;
+  /** Everything under Later in the lists. */
+  readonly later?: readonly Pick<AskRow, 'id' | 'snoozedUntil'>[] | undefined;
   readonly elsewhere?: Elsewhere;
 }): EndCounts<Row> => {
   const open = new Set<string>(input.rows.map(row => row.id));
@@ -89,13 +113,15 @@ export const endCounts = <Row extends Counted>(input: {
   const fresh = arrivals(known, input.rows);
   const typed = input.rows.filter(isTyped).length;
   const elsewhere = input.elsewhere ?? NOTHING_ELSEWHERE;
+  // One that came back meanwhile is open again, and counted there.
+  const putOff = putOffOf(input.later ?? [], new Map([...input.putOff].filter(([id]) => !input.back.has(id))));
   return {
     skipped,
     fresh,
     typed,
-    putOff: input.putOff.size,
+    putOff,
     elsewhere,
-    empty: skipped.length === 0 && fresh.length === 0 && typed === 0 && nothingOpen(elsewhere),
+    allDone: skipped.length === 0 && fresh.length === 0 && typed === 0 && nothingOpen(elsewhere),
   };
 };
 
@@ -124,5 +150,46 @@ export const elsewhereLine = (elsewhere: Elsewhere): string | null => {
   const more = elsewhere.cut ? 'There may be more in the list.' : null;
   return open === null ? more : more === null ? open : `${open} ${more}`;
 };
-export const comeBackLine = (count: number): string =>
-  count === 1 ? '1 comes back later.' : `${count} come back later.`;
+/** "3 are put off. The next comes back at 4:00 PM today." in this device's own time. */
+export const putOffLine = ({ count, next }: PutOff, now: Date): string => {
+  const said = count === 1 ? '1 is put off.' : `${count} are put off.`;
+  // Due already: it is on its way back, and a time that has gone by would be wrong.
+  if (next === undefined || next.getTime() <= now.getTime()) return said;
+  return `${said} ${count === 1 ? 'It' : 'The next'} comes back at ${backAt(next, now)}.`;
+};
+export const showPutOff = (count: number): string => (count === 1 ? 'Show it' : 'Show them');
+
+// ─── the end of one ferret's items ──────────────────────────────────────────────────────────────────────────────
+
+export const REVIEW_FERRET = 'Look again';
+export const nothingMore = (name: string): string => `Nothing more from ${name}.`;
+
+export interface FerretEndSaid {
+  readonly kind: 'skipped' | 'later' | 'nothing';
+  readonly title: string;
+  /** Said after the title when something of this ferret is put off. */
+  readonly putOff: PutOff | undefined;
+}
+
+/** What is said at the end of one ferret's items, always about this ferret; nothing while something of it waits or while that is not known. */
+export const ferretEnd = (input: {
+  readonly name: string;
+  /** Its items that need him, the skipped ones too. One a ferret works on is none. */
+  readonly needs: readonly Pick<AskRow, 'id'>[];
+  readonly skipped: ReadonlySet<string>;
+  /** Its open Requests. */
+  readonly requests: number;
+  /** A read is cut, failed, only held or not ended. */
+  readonly unknown: boolean;
+  readonly putOff: PutOff;
+}): FerretEndSaid | undefined => {
+  if (input.unknown || input.requests > 0 || input.needs.some(row => !input.skipped.has(row.id))) return undefined;
+  if (input.needs.length > 0)
+    return { kind: 'skipped', title: skippedQuestion(input.needs.length), putOff: undefined };
+  const later = input.putOff.count > 0;
+  return {
+    kind: later ? 'later' : 'nothing',
+    title: nothingMore(input.name),
+    putOff: later ? input.putOff : undefined,
+  };
+};

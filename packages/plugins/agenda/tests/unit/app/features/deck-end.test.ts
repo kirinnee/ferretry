@@ -2,14 +2,17 @@
 
 import { describe, expect, it } from 'bun:test';
 import {
-  comeBackLine,
   elsewhereLine,
   elsewhereOf,
   emptyLine,
   endCounts,
   type Elsewhere,
+  ferretEnd,
   mayBeMore,
   newLine,
+  putOffLine,
+  putOffOf,
+  showPutOff,
   skippedQuestion,
   typedLine,
 } from '../../../../app/features/deck/deck-end.ts';
@@ -25,7 +28,7 @@ const counts = (over: Partial<Parameters<typeof endCounts>[0]> = {}) =>
     order: [id('A1'), id('A2'), id('A3')],
     rows: [row(1), row(2), row(3)],
     skipped: none,
-    putOff: none,
+    putOff: new Map(),
     back: none,
     ...over,
   });
@@ -34,14 +37,14 @@ describe('what the end of the deck counts', () => {
   it('counts the skipped ones that are still open, in the order they were shown, and drops one that left', () => {
     const got = counts({ skipped: ids('A3', 'A1', 'A2'), rows: [row(1), row(3)] });
     expect(got.skipped.map(String)).toEqual(['A1', 'A3']);
-    expect(got.empty).toBe(false);
+    expect(got.allDone).toBe(false);
   });
 
-  it('is empty only when nothing is skipped, new or typed: every one of the three keeps it from being empty', () => {
-    expect(counts().empty).toBe(true);
-    expect(counts({ skipped: ids('A2') }).empty).toBe(false);
-    expect(counts({ rows: [row(1), row(4)] }).empty).toBe(false);
-    expect(counts({ rows: [row(1), row(4, { type: 'input' })] }).empty).toBe(false);
+  it('is all done only when nothing is skipped, new or typed: every one of the three keeps it from being empty', () => {
+    expect(counts().allDone).toBe(true);
+    expect(counts({ skipped: ids('A2') }).allDone).toBe(false);
+    expect(counts({ rows: [row(1), row(4)] }).allDone).toBe(false);
+    expect(counts({ rows: [row(1), row(4, { type: 'input' })] }).allDone).toBe(false);
   });
 
   it('counts an item that came in after the deck opened as new, a typed value as typed, never in the deck', () => {
@@ -52,14 +55,41 @@ describe('what the end of the deck counts', () => {
 
   it('counts an item that was handled here, left the list and stands in it again as new; one only on its way out is not', () => {
     expect(counts({ back: ids('A2') }).fresh.map(each => String(each.id))).toEqual(['A2']);
-    expect(counts({ back: ids('A2') }).empty).toBe(false);
+    expect(counts({ back: ids('A2') }).allDone).toBe(false);
     expect(counts().fresh).toEqual([]);
   });
 
-  it('does not count a put-off item as open: the line only says how many come back', () => {
-    const got = counts({ putOff: ids('A1', 'A2'), rows: [] });
-    expect(got.putOff).toBe(2);
-    expect(got.empty).toBe(true);
+  it('counts everything that is put off, not only what this pass put off, each once, and what came back not at all', () => {
+    const got = counts({
+      putOff: new Map([
+        ['A1', new Date('2026-12-30T20:00:00Z')],
+        ['A2', new Date('2026-12-30T19:00:00Z')],
+        ['A3', new Date('2026-12-30T17:00:00Z')],
+      ]),
+      later: [
+        row(1, { waiting: 'snoozed', snoozedUntil: '2026-12-30T18:00:00.000Z' }),
+        row(8, { waiting: 'snoozed', snoozedUntil: '2026-12-31T18:00:00.000Z' }),
+      ],
+      back: ids('A3'),
+      rows: [],
+    });
+    // A1 was put off anew a moment ago: its new time counts, not the one the list still says.
+    expect(got.putOff).toEqual({ count: 3, next: new Date('2026-12-30T19:00:00Z') });
+    expect(got.allDone).toBe(true);
+  });
+
+  it('says how many are put off and when the first comes back, and no time that is not known or has gone by', () => {
+    const now = new Date(2026, 11, 30, 9, 0);
+    const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 0);
+    expect(putOffLine({ count: 1, next: at(30, 16) }, now)).toBe('1 is put off. It comes back at 4:00 PM today.');
+    expect(putOffLine({ count: 3, next: at(31, 9) }, now)).toBe(
+      '3 are put off. The next comes back at 9:00 AM tomorrow.',
+    );
+    expect(putOffLine({ count: 2, next: undefined }, now)).toBe('2 are put off.');
+    expect(putOffLine({ count: 2, next: at(30, 8) }, now)).toBe('2 are put off.');
+    expect(putOffOf([row(1, { waiting: 'snoozed' })])).toEqual({ count: 1, next: undefined });
+    expect(putOffOf([])).toEqual({ count: 0, next: undefined });
+    expect([showPutOff(1), showPutOff(2)]).toEqual(['Show it', 'Show them']);
   });
 
   it('says it in plain words, one and many', () => {
@@ -70,8 +100,6 @@ describe('what the end of the deck counts', () => {
     expect(newLine(2)).toBe('2 new items came in while you sorted.');
     expect(typedLine(1)).toBe('1 item wants a typed value. It is in the list.');
     expect(typedLine(2)).toBe('2 items want a typed value. They are in the list.');
-    expect(comeBackLine(1)).toBe('1 comes back later.');
-    expect(comeBackLine(4)).toBe('4 come back later.');
   });
 });
 
@@ -80,15 +108,15 @@ describe('what is open outside the deck', () => {
   const request = (n: number, over: Partial<AskRow> = {}) => row(n, { type: 'input', request: 'own', ...over });
 
   it('is never empty while a Request, a row of the other filter or a cut read waits', () => {
-    expect(counts({ rows: [], skipped: ids() }).empty).toBe(true);
+    expect(counts({ rows: [], skipped: ids() }).allDone).toBe(true);
     for (const elsewhere of [
       { ...none, requests: 1 },
       { ...none, updates: 2 },
       { ...none, needs: 1 },
       { ...none, cut: true },
     ])
-      expect(counts({ rows: [], elsewhere }).empty, JSON.stringify(elsewhere)).toBe(false);
-    expect(counts({ rows: [], elsewhere: none }).empty).toBe(true);
+      expect(counts({ rows: [], elsewhere }).allDone, JSON.stringify(elsewhere)).toBe(false);
+    expect(counts({ rows: [], elsewhere: none }).allDone).toBe(true);
   });
 
   it('counts the updates under the questions and the questions under the updates, and the open Requests', () => {
@@ -112,6 +140,39 @@ describe('what is open outside the deck', () => {
     expect(elsewhereLine({ ...none, updates: 1, cut: true })).toBe(
       'Still open: 1 update. There may be more in the list.',
     );
+  });
+});
+
+describe('the end of one ferret’s items', () => {
+  const end = (over: Partial<Parameters<typeof ferretEnd>[0]> = {}) =>
+    ferretEnd({
+      name: 'Nova',
+      needs: [],
+      skipped: ids(),
+      requests: 0,
+      unknown: false,
+      putOff: { count: 0, next: undefined },
+      ...over,
+    });
+  const putOff = { count: 2, next: undefined };
+
+  it('is about this ferret: nothing more, with what is put off beside it', () => {
+    expect(end()).toEqual({ kind: 'nothing', title: 'Nothing more from Nova.', putOff: undefined });
+    expect(end({ putOff })).toEqual({ kind: 'later', title: 'Nothing more from Nova.', putOff });
+  });
+
+  it('asks first about the skipped ones that are still open', () => {
+    expect(end({ needs: [row(1), row(2)], skipped: ids('A1', 'A2', 'A3'), putOff })).toEqual({
+      kind: 'skipped',
+      title: 'You skipped 2. Look at them again?',
+      putOff: undefined,
+    });
+  });
+
+  it('is no end while one waits, a Request too, and while that is not known', () => {
+    expect(end({ needs: [row(1), row(2)], skipped: ids('A1') })).toBeUndefined();
+    expect(end({ requests: 1 })).toBeUndefined();
+    expect(end({ unknown: true })).toBeUndefined();
   });
 });
 
