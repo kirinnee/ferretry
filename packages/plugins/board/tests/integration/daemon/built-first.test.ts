@@ -191,6 +191,19 @@ const pressed = (choice = 'build-it', text?: string) => {
 
 const WISH = 'On the small cards, show the time first.';
 
+/** The lead has ended on its own (it said done) before the Board could send it back: the one case in which the owner is told. */
+const endsByItself = (w: Awaited<ReturnType<typeof world>>): void => {
+  w.ferrets.add({
+    ...{ id: LEAD, name: 'nova', folder: FOLDER, runtime: 'haiku-one' as never },
+    state: 'stopped' as const,
+    cause: { kind: 'completed' } as never,
+  });
+  w.ferrets.setCauses(LEAD, {
+    kind: 'read',
+    causes: [{ at: '2026-11-06T08:00:00.000Z', act: 'stop', actor: { kind: 'ferret', id: 'f1' }, bootId: 'b1' }],
+  } as never);
+};
+
 describe('a lead that builds before its task is at work', () => {
   test('the run’s own case: New, code in 24 seconds, no word of a plan — one message with the steps', async () => {
     const w = await world({ stage: 'triage', triage: triage() });
@@ -266,14 +279,14 @@ describe('a lead that builds before its task is at work', () => {
       (_message: string, id: string, time: number) =>
         queuedMessageInstruction(`/state/channel/queued-board-built-first-${id}-before-${String(time)}.md`),
     ],
-  ])('our message handed over %s and only answered: the next message, then the item', async (_name, handed) => {
+  ])('our message handed over %s and only answered: the next message, then nothing more', async (_name, handed) => {
     const w = await world();
     await w.turn(WISH, [edit('src/card.ts')]);
     await w.turn(handed((await w.read())[0] ?? '', w.id, 1), []);
     expect(await w.read()).toHaveLength(2);
     await w.turn(handed((await w.read())[1] ?? '', w.id, 2), []);
     expect(await w.read()).toHaveLength(2);
-    expect(w.items()).toHaveLength(1);
+    expect(w.items()).toHaveLength(0);
     await w.host.stop();
   });
 
@@ -288,7 +301,7 @@ describe('a lead that builds before its task is at work', () => {
     await w.host.stop();
   });
 
-  test('two messages and nothing done, then ONE item for the owner, and never a third message', async () => {
+  test('two messages and nothing done, then silence: the lead decides, no item for the owner, never a third message', async () => {
     const w = await world();
     await w.turn(WISH, [edit('src/card.ts')]);
     await w.turn((await w.read())[0] ?? '', []);
@@ -296,16 +309,11 @@ describe('a lead that builds before its task is at work', () => {
     expect(w.items()).toHaveLength(0);
     await w.turn((await w.read())[1] ?? '', []);
     await w.turn('and make it blue', [edit('src/card.ts')]);
+    await w.turn('go on', [edit('src/card.ts')]);
     expect(await w.read()).toHaveLength(2);
-    expect(w.items()).toHaveLength(1);
-    const [item] = w.items();
-    expect(JSON.stringify(item)).toContain('nova built something with no plan you said yes to.');
-
-    await w.press('review');
-    const told = (await w.read()).slice(2);
-    expect(told).toHaveLength(1);
-    expect(told[0]).not.toMatch(/\bloops?\b|\brounds?\b|somebody else/iu);
-    expect(told[0]).toContain('fy task spec --template make');
+    expect(w.items()).toHaveLength(0);
+    await w.jobs.get('board-sweep')?.run(new AbortController().signal);
+    expect(w.items()).toHaveLength(0);
     await w.host.stop();
   });
 
@@ -335,11 +343,10 @@ describe('a lead that builds before its task is at work', () => {
     await w.host.stop();
   });
 
-  test('Leave it: nothing moves, the task says so, and nobody is asked again', async () => {
+  test('Leave it on an item raised for an ended lead: nothing moves, the task says so, and nobody is asked again', async () => {
     const w = await world();
+    endsByItself(w);
     await w.turn(WISH, [edit('src/card.ts')]);
-    await w.turn('go on', [edit('src/card.ts')]);
-    await w.turn('go on', [edit('src/card.ts')]);
     await w.press('leave-open');
     await w.turn('go on', [edit('src/card.ts')]);
     expect(w.items()).toHaveLength(1);
@@ -349,9 +356,21 @@ describe('a lead that builds before its task is at work', () => {
     await w.host.stop();
   });
 
-  test('the item closes itself once a plan is there', async () => {
+  test('an item of an ended lead stays while it is stopped, closes when its lead runs again, and closes once a plan is there', async () => {
+    const running = await world();
+    endsByItself(running);
+    await running.turn(WISH, [edit('src/card.ts')]);
+    expect(running.items()[0]?.state).toBe('open');
+    await running.jobs.get('board-sweep')?.run(new AbortController().signal);
+    expect(running.items()[0]?.state).toBe('open');
+    running.ferrets.setState(LEAD, 'idle');
+    await running.jobs.get('board-sweep')?.run(new AbortController().signal);
+    expect(running.items()[0]?.state).not.toBe('open');
+    await running.host.stop();
+
     const w = await world();
-    for (let turn = 0; turn < 3; turn += 1) await w.turn('go on', [edit('src/card.ts')]);
+    endsByItself(w);
+    await w.turn(WISH, [edit('src/card.ts')]);
     expect(w.items()[0]?.state).toBe('open');
     await w.jobs.get('board-sweep')?.run(new AbortController().signal);
     expect(w.items()[0]?.state).toBe('open');

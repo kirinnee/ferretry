@@ -409,7 +409,7 @@ describe('the ferret hears it first, and the owner gets one plain notice only af
     should(world.raised).eql([]);
     should(world.heardFirst).have.length(1);
     should(world.heardFirst[0]).containEql('no item of yours tells the owner');
-    should(world.heardFirst[0]).containEql('If none does in 10 minutes, the Board sends him one plain notice.');
+    should(world.heardFirst[0]).containEql('If none does in 10 minutes, the Board sends the owner one plain notice.');
     await service.tidy();
     await service.tidy();
     should(world.heardFirst).have.length(1);

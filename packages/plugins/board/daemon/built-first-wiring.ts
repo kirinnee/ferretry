@@ -88,7 +88,7 @@ export interface BuiltFirstNeeds {
   /** What the statuses that move by themselves need of the board (`work-begins.ts`, `work-ends.ts`): what a task waits on, and their two writes. */
   readonly moves: Pick<WorkBeginsPorts, 'begin'> & Pick<WorkEndsPorts, 'waiting' | 'write'>;
   /** Whether the ferret was stopped, so the words were not delivered: `'stopped'`. */
-  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<'stopped' | undefined>;
+  readonly tell: (ferret: string, text: string, key: string, about?: AlertAbout) => Promise<'stopped' | undefined>;
   readonly deaf?: ResultNeeds['deaf'];
   readonly warn: (message: string) => void;
 }
