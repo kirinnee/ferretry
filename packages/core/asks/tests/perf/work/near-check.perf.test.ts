@@ -3,9 +3,7 @@ import { callProblems, describeCalls } from '@ferretry/std/testing/gaps';
 import { nearItems, nearRefusal } from '../../../daemon/lib/near.ts';
 import { topicRoutes } from '../../../daemon/lib/routes/topic-routes.ts';
 import type { TopicsContext } from '../../../daemon/lib/topics/context.ts';
-import { neighbourTopics } from '../../../daemon/lib/topics/neighbours.ts';
 import { ownOpen } from '../../../daemon/lib/topics/own-open.ts';
-import { othersTopics } from '../../../daemon/lib/topics/topic-writes.ts';
 import { TopicsService } from '../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../support/daemon/asks-db-rig.ts';
 import { agentIn, jsonBody, routeDispatcher } from '../../unit/daemon/routes/support.ts';
@@ -101,10 +99,6 @@ const looks: readonly (readonly [string, () => Promise<number>])[] = [
   ['a new topic', async () => refusal(await topics.nearTopics(LEAD), undefined)],
   ['a new item on a topic', async () => refusal(await topics.nearOpen(LEAD, topic as never), topic)],
   ['a new item on no topic', async () => refusal(await topics.nearOpen(LEAD, undefined), undefined)],
-  [
-    'the line that names the others',
-    async () => (await neighbourTopics(ctx, LEAD, await othersTopics(ctx, LEAD))).count,
-  ],
   [
     'the list of what it asks already',
     async () => {

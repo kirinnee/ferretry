@@ -131,17 +131,11 @@ describe('a second one for the same thing is told once, and made with its reason
 });
 
 describe('what other ferrets of the project have open', () => {
-  it('stands on one line near the top of the page, for the ferrets of that project alone', async () => {
+  it('is named on no page of a ferret: its agenda is its own', async () => {
     const shop = await file('shop.yaml', topicFile('Second shop', 'Where does it open?'));
-    const id = idIn(await ran('fx-amber', 'topic', 'new', '--file', shop), 'T');
-    const page = (await ran('fx-birch', 'agenda', 'all')).split('\n');
-    const at = page.indexOf(
-      `Other ferrets have 1 open topic here (titles only; your item may go on one that fits): ${id} «Second shop» (all: fy topic ls)`,
-    );
-    expect(at).toBeGreaterThan(0);
-    // The page is often read by its first lines alone.
-    expect(at).toBeLessThan(12);
-    for (const who of ['fx-amber', 'fx-cedar']) expect(await ran(who, 'agenda', 'all')).not.toContain('Other ferrets');
+    idIn(await ran('fx-amber', 'topic', 'new', '--file', shop), 'T');
+    expect(await ran('fx-amber', 'agenda', 'all')).toContain('Second shop');
+    for (const who of ['fx-birch', 'fx-cedar']) expect(await ran(who, 'agenda', 'all')).not.toContain('Second shop');
   });
 });
 
