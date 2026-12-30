@@ -1002,6 +1002,7 @@ describe('what is typed in the chat’s box', () => {
   it('is told once for a list that says the same again: the box is not drawn over and over', async () => {
     const { world, told, type, settle } = await over({ draft: '' }, [agenda(1), agenda(2)]);
     await type('both');
+    await settle();
     const before = told.length;
     world.list(agenda(1), agenda(2));
     await settle();
