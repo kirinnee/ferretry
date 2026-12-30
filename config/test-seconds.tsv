@@ -6528,6 +6528,7 @@ int	1.1	packages/app/tests/integration/zod-first-entry.visual.test.ts
 int	5.6	packages/cli/tests/integration/agenda-real-daemon-answers.test.ts
 int	4.2	packages/cli/tests/integration/agenda-real-daemon-items.test.ts
 int	4.1	packages/cli/tests/integration/agenda-real-daemon.test.ts
+int	12.0	packages/cli/tests/integration/agenda-rules-real-daemon.test.ts
 int	8.6	packages/cli/tests/integration/agenda-targets-real-daemon.test.ts
 int	1.1	packages/cli/tests/integration/agent-tools/session-credential-gateway.test.ts
 int	9.5	packages/cli/tests/integration/ask-buzz-real-daemon.test.ts
