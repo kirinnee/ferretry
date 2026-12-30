@@ -76,7 +76,6 @@ describe('a ferret asks for what a project uses', () => {
       key: 'defaults › runtime',
       name: 'AI login (runtime) of its ferrets',
       to: 'fern-main',
-      toHolds: undefined,
       fromHolds: 'the machine’s default runtime',
     });
     // The number is nowhere a person reads.
@@ -149,8 +148,7 @@ describe('a ferret asks for what a project uses', () => {
     await w.set([RUNTIME, ACCOUNTS_ASK('acorn-bot', 'birch-team')]);
     const { id, etag } = await w.one();
     state.refs = ['a3'];
-    const answer = await w.answer({ id, etag, answer: 'yes' });
-    expect(answer.status).toBe(409);
+    expect(await refusal(async () => await w.answer({ id, etag, answer: 'yes' }))).toMatchObject({ status: 409 });
     expect(state.writes).toEqual([]);
     expect(await w.read(FILE)).toBeUndefined();
     w.stop();
@@ -162,7 +160,7 @@ describe('a ferret asks for what a project uses', () => {
     await w.set([ACCOUNTS_ASK('birch-team')]);
     const { id, etag } = await w.one();
     state.meaning = { ...state.meaning, a2: 'x-gone', a3: 'birch-team' };
-    expect((await w.answer({ id, etag, answer: 'yes' })).status).toBe(409);
+    expect(await refusal(async () => await w.answer({ id, etag, answer: 'yes' }))).toMatchObject({ status: 409 });
     expect(state.writes).toEqual([]);
     expect(state.refs).toEqual(['a1']);
     w.stop();
@@ -174,10 +172,10 @@ describe('a ferret asks for what a project uses', () => {
     await w.set([RUNTIME, ACCOUNTS_ASK('birch-team')]);
     state.fail = 'the Git accounts changed since they were shown';
     const { id, etag } = await w.one();
-    const answer = await w.answer({ id, etag, answer: 'yes' });
+    const answer = await refusal(async () => await w.answer({ id, etag, answer: 'yes' }));
     expect(answer.status).toBe(409);
-    expect(answer.body).toContain('the settings are changed');
-    expect(answer.body).toContain('the Git accounts are NOT');
+    expect(answer.message).toContain('the settings are changed');
+    expect(answer.message).toContain('the Git accounts are NOT');
     expect(await w.read(FILE)).toContain('fern-main');
     expect(state.refs).toEqual(['a1']);
     await tick();

@@ -374,7 +374,7 @@ export async function prepareSettings(
     const common = {
       target,
       path,
-      title: safeSentence(named ?? '') || settingsFileTitle(path),
+      title: named === undefined ? settingsFileTitle(path) : safeSentence(named),
       ...(kept === undefined ? {} : { outside: kept.outside }),
       ...(note === undefined ? {} : { note }),
       isNew: !file.exists,

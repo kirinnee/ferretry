@@ -944,23 +944,26 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
         });
     if (left.length > 0 || listFailed !== undefined) {
       // One yes, two writes, and the second did not go in: each half is said as it stands now.
-      const stands = [
-        done.length > 0 ? `Changed: ${done.join(', ')}.` : '',
-        left.length > 0 ? `Not changed: ${left.join(', ')}, because it moved at that moment.` : '',
+      const failedList =
         listFailed === undefined
           ? ''
-          : `${listFailed.file.title}: the settings are changed${listFailed.file.writes ? '' : ' (none was to change)'}, the Git accounts are NOT and stand as they were: ${listFailed.sentence}.`,
-      ]
-        .filter(part => part !== '')
-        .join(' ');
+          : ` ${listFailed.file.title}: the settings are changed${listFailed.file.writes ? '' : ' (none was to change)'}, the Git accounts are NOT and stand as they were: ${listFailed.sentence}.`;
+      const notChanged = left.length > 0 ? ` Not changed: ${left.join(', ')}, because it moved at that moment.` : '';
+      const changedNow = done.length > 0 ? `Changed: ${done.join(', ')}.` : '';
       await leave(
         row,
-        stands,
-        `The owner allowed your ask, but only a part could be written. ${stands} Ask again for the rest if you still need it.`,
+        `${changedNow}${notChanged}${failedList}`.trim(),
+        `The owner allowed your ask, but only a part could be written. ${changedNow}${notChanged}${failedList} Ask again for that part if you still need it.`,
       );
       sources.changed(openCount());
       await tellOwed();
-      return refuse(409, stands, 'config_conflict');
+      return refuse(
+        409,
+        listFailed === undefined
+          ? `Only ${done.join(', ')} is changed; ${left.join(', ')} moved at that moment and is as it was.`
+          : `${changedNow}${notChanged}${failedList}`.trim(),
+        'config_conflict',
+      );
     }
     await leave(
       row,

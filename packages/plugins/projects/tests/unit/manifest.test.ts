@@ -87,6 +87,7 @@ describe('projects launch roots', () => {
       ['ferret.started', undefined],
       ['start.decide', undefined],
       ['reference.catalog', '+'],
+      ['config.ask-title', 'projects'],
     ]);
   });
 });
