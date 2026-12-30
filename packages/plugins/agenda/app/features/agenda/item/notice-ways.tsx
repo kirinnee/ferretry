@@ -14,12 +14,27 @@ const WAYS: Readonly<Record<WayPage, { readonly words: string; readonly to: (dae
   warden: { words: 'Open Settings › Warden', to: daemon => daemonSettingsHref(daemon, 'warden') },
 };
 
-export function NoticeWays({ daemon, pages }: { readonly daemon: string; readonly pages: readonly WayPage[] }) {
+export function NoticeWays({
+  daemon,
+  pages,
+  onFollow,
+}: {
+  readonly daemon: string;
+  readonly pages: readonly WayPage[];
+  /** Called on a plain press, before the app steps to the page (the Requests window puts itself off so the page stays in sight). */
+  readonly onFollow?: (() => void) | undefined;
+}) {
   if (pages.length === 0) return null;
   return (
     <p className="fy-notice-ways" data-notice-ways="">
       {pages.map(page => (
-        <RouteLink className="kt-btn fy-notice-ways__link" data-notice-way={page} key={page} to={WAYS[page].to(daemon)}>
+        <RouteLink
+          className="kt-btn fy-notice-ways__link"
+          data-notice-way={page}
+          key={page}
+          onClick={onFollow}
+          to={WAYS[page].to(daemon)}
+        >
           {WAYS[page].words}
         </RouteLink>
       ))}
