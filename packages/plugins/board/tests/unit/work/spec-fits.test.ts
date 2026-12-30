@@ -176,9 +176,12 @@ describe('a make plan and the open work', () => {
       await world.spec.approve(F1, {}, { kind: 'owner' });
       should(world.store.cards.get(F1)?.work.spec?.approved?.via).equal('owner');
 
-      const own = await written({ owner: 'lead', assignee: 'lead' });
-      await own.spec.approve(F1, {}, LEAD);
-      should(own.store.cards.get(F1)?.work.spec?.approved?.via).equal('lead');
+      // Its own: one it made, and one the owner made and gave to it.
+      for (const owner of ['lead', 'device:phone']) {
+        const own = await written({ owner, assignee: 'lead' });
+        await own.spec.approve(F1, {}, LEAD);
+        should(own.store.cards.get(F1)?.work.spec?.approved?.via).equal('lead');
+      }
     }
     // One that is finished meanwhile is nobody's to agree about.
     const ended = workWorld([atSpec(record), other('F3', {}, theirs)], { helpers: DIRECTORY, ...NOT_SAID });
