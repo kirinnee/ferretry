@@ -749,6 +749,33 @@ describe('moving a ferret before its login is cut off', () => {
         }
     });
 
+    it('should leave the wait for its jobs as it began when a look at work sees none of them and the move is refused', async () => {
+      const job = { pid: 9, command: 'bun run dev' };
+      const seen = { jobs: [job] as Parts['jobs'] };
+      const r = rig({
+        source: 100,
+        refusal: () => helper('refused'),
+        get jobs() {
+          return seen.jobs;
+        },
+      });
+      const atLimit = view('s1', 'your-turn', 'auto', 'rate_limited');
+      await r.sweep([atLimit]);
+      const wait = r.ledger().sessions.s1?.asked;
+      expect(wait).toMatchObject({ at: new Date(NOW).toISOString(), from: 'claude-a-wrapper' });
+      // A message is tried on the full login: the ferret is at work, and its job is not named just now.
+      seen.jobs = [];
+      expect(await r.atBreak('s1', NOW + 15_000)).toMatchObject({ moved: false });
+      expect([r.tries(), r.ledger().sessions.s1?.asked]).toEqual([1, wait]);
+      // Seen again at rest: the same wait goes on. Ended at rest: the wait is over.
+      seen.jobs = [job];
+      await r.sweep([atLimit], config(), NOW + 30_000);
+      expect(r.ledger().sessions.s1?.asked?.at).toBe(wait?.at);
+      seen.jobs = [];
+      await r.sweep([atLimit], config(), NOW + 45_000);
+      expect(r.ledger().sessions.s1?.asked).toBeUndefined();
+    });
+
     it('should be told to nobody when it is refused for good, tried again an hour later at the earliest, and speak at the limit at once', async () => {
       const r = rig({
         source: 98,
