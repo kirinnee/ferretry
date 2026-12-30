@@ -48,7 +48,7 @@ function jobsWaitAfter(
 ): AutoMoveSessionMemory['asked'] {
   if (asked === undefined || asked.from !== (subject?.agent ?? login)) return undefined;
   const { away, ...wait } = asked;
-  if (subject === undefined || subject.near !== undefined) {
+  if (subject === undefined || (subject.near !== undefined && asked.reset !== undefined)) {
     const since = away ?? nowMs;
     const goesOn = asked.reset !== undefined && nowMs < asked.reset && nowMs - since < WORKED_THROUGH_MS;
     return goesOn ? { ...wait, away: since } : undefined;
