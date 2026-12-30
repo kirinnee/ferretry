@@ -331,8 +331,6 @@ export const roundWork = (world: { readonly rounds: RoundOutcomeService }) => {
   return {
     roundPassed: async (task: TaskId, pass: Parameters<RoundOutcomeService['passed']>[1]) =>
       await settle(async () => await world.rounds.passed(task, pass)),
-    roundTripped: async (task: TaskId, trip: Parameters<RoundOutcomeService['tripped']>[1]) =>
-      await settle(async () => await world.rounds.tripped(task, trip)),
     roundsRunning: async (tasks: readonly TaskId[]) => await world.rounds.running(tasks),
   };
 };

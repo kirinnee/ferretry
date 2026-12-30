@@ -180,9 +180,9 @@ describe('the runner on rows that are not what it wrote', () => {
     expect((await r.run())?.state).toBe('stopped');
   });
 
-  test('a pass the Board could not move is said, with the reason, and code reading is listed as unverified', async () => {
+  test('a pass the Board does not count is said, with the reason, and code reading is listed as unverified', async () => {
     const r = await rig();
-    r.fakes.moveResult = { moved: false, reason: 'the Board refused: its deadline has passed' };
+    r.fakes.passResult = { refused: 'F12 holds a newer spec' };
     r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
     const reviewer = await toReviewing(r);
     await review(r, reviewer, 1, HEAD_A, 'ready', [
@@ -192,7 +192,7 @@ describe('the runner on rows that are not what it wrote', () => {
     r.fakes.end(r.fakes.ferretOf(1, 'verify-fnd-1')); // and ends with no proof: the finding stays a note
     await r.ticks(3);
     const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
-    expect(told?.message).toContain('NOT built (the Board refused: its deadline has passed): move it yourself');
+    expect(told?.message).toContain('The Board does NOT count it (F12 holds a newer spec)');
     expect(told?.message).toContain('1 small note: fy round show F12');
   });
 

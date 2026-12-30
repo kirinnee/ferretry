@@ -22,7 +22,7 @@ import { hasProvenCheck } from './spec-facts.ts';
 const mayEnd = (task: Task): boolean => {
   const { work } = task;
   if (task.dropped !== null || work.kind !== 'make' || work.stage !== 'built' || isQuick(task)) return false;
-  if (work.ownerHold !== undefined || work.proof !== undefined || hasProvenCheck(work.spec?.markdown)) return false;
+  if (work.proof !== undefined || hasProvenCheck(work.spec?.markdown)) return false;
   if (fourAtTheEnd(task) !== undefined || !isMergedIn(task)) return false;
   // Merged with red checks: called built by hand, and that is as far as it goes alone.
   if (livePrs(task).some(pr => pr.state === 'merged' && pr.checks === 'failing')) return false;

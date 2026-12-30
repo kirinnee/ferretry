@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import {
   type BreakerTrip,
@@ -12,7 +11,7 @@ import {
   RuleRequestSchema,
 } from '../../contract/index.ts';
 import { boardAdapter } from '../../daemon/lib/rounds/adapters.ts';
-import { CHOICE_WORDS, OFFERED_CHOICES, tripAsk, tripOutcome } from '../../daemon/lib/rounds/breaker.ts';
+import { tripOutcome } from '../../daemon/lib/rounds/breaker.ts';
 import type { Checkpoint } from '../../daemon/lib/rounds/checkpoint.ts';
 import type { StartIntent } from '../../daemon/lib/rounds/ledger.ts';
 import { quickFixDue, quickFixPrompt, quickFixTools } from '../../daemon/lib/rounds/quick-fix.ts';
@@ -152,7 +151,7 @@ const trip = (reasons: BreakerTrip['reasons']): BreakerTrip => ({
   choices: [...OWNER_CHOICES],
 });
 
-describe('what a trip does (pure)', () => {
+describe('what a trip says (pure)', () => {
   test('a trip is stalled; the deadline makes it failed and is named first, every reason once', () => {
     const stalled = tripOutcome(trip(['round-cap', 'round-cap', 'repeat-need']));
     expect(stalled.stage).toBe('stalled');
@@ -163,50 +162,6 @@ describe('what a trip does (pure)', () => {
     expect(failed.text).toContain('The deadline has passed.');
     expect(failed.text).toContain('The round limit is used up.');
     expect(failed.text.match(/deadline-passed/gu)).toHaveLength(1);
-  });
-
-  test('the owner’s item offers the three choices, under the held key of the task, run and round', () => {
-    const outcome = tripOutcome(trip(['round-cap']));
-    const ask = tripAsk({
-      task: 'F12',
-      generation: 2,
-      round: 5,
-      outcome,
-      choices: OWNER_CHOICES,
-      board: { moved: true },
-    });
-    expect(ask.key).toBe('loops.held:F12:g2:5');
-    expect(ask.task).toBe('F12');
-    expect(ask.options.map(option => option.choice)).toEqual(['more-rounds', 'change-spec', 'drop']);
-    expect(ask.options.map(option => option.label)).toEqual(['More rounds', 'New spec', 'Drop it']);
-    expect(ask.options[0]).toEqual({ choice: 'more-rounds', ...CHOICE_WORDS['more-rounds'] });
-    expect(ask.title).toContain('stopped after round 5');
-    expect(ask.context).toContain('fy round show F12');
-  });
-
-  test('the item names the buttons and the real stage command, and no longer carries the old lift-the-hold words', () => {
-    const ask = tripAsk({
-      task: 'F12',
-      generation: 2,
-      round: 5,
-      outcome: tripOutcome(trip(['round-cap'])),
-      choices: OWNER_CHOICES,
-      board: { moved: true },
-    });
-    // the first line is short; the buttons, the commands and every reason are in the details
-    expect(ask.why).toStartWith('The round limit is used up.');
-    expect(ask.context).toContain('use the buttons on the item (More rounds, New spec, Drop it)');
-    expect(ask.context).toContain('fy task stage F12 work');
-    expect(ask.context).not.toContain('Your answer records your choice');
-    expect(ask.context).not.toContain('--stage');
-    expect(JSON.stringify(ask)).not.toContain('Split it');
-    expect(JSON.stringify(ask)).not.toContain('Change the spec');
-  });
-
-  test('Split is stored but never offered: the offered choices are the three, in order', () => {
-    expect([...OFFERED_CHOICES]).toEqual(['more-rounds', 'change-spec', 'drop']);
-    expect(OWNER_CHOICES).toContain('split');
-    expect(CHOICE_WORDS['change-spec'].label).toBe('New spec');
   });
 });
 
@@ -235,83 +190,41 @@ describe('contract words', () => {
 
 describe('adapters', () => {
   test('a Board that is off (or has no Work operations) THROWS: the outbox row stays owed, a refusal is never guessed', async () => {
-    const trip = { stage: 'stalled' as const, words: 'why', ask: 'loops.trip:F12:g1:3' };
-    await expect(boardAdapter(() => undefined).stage('F12', trip)).rejects.toThrow('not running');
-    await expect(boardAdapter(() => undefined).built('F12', 'a'.repeat(40), '2:abc')).rejects.toThrow('not running');
-    const without = boardAdapter(() => ({}) as never);
-    await expect(without.stage('F12', trip)).rejects.toThrow('not running');
+    const sha = 'a'.repeat(40);
+    await expect(boardAdapter(() => undefined).passed('F12', sha, '2:abc')).rejects.toThrow('not running');
+    await expect(boardAdapter(() => ({}) as never).passed('F12', sha, '2:abc')).rejects.toThrow('not running');
   });
 
-  test("a judged pass and a trip go to the Board's own round operations, with the spec VERSION the digest names", async () => {
+  test('a judged pass goes to the Board with the spec VERSION the digest names, and its refusal comes back in words', async () => {
     const calls: unknown[] = [];
-    const answers: { ok: boolean }[] = [{ ok: true }, { ok: false }, { ok: true }, { ok: false }];
+    let refusal: string | undefined;
     const work = {
       roundPassed: async (task: string, pass: unknown) => {
-        calls.push(['passed', task, pass]);
-        const next = answers.shift();
-        return next?.ok === true
-          ? { ok: true, value: { outcome: 'moved', stage: 'built' } }
-          : { ok: false, error: { code: 'refused', message: 'its deadline has passed' } };
-      },
-      roundTripped: async (task: string, trip: unknown) => {
-        calls.push(['tripped', task, trip]);
-        const next = answers.shift();
-        return next?.ok === true
-          ? { ok: true, value: { outcome: 'moved', stage: 'stalled' } }
-          : { ok: false, error: { code: 'refused', message: 'F12 is at parked' } };
+        calls.push([task, pass]);
+        return refusal === undefined
+          ? { ok: true, value: undefined }
+          : { ok: false, error: { code: 'refused', message: refusal } };
       },
     };
     const board = boardAdapter(() => ({ work }) as never);
     const sha = 'a'.repeat(40);
-    expect(await board.built('F12', sha, `3:${'0'.repeat(64)}`)).toEqual({ moved: true });
-    expect(await board.built('F12', sha, `3:${'0'.repeat(64)}`)).toEqual({
-      moved: false,
-      reason: 'its deadline has passed',
-    });
-    const trip = { stage: 'stalled' as const, words: 'Same needs stayed open.', ask: 'loops.trip:F12:g1:3' };
-    expect(await board.stage('F12', trip)).toEqual({ moved: true });
-    expect(await board.stage('F12', trip)).toEqual({ moved: false, reason: 'F12 is at parked' });
-    expect(calls[0]).toEqual(['passed', 'F12', { sha, specVersion: 3 }]);
-    expect(calls[2]).toEqual(['tripped', 'F12', trip]);
-    await expect(board.built('F12', sha, 'not-a-digest')).rejects.toThrow('names no spec version');
+    expect(await board.passed('F12', sha, `3:${'0'.repeat(64)}`)).toEqual({});
+    refusal = 'F12 holds spec v4';
+    expect(await board.passed('F12', sha, `3:${'0'.repeat(64)}`)).toEqual({ refused: 'F12 holds spec v4' });
+    expect(calls[0]).toEqual(['F12', { sha, specVersion: 3 }]);
+    await expect(board.passed('F12', sha, 'not-a-digest')).rejects.toThrow('names no spec version');
   });
 
-  test('the Board’s hold of a task is read from its card: stage, the hold’s key and words; a missing task is undefined; a Board that is off throws', async () => {
+  test('what an item says of a task is read from its card: stage, title and purpose; a missing task is undefined; a Board that is off throws', async () => {
     const cards = new Map<string, unknown>([
-      [
-        'F12',
-        {
-          work: { stage: 'stalled', ownerHold: { ask: 'loops.trip:F12:g1:3', words: 'Same needs stayed open.' } },
-          history: [{ type: 'staged', to: 'stalled', reason: 'rounds: same needs' }],
-          premise: ' ',
-          summary: 'The gate falls shut.',
-        },
-      ],
-      [
-        'F13',
-        {
-          work: { stage: 'work' },
-          history: [{ type: 'staged', to: 'work', reason: 'more rounds: only the login' }],
-          premise: 'It fell twice.',
-          summary: 'The gate falls shut.',
-        },
-      ],
+      ['F12', { work: { stage: 'work' }, title: 'The gate', premise: ' ', summary: 'The gate falls shut.' }],
+      ['F13', { work: { stage: 'spec' }, title: 'The gate', premise: 'It fell twice.', summary: 'Shut.' }],
     ]);
     const board = boardAdapter(() => ({ card: async (task: string) => cards.get(task) }) as never);
-    expect(await board.hold('F12')).toEqual({
-      stage: 'stalled',
-      hold: { ask: 'loops.trip:F12:g1:3', words: 'Same needs stayed open.' },
-      lastReason: 'rounds: same needs',
-      purpose: 'The gate falls shut.',
-    });
-    expect(await board.hold('F13')).toEqual({
-      stage: 'work',
-      hold: undefined,
-      lastReason: 'more rounds: only the login',
-      purpose: 'It fell twice.',
-    });
-    expect(await board.hold('F99')).toBeUndefined();
-    await expect(boardAdapter(() => undefined).hold('F12')).rejects.toThrow('not running');
+    expect(await board.about('F12')).toEqual({ stage: 'work', title: 'The gate', purpose: 'The gate falls shut.' });
+    expect(await board.about('F13')).toEqual({ stage: 'spec', title: 'The gate', purpose: 'It fell twice.' });
+    expect(await board.about('F99')).toBeUndefined();
+    await expect(boardAdapter(() => undefined).about('F12')).rejects.toThrow('not running');
   });
 });
 
@@ -374,48 +287,6 @@ describe('fy round rule', () => {
     expect(renderRuling({ finding: finding('fnd-1'), round: 3, ruledBy: 'x', reason: 'y', evidenceSeen: [] })).toBe(
       'ruled on issue iss-1 in round 3: it does not block. It re-opens only with new proof.\n',
     );
-  });
-});
-
-describe('the owner’s item for a stopped loop reads well with the worst input', () => {
-  const all = [
-    'deadline-passed',
-    'same-needs-open',
-    'repeat-need',
-    'round-cap',
-    'missed-rounds',
-    'budget-used',
-  ] as const;
-
-  test('a long task title is cut at a word and the title stays within a title’s length; the ref is only in the details', () => {
-    const ask = tripAsk({
-      task: 'F12',
-      generation: 2,
-      round: 12,
-      outcome: tripOutcome(trip([...all])),
-      choices: OWNER_CHOICES,
-      board: { moved: true },
-      taskTitle: 'Make the long running rounds of the very long named task stop in a clear way',
-    });
-    expect(ask.title.length).toBeLessThanOrEqual(50);
-    expect(ask.title.endsWith('… stopped after round 12')).toBe(true);
-    expect(ask.title).not.toContain('F12');
-    expect(ask.context).toContain('Task: F12');
-    checkNoticeWords({ title: ask.title, why: ask.why, context: ask.context });
-  });
-
-  test('without a title the ref names the task, and a refusal of the Board is said in words', () => {
-    const ask = tripAsk({
-      task: 'F12',
-      generation: 2,
-      round: 0,
-      outcome: tripOutcome(trip(['deadline-passed'])),
-      choices: OWNER_CHOICES,
-      board: { moved: false, reason: 'the Board is off' },
-    });
-    expect(ask.title).toBe('F12 stopped before its first round');
-    expect(ask.why).toStartWith('The deadline has passed.');
-    checkNoticeWords({ title: ask.title, why: ask.why, context: ask.context });
   });
 });
 

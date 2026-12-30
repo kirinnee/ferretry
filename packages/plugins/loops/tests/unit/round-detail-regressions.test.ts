@@ -18,7 +18,6 @@ const service = (r: Rig) =>
     watch: async () => {
       throw new ApiError(404, 'no watch', 'not-found');
     },
-    ask: async () => null,
   });
 const green = (r: Rig) => {
   r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
@@ -199,8 +198,6 @@ test('lifecycle: active, waiting, passed, tripped, stopped, a moved head and an 
     const stopped = await service(tripped).show('F12');
     expect(stopped.run?.state).toBe('tripped');
     expect(stopped.judge?.outcome).toBe('stop');
-    // A deadline stop is FAILED, not stalled: the Board is not asked to hold it, so there is no item and no choices.
-    expect(stopped.breaker).toBeNull();
   } finally {
     await tripped.w.host.stop();
   }
@@ -215,45 +212,5 @@ test('lifecycle: active, waiting, passed, tripped, stopped, a moved head and an 
     expect(gone.judge && 'reason' in gone.judge ? gone.judge.reason : '').toContain('the lead stopped it');
   } finally {
     await ended.w.host.stop();
-  }
-});
-
-test('a stalled trip shows the owner’s item found by the real key loops.held:F12:g1:<round>, and no other', async () => {
-  const r = await rig();
-  try {
-    const looked: string[] = [];
-    const heads = [HEAD_A, HEAD_B, HEAD_C];
-    for (let n = 1; n <= 3; n += 1) {
-      const head = heads[n - 1] as string;
-      r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: head, status: 'pass' }] };
-      const reviewer = await toReviewing(r, head, n);
-      await review(r, reviewer, n, head, 'blocked', [n === 1 ? NEED : { ...NEED, issue: 'iss-1' }]);
-      await r.ticks(2);
-    }
-    await r.ticks(2);
-    expect((await r.run())?.state).toBe('tripped');
-    const detail = await new RoundDetailService({
-      rounds: r.rounds,
-      runs: r.runs,
-      ledger: r.ledger,
-      board: r.fakes.board,
-      git: r.fakes.git,
-      ci: r.fakes.ci,
-      ferrets: r.fakes.ferrets,
-      limits: r.fakes.limits,
-      nowMs: () => r.fakes.now,
-      watch: async () => {
-        throw new ApiError(404, 'no watch', 'not-found');
-      },
-      ask: async key => {
-        looked.push(key);
-        return key === 'loops.held:F12:g1:3' ? '!17' : null;
-      },
-    }).show('F12');
-    expect(detail.breaker?.askKey).toBe('loops.held:F12:g1:3');
-    expect(detail.breaker?.askId).toBe('!17');
-    expect(looked).toEqual(['loops.held:F12:g1:3']);
-  } finally {
-    await r.w.host.stop();
   }
 });

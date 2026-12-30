@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { type Ruling } from '../../contract/index.ts';
 import { needsLedger } from '../../daemon/lib/rounds/assess.ts';
-import { CHOICE_WORDS, OFFERED_CHOICES } from '../../daemon/lib/rounds/breaker.ts';
 import { projectRoundDetail } from '../../daemon/lib/rounds/detail.ts';
 import {
   currentReviewers,
@@ -10,7 +9,7 @@ import {
   readRoundLedger,
 } from '../../daemon/lib/rounds/snapshot.ts';
 import {
-  STALLED_TRIP,
+  NEEDS_TRIP,
   TRIP,
   CHECKPOINT,
   ROLE,
@@ -110,48 +109,12 @@ describe('E17 review probes: the authoritative round detail', () => {
     expect(loaded.rulings).toBe(24);
   });
 
-  test('a tripped run shows its three offered breaker choices and the judge outcome', () => {
+  test('a tripped run shows why it stopped, and asks nobody', () => {
     const view = projectRoundDetail(
-      detailFacts({
-        run: { ...RUN, state: 'tripped', reason: 'The same needs stayed open.' },
-        decision: STALLED_TRIP,
-        askId: '^A12',
-      }),
+      detailFacts({ run: { ...RUN, state: 'tripped', reason: 'The same needs stayed open.' }, decision: NEEDS_TRIP }),
     );
-    expect(view.judge?.outcome).toBe('stop');
-    expect(view.breaker?.choices).toEqual(OFFERED_CHOICES.map(choice => ({ choice, ...CHOICE_WORDS[choice] })));
-    expect(view.breaker?.choices.map(each => each.choice)).toEqual(['more-rounds', 'change-spec', 'drop']);
-    expect(view.breaker?.hold).toBeNull();
-    expect(view.breaker?.askId).toBe('^A12');
-    expect(view.breaker?.askKey).toBe('loops.held:F12:g1:2');
-    expect(
-      projectRoundDetail(
-        detailFacts({ run: { ...RUN, state: 'tripped', reason: null }, judgement: 'no checkpoint', round: undefined }),
-      ).breaker?.askKey,
-    ).toBeUndefined();
-  });
-
-  test('a refused or not-yet-applied trip offers no command claiming the task is held', () => {
-    for (const built of [null, JSON.stringify({ moved: false, reason: 'F12 is at built' })]) {
-      const view = projectRoundDetail(
-        detailFacts({
-          run: { ...RUN, state: 'tripped', reason: 'same needs' },
-          decision: { ...STALLED_TRIP, built },
-        }),
-      );
-      expect(view.breaker).toBeNull();
-    }
-  });
-
-  test('no trip carries the old lift-the-hold sentence: the owner’s item has the buttons now', () => {
-    const stalled = projectRoundDetail(
-      detailFacts({ run: { ...RUN, state: 'tripped', reason: 'same needs' }, decision: STALLED_TRIP, askId: '^A12' }),
-    );
-    expect(stalled.breaker?.hold).toBeNull();
-    const failed = projectRoundDetail(
-      detailFacts({ run: { ...RUN, state: 'tripped', reason: 'deadline' }, decision: TRIP, askId: '^A12' }),
-    );
-    expect(failed.breaker).toBeNull();
+    expect(view.judge).toMatchObject({ outcome: 'stop', reason: { message: 'The same needs stayed open.' } });
+    expect(view).not.toHaveProperty('breaker');
   });
 
   test('nothing, watch-only, notes, verify, missed rounds and an unreadable judgement stay explicit', async () => {

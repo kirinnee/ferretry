@@ -50,7 +50,7 @@ describe('GPT 1: a local check runs on the commit it is about', () => {
     await review(r, reviewer, 1, HEAD_A, 'ready');
     await r.ticks(3);
     expect((await r.run())?.state).toBe('active');
-    expect(r.fakes.moved).toEqual([]);
+    expect(r.fakes.passes).toEqual([]);
   });
 
   test('a commit that cannot be checked out fails the command checks with the reason, and the round goes on', async () => {
@@ -82,7 +82,7 @@ describe('GPT 2: a revoked or re-versioned spec voids the pass, the checkpoint a
       return answer;
     };
     await r.ticks(1);
-    expect(r.fakes.moved).toEqual([]);
+    expect(r.fakes.passes).toEqual([]);
     expect(toLead(r).some(message => message.includes('Rounds passed'))).toBe(false);
     await r.ticks(1);
     expect((await r.run())?.state).toBe('stopped');
@@ -97,7 +97,7 @@ describe('GPT 2: a revoked or re-versioned spec voids the pass, the checkpoint a
     await r.ticks(2);
     expect((await r.run())?.state).toBe('stopped');
     expect((await r.run())?.reason).toContain('spec changed');
-    expect(r.fakes.moved).toEqual([]);
+    expect(r.fakes.passes).toEqual([]);
     expect(toLead(r).some(message => message.includes('Rounds passed'))).toBe(false);
   });
 
@@ -111,7 +111,7 @@ describe('GPT 2: a revoked or re-versioned spec voids the pass, the checkpoint a
     };
     await r.ticks(1);
     expect((await r.run())?.state).toBe('active');
-    expect(r.fakes.moved).toEqual([]);
+    expect(r.fakes.passes).toEqual([]);
   });
 
   test('a spec that changes after the pass was stored is told as NOT moved: the Board is never asked', async () => {
@@ -124,7 +124,7 @@ describe('GPT 2: a revoked or re-versioned spec voids the pass, the checkpoint a
     };
     await r.ticks(1);
     expect((await r.run())?.state).toBe('passed');
-    expect(r.fakes.moved).toEqual([]);
+    expect(r.fakes.passes).toEqual([]);
     expect(toLead(r).join('\n')).toContain('NOT built (the approved spec changed after the rounds passed)');
   });
 });
@@ -205,7 +205,7 @@ describe('GPT 4: a stopped round is never judged by the run that replaces it', (
       at: r.fakes.now,
     });
     await r.ticks(3);
-    expect(r.fakes.moved).toEqual([]);
+    expect(r.fakes.passes).toEqual([]);
     expect((await r.run())?.state).toBe('active');
     expect((await r.round())?.n).toBe(2);
     expect((await r.round())?.generation).toBe(2);
@@ -231,7 +231,7 @@ describe('GPT 4: a stopped round is never judged by the run that replaces it', (
     });
     expect((await r.round(1))?.state).toBe('closed');
     await r.ticks(2);
-    expect(r.fakes.moved).toEqual([]);
+    expect(r.fakes.passes).toEqual([]);
   });
 });
 
@@ -333,7 +333,7 @@ describe('GPT 10 and Opus 1: the wait notice and the re-review wake are stored, 
     r.fakes.checks = green(HEAD_B);
     await r.ticks(3);
     expect((await r.run())?.state).toBe('passed');
-    expect(r.fakes.moved).toEqual([{ task: 'F12', sha: HEAD_B }]);
+    expect(r.fakes.passes).toEqual([{ task: 'F12', sha: HEAD_B }]);
   });
 
   test('the same in round 2 is not a second missed round: the run does not trip on work every reviewer passed', async () => {

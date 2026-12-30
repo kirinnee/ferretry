@@ -385,7 +385,7 @@ changes nothing ([The end of a Discovery](#the-end-of-a-discovery)). A task alre
 **A job's result reaches the owner by an item of a ferret; the Board raises none** (`daemon/lib/work/job-result.ts`, `job-result-service.ts`). The ferret decides what is tiny, does it, checks it and tells the owner with one plain item. When no item tells it, the Board asks the ferret for it, then the ferret above it, and at last leaves the result on the task ([The program raises nothing by itself](#the-program-raises-nothing-by-itself)).
 What stands on the task then: "It is finished.", or "Finished without a loop.", or "One other ferret reviewed it." (read from the review mark), and "Nova says: …" in the ferret's own words (what it said with its done, else its last line in the chat, else the reason of its move; none = no such line). The Board has not seen what the ferret says it checked, so it never says so itself. The same holds for a bigger task that was decided to need no loop: the port `withoutLoop` says so, and nothing answers it yet.
 The Board looks when the task is built or done, whichever is first, once its ferret has been quiet for half a minute since its turn ended (the agenda reminder may still send it to raise its own item; a new turn starts the wait again; or the ferret stopped, or five minutes went by, or thirty minutes after the finish whatever the ferret is doing). An item of the ferret that names the task, or that it raised
-during this work, is the result, and so is one of a ferret above it that names the task. A job whose loop stopped and asks is not built, so it has only the item of the stopped loop. A helper's task and one a ferret
+during this work, is the result, and so is one of a ferret above it that names the task. A helper's task and one a ferret
 began for itself have none: their lead tells the owner. What the owner answered on an item the Board raised before this rule reaches the ferret, else the one above, else it stands on the task whole.
 **Whether the change is committed comes from git, never from the ferret** (`daemon/lib/work/not-committed.ts`). When the result is told, the Board asks git once: files were written in the folder since the task began and nothing was committed = "The change lies in the folder, not committed.", with **Commit it** and **Leave it**. A ferret that ended by itself is started again for "Commit it"; when the Board may not start it (the owner or the Warden stopped it, a limit), the press is refused with the reason and the item stays, and when a start fails after the press, the ferret above is told, else it stands on the task.
 The line goes first on the ferret's own item (its words stay; a Got it becomes the choice; one he had put away with Got it comes back once), or into the words to the ferret when it told nothing. An item that offers a commit already is left alone, and a question of its own gets the line but keeps its presses. The Board never commits: the press reaches the ferret. It says nothing when git cannot tell,
@@ -488,7 +488,7 @@ The quick path, of a part and of a tiny task:
      write leaves a task of which a dependency event has happened (a spec approved, a build, a proof, a merge, a done, a release, a drop) or
      removes the dependency (`RecordedDones`, asked by `BoardService.afterWrite`; a finish is itself such a write, so a chain of them follows).
 
-   A question about its plan or its design that is open before the owner now keeps the task open too: a done is no answer to it. A task that is parked or that its rounds stopped for the owner stays there, and a Watch goes on until its window ends.
+   A question about its plan or its design that is open before the owner now keeps the task open too: a done is no answer to it. A task that is parked stays there, and a Watch is ended by its own command alone.
    Such a done is not kept, and never silent: the story and one line beside the lead's next message say why, and what moves the task ("&F2 is still open after your done: it is parked (next: fy task stage F2 done)").
    A done a helper left on a task before this rule still ends it when both holds clear.
 
@@ -1385,14 +1385,13 @@ Two writes give a task its Work shape and move it. Both call part A's rules and 
 (`daemon/lib/work/stage-rules.ts`), and both go through the board's one task write, so a retried request id answers the
 first write, the board's lane-move hook is asked of every lane change, and the change feed is told.
 
-| Write                         | CLI                                        | Route                                  |
-| ----------------------------- | ------------------------------------------ | -------------------------------------- |
-| write the triage record       | `fy task triage <id> --kind … \| --file f` | `POST /v1/board/tasks/:taskId/triage`  |
-| make a task and triage it     | `fy task triage --new --kind … [--ask …]`  | `POST /v1/board/triage`                |
-| end a Discovery               | `fy task answer <id> --text … [--next …]`  | `POST /v1/board/tasks/:taskId/answer`  |
-| ask something unknown         | `fy task unknown <id> "<question>"`        | `POST /v1/board/tasks/:taskId/unknown` |
-| move to another stage         | `fy task stage <id> <stage> [--reason]`    | `POST /v1/board/tasks/:taskId/stage`   |
-| answer a stop the rounds made | (the Loops item's buttons)                 | `POST /v1/board/tasks/:taskId/hold`    |
+| Write                     | CLI                                        | Route                                  |
+| ------------------------- | ------------------------------------------ | -------------------------------------- |
+| write the triage record   | `fy task triage <id> --kind … \| --file f` | `POST /v1/board/tasks/:taskId/triage`  |
+| make a task and triage it | `fy task triage --new --kind … [--ask …]`  | `POST /v1/board/triage`                |
+| end a Discovery           | `fy task answer <id> --text … [--next …]`  | `POST /v1/board/tasks/:taskId/answer`  |
+| ask something unknown     | `fy task unknown <id> "<question>"`        | `POST /v1/board/tasks/:taskId/unknown` |
+| move to another stage     | `fy task stage <id> <stage> [--reason]`    | `POST /v1/board/tasks/:taskId/stage`   |
 
 - **Who may.** The board's own `move` standings: the owner, the task's owner ferret, a lead above it, and the ferret holding
   it. A helper never triages (that is its lead's call); it moves only a task it holds.
@@ -1465,7 +1464,6 @@ first write, the board's lane-move hook is asked of every lane change, and the c
     **each of them serves once**: after it was built or done, going back means back to `spec`, the yes comes off, and the owner is asked anew. An older press or older words do not count a second time.
   - **After a step back from built or done** (`daemon/lib/work/step-back.ts`) only what is younger counts: a review, a merge, a yes to a deed. `parked` and `stalled` count as the stage they left.
     On the board the task says "Moved back by <name>: why" until the task is built again, and each open task that waits on it hears it in its story.
-  - **Held for the owner.** A task the rounds stopped keeps the hold while it is parked. Its lead may go on without the owner's answer, and the story says so.
   - **The question about its plan goes with it.** Back before `spec` it is taken back (while the owner is just answering, nothing moves); at `spec` again it is asked again, never about a version
     the owner did not say yes to. An approved plan is not rewritten on the side: that is `fy task supersede`.
     A task that is **dropped**, by whomever, takes its open question back too, about its plan and about its design (`daemon/adapters/dropped-asks.ts`): the item says that the task was dropped, and why. What a
@@ -1538,31 +1536,24 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   The limit is what makes an easy yes safe: a broken probe counts, `fy watch heard` gives no new messages, and only a new start, which asks again, begins at none. What
   is found beyond it stays in the Log and is never sent later; the next message says how many wait there. The word that a watch is over always comes. The count
   is read from the Log's own lines (`TOLD`, `daemon/lib/watch/step.ts`), so a line that was a message outlives the Log's bound of 500 checks for a day.
-- **A quiet watch window proves a make task (Work wiring E14).** A watch is a `watch` task, usually a child of the `make` task it
+- **What a watch's window proves (Work wiring E14).** A watch is a `watch` task, usually a child of the `make` task it
   guards. When its window ends (the window passes, or somebody stops it) the loops daemon tells the board HOW it ended
-  (`BoardApi.work.windowEnded`: the state, Part D's `canProve`, the checks made and the checks the schedule held), and the BOARD decides
-  (`daemon/lib/work/prove-service.ts`; a watch never moves a task itself). It does at most two things: the watch task goes `work → done`,
-  and, only when the window **passed quiet and covered** (not one wake, and at least 80% of the grid's checks: `windowState`), the watch's
-  parent is a make task at `built` (or `proven`, a call that stopped half way) whose **approved** spec's `Proven check` names the watch as
-  `&F12`, the parent goes `built → proven → done` through the same stage table as any move (`stagedWork`), so a wait it still holds on another
-  task refuses it. The watch is finished first, so a wait the parent holds on its own watch is already freed. Every other end (a stop, a
-  wake, short coverage, a spec that names another watch, a parent not at `built`) proves nothing and the lead is told why in a sentence.
-  Each move is idempotent by the task's own stage, so a repeated call moves nothing twice. The end is written with the watch's own end
-  (loops table `window_ends`) and delivered until the board has answered, then the lead is messaged once (an hour of a board out of reach
-  is the limit; the lead is then told it could not be). `hasProvenCheck` for the stage table is read from the spec's `Proven check`
-  (a section that says only `none` has none). **One probe error voids the proof**: a failed or timed-out check always wakes (`probe-error`,
-  or `probe-broken` after `brokenAfter` in a row), and one wake makes the window `passed-with-wakes`, so a transient failure means no
-  proof even when the fix held. The lead can still move the task by hand.
-- **A round run's end is written by the Board (Work wiring, the round outcome).** The loops runner judges rounds and tells the board ONE of two facts
-  through `BoardApi.work`; the BOARD writes the stage (`daemon/lib/work/round-outcome-service.ts`, the board's own task write, never a second copy of the rules).
-  **`roundPassed(task, {sha, specVersion})`**: a judged pass moves a make task `work → built` through `stagedWork` (open waits refuse it like any move; a
-  deadline that passed refuses it), and the write checks the approved spec **version** the run was judged against, so a spec replaced since refuses the pass
-  with a sentence and the task stays at work. **`roundTripped(task, {stage, words, ask})`**: a breaker trip moves the task `work → stalled` and records
-  `work.ownerHold` (who: the rounds, the key of the owner's one Inbox question, when, the words). **The hold is cleared only by the owner's disposition**:
-  the scheduler never resumes a held task (it is read as kept, and a free slot is no disposition), a new round start is refused (the task is not at work), and a stage
-  move out of `stalled` or `parked` into a phase is the owner's or its lead's (a lead's says in the story that it went without the owner's answer); a drop closes the task
-  and the scheduler and the rounds ignore it. A trip for the deadline is the deadline sweep's to write (`failed`): the write answers it and writes
-  nothing. A pass is admitted by the stage service's own admission (the dependency section and the clash queue settled first), so it is refused like any move to built while a wait is owed. **A trip is idempotent by its own key** (`loops.trip:<task>:g<generation>:<round>`, kept on the task as `work.roundTrips`; its newest generation/round also rejects older keys after eviction): applying it twice is one effect, a replay after the owner's disposition changes nothing, and a task already stalled for capacity takes the owner hold for the current trip. A pass is idempotent by the task's own stage (`already`). **The owner's disposition arrives through `POST /v1/board/tasks/:taskId/hold`**, from the buttons of the Loops item for the stop (body `{ask, choice, words?}`; `choice` is `more-rounds`, `new-spec` or `drop`; the owner's, `caller: 'person'`, `fleet.use` like `/stage`; split is not offered). It is ONE guarded write: it acts only while the task is `stalled` or `parked` (a lead may park a held task and the hold stays: one rule for a park by the lead and by him) and `work.ownerHold.ask` equals the `ask` he saw, otherwise it is refused 409 "already answered" and writes nothing (a second device, an old item, any other stage, a task with no hold, a task that failed on its deadline). The same request id replays the first answer; the answer is the `/stage` answer. `more-rounds` moves the task to `work` through the same admission as a person's `/stage` to work (open waits refuse it with their reason and the hold stays); `new-spec` parks it (a task already parked stays parked), his words and "new spec" in the history, so the lead's `fy task supersede` works; `drop` drops it. Each clears the hold in that same write. `fy task stage <id> work` by the owner still lifts a hold, as before.
+  (`BoardApi.work.windowEnded`: the state, Part D's `canProve`, the checks made and the checks the schedule held), and the board **answers what that
+  proves and moves no task** (`daemon/lib/work/prove-service.ts`). It proves the watch's parent only when the window **passed quiet and covered**
+  (not one wake, and at least 80% of the grid's checks: `windowState`) and the parent is a make task at `built` (or `proven`) whose **approved**
+  spec's `Proven check` names the watch as `&F12`. Every other end (a stop, a wake, short coverage, a spec that names another watch, a parent not at
+  `built`) proves nothing, and the answer says why. The answer ends with the commands that are left for the lead: the watch first, then its parent
+  ("It proves &F9 (next: fy task stage F12 done, then fy task stage F9 proven, then fy task stage F9 done).").
+  The end is written with the watch's own end (loops table `window_ends`) and delivered until the board has answered, then the lead is messaged once
+  (an hour of a board out of reach is the limit; the lead is then told it could not be). `hasProvenCheck` for the stage table is read from the spec's
+  `Proven check` (a section that says only `none` has none). **One probe error voids the proof**: a failed or timed-out check always wakes
+  (`probe-error`, or `probe-broken` after `brokenAfter` in a row), and one wake makes the window `passed-with-wakes`.
+- **The end of a loop moves no task (Work wiring, the round outcome).** A run that passed is told to the board through `BoardApi.work.roundPassed(task,
+{sha, specVersion})`; the board keeps that somebody else looked at the work (`state/board/reviews.json`), and refuses a pass for a spec version the task
+  no longer holds, or for a plan nobody said yes to, in a sentence (`daemon/lib/work/round-outcome-service.ts`). The lead then hears it once, with
+  `fy task stage F12 built` as its next step. A run that stopped is told to the lead alone, with every reason: the task stays where it is, nobody is asked,
+  and the lead decides (more rounds, a new plan, or drop it). Both are a note on the task as well. A hold an earlier build left on a task
+  (`work.ownerHold`) holds nothing: its lead moves the task like any other, and it is gone with that move.
   A run the Board's own Built ends from outside (a lead's move, the watcher) is `completed` in Loops, never `passed`: only the judge's recorded pass is
   proof for a merge (`judgePassed`).
 - **The four, with nobody to look** (`daemon/lib/work/unseen.ts`). A task about sign-in, money, deleting or going live (its wish says so, or, for this look alone, its triage says risk medium or high AND the approved plan's own Risk part does: `fourAtTheEnd`; there the deleting is known in other words too, "thrown away for good") that no passed loop has looked at, with Loops on or off: when its lead moves it to built or done, the answer and the story say that it went without a look by anybody else, and nobody is asked. The Board tells its lead nothing of "nothing left to prove" there. The owner's own "no loop" and "just do it" stand, and so does a merge. A helper's part of such a task is not judged beside the task itself. An item "Nobody else has looked at this yet." of before closes by itself, unanswered.
@@ -1585,7 +1576,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
 - **A ferret finishes its own task (`daemon/lib/work/review-gate.ts`).** `fy task stage <id> built --reason "<what you checked>"` moves a `make` task at work to built, whatever its size and with no pass of a
   round. Nothing refuses that move to a lead (above), and a helper's goes to its lead. The line after the owner's yes to a
   plan names that command (`daemon/lib/work/finish-line.ts`); a tiny task and a plan built by its merge keep their own way.
-  A pass is still kept in `state/board/reviews.json` (`{task: {specVersion, sha, at}}`, `contract/reviews-file.ts`, written by `roundPassed` BEFORE it moves the task) and still told; the lack of one, or a file
+  A pass is still kept in `state/board/reviews.json` (`{task: {specVersion, sha, at}}`, `contract/reviews-file.ts`, written by `roundPassed`) and still told; the lack of one, or a file
   that cannot be read, holds nothing. The older rule (a round had to pass first) and its items "Built, not reviewed" stand in the code, are reached by nothing, and go with the next piece.
 - **What the one item shows (`daemon/lib/work/no-review-service.ts`)** is read from git's own log of the folder (`daemon/adapters/change-read.ts`): the commits made there since the task (or its ferret) began, not
   those a pull brought; with commits linked to the task only those count. **Accept it** names the newest commit the owner was asked about: if the commits changed since the question, the press is refused and the ferret is

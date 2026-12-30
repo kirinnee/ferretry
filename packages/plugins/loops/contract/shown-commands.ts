@@ -14,9 +14,7 @@ export const SHOWN_COMMANDS = {
   roundShow: (task: string) => `fy round show ${task}`,
   roundStart: (task: string) =>
     `fy round start ${task} --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>`,
-  taskStageWork: (task: string) => `fy task stage ${task} work`,
-  taskDrop: (task: string) => `fy task drop ${task} --reason "<why>"`,
-  taskSupersede: (task: string) => `fy task supersede ${task} --words "<what changed>"`,
+  taskStageBuilt: (task: string) => `fy task stage ${task} built`,
   roundRule: (task: string) => `fy round rule ${task} <issue> --reason "<why>"`,
   loopHalt: () => 'fy loop halt --clear',
   ferretResume: () => 'fy resume <name>',
@@ -26,11 +24,10 @@ export type ShownCommand = keyof typeof SHOWN_COMMANDS;
 
 /**
  * WHO each shown command is FOR, and so who the integration test types it as: `owner` = the person at the machine (the admin token, no
- * session id); `lead` = a ferret that leads (the admin token naming its session); `holder` = the ferret that holds the task; `owner-ferret`
- * = the ferret that OWNS the task (a different one from the holder), whom the Board lets change a spec. A text shows a command only to the
- * one it is for: `watchApprove` is typed by the owner himself; after New spec the task's owner ferret is told `taskSupersede`.
+ * session id); `lead` = a ferret that leads (the admin token naming its session); `holder` = the ferret that holds the task. A text shows a command only to the
+ * one it is for: `watchApprove` is typed by the owner himself.
  */
-export type ShownFor = 'owner' | 'lead' | 'holder' | 'owner-ferret';
+export type ShownFor = 'owner' | 'lead' | 'holder';
 export const SHOWN_FOR = {
   watchStart: 'lead',
   watchShow: 'lead',
@@ -40,9 +37,7 @@ export const SHOWN_FOR = {
   roundShow: 'lead',
   roundStart: 'holder',
   roundRule: 'lead',
-  taskStageWork: 'owner',
-  taskDrop: 'owner',
-  taskSupersede: 'owner-ferret',
+  taskStageBuilt: 'holder',
   loopHalt: 'owner',
   ferretResume: 'lead',
 } as const satisfies Record<ShownCommand, ShownFor>;
