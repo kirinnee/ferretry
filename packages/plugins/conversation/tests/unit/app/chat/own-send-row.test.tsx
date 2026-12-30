@@ -9,6 +9,8 @@ import {
 import { AttachmentGalleryProvider } from '../../../../app/composer/attachment-gallery.tsx';
 import { type HandoffSource, HandoffSourceProvider, HandoffView } from '../../../../app/chat/handoff-message.tsx';
 import { OPEN_SEND_SETTLE_MS } from '../../../../app/chat/ledger-message.tsx';
+import { QueueActionsContext } from '../../../../app/queue/queue-actions-context.tsx';
+import type { QueueActions } from '../../../../app/queue/send-queue.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
@@ -209,6 +211,41 @@ describe('the reader’s own send', () => {
     const more = must(view.container.querySelector<HTMLElement>('[data-ledger-more]'), 'the actions button');
     await interact(() => more.click());
     expect(view.container.querySelector('[data-menu-key="enter"]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('lands while its editor stands open: the new words go to the message box at once, and the row it became says so', async () => {
+    const back: string[] = [];
+    const own: QueueActions = {
+      edit: async () => true,
+      cancel: async () => true,
+      wordsBack: words => void back.push(words),
+    };
+    const waiting = record({
+      acceptedAt: new Date(Date.now() - OPEN_SEND_SETTLE_MS - 1_000).toISOString(),
+      queue: { state: 'queued', stateAt: SENT, revision: 1, waitReason: 'busy' },
+    });
+    const drawn = (entry: TranscriptEntry) => (
+      <QueueActionsContext.Provider value={own}>{inSession(null, [entry])}</QueueActionsContext.Provider>
+    );
+    const view = await mount(drawn(travelling(waiting)));
+    await interact(() => must(view.container.querySelector<HTMLElement>('[data-ledger-more]'), 'the actions').click());
+    await interact(() => must(view.container.querySelector<HTMLElement>('[data-menu-key="edit"]'), 'Edit').click());
+    const box = must(view.container.querySelector<HTMLTextAreaElement>('[data-ledger-edit] textarea'), 'the editor');
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'ship it tomorrow');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(back).toEqual([]);
+
+    // In the conversation before the ledger has the last proof of it, then with it.
+    await view.render(drawn(landed(waiting)));
+    expect(back).toEqual(['ship it tomorrow']);
+    expect(view.container.querySelector('[data-ledger-edit]')).toBeNull();
+    expect(bubbleOf(view).textContent).toContain('Your new words are in the message box.');
+    await view.render(drawn(landed(record({ acceptedAt: waiting.acceptedAt, fate: 'delivered' }))));
+    expect(back).toHaveLength(1);
+    expect(bubbleOf(view).textContent).toContain('Your new words are in the message box.');
     await view.unmount();
   });
 

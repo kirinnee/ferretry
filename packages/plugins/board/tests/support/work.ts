@@ -189,6 +189,8 @@ export const workWorld = (
     raised: async entry => everRaised.has(entry),
     open: async entry => {
       if (options.openFails !== undefined) throw new Error(options.openFails);
+      if (raised.autonomy.some(each => `autonomy:${each.topic.id}` === entry))
+        return raised.withdrawn.includes(entry) ? undefined : 'A77';
       const found = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u.exec(entry);
       const draft = raised.approvals.findLast(
         each => each.task.id === found?.[1] && String(each.version) === found?.[2],
@@ -210,9 +212,14 @@ export const workWorld = (
       const reason = raised.closed.findLast(each => each.entry === entry)?.reason;
       return { id: `A${String(at + 1)}`, state: reason === 'changes-asked' || reason === 'not-now' ? 'no' : 'over' };
     },
-    takeBack: async entry => {
+    takeBack: async (entry, note, reason) => {
       if (options.answeringNow === true) return 'busy';
       const id = await asks.open(entry);
+      if (reason !== undefined && id !== undefined) {
+        raised.withdrawn.push(entry);
+        raised.closed.push({ entry, reason, note });
+        return { id };
+      }
       const draft = id === undefined ? undefined : raised.approvals[Number(id.slice(1)) - 1];
       if (id === undefined || draft === undefined) return undefined;
       takenBack.add(draft);
@@ -231,6 +238,7 @@ export const workWorld = (
   const standingMade: string[] = [];
   const topics: SpecTopics = {
     off: () => options.topicsOff === true,
+    saidOn: async topic => options.topics?.[topic.id]?.autonomy,
     fieldsOf: async topic => (options.topicsOff === true ? undefined : options.topics?.[topic.id]),
     endOf: async topic => {
       const end = options.endsAt?.[topic.id];

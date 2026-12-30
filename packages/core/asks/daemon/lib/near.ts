@@ -9,7 +9,10 @@
  * `@ferretry/std`, the one judge a new task is told by too. The numbers are computed by `tests/unit/daemon/near.test.ts` and
  * `packages/std/tests/unit/looks-alike.test.ts`; none is written here from memory.
  */
-import { ALIKE_SCORE, alikeTo, namesOf, wordsOf } from '@ferretry/std';
+import { ALIKE_SCORE, aboutOf, alikeTo, namesOf, wordsOf } from '@ferretry/std';
+
+/** How the first message of an item starts that was raised beside a near one: what its ferret said with `--new` follows. */
+export const NEW_ITEM_REASON = 'Why this is a new item: ';
 
 /** What is compared of one item. */
 export interface NearText {
@@ -31,6 +34,8 @@ export interface NearCandidate extends NearText {
   readonly answered?: boolean;
   /** The ferret that raised it does not run (`how`: it is stopped, or has ended): a message does not start it, so the sentences name the living ferret `above` it, or nobody. */
   readonly gone?: { readonly how: string; readonly above?: string };
+  /** By the join's own rules the new one could stand with it, both a question (`asks`) or both only telling (`tells`): only then is the command for it named. */
+  readonly joins?: 'asks' | 'tells';
 }
 
 /** The new item. */
@@ -131,6 +136,34 @@ export function nearItem(created: NearNew, open: readonly NearCandidate[]): Near
   return best;
 }
 
+/** Two quotes are one message when this share of the words of the shorter one stands in the other. */
+const ONE_MESSAGE = 0.6;
+
+/** An item with the owner's own words quoted in it. */
+export interface Quoting extends NearText {
+  readonly said: string;
+}
+
+/**
+ * How near others stand to this one, 0 to 1, to ORDER a list and for nothing else: too many pairs of different things score high for a refusal
+ * to rest on it (the table in `near-quoted.test.ts`). It is the better of what the two say themselves and what the owner's words quoted in
+ * them say, never both glued together. TWO QUOTES OF ONE MESSAGE ARE NO EVIDENCE: a message with three wishes stands in the three items made
+ * of it, and would make them all the same. Then only their own words count.
+ */
+export function likenessTo(created: Quoting): (other: Quoting) => number {
+  const byAsk = alikeTo(created);
+  const bySaid = alikeTo({ title: created.title, ask: created.said });
+  const about = new Set(aboutOf(created.said));
+  return other => {
+    const quoted = aboutOf(other.said);
+    const shared = quoted.filter(word => about.has(word)).length;
+    const own = byAsk(other);
+    if (shared > 0 && shared / Math.min(about.size, quoted.length) >= ONE_MESSAGE) return own;
+    const words = { title: other.title, ask: other.said };
+    return Math.max(own, byAsk(words), bySaid(other), bySaid(words));
+  };
+}
+
 /** The most open ones one refusal names. */
 const NEAR_NAMED = 3;
 const ownFirst = (one: NearVerdict, other: NearVerdict): number => Number(other.own) - Number(one.own);
@@ -170,7 +203,8 @@ export interface NearWords {
 }
 
 /** Words of a title or an ask on one line: another ferret wrote them, so no line break or control sign of theirs stands in the sentence. */
-const oneLine = (words: string): string => words.replaceAll(/[\p{Cc}\s\u2028-\u202E\u2066-\u2069]+/gu, ' ').trim();
+export const oneLine = (words: string): string =>
+  words.replaceAll(/[\p{Cc}\s\u2028-\u202E\u2066-\u2069]+/gu, ' ').trim();
 
 const LINE_LENGTH = 100;
 /** The first line of what it asks, cut: enough to see whether it is the same thing. Nothing when it only says its title again. */
@@ -198,6 +232,7 @@ const verbsOf = (noun: NearNoun): { readonly read: string; readonly write: strin
 
 /** `^A12` as a command takes it is `A12`, a topic's `#T12` is `T12`. */
 const bare = (ref: string): string => ref.replace(/^[\^#]/u, '');
+const upper = (text: string): string => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`;
 
 /** The way to another ferret's topic: the writer's own item stands on it. */
 const onTheirs = (id: string, door: 'item' | 'old'): string =>
@@ -206,8 +241,15 @@ const onTheirs = (id: string, door: 'item' | 'old'): string =>
     : `your items may stand on it: \`topic: ${id}\``;
 
 /**
- * The refusal sentence for one. Own item: the command that rewrites it. Another ferret's: whose it is and to tell that ferret, never a
- * command the daemon would refuse; on its topic the writer's own item may stand.
+ * The way to one answer for two ferrets: ONE command, whole. Added first and joined after, the second step was left out and the owner had two; told
+ * only to write to the other ferret, it did that and made nothing.
+ */
+const sameAs = (ref: string, joins: 'asks' | 'tells', binary: string): string =>
+  `${binary} agenda add --file <the same file> --same-as ${bare(ref)} --reason "<why>": your words stand on ${ref} whole, and ${joins === 'tells' ? 'what the owner says' : 'the answer'} reaches you too`;
+
+/**
+ * The refusal sentence for one. Own item: the command that rewrites it. Another ferret's: whose it is, the way to join it and to tell that
+ * ferret, never a command the daemon would refuse; on its topic the writer's own item may stand.
  */
 export function nearSentence(verdict: NearVerdict, ref: string, words: NearWords): string {
   const { noun, door = 'old', binary = 'fy' } = words;
@@ -237,6 +279,9 @@ export function nearSentence(verdict: NearVerdict, ref: string, words: NearWords
     return `This looks like ${what}, and it is ${theirs}: ${onTheirs(id, door)}.${tell === '' ? '' : ` Its own text is theirs: to change it, t${tell}.`} If yours is different: ${again} with --new --reason "<why>".`;
   if (tell === '')
     return `This looks like ${what}, and it is ${theirs}: you cannot rewrite it. If yours is needed all the same: ${again} with --new --reason "<why>".`;
+  const { joins } = verdict.item;
+  if (joins !== undefined)
+    return `This looks like ${what}, and it is ${theirs}: you cannot rewrite it. The same ${joins === 'tells' ? 'thing' : 'question'}? ${sameAs(ref, joins, binary)}. ${joins === 'tells' ? 'Another thing' : 'Another question'}? ${upper(again)} with --new --reason "<why>".`;
   return `This looks like ${what}, and it is ${theirs}: you cannot rewrite it. T${tell}. If yours is different: ${again} with --new --reason "<why>".`;
 }
 
@@ -264,9 +309,11 @@ export function nearRefusal(
     const way = !own
       ? noun === 'topic'
         ? onTheirs(id, door)
-        : item.gone !== undefined
-          ? `you cannot rewrite it, and its ferret ${item.gone.how}${item.gone.above === undefined ? '' : `, tell ${item.gone.above}, who is above it: ${binary} send ${item.gone.above} "…"`}`
-          : `you cannot rewrite it, tell them: ${binary} send ${item.from ?? '<ferret>'} "…"`
+        : item.joins !== undefined
+          ? `the same ${item.joins === 'tells' ? 'thing' : 'question'}? ${sameAs(ref, item.joins, binary)}`
+          : item.gone !== undefined
+            ? `you cannot rewrite it, and its ferret ${item.gone.how}${item.gone.above === undefined ? '' : `, tell ${item.gone.above}, who is above it: ${binary} send ${item.gone.above} "…"`}`
+            : `you cannot rewrite it, tell them: ${binary} send ${item.from ?? '<ferret>'} "…"`
       : item.answered === true
         ? `what came of it goes on it: ${binary} agenda done ${id} --result "<what came out>"`
         : door === 'item' && noun === 'topic'
