@@ -3,7 +3,7 @@
  * What the chat would draw is read after EVERY change, so a moment with no row, or with two, is seen.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { agendaAnswerId, answerSendId } from '@ferretry/core-asks/contract/v2';
+import { agendaAnswerId, answerSendId, deviceGiver, requestAnswerId } from '@ferretry/core-asks/contract/v2';
 import type { DeviceReply } from '@ferretry/plugin-conversation/contract';
 import {
   type AgendaOutboxBackend,
@@ -100,7 +100,9 @@ const page = (backend: AgendaOutboxBackend = new MemoryAgendaOutboxBackend()) =>
     await flush();
   };
   const now = () => hook.entries(WREN).map(({ id, phase, refused }) => [id, refused ?? phase]);
-  return { answers, hook, held, seen, watch, move, now, backend };
+  /** Every change from the press on (before it, a chat that opens hears of an empty list). */
+  const sincePress = () => seen.slice(seen.findIndex(rows => rows.length > 0));
+  return { answers, hook, held, seen, sincePress, watch, move, now, backend };
 };
 
 const reply = async (
@@ -149,7 +151,7 @@ describe('an answer of this device in its ferret’s chat', () => {
     expect(p.answers.outbox.snapshot()).toEqual([]);
     expect(await p.backend.all()).toEqual([]);
     expect(p.seen.length).toBeGreaterThan(1);
-    for (const rows of p.seen) expect(rows.map(each => each.id)).toEqual([ID]);
+    for (const rows of p.sincePress()) expect(rows.map(each => each.id)).toEqual([ID]);
     p.hook.confirm(
       WREN,
       p.hook.entries(WREN).map(each => each.key),
@@ -213,7 +215,7 @@ describe('an answer of this device in its ferret’s chat', () => {
     p.held[0]?.fail(refusal(409, 'busy', 'The item is being answered.'));
     await flush();
     expect(p.now()).toEqual([[ID, 'The item is being answered.']]);
-    for (const rows of p.seen) expect(rows).toHaveLength(1);
+    for (const rows of p.sincePress()) expect(rows).toHaveLength(1);
     p.answers.seen(D, 'A5');
     expect(p.now()).toEqual([]);
   });
@@ -400,4 +402,42 @@ test('a drawn list is the same object until something of it changes', async () =
   await flush();
   expect(p.hook.entries(WREN)).toBe(before);
   expect(p.hook.entries('nobody')).toBe(p.hook.entries('nobody'));
+});
+
+describe('an act that names no round', () => {
+  const YES = { action: 'resolve', id: 'A5', response: { kind: 'permission', decision: 'approve' } } as const;
+  const OLD = row(5, { type: 'yesno', title: 'Carry on' });
+
+  test('stands in the chat at the press too, under the id the machine makes of this device and the request', async () => {
+    const p = page();
+    p.watch();
+    p.answers.calledAt(D, 'fy_dev_made_up');
+    await p.answers.post(D, OLD, { route: 'act', body: YES });
+    await flush();
+    const [ours] = p.hook.entries(WREN);
+    expect(ours?.id).toBe(answerSendId(requestAnswerId(deviceGiver('fy_dev_made_up'), ours?.key ?? '')));
+    expect(ours?.message).toStartWith('The owner answered ^A5 (Carry on): ');
+  });
+
+  test('a "not needed" has its row when its Undo is over, never before', async () => {
+    const p = page();
+    p.watch();
+    p.answers.calledAt(D, 'fy_dev_made_up');
+    await p.answers.post(D, OLD, { route: 'act', body: { action: 'dismiss', id: 'A5' } }, undefined, 9_000);
+    await flush();
+    expect(p.now()).toEqual([]);
+    await p.move(9_000);
+    expect(p.now()).toHaveLength(1);
+  });
+
+  test('a device that does not know its name there, or whose pairing ended, draws none early: never a row under another id', async () => {
+    const p = page();
+    p.watch();
+    await p.answers.post(D, OLD, { route: 'act', body: YES });
+    p.answers.calledAt(D, 'fy_dev_made_up');
+    p.answers.calledAt(D, undefined);
+    await p.answers.post(D, row(6, { type: 'yesno' }), { route: 'act', body: { ...YES, id: 'A6' } });
+    await flush();
+    expect(p.now()).toEqual([]);
+  });
 });

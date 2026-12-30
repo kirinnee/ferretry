@@ -19,7 +19,6 @@ import {
   AgendaActionRequestSchema,
   AgendaIdSchema,
   type AgendaItem,
-  type AgendaResponse,
   type AgendaSnapshot,
   isMachineAgendaId,
   MAX_AGENDA_TABS,
@@ -50,7 +49,7 @@ import {
   toldKey,
   WARDEN_RAISER,
   AskDocumentSchema,
-  type AnswerInput,
+  answerOfResponse,
   type AskKind,
   type RaiseInput,
 } from '../../../contract/v2/index.ts';
@@ -287,41 +286,6 @@ async function boardOf(ctx: AskRouteContext, service: AsksService, call: Call, f
 
 const servedList = (call: Call, snapshot: AgendaSnapshot) =>
   readsAgendaHeaders(call.request.headers) ? agendaListSnapshot(snapshot) : snapshot;
-
-/** The answer a request's words carry, as the store's answer for that kind of ask. */
-function answerOf(
-  response: AgendaResponse | undefined,
-  note: string | undefined,
-  askVersion: number | undefined,
-): AnswerInput {
-  const version = askVersion === undefined ? {} : { version: askVersion };
-  const words = note === undefined || note.trim() === '' ? {} : { text: note.trim() };
-  if (response === undefined) return { effect: 'done', ...words, ...version };
-  switch (response.kind) {
-    case 'permission':
-      return { effect: response.decision, ...words, ...version };
-    case 'multiple-choice':
-      return { effect: 'choose', choice: response.choice, ...words, ...version };
-    case 'answer-review':
-      return response.verdict === 'good'
-        ? { effect: 'good', ...words, ...version }
-        : { effect: 'clarify', text: response.clarification, ...version };
-    case 'form':
-      return {
-        effect: 'done',
-        values: Object.fromEntries(
-          response.answers.map(entry => [
-            entry.id,
-            Array.isArray(entry.picked) ? entry.picked.join(', ') : entry.picked,
-          ]),
-        ),
-        ...words,
-        ...version,
-      };
-    default:
-      return { effect: 'clarify', text: response.answer, ...version };
-  }
-}
 
 /** The v2 kind a request asks for: the `kind` it names, else the one its ask implies. */
 function kindOf(request: Extract<AgendaActionRequest, { action: 'add' }>): AskKind {
@@ -820,7 +784,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
           { reason: 'withdrawn', ...(request.note === undefined ? {} : { note: request.note }) },
           meta,
         );
-      } else await asks.answer(ref, answerOf(request.response, request.note, request.askVersion), meta);
+      } else await asks.answer(ref, answerOfResponse(request.response, request.note, request.askVersion), meta);
     } else if (request.action === 'dismiss') {
       const closing = {
         reason: own ? ('withdrawn' as const) : ('dismissed' as const),

@@ -11,7 +11,7 @@
  * daemon answers a repeat from its first result.
  */
 
-import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
+import { type ItemAct, MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
 import {
   AgendaOutbox,
   type AgendaOutboxBackend,
@@ -36,7 +36,7 @@ import { dismissNotCounted, type NotCounted, tellNotCounted } from '../shell.ts'
 import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';
 import type { AskStore } from './ask-store.ts';
 import type { DaemonId } from './machine.ts';
-import { type RoundAsRead, toldOfAnswer, toldOfMore } from './told-reply.ts';
+import { type RoundAsRead, toldOfAnswer, toldOfItemAct, toldOfMore } from './told-reply.ts';
 import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
 
 /** How an answer ended for the screen that gave it; `undone`: the owner took it back before it was sent. */
@@ -93,6 +93,9 @@ export class AgendaAnswers {
   /** The items whose last answer was taken back: their words are drafts again. */
   readonly #undone = new Set<string>();
 
+  /** What each machine calls this device. */
+  readonly #called = new Map<DaemonId, string>();
+
   constructor(
     private readonly store: AskStore,
     private readonly clientFor: (daemon: DaemonId) => AgendaCall,
@@ -117,7 +120,12 @@ export class AgendaAnswers {
         this.#putBack(entry);
       },
     });
-    this.replies = new DeviceReplies(this.outbox);
+    const { now, setTimer, clearTimer } = options;
+    this.replies = new DeviceReplies(this.outbox, {
+      ...(now === undefined ? {} : { now }),
+      ...(setTimer === undefined ? {} : { setTimer }),
+      ...(clearTimer === undefined ? {} : { clearTimer }),
+    });
   }
 
   /**
@@ -260,6 +268,25 @@ export class AgendaAnswers {
     return this.post(daemon, ask, { route: 'round', body: { etag: round.etag, reply } }, drafts, undefined, () => told);
   }
 
+  /** What this device is called at a machine (its pairing's id), or `undefined` once it is not paired there any more. */
+  calledAt(daemon: DaemonId, deviceId: string | undefined): void {
+    if (deviceId === undefined) this.#called.delete(daemon);
+    else this.#called.set(daemon, deviceId);
+  }
+
+  /** What an answer tells its ferret, by the caller who read the round, or for an act by what the act itself says. */
+  #told(
+    daemon: DaemonId,
+    ask: Answered,
+    request: AgendaOutboxRequest,
+    told?: AgendaOutboxSubmit['told'],
+  ): Pick<AgendaOutboxSubmit, 'told'> {
+    if (told !== undefined) return { told };
+    return request.route === 'act' && isRow(ask)
+      ? { told: toldOfItemAct(ask, request.body as ItemAct, this.#called.get(daemon)) }
+      : {};
+  }
+
   /** One more line on the item this device has just answered with words: it follows that answer to the same ferret, on the same road. */
   more(daemon: DaemonId, ask: Answered, words: string): Promise<PostedAnswer> {
     const key = moreWordsKey(daemon, ask.id);
@@ -321,7 +348,7 @@ export class AgendaAnswers {
       ...(ask.title === undefined ? {} : { title: ask.title }),
       ...(drafts === undefined ? {} : { drafts }),
       request,
-      ...(told === undefined ? {} : { told }),
+      ...this.#told(daemon, ask, request, told),
       leaves: true,
       ...(holdMs === undefined ? {} : { holdMs }),
     });
@@ -368,6 +395,7 @@ export class AgendaAnswers {
         ferretId: viaMachine ? MACHINE_AGENDA_ID : boardOf(ask),
         itemId: ask.id,
         request: { route: 'act', body },
+        ...this.#told(daemon, ask, { route: 'act', body }),
       });
       const answer = await sent.settled;
       this.store.confirm(daemon, ask.id);

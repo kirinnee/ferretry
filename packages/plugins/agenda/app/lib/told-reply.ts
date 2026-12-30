@@ -4,13 +4,25 @@
  * (`features/outbox/device-replies.ts`). Everything is taken from the round AS IT WAS READ, which is the round the reply names by its etag.
  */
 
-import { type ToldReply, moreSendId, moreText, toldFerret, toldOfReply } from '@ferretry/core-asks/contract/v2';
+import {
+  deviceGiver,
+  type ItemAct,
+  moreSendId,
+  moreText,
+  toldFerret,
+  toldOfAct,
+  toldOfReply,
+  type ToldReply,
+} from '@ferretry/core-asks/contract/v2';
 import type { AskRow } from '../../contract/index.ts';
 import type { AgendaRound, AgendaRoundReply } from './agenda-round.ts';
 import { itemPageOf } from './item-page.ts';
 
 /** The round a reply names, with as much of it as the screen that sends it has read. */
-export type RoundAsRead = Pick<AgendaRound, 'etag'> & Partial<Pick<AgendaRound, 'agenda' | 'request'>>;
+export type RoundAsRead = Pick<AgendaRound, 'etag'> &
+  Partial<Pick<AgendaRound, 'agenda'>> & {
+    readonly request?: { readonly expired?: unknown } | undefined;
+  };
 
 /** The item as the screen holds it. */
 type Item = Pick<AskRow, 'id'> & Partial<Pick<AskRow, 'title' | 'type' | 'raisedBy' | 'from'>>;
@@ -36,6 +48,17 @@ export const toldOfAnswer = (item: Item, round: RoundAsRead, reply: AgendaRoundR
     reply as Parameters<typeof toldOfReply>[1],
   );
 };
+
+/**
+ * What an act that names no round (an item of the older kinds, "not needed") tells its ferret. Its id is made of who gives it, so a device that does
+ * not know yet what the machine calls it says nothing early.
+ */
+export const toldOfItemAct =
+  ({ id, title, type, raisedBy, from }: Item, act: ItemAct, deviceId: string | undefined) =>
+  (requestId: string): ToldReply | undefined =>
+    deviceId === undefined || title === undefined || type === undefined || raisedBy === undefined
+      ? undefined
+      : toldOfAct({ id, title, kind: type, raisedBy, from }, act, deviceGiver(deviceId), requestId);
 
 /** What one more line on an answered item tells its ferret, under the id of the request it travels as. */
 export const toldOfMore =

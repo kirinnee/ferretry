@@ -7,18 +7,26 @@
  * device's row and the machine's together must also ask whether they say the same ({@link sameReplyWords}).
  */
 
-import type { AgendaFormField } from '../snapshot/agenda.ts';
+import type { AgendaFormField, AgendaResponse } from '../snapshot/agenda.ts';
 import { sha256Hex } from '../snapshot/sha256.ts';
 import { readOwnerReply } from './agenda-reply.ts';
 import { deliveryText } from './delivery-text.ts';
 import { withoutNothingPressed } from './hung.ts';
-import type { AnswerId, AnswerInput } from './input.ts';
+import type { AnswerId } from './answers.ts';
+import type { AnswerInput } from './input.ts';
 import { doneStepsOf } from './item-page.ts';
 import { type AgendaReplyInput, answerOfReply } from './topics.ts';
 
 /** The id of the answer to one round (counted from 0) of an agenda: made of the two alone, never of the request, so a round has one answer. */
 export const agendaAnswerId = (agenda: string, round: number): AnswerId =>
   `an_${sha256Hex(`agenda\u0000${agenda}\u0000${round}`).slice(0, 24)}` as AnswerId;
+
+/** The id of an answer that names no round (an item of the older kinds, a "not needed"): made of who gives it and their request. */
+export const requestAnswerId = (by: string, requestId: string): AnswerId =>
+  `an_${sha256Hex(`${by}\u0000${requestId}`).slice(0, 24)}` as AnswerId;
+
+/** A paired device as the giver of an answer (`by`). */
+export const deviceGiver = (deviceId: string): string => `device:${deviceId}`;
 
 /** The send an answer reaches its ferret as. */
 export const answerSendId = (answerId: string): string => `deliver:${answerId}`;
@@ -105,6 +113,69 @@ export function toldOfReply(read: RepliedRound, reply: AgendaReplyInput['reply']
       action?.options?.find(option => option.id === answer.choice)?.label,
     ),
   };
+}
+
+/** The answer a request's words carry, as the store's answer for that kind of ask. */
+export function answerOfResponse(
+  response: AgendaResponse | undefined,
+  note: string | undefined,
+  askVersion: number | undefined,
+): AnswerInput {
+  const version = askVersion === undefined ? {} : { version: askVersion };
+  const words = note === undefined || note.trim() === '' ? {} : { text: note.trim() };
+  if (response === undefined) return { effect: 'done', ...words, ...version };
+  switch (response.kind) {
+    case 'permission':
+      return { effect: response.decision, ...words, ...version };
+    case 'multiple-choice':
+      return { effect: 'choose', choice: response.choice, ...words, ...version };
+    case 'answer-review':
+      return response.verdict === 'good'
+        ? { effect: 'good', ...words, ...version }
+        : { effect: 'clarify', text: response.clarification, ...version };
+    case 'form':
+      return {
+        effect: 'done',
+        values: Object.fromEntries(
+          response.answers.map(entry => [
+            entry.id,
+            Array.isArray(entry.picked) ? entry.picked.join(', ') : entry.picked,
+          ]),
+        ),
+        ...words,
+        ...version,
+      };
+    default:
+      return { effect: 'clarify', text: response.answer, ...version };
+  }
+}
+
+/** An act on an item that names no round, as a device sends it. */
+export interface ItemAct {
+  readonly action: string;
+  readonly response?: AgendaResponse;
+  readonly note?: string;
+}
+
+/** What an answer or a "not needed" on an item will tell a ferret, given by `by` under `requestId`; the other acts tell nobody. */
+export function toldOfAct(
+  item: Raised & { readonly id: string; readonly title: string },
+  { action, response, note }: ItemAct,
+  by: string,
+  requestId: string,
+): ToldReply | undefined {
+  if (action !== 'dismiss' && action !== 'resolve') return undefined;
+  // A closing keeps its reason in the item's own history: the ferret hears that no answer is needed, never the words.
+  const answer: AnswerInput =
+    action === 'dismiss' ? { effect: 'dismiss' } : answerOfResponse(response, note, undefined);
+  const ferret = toldFerret(item, answer);
+  return ferret === undefined
+    ? undefined
+    : {
+        id: answerSendId(requestAnswerId(by, requestId)),
+        ferret,
+        text: deliveryText(`^${item.id}`, item.title, answer, by),
+      };
 }
 
 const said = (text: string): string | undefined => {

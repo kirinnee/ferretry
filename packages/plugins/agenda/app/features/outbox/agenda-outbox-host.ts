@@ -9,7 +9,7 @@
  * already has is answered from its first result (`replayed: true`).
  */
 
-import type { BackgroundViewProps } from '@ferretry/app';
+import { type BackgroundViewProps, usePairedDaemons } from '@ferretry/app';
 import { useEffect } from 'react';
 import { type AgendaFleet, fleetIn } from '../../lib/agenda-fleet.ts';
 import { daemonId } from '../../lib/machine.ts';
@@ -35,6 +35,9 @@ export function agendaOutboxHost(holder: object) {
   const fleet = fleetIn(holder);
   return function AgendaOutboxHost({ daemon, client }: BackgroundViewProps): null {
     useEffect(() => hostAgendaOutbox(fleet, { daemon, client }), [daemon, client]);
+    // The machine makes some answers' ids of who gives them, so the ferret's chat needs this device's name there.
+    const deviceId = usePairedDaemons().find(each => each.daemon === daemon)?.deviceId;
+    useEffect(() => fleet.answers.calledAt(daemonId(daemon), deviceId), [daemon, deviceId]);
     return null;
   };
 }

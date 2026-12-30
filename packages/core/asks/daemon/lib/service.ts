@@ -1,6 +1,6 @@
 import { requireTopicPreferences } from '../../contract/v2/topics.ts';
 import { clipText, storableText, UNSTORABLE_TEXT_MESSAGE } from '../../contract/v2/text.ts';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { type Instant, InstantSchema } from '@ferretry/std';
 import type { Redaction } from '@ferretry/kernel/contract';
 import {
@@ -86,6 +86,7 @@ import {
   doneStepsOf,
   agendaAnswerId,
   answerSendId,
+  requestAnswerId,
   deliveryText,
   moreSendId,
   moreText,
@@ -237,9 +238,6 @@ const requireWriter = (by: string, row: AskDb): void => {
   requireOwnerOrRaiser(by, row.raiser);
   requireRaiserForRight(by, { raiser: row.raiser, raiseKey: row.raise_key });
 };
-
-const answerIdOf = (by: string, requestId: string): AnswerId =>
-  `an_${createHash('sha256').update(`${by}\u0000${requestId}`).digest('hex').slice(0, 24)}` as AnswerId;
 
 const askNumber = (ref: string): number => {
   const parsed = AskIdSchema.safeParse(ref);
@@ -1417,7 +1415,7 @@ export class AsksService {
     at: string,
   ): NewAct & { readonly answerId: AnswerId } {
     return {
-      answerId: answerIdOf(by, requestId),
+      answerId: requestAnswerId(by, requestId),
       askId: row.id,
       raiser: row.raiser,
       raiseKey: row.raise_key,
@@ -1480,7 +1478,7 @@ export class AsksService {
     requireVersionForRight(question, answer);
     // What is applied and recorded: this request's own attempt (a reply that arrives while another is out never gets here).
     const given: PendingAnswer = {
-      answerId: options.answerId ?? answerIdOf(by, requestId),
+      answerId: options.answerId ?? requestAnswerId(by, requestId),
       attempt: randomUUID(),
       by,
       at: this.#deps.clock.now(),

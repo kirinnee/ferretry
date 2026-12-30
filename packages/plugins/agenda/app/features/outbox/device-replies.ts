@@ -63,15 +63,18 @@ export class DeviceReplies {
   /** The machines this device is not connected to now. */
   readonly #away = new Set<string>();
   readonly #views = new Map<string, readonly DeviceReply[]>();
+  readonly #clock: Clock;
 
   constructor(
     private readonly outbox: OutboxWindow,
-    private readonly clock: Clock = {
+    clock: Partial<Clock> = {},
+  ) {
+    this.#clock = {
       now: Date.now,
       setTimer: (run, ms) => setTimeout(run, ms),
       clearTimer: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
-    },
-  ) {
+      ...clock,
+    };
     outbox.subscribe(() => this.#tell());
   }
 
@@ -96,7 +99,7 @@ export class DeviceReplies {
         createdAt: entry.createdAt,
         phase: sure ? 'sent' : 'sending',
       }),
-      since: this.clock.now(),
+      since: this.#clock.now(),
       left: LANDS_WITHIN_MS,
       running: undefined,
       held: false,
@@ -145,7 +148,7 @@ export class DeviceReplies {
 
   #watch(place: string, listener: () => void): () => void {
     for (const [key, each] of [...this.#landing])
-      if (this.#watching(each) === 0 && this.clock.now() - each.since > UNWATCHED_MS) this.#drop(key);
+      if (this.#watching(each) === 0 && this.#clock.now() - each.since > UNWATCHED_MS) this.#drop(key);
     const watchers = this.#watchers.get(place) ?? new Set();
     watchers.add(listener);
     this.#watchers.set(place, watchers);
@@ -171,23 +174,23 @@ export class DeviceReplies {
       if (runs === (each.running !== undefined)) continue;
       if (each.running === undefined) {
         each.running = {
-          from: this.clock.now(),
-          timer: this.clock.setTimer(() => {
+          from: this.#clock.now(),
+          timer: this.#clock.setTimer(() => {
             this.#drop(key);
             this.#tell();
           }, each.left),
         };
         continue;
       }
-      this.clock.clearTimer(each.running.timer);
-      each.left = Math.max(0, each.left - (this.clock.now() - each.running.from));
+      this.#clock.clearTimer(each.running.timer);
+      each.left = Math.max(0, each.left - (this.#clock.now() - each.running.from));
       each.running = undefined;
     }
   }
 
   #drop(key: string): void {
     const each = this.#landing.get(key);
-    if (each?.running !== undefined) this.clock.clearTimer(each.running.timer);
+    if (each?.running !== undefined) this.#clock.clearTimer(each.running.timer);
     this.#landing.delete(key);
   }
 

@@ -4,7 +4,15 @@
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
-import { type AgendaRead, type AskRow, toldOfReply } from '../../../../contract/v2/index.ts';
+import {
+  type AgendaRead,
+  answerOfResponse,
+  type AskRow,
+  deviceGiver,
+  type ItemAct,
+  toldOfAct,
+  toldOfReply,
+} from '../../../../contract/v2/index.ts';
 import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -74,7 +82,7 @@ type Reply = Parameters<typeof toldOfReply>[1];
 /** The item as the page holds it: its row in the list, and the read of its round. */
 const asRead = async (id: string): Promise<{ readonly read: AgendaRead; readonly row: AskRow }> => ({
   read: (await send('GET', `/v1/agendas/${id}`, human)) as unknown as AgendaRead,
-  row: (await rig.service().row(id)) as AskRow,
+  row: (await rig.service().show(id as never)) as AskRow,
 });
 
 const toldBy = ({ read, row }: { readonly read: AgendaRead; readonly row: AskRow }, reply: Reply) =>
@@ -167,4 +175,47 @@ test('a repeat of the request, and the same reply from another device, hear the 
   for (const request of ['once-1', 'once-1', 'twice-2'])
     expect(await send('POST', path, human, body, request)).toEqual({ answered: true, told: WREN });
   expect(await delivered()).toHaveLength(1);
+});
+
+/** An act that names no round has its id from who gives it: the device says it with the id it is paired under. */
+const ACTS: readonly (readonly [string, Record<string, unknown>, ItemAct])[] = [
+  ['a yes', { kind: 'yesno' }, { action: 'resolve', response: { kind: 'permission', decision: 'approve' } }],
+  [
+    'a no with words',
+    { kind: 'yesno' },
+    { action: 'resolve', response: { kind: 'permission', decision: 'deny' }, note: ' not on a Monday ' },
+  ],
+  ['a bare Got it on a notice', { kind: 'notice' }, { action: 'resolve' }],
+  ['a Got it with words on a notice', { kind: 'notice' }, { action: 'resolve', note: 'thanks' }],
+  ['not needed', { kind: 'yesno' }, { action: 'dismiss', note: 'it rained' }],
+];
+
+for (const [name, item, act] of ACTS)
+  test(`an act, ${name}: the device's row and the machine's send are the same, or there is neither`, async () => {
+    const title = `Bed of an act: ${name}`;
+    const id = await rig
+      .service()
+      .view(WREN)
+      .raise({ title, why: 'why', raisedBy: 'agent', from: WREN, ...item } as never, { requestId: `raise ${name}` });
+    const row = (await rig.service().show(id as never)) as AskRow;
+    const by = deviceGiver('fy_dev_made_up');
+    const requestId = `req ${name}`;
+    const ours = toldOfAct(
+      { id: row.id, title: row.title, kind: row.type, raisedBy: row.raisedBy, from: row.from },
+      act,
+      by,
+      requestId,
+    );
+    const asks = rig.service().view('agenda');
+    if (act.action === 'dismiss') await asks.close(id, { reason: 'dismissed', note: 'it rained' }, { requestId, by });
+    else await asks.answer(id, answerOfResponse(act.response, act.note, undefined), { requestId, by });
+    expect(await delivered()).toEqual(
+      ours === undefined ? [] : [{ ferret: ours.ferret, text: ours.text, id: ours.id }],
+    );
+    expect(ours === undefined).toBe(name === 'a bare Got it on a notice');
+  });
+
+test('putting an item off, and taking that back, are told to nobody', () => {
+  const item = { id: 'A5', title: 'Bed', kind: 'yesno', raisedBy: 'agent', from: WREN };
+  for (const action of ['snooze', 'unsnooze']) expect(toldOfAct(item, { action }, 'device:x', 'r')).toBeUndefined();
 });

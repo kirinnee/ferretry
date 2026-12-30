@@ -320,6 +320,15 @@ const ROWS: readonly Row[] = [
     ].includes(toPkg.name) &&
     (to === 'app' || to === 'tests'),
 
+  // An answer on an agenda item stands in the chat from the press on: that no draw is without it, or has it twice, is only true of the two REAL
+  // halves together (Agenda's outbox and the chat's join). One named test file of Conversation may reach that outbox.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-conversation' &&
+    inside(edge) === 'tests/unit/app/chat/chat-screen.test.tsx' &&
+    toPkg.name === '@ferretry/plugin-agenda' &&
+    to === 'app',
+
   // THIRD EXEMPTION: Gate's loosening judge decides what a remote device's import may put into effect, and the proof that one
   // import is ONE act on one passkey (C59 O5-10b) needs that judge over the REAL halves that write (Runtimes, Claude Code).
   // Only Gate's tests may load halves, and only through the generated daemon registry, never a half's own path.
