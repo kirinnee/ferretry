@@ -23,6 +23,10 @@ export interface ProcessProbePort {
   descendants?(rootPid: number): Promise<readonly ProcRow[] | undefined>;
   /** Where this process's stdout points (`readlink /proc/<pid>/fd/1`), or undefined when it is not readable. */
   stdoutPath?(pid: number): Promise<string | undefined>;
+  /** The same for its standard input: with both, a program the harness talks to is told from a command it runs. */
+  stdinPath?(pid: number): Promise<string | undefined>;
+  /** What this one process runs, or undefined when it is not readable: {@link descendants} leaves the root itself out. */
+  commandOf?(pid: number): Promise<string | undefined>;
   /** The process working directory, or undefined when it is not readable. */
   workingDirectory(pid: number): Promise<string | undefined>;
   /**
