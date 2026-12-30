@@ -44,6 +44,18 @@ describe('the flow for an own account', () => {
     expect(w.flow.view('phone')).toEqual({ state: 'signed-in' });
     expect(w.log).not.toContain('spawn work');
   });
+  it('signed out later: its kept "signed in" goes, and no other account’s', async () => {
+    const w = signInWorld();
+    w.signIn('yes');
+    await w.start('google', 'phone', 'work');
+    const { ended } = w.flow;
+    expect(w.flow.view('phone')).toEqual({ state: 'signed-in' });
+    w.flow.forget(ended);
+    w.flow.forget(ended, 'home');
+    expect(w.flow.view('phone')).toEqual({ state: 'signed-in' });
+    w.flow.forget(ended, 'work');
+    expect(w.flow.view('phone')).toEqual({ state: 'idle' });
+  });
   it('an account that goes away: its sign-in is ended and forgotten; another one’s is left alone', async () => {
     const w = signInWorld();
     await w.start('google', 'phone', 'work');

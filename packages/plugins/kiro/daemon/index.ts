@@ -2,7 +2,7 @@ import { err, milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
-import { toolLoginMissing, toolLoginSignedOut, toolLoginUnknown } from '@ferretry/plugin-logins/contract';
+import { type LoginId, toolLoginMissing, toolLoginSignedOut, toolLoginUnknown } from '@ferretry/plugin-logins/contract';
 import { KIRO, KIRO_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
 import { kiroHarness, KIRO_NEEDS_REPO_GATE } from './harness.ts';
 import { KIRO_NO_SIGN_IN, KIRO_OWN_ACCOUNTS_LINUX_ONLY, KIRO_SIGN_IN_RUNS } from './lib/sign-in.ts';
@@ -84,7 +84,12 @@ export default implementDaemon(manifest, {
         // What Logins asks about an own account: only the tool itself knows whether it is signed in.
         'logins.tool-sign-in:kiro': {
           refusal: () => (linux ? undefined : KIRO_OWN_ACCOUNTS_LINUX_ONLY),
-          signedIn: harness.askAccount,
+          signedIn: async account => {
+            const { ended } = signIn;
+            const said = await harness.askAccount(account);
+            if (said === 'no') signIn.forget(ended, account);
+            return said;
+          },
           lastSaid: harness.accountSaid,
           release: async account => {
             await signIn.release(account);
@@ -120,6 +125,9 @@ export default implementDaemon(manifest, {
                   reason: (answer === 'no' ? toolLoginSignedOut : toolLoginUnknown)('Kiro', input.login),
                 };
           }
+          // Neither an own account nor a login any more: an ended ferret whose account was removed says so.
+          if ((await logins.get(input.login as LoginId)) === undefined)
+            return { allow: false, reason: toolLoginMissing('Kiro', input.login) };
           const reason = await logins.launchRefusal(input.login, input.harness);
           if (reason !== undefined) return { allow: false, reason };
           return { allow: true };

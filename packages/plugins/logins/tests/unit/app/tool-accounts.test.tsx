@@ -58,7 +58,7 @@ const press = async (element: HTMLElement | null, what: string) => {
 const text = () => view?.container.textContent ?? '';
 
 /** A machine whose accounts the case moves, and every change it was asked for. */
-function machine(accounts: ToolLoginView[], tools = KIRO) {
+function machine(accounts: ToolLoginView[], tools = KIRO, logins = [login()]) {
   const calls: Call[] = [];
   const now = { accounts, refuse: undefined as Error | undefined, folderStays: false };
   const changed = (change: string) => (call: Call) => {
@@ -69,7 +69,7 @@ function machine(accounts: ToolLoginView[], tools = KIRO) {
   };
   const client = scripted(
     {
-      'GET /v1/logins': loginList(login()),
+      'GET /v1/logins': loginList(...logins),
       'GET /v1/grants': OPEN,
       'GET /v1/logins/presets': {
         presets: REAL_PROVIDER_PRESET_CATALOG.presets,
@@ -111,6 +111,8 @@ describe('the rows on the Logins page', () => {
     ]);
     await page(m);
     expect(find('="kiro-work"')?.textContent).toContain('Kiro · Signed in · used by kiro-2');
+    // One key login and the two accounts.
+    expect(view?.container.querySelector('[data-logins-heading]')?.textContent).toContain('3 logins on');
     const second = must(find('="kiro-2"'), 'the second row');
     expect(second.querySelector('[data-tool-account-label]')?.textContent).toBe('kiro-2');
     expect(second.textContent).toContain('Signed out · no runtime uses it yet');
@@ -166,6 +168,13 @@ describe('the rows on the Logins page', () => {
     expect(view?.container.querySelector('[data-login-missing]')).not.toBeNull();
   });
 
+  it('nothing but an own account: the page does not say that there is no login', async () => {
+    const m = machine([account()], KIRO, []);
+    await page(m);
+    expect(view?.container.querySelector('[data-logins-empty]')).toBeNull();
+    expect(view?.container.querySelector('[data-logins-heading]')?.textContent).toContain('1 login on');
+  });
+
   it('none of them: no group and no heading', async () => {
     await page(machine([]));
     expect(view?.container.querySelector('[data-tool-accounts]')).toBeNull();
@@ -174,12 +183,13 @@ describe('the rows on the Logins page', () => {
 
 describe('Add another account', () => {
   const add = async (m: ReturnType<typeof machine>) => {
+    window.history.pushState({}, '', '/d/ws/settings/logins');
     view = await mount(
-      <RouterProvider initialPath="/d/ws/settings/logins">
-        <WithSlotPanels slots={{ settings: [CARD] }}>
+      <WithSlotPanels slots={{ settings: [CARD] }}>
+        <RouterProvider>
           <AddLoginPanel client={m.client} />
-        </WithSlotPanels>
-      </RouterProvider>,
+        </RouterProvider>
+      </WithSlotPanels>,
     );
     await settle();
   };

@@ -234,10 +234,13 @@ export class KiroSignInFlow {
     return this.#last;
   }
 
-  /** Kiro says "not signed in" since: a kept good end is not true any more. `ended` was read before Kiro was asked, so a newer end stays. */
-  forget(ended: object | undefined): void {
+  /**
+   * Kiro says "not signed in" since, of this account (none: this computer's own): a kept good end is not true any more. `ended` was read
+   * before Kiro was asked, so a newer end stays.
+   */
+  forget(ended: object | undefined, account?: string): void {
     const last = this.#last;
-    if (last === undefined || last !== ended) return;
+    if (last === undefined || last !== ended || last.account !== account) return;
     if (last.view.state === 'signed-in' || last.view.state === 'not-in-use') this.#last = undefined;
   }
 

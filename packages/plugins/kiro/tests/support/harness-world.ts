@@ -24,6 +24,7 @@ import {
   Harnesses,
   StartDecide,
   type Harness,
+  type LaunchSpec,
   type RunSpec,
   type StartDecideInput,
 } from '@ferretry/core-ferrets/contract';
@@ -223,7 +224,7 @@ export async function fixture(
           }),
         }),
     uses: {
-      logins: { launchRefusal: async () => options.refusal, ...options.logins },
+      logins: { get: async (id: string) => ({ id }), launchRefusal: async () => options.refusal, ...options.logins },
       acp: options.noAcp === true ? undefined : acp.api,
       runtimes: fakeRuntimes(options),
       mcp: options.noMcp ? undefined : fakeMcp(),
@@ -272,7 +273,7 @@ export async function fixture(
   const probe = host.provided(Probe);
   const harness = probe.harness();
   const { login: _none, ...base } = sampleLaunchSpec('kiro');
-  const spec = { ...base, home: await harness.homeFor(sampleLaunchSpec().ferret), model: 'auto' };
+  const spec: LaunchSpec = { ...base, home: await harness.homeFor(sampleLaunchSpec().ferret), model: 'auto' };
   const runner = new FakeRunner();
   // A ferret's launch follows the runner its record names, so a test names it here, apart from the live `acp` setting.
   if (options.route === 'acp') Object.defineProperty(runner, 'key', { value: 'acp' });

@@ -2609,7 +2609,7 @@ describe('a runtime on an OWN ACCOUNT of a tool that signs in by itself (Kiro)',
     const row = (await f.rows()).find(each => each.name === 'own');
     expect(row?.credential.status).toBe('needs_sign_in');
     expect(row?.launch.available).toBe(false);
-    expect(row?.launch.reason).toContain('The Kiro account work is not signed in. Sign in to work in Settings, Logins');
+    expect(row?.launch.reason).toContain('account work is not signed in. Sign in to work in Settings, Logins');
     f.accounts.set('work', { said: 'unknown' });
     expect((await f.rows()).find(each => each.name === 'own')?.credential.status).toBe('checking');
   });

@@ -1,0 +1,49 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "clonedFrom": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "disabled": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "until": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "harness": {
+        "anyOf": [
+          {
+            "maxLength": 40,
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "type": "string"
+          },
+          {
+            "pattern": "^acp:.*",
+            "type": "string"
+          }
+        ]
+      },
+      "label": {
+        "maxLength": 80,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": ["harness"],
+    "type": "object"
+  },
+  "x-id": "tool-logins",
+  "x-kind": "collection",
+  "x-name": "^[a-z0-9][a-z0-9-]*$"
+}

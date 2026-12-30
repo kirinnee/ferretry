@@ -35,6 +35,7 @@ import {
   runtimeFileLoosens,
   runtimesFileLoosens,
   type AccountChange,
+  type AccountChangeOutcome,
   type AccountChangeView,
   CloneBundleSchema,
   labelTaken,
@@ -404,11 +405,16 @@ export class GenericRuntimes {
       ],
     };
   }
-  private async makeSlots(id: string, outcome: { readonly outcome: string; readonly apply?: unknown }): Promise<void> {
+  /** The copy itself is done by then: a name that cannot be made is a warning, never a failed copy. */
+  private async makeSlots(id: string, outcome: AccountChangeOutcome): Promise<void> {
     const held = this.#slots.get(id);
-    if (held === undefined || outcome.outcome !== 'applied') return;
+    if (held === undefined || outcome.outcome !== 'executed') return;
     this.#slots.delete(id);
-    await this.deps.logins.adoptToolLogins?.(held.slots, held.from);
+    try {
+      await this.deps.logins.adoptToolLogins?.(held.slots, held.from);
+    } catch (cause) {
+      this.deps.kernel.log.warn('the accounts a copy names could not all be made', { cause });
+    }
   }
   /** A copy never takes away what another tool's runtime here starts with: the copy itself cannot see that it is used. */
   private assertCopySpares(change: Extract<AccountChange, { kind: 'clone.import' }>): void {

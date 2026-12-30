@@ -56,6 +56,7 @@ async function world(options: Parameters<typeof fixture>[0] = {}) {
     roots: rootsPortFor(fs, place('kiro'), ['agent-homes', 'downloads'], () => undefined),
     logins: {
       toolLogin: id => (accounts.has(id) ? { id, harness: 'kiro' } : undefined),
+      get: async id => (id === ('key' as never) ? ({ id } as never) : undefined),
       toolLoginRefusal: id =>
         !accounts.has(id)
           ? toolLoginMissing('Kiro', id)
@@ -272,6 +273,23 @@ describe('a ferret on a key', () => {
     expect(signIn(join(f.ferretData(), '..', 'xdg-account'))).toBe('');
     expect(await readFile(join(f.accountAt('work'), 'data.sqlite3'), 'utf8')).toBe('work signed in');
   });
+});
+
+test('signed out after a sign-in from the page: once Kiro was asked, the page offers the sign-in again', async () => {
+  const f = await world();
+  await f.signInTo('work', 'work signed in');
+  const here = {
+    credential: { kind: 'authenticated', tokenClass: 'admin' },
+    actor: 'admin-ui',
+    governance: { governed: false },
+  };
+  const state = async () => (await f.route('GET /v1/kiro/sign-in', here)).body as { flow: { state: string } };
+  await f.route('POST /v1/kiro/sign-in', here, { with: 'google', account: 'work' });
+  expect((await state()).flow.state).toBe('signed-in');
+  await writeFile(join(f.accountAt('work'), 'data.sqlite3'), '');
+  const own = f.half()?.hooks?.['logins.tool-sign-in:kiro'] as { signedIn(id: string): Promise<string> };
+  expect(await own.signedIn('work')).toBe('no');
+  expect((await state()).flow.state).toBe('idle');
 });
 
 test('an account that is removed takes the folders it was asked and signed in from along, and what was said of it', async () => {

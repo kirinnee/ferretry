@@ -735,6 +735,7 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
   const accounts = useToolAccounts(client);
   const daemon = daemonOfClient(client);
   const [toolAccounts] = accounts;
+  const own = toolAccounts.kind === 'ready' ? toolAccounts.list.toolLogins.length : 0;
   const missing =
     toolAccounts.kind !== 'loading' &&
     !(toolAccounts.kind === 'ready' && toolAccounts.list.toolLogins.some(account => account.id === detail));
@@ -807,7 +808,7 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
           That login is not on {list.machine} any more.
         </p>
       )}
-      {list.logins.length === 0 && ofMachine.size === 0 ? (
+      {list.logins.length + ofMachine.size + own === 0 ? (
         <div className="flex max-w-xl flex-col items-start gap-2 py-4" data-logins-empty="">
           <h3 className="m-0 text-row font-semibold text-fg">No logins on {list.machine}</h3>
           <p className="m-0 text-cell leading-base text-muted">
@@ -827,7 +828,7 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
             </div>
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
               <p className="m-0 text-cell text-muted">
-                {plural(list.logins.length + ofMachine.size, 'login')} on {list.machine}
+                {plural(list.logins.length + ofMachine.size + own, 'login')} on {list.machine}
               </p>
               <Button type="button" variant="primary" data-add-login="" onClick={() => setAdding(true)}>
                 Add a login
