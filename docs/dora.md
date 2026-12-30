@@ -19,6 +19,8 @@ Without Board it rests: there is no task to say anything about, and Board is swi
 
 ## The rules
 
+- **Work that is over was still work.** The sub-tasks that were dropped or archived count, and so does an archived task that a ferret held at
+  the same time (`gone` in both reads; only DORA asks for it).
 - **The clock counts once, money counts in full.** At each moment the first true part of `WISH_PARTS` names it: work before a wait, a wait
   somebody can end before one nobody can. The parts add up to the whole. Two ferrets side by side are one hour and twice the money.
 - **The start** is when the owner wrote it (`facts.askedAt`), else when the task was made, and the answer says which.
@@ -43,13 +45,13 @@ brings nothing new.
 The section leads to a page for the project the task is in (`/dora/<task>`, `GET /v1/dora/tasks/:taskId/weeks`, a person's read): the last
 eight weeks, each seven days back from now, with how many tasks were finished, how many have the owner's yes, how long half of them took at
 most, how many came back, how long the repairs (kind bug) took, and the three that took longest. Only the tasks
-the owner asked for count (public, `docs/board.md`): not a part of another task, not a dropped one. The start and the end are the ones the task's own section says. No transcript is read, so there is no money on it. At
+the owner asked for count (public, `docs/board.md`): not a part of another task, not a dropped one.
+The archived ones count too; one whose history was deleted (`retention.yaml`) has no end and is only said. The start and the end are the ones the task's own section says. No transcript is read, so there is no money on it. At
 most 200 finished tasks are read; the page says so when there were more.
 
 ## Declared gaps
 
 - **A lead's time** on a task somebody else holds is not counted, and neither is its time on a task that has not begun.
 - **Processor and memory of tools** have no price here.
-- **Dropped and archived sub-tasks** are not in the family.
 - **More than 40 ferrets, 200 tasks or the newest 60 moves** are not read; the answer says so.
 - **Turns older than the newest 300 of a ferret** are one sum: counted only when all of them were on this task.

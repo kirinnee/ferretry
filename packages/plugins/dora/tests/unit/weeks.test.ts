@@ -99,6 +99,15 @@ describe('the last weeks', () => {
     expect((await world([dropped]).reader.read(F1)).weeks[0]?.finished).toBe(0);
   });
 
+  test('a finished one whose history was deleted has no length, and that is said', async () => {
+    const { reader } = world([builtTask('F1'), builtTask('F3', { history: [] })]);
+    const weeks = await reader.read(F1);
+    expect(weeks.weeks[0]?.finished).toBe(1);
+    expect(weeks.notes).toEqual(['1 more was finished, but the history is deleted, so nobody knows when.']);
+    const two = world([builtTask('F1'), builtTask('F3', { history: [] }), builtTask('F4', { history: [] })]);
+    expect((await two.reader.read(F1)).notes[0]).toContain('2 more were finished');
+  });
+
   test('what was left out is said, and an older Board is named', async () => {
     const back = builtTask('F1', {
       history: story([

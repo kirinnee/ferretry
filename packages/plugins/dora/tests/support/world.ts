@@ -132,6 +132,8 @@ export interface World {
   readonly tasks: readonly TaskView[];
   /** The ones below the first task; the rest are other tasks. */
   readonly below?: readonly string[];
+  /** The archived ones: said only to who asks for them. */
+  readonly gone?: readonly string[];
   readonly ferrets?: readonly FerretSummary[];
   readonly did?: Readonly<Record<string, Did>>;
   readonly helpers?: readonly HelperRow[];
@@ -151,15 +153,22 @@ export const reader = (world: World): { readonly wishes: WishReader; readonly as
     nowMs: () => ms(world.now),
     board: () => ({
       card: async id => world.tasks.find(each => each.id === id),
-      family: async id =>
+      family: async (id, options) =>
         first?.id !== id
           ? undefined
-          : { task: first, below: world.tasks.filter(each => world.below?.includes(each.id)), cut: world.cut === true },
-      tasksOf: async names => ({
+          : {
+              task: first,
+              below: world.tasks.filter(
+                each => world.below?.includes(each.id) && (options?.gone === true || !world.gone?.includes(each.id)),
+              ),
+              cut: world.cut === true,
+            },
+      tasksOf: async (names, options) => ({
         tasks: world.tasks.filter(
           each =>
-            (names as readonly string[]).includes(each.owner) ||
-            (names as readonly string[]).includes(each.assignee ?? ''),
+            (options?.gone !== undefined || !world.gone?.includes(each.id)) &&
+            ((names as readonly string[]).includes(each.owner) ||
+              (names as readonly string[]).includes(each.assignee ?? '')),
         ),
         cut: false,
       }),

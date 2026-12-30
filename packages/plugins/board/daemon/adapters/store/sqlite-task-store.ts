@@ -52,6 +52,8 @@ import {
   BoardError,
   type ClosedCountScope,
   type LanePageCursor,
+  type Between,
+  type DonePageCursor,
   type LaneRef,
   type TaskPage,
   type WriteGuard,
@@ -121,18 +123,34 @@ export const lanePageSql = (keyed: boolean, limit: number, visibility: 'public' 
       : ''
   } ORDER BY ord_key, updated_at DESC, idk LIMIT ${limit}`;
 
-/** A parent's live children by id: `tasks_parent` (parent, id) in order, then the keyset step past the last id. */
-export const childPageSql = (keyed: boolean, limit: number): string =>
-  `${SELECT_CARD} WHERE parent = ? AND dropped = 0 AND archived_at IS NULL${keyed ? ' AND id > ?' : ''} ORDER BY id LIMIT ${limit}`;
+/**
+ * A project's finished tasks by when they ended: the live ones from `tasks_archive` (closed by `closed_at`), the archived ones from
+ * `tasks_archived` (what ended since an instant was archived after it). The one sort is over those ids.
+ */
+export const donePageSql = (keyed: boolean, limit: number): string => {
+  const mine = `project = ? AND lane = 'done' AND visibility = 'public' AND dropped = 0${
+    keyed ? ' AND (closed_at < ? OR (closed_at = ? AND id > ?))' : ''
+  }`;
+  return `${SELECT_CARD} WHERE id IN (SELECT id FROM tasks INDEXED BY tasks_archive WHERE archived_at IS NULL AND category = 'closed' AND closed_at >= ? AND ${mine} UNION ALL SELECT id FROM tasks INDEXED BY tasks_archived WHERE archived_at IS NOT NULL AND archived_at >= ? AND closed_at >= ? AND ${mine}) ORDER BY closed_at DESC, id LIMIT ${limit}`;
+};
+
+/** A parent's live children by id: `tasks_parent` (parent, id) in order, then the keyset step past the last id. `gone`: all of them. */
+export const childPageSql = (keyed: boolean, limit: number, gone = false): string =>
+  `${SELECT_CARD} WHERE parent = ?${gone ? '' : ' AND dropped = 0 AND archived_at IS NULL'}${keyed ? ' AND id > ?' : ''} ORDER BY id LIMIT ${limit}`;
 
 /**
  * The cards these ferrets own or hold, by id: the ids from `tasks_owner` and `tasks_assignee` (each a range per ferret),
- * united and ordered, then the rows by primary key. `count` ferrets, so the statement names that many marks twice.
+ * united and ordered, then the rows by primary key. `count` ferrets, so the statement names that many marks twice. `gone` adds the
+ * archived ones: no index has them by ferret, so they are the ones archived since an instant (`tasks_archived`; what was archived before
+ * it had ended before it), of these ferrets and made before a second instant.
  */
-export const ferretPageSql = (count: number, keyed: boolean, limit: number): string => {
+export const ferretPageSql = (count: number, keyed: boolean, limit: number, gone = false): string => {
   const list = Array.from({ length: count }, () => '?').join(', ');
   const step = keyed ? ' AND id > ?' : '';
-  return `${SELECT_CARD} WHERE id IN (SELECT id FROM tasks WHERE owner IN (${list}) AND archived_at IS NULL${step} UNION SELECT id FROM tasks WHERE assignee IN (${list}) AND archived_at IS NULL${step}) ORDER BY id LIMIT ${limit}`;
+  const archived = gone
+    ? ` UNION SELECT id FROM tasks INDEXED BY tasks_archived WHERE archived_at IS NOT NULL AND archived_at >= ? AND created_at < ? AND (owner IN (${list}) OR assignee IN (${list}))${step}`
+    : '';
+  return `${SELECT_CARD} WHERE id IN (SELECT id FROM tasks WHERE owner IN (${list}) AND archived_at IS NULL${step} UNION SELECT id FROM tasks WHERE assignee IN (${list}) AND archived_at IS NULL${step}${archived}) ORDER BY id LIMIT ${limit}`;
 };
 
 /** A lane's count: the project's range of `tasks_lane` (public, unarchived); dropped cards are not in a lane's number. */
@@ -464,10 +482,41 @@ export class SqliteTaskStore implements BoardStore {
     };
   }
 
+  /** A project's finished public tasks, the archived ones too, the newest end first (see `donePageSql`). */
+  async donePage(
+    project: BoardProjectId,
+    page: { readonly since: string; readonly limit: number; readonly after?: DonePageCursor; readonly tail?: number },
+  ): Promise<TaskPage<DonePageCursor>> {
+    const limit = Math.max(1, Math.min(page.limit, 50));
+    const { since } = page;
+    const cursorOf = (row: StoredCard): DonePageCursor => ({ closedAt: row.closed_at ?? since, id: row.id as TaskId });
+    const rows = this.unwrap(
+      await gatherRows<StoredCard, DonePageCursor>({
+        wanted: limit + 1,
+        start: page.after,
+        read: async (from, count) => {
+          const mine = [project, ...(from === undefined ? [] : [from.closedAt, from.closedAt, from.id])];
+          return await this.db.read<StoredCard>(donePageSql(from !== undefined, count), [
+            since,
+            ...mine,
+            since,
+            since,
+            ...mine,
+          ]);
+        },
+        cursorOf,
+      }),
+    );
+    const shown = rows.slice(0, limit);
+    const { tasks } = await this.joinRows(shown, windowOf(page.tail));
+    const last = shown.at(-1);
+    return { cards: tasks, next: rows.length > limit && last !== undefined ? cursorOf(last) : null };
+  }
+
   /** A parent's live children by id (`tasks_parent`), any visibility: the Steps child page and a task's embed. */
   async childPage(
     parent: TaskId,
-    page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number },
+    page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number; readonly gone?: boolean },
   ): Promise<TaskPage<TaskId>> {
     const limit = Math.max(1, Math.min(page.limit, 50));
     const rows = this.unwrap(
@@ -475,7 +524,7 @@ export class SqliteTaskStore implements BoardStore {
         wanted: limit + 1,
         start: page.after,
         read: async (from, count) =>
-          await this.db.read<StoredCard>(childPageSql(from !== undefined, count), [
+          await this.db.read<StoredCard>(childPageSql(from !== undefined, count, page.gone), [
             parent,
             ...(from === undefined ? [] : [from]),
           ]),
@@ -492,20 +541,24 @@ export class SqliteTaskStore implements BoardStore {
    */
   async ferretPage(
     ferrets: readonly string[],
-    page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number },
+    page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number; readonly gone?: Between },
   ): Promise<TaskPage<TaskId>> {
     const limit = Math.max(1, Math.min(page.limit, 50));
     const names = [...new Set(ferrets)].slice(0, 32);
+    const { gone } = page;
     const rows = this.unwrap(
       await gatherRows<StoredCard, TaskId>({
         wanted: limit + 1,
         start: page.after,
         read: async (from, count) =>
-          await this.db.read<StoredCard>(ferretPageSql(names.length, from !== undefined, count), [
+          await this.db.read<StoredCard>(ferretPageSql(names.length, from !== undefined, count, gone !== undefined), [
             ...names,
             ...(from === undefined ? [] : [from]),
             ...names,
             ...(from === undefined ? [] : [from]),
+            ...(gone === undefined
+              ? []
+              : [gone.from, gone.to, ...names, ...names, ...(from === undefined ? [] : [from])]),
           ]),
         cursorOf: row => row.id as TaskId,
       }),

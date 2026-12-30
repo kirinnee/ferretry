@@ -163,6 +163,18 @@ export interface ClosedCountScope {
   readonly visibility?: 'public' | 'private';
 }
 
+/** Where the next page of finished tasks starts: when the last one of this page ended, and its id. */
+export interface DonePageCursor {
+  readonly closedAt: string;
+  readonly id: TaskId;
+}
+
+/** Two instants as the store writes them (ISO, UTC). */
+export interface Between {
+  readonly from: string;
+  readonly to: string;
+}
+
 /**
  * The cards, in `board.sqlite` on a worker. Nothing is held in memory: every read is one indexed query (or a paged
  * scan whose pages are dropped as it goes), and boot reads no card.
@@ -202,15 +214,29 @@ export interface BoardStore {
     lane: LaneRef,
     page: { readonly limit: number; readonly after?: LanePageCursor; readonly tail?: number },
   ): Promise<TaskPage<LanePageCursor>>;
-  /** A parent's live children (any visibility) by id, from the parent index; `after` is the last id of the page before. */
+  /**
+   * One page of a project's public tasks that were finished since an instant and not dropped, ARCHIVED ones too, the newest end first.
+   * `after` is the cursor of the page before.
+   */
+  donePage(
+    project: BoardProjectId,
+    page: { readonly since: string; readonly limit: number; readonly after?: DonePageCursor; readonly tail?: number },
+  ): Promise<TaskPage<DonePageCursor>>;
+  /**
+   * A parent's live children (any visibility) by id, from the parent index; `after` is the last id of the page before. `gone`: the dropped
+   * and the archived ones too.
+   */
   childPage(
     parent: TaskId,
-    page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number },
+    page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number; readonly gone?: boolean },
   ): Promise<TaskPage<TaskId>>;
-  /** The cards these ferrets own or hold (any visibility) by id; `after` is the last id of the page before. */
+  /**
+   * The cards these ferrets own or hold (any visibility) by id; `after` is the last id of the page before. `gone`: the archived ones that
+   * were on the board at some moment between the two instants too.
+   */
   ferretPage(
     ferrets: readonly string[],
-    page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number },
+    page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number; readonly gone?: Between },
   ): Promise<TaskPage<TaskId>>;
   /**
    * One Work task per named ferret that is ASSIGNED any, closed, dropped or archived ones included (the roster read: a ferret holds

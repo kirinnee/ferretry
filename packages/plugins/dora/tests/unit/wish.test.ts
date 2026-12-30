@@ -270,6 +270,31 @@ test('a task that still waits for another one says so until now, and only while 
   expect(hours(await waiting([]))).toEqual({ nobody: 5 });
 });
 
+test('what was archived meanwhile still counts: the part of it, and the other task a ferret held at the same time', async () => {
+  const part = builtTask('F2', {
+    parent: { machineId: 'box', id: 'F1' },
+    assignee: REVIEWER,
+    history: story([
+      { h: 0, type: 'created', laneId: 'new' },
+      moved(0.5, 'triage', 'work', 'ready'),
+      { h: 1, type: 'assigned', from: null, to: REVIEWER },
+      moved(5, 'work', 'done', 'done'),
+    ]),
+  });
+  const other = builtTask('F3');
+  const world: World = {
+    now: 20,
+    tasks: [builtTask('F1', onTime), part, other],
+    below: ['F2'],
+    ferrets: [lead, builder, ferret(REVIEWER)],
+    did: { [REVIEWER]: { spans: [['model', 1, 2]], turns: [[1, 3_000_000]] }, [BUILDER]: { turns: [[2, 1_000_000]] } },
+  };
+  const before = await read(world);
+  expect(before.spend?.usdMicros).toBe(3_000_000);
+  expect(before.notPlaced?.usdMicros).toBe(1_000_000);
+  expect(await read({ ...world, gone: ['F2', 'F3'] })).toEqual(before);
+});
+
 test('a wish that has its yes is read once, two looks at one moment are one read, and one that runs is read again', async () => {
   const ended = reader({ now: 20, tasks: [builtTask('F1', onTime)], ferrets: [lead, builder], asks: [yes] });
   const first = await ended.wishes.read(F1);

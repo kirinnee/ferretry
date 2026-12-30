@@ -12,13 +12,13 @@ import {
   TASK_FAMILY_LIMIT,
   type TasksRead,
 } from '../../contract/index.ts';
-import type { BoardStore, LanePageCursor } from '../lib/board/index.ts';
+import type { BoardStore, DonePageCursor } from '../lib/board/index.ts';
 
 const PAGE = 50;
 /** The store takes at most this many names in one read (`ferretPage`). */
 const NAMES = 32;
 
-type Store = Pick<BoardStore, 'get' | 'childPage' | 'ferretPage' | 'lanePage'>;
+type Store = Pick<BoardStore, 'get' | 'childPage' | 'ferretPage' | 'donePage'>;
 type Page = (after: TaskId | undefined) => Promise<{ readonly cards: readonly Task[]; readonly next: TaskId | null }>;
 
 /** Every page of one listing into `found`, by id; answers whether the limit left some out. */
@@ -39,11 +39,14 @@ const collect = async (page: Page, found: Map<string, Task>): Promise<boolean> =
 export const familyReads = (
   store: Store,
 ): {
-  readonly family: (id: TaskId) => Promise<TaskFamily | undefined>;
-  readonly tasksOf: (ferrets: readonly FerretId[]) => Promise<TasksRead>;
+  readonly family: (id: TaskId, options?: { readonly gone?: boolean }) => Promise<TaskFamily | undefined>;
+  readonly tasksOf: (
+    ferrets: readonly FerretId[],
+    options?: { readonly gone?: { readonly from: number; readonly to: number } },
+  ) => Promise<TasksRead>;
   readonly doneSince: (project: BoardProjectId, from: number) => Promise<TasksRead>;
 } => ({
-  family: async id => {
+  family: async (id, options = {}) => {
     const task = await store.get(id, { tail: 1 });
     if (task === undefined) return undefined;
     const found = new Map<string, Task>([[task.id, task]]);
@@ -52,14 +55,21 @@ export const familyReads = (
     for (const parent of found.keys()) {
       cut = await collect(
         async after =>
-          await store.childPage(parent as TaskId, { limit: PAGE, tail: 1, ...(after === undefined ? {} : { after }) }),
+          await store.childPage(parent as TaskId, {
+            ...options,
+            limit: PAGE,
+            tail: 1,
+            ...(after === undefined ? {} : { after }),
+          }),
         found,
       );
       if (cut) break;
     }
     return { task, below: [...found.values()].slice(1), cut };
   },
-  tasksOf: async ferrets => {
+  tasksOf: async (ferrets, { gone } = {}) => {
+    const instant = (ms: number): string => new Date(ms).toISOString();
+    const during = gone === undefined ? {} : { gone: { from: instant(gone.from), to: instant(gone.to) } };
     const names = [...new Set<string>(ferrets)];
     const found = new Map<string, Task>();
     let cut = false;
@@ -67,6 +77,7 @@ export const familyReads = (
       cut = await collect(
         async after =>
           await store.ferretPage(names.slice(from, from + NAMES), {
+            ...during,
             limit: PAGE,
             tail: 1,
             ...(after === undefined ? {} : { after }),
@@ -77,20 +88,18 @@ export const familyReads = (
   },
   doneSince: async (project, from) => {
     const tasks: Task[] = [];
-    let after: LanePageCursor | undefined;
+    const since = new Date(from).toISOString();
+    let after: DonePageCursor | undefined;
     for (;;) {
-      const page = await store.lanePage(
-        { project, category: 'closed', lane: 'done' },
-        { limit: PAGE, tail: 1, ...(after === undefined ? {} : { after }) },
-      );
-      for (const task of page.cards) {
-        if (Date.parse(task.history.at(-1)?.at ?? task.createdAt) < from) continue;
-        if (tasks.length >= TASK_FAMILY_LIMIT) return { tasks, cut: true };
-        tasks.push(task);
-      }
-      // Tasks put in order by hand come first, the rest by their last write: once one of the rest lies in the past, so does all behind it.
-      const past = page.cards.at(-1)?.order === null && page.next !== null && Date.parse(page.next.updatedAt) < from;
-      if (page.next === null || past) return { tasks, cut: false };
+      const page = await store.donePage(project, {
+        since,
+        limit: PAGE,
+        tail: 1,
+        ...(after === undefined ? {} : { after }),
+      });
+      tasks.push(...page.cards);
+      if (page.next === null) return { tasks, cut: false };
+      if (tasks.length >= TASK_FAMILY_LIMIT) return { tasks, cut: true };
       after = page.next;
     }
   },
