@@ -489,3 +489,19 @@ test('the history says whose yes it was and where, and the ferret reads how to s
   expect(reason.text).toContain('from-work: spec, task: F1');
   expect(reason.text).toContain('`fy agenda put A2 --file /tmp/item-A2.yaml`');
 });
+
+describe('a join moves an item onto another topic: a yes about the other topic’s work is no yes to this plan', () => {
+  const lying = task({}, { topic: { ferret: 'f1', id: 'A1' } as never });
+  const at1 = (over: Partial<HisPress> = {}) => press({ names: [], ...over });
+
+  test('an item that names no task counts by its topic only while nothing is joined into that topic', () => {
+    expect(found([at1()], [], lying)).toBeDefined();
+    expect(found([at1({ joinedInto: true })], [], lying)).toBeUndefined();
+    // After the Undo the topic stands alone again and the press counts as before.
+    expect(found([at1({ joinedInto: undefined })], [], lying)).toBeDefined();
+  });
+
+  test('an item that names the task goes on counting, whatever is joined', () => {
+    expect(found([at1({ names: ['F1'], unchanged: true, joinedInto: true })], [], lying)).toBe('A2');
+  });
+});

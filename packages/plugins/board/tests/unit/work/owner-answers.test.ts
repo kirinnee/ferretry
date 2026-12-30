@@ -20,6 +20,8 @@ interface Given {
   readonly at?: string;
   readonly tasks?: readonly string[];
   readonly topic?: string;
+  /** The topics joined into the item's topic, the topic first; 'fails': the read of the joins fails. */
+  readonly joined?: readonly string[] | 'fails';
   readonly talk?: readonly { who: string; text: string; at: string }[];
 }
 const OPTIONS = [
@@ -40,6 +42,14 @@ const asks = (given: Given) => {
     child: async () => ({
       rows: [...(said === undefined ? [] : [{ who: by, text: said, at }]), ...(given.talk ?? [])],
     }),
+    ...(given.joined === undefined
+      ? {}
+      : {
+          topicsJoinedAll: async () => {
+            if (given.joined === 'fails') throw new Error('busy');
+            return given.joined;
+          },
+        }),
     readAgenda: async () => ({
       id: 'A9',
       topic: given.topic ?? 'A7',
@@ -98,6 +108,16 @@ describe('what the owner wrote on his agenda', () => {
     expect(await words({ choice: 'b', tasks: ['F99'] })).toEqual([]);
     expect(await words({ choice: 'b', topic: 'A8' })).toEqual([]);
     expect(await words({ choice: 'b', topic: 'A8', tasks: [task.id] })).toEqual(['Build it without a plan']);
+  });
+
+  test('a join moves his item onto a topic: what he said about the other topic’s work opens no task of this one, an item that names it still does', async () => {
+    const joined = { choice: 'b', joined: ['A7', 'A8'] };
+    // Nothing is joined: it counts as before. Something is: he is asked. The read fails: he is asked.
+    expect(await words({ choice: 'b', joined: ['A7'] })).toEqual(['Build it without a plan']);
+    expect(await words(joined)).toEqual([]);
+    expect(await words({ choice: 'b', joined: 'fails' })).toEqual([]);
+    // An item that NAMES the task goes on counting, whatever is joined; after the Undo the topic stands alone again.
+    expect(await words({ ...joined, tasks: [task.id] })).toEqual(['Build it without a plan']);
   });
 
   test('"just do it" on an item with no topic opens only the task it names, never another one its ferret holds', async () => {
