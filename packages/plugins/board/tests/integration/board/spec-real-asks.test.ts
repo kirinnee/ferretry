@@ -216,6 +216,7 @@ const rigged = async (
     } as never,
     file: 'held-lines' as never,
     asks: view,
+    designs: { rows: async () => [] },
     ferrets: {
       rosterComplete: async () => options.loading !== true,
       list: async () =>
