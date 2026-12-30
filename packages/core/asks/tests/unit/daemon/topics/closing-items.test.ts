@@ -354,40 +354,13 @@ describe('what stays', () => {
 });
 
 describe('a lead above, for what is asked and what only tells', () => {
-  test('an open question stays, a result that only tells goes: the guard stands in the commit', async () => {
+  test('an item that asks the owner and one that only tells both go, by the lead above: the line names the lead', async () => {
     const on = await topic('ferret-b');
     const [asks, tells] = [await item(on, choice(), 'ferret-b'), await item(on, gotIt(), 'ferret-b')];
     await write("UPDATE asks SET waiting = 'ferret' WHERE id = ?", num(tells));
-    expect(await refusal(close('lead-up', asks))).toContain('still asks the owner something');
     expect(await close('lead-up', tells)).toMatchObject({ closed: true });
     expect(await factOf(tells)).toMatchObject({ by: 'lead-up', byName: 'Name-lead-up' });
-  });
-
-  test('a question put on it in the very moment of the close keeps it open', async () => {
-    const on = await topic('ferret-b');
-    const tells = await item(on, gotIt(), 'ferret-b');
-    await write("UPDATE asks SET waiting = 'ferret' WHERE id = ?", num(tells));
-    let raced = false;
-    const store = rig.store();
-    const slow = service(
-      new Proxy(store, {
-        get(target, name) {
-          const value = Reflect.get(target, name) as unknown;
-          if (name !== 'commit') return typeof value === 'function' ? value.bind(target) : value;
-          return async (mutation: Parameters<typeof store.commit>[0]) => {
-            if (!raced && mutation.request.requestId.startsWith('close-item')) {
-              raced = true;
-              await write("UPDATE asks SET waiting = 'owner' WHERE id = ?", num(tells));
-              await write("UPDATE ask_objects SET action = 'choice' WHERE ask_id = ?", num(tells));
-            }
-            return await store.commit(mutation);
-          };
-        },
-      }),
-    );
-    expect(await refusal(slow.closeItem('lead-up', tells as never, { why: 'gone' }))).toContain('still asks the owner');
-    expect(await stateOf(tells)).toBe('open');
-    expect(await factOf(tells)).toBeUndefined();
+    expect(await close('lead-up', asks)).toMatchObject({ closed: true });
   });
 });
 
