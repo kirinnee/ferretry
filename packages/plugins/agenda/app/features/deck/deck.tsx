@@ -252,7 +252,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       facts: setFact,
       laterAt: (seen, at) => laterPick.current(seen, at),
       onSending: id => !freshNow.current && take(id, 'answer'),
-      onSent: (id, sent) => {
+      onSent: (id, sent, round) => {
         if (lockNow.current?.item !== id || lockNow.current.act !== 'answer') return;
         // Taken here, while the card is still on screen: the way back to it is the version that was answered.
         const answered = rowsNow.current.find(each => each.id === id);
@@ -264,8 +264,8 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
                 ferret: boardOf(answered),
                 ask: id,
                 href: `${window.location.pathname}${window.location.search}`,
-                // The page reads the round it shows for itself: the deck knows only the item, and says no more than that.
-                etag: undefined,
+                // The round that was answered: a question asked anew on the item is told from it when he comes back.
+                etag: round,
               };
         pass(id, true);
         handle(id);
@@ -318,6 +318,8 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
     // Before the card is drawn: the page reads it when it opens.
     answeredNotice.comeBack(item);
     pass(id, false);
+    // In a review pass the card may not be in the pass: it joins it, where it was.
+    join(id);
     setBackTo(id);
     setBar(null);
     setNotice(null);

@@ -174,7 +174,7 @@ export function useGiveAnswer({
     /** Goes on, and answers how to take back the line it said (a deck says its own). */
     const leave = (): Correct | undefined => {
       if (deck !== undefined) {
-        deck.onSent(id, sent);
+        deck.onSent(id, sent, roundEtag);
         return undefined;
       }
       // Not needed says its own line, with the Undo.

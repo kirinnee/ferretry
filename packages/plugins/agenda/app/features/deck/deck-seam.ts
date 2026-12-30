@@ -34,7 +34,7 @@ export interface AskDeckSeam {
   /** A pressed answer is about to go: `false` when the deck is busy with another act (then nothing is sent), else the deck locks until it is on this device. */
   readonly onSending: (id: string) => boolean;
   /** The answer is on this device (or the machine has it, where nothing is kept here): the card leaves and the bar says what was pressed. */
-  readonly onSent: (id: string, sent?: Sent) => void;
+  readonly onSent: (id: string, sent?: Sent, round?: string) => void;
   /** The way on from a card that stays: the next card, by its title. */
   readonly onward?: (() => Onward) | undefined;
   /** The machine refused it: the card stays, with the page's own words, and the lock opens. */

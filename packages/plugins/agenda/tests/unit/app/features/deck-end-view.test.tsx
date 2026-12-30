@@ -156,6 +156,20 @@ describe('the end of the deck: the skipped ones', () => {
     expect(done(root)?.querySelector('h2')?.textContent).toBe('Your inbox is empty.');
   });
 
+  it('Back to it on a card of the first pass works in the review pass too', async () => {
+    const root = await open(2);
+    await skipFrom(root);
+    await answer(root);
+    expect(done(root)?.querySelector('h2')?.textContent).toBe('You skipped 1. Look at it again?');
+    await click(root, '[data-deck-review]');
+    await settle();
+    expect(card(root)).toBe('A1');
+    await click(root, '[data-deck-back-to-it]');
+    await spin();
+    await settle();
+    expect(card(root)).toBe('A2');
+  });
+
   it('Later closes the deck and starts no pass', async () => {
     let closed = 0;
     const root = await open(2, () => {

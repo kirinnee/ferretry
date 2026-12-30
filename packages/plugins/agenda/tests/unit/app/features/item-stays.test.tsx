@@ -442,6 +442,23 @@ describe('Answer quickly', () => {
     expect(d.title()).toBe('Oil the gate');
   });
 
+  it('back to an item that asks anew: the words are its answer, not a further line', async () => {
+    const d = await deck();
+    await d.line('Green, please.');
+    await d.leaves();
+    await spin();
+    await d.settle();
+    // The ferret read the answer and asked a new question on the same item.
+    d.table.world.daemon.asks.A1 = full(1, { from: FERRET, type: 'agenda', title: 'The garden door', version: 2 });
+    d.table.world.daemon.agendas.A1 = roundOf(COLOUR, { etag: 'etag-2' });
+    await click(d.root, '[data-deck-back-to-it]');
+    await spin();
+    await d.settle();
+    await d.line('Dark green.');
+    await spin();
+    expect(d.sent().at(-1)).toEqual({ etag: 'etag-2', reply: { type: 'words', text: 'Dark green.' } });
+  });
+
   it('the mark ends with the card: once the deck went on, the item opened again is an item like any other', async () => {
     const d = await deck();
     await backToIt(d);
