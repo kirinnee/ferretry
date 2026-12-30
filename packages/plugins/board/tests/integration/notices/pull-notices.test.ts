@@ -23,12 +23,11 @@ const FILE = manifest.data.state.find(each => each.name === 'pull-notices') as u
 const LEAD = ferretId('f1');
 const BOSS = ferretId('f2');
 
-const world = (folder = new MemoryStateFolder()) => {
+const world = (folder = new MemoryStateFolder(), store = new StubAsksV2Store(), startMs = START) => {
   const said: string[] = [];
-  const time = { ms: START };
+  const time = { ms: startMs };
   let minted = 0;
   const conversation = fakeConversation();
-  const store = new StubAsksV2Store();
   store.at = () => new Date(time.ms).toISOString() as never;
   const plain = store.view('board');
   const refuses = { asks: false };
@@ -97,7 +96,7 @@ const world = (folder = new MemoryStateFolder()) => {
       { requestId: `own-${title}` },
     );
   };
-  return { asksItself, owner, folder, said, conversation, ferrets, notices, pass, sent, items, refuses };
+  return { asksItself, owner, folder, store, time, said, conversation, ferrets, notices, pass, sent, items, refuses };
 };
 
 describe('a pull request that waits for its lead', () => {
@@ -201,6 +200,28 @@ describe('a pull request nobody takes, with no Warden there', () => {
     await notices.reconcile(isRed);
     await pass(4);
     expect(items().map(each => each.title)).toEqual(['A pull request waits and no ferret took it']);
+  });
+
+  it('should stand as it is over a restart, with no other item in between', async () => {
+    const first = world();
+    const end = ({ ferrets }: ReturnType<typeof world>): void => {
+      for (const id of [LEAD, BOSS])
+        ferrets.add({ id, state: 'stopped', cause: { kind: 'completed', at: new Date(START).toISOString() } as never });
+    };
+    end(first);
+    await first.notices.reconcile([look({ task: 'F1' }, [seen('red')])]);
+    await first.pass(4);
+    const [item] = first.items();
+    const again = world(first.folder, first.store, first.time.ms);
+    end(again);
+    for (let minute = 0; minute < 5; minute += 1) {
+      await again.pass(1);
+      expect(again.items().map(each => each.id)).toEqual([item?.id] as never);
+    }
+    // The Warden is there again: what is left is a row of its own item.
+    await again.notices.way.due();
+    await again.pass(1);
+    expect(again.items()).toEqual([]);
   });
 
   it('should leave out a merge its lead asks for on an item of its own, and say it once that is closed', async () => {

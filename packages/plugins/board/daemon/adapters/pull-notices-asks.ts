@@ -40,8 +40,10 @@ const wordsOf = ({ about, lines }: OwnerItem) => {
 export class PullNoticesAsks {
   constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close'>) {}
 
-  async keep(items: readonly OwnerItem[]): Promise<void> {
+  /** `isEarly`: nobody can tell yet whether something is left that no ferret took, so that item stays. */
+  async keep(items: readonly OwnerItem[], isEarly: boolean): Promise<void> {
     const wanted = new Set(items.map(entryOf));
+    if (isEarly) wanted.add(entryOf({ about: 'nobody', lines: [] }));
     for (const { id } of await allRows(this.asks, { keyPrefix: boardKeyOf(ENTRY), state: ['open'] }))
       if (!wanted.has(entryOfKey((await this.asks.show(id))?.raiseKey ?? '')))
         await this.asks.close(id, { reason: 'source-gone' }, { requestId: `board.pull-notices-close.${id}` });

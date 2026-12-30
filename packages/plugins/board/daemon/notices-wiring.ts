@@ -108,9 +108,9 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
     nameOf: async ferret => await new FerretsNames(needs.ferrets).nameOf(ferret),
     limitMs: () => needs.takeWithin() * 60_000,
     namedBy: async (ferret, urls) => await asked(async () => await items.namedBy(ferret, urls)),
-    items: async wanted =>
+    items: async (wanted, isEarly) =>
       (await asked(async () => {
-        await items.keep(wanted);
+        await items.keep(wanted, isEarly);
         return true;
       })) === true,
     mintSendId: () => `board-notice-${needs.kernel.ids.mint('notice')}`,

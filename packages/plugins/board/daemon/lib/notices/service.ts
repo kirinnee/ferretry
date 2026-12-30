@@ -96,8 +96,11 @@ export interface NoticesPorts {
   readonly limitMs: () => number;
   /** Which of these pull requests an open item of this ferret names already; `undefined`: nobody can tell now. */
   readonly namedBy: (ferret: string, urls: readonly string[]) => Promise<ReadonlySet<string> | undefined>;
-  /** Keeps exactly these items before the owner, and closes every other one of these. `false`: it was refused, and is tried again. */
-  readonly items: (items: readonly OwnerItem[]) => Promise<boolean>;
+  /**
+   * Keeps exactly these items before the owner, and closes every other one of these; `isEarly`: but the one for what nobody took. `false`: it was refused, and is
+   * tried again.
+   */
+  readonly items: (items: readonly OwnerItem[], isEarly: boolean) => Promise<boolean>;
   readonly mintSendId: () => string;
   readonly now: () => string;
   readonly bin: string;
@@ -179,7 +182,9 @@ export class Notices implements PullNotices {
       const steps = isAlone ? (await this.overdue(file)).filter(each => !isFresh.has(each.notice.n)) : [];
       await this.tell(fresh, [...steps, ...this.withNobody(waiting, hearers)]);
     }
-    await this.keepItems(isAlone ? await this.left() : []);
+    // Right after a start nobody knows yet who keeps the list of what no ferret took, the Warden or the Board: its item stays as it stands.
+    const isEarly = !isAlone && this.askedMs === this.startedMs;
+    await this.keepItems(isAlone ? await this.left() : [], isEarly);
   }
 
   /** The notices of this ferret, and of those below it; a person sees them all. */
@@ -387,7 +392,7 @@ export class Notices implements PullNotices {
   }
 
   /** One item for each lead whose pull requests wait for the owner's merge, and one for what nobody took. */
-  private async keepItems(left: readonly OwnerLine[]): Promise<void> {
+  private async keepItems(left: readonly OwnerLine[], isEarly: boolean): Promise<void> {
     const merges = (await this.ports.read()).open.filter(isOwners);
     const hearers = await this.hearersOf(merges);
     // While nobody can tell whose they are, the items stay as they stand.
@@ -413,8 +418,8 @@ export class Notices implements PullNotices {
       if (others.length > 0) items.push({ about: 'merge', lead, lines: others });
     }
     if (left.length > 0) items.push({ about: 'nobody', lines: left });
-    const say = JSON.stringify(items);
-    if (say !== this.itemsSay && (await this.ports.items(items))) this.itemsSay = say;
+    const say = JSON.stringify([items, isEarly]);
+    if (say !== this.itemsSay && (await this.ports.items(items, isEarly))) this.itemsSay = say;
   }
 
   private nowMs(): number {
