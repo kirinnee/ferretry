@@ -11,7 +11,7 @@ import { CompactionCard, CompactionStrip } from './compaction-card.tsx';
 import { JumpToLatest } from './jump-to-latest.tsx';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import { InterruptedLine } from '../transcript/live-activity.tsx';
-import { useQuoteMenu, useQuoteSource } from '@ferretry/app';
+import { composerQuoteTarget, daemonFerretScope, useQuoteMenu, useQuoteSource } from '@ferretry/app';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { type TranscriptHistoryControl, TranscriptHistoryRow, wantsOlder } from './transcript-history-row.tsx';
 import { TranscriptWindow } from './transcript-window.tsx';
@@ -236,6 +236,7 @@ export function Transcript({
       plan={requestPlan}
       refresh={requests?.refresh ?? NO_REFRESH}
       lift={lift}
+      along={choice => composerQuoteTarget(daemonFerretScope({ daemonId }, sessionId))?.messageWith?.({ choice })}
     >
       <section
         aria-label={label}
