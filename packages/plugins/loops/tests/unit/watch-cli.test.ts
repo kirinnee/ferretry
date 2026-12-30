@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import { buildWatchVerbs, parseRuleFlag, printable } from '../../cli/lib/watch-commands.ts';
-import { taskView, watchRow } from './app/ask-cards-rig.ts';
+import { taskView } from '../support/task-view.ts';
+import { watchRow } from './app/ask-cards-rig.ts';
 
 function rig(answer: unknown = {}) {
   const sent: {
