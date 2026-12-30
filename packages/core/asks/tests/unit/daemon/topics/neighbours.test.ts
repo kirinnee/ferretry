@@ -5,7 +5,7 @@ import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
 
 /**
- * WHAT A FERRET IS TOLD OF OTHER FERRETS: the open topics and items of the ferrets of ITS project, and of nobody else. Made-up ferrets: amber and
+ * WHOSE TOPICS TAKE A FERRET'S ITEMS: those of the ferrets of ITS project, and of nobody else; of what the others have open it is told nothing. Made-up ferrets: amber and
  * birch work in one project, cedar in another, moss and nell in none, the Warden started fern, and nobody can read who gale is.
  */
 const FACTS: Record<string, { ended: boolean; project?: string; parent?: string; warden?: true }> = {
@@ -72,7 +72,6 @@ const said = (made: Awaited<ReturnType<typeof send>>): string => {
   expect(made.status).toBe(400);
   return JSON.stringify(made.body);
 };
-const othersOf = async (ferret: string) => (await topics.ownTopics(ferret))?.others;
 
 describe('the other ferrets of one project', () => {
   test('a like topic and a like item of another ferret are made with no word of theirs; a double of its own is still stopped', async () => {
@@ -142,40 +141,25 @@ describe('the other ferrets of one project', () => {
     expect(idOf(await item('f-amber', shop, 'Merge the price page'))).not.toBe(price);
   });
 
-  test('a ferret with no project has no neighbours: no title, and no item on another’s topic', async () => {
+  test('a ferret with no project has no neighbours: no item on another’s topic', async () => {
     const lid = idOf(await topic('f-moss', 'Rain barrel lid'));
     idOf(await topic('f-nell', 'Lid of the rain barrel'));
     idOf(await topic('f-birch', 'Lid of the rain barrel'));
-    for (const who of ['f-moss', 'f-nell']) expect((await othersOf(who))?.count).toBe(0);
     expect((await item('f-nell', lid, 'Hinge of the barrel lid')).status).toBe(403);
   });
 
-  test('a ferret the Warden started, and one nobody can read, are never told of', async () => {
-    idOf(await topic('f-fern', 'Loose stair rail'));
-    idOf(await topic('f-gale', 'Loose stair rail'));
-    expect(JSON.stringify(await othersOf('f-amber'))).not.toContain('rail');
-    expect((await othersOf('f-fern'))?.count).toBe(0);
-    expect((await othersOf('f-gale'))?.count).toBe(0);
+  test('a ferret the Warden started, and one nobody can read, are nobody’s neighbours', async () => {
+    const stairs = idOf(await topic('f-amber', 'Loose stair rail'));
+    for (const who of ['f-fern', 'f-gale']) expect((await item(who, stairs, 'Screws for the rail')).status).toBe(403);
   });
 
-  test('the page gets how many are open and the newest five titles, masked; who works where is asked once', async () => {
-    for (const title of ['Mill wheel', 'Bee hives', 'Orchard map', 'Cider press', `Ladder ${SAVED}`])
-      idOf(await topic('f-birch', title, 'fixture'));
+  test('its own page names nothing another ferret has open; who works where is asked once a minute', async () => {
+    const hives = idOf(await topic('f-birch', 'Bee hives'));
+    expect(JSON.stringify(await topics.ownTopics('f-amber'))).not.toContain('Bee hives');
     asked = [];
-    const others = await othersOf('f-amber');
-    expect(others?.topics.map(each => each.title)).toEqual([
-      'Ladder [secret]',
-      'Cider press',
-      'Orchard map',
-      'Bee hives',
-      'Mill wheel',
-    ]);
-    // Five of these, and the posts and the lid of the rows above.
-    expect(others?.count).toBe(7);
-    expect(others).not.toHaveProperty('more');
-    // Asked for the rows above already, and it never changes.
+    idOf(await item('f-amber', hives, 'Smoke for the hives'));
+    // Asked for the rows above already.
     expect(asked).not.toContain('f-birch');
-    expect((await othersOf('f-cedar'))?.count).toBe(0);
   });
 
   test('an item of a neighbour stands on the topic, is its own, and is no turn of the topic’s lead', async () => {
@@ -271,30 +255,5 @@ describe('the other ferrets of one project', () => {
     expect(await topics.closeTopic('f-amber', away as never, 'it is gone')).toEqual({ closed: true });
     expect((await topics.readTopic(away as never, { existing: false }))?.state).toBe('archived');
     await refusedOn('f-birch', away);
-  });
-
-  test('a look that fails takes nothing of the ferret’s own page with it', async () => {
-    const store = new Proxy(rig.store(), {
-      get: (target, key) => {
-        const value = Reflect.get(target, key) as unknown;
-        if (typeof value !== 'function') return value;
-        return key === 'rows'
-          ? async (statement: { sql: string }) => {
-              if (statement.sql.includes('raiser <> ?')) throw new Error('busy');
-              return await target.rows(statement as never);
-            }
-          : value.bind(target);
-      },
-    });
-    const own = await new TopicsService({
-      store,
-      asks: rig.service(),
-      clock: { now: NOW },
-      publish: { changed: () => undefined },
-      activity: () => 'unavailable',
-      ferretFacts: async ferret => FACTS[ferret],
-    }).ownTopics('f-amber');
-    expect(own?.topics.map(each => each.topic.title)).toContain('Shop papers');
-    expect(own).not.toHaveProperty('others');
   });
 });
