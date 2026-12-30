@@ -42,9 +42,8 @@ describe('the Board instruction', () => {
     for (const word of [
       'A question about what is there, with nothing to change, is just answered: no task. "Why is X broken, fix it" is work.',
       'Look first: `fy board --all --query "<word>"`. Each wish gets its own, also one in the middle of other work. What goes on with an open task stays on it.',
-      // Two tasks for one wish: the older keeps the words, the other goes.
-      `Two tasks for one wish: \`fy task clarify F12 - --source F8 <<'EOF'\`, words on F8, \`EOF\`; then \`fy task drop F8 --reason "now in &F12"\`.`,
-      'Only you move your tasks, forward and back, and nothing refuses it: `fy task stage <id> <stage> --reason "<why>"`. A move is no yes. `fy signal done` ends the task in focus.',
+      'Two tasks for one wish: `fy task merge F12 --into F8 --why "<reason>"`, into the older one.',
+      'Only you move your tasks, forward and back, and nothing refuses it: `fy task stage <id> <stage> --reason "<why>"`. A move is no yes. Your `fy signal done` ends the task you stand on.',
       '**No fixed road:** choose it for this wish, and again when something new turns up.',
       'Cause or way unknown: a **Discovery** first. It changes nothing, and ends with an answer',
       'a design the owner approves, and the next tasks, or none.',
