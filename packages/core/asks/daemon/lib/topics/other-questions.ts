@@ -1,7 +1,7 @@
 /**
  * AN OPEN ITEM OF ANOTHER FERRET (2026-12-30). A lead that closes or deletes a topic puts away a question somebody else may be working on: an
  * open item on the topic whose ferret is neither the one who acts nor a ferret below it. Refused, by name, so the lead writes to that ferret or
- * joins the topic into another one (the item goes along). The owner is never refused. An item no ferret made (the owner's own) is no other
+ * The owner is never refused. An item no ferret made (the owner's own) is no other
  * ferret's; an item a ferret asked for counts, a plan the Board raised for another lead among them. The topic's own lead belongs to the one who
  * acts once `mayTidy` let it through (a lead above, or a lead of the project taking the topic of one that ended), and so does a ferret that
  * has ended for good with nobody living above it: it answers nobody, its item stays open with the owner. A ferret only asleep or unreadable is
@@ -77,10 +77,7 @@ export async function refuseIfOthersQuestion(
       const above = (await ctx.deps.nameOf?.(stands.above)) ?? 'the ferret above it';
       throw new AskRefusedError(`${where}, who has ended (${item}): ask ${above}, who is above it.`, 'invalid');
     }
-    throw new AskRefusedError(
-      `${where} (${item}): write to ${name}, or join the topic into another, the question goes along.`,
-      'invalid',
-    );
+    throw new AskRefusedError(`${where} (${item}): write to ${name}.`, 'invalid');
   }
   return mine;
 }
