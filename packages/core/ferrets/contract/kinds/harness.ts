@@ -453,6 +453,9 @@ export type HarnessLaunchSettings =
   | { readonly kind: 'drifted'; readonly sections: readonly HarnessLaunchSection[] }
   | { readonly kind: 'unknown' };
 
+/** What a harness's own queue does with a message handed to it now ({@link Harness.queueGate}). */
+export type HarnessQueueGate = 'after-turn' | 'shut';
+
 /** The value of `harnesses:<key>` (§4.3). */
 export interface Harness extends HarnessBackground {
   /** Registered native reader, also used when adopting a persisted pane after a restart. */
@@ -682,6 +685,13 @@ export interface Harness extends HarnessBackground {
    * names no safe stop, and an interrupt is refused rather than guessed.
    */
   readonly turnStop?: HarnessStop;
+  /**
+   * Additive: what the harness's OWN queue does with a handed message (`inject`) now, by its own log and never by its screen.
+   * `after-turn`: a turn runs, and the message would start only when it has ended, so it waits in Ferretry's queue until then.
+   * `shut`: the last turn was cut off, and the queue starts nothing until something is typed in the window (Codex).
+   * `undefined`: neither, or the log could not be read. Absent: the harness has no such queue. Total: never throws.
+   */
+  queueGate?(ferret: FerretId): Promise<HarnessQueueGate | undefined>;
   /**
    * Additive (burst send): the chord that sends a message to a BUSY pane now (Claude Code: `C-x C-s`, `chat:sendNow`: cut the
    * running turn and submit), in place of the harness's own queue. The harness pins it where it reads its key bindings, so a

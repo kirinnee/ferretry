@@ -69,6 +69,8 @@ export interface QueueTransport {
    * verified, counted Enter — and says whose it is (`OwnDraft`).
    */
   clearOwnDraft(id: SessionId): Promise<OwnDraft>;
+  /** Whether a delivery that asks for the running turn to be stopped (`--now`) may stop it: only then need it not wait for it. */
+  mayStop(id: SessionId, delivery: QueueDelivery): Promise<boolean>;
   /**
    * Has the send tracker look at this session's sends now: the one look that can prove where an `accepted`
    * hand-over went, and type it again once it is proven absent. The look keeps every rule it always has.
@@ -385,7 +387,8 @@ export class QueueDeliverer {
     const planned = plan.kind === 'single' ? [plan.message] : plan.members;
     // Only a person's own words go in while a person is typing: anything else waits for the quiet.
     const sender = planned.every(member => member.sender === 'human') ? 'human' : 'agent';
-    let reason = reasonForWaiting(view, sender);
+    const now = await this.stopsTurn(id, view, planned);
+    let reason = reasonForWaiting(view, sender, now);
     let behind: string | undefined;
     // NEVER QUEUE BEHIND A GHOST (B144). A "draft" that is a send of this session's own, typed by the daemon
     // and never submitted, is nobody's to clear: it is finished here and the box read again. One that will
@@ -400,7 +403,7 @@ export class QueueDeliverer {
           await this.waiting(id, messages, 'unreadable');
           return false;
         }
-        reason = reasonForWaiting(view, sender);
+        reason = reasonForWaiting(view, sender, now);
       }
     }
     // A pane that never came to a prompt is not handed the message again until one shows, or `recheckMs` has
@@ -471,6 +474,15 @@ export class QueueDeliverer {
         for (const member of members) await this.move(id, member.id, 'failed', outcome.failure);
         return true;
     }
+  }
+
+  /**
+   * Whether these messages stop the running turn themselves, so they need not wait for its end. Asked only where that is the
+   * question (`waitsForTurn`): one that asked for `--now` and may not cut this ferret waits like any other.
+   */
+  private async stopsTurn(id: SessionId, view: DeliveryView, members: readonly QueuedMessage[]): Promise<boolean> {
+    if (view.waitsForTurn !== true || !members.some(member => member.interrupt === true)) return false;
+    return await this.ports.transport.mayStop(id, { sendId: members[0]?.id ?? '', members }).catch(() => false);
   }
 
   /** The reason a session whose last hand-over found no prompt still waits, or `undefined` once it may go. */
