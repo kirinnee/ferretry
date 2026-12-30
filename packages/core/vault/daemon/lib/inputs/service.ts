@@ -3004,7 +3004,7 @@ export class InputRequestService {
   }
 
   /** The list of open requests holds a new state: told to whoever listens, never with a word of it. */
-  private moved(): void {
+  moved(): void {
     try {
       this.deps.changed?.();
     } catch {

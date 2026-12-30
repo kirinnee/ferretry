@@ -385,6 +385,7 @@ export class SignInRuns {
       board: {
         show: async view => {
           held.request = this.#shown(held.request, view);
+          host.moved();
           await host.journal(held.request, 'requested').catch(() => undefined);
         },
         settle: async (end, final) => await this.#settle(active, end, final),
@@ -413,6 +414,8 @@ export class SignInRuns {
     this.#active.set(requestId, active);
     host.held.set(requestId, held);
     host.noteRaise(sessionId, now);
+    // Now, not at the ask: the ask was announced before the list held this request, so a page that read then found nothing.
+    host.moved();
     await host.record(request, 'input.requested', { kind: 'agent' }, host.auditOf(request));
     // Nobody types for 15 minutes: the run ends. (Once a value is held, its own end is the holder's, scheduled at the first press.)
     void deps.timers

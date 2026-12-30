@@ -27,6 +27,40 @@ import {
 const READS: readonly Op[] = ['read', 'picture', 'script', 'stream'];
 const ARGS = { kind: 'page', key: 'page-1' } as never;
 
+describe('SignInRuns: every open page hears of the request', () => {
+  /** What the list held each time it was announced: the phase of the one request, or `none`. */
+  const heard = (t: Built) => {
+    const phases: string[] = [];
+    const service: InputRequestService = new InputRequestService({
+      ...(t.service.deps as InputRequestServiceDependencies),
+      changed: () => void phases.push([...service.held.values()][0]?.request.signIn?.phase ?? 'none'),
+    });
+    return { service, phases };
+  };
+
+  it('should be announced when the list holds it, not before', async () => {
+    const { service, phases } = heard(build());
+
+    const opened = await service.signIns.open(FERRET, ASK);
+
+    should(opened.ok).equal(true);
+    should(phases.length).be.aboveOrEqual(1);
+    should(phases).not.containEql('none');
+  });
+
+  it('should be announced again when its card goes on to ask', async () => {
+    const { service, phases } = heard(build());
+    const opened = await service.signIns.open(FERRET, ASK);
+    if (!opened.ok) throw new Error(opened.error);
+    phases.length = 0;
+
+    void opened.value.step(ASK.first);
+    await flush();
+
+    should(phases).containEql('ask');
+  });
+});
+
 describe('SignInRuns: opening', () => {
   it('should refuse with a sentence when saved sign-ins are off, and raise nothing', async () => {
     const t = build({ logins: false });
