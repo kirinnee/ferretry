@@ -35,17 +35,31 @@ function openCalls(events: readonly StepEvent[]): readonly NonNullable<StepEvent
 /** How much of a call is named: enough to know it again. */
 const CALL_WORDS = 160;
 
+/** One call as it may be told and kept: masked before it is cut (a call can carry a key), the tool alone when it cannot be masked. */
+async function namedCall(
+  call: NonNullable<StepEvent['call']>,
+  mask: (text: string) => Promise<string>,
+): Promise<string> {
+  const tool = call.name ?? 'a tool';
+  try {
+    return (await mask(`${tool} ${JSON.stringify(call.input ?? {})}`)).slice(0, CALL_WORDS);
+  } catch {
+    return tool;
+  }
+}
+
 /**
  * What a moved ferret is told of a step that began after the last look and went with its pane: the break and the end of the pane are two
  * moments, so a call can fall between them, done, half done or not at all. `undefined`: every call is answered. Unread (`events` absent):
- * said too, never silent.
+ * said too, never silent. These words stand in the ferret's history and the journal afterwards.
  */
-export function cutCallWords(events: readonly StepEvent[] | undefined): string | undefined {
+export async function cutCallWords(
+  events: readonly StepEvent[] | undefined,
+  mask: (text: string) => Promise<string>,
+): Promise<string | undefined> {
   if (events === undefined)
     return 'One thing could not be checked: whether a call you had just begun was cut by the move. If your conversation ends in a call without an answer, look whether it was done before you make it again.';
-  const open = openCalls(events).map(call =>
-    `${call.name ?? 'a tool'} ${JSON.stringify(call.input ?? {})}`.slice(0, CALL_WORDS),
-  );
+  const open = await Promise.all(openCalls(events).map(async call => await namedCall(call, mask)));
   if (open.length === 0) return undefined;
   return `One thing may have been lost after all: ${open.length === 1 ? 'this call began' : 'these calls began'} just as you were moved and may have been cut, done or half done: ${open.join('; ')}. Look whether it was done before you make it again.`;
 }

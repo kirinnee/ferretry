@@ -1,6 +1,7 @@
 import { milliseconds } from '@ferretry/std';
 import { ferretAtBreak } from '../step-break.ts';
-import { anyLoginUsed, WORKING_ROUND_EVERY_MS, WorkingMoves } from '../lib/auto-move-working.ts';
+import { loginsUsed, WORKING_ROUND_EVERY_MS, WorkingMoves } from '../lib/auto-move-working.ts';
+import type { FleetCredentialView } from '../lib/foreign-pack.ts';
 import { scalars, type WardenContext } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -11,7 +12,12 @@ export default {
     const moves = new WorkingMoves({
       config: currentConfig,
       fleet: fleetNow,
-      anyLoginAt: async percent => anyLoginUsed((await host.logins?.()?.list())?.logins ?? [], percent, nowMs()),
+      runtimesAt: async percent => {
+        const logins = ((await host.logins?.()?.list())?.logins ?? []) as readonly FleetCredentialView[];
+        const full = loginsUsed(logins, percent, nowMs());
+        if (full.size === 0) return [];
+        return ((await host.runtimes?.()?.catalog()) ?? []).filter(runtime => full.has(runtime.credential.id));
+      },
       facts: async () => await late.facts.facts(),
       atBreak: async sessionId => await ferretAtBreak(conversation, sessionId),
       begin: async () => await late.service.beginWorkingRound(),

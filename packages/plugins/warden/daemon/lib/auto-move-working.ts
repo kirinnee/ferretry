@@ -14,12 +14,13 @@
  * - No break before the limit: the limit's own rule takes it.
  *
  * A round ({@link WorkingMoves.round}) begins every {@link WORKING_ROUND_EVERY_MS}, because the sweep's two minutes are longer than the
- * last two percent of a busy login. It reads the logins' own list first (no request to a maker), and ends there when none is that full.
+ * last two percent of a busy login. It reads the logins' own list first (no request to a maker) and ends there when none is that full; a
+ * login can be full for days, so the facts are read only when a WORKING ferret stands on one.
  */
 import type { AutoMoveSubject } from './auto-move.ts';
 import { isWardenWork, moveTriggers, runtimeNamed, subjectOf } from './auto-move.ts';
 import { nearSourceReadingOf } from './auto-move-near.ts';
-import type { PackFleetFacts } from './foreign.ts';
+import type { FleetRuntimeView, PackFleetFacts } from './foreign.ts';
 import type { FleetCredentialView } from './foreign-pack.ts';
 import { MovePreflightRefusal } from './move-retry.ts';
 import type { WardenConfig } from './protocol.ts';
@@ -69,16 +70,21 @@ export function workingNearSubjects(
 }
 
 /**
- * Whether one of these logins is used at or over `percent` in a window that has not reset: the cheap question a round begins with. A window
- * only fills until its reset, so an old number counts. (Which ferret stands on it, and how, is judged afterwards from the facts.)
+ * The logins used at or over `percent` in a window that has not reset: the cheap question a round begins with. A window only fills until
+ * its reset, so an old number counts. (Which ferret stands on one, and how, is judged afterwards from the facts.)
  */
-export function anyLoginUsed(logins: readonly { readonly usage?: unknown }[], percent: number, nowMs: number): boolean {
-  return logins.some(({ usage }) => {
+export function loginsUsed(
+  logins: readonly { readonly id: string; readonly usage?: unknown }[],
+  percent: number,
+  nowMs: number,
+): ReadonlySet<string> {
+  const full = logins.filter(({ usage }) => {
     const { fiveHour, weekly, provider } = (usage ?? {}) as Partial<FleetCredentialView['usage']>;
     return [fiveHour, weekly, ...(provider?.windows ?? [])].some(
       window => (window?.usedPercent ?? 0) >= percent && (instantMs(window?.resetsAt) ?? Infinity) > nowMs,
     );
   });
+  return new Set(full.map(login => login.id));
 }
 
 /** The break was over when the pane was about to go: nothing was touched, and the next break is waited for. */
@@ -95,8 +101,8 @@ export const workingMoveNote = (from: string, to: string, because: string): stri
 export interface WorkingMovesPorts {
   config(): Promise<WardenConfig>;
   fleet(): Promise<readonly WardenSessionView[]>;
-  /** Whether any login is used at or over `percent`, by the list Logins keeps: asks no maker. */
-  anyLoginAt(percent: number): Promise<boolean>;
+  /** The runtimes whose login is used at or over `percent`, by the lists Logins and Runtimes keep: asks no maker. */
+  runtimesAt(percent: number): Promise<readonly Pick<FleetRuntimeView, 'name' | 'wrapper'>[]>;
   facts(): Promise<PackFleetFacts>;
   /** Whether the ferret stands between two steps now. */
   atBreak(sessionId: string): Promise<boolean>;
@@ -132,9 +138,13 @@ export class WorkingMoves {
   async #round(): Promise<void> {
     const { ports } = this;
     const config = await ports.config();
-    if (!nearLimitWorkingOn(config) || !(await ports.anyLoginAt(nearLimitWorkingPercentOf(config.autoMove)))) return;
+    if (!nearLimitWorkingOn(config)) return;
+    const full = await ports.runtimesAt(nearLimitWorkingPercentOf(config.autoMove));
+    if (full.length === 0) return;
     const fleet = await ports.fleet();
-    if (!fleet.some(workingCandidate)) return;
+    const standsOnOne = ({ config: { agent } }: WardenSessionView): boolean =>
+      agent !== undefined && full.some(runtime => runtimeNamed(runtime, agent));
+    if (!fleet.some(view => workingCandidate(view) && standsOnOne(view))) return;
     let waiting = workingNearSubjects(fleet, config, await ports.facts());
     if (waiting.length === 0) return;
     await ports.begin();

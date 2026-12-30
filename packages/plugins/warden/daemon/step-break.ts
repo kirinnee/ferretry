@@ -19,8 +19,9 @@ async function newestEvents(
 export async function cutByTheMove(
   conversation: Pick<ConversationApi, 'transcriptEvents'>,
   ferret: string,
+  mask: (text: string) => Promise<string>,
 ): Promise<string | undefined> {
-  return cutCallWords(await newestEvents(conversation, ferret as FerretId));
+  return await cutCallWords(await newestEvents(conversation, ferret as FerretId), mask);
 }
 
 /**

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { AutoMoveSubject } from '../../daemon/lib/auto-move.ts';
 import {
-  anyLoginUsed,
+  loginsUsed,
   nearLimitWorkingPercentOf,
   WorkingMoves,
   type WorkingMovesPorts,
@@ -65,15 +65,19 @@ describe('which working ferrets leave their login before the limit', () => {
   });
 
   it('should read the logins’ own list first: full in a window whose reset is ahead, or not known', () => {
-    const login = (usedPercent: number, resetsAt?: string) => [{ usage: { fiveHour: { usedPercent, resetsAt } } }];
-    expect(anyLoginUsed(login(98, AHEAD), 98, NOW)).toBe(true);
-    expect(anyLoginUsed(login(98), 98, NOW)).toBe(true);
-    expect(anyLoginUsed(login(97, AHEAD), 98, NOW)).toBe(false);
-    expect(anyLoginUsed(login(100, '2026-11-01T11:00:00.000Z'), 98, NOW)).toBe(false);
-    expect(anyLoginUsed([{ usage: { provider: { windows: [{ label: 'key', usedPercent: 99 }] } } }], 98, NOW)).toBe(
-      true,
-    );
-    expect(anyLoginUsed([{}], 98, NOW)).toBe(false);
+    const login = (id: string, usedPercent: number, resetsAt?: string) => ({
+      id,
+      usage: { fiveHour: { usedPercent, resetsAt } },
+    });
+    const logins = [
+      login('full', 98, AHEAD),
+      login('no-reset', 98),
+      login('room', 97, AHEAD),
+      login('was-full', 100, '2026-11-01T11:00:00.000Z'),
+      { id: 'key', usage: { provider: { windows: [{ label: 'key', usedPercent: 99 }] } } },
+      { id: 'never-read' },
+    ];
+    expect([...loginsUsed(logins, 98, NOW)]).toEqual(['full', 'no-reset', 'key']);
   });
 });
 
@@ -85,7 +89,7 @@ function rig(more: Partial<WorkingMovesPorts> = {}, breaks: Record<string, reado
   const ports: WorkingMovesPorts = {
     config: async () => config(),
     fleet: async () => Object.keys(breaks).map(id => view(id)),
-    anyLoginAt: async () => true,
+    runtimesAt: async () => [runtime('claude-a')],
     facts: async () => at(98),
     atBreak: async id => {
       const count = looked.get(id) ?? 0;
@@ -159,7 +163,9 @@ describe('one round', () => {
       read += 1;
       return at(98);
     };
-    await rig({ anyLoginAt: async () => false, facts: count }).moves.round();
+    await rig({ runtimesAt: async () => [], facts: count }).moves.round();
+    // A login can be full for days while ferrets work on others.
+    await rig({ runtimesAt: async () => [runtime('claude-z')], facts: count }).moves.round();
     await rig({ fleet: async () => [view('s1', 'your-turn')], facts: count }).moves.round();
     await rig({ config: async () => config(100), facts: count }).moves.round();
     expect(read).toBe(0);
@@ -169,17 +175,17 @@ describe('one round', () => {
   });
 
   it('should be one at a time, and say a read that failed instead of throwing', async () => {
-    const gate = Promise.withResolvers<boolean>();
+    const gate = Promise.withResolvers<[]>();
     let asked = 0;
     const r = rig({
-      anyLoginAt: async () => {
+      runtimesAt: async () => {
         asked += 1;
         return await gate.promise;
       },
     });
     const first = r.moves.round();
     await r.moves.round();
-    gate.resolve(false);
+    gate.resolve([]);
     await first;
     expect(asked).toBe(1);
     const broken = rig({

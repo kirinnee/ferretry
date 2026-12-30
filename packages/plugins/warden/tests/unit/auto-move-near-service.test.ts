@@ -3,6 +3,7 @@ import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/proto
 import { EMPTY_AUTO_MOVE_MEMORY, type AutoMoveMemory } from '../../daemon/lib/auto-move.ts';
 import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
 import { BreakPassedError, workingNearSubjects } from '../../daemon/lib/auto-move-working.ts';
+import { MovePreflightRefusal } from '../../daemon/lib/move-retry.ts';
 import { buildLeadReport } from '../../daemon/lib/lead-report.ts';
 import type { LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
@@ -68,6 +69,10 @@ interface Parts {
   readonly takenOut?: boolean;
   /** The break of a working ferret is over when its pane is about to go. */
   readonly breakPassed?: boolean;
+  /** What Ferrets answers to the move: a refusal, or `undefined` when it makes it. */
+  readonly refusal?: () => Error | undefined;
+  /** The Warden's mask is broken. */
+  readonly maskFails?: boolean;
   /** How many ferrets rest on the source login. */
   readonly ferrets?: number;
   /** What Logins' fresh read does to the targets: `fills` stamps them now (at their percent), `nothing` leaves them old, `throws` fails. Absent: no such port. */
@@ -86,6 +91,7 @@ function rig(parts: Parts = {}) {
   let factsReads = 0;
   const refreshed: (readonly string[])[] = [];
   const records: string[] = [];
+  const refusals: Readonly<Record<string, unknown>>[] = [];
   const markOf = (name: string) =>
     parts.takenOut === true && factsReads > 1
       ? {}
@@ -137,6 +143,9 @@ function rig(parts: Parts = {}) {
     trigger: 'rate_limited' | 'budget_exceeded' | 'login_ended' | 'verdict';
   }[] = [];
   const notices: string[] = [];
+  /** What the owner's list of ferrets the Warden could not move was told. */
+  const listed: string[] = [];
+  let tries = 0;
   const agents = new Map<string, string>(
     Array.from(
       { length: Math.max(3, parts.ferrets ?? 3) },
@@ -179,6 +188,9 @@ function rig(parts: Parts = {}) {
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async (sessionId, request) => {
       if (parts.breakPassed === true) throw new BreakPassedError();
+      tries += 1;
+      const refused = parts.refusal?.();
+      if (refused !== undefined) throw refused;
       moves.push({
         sessionId,
         agent: request.agent,
@@ -212,8 +224,17 @@ function rig(parts: Parts = {}) {
       notices.push(notice.title);
     },
     emit: async () => undefined,
-    journal: { record: (kind: string) => void records.push(kind) },
-    failed: async () => undefined,
+    journal: {
+      record: (kind, data) => {
+        records.push(kind);
+        if (kind === 'fleet.warden_near_move_refused') refusals.push(data);
+      },
+    },
+    mask: async text => {
+      if (parts.maskFails === true) throw new Error('the vault is closed');
+      return text.replaceAll('made-up-key', '[hidden]');
+    },
+    failed: async (_id, detail) => void listed.push(detail),
     approvals: async (sessionId, from, _since, askId) => {
       const rows = raised.filter(
         row => row.sessionId === sessionId && row.from === from && (askId === undefined || row.askId === askId),
@@ -249,6 +270,9 @@ function rig(parts: Parts = {}) {
     proposedFor,
     refreshed,
     records,
+    refusals,
+    listed,
+    tries: () => tries,
     stale: () => {
       fresh = false;
     },
@@ -664,6 +688,74 @@ describe('moving a ferret before its login is cut off', () => {
       expect(await r.atBreak('s2', NOW + 5_000)).toMatchObject({ moved: false });
       await r.begin(NOW + 15_000);
       expect(await r.atBreak('s2', NOW + 15_000)).toMatchObject({ moved: true });
+    });
+  });
+
+  describe('a move before the limit that Ferrets refuses', () => {
+    const PAUSE_MS = 2 * 60_000;
+    const helper = (code: string) =>
+      new MovePreflightRefusal({ code, reason: 'It started 1 helper that may still be running (run made-up-key).' });
+    /** Both kinds: a working one at its break, a resting one at the sweep. */
+    const tryIt = async (r: ReturnType<typeof rig>, how: 'at work' | 'at rest', nowMs = NOW) =>
+      how === 'at work'
+        ? (await r.atBreak('s1', nowMs))?.action
+        : (await r.sweep([view('s1')], config(), nowMs)).actions[0];
+
+    it('should be told to nobody while a helper of its own runs, and be made at a break once that is done', async () => {
+      for (const how of ['at work', 'at rest'] as const)
+        for (const code of ['refused', 'unresumable']) {
+          let runs = true;
+          const r = rig({ source: 98, refusal: () => (runs ? helper(code) : undefined) });
+          expect(await tryIt(r, how)).toBeUndefined();
+          expect([r.moves, r.notices, r.leads, r.listed, r.proposed]).toEqual([[], [], [], [], []]);
+          expect(r.ledger().sessions.s1?.moves ?? []).toEqual([]);
+          expect(r.refusals).toEqual([
+            {
+              sessionId: 's1',
+              from: 'claude-a-wrapper',
+              to: 'claude-b-wrapper',
+              code,
+              reason: 'It started 1 helper that may still be running (run [hidden]).',
+            },
+          ]);
+          // It is not asked again at every look, and nobody hears more of it then either.
+          await tryIt(r, how, NOW + 15_000);
+          expect(r.tries()).toBe(1);
+          runs = false;
+          await r.begin(NOW + PAUSE_MS);
+          expect(await tryIt(r, how, NOW + PAUSE_MS)).toMatchObject({ outcome: 'done' });
+          expect([r.moves.length, r.notices, r.leads, r.listed]).toEqual([1, [], [], []]);
+        }
+    });
+
+    it('should be told to nobody when it is refused for good, tried again an hour later at the earliest, and speak at the limit at once', async () => {
+      const r = rig({
+        source: 98,
+        refusal: () => new MovePreflightRefusal({ code: 'unresumable', reason: 'It cannot be resumed there.' }),
+      });
+      expect(await tryIt(r, 'at work')).toBeUndefined();
+      await tryIt(r, 'at work', NOW + 59 * 60_000);
+      expect([r.tries(), r.notices, r.leads, r.listed]).toEqual([1, [], [], []]);
+      const cut = await r.sweep([view('s1', 'your-turn', 'auto', 'rate_limited')], config(), NOW + 1_000);
+      expect(cut.actions).toMatchObject([{ outcome: 'failed' }]);
+      expect([r.tries(), r.notices.length + r.listed.length > 0, r.leads.length]).toEqual([2, true, 1]);
+    });
+
+    it('should be told as ever when it broke after the pane was let go: the ferret may stand still', async () => {
+      for (const how of ['at work', 'at rest'] as const) {
+        const r = rig({
+          source: 98,
+          refusal: () => new MovePreflightRefusal({ code: 'refused', reason: 'no space left' }, true),
+        });
+        expect(await tryIt(r, how)).toMatchObject({ outcome: 'failed' });
+        expect([r.refusals, r.leads.length]).toEqual([[], 1]);
+      }
+    });
+
+    it('should name a refusal by its code alone when its words cannot be masked', async () => {
+      const r = rig({ source: 98, maskFails: true, refusal: () => helper('refused') });
+      await tryIt(r, 'at work');
+      expect(r.refusals.map(row => [row.code, row.reason])).toEqual([['refused', undefined]]);
     });
   });
 

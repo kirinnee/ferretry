@@ -31,31 +31,48 @@ describe('the break between two steps', () => {
 });
 
 describe('a call that began between the last look and the end of the pane', () => {
+  const open = async (text: string) => text;
   const named = (id: string, input: unknown): StepEvent => ({ ...call(id), call: { id, name: 'Bash', input } });
 
-  it('should be named to the ferret, with the advice to look before it is made again', () => {
-    const words = cutCallWords([call('1'), answer('1'), named('2', { command: 'make release' })]) ?? '';
+  it('should be named to the ferret, with the advice to look before it is made again', async () => {
+    const words = (await cutCallWords([call('1'), answer('1'), named('2', { command: 'make release' })], open)) ?? '';
     expect(words).toContain('this call began just as you were moved');
     expect(words).toContain('Bash {"command":"make release"}');
     expect(words).toContain('Look whether it was done before you make it again.');
   });
 
-  it('should name each of several, a nameless one too, and no more of one than tells which it was', () => {
-    const words = cutCallWords([named('1', { command: 'x'.repeat(5_000) }), call('2')]) ?? '';
+  it('should name each of several, a nameless one too, and no more of one than tells which it was', async () => {
+    const words = (await cutCallWords([named('1', { command: 'x'.repeat(5_000) }), call('2')], open)) ?? '';
     expect(words).toContain('these calls began');
     expect(words).toContain('a tool {}');
     expect(words.length).toBeLessThan(600);
   });
 
-  it('should be nothing when every call is answered', () => {
-    expect(cutCallWords([call('1'), answer('1')])).toBeUndefined();
+  it('should be nothing when every call is answered', async () => {
+    expect(await cutCallWords([call('1'), answer('1')], open)).toBeUndefined();
+  });
+
+  it('should never show a key a call carries: masked first, then cut, and only the tool when the mask fails', async () => {
+    const key = 'made-up-key-of-forty-letters-and-some-more';
+    const hide = async (text: string) => text.replaceAll(key, '[hidden]');
+    // The key stands across the 160th letter: cut first, and half of it would stand there unmasked.
+    const events = [named('1', { command: `${'x'.repeat(125)} ${key} and the rest` })];
+    const words = (await cutCallWords(events, hide)) ?? '';
+    expect(words).not.toContain('made-up');
+    expect(words).toContain('[hidden]');
+    const failed = await cutCallWords(events, async () => {
+      throw new Error('the vault is closed');
+    });
+    expect(failed).toContain('done or half done: Bash. Look');
+    const read = { transcriptEvents: async () => ({ ok: true, value: { events } }) } as never;
+    expect(await cutByTheMove(read, 'f', hide)).not.toContain('made-up');
   });
 
   it('should be said as not checked when the conversation cannot be read, never passed over', async () => {
     const unread = { transcriptEvents: async () => ({ ok: false, error: {} }) } as never;
-    expect(await cutByTheMove(unread, 'f')).toContain('could not be checked');
+    expect(await cutByTheMove(unread, 'f', open)).toContain('could not be checked');
     const read = { transcriptEvents: async () => ({ ok: true, value: { events: [call('1')] } }) } as never;
-    expect(await cutByTheMove(read, 'f')).toContain('may have been cut');
+    expect(await cutByTheMove(read, 'f', open)).toContain('may have been cut');
   });
 });
 

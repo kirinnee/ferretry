@@ -207,7 +207,7 @@ export interface MoveTargets {
   readonly tried: readonly MoveTargetTried[];
 }
 
-export const runtimeNamed = (runtime: FleetRuntimeView, name: string): boolean =>
+export const runtimeNamed = (runtime: Pick<FleetRuntimeView, 'name' | 'wrapper'>, name: string): boolean =>
   runtime.name === name || runtime.wrapper === name;
 
 /**

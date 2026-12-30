@@ -104,6 +104,8 @@ import {
   recordEpisode,
   MovePreflightRefusal,
   moveNeverSucceeds,
+  nearRetryLater,
+  refusedUntouched,
   retryableMoveRefusal,
   retryLater,
   retryPending,
@@ -2566,7 +2568,7 @@ export class WardenAutoMoveService {
     // A pause that names none (the ferret itself was the trouble) holds every Warden move, never an owner's Yes to a login
     // the pause does not name.
     const paused = sessionMemory(memory, subject.id).retry?.to;
-    if (retryPending(memory, subject, nowMs) && (paused === undefined ? true : paused === target.wrapper))
+    if (retryPending(memory, subject, nowMs, approved) && (paused === undefined ? true : paused === target.wrapper))
       return { memory, moved: false, refused: 'The move will be checked again after the normal sweep pause.' };
     // The approval path owns its one report. Carry structured refusals back instead of sending a second one here.
     const heldCause = async (reason: string, detail: string, cause: LeadCause, owner: boolean): Promise<Considered> => {
@@ -2814,6 +2816,20 @@ export class WardenAutoMoveService {
       if (error instanceof OfflineRefusedError) return { memory: start, moved: false };
       // It had begun its next step: nothing was touched and nothing failed. Its next break is tried.
       if (error instanceof BreakPassedError) return { memory: start, moved: false, breakPassed: true };
+      // Before the limit a ferret nothing touched is fine where it is: told to nobody. At the limit its rule speaks.
+      if (subject.near !== undefined && !approved && refusedUntouched(error)) {
+        const reason = await (this.ports.mask ?? (async (text: string) => text))(failureMessage(error)).catch(
+          () => undefined,
+        );
+        this.ports.journal.record('fleet.warden_near_move_refused', {
+          sessionId: subject.id,
+          from: subject.agent,
+          to: target.wrapper,
+          code: error.refusal.code,
+          ...(reason === undefined ? {} : { reason }),
+        });
+        return { memory: nearRetryLater(start, subject, nowMs, config, error), moved: false };
+      }
       // The owner approved ONE login, so their move is never taken to another. The Warden's own move tries the next one.
       const rotate = !approved && anotherLoginMayTakeIt(error);
       let next = rotate

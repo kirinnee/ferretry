@@ -202,6 +202,7 @@ function register({
     },
     move: async (sessionId, request) => {
       let passed = false;
+      let paneLetGo = false;
       let lookedAt = 0;
       const moved = await gated(late.outage, async () => {
         if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
@@ -210,18 +211,20 @@ function register({
           actor: 'warden',
           movedBy: 'warden',
           ...(request.note === undefined ? {} : { note: request.note }),
+          // Everything that can refuse has passed when this is asked: a refusal after it is of a ferret whose pane was let go.
+          lastLook: async () => {
+            lookedAt = kernel.clock.nowMs();
+            passed = request.atBreak === true && !(await ferretAtBreak(conversation, sessionId));
+            paneLetGo = !passed;
+            return passed ? 'it had begun its next step' : undefined;
+          },
           ...(request.atBreak === undefined
             ? {}
             : {
-                lastLook: async () => {
-                  lookedAt = kernel.clock.nowMs();
-                  passed = !(await ferretAtBreak(conversation, sessionId));
-                  return passed ? 'it had begun its next step' : undefined;
-                },
                 // The look and the end of the pane are two moments: a call that began between them is named to the ferret, never silent.
                 afterPane: async () => {
                   const gapMs = kernel.clock.nowMs() - lookedAt;
-                  const cut = await cutByTheMove(conversation, sessionId);
+                  const cut = await cutByTheMove(conversation, sessionId, maskText);
                   kernel.log.info('fleet.warden_working_move_gap', { sessionId, gapMs, cut: cut !== undefined });
                   return cut;
                 },
@@ -232,7 +235,7 @@ function register({
           keep: request.keep,
         });
       });
-      if (!moved.ok) throw passed ? new BreakPassedError() : new MovePreflightRefusal(moved.error);
+      if (!moved.ok) throw passed ? new BreakPassedError() : new MovePreflightRefusal(moved.error, paneLetGo);
     },
     // The same guarded resume every Warden act makes (`remedies.resume`: it refuses where today's authorizeResume does).
     resume: async (sessionId, message) => {

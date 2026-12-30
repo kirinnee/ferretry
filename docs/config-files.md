@@ -1058,7 +1058,9 @@ autoMigrate:
   two logins allowed for automatic moves (a working ferret is never asked about). No break before the limit: the limit's own rule has it.
   **GAP (declared):** a tool call that begins in the moment between that last look and the end of the pane is cut. It is never passed over: the
   conversation is read once more when the pane is gone, and the ferret is told which call that was and to look whether it was done before
-  it makes it again.
+  it makes it again. The call is named by its first words, masked.
+  A move that is refused before the ferret was touched (a helper it started may still be running, say) is told to nobody: it works on where
+  it is, the move is tried again after a look, and at the limit the limit's own rule speaks.
 - **When.** `rate_limited`: the sweep finds the ferret waiting on a usage limit. `login_ended`: the ferret's login expired
   or was rejected. `budget_exceeded` is **not active yet**: the budget check ([budgets.md](budgets.md)) stops a ferret at its hard
   limit and never offers it to the Warden to move, so no surface offers this one and the defaults leave it out. A file that still
