@@ -121,7 +121,7 @@ const SAMPLER = `(() => {
   window.__lr = { log, mark: () => { window.__lr.pressed = Date.now(); }, pressed: 0 };
 })()`;
 
-beforeAll(async () => {
+const boot = async (): Promise<void> => {
   if (shots !== '') await mkdir(shots, { recursive: true });
   world = await startWorld({ seed: 12, talk: true, board: false, daemonBinary: process.env.FY_FACE_FYD ?? '' });
   const target = await world.pairTarget();
@@ -143,11 +143,11 @@ beforeAll(async () => {
   });
   const cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
-});
+};
 
-afterAll(async () => {
+const shut = async (): Promise<void> => {
   await world?.stop();
-});
+};
 
 const ARROW = '[data-composer-send]';
 const TALLER = { width: 390, height: 844 };
@@ -255,7 +255,10 @@ const pictures = async (name: string): Promise<void> => {
   await sleep(1_000);
 };
 
-describe('a long form answered in the page, from the press to read', () => {
+describe('a long form answered in the page, from the press to read: a free ferret', () => {
+  beforeAll(boot);
+  afterAll(shut);
+
   test('a free ferret: one row, the card all the way, the file read', async () => {
     const title = 'Plan the free garden';
     const id = await raiseForm(title, 'Shed shelves', 'The seedlings need a shelf in the shed.');
@@ -270,6 +273,11 @@ describe('a long form answered in the page, from the press to read', () => {
     console.log(`TYPED free: ${JSON.stringify((await typedLines()).map(line => line.slice(0, 110)))}`);
     await pictures('long-press-free');
   });
+});
+
+describe('a long form answered in the page, from the press to read: a ferret at work', () => {
+  beforeAll(boot);
+  afterAll(shut);
 
   test('a ferret at work: Sending, Sent, Queued, then read; the card all the way, never the pointer line', async () => {
     const title = 'Plan the work garden';
@@ -289,6 +297,10 @@ describe('a long form answered in the page, from the press to read', () => {
     await pictures('long-press-queued');
     await setBusy(false);
     await sleep(6_000);
+    for (const path of ['sends', '']) {
+      const look = await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}${path === '' ? '' : `/${path}`}`);
+      console.log(`GET ${path || 'ferret'} after the turn ended: ${look.text.replace(/\s+/gu, ' ').slice(0, 900)}`);
+    }
     console.log(`QUEUED FILES after the turn ended: ${JSON.stringify(await queuedFiles())}`);
     await page
       .waitForFunction(
