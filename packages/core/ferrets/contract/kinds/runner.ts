@@ -292,8 +292,11 @@ export interface Runner {
    * restarts, so a handle a record kept (a converted v4 ferret's, one from before a restart) can name ANOTHER ferret's
    * pane. With `ferret` the runner stops the pane ONLY when it is that ferret's own and otherwise stops nothing; without
    * it the handle alone is trusted (a launch cleanup that has just made the pane). Every caller that holds a ferret passes it.
+   *
+   * `asksAgain` is the harness's own word: how the screen row BEGINS with which it says that it wants the interrupt key once more. A polite stop presses
+   * it again only while such a row stands and the same program runs in the same pane; without one it waits its grace after the one press.
    */
-  stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId): Promise<void>;
+  stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId, asksAgain?: readonly string[]): Promise<void>;
   /**
    * Additive (a done that waits for its turn to end): names NOW what `ferret` started, for its next {@link stop} to end. A program put in
    * the background hangs below the shell that started it only while that shell runs; after the turn nothing leads to it any more where

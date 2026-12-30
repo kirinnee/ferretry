@@ -259,13 +259,15 @@ describe('AskAhead: one Request, silent first, one buzz', () => {
     should(held.delivered).eql([]);
   });
 
-  it('appears in Requests and links each login to its own authorized Sign-ins page', async () => {
+  it('appears in Requests and names each login with only when it ends, and writes no link', async () => {
     const f = fake();
     f.logins.push(expiring('work', 20 * MIN), expiring('home', 25 * MIN));
     await f.pass();
     should(f.raised[0]?.urgency).equal(3);
-    should(f.raised[0]?.context).containEql('/d/machine/settings/logins/logins#machines/machine/sign-ins/work');
-    should(f.raised[0]?.context).containEql('/d/machine/settings/logins/logins#machines/machine/sign-ins/home');
+    const lines = (f.raised[0]?.context ?? '').split('\n');
+    should(lines.filter(line => /^- .+: ends about [^.]+\.$/u.test(line))).have.length(2);
+    should(f.raised[0]?.context).not.containEql('](');
+    should(f.raised[0]?.context).not.containEql('/d/');
     should(f.pushes).eql([]);
   });
 
