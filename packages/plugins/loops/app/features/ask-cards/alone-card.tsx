@@ -17,6 +17,14 @@ import { VisibleText } from './visible-text.tsx';
 type Client = Pick<PluginClient, 'call'>;
 type AloneAsk = Extract<LoopsAskCard, { readonly kind: 'alone' }>;
 
+/** What its check does, now and once it is over: only a command runs, everything else is read. */
+const DOES = {
+  command: ['runs', 'ran'],
+  file: ['reads the file', 'read the file'],
+  http: ['reads the page', 'read the page'],
+  github: ['reads on GitHub', 'read on GitHub'],
+} as const;
+
 /** What the card says once the watch is not running on its own any more. */
 const PAST = {
   stopped: 'This watch was stopped. Nothing runs.',
@@ -87,13 +95,7 @@ export function AloneCard({
     >
       <p className="fy-ask-card__line" data-alone-line="">
         <VisibleText text={`${name[0]?.toUpperCase() ?? ''}${name.slice(1)}`} /> started on its own: it{' '}
-        {row.spec.probe.kind === 'github'
-          ? past === undefined
-            ? 'reads on GitHub'
-            : 'read on GitHub'
-          : past === undefined
-            ? 'runs'
-            : 'ran'}{' '}
+        {DOES[row.spec.probe.kind][past === undefined ? 0 : 1]}{' '}
         <code data-watch-target="" style={{ padding: 0 }}>
           <VisibleText text={row.spec.probe.target} />
         </code>{' '}
