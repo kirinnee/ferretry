@@ -177,7 +177,7 @@ describe('the last reading of a login is kept over a restart (case D)', () => {
 });
 
 describe('a window that refilled since the read (case A)', () => {
-  test('the page says "reset since, not read again", never "96% used" and never a full bar', async () => {
+  test('the page says "refilled at …, not read since", never "96% used" and never a full bar', async () => {
     const w = await world();
     await w.put('work/.credentials.json', CLAUDE);
     let again: TestHost | undefined;
@@ -190,7 +190,7 @@ describe('a window that refilled since the read (case A)', () => {
       // The daemon keeps the window as it was read, with the reset that has passed: every reader can see that it is over.
       expect(login?.usage.fiveHour).toMatchObject({ usedPercent: 96 });
       const words = (usageBars(login as never, NOW + 9 * HOUR) ?? []).map(usageBarText);
-      expect(words[0]).toBe('5h: reset since, not read again');
+      expect(words[0]).toMatch(/^5h: refilled at .+, not read since$/u);
       expect(words.join(' ')).not.toContain('96% used');
     } finally {
       await (again ?? w.host).stop();
