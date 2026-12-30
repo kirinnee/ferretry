@@ -145,6 +145,17 @@ describe('the second word and the notice', () => {
     expect(w.did.at(-1)).toContain('tell f1 not-shown-A12-2:');
   });
 
+  test('a ferret nobody can read: the notice after an hour does not say that it stopped', async () => {
+    const w = world([QUESTION]);
+    Object.assign(w.ports, { lead: async () => undefined });
+    w.held.now = at(59);
+    await w.rule.look();
+    expect(w.did).toEqual([]);
+    w.held.now = at(60);
+    await w.rule.look();
+    expect(w.did).toEqual(['notice A12 F3 runs=true']);
+  });
+
   test('a question from before this rule is handed to nobody', async () => {
     const w = world([{ ...QUESTION, stands: 'seen', onItemOnly: false }]);
     w.held.moved = true;

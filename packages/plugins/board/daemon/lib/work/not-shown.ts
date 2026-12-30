@@ -78,10 +78,7 @@ const toldOf = (
 };
 
 /** The second word: what is missing, and the one thing to do. */
-export const secondWord = (
-  task: Pick<Task, 'id'>,
-  question: Pick<YesQuestion, 'of' | 'version' | 'stands'>,
-): string => {
+const secondWord = (task: Pick<Task, 'id'>, question: Pick<YesQuestion, 'of' | 'version' | 'stands'>): string => {
   const ref = formatTaskRef(task);
   const waits = `The ${question.of} of ${ref} (version ${String(question.version)}) waits for the owner's yes, and the owner cannot see it:`;
   if (question.stands === 'rests')
@@ -156,7 +153,8 @@ export class NotShown {
     const due = dueFor(hiddenSince, lead, toldAt, this.ports.nowMs());
     if (due === 'nothing') return;
     if (due === 'notice') {
-      await this.ports.questions.notice(question, task, lead?.is === 'working' || lead?.is === 'resting');
+      // One nobody can read is not said to have stopped: nobody knows it.
+      await this.ports.questions.notice(question, task, lead?.is !== 'stopped' && lead?.is !== 'over');
       return;
     }
     const key = `not-shown-${question.id}-${String(told.times + 1)}`;
