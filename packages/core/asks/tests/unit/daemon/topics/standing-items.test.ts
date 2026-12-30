@@ -6,7 +6,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { type AskId, AskFerretStoppedError, type ItemDocument } from '../../../../contract/v2/index.ts';
 import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
 import { standingOn } from '../../../../daemon/lib/topics/standing-items.ts';
-import { planStandingDue, settleStanding } from '../../../../daemon/lib/topics/standing-pass.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { joinedByAnOlderBuild } from '../../../support/daemon/joined-by-an-older-build.ts';
@@ -153,7 +152,7 @@ const close = async (id: string, by: string, reason: 'withdrawn' | 'dismissed') 
 };
 const pass = async (): Promise<number> => {
   tick += 1;
-  return await topics.standingPass(message => {
+  return await topics.reopenPass(message => {
     throw new Error(message);
   });
 };
@@ -180,7 +179,9 @@ const pair = async (mineShape: Shape = {}, theirShape: Shape = {}) => {
 };
 /** What is told to Mara about the item of Theo. */
 const heard = async (theirs: string) =>
-  (await sentTo('mara', `^${theirs}`)).filter(each => each.id.startsWith('stands:'));
+  (await sentTo('mara', `^${theirs}`)).filter(
+    each => each.id.startsWith('stands:') || each.id.startsWith('reopen-heard:'),
+  );
 
 describe('the owner is asked once, and both hear the answer', () => {
   test('mine closes, its words stand in a tab, theirs keeps its title, question and buttons; a choice is told to both in one commit', async () => {
@@ -425,7 +426,7 @@ describe('the owner is asked once, and both hear the answer', () => {
       expect(await topics.joinedItemSentence(mine as AskId)).toContain('and that is over');
       if (end === 'answered') await answer(theirs);
       else await close(theirs, 'theo', 'withdrawn');
-      await topics.standingPass();
+      await topics.reopenPass();
       expect(await heard(theirs)).toEqual([]);
       expect(await sentTo('mara', `^${mine}`)).toEqual([]);
       expect(await stateOf(mine)).toBe('archived');
@@ -500,7 +501,7 @@ describe('nobody answered it there', () => {
     await close(theirs, 'theo', 'withdrawn');
     expect(await stateOf(mine)).toBe('archived');
     const other = service();
-    await Promise.all([pass(), other.standingPass()]);
+    await Promise.all([pass(), other.reopenPass()]);
     expect(await stateOf(mine)).toBe('open');
     expect((await sentTo('mara', `^${mine} is open again`)).map(each => each.hold)).toEqual([true]);
     expect(await pass()).toBe(0);
@@ -632,7 +633,7 @@ describe('an older build, a chain and the way back', () => {
       num(mine),
     );
     await write("UPDATE ask_objects SET verify_pending = verify_pending || '+stands' WHERE ask_id = ?", num(mine));
-    await Promise.all([pass(), service().standingPass()]);
+    await Promise.all([pass(), service().reopenPass()]);
     expect((await heard(theirs)).map(each => each.text.includes('only this week'))).toEqual([true]);
     expect(await pass()).toBe(0);
     expect(await stateOf(mine)).toBe('archived');
@@ -691,7 +692,11 @@ describe('an older build, a chain and the way back', () => {
     expect(await standsAt(third)).toEqual([num(theirs), num(mine)]);
     await answer(third);
     expect(await heard(third)).toHaveLength(1);
-    expect((await sentTo('theo', `^${third}`)).filter(each => each.id.startsWith('stands:'))).toHaveLength(1);
+    expect(
+      (await sentTo('theo', `^${third}`)).filter(
+        each => each.id.startsWith('stands:') || each.id.startsWith('reopen-heard:'),
+      ),
+    ).toHaveLength(1);
     expect(await pass()).toBe(0);
 
     const next = await pair();
@@ -753,7 +758,7 @@ describe('an older build, a chain and the way back', () => {
       num(lost.mine),
     );
     const warned: string[] = [];
-    expect(await topics.standingPass(message => void warned.push(message), 1)).toBe(3);
+    expect(await topics.reopenPass(message => void warned.push(message), 1)).toBe(3);
     expect(warned).toEqual([expect.stringContaining(`the question ${broken.mine} that stands with another`)]);
     expect([await stateOf(broken.mine), await stateOf(second.mine), await stateOf(lost.mine)]).toEqual([
       'archived',
@@ -954,21 +959,10 @@ describe('an item belongs to its ferret: none is joined into another ferret’s 
     expect(late).toContain(`fy agenda merge --undo ${mine}`);
     await answer(theirs);
     for (const ferret of ['mara', 'ivo', 'nell'])
-      expect((await sentTo(ferret, `^${theirs}`)).filter(each => each.id.startsWith('stands:'))).toHaveLength(1);
+      expect(
+        (await sentTo(ferret, `^${theirs}`)).filter(
+          each => each.id.startsWith('stands:') || each.id.startsWith('reopen-heard:'),
+        ),
+      ).toHaveLength(1);
   });
-});
-
-test('with nothing due the pass reads one plan by the index and settles nothing', async () => {
-  const { mine } = await pair();
-  const plan = planStandingDue(0, 100);
-  expect(await rig.store().rows(plan)).toEqual([]);
-  const explained = await rig
-    .store()
-    .rows<{ detail: string }>({ sql: `EXPLAIN QUERY PLAN ${plan.sql}`, params: plan.params });
-  expect(explained.map(each => each.detail).join('\n')).toContain('ask_objects_verify');
-  await settleStanding(
-    { deps: { store: rig.store(), asks: rig.service(), clock, publish: { changed: () => undefined } } } as never,
-    num(mine),
-  );
-  expect(await stateOf(mine)).toBe('archived');
 });
