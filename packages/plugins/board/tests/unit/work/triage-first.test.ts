@@ -85,7 +85,7 @@ describe('his own ask is triaged before a helper starts on it', () => {
         helpers: DIRECTORY,
       });
       const refused = await world.work.move(F1, { stage: 'work' }, CHILD).catch((error: Error) => error.message);
-      expect(refused).toContain('&F1 is not triaged yet: ask your lead to triage it');
+      expect(refused).toContain('only who leads &F1 moves it, so tell your lead');
 
       await world.work.triage(F1, { triage: triage() }, LEAD);
 
@@ -107,7 +107,7 @@ describe('his own ask is triaged before a helper starts on it', () => {
       );
       expect(await world.work.quickStart(F2, HELPER)).toBeNull();
       const refused = await world.work.move(F2, { stage: 'work' }, CHILD).catch((error: Error) => error.message);
-      expect(refused).toContain('&F2 is not triaged yet: ask your lead to triage it');
+      expect(refused).toContain('only who leads &F2 moves it, so tell your lead');
 
       await world.work.triage(F2, { triage: tiny() }, LEAD);
 
@@ -134,7 +134,7 @@ describe('his own ask is triaged before a helper starts on it', () => {
     ['dropped before anybody triaged it', 'dropped', { kind: 'make', stage: 'triage' }, { reason: 'no', at: NOW }],
     ['replaced', 'replaced', { kind: 'make', stage: 'superseded', triage: triage() }, null],
   ] as const)(
-    'should not begin the pieces of a wish that was %s by itself, also under a task at work: a helper reads the way on, a lead goes',
+    'should not begin the pieces of a wish that was %s by itself, also under a task at work: a helper asks its lead, and the lead goes',
     async (_what, word, work, dropped) => {
       const world = workWorld(
         [
@@ -148,8 +148,9 @@ describe('his own ask is triaged before a helper starts on it', () => {
 
       const answer = await world.work.triage(F2, { triage: tiny() }, LEAD);
       expect(answer.next).toContain(`&F1 was ${word}, so what is under it does not begin`);
+      expect(answer.next).toContain('fy task reparent F2 --parent');
       const refused = await world.work.move(F2, { stage: 'work' }, CHILD).catch((error: Error) => error.message);
-      expect(refused).toContain('fy task reparent F2 --parent');
+      expect(refused).toContain('only who leads &F2 moves it, so tell your lead');
       expect(stored(world, F2).work.stage).toBe('triage');
       const moved = await world.work.move(F2, { stage: 'work' }, LEAD);
       expect(moved.next).toContain('without &F1 at work, the task above it');
@@ -196,7 +197,8 @@ describe('his own ask is triaged before a helper starts on it', () => {
       },
     });
     const refused = await world.work.move(F1, { stage: 'work' }, HELPER).catch((error: Error) => error.message);
-    expect(refused).toBe('&F1 is not triaged yet: ask your lead to triage it. Your own work goes on.');
+    expect(refused).toContain('only who leads &F1 moves it, so tell your lead: fy send lead');
+    expect(refused).not.toContain('fy task triage');
   });
 
   it('should name the command to run in one sentence', () => {

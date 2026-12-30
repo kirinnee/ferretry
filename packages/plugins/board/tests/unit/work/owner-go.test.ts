@@ -174,7 +174,7 @@ describe('the move on his word', () => {
     expect(leaveNote('a'.repeat(5_000)).length).toBeLessThan(1_200);
   });
 
-  test('a wait does not stop it, it is named; one nobody triaged is triaged first', () => {
+  test('a wait does not stop it, it is named; one nobody triaged goes too, and says so', () => {
     const waits = correctedWork(
       workTask({ stage: 'triage', triage: triage() }),
       { stage: 'work', reason: REASON },
@@ -186,6 +186,6 @@ describe('the move on his word', () => {
     );
     expect(waits.ok && waits.value.notes.join()).toContain('F9');
     const bare = startedOnHisWord(workTask({ stage: 'triage' }), REASON);
-    expect(!bare.ok && bare.error.message).toContain('fy task triage');
+    expect(bare.ok && [bare.value.work.stage, ...bare.value.without].join()).toContain('work,a triage');
   });
 });

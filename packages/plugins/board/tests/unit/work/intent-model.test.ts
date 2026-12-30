@@ -30,7 +30,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Task } from '../../../contract/index.ts';
 import { OTHER_PROJECT, PROJECT as PROJECT_ID } from '../../support/board.ts';
-import { TOPIC } from '../../support/work.ts';
+import { APPROVED_SPEC, TOPIC } from '../../support/work.ts';
 import {
   type Call,
   type FaultMode,
@@ -79,8 +79,8 @@ const board = (): Task[] => [
   child('F6', { deadline: PAST }, { files: ['c.ts'], assignee: 'h-run' }),
   child('F7', { kind: 'make', deadline: PAST }, { files: ['d.ts'] }),
   child('F8', {}, { files: ['e.ts'], assignee: 'h-dead' }),
-  child('F10', { kind: 'make' }, { files: [] }),
-  child('F15', { kind: 'make' }, { files: [] }),
+  child('F10', { kind: 'make', spec: APPROVED_SPEC }, { files: [] }),
+  child('F15', { kind: 'make', spec: APPROVED_SPEC }, { files: [] }),
   { ...child('F11', { stage: 'spec' }, { files: [] }), parent: { id: 'F10' } as never },
   child('F12', {}, { files: ['f.ts'], assignee: 'human-1' }),
   // a failing make task its LEAD holds (its rounds are still owed a stop; the lead is told, never stopped), and a failing task a hand-started helper holds

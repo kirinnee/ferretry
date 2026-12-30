@@ -265,7 +265,9 @@ export const correctedWork = (
     ...(work.triage === undefined && work.discovery === undefined && discovery.assumptions.length === 0
       ? {}
       : { discovery }),
-    ...(signalled === undefined || back || (from === 'work' && to === 'spec') ? {} : { doneSignalledAt: signalled }),
+    ...(signalled === undefined || to === 'done' || back || (from === 'work' && to === 'spec')
+      ? {}
+      : { doneSignalledAt: signalled }),
     ...(Object.keys(milestones).length === 0 ? {} : { milestones }),
     ...(side && stands !== 'done' ? { resumeTo: stands } : {}),
     ...(side && ownerHold !== undefined ? { ownerHold } : {}),

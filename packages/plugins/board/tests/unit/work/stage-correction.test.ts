@@ -319,7 +319,7 @@ describe('a helper moves nothing', () => {
         const w = world({ ...work, spec: APPROVED_SPEC });
         const lines = w.task().history.length;
         const said = await w.no(to, WHY);
-        expect(`${name}: ${said}`).toContain('only who leads &F1 moves it, so tell your lead: fy send lead');
+        expect(`${name}: ${said}`).toContain('only who leads &F1 moves it, so tell your lead: fy send lizzette');
         expect(said).toContain('fy signal done');
         expect(`${name} ${w.stage()}`).toBe(`${name} ${work.stage as CardStage}`);
         expect(w.task().history).toHaveLength(lines);

@@ -67,7 +67,7 @@ describe('a tiny task at work that is triaged larger', () => {
     ]);
   });
 
-  it('should need a plan from then on, and its lead goes on without the yes: both of its words say what was missing', async () => {
+  it('should need a plan from then on, and its lead goes on without the yes: its story says once what was missing', async () => {
     const { work, board, ports, task } = await atWork();
     await work.triage(F1, { triage: LARGER }, LEAD);
 
@@ -78,7 +78,7 @@ describe('a tiny task at work that is triaged larger', () => {
     await ports.focus.setFocus('lead', { id: F1 });
     await board.signalDone('lead', 'it is built');
     expect(task().work.stage).toBe('done');
-    expect(JSON.stringify(task().history.at(-1))).toContain('moved without a plan the owner said yes to');
+    expect(JSON.stringify(task().history).split('moved without a plan the owner said yes to')).toHaveLength(2);
   });
 
   it('should never be a way to something smaller, or to the same: the task stays at work', async () => {

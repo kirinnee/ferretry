@@ -8,7 +8,11 @@ setDefaultTimeout(120_000);
 
 let daemon: RealDaemon;
 beforeAll(async () => {
-  daemon = await bootRealDaemon([{ id: 'f1', mode: 'auto' }], { 'state/board/lead-news.json': '{ not json' });
+  daemon = await bootRealDaemon(
+    [{ id: 'f1', mode: 'auto' }],
+    { 'state/board/lead-news.json': '{ not json' },
+    { workOn: 'work: on\n' },
+  );
 });
 afterAll(async () => await daemon?.dispose());
 

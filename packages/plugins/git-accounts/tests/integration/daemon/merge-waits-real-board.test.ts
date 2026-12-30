@@ -214,8 +214,9 @@ describe('a ferret’s merge says what the board has before it, and goes out', (
     expect((await w.service.mergeGate(prLink(2).url)).waits).toHaveLength(32);
     const answer = await w.merge(2);
     const parsed = GhRunAnswerSchema.parse(answer);
-    expect(parsed).toMatchObject({ exitCode: 0, stderr: expect.stringContaining('and 22 more') });
+    // Counted first: the look at the whole answer may write its matcher into it.
     expect(JSON.stringify(parsed).match(/\(build-after\)/gu)).toHaveLength(10);
+    expect(parsed).toMatchObject({ exitCode: 0, stderr: expect.stringContaining('and 22 more') });
     expect(w.ran).toHaveLength(1);
   });
 

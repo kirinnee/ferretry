@@ -447,7 +447,7 @@ describe('a merge moves nothing: it is said once, in the story and to the lead',
     for (const task of [
       makeTask({ stage: 'built', milestones: { builtAt: NOW } }, [opened()]),
       makeTask({ stage: 'done' }, [opened()]),
-      { ...makeTask({}, [opened()]), dropped: { at: NOW, by: { kind: 'owner' }, reason: 'no' } } as unknown as Task,
+      { ...makeTask({}, [opened()]), dropped: { at: NOW, reason: 'no' } } as Task,
     ])
       should((await merges(task)).outcome.nudges).deepEqual([]);
   });
@@ -461,9 +461,10 @@ describe('a merge moves nothing: it is said once, in the story and to the lead',
 
   it('should say it in the write that only caches, and end a kept done once the clash queue is settled', async () => {
     const world = workWorld([makeTask({ doneSignalledAt: NOW }, [opened()])]);
-    await world.board.githubBatch(async batch => await batch.recordPullRequests(ID, seen(), undefined, true));
-    should(world.store.cards.get(ID)?.work.stage).equal('work');
-    await world.board.recordPullRequests(ID, seen());
+    await world.board.githubBatch(async batch => {
+      await batch.recordPullRequests(ID, seen(), undefined, true);
+      should(world.store.cards.get(ID)?.work.stage).equal('work');
+    });
     should(world.store.cards.get(ID)?.work.stage).equal('done');
     const told = workWorld([makeTask({}, [opened()])]);
     const cached = await told.board.githubBatch(
