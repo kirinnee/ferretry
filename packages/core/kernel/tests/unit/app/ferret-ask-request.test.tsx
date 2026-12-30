@@ -1,5 +1,6 @@
 /** THE `ferret-ask` REQUEST CARD: what a ferret asks to have turned on or off, or changed in the settings, the yes with its passkey, the no, and the restart after. */
 import { describe, expect, it } from 'bun:test';
+import { useState } from 'react';
 import { type RequestKind, useRequestKinds } from '@ferretry/app';
 import { interact, mount, must, unseenFoot } from '@ferretry/app/testing';
 import { RESTART_AND_FERRETS } from '@ferretry/std';
@@ -450,6 +451,94 @@ describe('after a yes: the seconds in which it can be taken back', () => {
     const over = await drawn(() => ({}), plain);
     expect(over.done).toEqual(['done']);
     await over.view.unmount();
+  });
+});
+
+describe('a press of Undo while the passkey is asked for', () => {
+  const more = { ...UNDONE, undo: { ...UNDONE.undo, passkey: true } };
+
+  it('keeps its line while the machine lists it no more, says how it ended, and a refusal stays until it is closed', async () => {
+    let tries = 0;
+    let hand: (ask: FerretAskView) => void = () => undefined;
+    let allow: (yes: boolean) => void = () => undefined;
+    const done: string[] = [];
+    const recorded = recordingClient(() => {
+      tries += 1;
+      if (tries === 1)
+        throw new Refusal(403, 'grant_step_up_required', 'step up', {
+          code: 'grant_step_up_required',
+          demand: { subject: 'ferret-undo:v1:abc' },
+        });
+      throw new Refusal(409, 'gone', 'The time to take this back is over (10 seconds).');
+    });
+    const Holder = () => {
+      const [ask, set] = useState<FerretAskView>(more);
+      hand = set;
+      return (
+        <FerretAskCard
+          client={recorded.client}
+          ask={ask}
+          askPasskey={() =>
+            new Promise<boolean>(resolve => {
+              allow = resolve;
+            })
+          }
+          onDone={() => void done.push('done')}
+          onRefresh={() => void done.push('refresh')}
+        />
+      );
+    };
+    const view = await mount(<Holder />);
+    await press(view.container, '[data-ferret-undo-press]');
+    expect(view.container.textContent).toContain('Putting it back');
+    // The seconds ran out while the finger was on the key: the machine lists no Undo any more (it holds this one for the press, but a list may be read late).
+    const { undo: _gone, ...without } = more;
+    await interact(() => hand(without));
+    await settle();
+    expect(view.container.querySelector('[data-ferret-undo]')).not.toBeNull();
+    expect(done).not.toContain('done');
+    await interact(() => allow(true));
+    await settle();
+    expect(view.container.textContent).toContain('The time to take this back is over');
+    expect(view.container.querySelector('[data-ferret-undo-over]')).not.toBeNull();
+    expect(view.container.querySelector('[data-ferret-undo-press]')).toBeNull();
+    // A refusal is not an end: the window is not told it may go.
+    expect(done).not.toContain('done');
+    await view.unmount();
+  });
+
+  it('is not lost either when the press is answered while the list has moved: the words of the answer stand', async () => {
+    let hand: (ask: FerretAskView) => void = () => undefined;
+    const recorded = recordingClient(() => ({
+      outcome: 'undone',
+      restartNeeded: false,
+      says: 'Put back: limits as before.',
+    }));
+    const Holder = () => {
+      const [ask, set] = useState<FerretAskView>(UNDONE);
+      hand = set;
+      return <FerretAskCard client={recorded.client} ask={ask} onDone={() => undefined} onRefresh={() => undefined} />;
+    };
+    const view = await mount(<Holder />);
+    await press(view.container, '[data-ferret-undo-press]');
+    const { undo: _gone, ...without } = UNDONE;
+    await interact(() => hand(without));
+    await settle();
+    expect(view.container.textContent).toBe('Put back: limits as before.');
+    await view.unmount();
+  });
+});
+
+describe('the card stands wherever the Request was answered', () => {
+  it('after a yes the card keeps its Request number, says it has more to press, and stays as long as the seconds', async () => {
+    const asks = [{ ...UNDONE, ask: 'A9' }];
+    const [card] = await ferretAskKind(recordingClient(() => ({ asks })).client).list();
+    expect(card).toMatchObject({ ask: 'A9', afterwards: true, pending: false });
+    expect(card?.leaveAfterMs).toBe(12_000);
+    const { undo: _undo, ...over } = asks[0] as typeof UNDONE & { ask: string };
+    const [ended] = await ferretAskKind(recordingClient(() => ({ asks: [over] })).client).list();
+    expect(ended?.ask).toBeUndefined();
+    expect(ended?.afterwards).toBeUndefined();
   });
 });
 

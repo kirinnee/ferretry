@@ -135,11 +135,15 @@ function useSecondsLeft(leftMs: number, onOut: () => void): number {
 function UndoLine(props: {
   readonly client: KernelClient;
   readonly ask: FerretAskView;
+  /** The line as the machine last drew it: kept while a press is on its way, though the machine has read its list again since. */
+  readonly undo: NonNullable<FerretAskView['undo']> | undefined;
+  readonly pressing: Doing;
+  readonly setPressing: (next: Doing) => void;
   readonly askPasskey?: AskPasskey;
   readonly onDone: () => void;
   readonly onRefresh: () => void;
 }) {
-  return props.ask.undo === undefined ? null : <UndoLineLive {...props} undo={props.ask.undo} />;
+  return props.undo === undefined ? null : <UndoLineLive {...props} undo={props.undo} />;
 }
 
 function UndoLineLive({
@@ -149,15 +153,18 @@ function UndoLineLive({
   onDone,
   onRefresh,
   undo,
+  pressing: doing,
+  setPressing: setDoing,
 }: {
   readonly client: KernelClient;
   readonly ask: FerretAskView;
+  readonly pressing: Doing;
+  readonly setPressing: (next: Doing) => void;
   readonly askPasskey?: AskPasskey;
   readonly onDone: () => void;
   readonly onRefresh: () => void;
   readonly undo: NonNullable<FerretAskView['undo']>;
 }) {
-  const [doing, setDoing] = useState<Doing>({ status: 'idle' });
   const seconds = useSecondsLeft(undo.leftMs, onRefresh);
   const press = async (answer: 'undo' | 'keep'): Promise<void> => {
     setDoing({ status: 'busy', act: 'yes' });
@@ -189,12 +196,23 @@ function UndoLineLive({
         {doing.sentence}
       </span>
     ) : null;
+  // The machine has ended the Undo (its seconds are out and nothing holds it): what the press said stands alone, without buttons that cannot work.
+  if (ask.undo === undefined && says !== null)
+    return (
+      <p className="m-0 break-words text-ui leading-base text-fg" data-ferret-undo-over="">
+        {says}
+      </p>
+    );
   return (
     <div className="flex min-w-0 flex-col gap-2" data-ferret-undo={undo.kind}>
       <p className="m-0 break-words text-ui font-semibold leading-base text-fg" data-ferret-undo-line="">
-        {undo.kind === 'return'
-          ? `Changed. How the app looks goes back by itself in ${String(seconds)} s unless you keep it.`
-          : `Changed. You can undo it for ${String(seconds)} s.`}
+        {seconds === 0
+          ? busy
+            ? 'Putting it back: waiting for your passkey.'
+            : 'Changed. The time to take it back is over.'
+          : undo.kind === 'return'
+            ? `Changed. How the app looks goes back by itself in ${String(seconds)} s unless you keep it.`
+            : `Changed. You can undo it for ${String(seconds)} s.`}
       </p>
       <p className="m-0 break-words text-cell leading-base text-fg-muted" data-ferret-undo-words="">
         {undo.words}
@@ -380,6 +398,12 @@ export function FerretAskCard({
   readonly onRefresh: () => void;
 }) {
   const [doing, setDoing] = useState<Doing>({ status: 'idle' });
+  // A press of Undo or Keep, and the line it is about, live here: the machine's list is read again meanwhile (a passkey takes its time), and
+  // the line must stay under the press, and say how it ended, however the list moved.
+  const [pressing, setPressing] = useState<Doing>({ status: 'idle' });
+  const seen = useRef(ask.undo);
+  if (ask.undo !== undefined) seen.current = ask.undo;
+  const undo = ask.undo ?? (pressing.status === 'idle' ? undefined : seen.current);
   const busy = doing.status === 'busy';
   const failed = (sentence: string): void => {
     setDoing({ status: 'failed', sentence });
@@ -415,8 +439,8 @@ export function FerretAskCard({
     }
   };
   // Decided on another device, or gone by itself: said here for a moment, then the window goes its way (never over a newer request).
-  const taking = ask.phase === 'gone' && ask.undo !== undefined && doing.status === 'idle';
-  const over = ask.phase === 'gone' && ask.undo === undefined && doing.status === 'idle';
+  const taking = ask.phase === 'gone' && undo !== undefined && doing.status === 'idle';
+  const over = ask.phase === 'gone' && undo === undefined && doing.status === 'idle';
   useEffect(() => {
     if (over) onDone();
   }, [over, onDone]);
@@ -428,6 +452,9 @@ export function FerretAskCard({
         <UndoLine
           client={client}
           ask={ask}
+          undo={undo}
+          pressing={pressing}
+          setPressing={setPressing}
           {...(askPasskey === undefined ? {} : { askPasskey })}
           onDone={onDone}
           onRefresh={onRefresh}
@@ -456,6 +483,9 @@ export function FerretAskCard({
         <UndoLine
           client={client}
           ask={ask}
+          undo={undo}
+          pressing={pressing}
+          setPressing={setPressing}
           {...(askPasskey === undefined ? {} : { askPasskey })}
           onDone={onDone}
           onRefresh={onRefresh}
@@ -546,8 +576,9 @@ const REASON_STAYS_MS = 8_000;
 function ferretAskCard(client: KernelClient, ask: FerretAskView, askPasskey?: AskPasskey): RequestCard {
   return {
     key: `ferret-ask:${ask.id}`,
-    // Allowed: its item has ended, only the restart is left to say.
-    ...(ask.ask === undefined || ask.phase !== 'open' ? {} : { ask: ask.ask }),
+    // Allowed: its item has ended, only the restart is left to say, and the seconds of the Undo: they keep the card where the yes was pressed.
+    ...(ask.ask === undefined || (ask.phase !== 'open' && ask.undo === undefined) ? {} : { ask: ask.ask }),
+    ...(ask.undo === undefined ? {} : { afterwards: true as const }),
     pending: ask.phase !== 'gone',
     // No field, no value, no code: it may be drawn whole anywhere.
     anywhere: true,
@@ -555,7 +586,7 @@ function ferretAskCard(client: KernelClient, ask: FerretAskView, askPasskey?: As
     version: ask.etag,
     raisedAt: ask.raisedAt,
     title: ferretAskTitle(ask),
-    leaveAfterMs: ask.phase === 'gone' ? REASON_STAYS_MS : DECIDED_STAYS_MS,
+    leaveAfterMs: ask.phase === 'gone' ? Math.max(REASON_STAYS_MS, (ask.undo?.leftMs ?? 0) + 2_000) : DECIDED_STAYS_MS,
     render: ({ onDone, onRefresh }) => (
       <FerretAskCard
         client={client}

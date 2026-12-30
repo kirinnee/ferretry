@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { defineConfig } from '../../../contract/index.ts';
 import { errorResponse } from '../../../contract/http.ts';
 import { isAskedAbout } from '../../../contract/ferret-ask.ts';
-import { BLINDING, blindingFile, blindingPlugin, UNDO_WINDOW_MS } from '../../../contract/ferret-undo.ts';
+import { BLINDING, blindingFile, UNDO_WINDOW_MS } from '../../../contract/ferret-undo.ts';
 import type { ConfigDeclaration } from '../../../host/config/claims.ts';
 import { memoryFerretUndo } from '../../../host/config/ferret-undo-state.ts';
 import { ferretUndo } from '../../../host/config/ferret-undo.ts';
@@ -335,18 +335,23 @@ describe('what can blind the app goes back by itself, by the daemon', () => {
 });
 
 describe('plugins: only plugins.yaml goes back, and the words never say more', () => {
-  test('layouts turned on goes back by itself: it narrows, nothing had started, so no restart is spoken of', async () => {
+  test('layouts turned on is never put back by itself: it has not started, so nobody is blinded; Undo only', async () => {
     const w = await settings();
     const was = await w.text();
     await w.wish(['layouts'], 'on');
     await say(w, 'yes');
     expect(await w.text()).not.toBe(was);
     const found = (await w.list()).find(each => each.undo !== undefined);
-    expect(found).toMatchObject({ phase: 'restart', undo: { kind: 'return', passkey: false } });
+    expect(found).toMatchObject({ phase: 'restart', undo: { kind: 'undo', passkey: false } });
     expect(found?.undo?.words).toContain('Nothing has started yet');
+    expect(found?.undo?.words).not.toContain('by itself');
+    const changed = await w.text();
+    // The person pressed Restart inside the ten seconds: the plugin runs, and the file is not put back behind their back, not even after a start of the daemon.
+    w.running.layouts = true;
     await w.advance(UNDO_WINDOW_MS + 1);
-    expect(await w.text()).toBe(was);
-    expect(w.returned).toEqual([{ ask: found?.id ?? '', names: ['layouts'], outcome: 'returned' }]);
+    expect(await w.text()).toBe(changed);
+    expect(w.returned).toEqual([]);
+    expect(w.told.filter(each => each.sendId.endsWith(':back'))).toEqual([]);
     w.stop();
   });
 
@@ -451,7 +456,146 @@ describe('the table of what can blind the app', () => {
       'new.yaml',
     ])
       expect(blindingFile(path)).toBe(false);
-    expect(blindingPlugin('layouts')).toBe(true);
-    for (const id of ['board', 'voice', 'tools', 'unknown']) expect(blindingPlugin(id)).toBe(false);
+  });
+});
+
+describe('the ferret is told once that what it was told was changed has gone back', () => {
+  const back = (w: World) => w.told.filter(each => each.sendId.endsWith(':back'));
+
+  test('an Undo of a setting: one word, naming the file, with no value in it', async () => {
+    const w = await settings();
+    await w.set(RAISE);
+    await say(w, 'yes');
+    expect(back(w)).toEqual([]);
+    expect(await press(w)).toMatchObject({ outcome: 'undone' });
+    await tick();
+    const words = back(w);
+    expect(words).toHaveLength(1);
+    expect(words[0]?.ferret).toBe(WREN);
+    expect(words[0]?.text).toContain('limits.yaml');
+    expect(words[0]?.text).toContain('not in effect');
+    expect(words[0]?.text).not.toMatch(/40G|20G|enough|swapMax/u);
+    await w.advance(120_000);
+    expect(back(w)).toHaveLength(1);
+    w.stop();
+  });
+
+  test('a look that goes back by itself is told, and Keep or a harmless setting tells nothing', async () => {
+    const w = await settings();
+    await w.set(LOOK);
+    await say(w, 'yes');
+    await w.advance(UNDO_WINDOW_MS + 1);
+    await tick();
+    expect(back(w)).toHaveLength(1);
+    expect(back(w)[0]?.text).toContain('layout.yaml went back by itself');
+    expect(back(w)[0]?.text).not.toMatch(/night|day|own/u);
+    const kept = await settings();
+    await kept.set(LOOK);
+    await say(kept, 'yes');
+    await press(kept, 'keep');
+    await kept.advance(60_000);
+    const harmless = await settings();
+    await harmless.set(RAISE);
+    await say(harmless, 'yes');
+    await harmless.advance(60_000);
+    expect([back(kept), back(harmless)]).toEqual([[], []]);
+    w.stop();
+    kept.stop();
+    harmless.stop();
+  });
+
+  test('a plugin put back says it will not be turned on, or that going back takes a restart once it ran', async () => {
+    const before = await settings();
+    await before.wish(['layouts'], 'on');
+    await say(before, 'yes');
+    await press(before);
+    await tick();
+    expect(back(before)).toHaveLength(1);
+    expect(back(before)[0]?.text).toContain('will not be turned on after all');
+    const ran = await settings({ text: ALL_OFF.replace('board: off', 'board: on') });
+    ran.running.board = true;
+    await ran.wish(['board'], 'off');
+    await say(ran, 'yes');
+    ran.running.board = false;
+    await press(ran);
+    await tick();
+    expect(back(ran)[0]?.text).toContain('until the next restart');
+    before.stop();
+    ran.stop();
+  });
+});
+
+describe('an Undo that takes the passkey is still in time while the passkey is asked for', () => {
+  const back = (w: World) => w.told.filter(each => each.sendId.endsWith(':back'));
+  const lowered = async () => {
+    const asked = stepUp();
+    const w = await settings({ passkey: asked.passkey });
+    asked.state.given = true;
+    await w.set(LOWER);
+    await say(w, 'yes');
+    asked.state.given = false;
+    return { asked, w };
+  };
+
+  test('the press at six seconds, answered "passkey needed", holds the line past the ten', async () => {
+    const { asked, w } = await lowered();
+    await w.advance(6000);
+    const { id, undo } = await card(w);
+    const first = await w.undo({ id, etag: undo?.etag ?? '', answer: 'undo' });
+    expect(first.status).toBe(403);
+    await w.advance(5000);
+    // The page reads the list anew meanwhile: the line is still there, with no seconds left.
+    expect(await card(w)).toMatchObject({ undo: { leftMs: 0, passkey: true } });
+    asked.state.given = true;
+    const second = await w.undo({ id, etag: undo?.etag ?? '', answer: 'undo' });
+    expect(JSON.parse(second.body)).toMatchObject({ outcome: 'undone' });
+    expect(await w.read('limits.yaml')).toBe(LIMITS_TEXT);
+    expect(back(w)).toHaveLength(1);
+    w.stop();
+  });
+
+  test('with no second press the hold ends in a minute, and then the old values cannot be fetched', async () => {
+    const { w } = await lowered();
+    await w.advance(6000);
+    const { id, undo } = await card(w);
+    await w.undo({ id, etag: undo?.etag ?? '', answer: 'undo' });
+    await w.advance(55_000);
+    expect((await w.list()).some(each => each.undo !== undefined)).toBe(true);
+    await w.advance(6000);
+    expect((await w.list()).some(each => each.undo !== undefined)).toBe(false);
+    expect(await w.undoStore.load()).toEqual({ entries: [] });
+    expect((await refusal(async () => await w.undo({ id, etag: undo?.etag ?? '', answer: 'undo' }))).code).toBe('gone');
+    expect(await w.read('limits.yaml')).toContain('10G');
+    w.stop();
+  });
+
+  test('a press that was never answered "passkey needed" holds nothing: after the ten seconds it is over', async () => {
+    const { w } = await lowered();
+    const { id, undo } = await card(w);
+    await w.advance(UNDO_WINDOW_MS + 1);
+    expect((await refusal(async () => await w.undo({ id, etag: undo?.etag ?? '', answer: 'undo' }))).code).toBe('gone');
+    w.stop();
+  });
+});
+
+describe('the yes goes on whatever happens to the Undo', () => {
+  test('a state that cannot be saved offers no Undo, and the yes is allowed and the row is not stuck', async () => {
+    const broken = {
+      load: async () => ({ entries: [] }),
+      save: async () => {
+        throw new Error('disk full');
+      },
+    };
+    const w = await settings({ undoStore: broken as never });
+    await w.set(RAISE);
+    const answered = await say(w, 'yes');
+    expect(answered).toMatchObject({ outcome: 'allowed' });
+    expect(await w.read('limits.yaml')).toContain('40G');
+    const [after] = await w.list();
+    expect(after).toMatchObject({ phase: 'gone' });
+    expect(after?.undo).toBeUndefined();
+    expect(w.log.lines.join('\n')).not.toMatch(/40G|enough/u);
+    expect(w.told.some(each => each.text.includes('as you asked'))).toBe(true);
+    w.stop();
   });
 });

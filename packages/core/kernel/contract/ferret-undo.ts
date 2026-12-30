@@ -1,7 +1,7 @@
 /**
  * UNDO AFTER A YES TO A FERRET'S ASK (docs/config-files.md "A ferret asks for a plugin or a setting"). For {@link UNDO_WINDOW_MS} after the yes
  * the daemon keeps what each file said before, and a press puts it back. What can leave a person unable to read or reach the app goes back by
- * itself unless they keep it: ONE TABLE says which ({@link BLINDING}); a file or plugin nobody put there is never put back by itself.
+ * itself unless they keep it: ONE TABLE says which ({@link BLINDING}); a file nobody put there is never put back by itself, and a plugin switch never is: a plugin that has not started has blinded nobody.
  */
 import { z } from 'zod';
 
@@ -11,15 +11,13 @@ export const UNDO_WINDOW_MS = 10_000;
 /**
  * WHAT CAN BLIND THE APP: how it looks and where its parts are (a theme with unreadable colours, a layout without the way to Settings). Only
  * these go back by themselves after {@link UNDO_WINDOW_MS}, and only when the way back narrows (the writer says so); everything else
- * gets the Undo line and nothing more. A new file or plugin is NOT blinding until it is put here on purpose.
+ * gets the Undo line and nothing more. A new file is NOT blinding until it is put here on purpose. A plugin switch is not here at all: it takes hold only at a restart, so it only gets the Undo line.
  */
 export const BLINDING = {
   /** Settings files, by exact path. */
   files: ['layout.yaml'],
   /** Folders of settings files, one level: `layouts/<name>.yaml`. */
   folders: ['layouts', 'themes'],
-  /** Plugins by id: the one that holds the app's looks. */
-  plugins: ['layouts'],
 } as const;
 
 /** Whether a change to this settings file can blind the app. */
@@ -29,9 +27,6 @@ export const blindingFile = (path: string): boolean => {
   if (cut < 0 || !path.endsWith('.yaml')) return false;
   return (BLINDING.folders as readonly string[]).includes(path.slice(0, cut)) && !path.slice(cut + 1).includes('/');
 };
-
-/** Whether switching this plugin can blind the app. */
-export const blindingPlugin = (id: string): boolean => (BLINDING.plugins as readonly string[]).includes(id);
 
 /**
  * The Undo line of one change, as the card draws it. `return`: the look goes back by itself when `leftMs` is out, unless the person keeps it.

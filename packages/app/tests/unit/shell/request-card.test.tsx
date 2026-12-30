@@ -848,6 +848,45 @@ describe('the row of answers', () => {
   });
 });
 
+describe('a card with a press of its own after its Request was answered (the Undo of a change)', () => {
+  const undoCard = (patch: Partial<RequestCard> = {}): RequestCard =>
+    cardOf({
+      pending: false,
+      afterwards: true,
+      title: 'Changed Limits for ferrets',
+      render: () => <p data-undo-line="">Changed. You can undo it for 8 s.</p>,
+      ...patch,
+    });
+
+  it('stands in the chat, on an item and in a list, in place of the line that says the Request ended, while the machine lists it', async () => {
+    for (const surface of ['chat', 'item', 'list'] as const) {
+      list([undoCard()]);
+      const page = await here({ surface, over: <RequestLine words="Allowed" who="you" when="3:14 PM" /> });
+      expect(page.find('[data-undo-line]')?.textContent, surface).toContain('You can undo it');
+      expect(page.root.textContent, surface).not.toContain('Allowed · you');
+      await mounted?.unmount();
+      mounted = undefined;
+    }
+  });
+
+  it('is there for a page that is loaded anew while the seconds run: the first list that comes has it', async () => {
+    const page = await here({ surface: 'chat', over: <RequestLine words="Allowed" who="you" when="3:14 PM" /> });
+    expect(page.root.textContent).toBe('Allowed · you · 3:14 PM');
+    await interact(() => list([undoCard()]));
+    expect(page.find('[data-undo-line]')).not.toBeNull();
+    await interact(() => list([]));
+    await wait(5);
+    expect(page.root.textContent).toBe('Allowed · you · 3:14 PM');
+  });
+
+  it('is not a card that waits: a card without the flag, answered, leaves only the line of how it ended', async () => {
+    list([undoCard({ afterwards: undefined as never })]);
+    const page = await here({ surface: 'chat', over: <RequestLine words="Allowed" who="you" when="3:14 PM" /> });
+    expect(page.find('[data-undo-line]')).toBeNull();
+    expect(page.root.textContent).toBe('Allowed · you · 3:14 PM');
+  });
+});
+
 describe('a Request that is over', () => {
   it('answered elsewhere: no press is left on it, and the record takes its place', async () => {
     list([cardOf()]);

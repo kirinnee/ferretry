@@ -611,7 +611,7 @@ A press puts every file touched back as it was, text for text.
   that was turned off goes on, a new file is taken away) asks for a passkey, bound to that press, and the ask says so before it is
   pressed. A way back that narrows or gives no right goes back by one press with none.
 - **What can blind the app goes back by itself** unless the person presses **Keep** (one table, `BLINDING`: `layout.yaml`, `layouts/*`,
-  `themes/*` and the plugin `layouts`; anything not in it is harmless and gets the Undo line only). The daemon does it at the deadline
+  `themes/*`; anything not in it is harmless and gets the Undo line only, and a plugin switch is never put back by itself: it takes hold only at a restart, so a plugin that has not started has blinded nobody, and one the person restarted since is theirs). The daemon does it at the deadline
   as an act with no caller, also when the page is closed or dead, and a daemon that was stopped at that moment does it when it starts.
   It is made only when the way back narrows: the writer is not told it may loosen, so one that would loosen, or a file that changed,
   is not touched and the ask says so (such a change shows "this will not go back by itself" from the start).

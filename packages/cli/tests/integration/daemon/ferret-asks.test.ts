@@ -203,7 +203,11 @@ describe('a ferret asks for a setting', () => {
     });
     expect(JSON.parse(kept.text), kept.text).toMatchObject({ outcome: 'kept' });
     expect(look()).toContain('dusk');
-    expect((await lines()).find(line => line.detail?.outcome === 'kept')).toMatchObject({
+    const written = await lines();
+    expect(
+      written.find(line => line.detail?.outcome === 'kept'),
+      JSON.stringify(written.filter(line => String(line.detail?.action ?? '').startsWith('ferret-ask'))),
+    ).toMatchObject({
       outcome: 'succeeded',
       detail: { action: 'ferret-ask-undo', names: 'layout.yaml' },
     });

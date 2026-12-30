@@ -238,6 +238,14 @@ export function ferretAsks(sources: FerretAsksSources): FerretAsks {
       const found = gone[at];
       if (found !== undefined) gone[at] = { ...found, view: { ...found.view, says } };
     },
+    // The word to the ferret that went back is owed like every other, once (its `sendId`), in a turn of its own.
+    told: async word => {
+      await inTurn(async () => {
+        if (!state.owed.some(other => other.sendId === word.sendId))
+          await save({ ...state, owed: [...state.owed, word].slice(-80) });
+        await tellOwed();
+      });
+    },
     log: sources.log,
   });
 

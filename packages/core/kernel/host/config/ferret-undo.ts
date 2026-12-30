@@ -19,7 +19,6 @@ import type { Admission } from '../../contract/bound.ts';
 import { ApiError, type ApiResponse, jsonResponse } from '../../contract/http.ts';
 import {
   blindingFile,
-  blindingPlugin,
   type FerretUndoBodySchema,
   type FerretUndoView,
   UNDO_WINDOW_MS,
@@ -58,6 +57,8 @@ export interface FerretUndoSources {
   changed(): void;
   /** The words of how an entry ended by itself, for the card that is still on a screen. */
   ended(id: string, says: string): void;
+  /** One word owed to the ferret that asked, once (`sendId` names it): it is told that what it was told was changed has gone back. Absent: none is sent. */
+  told?(word: { readonly ferret: string; readonly text: string; readonly sendId: string }): Promise<void>;
   readonly log: Log;
 }
 
@@ -97,6 +98,9 @@ export interface FerretUndo {
   start(): () => void;
 }
 
+/** How long an Undo that takes the passkey stays in time once the passkey is being asked for. */
+const HOLD_MS = 60_000;
+
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 32);
 
 const refuse = (status: number, sentence: string, code: string): never => {
@@ -112,6 +116,24 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
   let loaded = false;
   let tail: Promise<unknown> = Promise.resolve();
   const timers = new Map<string, () => void>();
+  /**
+   * An Undo that takes the passkey is asked for it AFTER the seconds may be out: the first press in time, answered "passkey needed", holds its entry for
+   * this version (`HOLD_MS`), so the press that carries the passkey is still a press in time. In memory only: a daemon that stops drops it.
+   */
+  const held = new Map<string, { readonly etag: string; readonly untilMs: number }>();
+  const holdLive = (id: string, etag?: string): boolean => {
+    const found = held.get(id);
+    return found !== undefined && found.untilMs > sources.nowMs() && (etag === undefined || found.etag === etag);
+  };
+  /** The ferret hears once what became of what it was told was changed (never a value). */
+  const tellFerret = async (word: { ferret: string; text: string } | undefined, id: string): Promise<void> => {
+    if (word === undefined || sources.told === undefined) return;
+    try {
+      await sources.told({ ...word, sendId: `kernel.ferret-ask:${id}:back` });
+    } catch {
+      sources.log.warn('the ferret could not be told that a change went back');
+    }
+  };
 
   const inTurn = async <T>(act: () => Promise<T>): Promise<T> => {
     const before = tail;
@@ -168,6 +190,24 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
     return `${what}${passkey}${alone}`;
   };
 
+  /** What the ferret is told when the person pressed Undo: what is not in effect any more. No value. */
+  const putBackWords = (entry: UndoEntry, done: readonly string[]): string => {
+    if (entry.wish === 'plugins')
+      return tookHold(entry)
+        ? `The owner put plugins.yaml back: ${listOf(entry.ids)} ${entry.to === 'on' ? 'keeps running' : 'stays off'} until the next restart of the machine, which the owner decides.`
+        : `The owner put it back: ${listOf(entry.ids)} will not be turned ${entry.to ?? 'on'} after all.`;
+    return `The owner put it back: ${listOf(done)} ${done.length === 1 ? 'is' : 'are'} as before. What you asked for is not in effect: do not rely on it, and ask again if you still need it.`;
+  };
+  /** What the ferret is told when the daemon put a change back by itself. */
+  const returnedWords = (entry: UndoEntry, done: readonly string[]): string => {
+    const seconds = String(UNDO_WINDOW_MS / 1000);
+    if (entry.wish === 'plugins')
+      return tookHold(entry)
+        ? `plugins.yaml went back by itself after ${seconds} seconds: ${listOf(entry.ids)} ${entry.to === 'on' ? 'keeps running' : 'stays off'} until the next restart of the machine, which the owner decides.`
+        : `plugins.yaml went back by itself after ${seconds} seconds: ${listOf(entry.ids)} will not be turned ${entry.to ?? 'on'} after all.`;
+    return `${listOf(done)} went back by itself after ${seconds} seconds, as before: what you asked for is not in effect. Do not rely on it, and ask again if you still need it.`;
+  };
+
   const viewOfEntry = (entry: UndoEntry): FerretUndoView => ({
     etag: etagOf(entry),
     kind: autoFiles(entry).length > 0 ? 'return' : 'undo',
@@ -200,13 +240,20 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
   };
 
   /** The window is out: what can blind the app goes back by itself, then everything is forgotten. */
-  const expire = async (id: string): Promise<void> => {
+  const expire = async (id: string): Promise<{ ferret: string; text: string } | undefined> => {
     const entry = state.entries.find(each => each.id === id);
-    if (entry === undefined) return;
+    if (entry === undefined) return undefined;
     timers.delete(id);
+    // A passkey is being asked for this very Undo: the entry waits for it (and then is over, as ever).
+    if (holdLive(id)) {
+      plan(entry);
+      return undefined;
+    }
+    held.delete(id);
     const auto = autoFiles(entry);
     const done: string[] = [];
     const left: string[] = [];
+    let word: { ferret: string; text: string } | undefined;
     for (const file of [...auto].sort((a, b) => rankOf(b.path) - rankOf(a.path))) {
       const target = access.resolve(file.path);
       let wrote = false;
@@ -231,6 +278,11 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
           : `a change of ${titles} could not be put back by itself`,
       );
       sources.ended(id, says);
+      if (done.length > 0)
+        word = {
+          ferret: entry.ferret,
+          text: `${returnedWords(entry, done)}${left.length === 0 ? '' : ` Not put back: ${left.join(', ')}, which stands as it is now.`}`,
+        };
       // The security log gets its line as for any other change: the ask's id and titles, never a value. A throw changes nothing.
       try {
         sources.admission()?.configReturned?.({
@@ -244,14 +296,17 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
       }
     }
     sources.changed();
+    return word;
   };
 
   const plan = (entry: UndoEntry): void => {
     endTimer(entry.id);
     timers.set(
       entry.id,
-      sources.after(Math.max(0, entry.untilMs - sources.nowMs()), () => {
-        void inTurn(async () => await expire(entry.id)).catch(() => sources.log.warn('an Undo could not be ended'));
+      sources.after(Math.max(0, Math.max(entry.untilMs, held.get(entry.id)?.untilMs ?? 0) - sources.nowMs()), () => {
+        void inTurn(async () => await expire(entry.id))
+          .then(word => tellFerret(word, entry.id))
+          .catch(() => sources.log.warn('an Undo could not be ended'));
       }),
     );
   };
@@ -273,7 +328,16 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
     return judged.sentences.length === 0 ? 'narrows' : 'loosens';
   };
 
-  const begin: FerretUndo['begin'] = async input =>
+  /** NEVER throws: the yes that came before it must go on, so any failure here is "no Undo is offered". */
+  const begin: FerretUndo['begin'] = async input => {
+    try {
+      return await keep(input);
+    } catch {
+      sources.log.warn('what an Undo would put back could not be kept');
+      return { offered: false, says: 'No Undo is offered: it could not be kept just now.' };
+    }
+  };
+  const keep: FerretUndo['begin'] = async input =>
     await inTurn(async () => {
       const none = (says: string) => ({ offered: false, says });
       const total = input.files.reduce((sum, file) => sum + file.before.length, 0);
@@ -284,7 +348,8 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
       const files: UndoFile[] = [];
       for (const file of input.files) {
         const target = access.resolve(file.path);
-        const blinding = file.path === PLUGINS_FILE ? input.ids.some(blindingPlugin) : blindingFile(file.path);
+        // A plugin switch is never put back by itself: it has not started, so nobody was blinded, and a press of Restart may have started it since.
+        const blinding = file.path === PLUGINS_FILE ? false : blindingFile(file.path);
         const back =
           target === undefined ? undefined : await backOf(target, file.before, file.existed, file.afterEtag, blinding);
         if (back === undefined) return none('No Undo is offered: the way back could not be judged.');
@@ -311,7 +376,7 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
   const rows: FerretUndo['rows'] = async () =>
     await inTurn(async () =>
       state.entries
-        .filter(entry => entry.untilMs > sources.nowMs())
+        .filter(entry => entry.untilMs > sources.nowMs() || holdLive(entry.id))
         .map(entry => ({ entry, etag: etagOf(entry), undo: viewOfEntry(entry) })),
     );
 
@@ -331,11 +396,22 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
   });
 
   /** The person's press of Undo or Keep. */
-  const press: FerretUndo['press'] = async body =>
+  const press: FerretUndo['press'] = async body => {
+    let word: { ferret: string; text: string } | undefined;
+    try {
+      return await pressed(body, found => {
+        word = found;
+      });
+    } finally {
+      await tellFerret(word, body.id);
+    }
+  };
+  const pressed = async (body: Body, owe: (word: { ferret: string; text: string }) => void): Promise<ApiResponse> =>
     await inTurn(async () => {
       const entry =
-        state.entries.find(each => each.id === body.id && each.untilMs > sources.nowMs()) ??
-        refuse(409, `The time to take this back is over (${String(UNDO_WINDOW_MS / 1000)} seconds).`, 'gone');
+        state.entries.find(
+          each => each.id === body.id && (each.untilMs > sources.nowMs() || holdLive(each.id, body.etag)),
+        ) ?? refuse(409, `The time to take this back is over (${String(UNDO_WINDOW_MS / 1000)} seconds).`, 'gone');
       // Who may press is who may change these files, as in Settings: the verdict of every file before anything is done.
       const targets = new Map<string, Resolved>();
       for (const file of entry.files) {
@@ -350,6 +426,7 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
         refuse(409, 'This changed since you opened it. Nothing was changed: look at it again.', 'config_conflict');
       if (body.answer === 'keep') {
         endTimer(entry.id);
+        held.delete(entry.id);
         await save(state.entries.filter(each => each.id !== entry.id));
         sources.changed();
         return jsonResponse({
@@ -388,7 +465,12 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
             'this daemon could not check what this caller may do, so nothing was changed',
             'forbidden',
           );
-        if (!opened.allowed) return opened.response;
+        if (!opened.allowed) {
+          // The passkey is asked for now: this Undo is still in time while it is (a minute at most).
+          held.set(entry.id, { etag: body.etag, untilMs: sources.nowMs() + HOLD_MS });
+          plan(entry);
+          return opened.response;
+        }
       }
       const done: string[] = [];
       try {
@@ -405,8 +487,10 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
         if (opened?.allowed) opened.end();
       }
       endTimer(entry.id);
+      held.delete(entry.id);
       await save(state.entries.filter(each => each.id !== entry.id));
       sources.changed();
+      if (done.length > 0) owe({ ferret: entry.ferret, text: putBackWords(entry, done) });
       if (done.length === 0)
         return refuse(409, 'It could not be put back just now. Nothing was changed.', 'config_conflict');
       const left = entry.files.map(file => file.path).filter(path => !done.includes(path));
@@ -434,13 +518,18 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
     view,
     press,
     start: () => {
+      const words: [string, { ferret: string; text: string } | undefined][] = [];
       void inTurn(async () => {
         // Whatever came due while the daemon was not there is ended now; the rest waits for the seconds it has left.
         for (const entry of [...state.entries]) {
-          if (entry.untilMs <= sources.nowMs()) await expire(entry.id);
+          if (entry.untilMs <= sources.nowMs()) words.push([entry.id, await expire(entry.id)]);
           else plan(entry);
         }
-      }).catch(() => sources.log.warn('what an Undo would put back could not be looked at'));
+      })
+        .then(async () => {
+          for (const [id, word] of words) await tellFerret(word, id);
+        })
+        .catch(() => sources.log.warn('what an Undo would put back could not be looked at'));
       return () => {
         for (const cancel of timers.values()) cancel();
         timers.clear();
