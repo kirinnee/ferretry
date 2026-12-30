@@ -91,8 +91,20 @@ describe('quote on every surface', () => {
             await run.goto(`${place.path}${look}`);
             await settled(page, { within: 30_000 });
             await mark(page, place.words, phone);
-            const label = await page.locator(BUTTON).innerText();
-            console.log(`PROBE ${place.name} ${width} button=${label} url=${page.url().slice(-60)}`);
+            // The ferret's name comes from the machine's list, which may arrive a moment after the words are marked: the button follows it.
+            const label = await page
+              .waitForFunction(
+                selector => {
+                  const text = document.querySelector<HTMLElement>(selector)?.innerText ?? '';
+                  return text.startsWith('Quote to') ? text : false;
+                },
+                BUTTON,
+                { timeout: 20_000 },
+              )
+              .then(
+                handle => handle.jsonValue() as Promise<string>,
+                () => page.locator(BUTTON).innerText(),
+              );
             expect(label).toBe('Quote to Zoe');
             await run.shot(page, `${place.name}-marked-${width}-${scheme}`);
             await press(page, phone);
@@ -104,12 +116,20 @@ describe('quote on every surface', () => {
             await line.getByRole('link', { name: 'Zoe' }).click();
             await page.waitForSelector(BOX, { timeout: 60_000 });
             await settled(page, { within: 30_000 });
-            for (let waited = 0; waited < 30_000 && !(await boxText(page)).includes(place.words); waited += 500)
+            // The ferret's own box may stand under an open item of its agenda (the link leads to its chat, which that item covers).
+            const boxes = () => page.locator('.fy-composer-input-layer :is(textarea, .fy-live-editor)');
+            const texts = () =>
+              boxes().evaluateAll(all =>
+                all.map(node => (node instanceof HTMLTextAreaElement ? node.value : (node as HTMLElement).innerText)),
+              );
+            for (
+              let waited = 0;
+              waited < 30_000 && !(await texts()).some(text => text.includes(place.words));
+              waited += 500
+            )
               await page.waitForTimeout(500);
-            console.log(
-              `PROBE ${place.name} ${width} box=${JSON.stringify((await boxText(page)).slice(0, 120))} url=${page.url().slice(0, 70)} boxes=${await page.locator(BOX).count()} foot=${await page.locator('[data-chat-foot]').evaluateAll(all => all.map(each => each.getAttribute('data-chat-foot')).join(','))} text=${JSON.stringify((await page.locator('body').innerText()).slice(0, 160))}`,
-            );
-            expect((await boxText(page)).replaceAll(/\n+/gu, '\n')).toContain(`${place.token}\n> ${place.words}`);
+            const found = (await texts()).find(text => text.includes(place.words)) ?? '';
+            expect(found.replaceAll(/\n+/gu, '\n')).toContain(`${place.token}\n> ${place.words}`);
             await run.shot(page, `${place.name}-in-the-box-${width}-${scheme}`);
             expect(run.errors).toEqual([]);
           }));
