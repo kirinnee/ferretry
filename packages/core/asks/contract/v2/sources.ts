@@ -19,4 +19,9 @@ export interface AskSourceV2 {
    * other it says that they stay. Absent or empty: none (words sent with one would be lost, and nobody would say so).
    */
   readonly wordsWith?: (raiseKey: string) => readonly string[];
+  /**
+   * An answer of the owner's to a question the raiser had WITHDRAWN a moment before. `applied`: the raiser took it, and it counts. `ask`: the raiser asked the
+   * same again, and the answer goes to that one. `undefined` (or absent): the question is closed, and the owner is told so.
+   */
+  readonly late?: (answer: ApplyingAnswer) => Promise<'applied' | { readonly ask: string } | undefined>;
 }

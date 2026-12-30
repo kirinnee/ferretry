@@ -1087,6 +1087,7 @@ describe('the words of a design', () => {
     const words = (state: DesignView['state'], over: Partial<DesignView> = {}) =>
       designWords(design(1, {}, { state, ...over }));
     expect(words('waits', { approver: 'none' })).toBe('needs no yes');
+    expect(words('waits', { approver: null })).toBe('waits for a yes: its ferret decides, and you can say it too');
     expect(words('approved')).toBe('is approved');
     expect(words('changes', { words: 'Noon is too hot' })).toBe('goes back: you asked for a change: “Noon is too hot”');
     expect(words('withdrawn', { words: 'a page is missing' })).toBe(

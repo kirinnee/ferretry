@@ -56,7 +56,11 @@ const STATE_WORDS: Readonly<Record<DesignState, string>> = {
 /** How the sentence that begins with the version goes on: where its yes is, and what was written about it. */
 export const designWords = (design: Pick<DesignView, 'state' | 'approver' | 'words'>): string =>
   [
-    design.state === 'waits' && design.approver === 'none' ? 'needs no yes' : STATE_WORDS[design.state],
+    design.state !== 'waits' || design.approver === 'owner'
+      ? STATE_WORDS[design.state]
+      : design.approver === 'none'
+        ? 'needs no yes'
+        : 'waits for a yes: its ferret decides, and you can say it too',
     ...(design.words === undefined ? [] : [`“${design.words}”`]),
   ].join(': ');
 

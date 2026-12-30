@@ -135,7 +135,7 @@ describe('an answer that is refused', () => {
       const world = refusing(error);
       await world.answers.answer(F1, { answer: 'It is.', next: [] }, LEAD);
       expect(stored(world, F1).work.stage).toBe('done');
-      expect(notes(world)).toContain('ended without the owner’s yes to its design');
+      expect(notes(world)).toContain('ended without a yes to its design');
     }
     // With the yes there is nothing to say.
     const agreed = workWorld([discovery()], { designGo: async () => undefined });

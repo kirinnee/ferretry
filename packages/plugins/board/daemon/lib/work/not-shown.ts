@@ -11,11 +11,14 @@
  * A question whose item the owner answered with words RESTS: its button is away until the ferret writes that item again. Nobody sees it then either, so the
  * same holds. Every time a question goes out of sight counts anew; only the owner's own Got it keeps it away.
  *
+ * A question whose yes is the LEAD'S to give (docs/board.md "Who says yes to a plan") is only said to that ferret, once: it decides, and the owner hears
+ * nothing. One that came to the owner by a rule of before is the lead's from now on, and its ferret hears that also when it stands on an item.
+ *
  * Nothing here says yes, moves a task or raises a question itself.
  */
 import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
 import { ROAD_OLD_MS, type Road, type RoadWord } from './one-road.ts';
-import { putItUp } from './seen-words.ts';
+import { putItUp, yoursToSay } from './seen-words.ts';
 
 /** One open question for a yes, and whether anybody can see it. */
 export interface YesQuestion {
@@ -89,8 +92,22 @@ const leftText = (question: Pick<YesQuestion, 'of' | 'version'>): string =>
   `No ferret showed you the ${question.of} (version ${String(question.version)}) when it was written. The whole ${question.of} is on this page, with Approve while it is open.`;
 /** Whether a mark says that a plan or a design waits, and nothing else. */
 const isMark = (line: string): boolean => line === leftLine({ of: 'spec' }) || line === leftLine({ of: 'design' });
+const noYesYet = (task: Pick<Task, 'id'>, question: Pick<YesQuestion, 'of' | 'version'>): string =>
+  `The ${question.of} of ${formatTaskRef(task)} (version ${String(question.version)}) has no yes yet`;
+/** What the lead hears about a yes that is its own to give. `items`: a ferret has items to show it on. */
+const leadsWord = (
+  task: Pick<Task, 'id'>,
+  question: Pick<YesQuestion, 'of' | 'version' | 'stands'>,
+  items: boolean,
+): string => {
+  const seen = question.stands === 'seen';
+  const own = yoursToSay(question.of, task.id, items && !seen ? 'nowhere' : undefined);
+  return `${noYesYet(task, question)}. ${own}${seen ? ' It stands on your item as well: the owner can still press there.' : ''}`;
+};
 
 export interface NotShownPorts {
+  /** Whose yes a question waits for, by the rules of now. `changed`: until this moment it was the owner's. */
+  readonly whose: (question: YesQuestion, task: Task) => Promise<{ readonly yes: 'owner' | 'lead'; readonly changed?: true }>;
   readonly questions: {
     /** Every open question for a yes to a plan or a design. */
     open(): Promise<readonly YesQuestion[]>;
@@ -116,6 +133,9 @@ export class NotShown {
   /** When each open question was last seen on an item, or went to another lead: what came before that is over. Kept while the daemon runs; after a start the time it was asked counts. */
   private readonly lastSeen = new Map<string, number>();
 
+  /** The questions that became their lead's to answer since the daemon runs: that is said also while an item shows them. */
+  private readonly nowTheirs = new Set<string>();
+
   /** One look at a time: the clock's and one after a task changed hands say nothing twice. */
   private looking: Promise<void> = Promise.resolve();
 
@@ -132,6 +152,7 @@ export class NotShown {
       const open = await this.ports.questions.open();
       const here = new Set(open.map(question => question.id));
       for (const id of this.lastSeen.keys()) if (!here.has(id)) this.lastSeen.delete(id);
+      for (const id of this.nowTheirs) if (!here.has(id)) this.nowTheirs.delete(id);
       for (const question of open) if (question.stands === 'seen') this.lastSeen.set(question.id, this.ports.nowMs());
       // What the owner reads on a task is true only while nobody shows the question: a yes, or an item that shows it after all, takes the mark off.
       const still = new Set<string>(open.filter(question => question.stands !== 'seen').map(question => question.task));
@@ -158,13 +179,17 @@ export class NotShown {
       this.lastSeen.set(question.id, this.ports.nowMs());
       return undefined;
     }
-    if (question.stands === 'seen') return undefined;
+    const { yes, changed } = await this.ports.whose(question, task);
+    if (changed === true) this.nowTheirs.add(question.id);
+    const news = this.nowTheirs.has(question.id);
+    if (question.stands === 'seen' && !news) return undefined;
     const hiddenSince = Math.max(question.askedAt, this.lastSeen.get(question.id) ?? 0);
-    // With the Agenda off nobody can show it on an item: it goes to the task at once.
-    const forNobody = !this.ports.itemsOn();
-    if (!forNobody && !beginsFor(hiddenSince, await this.ports.lead(task.owner), this.ports.nowMs())) return undefined;
+    // With the Agenda off nobody can show it on an item: one that is the owner's goes to the task at once.
+    const forNobody = yes === 'owner' && !this.ports.itemsOn();
+    if (!news && !forNobody && !beginsFor(hiddenSince, await this.ports.lead(task.owner), this.ports.nowMs())) return undefined;
     // Out of sight for long: whoever runs hears it, and nobody is started for it.
     const stale = this.ports.nowMs() - hiddenSince > ROAD_OLD_MS;
+    if (yes === 'lead') return this.leads(question, task, news || stale);
     // Every time it goes out of sight is an occasion of its own.
     const key = `not-shown:${question.id}:${String(hiddenSince)}`;
     return {
@@ -179,6 +204,24 @@ export class NotShown {
       // A word is made only for a hidden question, and the road runs right after this look: nothing is read again for it.
       settled: async () => false,
       leave: async () => await this.ports.leave(task.id, leftLine(question), leftText(question), key),
+    };
+  }
+
+  /** The word about a yes that is its lead's to give: said once, whatever becomes of its item, and nothing is waited for. `old`: nobody is started for it. */
+  private leads(question: YesQuestion, task: Task, old: boolean): RoadWord {
+    return {
+      task: task.id,
+      key: `not-shown:whose-yes:${question.id}`,
+      since: new Date(question.askedAt).toISOString(),
+      ferret: task.owner,
+      what: `the ${question.of} of ${formatTaskRef(task)} (version ${String(question.version)}) has no yes yet, and its lead decides who says it`,
+      line: leadsWord(task, question, this.ports.itemsOn()),
+      leadLine: async name =>
+        `${name} wrote it, and you lead ${name}. ${noYesYet(task, question)}. ${yoursToSay(question.of, task.id, this.ports.itemsOn() ? 'nowhere' : undefined)}`,
+      onlyToRead: true,
+      ...(old ? { startsNobody: true } : {}),
+      settled: async () => !(await this.ports.questions.open()).some(each => each.id === question.id),
+      leave: async () => undefined,
     };
   }
 
