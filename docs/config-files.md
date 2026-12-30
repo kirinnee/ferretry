@@ -487,6 +487,7 @@ left out.
 | `PUT /v1/accounts/:id/switch`  | `secrets.configure`, and the file's `configure`; fresh passkey remotely (and refused to the machine's admin token) only to turn an account to `auto`, none to turn it down | the owner sets what ferrets may do with one account         |
 | `GET /v1/config/asks`          | a person; `fleet.use`                                                                                                                                                      | what ferrets ask the owner for                              |
 | `POST /v1/config/asks/answer`  | a person; the file's capability, `configure`; fresh passkey remotely for a yes                                                                                             | allow or refuse one ask, or put its restart off             |
+| `POST /v1/config/asks/undo`    | a person; the file's capability; a fresh passkey remotely only when going back allows more                                                                                 | put back what a yes changed, or keep it, for 10 seconds     |
 | `POST /v1/agent/config`        | the agent's session credential; Ferretry settings on                                                                                                                       | the `config.*` tools                                        |
 
 **What `GET /v1/config/file` says differs in three values from the fixed file-kind list it replaces**: `kind` is the id of the
@@ -593,6 +594,32 @@ setting by its names from the outside in, and the value; no value takes it away)
   along, the setting itself moved, or another change waits in the same file. Put away in the agenda, it counts as a No.
 - **A daemon that stops between the yes and the write** reads the files when it is back: the ask is open again, or allowed, or it says that
   a part may be done. A word to the ferret that could not be sent is sent later, once.
+
+#### Undo, for ten seconds after the yes
+
+After the yes the ask says "Changed" and offers **Undo** for 10 seconds (`UNDO_WINDOW_MS`, `packages/core/kernel/contract/ferret-undo.ts`).
+A press puts every file touched back as it was, text for text.
+
+- **The daemon owns the deadline and the earlier text** (`state/kernel/ferret-undo.json`, written in the step of the yes). The page only
+  draws the seconds the daemon says are left, so a reloaded page still shows the line, and a daemon that restarts inside the ten seconds
+  keeps counting. When the time is out the entry is deleted: the old text is nowhere, and no route returns it. It holds settings text
+  only; a file whose earlier text looks like a key, or is too long (100,000 characters, 150,000 for one change), is not kept and no Undo is
+  offered, and the ask says so.
+- **The press is the person's write, as the yes was**: `POST /v1/config/asks/undo`, the same judge for each file, the version the yes
+  wrote as `If-Match`. A file changed since (by the person's own hand, or another change) is never written: nothing is put back and the
+  words say which file moved. Only a way back that **loosens** (the writer judges it: a limit that was lowered goes up again, a plugin
+  that was turned off goes on, a new file is taken away) asks for a passkey, bound to that press, and the ask says so before it is
+  pressed. A way back that narrows or gives no right goes back by one press with none.
+- **What can blind the app goes back by itself** unless the person presses **Keep** (one table, `BLINDING`: `layout.yaml`, `layouts/*`,
+  `themes/*`; anything not in it is harmless and gets the Undo line only, and a plugin switch is never put back by itself: it takes hold only at a restart, so a plugin that has not started has blinded nobody, and one the person restarted since is theirs). The daemon does it at the deadline
+  as an act with no caller, also when the page is closed or dead, and a daemon that was stopped at that moment does it when it starts.
+  It is made only when the way back narrows: the writer is not told it may loosen, so one that would loosen, or a file that changed,
+  is not touched and the ask says so (such a change shows "this will not go back by itself" from the start).
+  The return by itself, a press of **Undo** and a press of **Keep** each leave a line in the Security log ([audit.md](audit.md)), the
+  ask's id and the titles only, never text; the daemon also says it in its own log.
+- **Plugins are honest:** only `plugins.yaml` goes back. A switch takes hold at the next restart, so while none happened a put back
+  means nothing ever ran differently; once the plugin runs so, the words say that going back takes a restart too, which is the person's.
+  What a change already did (a limit that let ferrets spend, a run that started, what Tidy cleared) is not undone: the words say so.
 
 Declared gap: a whole file cannot be removed by an ask. Several files are
 written one after another: when one moves at that very moment the others stay written, and both the person and the ferret are told which.

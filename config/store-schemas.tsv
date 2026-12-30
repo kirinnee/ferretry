@@ -147,6 +147,7 @@ kernel:config-first-look.json	json	1	0	521aeaba5a3c44b996f37963cd56ae8cf9e191c20
 kernel:config-write-set.json	json	1	0	a4432cc3351655f15461fd6884d35c1f21dabfaae9f5a4604c47357e3004b4ec	initial
 kernel:fence-departed.json	json	1	0	b787ddedb8316498c0c18d7e7c340fc750b40c68f30406adebdc666a9508dcf4	initial
 kernel:ferret-asks.json	json	1	0	ab60026d5404469deedb4e2f327c656b6ead01e09339476a93a629ad11b11185	initial
+kernel:ferret-undo.json	json	1	0	153109d0006fb1b962a606e1a26160108519c0c8f47d052acbdea5dae584669f	initial
 kernel:held-makers.json	json	1	0	c2040344c06455adf4a34dfed476708b7f508a6f2475eff7cb8a8f8a0f55d99e	initial
 kernel:plugins-accepted.json	json	1	0	e552ce1fd64c5e85c3a11e5f28831ba03e3f6cf820de89e789d44f6327373b7a	initial
 kernel:receipts.db	sqlite	1	0	fcc08f2ae18c03f6eb9b169372c78d05cf0322bc442c6eaf16eb6f229c7d4e2e	initial
