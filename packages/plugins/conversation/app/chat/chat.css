@@ -406,12 +406,21 @@ button.fy-receipt {
   grid-row: 1;
   min-width: 0;
 }
-/* The line gives way: beside a long reason ("it reads this when its turn ends") it drops under the card instead of squeezing it. */
+/* The foot is the second column of the first row: the time stands on the card's first line. */
 .fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-line {
   grid-column: 2;
   grid-row: 1;
   margin-top: 0;
   max-width: 100%;
+}
+/* The foot gives way beside a REASON ("waiting for connection · Queued on this phone", "it reads this when its turn ends"): a foot that holds a
+   chip goes under the card across the whole width, so a long reason never squeezes the card into a strip. It comes back beside the time
+   when the chip goes (the message landed). */
+.fy-message-user:has(> .fy-agenda-msg):has(> .fy-receipt-line > .fy-receipt-chip) > .fy-receipt-line {
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-content: flex-end;
 }
 .fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-detail,
 .fy-message-user:has(> .fy-agenda-msg) > .fy-message-panels {

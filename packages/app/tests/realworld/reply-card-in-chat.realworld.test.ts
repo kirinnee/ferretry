@@ -260,3 +260,65 @@ describe('the reply card in the real chat', () => {
         }
       });
 });
+
+/** The reasons a send on its way can show beside its time; each is put into the real foot of the real page, and the card must keep its width. */
+const REASONS = [
+  'waiting for connection · Queued on this phone',
+  'not sent: the machine refused the words',
+  'queued: it reads this when its turn ends',
+  'not sure it arrived',
+] as const;
+
+describe('a reason beside the time never squeezes the card', () => {
+  for (const width of [320, 390])
+    test(`at ${width}: each reason leaves the card at least two thirds of the bubble, a long pick and a long title among them`, async () => {
+      await page.setViewportSize({ width, height: 844 });
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 2, mobile: true });
+      await page.goto(chatUrl(world));
+      await page
+        .locator('.fy-agenda-msg')
+        .nth(STATES.length - 1)
+        .waitFor({ timeout: 60_000 });
+      await page.waitForTimeout(2_000);
+      const bubbles = page.locator('.fy-message-user:has(> .fy-agenda-msg)');
+      for (const at of [0, 4]) {
+        const bubble = bubbles.nth(at);
+        await bubble.scrollIntoViewIfNeeded();
+        for (const [index, reason] of REASONS.entries()) {
+          await bubble.evaluate((node, text) => {
+            const line = node.querySelector('.fy-receipt-line') as HTMLElement;
+            const chip = document.createElement('span');
+            chip.className = 'fy-receipt-chip';
+            chip.setAttribute('data-send-chip', 'queued');
+            chip.setAttribute('data-test-reason', '');
+            chip.textContent = text;
+            line.prepend(chip);
+          }, reason);
+          const read = await bubble.evaluate(node => {
+            const line = node.querySelector('.fy-receipt-line') as HTMLElement;
+            const card = (node.querySelector('.fy-agenda-msg') as HTMLElement).getBoundingClientRect();
+            const box = node.getBoundingClientRect();
+            return {
+              card: card.width,
+              box: box.width,
+              footTop: line.getBoundingClientRect().top,
+              cardBottom: card.bottom,
+            };
+          });
+          console.log(`WIDTH ${width} state ${STATES[at]?.name} "${reason}" ${JSON.stringify(read)}`);
+          if (shots !== '' && index < 2)
+            await bubble.screenshot({ path: `${shots}/chat-reason-${STATES[at]?.name}-${index}-${width}.png` });
+          await bubble.evaluate(node => node.querySelector('[data-test-reason]')?.remove());
+          expect(
+            read.card / read.box,
+            `${STATES[at]?.name}: "${reason}" leaves the card its width`,
+          ).toBeGreaterThanOrEqual(0.66);
+          expect(read.footTop, 'the foot with a reason stands under the card').toBeGreaterThanOrEqual(
+            read.cardBottom - 1,
+          );
+        }
+      }
+    });
+});
