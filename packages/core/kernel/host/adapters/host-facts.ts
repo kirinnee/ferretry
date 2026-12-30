@@ -118,6 +118,21 @@ export function nodeHostFacts(
         throw cause;
       }
     },
+    procHasVariable: async (pid, name) => {
+      const checked = pidOf(pid);
+      if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(name))
+        throw new RangeError('not the name of a variable');
+      if (platform === 'darwin') return undefined;
+      try {
+        const environment = await readFile(join(proc, checked, 'environ'), 'latin1');
+        // A program can write over its own; what does not begin with a variable says nothing of what it was started with.
+        if (!/^[^=\0]+=/u.test(environment)) return undefined;
+        return `\0${environment}`.includes(`\0${name}=`);
+      } catch (cause) {
+        if (NO_ANSWER.has((cause as NodeJS.ErrnoException).code ?? '')) return undefined;
+        throw cause;
+      }
+    },
     cgroupFile: async (path, file) =>
       await readFile(join(cgroupRoot, ...cgroupPathOf(path), allowedFile(file, CGROUP_FILES)), 'utf8'),
     cgroupChildren: async path => await readdir(join(cgroupRoot, ...cgroupPathOf(path))),
@@ -180,6 +195,7 @@ export function undeclaredHostFacts(plugin: string, base: HostFactsPort): HostFa
     procFdReach: refuse,
     procExecutable: refuse,
     procWorkingDirectory: refuse,
+    procHasVariable: refuse,
     cgroupFile: refuse,
     cgroupChildren: refuse,
     blockScheduler: refuse,
