@@ -2,7 +2,7 @@ import { AGENT_ORIGIN, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import type { LedgerRecord, SendLedger, SendSettlement, SessionId } from '../../../contract/index.ts';
 import { SendRetypeWithheld } from '../../../contract/index.ts';
 import type { TypedSend } from '../../send-request.ts';
-import { senderContext } from './sender-context.ts';
+import { daemonFlags, senderContext } from './sender-context.ts';
 
 const eligible = (row: LedgerRecord | undefined): row is LedgerRecord =>
   row !== undefined &&
@@ -50,7 +50,7 @@ export class MailboxResumes {
       ...(row.by === undefined ? {} : { by: row.by }),
       ...(row.attachmentIds === undefined ? {} : { attachmentIds: row.attachmentIds }),
       ...(row.replyExpected === undefined ? {} : { replyExpected: row.replyExpected }),
-      ...(sender === 'daemon' ? { notice: true as const } : {}),
+      ...(sender === 'daemon' ? daemonFlags(row.by) : {}),
       ...(row.by?.kind === 'ferretry' && row.by.feature === 'Warden' ? { warden: true as const } : {}),
     };
     let claimed = false;
