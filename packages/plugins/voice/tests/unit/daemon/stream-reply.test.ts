@@ -293,12 +293,13 @@ describe('the voice stream: the reply voice', () => {
   });
 
   test('a voice that made room for hearing is asked for anew before the first line, and the device reads when it does not fit', async () => {
+    const askedAgain = (fake: Fake): boolean => fake.warmed === true;
     const fits = await rig();
     await fits.run(200);
     fits.fake.warmed = undefined;
     fits.fake.gone?.();
     await fits.run(200);
-    expect([fits.fake.warmed, fits.units().at(-1)?.snapshot.reply]).toEqual([true, 'ready']);
+    expect([askedAgain(fits.fake), fits.units().at(-1)?.snapshot.reply]).toEqual([true, 'ready']);
     const tight = await rig();
     await tight.run(200);
     tight.fake.warmFails = true;
@@ -310,7 +311,7 @@ describe('the voice stream: the reply voice', () => {
     tight.fake.warmed = undefined;
     tight.fake.gone?.();
     await tight.run(200);
-    expect(tight.fake.warmed).toBeUndefined();
+    expect(askedAgain(tight.fake)).toBe(false);
   });
 
   test('a stream that does not ask for the voice holds nothing', async () => {

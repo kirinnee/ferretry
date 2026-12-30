@@ -218,6 +218,8 @@ describe('before a model is loaded', () => {
       opened.keeper.opens(0);
       expect(await opened.refusal('google')).toBe('let in');
       // Whose voice reads is decided after that: the one that left does not fit beside it any more.
+      opened.state.pid = 8;
+      opened.state.programs = new Set(['google']);
       expect(await opened.refusal('reply-native')).toStartWith('no_memory: ');
       expect(opened.state.askedToGo).toBe(1);
     });
@@ -322,12 +324,13 @@ describe('before a model is loaded', () => {
       expect(long.answer()).toBeUndefined();
       await long.w.look(2);
       await long.asked;
-      expect(long.answer()).toStartWith('Voice needs 1.5 GB, 1.2 GB is free.');
+      // Only voice's own memory was in the way: no ferret is blamed.
+      expect(long.answer()).toBe(STILL_LEAVING);
       const stopped = await waiting(FULL);
       stopped.abort.abort();
       await stopped.w.look(1);
       await stopped.asked;
-      expect(stopped.answer()).toStartWith('Voice needs 1.5 GB');
+      expect(stopped.answer()).toBe(STILL_LEAVING);
       expect([long.told, stopped.told]).toEqual([
         [true, false],
         [true, false],

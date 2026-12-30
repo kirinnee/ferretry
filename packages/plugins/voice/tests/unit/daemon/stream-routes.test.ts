@@ -151,27 +151,18 @@ describe('the accept step (everything said as a status before the protocol switc
   test('every stream that opens says how many others are open, a call the page opened again too', async () => {
     const others: number[] = [];
     const accept = voiceStreamAccept({ ...deps('ready'), opens: open => void others.push(open) });
-    const start = async (device: string) => {
+    const start = async (device: string, more: object) => {
       const stream = await (await accept(callOf(device)))(downstream);
-      stream.fromClient(
-        JSON.stringify({
-          t: 'start',
-          v: 2,
-          codec: 'opus',
-          class: 'clean',
-          purpose: 'chat',
-          ferretId: 'f-1',
-          session: 'session-one',
-        }),
-      );
+      stream.fromClient(JSON.stringify({ t: 'start', v: 2, codec: 'opus', class: 'clean', ...more }));
       return stream;
     };
-    const phone = await start('phone');
-    const laptop = await start('laptop');
-    phone.close();
-    laptop.close();
-    (await start('phone')).close();
-    expect(others).toEqual([0, 1, 0]);
+    const chat = { purpose: 'chat', ferretId: 'f-1', session: 'session-one' };
+    const dictation = await start('laptop', { purpose: 'dictate' });
+    (await start('phone', chat)).close();
+    (await start('phone', chat)).close();
+    dictation.close();
+    (await start('phone', chat)).close();
+    expect(others).toEqual([0, 1, 1, 0]);
   });
 
   test('of many sessions the oldest are forgotten, not the newest', () => {
