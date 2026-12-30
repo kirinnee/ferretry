@@ -16,6 +16,7 @@ import {
   nudgeTarget,
 } from './lib/board/index.ts';
 import { ancestorsOf } from './lib/board/lineage.ts';
+import { type LeftPorts, leaveOnTasks } from './lib/notices/left-words.ts';
 import { Notices } from './lib/notices/service.ts';
 import type { NoticeFate } from './lib/notices/way-up.ts';
 import type { SerialRun } from './lib/projects/serial.ts';
@@ -30,6 +31,9 @@ export interface NoticesNeeds {
   readonly serial: SerialRun;
   readonly messages: Pick<ConversationMessages, 'send'>;
   readonly asks: ConstructorParameters<typeof PullNoticesAsks>[0];
+  /** What is left for the owner goes along the one road to its end: the task (`lib/notices/left-words.ts`). */
+  readonly hand: LeftPorts['hand'];
+  readonly leave: LeftPorts['leave'];
   /** Minutes a ferret at rest has to take what it was told. */
   readonly takeWithin: () => number;
   readonly conversation: () => Pick<ConversationApi, 'sendRecord'> | undefined;
@@ -108,11 +112,12 @@ export const noticesWiring = (needs: NoticesNeeds): Notices => {
     nameOf: async ferret => await new FerretsNames(needs.ferrets).nameOf(ferret),
     limitMs: () => needs.takeWithin() * 60_000,
     namedBy: async (ferret, pulls) => await asked(async () => await items.namedBy(ferret, pulls)),
-    items: async (wanted, isEarly) =>
-      (await asked(async () => {
-        await items.keep(wanted, isEarly);
-        return true;
-      })) === true,
+    items: async wanted =>
+      await leaveOnTasks(wanted, {
+        hand: needs.hand,
+        leave: needs.leave,
+        warn: message => needs.diagnostics.warn(message),
+      }),
     mintSendId: () => `board-notice-${needs.kernel.ids.mint('notice')}`,
     now: () => clock.now() as string,
     bin: 'fy',
