@@ -521,6 +521,27 @@ describe('before a model is loaded', () => {
       expect(await blind.refusal('reply-native')).toBe('let in');
     });
 
+    test('the sound codec of a call waits for that answer, also behind a listening that was let in before and has left', async () => {
+      const w = world({ bytes: 9 * GB });
+      (await w.keeper.take('google-small'))();
+      w.state.pid = 7;
+      // Another one was picked: the small one is gone, the reply voice of the last call is still there.
+      w.state.programs = new Set(['reply']);
+      w.state.streams = 1;
+      w.keeper.opens(0);
+      let opens = false;
+      const codec = w.keeper.hearingAnswered().then(() => {
+        opens = true;
+      });
+      await Bun.sleep(5);
+      expect(opens).toBe(false);
+      expect(await w.refusal('google')).toBe('let in');
+      await codec;
+      // Hearing is loaded: the next one that asks does not wait.
+      w.state.programs = new Set(['reply', 'google']);
+      await w.keeper.hearingAnswered();
+    });
+
     test('hearing that is refused is an answer too: nobody waits on', async () => {
       const w = world({ bytes: 0 });
       w.state.streams = 1;

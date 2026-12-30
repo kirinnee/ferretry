@@ -18,6 +18,8 @@ import {
 } from '../../../daemon/adapters/voice-host-client.ts';
 import { MAX_FRAME_BYTES } from '../../../daemon/lib/native/frames.ts';
 import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
+import { RoomKeeper } from '../../../daemon/lib/room/room-keeper.ts';
+import { codecOverThread, type OpusThread } from '../../../daemon/lib/stream/opus.ts';
 import { processSpawn } from '../../support/daemon/process-spawn.ts';
 
 const FAKE_HOST = fileURLToPath(new URL('../../support/daemon/fake-speech-host.ts', import.meta.url));
@@ -477,6 +479,61 @@ describe('deadlines', () => {
       await host.terminate();
     },
   );
+
+  test('a call whose hearing needs the room of a voice that only rests: its sound codec does not keep the used program', async () => {
+    const GB = 1e9;
+    const clock = fixedClock();
+    const host = hostOf({ clock, idleMs: 5_000 });
+    const resting = open(host, 'reply');
+    const { pid: used } = await resting.call(speak('of the last call'));
+    const keeper = new RoomKeeper({
+      clock,
+      hostPid: () => host.pid,
+      programs: () => host.programs(),
+      settled: async () => await host.settled(),
+      // What the used program holds is only free once it is gone, whatever has left it.
+      room: async pid => ({
+        cores: 1,
+        hard: true,
+        ...(pid === used ? { bytes: 1.7 * GB, held: 0.9 * GB } : { bytes: 2.6 * GB }),
+      }),
+      end: () => undefined,
+      streams: () => 1,
+      giveWay: async () => {
+        await resting.terminate('pick');
+        return true;
+      },
+      log: { info: () => undefined },
+    });
+    keeper.opens(0);
+    // The person's first sound is there before the models are asked for.
+    let codecIn: number | undefined;
+    const codec = codecOverThread(
+      () => {
+        const channel = host.channel<Call, Reply>('opus', 'sound codec');
+        return {
+          call: async () => {
+            codecIn = (await channel.call(speak('a unit'))).pid;
+            return { id: 1, ok: true, kind: 'opus.decode', samples: new Uint8Array(0) };
+          },
+          terminate: async () => await channel.terminate(),
+          onEnd: () => undefined,
+        } as OpusThread;
+      },
+      'clean',
+      async () => await keeper.hearingAnswered(),
+    );
+    const heard = codec.decode([Uint8Array.of(1)]);
+    const loaded = await keeper.take('google');
+    const hearing = await open(host, 'speech').call(speak('hearing'));
+    loaded();
+    await heard;
+    expect(alive(used)).toBe(false);
+    expect(hearing.pid).not.toBe(used);
+    expect(codecIn).toBe(hearing.pid);
+    codec.close();
+    await host.terminate();
+  });
 
   test.each(['install', 'removed', 'stuck'] as const)(
     'a last engine let go for another reason (%s) leaves the host its idle time',

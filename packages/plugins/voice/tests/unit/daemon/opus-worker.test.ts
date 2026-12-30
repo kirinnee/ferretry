@@ -110,4 +110,43 @@ describe('the thin end on the daemon side', () => {
     const decode = seen[2];
     expect(decode?.kind === 'opus.decode' && [...decode.packets, ...decode.lengths]).toEqual([9, 9, 8, 2, 1]);
   });
+
+  test('no channel is opened before it may be: every call waits for that, and a stream that ends meanwhile opens none', async () => {
+    const codecThat = (may: Promise<void>) => {
+      const seen: string[] = [];
+      const thread: RequestThread<OpusCall, OpusReply & { ok: true }> = {
+        call: async request => {
+          seen.push(request.kind);
+          return { id: 1, ok: true, kind: 'opus.decode', samples: new Uint8Array(0) };
+        },
+        terminate: async () => void seen.push('ended'),
+        onEnd: () => undefined,
+      };
+      const source = (): OpusThread => {
+        seen.push('channel');
+        return thread as OpusThread;
+      };
+      return { seen, codec: codecOverThread(source, 'clean', async () => await may) };
+    };
+    const go = Promise.withResolvers<void>();
+    const waits = codecThat(go.promise);
+    const decoded = Promise.all([waits.codec.decode([Uint8Array.of(1)]), waits.codec.decode([Uint8Array.of(2)])]);
+    await Bun.sleep(5);
+    expect(waits.seen).toEqual([]);
+    go.resolve();
+    await decoded;
+    waits.codec.close();
+    expect(waits.seen).toEqual(['channel', 'opus.open', 'opus.decode', 'opus.decode', 'ended']);
+
+    const late = Promise.withResolvers<void>();
+    const ends = codecThat(late.promise);
+    const pending = ends.codec.decode([Uint8Array.of(1)]).then(
+      () => 'decoded',
+      (error: Error) => error.message,
+    );
+    ends.codec.close();
+    late.resolve();
+    expect(await pending).toBe('the stream ended before its sound codec was opened');
+    expect(ends.seen).toEqual([]);
+  });
 });

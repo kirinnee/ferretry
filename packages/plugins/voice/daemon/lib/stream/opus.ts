@@ -26,21 +26,30 @@ export type OpusThread = RequestThread<OpusCall, OpusReply & { readonly ok: true
 /**
  * The codec over one host channel, opened on the FIRST call (a stream nobody speaks on, or that never hears a reply, never starts
  * the host's opus program, and never pays for loading it). A failure to open is seen by that call, like every other host channel.
+ * `may` is waited for before the channel is opened; a stream that ends meanwhile opens none.
  */
-export function codecOverThread(source: OpusThread | (() => OpusThread), linkClass: LinkClass): StreamCodec {
-  let held: { readonly thread: OpusThread; readonly opened: Promise<unknown> } | undefined;
-  const ready = (): { readonly thread: OpusThread; readonly opened: Promise<unknown> } => {
-    if (held === undefined) {
-      const thread = typeof source === 'function' ? source() : source;
-      held = { thread, opened: thread.call({ kind: 'opus.open', class: linkClass }) };
-      held.opened.catch(() => undefined);
-    }
-    return held;
+export function codecOverThread(
+  source: OpusThread | (() => OpusThread),
+  linkClass: LinkClass,
+  may?: () => Promise<void>,
+): StreamCodec {
+  let held: Promise<OpusThread> | undefined;
+  let opened: OpusThread | undefined;
+  let closed = false;
+  const open = async (): Promise<OpusThread> => {
+    if (may !== undefined) await may();
+    if (closed) throw new Error('the stream ended before its sound codec was opened');
+    opened = typeof source === 'function' ? source() : source;
+    await opened.call({ kind: 'opus.open', class: linkClass });
+    return opened;
+  };
+  const ready = async (): Promise<OpusThread> => {
+    held ??= open();
+    return await held;
   };
   return {
     async decode(packets) {
-      const { thread, opened } = ready();
-      await opened;
+      const thread = await ready();
       const joined = new Uint8Array(packets.reduce((sum, packet) => sum + packet.length, 0));
       let at = 0;
       for (const packet of packets) {
@@ -57,8 +66,7 @@ export function codecOverThread(source: OpusThread | (() => OpusThread), linkCla
       return new Int16Array(bytes.buffer, 0, bytes.byteLength / 2);
     },
     async encode(samples) {
-      const { thread, opened } = ready();
-      await opened;
+      const thread = await ready();
       const frames = Math.ceil(samples.length / UNIT_SAMPLES);
       const padded = new Int16Array(frames * UNIT_SAMPLES);
       padded.set(samples);
@@ -76,7 +84,8 @@ export function codecOverThread(source: OpusThread | (() => OpusThread), linkCla
       return packets;
     },
     close() {
-      void held?.thread.terminate();
+      closed = true;
+      void opened?.terminate();
     },
   };
 }

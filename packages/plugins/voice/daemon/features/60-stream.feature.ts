@@ -41,7 +41,12 @@ export default {
     f.late.stream = { registry, send, resolveFerret, fleetUseGranted, log };
     // The sound codec of each stream (Opus, WebAssembly) is a channel of the voice host: a stream's sound is never decoded here.
     const codecs: CodecPort = {
-      open: linkClass => codecOverThread(() => host.channel('opus', 'sound codec') as OpusThread, linkClass),
+      open: linkClass =>
+        codecOverThread(
+          () => host.channel('opus', 'sound codec') as OpusThread,
+          linkClass,
+          async () => await built(f.late.room, 'room keeper').hearingAnswered(),
+        ),
     };
     return {
       routes: warmRoutes({

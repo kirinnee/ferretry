@@ -162,7 +162,7 @@ export class RoomKeeper {
 
   /** Room for one model, or a refusal in one sentence. The answer is called when the load is over, whichever way it ended. */
   async take(model: VoiceModel, fastByInstall = false, test?: TestWait): Promise<() => void> {
-    if (!hears(model)) await this.afterHearing();
+    if (!hears(model)) await this.hearingAnswered();
     if (test === undefined) return await this.ask(model, fastByInstall);
     let said = false;
     try {
@@ -197,13 +197,15 @@ export class RoomKeeper {
   /**
    * HEARING FIRST. A call loads its models at the same moment, and one without hearing is no call: whichever asks first, speaking and the
    * lock are only looked at once hearing has its answer. Outside of a call (an Install's proof, a voice that is tried) nobody waits.
+   * THE SOUND CODEC OF A CALL WAITS HERE TOO, though it asks for no room: opened while a resting voice leaves for hearing, it would keep the used
+   * program, and with it all the memory that was to come free.
    */
-  private async afterHearing(): Promise<void> {
+  async hearingAnswered(): Promise<void> {
     const { clock, streams, hostPid, settled } = this.parts;
     if ((streams?.() ?? 0) === 0 && clock.nowMs() - this.callAt >= OPENS_FOR) return;
     const { downloading } = await settled();
     const pid = hostPid();
-    if (pid !== undefined && (!downloading || pid === this.usedPid) && [...this.letIn].some(hears)) return;
+    if (pid !== undefined && (!downloading || pid === this.usedPid) && this.present().some(hears)) return;
     const late = Promise.withResolvers<void>();
     const cancel = clock.after(HEARING_WAIT, late.resolve);
     await Promise.race([this.hearing.promise, late.promise]);
@@ -223,7 +225,9 @@ export class RoomKeeper {
     if (room === undefined) {
       // Known all the same: what comes behind hearing must not wait for one that is there.
       this.letIn.add(model);
-      return () => undefined;
+      const unread = { model, bytes: 0 };
+      this.promised.add(unread);
+      return () => void this.promised.delete(unread);
     }
     const extra = (first ? HOST_NEEDS : 0) + (used ? LEFT_BEHIND : 0);
     const needs = MODEL_NEEDS[model] + extra;
@@ -262,11 +266,14 @@ export class RoomKeeper {
 
   /** What stands beside `model` now: loading, or loaded and its program still there. */
   private standing(model: VoiceModel): VoiceModel[] {
+    return this.present().filter(other => !sameKind(other, model));
+  }
+
+  /** What is loading, or loaded and its program still there: a model that was let in once and has left is not. */
+  private present(): VoiceModel[] {
     const programs = this.parts.programs();
     const loads = [...this.promised].map(one => one.model);
-    return [...this.letIn].filter(
-      other => !sameKind(other, model) && (loads.includes(other) || programs.has(PROGRAM[other])),
-    );
+    return [...this.letIn].filter(model => loads.includes(model) || programs.has(PROGRAM[model]));
   }
 
   /** Whether another engine of this voice is loading or loaded. */
