@@ -22,6 +22,8 @@ let later: ((answer: NeedsAnswer) => void) | undefined;
 /** How the late plugin arrives: drawn at once, its code still loading, or broken. */
 let arrives: 'at once' | 'loading' | 'broken' = 'at once';
 let loaded: (() => void) | undefined;
+/** How often the panel under "What is left" was drawn. */
+let leftDrawn = 0;
 function Late() {
   const [answer, setAnswer] = useState<NeedsAnswer>(undefined);
   later = setAnswer;
@@ -69,7 +71,10 @@ const app = implementApp(manifest, {
         if (arrives === 'broken') throw new Error('broken');
         return arrives === 'loading' ? <Slow /> : <Late />;
       },
-      left: () => <HomeCard title="What is left">bars</HomeCard>,
+      left: function Left() {
+        leftDrawn += 1;
+        return <HomeCard title="What is left">bars</HomeCard>;
+      },
       other: () => <p data-testid="other">another plugin</p>,
     },
   }),
@@ -84,15 +89,33 @@ const guest: SurfaceEntry = {
   app,
 };
 const surfaces: SurfaceEntry[] = [...CORE, guest];
+
+/** A neighbour with a line in Needs you, held by the computer in another build than this app: closed there. */
+const neighbourManifest = {
+  ...manifest,
+  id: 'neighbour',
+  title: 'Neighbour',
+  ui: { panels: [{ id: 'line', slot: 'home.needs', order: 3 }] },
+} as unknown as Manifest;
+const neighbour: SurfaceEntry = {
+  ...guest,
+  id: 'neighbour',
+  title: 'Neighbour',
+  contract: 'h-neighbour',
+  manifest: neighbourManifest,
+  app: implementApp(neighbourManifest, { build: () => ({ screens: {}, panels: { line: () => null } }) }),
+};
 const browser: ShellWindow = {
   matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
   document: { documentElement: document.documentElement },
 };
 
-const opened = async (connect: 'answers' | 'silent' = 'answers') => {
+const opened = async (connect: 'answers' | 'silent' = 'answers', closed = false) => {
   window.history.replaceState({}, '', '/d/d1');
+  const shown = closed ? [...surfaces, neighbour] : surfaces;
   const transport = new FakeTransport((request: TransportRequest) => {
-    if (request.path === '/v1/plugins') return json(inventoryOf(surfaces, {}));
+    if (request.path === '/v1/plugins')
+      return json(inventoryOf(shown, closed ? { neighbour: { contract: 'another-build' } } : {}));
     if (request.path === '/v1/health') return json({ protocol: 1, version: '5.0.0' });
     return json({ error: 'none', code: 'not_found' }, 404);
   });
@@ -101,7 +124,7 @@ const opened = async (connect: 'answers' | 'silent' = 'answers') => {
   daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
   const runtime = new ShellRuntime({
     appVersion: '5.1.0',
-    surfaces,
+    surfaces: shown,
     daemons,
     connect: () => (connect === 'answers' ? Promise.resolve(transport) : new Promise<never>(() => {})),
   });
@@ -209,6 +232,19 @@ describe('a computer’s first page', () => {
     expect((page().querySelector('[data-needs]') as HTMLElement).hidden).toBe(false);
     expect(page().textContent).toContain('Could not check Guest just now.');
     expect(page().textContent).not.toContain('Nothing needs you');
+    await view.unmount();
+  });
+
+  test('a neighbour that is closed (another build) is "could not check", and the page comes to rest with every other panel standing', async () => {
+    const { view, settle, page } = await opened('answers', true);
+    await settle();
+    expect(page().textContent).toContain('Could not check Neighbour');
+    expect(page().textContent).toContain('What is left');
+    expect(page().textContent).not.toContain('stopped working on this screen');
+    // Each drawing told the page of the closed panel again, and each telling drew it again: it never came to rest.
+    const drawn = leftDrawn;
+    await settle();
+    expect(leftDrawn).toBe(drawn);
     await view.unmount();
   });
 

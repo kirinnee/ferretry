@@ -429,7 +429,10 @@ export function PanelSlot({
   const panels =
     quietWhenOff && shell !== null
       ? wanted.filter(
-          panel => !shell.runtime.pluginOff(daemon, panel.plugin) && !shell.runtime.partClosed(daemon, panel.plugin),
+          panel =>
+            !shell.runtime.pluginOff(daemon, panel.plugin) &&
+            (shell.runtime.blockedLine(daemon, panel.plugin) === undefined ||
+              !shell.runtime.partClosed(daemon, panel.plugin)),
         )
       : wanted;
   // The panels that have been on show: they stay mounted from then on. Adjusted while rendering, so the first showing draws at once.

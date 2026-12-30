@@ -47,7 +47,6 @@ export const shellWithCard = (drawn: Drawn[], blocked = false, from = 'pulls') =
       titleOf: (plugin: string) => plugin,
       blockedLine: () => (blocked ? 'Pull requests is off' : undefined),
       pluginOff: () => false,
-      partClosed: () => false,
       waiting: () => false,
       connection: () => ({ kind: 'connected' }),
       reach: () => ({}),
