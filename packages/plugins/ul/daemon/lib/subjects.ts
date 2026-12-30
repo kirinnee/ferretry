@@ -95,13 +95,10 @@ export class WordPlaces {
         if (task === undefined) throw new NotThere('task');
         const topic = await this.topicFor(task.topic, undefined);
         // The ferret that holds the task gives the repository; a ferret of another project, or none, leaves the project folder alone.
+        // A task that is on no project yet (Board files a new task a little after it is made) is read in the project of the ferret that holds it.
         const holder = task.ferret === undefined ? undefined : await this.world.projectOfFerret(task.ferret);
         const place: ProjectPlace | undefined =
-          task.project === undefined
-            ? undefined
-            : holder?.project === task.project
-              ? holder
-              : { project: task.project };
+          task.project === undefined ? holder : holder?.project === task.project ? holder : { project: task.project };
         return [...topic, ...(await this.parts(place, { kind: 'task', id: subject.id })), ...projectSpaces(place)];
       }
       case 'ferret': {

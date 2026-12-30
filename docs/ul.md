@@ -24,6 +24,7 @@ later one (a bounded context, say) puts itself into the same list.
 | project          | the project                                                                                                  |
 
 A namespace that cannot be found (Projects or Board off, a ferret with no project) is left out. The text still reads.
+A task that Board has not filed on a project yet (it files a new task a little after it is made) is read in the project of the ferret that holds it; a task with no ferret, or a ferret in no project, has no project words.
 
 ## The parts of a project
 

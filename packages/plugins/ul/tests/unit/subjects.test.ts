@@ -7,15 +7,19 @@ const world = (over: Partial<WordWorld> = {}): WordWorld => ({
     id === 'A1' ? { from: 'f-own', topic: false } : id === 'T1' ? { from: 'f-lead', topic: true } : undefined,
   topicOfItem: async item => (item === 'A1' ? 'T1' : undefined),
   task: async id =>
-    id === 'K1'
-      ? { topic: 'T1', project: 'garden', ferret: 'f-own' }
-      : id === 'K2'
-        ? { project: 'shed', ferret: 'f-own' }
-        : id === 'K3'
-          ? { topic: 'T1', ferret: 'f-own' }
-          : id === 'K4'
-            ? { project: 'garden' }
-            : undefined,
+    id === 'K5'
+      ? { topic: 'T1' }
+      : id === 'K6'
+        ? { ferret: 'f-lone' }
+        : id === 'K1'
+          ? { topic: 'T1', project: 'garden', ferret: 'f-own' }
+          : id === 'K2'
+            ? { project: 'shed', ferret: 'f-own' }
+            : id === 'K3'
+              ? { topic: 'T1', ferret: 'f-own' }
+              : id === 'K4'
+                ? { project: 'garden' }
+                : undefined,
   mayTouch: (caller, target) => caller === target || (caller === 'f-lead' && target === 'f-own'),
   projectOfFerret: async ferret =>
     ferret === 'f-lone' ? undefined : ferret === 'f-own' ? { project: 'garden', repo: 'api' } : { project: 'garden' },
@@ -52,7 +56,7 @@ describe('the namespaces of a text, nearest first', () => {
     expect(named(await places.of(OWNER, { kind: 'task', id: 'K2' }))).toEqual(['project:shed']);
   });
 
-  test('a task keeps the project it has: with its ferret in that project, the repository too; in another project or with no ferret, the project alone; with no project it borrows none from its ferret', async () => {
+  test('a task keeps the project it has: with its ferret in that project, the repository too; in another project or with no ferret, the project alone; on no project yet it is read in the project of the ferret that holds it', async () => {
     expect(named(await places.of(OWNER, { kind: 'task', id: 'K1' }))).toEqual([
       'topic:T1',
       'project:garden|api',
@@ -60,8 +64,15 @@ describe('the namespaces of a text, nearest first', () => {
     ]);
     expect(named(await places.of(OWNER, { kind: 'task', id: 'K2' }))).toEqual(['project:shed']);
     expect(named(await places.of(OWNER, { kind: 'task', id: 'K4' }))).toEqual(['project:garden']);
-    // f-own stands in the project garden with a repository, but the task has no project: its words are its topic's alone.
-    expect(named(await places.of(OWNER, { kind: 'task', id: 'K3' }))).toEqual(['topic:T1']);
+    // A task Board has not filed yet (Unfiled) stands where the ferret that holds it stands: f-own is in the project garden, in its api repository.
+    expect(named(await places.of(OWNER, { kind: 'task', id: 'K3' }))).toEqual([
+      'topic:T1',
+      'project:garden|api',
+      'project:garden',
+    ]);
+    // Unfiled with no ferret, and a ferret that is in no project: no project words at all, only the topic's.
+    expect(named(await places.of(OWNER, { kind: 'task', id: 'K5' }))).toEqual(['topic:T1']);
+    expect(named(await places.of(OWNER, { kind: 'task', id: 'K6' }))).toEqual([]);
   });
 
   test('a topic: itself and the project of its lead; a task: its topic and project; a chat: its project', async () => {
@@ -140,7 +151,7 @@ describe('the parts a text belongs to, between its topic and the project', () =>
     expect(asked).toEqual([{ kind: 'item', id: 'A1' }]);
   });
 
-  test('a topic and a task are asked for their own names, and a task with no project is not asked at all', async () => {
+  test('a topic and a task are asked for their own names, and a task with no project and no ferret in one is not asked at all', async () => {
     asked.length = 0;
     expect(shown(await places.of(OWNER, { kind: 'topic', id: 'T1' }))).toEqual([
       'topic:T1',
@@ -149,7 +160,8 @@ describe('the parts a text belongs to, between its topic and the project', () =>
       'project:garden',
     ]);
     await places.of(OWNER, { kind: 'task', id: 'K1' });
-    await places.of(OWNER, { kind: 'task', id: 'K3' });
+    await places.of(OWNER, { kind: 'task', id: 'K5' });
+    await places.of(OWNER, { kind: 'task', id: 'K6' });
     expect(asked).toEqual([
       { kind: 'topic', id: 'T1' },
       { kind: 'task', id: 'K1' },
