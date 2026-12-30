@@ -17,7 +17,7 @@ import {
   requireOwnerOrRaiser,
   topicReference,
 } from '../../../contract/v2/index.ts';
-import { type NearCandidate, type NearVerdict, nearItems, nearRefusal } from '../near.ts';
+import { type Joins, type NearCandidate, type NearVerdict, nearItems, nearRefusal } from '../near.ts';
 import { idText } from '../store/rows.ts';
 import { projectionOfTopic, isExisting, keepingGoal } from './existing.ts';
 import { type ObjectWrite, projectionOf } from './statements.ts';
@@ -26,6 +26,9 @@ import { fitsOrRefuse, objectOf, createdOf, replacedOf, replacedExistingOf } fro
 import type { TopicsContext } from './context.ts';
 import { maskedTexts, newestOfNeighbours, ofNeighbours, OTHERS_READ } from './neighbours.ts';
 import { howItStands, standing } from './other-questions.ts';
+import { mayStand } from './joining-items.ts';
+import { standsWith } from './standing-items.ts';
+import { TOLD_SQL } from '../../find/plans.ts';
 
 export async function createTopic(
   ctx: TopicsContext,
@@ -109,14 +112,43 @@ export const topicRefusal = async (
     door,
   );
 
-/** The refusal that names open items (and agendas in the old words, which keep their own verbs). */
+const TELLS_SQL = `SELECT ${TOLD_SQL} AS tells FROM ask_objects o WHERE o.ask_id = ? LIMIT 1`;
+
+/**
+ * The open ones of another living ferret that a new item of this `type` could stand with: by the join's rule of kinds, and none it refuses. One that cannot be
+ * asked about is none: the refusal is what counts, and it stands without the way.
+ */
+const withJoins = async (
+  ctx: TopicsContext,
+  verdicts: readonly NearVerdict[],
+  type: string,
+): Promise<readonly NearVerdict[]> =>
+  await Promise.all(
+    verdicts.map(async (verdict): Promise<NearVerdict> => {
+      const { item, own } = verdict;
+      if (own || item.page !== true || item.answered === true || item.gone !== undefined) return verdict;
+      const id = numberOf(item.id);
+      const mine = type === 'got-it' ? 'tells' : 'asks';
+      const joins = async (): Promise<Joins | undefined> => {
+        const [kind] = await ctx.deps.store.rows<{ tells: number }>({ sql: TELLS_SQL, params: [id] });
+        const theirs = kind?.tells === 1 ? 'tells' : 'asks';
+        if (kind === undefined || !standsWith(mine, theirs) || !(await mayStand(ctx, id))) return undefined;
+        return mine === theirs ? mine : 'found';
+      };
+      const way = await joins().catch((): undefined => undefined);
+      return way === undefined ? verdict : { ...verdict, item: { ...item, joins: way } };
+    }),
+  );
+
+/** The refusal that names open items (and agendas in the old words, which keep their own verbs). `type` is that of a new item file. */
 export const itemRefusal = async (
   ctx: TopicsContext,
   verdicts: readonly NearVerdict[],
   door: 'item' | 'old' = 'old',
+  type?: string,
 ): Promise<string | undefined> =>
   nearRefusal(
-    await readable(ctx, verdicts),
+    type === undefined ? await readable(ctx, verdicts) : await withJoins(ctx, await readable(ctx, verdicts), type),
     item => `^${item.id}`,
     item => (item.page === true ? 'item' : 'agenda'),
     door,
@@ -157,7 +189,11 @@ export async function nearTopics(ctx: TopicsContext, by: string): Promise<readon
 }
 
 /** The newest open items of every other ferret (index `asks_sweep`: what is open has no closing time, so the rows stand in the order of their ids). */
-export const OTHER_ITEMS_SQL = `SELECT a.id, a.title, a.why, a.raiser, o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, a.waiting = 'ferret' AS answered FROM asks a INDEXED BY asks_sweep CROSS JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.state = 'open' AND a.closed_at IS NULL AND a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND a.raiser <> ? ORDER BY a.id DESC LIMIT ${String(OTHERS_READ)}`;
+export const otherItemsSql = (more: string, where = ''): string =>
+  `SELECT a.id, a.title, a.why, a.raiser, ${more} FROM asks a INDEXED BY asks_sweep CROSS JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.state = 'open' AND a.closed_at IS NULL AND a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND a.raiser <> ?${where} ORDER BY a.id DESC LIMIT ${String(OTHERS_READ)}`;
+export const OTHER_ITEMS_SQL = otherItemsSql(
+  "o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, a.waiting = 'ferret' AS answered",
+);
 
 /** How long an answered question is still the one a new item may repeat: three days, a weekend with its evening before. */
 const ANSWERED_FOR_MS = 72 * 60 * 60 * 1_000;
