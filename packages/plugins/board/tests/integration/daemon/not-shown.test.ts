@@ -30,6 +30,8 @@ const world = async (owner = LEAD) => {
   /** On which item each question stands; what each was raised with. */
   const on = new Map<string, string>();
   const metas = new Map<string, RaiseMeta>();
+  /** What a question was closed with: the stand-in Asks does not keep it, Asks does. */
+  const notes = new Map<string, string>();
   const store = new StubAsksV2Store();
   // The stand-in Asks dates what it holds from this moment.
   const clock = fixedClock('2026-12-08T12:00:00.000Z');
@@ -52,12 +54,26 @@ const world = async (owner = LEAD) => {
               ...(metas.get(id)?.onItemOnly === true ? { onItemOnly: true } : {}),
               ...(on.has(id) ? { on: on.get(id) } : {}),
             });
+          if (name === 'closeIfRevision')
+            return async (...args: Parameters<typeof whole.closeIfRevision>) => {
+              const closed = await target.closeIfRevision(...args);
+              if (closed.consumed && args[2].note !== undefined) notes.set(String(args[0]), args[2].note);
+              return closed;
+            };
+          if (name === 'show')
+            return async (id: Parameters<typeof whole.show>[0]) => {
+              const read = await target.show(id);
+              const closeNote = notes.get(String(id));
+              return read === undefined || closeNote === undefined ? read : { ...read, closeNote };
+            };
           const value = Reflect.get(target, name) as unknown;
           return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
         },
       });
     },
   });
+  // Every record is read: a ferret there is none of is gone, not still loading.
+  Object.assign(base.ferrets, { rosterComplete: async () => true });
   base.ferrets.add({ id: ferretId('f0') });
   base.ferrets.add({ id: ferretId(LEAD), parent: ferretId('f0') });
   await base.host.request('PUT', '/v1/board/projects/unfiled/switch', { body: { on: true }, headers: as('owner') });
@@ -95,7 +111,7 @@ const world = async (owner = LEAD) => {
   const [question] = of('spec');
   if (question === undefined) throw new Error('nothing was asked');
   return {
-    ...{ ...base, id, on, metas, question, later, words, stage },
+    ...{ ...base, id, on, metas, notes, question, later, words, stage },
     plans: () => of('spec').map(ask => ask.state),
     notices: () => of('not-shown'),
   };
@@ -179,6 +195,7 @@ describe('the plan of a task that was put aside', () => {
       await w.stage('parked', who);
       await w.later(1);
       expect(w.plans()).toEqual(['dismissed']);
+      expect([...w.notes.values()]).toEqual([expect.stringContaining('The task was put aside')]);
       expect((await w.store.get(w.id as never))?.work.stage).toBe('parked');
       await w.stage('spec', who);
       await w.later(1);
