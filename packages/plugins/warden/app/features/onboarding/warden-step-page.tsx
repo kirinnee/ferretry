@@ -521,7 +521,7 @@ export function WardenStepPage({ deps, step, offer }: WardenStepPageProps) {
         </p>
       ) : null}
       {passkeySeen === null ? null : <span hidden data-warden-grants={passkeySeen} />}
-      {passkeyAsked && choiceSpends(choice) ? (
+      {passkeyAsked && choiceSpends(choice) && !loaded.unreadable ? (
         <p role="status" className="wd-step__line" data-warden-passkey-ahead="">
           {passkeyHeld === undefined ? PASSKEY_AHEAD_UNKNOWN : passkeyHeld ? PASSKEY_AHEAD_HAS : PASSKEY_AHEAD_NONE}
         </p>

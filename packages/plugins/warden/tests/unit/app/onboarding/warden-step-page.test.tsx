@@ -905,6 +905,20 @@ describe('a machine that already has settings', () => {
     expect(answers).toEqual(['skipped']);
   });
 
+  it('the passkey line is not said while the file cannot be read: nothing will be asked then', async () => {
+    const failClosed = { jevUsdPerDay: 0.01, investigationUsdPerDay: 0.01, maxInvestigationsPerHour: 1 };
+    const { page } = await open({
+      exists: true,
+      badFile: true,
+      passkeyAsked: true,
+      hasPasskey: false,
+      config: { caps: failClosed },
+    });
+    await pick(page, 'jev');
+    await settle();
+    expect(page.container.querySelector('[data-warden-passkey-ahead]')).toBeNull();
+  });
+
   it('an unreadable file with nothing picked is left alone, and Next goes on writing nothing', async () => {
     const failClosed = { jevUsdPerDay: 0.01, investigationUsdPerDay: 0.01, maxInvestigationsPerHour: 1 };
     const { run, patches } = await open({ exists: true, badFile: true, config: { caps: failClosed } });
