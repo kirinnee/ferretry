@@ -18,6 +18,7 @@ import { ME_QUERY, ME_REQUESTS_QUERY } from './ask-find.ts';
 import { AskStore } from './ask-store.ts';
 import { needsYouCount } from './group-asks.ts';
 import { daemonConnection } from './machine.ts';
+import { putAside } from './put-aside.ts';
 
 /** The shape the shell takes (`NavBadge`): this machine's share, and a way to hear it change. */
 export interface InboxBadge {
@@ -83,7 +84,16 @@ export const inboxBadgeOf = (
       measure();
       for (const listener of [...listeners]) listener();
     };
-    const stops = [reads.subscribe(changed), client.subscribe?.(AsksChangedV2, () => void refresh.invalidate())];
+    const stops = [
+      reads.subscribe(changed),
+      client.subscribe?.(AsksChangedV2, () => void refresh.invalidate()),
+      // The number falls with the items of a ferret that is being stopped, not some seconds after them.
+      putAside.subscribe((daemon, back) => {
+        if (daemon !== connection.daemonId) return;
+        if (back) void refresh.invalidate();
+        else reads.asideChanged(daemon);
+      }),
+    ];
     void refresh.request();
     return () => {
       for (const off of stops) off?.();
