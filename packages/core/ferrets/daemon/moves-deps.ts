@@ -64,6 +64,7 @@ type MoveOwn = Partial<
     | 'login'
     | 'paneIdentity'
     | 'transcripts'
+    | 'turnRecords'
     | 'agentState'
     | 'modelPickedAt'
   >
