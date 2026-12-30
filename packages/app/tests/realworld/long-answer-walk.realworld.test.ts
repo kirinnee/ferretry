@@ -390,6 +390,26 @@ const machineSays = async (label: string): Promise<void> => {
   console.log(`MACHINE ${label} LOG (${lines.length} lines, last 14):\n  ${lines.slice(-14).join('\n  ')}`);
 };
 
+interface SendFacts {
+  sendId: string;
+  acceptedAt: string;
+  path?: string;
+  withdrawn?: boolean;
+  attempt?: number;
+}
+/** What the machine holds for the ferret's sends, without their words. */
+const sendRows = async (): Promise<SendFacts[]> => {
+  const look = await world.adminCall('GET', `/v1/ferrets/${TALK_FERRET}/sends`);
+  const sends = (JSON.parse(look.text) as { sends: (SendFacts & { message?: string })[] }).sends;
+  return sends.map(({ sendId, acceptedAt, path, withdrawn, attempt }) => ({
+    sendId,
+    acceptedAt,
+    path,
+    withdrawn,
+    attempt,
+  }));
+};
+
 const rowsNow = async (): Promise<Row[]> => (await samples()).log.at(-1)?.rows ?? [];
 
 /** Everything the walk holds for ONE press at work: typed at once, read once, the card (or the words) all the way, nothing a second time when the ferret rests. */
@@ -419,19 +439,33 @@ const walkCase = (name: 'form' | 'short item' | 'typed long' | 'typed short', fi
       );
       await sleep(12_000);
       await machineSays(`${name} at work`);
-      const typedWhileBusy = await typedLines();
+      const pressedAt = (await samples()).pressed;
+      const sendsAtWork = await sendRows();
+      const filesAtWork = await queuedFiles();
       console.log(
-        `WALK ${name}: typed while at work ${JSON.stringify(typedWhileBusy.map(line => line.slice(0, 100)))}; queue files ${JSON.stringify(await queuedFiles())}`,
+        `WALK ${name}: at work, sends ${JSON.stringify(sendsAtWork)}; queue files ${JSON.stringify(filesAtWork)}; typed.log ${JSON.stringify((await typedLines()).map(line => line.slice(0, 90)))}`,
       );
-      expect(typedWhileBusy.length, `${name}: typed at once, one line`).toBe(1);
-      if (fileWay) expect((await queuedFiles()).length, `${name}: one queue file`).toBe(1);
-      // 2. The ferret rests; the queue tries again only after a minute: nothing may come a second time.
+      // The answer is handed over AT ONCE (accepted within seconds of the press, never taken back), by the file for the long ones.
+      expect(sendsAtWork.length, `${name}: the machine holds one row for the press`).toBe(1);
+      const own = sendsAtWork[0] as SendFacts;
+      expect(own.withdrawn, `${name}: never taken back`).not.toBe(true);
+      expect(Date.parse(own.acceptedAt) - pressedAt, `${name}: handed over at once`).toBeLessThan(8_000);
+      if (fileWay) {
+        expect(own.path, `${name}: by the file`).toBe('native-file');
+        expect(filesAtWork.length, `${name}: one queue file`).toBe(1);
+      }
+      // 2. The ferret rests; the queue would try again after a minute: nothing may come a second time.
       await setBusy(false);
       await sleep(75_000);
       await machineSays(`${name} after rest`);
-      const typedAfter = await typedLines();
-      console.log(`WALK ${name}: typed after it rested ${JSON.stringify(typedAfter.map(line => line.slice(0, 100)))}`);
-      expect(typedAfter.length, `${name}: nothing comes a second time`).toBe(1);
+      const sendsAfter = await sendRows();
+      const filesAfter = await queuedFiles();
+      console.log(
+        `WALK ${name}: after it rested, sends ${JSON.stringify(sendsAfter)}; queue files ${JSON.stringify(filesAfter)}; typed.log ${JSON.stringify((await typedLines()).map(line => line.slice(0, 90)))}`,
+      );
+      expect(sendsAfter.length, `${name}: still one row`).toBe(1);
+      expect((sendsAfter[0] as SendFacts).acceptedAt, `${name}: not accepted anew`).toBe(own.acceptedAt);
+      expect(filesAfter, `${name}: no second file`).toEqual(filesAtWork);
       // 3. The chat: one row from the first sight to the end, never the pointer line, the card for answers.
       const { pressed, log } = await samples();
       const after = log.filter(sample => sample.t >= pressed);
