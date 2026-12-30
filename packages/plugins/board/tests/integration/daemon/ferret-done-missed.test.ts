@@ -91,7 +91,7 @@ async function missedWorld(full?: 'on' | 'off') {
     })
   ).json<{ task: { id: string } }>().task.id;
   await clock.advance(SECOND);
-  await post(`/v1/board/tasks/${id}/triage`, { triage: TINY });
+  await post(`/v1/board/tasks/${id}/triage`, { triage: TINY }, 'ferret:lead');
   await post(`/v1/board/tasks/${id}`, { action: 'focus' }, 'ferret:lead');
   await clock.advance(SECOND);
   const task = async (of = id): Promise<Seen> =>
@@ -246,12 +246,12 @@ describe('a missed done leaves the task alone', () => {
     await w.stop();
   };
 
-  test('its lead put it back to work since, because the owner wants it so', async () => {
+  test('the owner put it back to work since', async () => {
     await untouched(async w => {
-      await w.post(`/v1/board/tasks/${w.id}/stage`, { stage: 'built', reason: 'it looks right' }, 'ferret:lead');
+      await w.post(`/v1/board/tasks/${w.id}/stage`, { stage: 'built', reason: 'it looks right' });
       await w.clock.advance(SECOND);
       const back = { stage: 'work', reason: 'the colour is still wrong' };
-      await w.post(`/v1/board/tasks/${w.id}/stage`, back, 'ferret:lead');
+      await w.post(`/v1/board/tasks/${w.id}/stage`, back);
     });
   });
 
@@ -473,13 +473,13 @@ for (const dispatch of ['off', 'on'] as const)
       await w.stop();
     });
 
-    test('the task went to another ferret before the done was heard: it is a word on it, and it goes on waiting', async () => {
+    test('the task went to its helper before the done was heard: it is the word of its lead all the same, and ends it', async () => {
       const w = await early();
       await w.post(`/v1/board/tasks/${w.id}`, { action: 'assign', assignee: 'helper' });
       w.hears();
       await w.until('the word', async () => (await w.notes(w.id)).includes(`done: ${WORDS}`));
       const after = await w.task(w.id);
-      expect([after.assignee, after.work.stage, after.work.answer]).toEqual(['helper', 'stalled', undefined]);
+      expect([after.assignee, after.work.stage, after.work.answer?.text]).toEqual(['helper', 'done', WORDS]);
       await w.stop();
     });
 
