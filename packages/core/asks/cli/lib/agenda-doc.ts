@@ -13,6 +13,7 @@ import {
   MAX_OBJECT_FILE_BYTES,
   agendaChanges,
   changesText,
+  openBesideText,
   requireTopicId,
   topicReference,
 } from '@ferretry/core-asks/contract/v2';
@@ -30,6 +31,12 @@ const ChangePreviousSchema = z.object({
   of: z.string(),
   at: z.string(),
   agenda: z.unknown().optional(),
+});
+/** What else is open, in the answer to a new item. An older daemon says nothing of it, and what cannot be read is not printed. */
+const BesideSchema = z.object({
+  count: z.number().int().positive(),
+  more: z.literal(true).optional(),
+  items: z.array(z.object({ id: z.string(), from: z.string(), title: z.string(), words: z.string() })),
 });
 /** The two names the agenda verbs go by (one set of verbs, two homes). */
 export type AgendaVerbWords = 'topic agenda' | 'agenda doc';
@@ -193,6 +200,8 @@ export class AgendaDocController {
     const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${topicReference(made.topic)}` : '';
     this.io.success(`item ${made.id ?? ''} created${onTopic} (${made.etag ?? ''})`);
     if (made.hint !== undefined) this.io.success(made.hint);
+    const beside = BesideSchema.safeParse(made.beside);
+    if (beside.success) this.io.success(openBesideText(made.id ?? '', beside.data, document.type === 'got-it'));
   }
 
   /** `fy agenda put <id> --file f` for a file with `type:`: the item written whole under the etag its `show --yaml` printed. */
@@ -262,6 +271,7 @@ export class AgendaDocController {
     readonly id?: string;
     readonly etag?: string;
     readonly topic?: string;
+    readonly beside?: unknown;
     readonly changed?: boolean;
     readonly hint?: string;
     readonly hadTicked?: readonly string[];

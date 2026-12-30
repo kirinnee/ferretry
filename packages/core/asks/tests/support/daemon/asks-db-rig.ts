@@ -50,6 +50,7 @@ export interface RigOptions {
   /** The values the rig's vault masks to begin with (see {@link AsksRig.secrets}). */
   readonly secrets?: readonly string[];
   readonly reach?: AsksServiceDeps['reach'];
+  readonly nameOf?: AsksServiceDeps['nameOf'];
   /** The service's timers (the apply deadline). Default: {@link inLoopTurns}; a test that needs others passes its own. */
   readonly after?: (ms: number, fn: () => void) => () => void;
   /** Told after each commit that really wrote an outbox row (the daemon kicks the drain job here). */
@@ -125,6 +126,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
       },
       tellers: options.tellers ?? new Set(['vault', 'accounts', 'board']),
       ...(options.reach === undefined ? {} : { reach: options.reach }),
+      ...(options.nameOf === undefined ? {} : { nameOf: options.nameOf }),
       ...(options.applyDeadlineMs === undefined ? {} : { applyDeadlineMs: options.applyDeadlineMs }),
       ...(options.warn === undefined ? {} : { warn: options.warn }),
     });
