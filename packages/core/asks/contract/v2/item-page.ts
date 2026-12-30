@@ -235,6 +235,26 @@ const TYPE_OWNS: Readonly<Record<ItemType, readonly ('options' | 'steps' | 'fiel
   'got-it': [],
 };
 
+/**
+ * What is worth telling a ferret about the words of an item that is made all the same: pure, each one a sentence, never a refusal (nothing the
+ * board does by itself blocks a ferret). The daemon hands the first one back as the one line of advice the command prints.
+ */
+export function itemAdvice(item: ItemBase): readonly string[] {
+  const advice: string[] = [];
+  if (item.overview?.some(box => box.text.startsWith('>')) === true)
+    advice.push('a box says it in your words: the words of a person stand in its `more`');
+  // An item that asks says first what it is about, and then, in words of its own, what they do.
+  if (item.type !== 'got-it' && !item.options?.some(option => option.label === COMMIT_LABEL)) {
+    if (paragraphs(item.now).length < 2)
+      advice.push(
+        'now has one paragraph: say first what this is and how it stands, then an empty line, then what they do',
+      );
+    else if (needOf(item.now, item.type) === undefined)
+      advice.push('now ends in a list, a quote or a drawing: end it with one plain sentence that says what they do');
+  }
+  return advice;
+}
+
 /** The problems with an item's parts that no single key shows: pure, each one a sentence with the field named. */
 export function itemProblems(item: ItemBase): readonly (readonly [path: string, message: string])[] {
   const problems: (readonly [string, string])[] = [];
@@ -242,36 +262,18 @@ export function itemProblems(item: ItemBase): readonly (readonly [path: string, 
   if (both) problems.push(['newTopic', 'name `topic: T12` or `newTopic: "<title>"`, not both']);
   const names = (item.overview ?? []).map(box => box.label.toLowerCase());
   if (new Set(names).size !== names.length) problems.push(['overview', 'each box of overview has its own label']);
-  if (item.overview?.some(box => box.text.startsWith('>')) === true)
-    problems.push(['overview', 'a box says it in your words: the words of a person stand in its `more`']);
-  // An item that asks says first what it is about, and then, in words of its own, what they do.
-  if (item.type !== 'got-it' && !item.options?.some(option => option.label === COMMIT_LABEL)) {
-    const parts = paragraphs(item.now);
-    if (parts.length < 2)
-      problems.push([
-        'now',
-        'now has one paragraph: say first what this is and how it stands, then an empty line, then what they do',
-      ]);
-    else if (needOf(item.now, item.type) === undefined)
-      problems.push([
-        'now',
-        'now ends in a list, a quote or a drawing: end it with one plain sentence that says what they do',
-      ]);
-  }
   const owned = TYPE_OWNS[item.type];
   for (const key of ['options', 'steps', 'fields', 'sections'] as const) {
     const has = item[key] !== undefined;
     if (owned.includes(key) && !has)
       problems.push([
         key,
-        `a ${item.type} item names its ${key}${key === 'options' ? ' (2 or 3) and `recommended` and `why`' : ''}`,
+        `a ${item.type} item names its ${key}${key === 'options' ? ' (2 or 3); `recommended` and `why` may be null' : ''}`,
       ]);
     if (!owned.includes(key) && has)
       problems.push([key, `${key} belong to ${ownerOf(key)}, not to a ${item.type} item`]);
   }
   if (item.type === 'choice') {
-    if (item.recommended === undefined) problems.push(['recommended', 'a choice names the option you recommend']);
-    if (item.why === undefined) problems.push(['why', 'a choice says why you recommend it']);
     const labels = (item.options ?? []).map(option => option.label);
     if (new Set(labels).size !== labels.length) problems.push(['options', 'option labels must be unique']);
     if (item.recommended !== undefined && !labels.includes(item.recommended))
@@ -637,7 +639,7 @@ export function itemOfRead(read: ItemRead): Omit<ItemDocument, 'urgency' | 'newT
 /** `POST /v1/agendas` with an item. `newItem` is `--new --reason`: a different item from the near open one the daemon would refuse it for. */
 export const ItemCreateSchema = z.strictObject({
   item: ItemDocumentSchema,
-  newItem: z.strictObject({ reason: z.string().trim().min(1).max(240) }).optional(),
+  newItem: z.strictObject({ reason: z.string().trim().min(1).max(240).optional() }).optional(),
   /** `--same-as A17 --reason`: it asks what that open item of another ferret asks, and is made standing with it, or not at all. */
   sameAs: z.strictObject({ id: AskIdSchema, why: z.string().trim().min(1).max(240) }).optional(),
 });
@@ -686,8 +688,10 @@ export function nullsAsWords(value: unknown): unknown {
   const item = (value as { readonly item: unknown }).item;
   if (typeof item !== 'object' || item === null) return value;
   const next: Record<string, unknown> = { ...(item as Record<string, unknown>) };
-  if (next.tabs === null) next.tabs = NOT_NEEDED;
-  if (next.after === null || next.after === NOT_NEEDED) next.after = NOTHING_FOLLOWS;
+  if (next.tabs === null || next.tabs === undefined) next.tabs = NOT_NEEDED;
+  if (next.after === null || next.after === undefined || next.after === NOT_NEEDED) next.after = NOTHING_FOLLOWS;
+  // A part that does not apply may be null: it is the same as leaving it out.
+  for (const key of ['overview', 'recommended', 'why'] as const) if (next[key] === null) delete next[key];
   return { ...(value as Record<string, unknown>), item: next };
 }
 

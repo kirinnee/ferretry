@@ -193,10 +193,9 @@ export class AgendaDocController {
   ): Promise<void> {
     const other = sameAs === undefined ? undefined : sameAsId(sameAs, distinct, reason);
     const document = withTopicId(await this.#document(file, 'agenda add --file <path | ->'));
-    if (distinct && (reason === undefined || reason.trim() === ''))
-      throw new Error('--new needs --reason "<why this is a different question>"');
-    if (!distinct && other === undefined && reason !== undefined)
-      throw new Error('--reason goes with --new or --same-as');
+    // A reason with no `--new` says it is a different question: nothing here refuses a flag for the way it is written.
+    const given = reason === undefined || reason.trim() === '' ? undefined : reason.trim();
+    const isNew = distinct || (other === undefined && given !== undefined);
     if (document === null || typeof document !== 'object' || !('type' in document))
       throw new Error(`${file ?? 'the file'} needs \`type:\` (todo, choice, form, long-form or got-it): ${ITEM_HELP}`);
     // The command the old flags are answered with says so where nothing was typed: a gap never reaches the owner.
@@ -205,7 +204,7 @@ export class AgendaDocController {
       throw new Error(`write ${gaps.map(([key]) => key).join(', ')} first: "${FILL_IN.trim()}" still stands there`);
     const body = {
       item: document,
-      ...(distinct ? { newItem: { reason: (reason as string).trim() } } : {}),
+      ...(isNew ? { newItem: given === undefined ? {} : { reason: given } } : {}),
       ...(other === undefined ? {} : { sameAs: other }),
     };
     const made = await this.#sendItem('POST /v1/agendas', this.#parse(ItemCreateSchema, nullsAsWords(body), file));

@@ -160,7 +160,7 @@ export function contextTooPoor(item: Reading): string | undefined {
   const lines = sentences(context);
   const count = words(context).length;
   const say = (missing: string): string =>
-    `now is too thin for somebody who knows nothing of it: ${missing}. Write it again, or send the same item once more and it goes through (\`fy agenda guide\` shows a good one)`;
+    `now is too thin for somebody who knows nothing of it: ${missing}. The item is made as it is (\`fy agenda guide\` shows a good one)`;
 
   if (lines.length < 2 || count < 14)
     return say(

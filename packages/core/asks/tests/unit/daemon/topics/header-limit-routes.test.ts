@@ -42,6 +42,10 @@ const send = async (dispatch: typeof strict, method: string, path: string, who: 
     headers: who as never,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
+const hintOf = (response: { body?: unknown }): string | undefined => {
+  const parsed = typeof response.body === 'string' ? safe(response.body) : response.body;
+  return (parsed as { hint?: string } | undefined)?.hint;
+};
 const textOf = (response: { body?: unknown }): string => {
   const parsed = typeof response.body === 'string' ? safe(response.body) : response.body;
   return typeof (parsed as { error?: unknown })?.error === 'string'
@@ -83,23 +87,13 @@ const etagOf = async (kind: 'topics' | 'agendas', id: string): Promise<string> =
   (jsonBody(await send(strict, 'GET', `/v1/${kind}/${id}`, human)) as { etag: string }).etag;
 
 describe('a ferret writes a topic', () => {
-  test('with a premise over 160 characters: refused 400 invalid, with the sentence, and nothing is stored', async () => {
+  test('with a premise over 160 characters: the topic is made, and the one line says what is too long', async () => {
     const lead = agentIn('f-hl-1');
-    const before = jsonBody(await send(strict, 'GET', '/v1/topics', human)) as { rows: unknown[] };
-    const refused = await send(
-      strict,
-      'POST',
-      '/v1/topics',
-      lead,
-      topicBody({ title: 'Too wordy', premise: long(412) }),
-    );
-    expect([refused.status, textOf(refused)]).toEqual([400, PREMISE_SENTENCE]);
-    expect(refused.body).toContain('invalid');
-    const after = jsonBody(await send(strict, 'GET', '/v1/topics', human)) as { rows: unknown[] };
-    expect(after.rows.length).toBe(before.rows.length);
+    const made = await send(strict, 'POST', '/v1/topics', lead, topicBody({ title: 'Too wordy', premise: long(412) }));
+    expect([made.status, hintOf(made)]).toEqual([200, PREMISE_SENTENCE]);
   });
 
-  test('names premise AND context in ONE refusal, and the sentence says what to do', async () => {
+  test('names premise AND context in ONE line, and the sentence says what to do', async () => {
     const refused = await send(
       strict,
       'POST',
@@ -107,8 +101,8 @@ describe('a ferret writes a topic', () => {
       agentIn('f-hl-2'),
       topicBody({ title: 'Two long ones', premise: long(412), context: long(400) }),
     );
-    expect(refused.status).toBe(400);
-    const words = textOf(refused);
+    expect(refused.status).toBe(200);
+    const words = hintOf(refused) ?? '';
     expect(words).toContain('premise is 412 characters');
     expect(words).toContain('context is 400 characters');
     expect(words).toContain('160 at most');
@@ -133,7 +127,7 @@ describe('a ferret writes a topic', () => {
     expect([made.status, made.status === 200 ? '' : textOf(made)]).toEqual([200, '']);
   });
 
-  test('rewritten with a premise over 160 characters (a PUT of an old topic): refused and nothing changes; shortened, it is written', async () => {
+  test('rewritten with a premise over 160 characters (a PUT of an old topic): written, and told; shortened, it is written with nothing told', async () => {
     const lead = agentIn('f-hl-4');
     // The old topic: stored long, before the limit, by a write the limit does not hold (the checks off).
     const made = await send(lax, 'POST', '/v1/topics', lead, topicBody({ title: 'Old and long', premise: long(412) }));
@@ -146,16 +140,15 @@ describe('a ferret writes a topic', () => {
       etag,
       topic: topicBody({ title: 'Old and long', premise: long(412) }).topic,
     });
-    expect([back.status, textOf(back)]).toEqual([400, PREMISE_SENTENCE]);
-    expect(await etagOf('topics', id)).toBe(etag);
+    expect([back.status, hintOf(back)]).toEqual([200, PREMISE_SENTENCE]);
     const short = await send(strict, 'PUT', `/v1/topics/${id}`, lead, {
-      etag,
+      etag: await etagOf('topics', id),
       topic: topicBody({ title: 'Old and long', premise: 'Short now.' }).topic,
     });
-    expect([short.status, short.status === 200 ? '' : textOf(short)]).toEqual([200, '']);
+    expect([short.status, short.status === 200 ? '' : textOf(short), hintOf(short)]).toEqual([200, '', undefined]);
   });
 
-  test('a long premise on two lines is refused too (one line)', async () => {
+  test('a long premise on two lines is told too (one line)', async () => {
     const refused = await send(
       strict,
       'POST',
@@ -163,8 +156,8 @@ describe('a ferret writes a topic', () => {
       agentIn('f-hl-5'),
       topicBody({ title: 'Two lines', premise: 'First line.\nSecond line.' }),
     );
-    expect([refused.status, textOf(refused)]).toEqual([
-      400,
+    expect([refused.status, hintOf(refused)]).toEqual([
+      200,
       'premise is 2 lines: a header of one short line (160 at most); put the rest on a page (tabs)',
     ]);
   });

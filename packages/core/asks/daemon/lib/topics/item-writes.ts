@@ -42,7 +42,7 @@ import {
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
 import { nearItems } from '../near.ts';
-import { askedAgain, stillTrueProblem, unchangedFields } from '../unchanged.ts';
+import { askedAgain, stillTrueAdvice, stillTrueClaim, unchangedFields } from '../unchanged.ts';
 import {
   itemWithFact,
   comparedOfItem,
@@ -315,7 +315,8 @@ async function itemCreatedOf(
     ...(compared || reasoned
       ? {
           near: {
-            reason: parsed.newItem?.reason,
+            // `--new` with no reason is still a new one: an empty reason passes the check and writes no message.
+            reason: parsed.newItem === undefined ? undefined : (parsed.newItem.reason ?? ''),
             ...(queued || topic === undefined ? {} : { scope: topic }),
             sentence: async () =>
               await itemRefusal(
@@ -472,7 +473,7 @@ const saysTheSame = (unchanged: readonly string[], claimed: readonly string[]): 
   unchanged.includes('whereWeAre') && !claimed.includes('whereWeAre');
 
 const sameAfterAnswer = (ref: AskRef, unchanged: readonly string[]): string =>
-  `Not written: the owner answered this, and whereWeAre says word for word what they read before. Rewrite the whole item for their answer. If it still holds as it stands, say so: \`fy agenda put ${ref} --file f --still-true ${unchanged.join(',')}\`.`;
+  `The owner answered this, and whereWeAre says word for word what they read before. Rewrite the whole item for their answer. If it still holds as it stands, say so: \`fy agenda put ${ref} --file f --still-true ${unchanged.join(',')}\`.`;
 
 /**
  * The file with the tabs of the questions that stand with this item (`standing-items.ts`), as the join wrote them: its ferret's file may not hold one, and
@@ -512,6 +513,7 @@ export async function replaceItem(
   readonly changed: boolean;
   readonly hadTicked?: readonly string[];
   readonly detailChanged?: readonly string[];
+  readonly advice?: readonly string[];
 }> {
   const parsed = ItemReplaceSchema.parse(input);
   const { requestId } = RequestMetaSchema.parse(meta);
@@ -524,6 +526,7 @@ export async function replaceItem(
   const sameJob = new Set((parsed.stillTrue ?? []).filter(name => name.startsWith('step:')).map(name => name.slice(5)));
   const hadTicked: string[] = [];
   const detailChanged: string[] = [];
+  const advice: string[] = [];
   const replaced = await replacedOf(
     ctx,
     by,
@@ -665,21 +668,18 @@ export async function replaceItem(
           .filter(name => name !== 'premise' || (was.premise ?? now.premise) !== undefined);
         const unchanged = unchangedFields(was, now);
         // The owner answered: an item that comes back saying word for word what they read before has not heard them, whatever else moved.
+        const place = item.steps !== undefined ? 'steps' : item.sections !== undefined ? 'sections' : 'fields';
+        const wrong = stillTrueClaim(unchanged, claimed, { stored: was, written: now });
+        if (wrong !== undefined) throw new AskRefusedError(inItemWords(wrong, place), 'invalid');
+        // Said as advice: the item is written, and the first of the two sentences comes back as the one line.
         const unsaid =
           (answered && saysTheSame(unchanged, claimed)
             ? sameAfterAnswer(
                 ref,
                 unchanged.filter(name => !claimed.includes(name)),
               )
-            : undefined) ?? stillTrueProblem(unchanged, claimed, changed, 'fy', ref, { stored: was, written: now });
-        if (unsaid !== undefined)
-          throw new AskRefusedError(
-            inItemWords(
-              unsaid,
-              item.steps !== undefined ? 'steps' : item.sections !== undefined ? 'sections' : 'fields',
-            ),
-            'invalid',
-          );
+            : undefined) ?? stillTrueAdvice(unchanged, claimed, changed, 'fy', ref);
+        if (unsaid !== undefined) advice.push(inItemWords(unsaid, place));
       }
       const parent = answered ? await ctx.deps.store.ask(object.topic_id as number) : undefined;
       return {
@@ -695,6 +695,7 @@ export async function replaceItem(
     ...replaced,
     ...(hadTicked.length === 0 ? {} : { hadTicked: [...hadTicked] }),
     ...(detailChanged.length === 0 ? {} : { detailChanged: [...detailChanged] }),
+    ...(advice.length === 0 ? {} : { advice: [...advice] }),
   };
 }
 

@@ -120,26 +120,15 @@ describe('fy agenda add --file / show --yaml / put --file, as a ferret, on a rea
     expect(JSON.parse(read.text).page.ticks.done.level).toBeDefined();
   });
 
-  it('put changed: the still-true check is on (the ferret names what it left as it was), and the tick stays', async () => {
+  it('put changed: it is written and one line names what it left as it was, and the tick stays', async () => {
     const edited = shown.replace('The base is level.', 'The braces are next.');
     expect(edited).not.toBe(shown);
-    const refused = await daemon.fy('g1', ['agenda', 'put', id, '--file', await write('edited.yaml', edited)]);
-    expect(refused.code).toBe(1);
-    expect(refused.err).toContain('steps');
-    // the sentence says the names to write (for a to-do the list of steps is `steps`, never the form field it projects to)
-    const named = /--still-true ([\w,:-]+)/u.exec(refused.err)?.[1] ?? '';
-    expect(named.split(',')).toEqual(['steps']);
-    const written = await daemon.fy('g1', [
-      'agenda',
-      'put',
-      id,
-      '--file',
-      await write('edited2.yaml', edited),
-      '--still-true',
-      named,
-    ]);
+    const written = await daemon.fy('g1', ['agenda', 'put', id, '--file', await write('edited.yaml', edited)]);
     expect(written.code, written.err).toBe(0);
     expect(written.out).toContain('written');
+    // the line says the names to write next time (for a to-do the list of steps is `steps`, never the form field it projects to)
+    const named = /--still-true ([\w,:-]+)/u.exec(written.out)?.[1] ?? '';
+    expect(named.split(',')).toEqual(['steps']);
     const read = JSON.parse((await daemon.call('GET', `/v1/agendas/${id}`)).text);
     expect(read.page.ticks.done.level).toBeDefined();
     expect(read.agenda.whereWeAre).toContain('The braces are next.');

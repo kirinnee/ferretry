@@ -75,24 +75,30 @@ const world = async () => {
   };
 };
 
-test('91 words of a ferret are sent back, new and anew, with their number, and nothing is stored; 90 go', async () => {
+test('91 words of a ferret are made all the same, new and anew, and the one line gives their number; 90 say nothing', async () => {
   const w = await world();
   const long = itemOf(91);
-  // The same item sent again is sent back again: this is a limit, no hint that is given once.
-  for (const _again of [1, 2]) {
-    const answer = await w.ask('POST', '/v1/agendas', ferret, { item: long });
-    expect(answer.status).toBe(400);
-    expect(answer.body).toContain('now has 91 words and holds about 80');
-  }
-  expect(await w.stored()).toBe(0);
+  // Told every time it is sent, never held: the board blocks nothing by itself.
+  const told = await w.ask('POST', '/v1/agendas', ferret, { item: long });
+  expect([told.status, (bodyOf(told) as { hint?: string }).hint]).toEqual([
+    200,
+    expect.stringContaining('now has 91 words and holds about 80'),
+  ]);
+  expect(await w.stored()).toBeGreaterThan(0);
 
-  const made = await w.ask('POST', '/v1/agendas', ferret, { item: itemOf(90) });
+  const made = await w.ask('POST', '/v1/agendas', ferret, {
+    item: itemOf(90),
+    newItem: { reason: 'another question' },
+  });
   expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
+  expect((bodyOf(made) as { hint?: string }).hint).toBeUndefined();
   const { id } = bodyOf(made) as { id: string };
   const stored = await w.read(id);
   const anew = await w.ask('PUT', `/v1/agendas/${id}`, ferret, { etag: stored.etag, item: long });
-  expect([anew.status, anew.body.includes('now has 91 words')]).toEqual([400, true]);
-  expect(await w.read(id)).toEqual(stored);
+  expect([anew.status, (bodyOf(anew) as { hint?: string }).hint]).toEqual([
+    200,
+    expect.stringContaining('now has 91 words'),
+  ]);
 
   // What stands in a tab is not counted, and the owner is held to nothing.
   const tabs = [{ id: 'costs', title: 'Costs', body: 'One bed costs ten. '.repeat(60) }];
@@ -116,10 +122,12 @@ test('an item from before the rule keeps every word: read, refused when written 
       expect({ part, whole: words.includes(part) }).toEqual({ part, whole: true });
   }
   const read = await w.read(id);
-  // Written anew by its ferret it has to be short, and until then the old words stand.
+  // Written anew by its ferret it is told it is long, and is written.
   const anew = await w.ask('PUT', `/v1/agendas/${id}`, ferret, { etag: read.etag, item: { ...old, why: 'Shorter.' } });
-  expect([anew.status, anew.body.includes('now has 150 words')]).toEqual([400, true]);
-  expect(await w.read(id)).toEqual(read);
+  expect([anew.status, (bodyOf(anew) as { hint?: string }).hint]).toEqual([
+    200,
+    expect.stringContaining('now has 150 words'),
+  ]);
   const { options } = (read.agenda as { rounds: { action: { options: { id: string }[] } }[] }).rounds[0]?.action ?? {
     options: [],
   };

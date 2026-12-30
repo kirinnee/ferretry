@@ -178,7 +178,7 @@ async function insertObjectOf(
     }),
     ...(options.offer === undefined ? [] : insertOffers(options.offer, id)),
     // The reason it is a new one is its first message, written with it.
-    ...(options.near?.reason === undefined
+    ...(options.near?.reason === undefined || options.near.reason === ''
       ? []
       : [insertMessage(id, request.caller, clipText(`${NEW_ITEM_REASON}${options.near.reason}`, MAX_MESSAGE), at)]),
     // The topic comes back in the same transaction (an archived one is open again), and a topic gone since is a refusal.

@@ -147,20 +147,26 @@ describe('the start text, with the real CLI and a real daemon', () => {
     expect(all.out).toContain('Pick the post wood');
     expect(all.out).toContain('Three jobs on the fence');
 
-    // One thing, one item, always whole: rewrite it from show --yaml; a rewrite that names nothing unchanged is refused and says the command.
+    // One thing, one item, always whole: rewrite it from show --yaml; a rewrite that names nothing unchanged is written and one line says the command.
     const shown = await fy('fx-lead', ['agenda', 'show', first, '--yaml']);
     expect(shown.code).toBe(0);
     const rewritten = shown.out.replace('Two woods are in the shop.', 'The shop has only two woods left.');
     expect(rewritten).not.toBe(shown.out);
     const bare = await fy('fx-lead', ['agenda', 'put', first, '--file', await file('c2.yaml', rewritten)]);
-    expect(bare.code).not.toBe(0);
+    expect(bare.code, bare.err).toBe(0);
     expect(bare.out + bare.err).toContain('--still-true');
+    const shownAgain = await fy('fx-lead', ['agenda', 'show', first, '--yaml']);
+    const rewrittenAgain = shownAgain.out.replace(
+      'The shop has only two woods left.',
+      'Only two woods are left in the shop.',
+    );
+    expect(rewrittenAgain).not.toBe(shownAgain.out);
     const put = await fy('fx-lead', [
       'agenda',
       'put',
       first,
       '--file',
-      await file('c3.yaml', rewritten),
+      await file('c3.yaml', rewrittenAgain),
       '--still-true',
       'options,recommendation',
     ]);

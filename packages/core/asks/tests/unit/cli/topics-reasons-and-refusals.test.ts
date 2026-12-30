@@ -86,10 +86,32 @@ describe('agenda add --same-as: the item and its join in one act', () => {
   });
 });
 
-describe('--new and --reason, on the two verbs that make an agenda or an item', () => {
+describe('--new and --reason on an item: nothing is refused for the way a flag is written', () => {
+  test('--new without a reason sends a new one with no reason', async () => {
+    const t = rig(ITEM_FILE);
+    expect(await t.verb('agenda add', [], { file: 'f.yaml', new: true })).toBe(0);
+    expect(t.calls[0]?.body).toMatchObject({ newItem: {} });
+    expect(t.calls[0]?.body).not.toHaveProperty('newItem.reason');
+  });
+
+  test('a reason without --new says it is a different question; a blank one says nothing', async () => {
+    const t = rig(ITEM_FILE);
+    expect(await t.verb('agenda add', [], { file: 'f.yaml', reason: '  because  ' })).toBe(0);
+    expect(t.calls[0]?.body).toMatchObject({ newItem: { reason: 'because' } });
+    expect(await t.verb('agenda add', [], { file: 'f.yaml', new: true, reason: '   ' })).toBe(0);
+    expect(t.calls[1]?.body).not.toHaveProperty('newItem.reason');
+  });
+
+  test('--new with a reason sends it, trimmed, as the newItem the daemon shows on the item', async () => {
+    const t = rig(ITEM_FILE);
+    expect(await t.verb('agenda add', [], { file: 'f.yaml', new: true, reason: '  a different release  ' })).toBe(0);
+    expect(t.calls[0]?.body).toMatchObject({ newItem: { reason: 'a different release' } });
+  });
+});
+
+describe('--new and --reason, on the verb that makes an agenda', () => {
   const CASES = [
     { verb: 'topic agenda new', args: [] as string[], file: AGENDA_FILE, what: 'agenda', route: 'POST /v1/agendas' },
-    { verb: 'agenda add', args: [], file: ITEM_FILE, what: 'question', route: 'POST /v1/agendas' },
   ];
   for (const { verb, args, file, what, route } of CASES) {
     test(`${verb}: --new without a reason is refused by name, and nothing is sent`, async () => {

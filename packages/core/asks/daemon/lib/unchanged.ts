@@ -93,6 +93,16 @@ export function stillTrueProblem(
   id = '<id>',
   sides?: { readonly stored: Compared; readonly written: Compared },
 ): string | undefined {
+  const advice = stillTrueAdvice(unchanged, claimed, changed, binary, id);
+  return stillTrueClaim(unchanged, claimed, sides) ?? (advice === undefined ? undefined : `Not written: ${advice}`);
+}
+
+/** A claim that is wrong: a name that is no field, or a field that did change. Broken input, so it is refused. */
+export function stillTrueClaim(
+  unchanged: readonly string[],
+  claimed: readonly string[],
+  sides?: { readonly stored: Compared; readonly written: Compared },
+): string | undefined {
   const known = new Set<string>([...COMPARED_FIELDS]);
   const listed = claimed.map(named);
   for (const name of listed) {
@@ -102,10 +112,22 @@ export function stillTrueProblem(
       return `${name} is not a field that can be named: ${COMPARED_FIELDS.join(', ')} or tab:<name>`;
     if (!unchanged.includes(name)) return notStill(name, sides);
   }
+  return undefined;
+}
+
+/** Fields that stand word for word and were not said to still hold: only advice, the write is made (the sentence names what to say next time). */
+export function stillTrueAdvice(
+  unchanged: readonly string[],
+  claimed: readonly string[],
+  changed: boolean,
+  binary = 'fy',
+  id = '<id>',
+): string | undefined {
+  const listed = claimed.map(named);
   if (!changed) return undefined;
   const missing = unchanged.filter(name => !listed.includes(name));
   if (missing.length === 0) return undefined;
-  return `Not written: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} word for word what ${missing.length === 1 ? 'it was' : 'they were'}. If still true, say so: \`${binary} agenda put ${id} --file f --still-true ${missing.join(',')}\`. If not, rewrite ${missing.length === 1 ? 'it' : 'them'}.`;
+  return `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} word for word what ${missing.length === 1 ? 'it was' : 'they were'}. If still true, say so: \`${binary} agenda put ${id} --file f --still-true ${missing.join(',')}\`. If not, rewrite ${missing.length === 1 ? 'it' : 'them'}.`;
 }
 
 /** A new round that asks a choice or a form again with the same question and the same options (Got it after Got it is fine). */
