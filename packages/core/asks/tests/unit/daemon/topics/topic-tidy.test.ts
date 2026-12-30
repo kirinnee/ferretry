@@ -306,6 +306,31 @@ describe('an open item of another ferret is not put away by a lead', () => {
     expect(await topics.closeTopic('zeus', topic.id, 'all of it is ours')).toEqual({ closed: true });
   });
 
+  test('the topic of a lead that ended: another lead of the project closes it with that lead’s own question open, a third ferret’s still refuses', async () => {
+    const left = await made('ghost');
+    await topics.createAgenda('asks', agenda(left.id), meta('ghost'));
+    tick += 1;
+    expect(await topics.closeTopic('nora', left.id, 'its lead has gone')).toEqual({ closed: true });
+    // A third ferret that ended with a living lead above it: that lead is asked.
+    const other = await made('ghost');
+    await topics.createAgenda('asks', agenda(other.id), meta('ghost2'));
+    tick += 1;
+    expect(await refusal(topics.closeTopic('nora', other.id, 'x'))).toContain(
+      'an open question of Ghost Two, who has ended',
+    );
+    expect(await refusal(topics.closeTopic('nora', other.id, 'x'))).toContain('ask Zeus, who is above it');
+    // One that ended with nobody above it refuses nobody: its item stays open with the owner.
+    const stranger = await made('ghost');
+    await topics.createAgenda('asks', agenda(stranger.id), meta('ghost3'));
+    tick += 1;
+    expect(await topics.closeTopic('nora', stranger.id, 'its asker has gone')).toEqual({ closed: true });
+    // A living third ferret is written to.
+    const third = await made('ghost');
+    await topics.createAgenda('asks', agenda(third.id), meta('mira'));
+    tick += 1;
+    expect(await refusal(topics.closeTopic('nora', third.id, 'x'))).toContain('write to Mira');
+  });
+
   test('a question that comes in the same moment turns a close and a delete into a refusal by name', async () => {
     for (const act of ['close', 'delete'] as const) {
       const topic = await made('zeus');

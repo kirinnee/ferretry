@@ -58,7 +58,8 @@ export async function deleteTopic(
       `${ref} holds a question the program waits on (a plan, a design or a watch): the answer comes first; fy topic close ${ref} puts the topic away and the question stays`,
       'invalid',
     );
-  const mine = ferret === undefined ? undefined : await refuseIfOthersQuestion(ctx, row.id, ferret);
+  const mine =
+    ferret === undefined ? undefined : await refuseIfOthersQuestion(ctx, row.id, ferret, row.from_ferret ?? undefined);
   const at = ctx.deps.clock.now();
   const name = ferret === undefined ? 'the owner' : ((await ctx.deps.nameOf?.(ferret)) ?? 'a ferret');
   const shutFact: ClosedFact = {
@@ -106,7 +107,7 @@ export async function deleteTopic(
     changes: [mark(row.id)],
   });
   if (!done.ok && done.error.kind === 'stale') {
-    if (ferret !== undefined) await refuseIfOthersQuestion(ctx, row.id, ferret);
+    if (ferret !== undefined) await refuseIfOthersQuestion(ctx, row.id, ferret, row.from_ferret ?? undefined);
     throw new AskRefusedError(`${ref} changed while it was deleted: read it again`, 'stale');
   }
   if (!unwrap(done).replayed) ctx.deps.publish.changed({ ask: idText(row.id) });

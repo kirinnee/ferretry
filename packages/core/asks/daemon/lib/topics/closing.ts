@@ -21,7 +21,7 @@ import type { Plan } from '../store/queries.ts';
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { mark, numberOf } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
-import { noOthersQuestionGuard, refuseIfOthersQuestion } from './other-questions.ts';
+import { noOthersQuestionGuard, refuseIfOthersQuestion, standing } from './other-questions.ts';
 import { tidyFact, writeTidy } from './tidy.ts';
 
 /** The fact. `by` is who closed it (the owner, or a lead ferret, named by `ferret`); `name` is how the sentences say so. */
@@ -177,9 +177,9 @@ async function mayTidyEnded(ctx: TopicsContext, by: string, lead: string, ref: s
   const whom = (await ctx.deps.nameOf?.(lead)) ?? 'the ferret that leads it';
   const owner = await ctx.deps.ferretFacts?.(lead);
   if (owner?.ended !== true) throw new AskForbiddenError(`${ref} belongs to another lead: write to ${whom}`);
-  const above = owner.parent === undefined ? undefined : await ctx.deps.ferretFacts?.(owner.parent);
-  if (owner.parent !== undefined && above?.ended !== true) {
-    const who = (await ctx.deps.nameOf?.(owner.parent)) ?? 'the lead above it';
+  const stands = await standing(ctx, lead);
+  if (stands.state === 'ended-led') {
+    const who = (await ctx.deps.nameOf?.(stands.above)) ?? 'the lead above it';
     throw new AskForbiddenError(`${ref} was led by ${whom}, who has ended: ask ${who}, who is above it`);
   }
   const mine = await ctx.deps.ferretFacts?.(by);
@@ -235,7 +235,8 @@ export async function closeTopic(
   const ferret = await mayTidy(ctx, by, row, 'Closing a topic', why);
   if (row.state !== 'open') return { closed: false };
   // Another ferret's open question is not ours to put away: read now for the sentence, and again INSIDE the commit (the guard below).
-  const mine = ferret === undefined ? undefined : await refuseIfOthersQuestion(ctx, row.id, ferret);
+  const mine =
+    ferret === undefined ? undefined : await refuseIfOthersQuestion(ctx, row.id, ferret, row.from_ferret ?? undefined);
   const at = ctx.deps.clock.now();
   const fact: ClosedFact = {
     v: row.version + 1,
@@ -277,7 +278,7 @@ export async function closeTopic(
   });
   if (!done.ok && done.error.kind === 'stale') {
     // A question of another ferret that came in the same moment: say so by name rather than "read it again".
-    if (ferret !== undefined) await refuseIfOthersQuestion(ctx, row.id, ferret);
+    if (ferret !== undefined) await refuseIfOthersQuestion(ctx, row.id, ferret, row.from_ferret ?? undefined);
     throw new AskRefusedError(`${ref} changed while it was closed: read it again`, 'stale');
   }
   if (!unwrap(done).replayed) {
