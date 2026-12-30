@@ -492,7 +492,7 @@ describe('what stands in the message box goes with the press of an act', () => {
   });
   it('a design takes them with its yes; its "Not now" has no place for them, so they follow as a message, once', async () => {
     const design = { kind: 'design', title: 'Approve the design: The work of F1' };
-    const page = await open(['F1'], [act('F1', design)], { wordsWith: ['approve', 'change'] });
+    const page = await open([], [act('F1', design)], { wordsWith: ['approve', 'change'] });
     const box = boxOf(page, WORDS);
     await click(page.root, '[data-answer="act:no"]');
     await settle();
