@@ -55,6 +55,11 @@ function itemOf(reply: Reply, calls: number): Record<string, unknown> {
     const content = [{ type: 'output_text', text: reply.say, annotations: [] }];
     return { type: 'message', id: `m-${n}`, role: 'assistant', status: 'completed', content };
   }
+  // A job is a command it leaves behind; the tools server it starts by itself.
+  if ('act' in reply) {
+    if (reply.act !== 'job') throw new Error(`the scripted Codex does not do "${reply.act}"`);
+    return itemOf({ run: reply.command, background: true }, calls);
+  }
   // Codex waits this long for a command before it answers that it still runs: the most it takes, unless the test leaves it behind.
   const words = { cmd: reply.run, yield_time_ms: reply.background === true ? 300 : 30_000 };
   return {
@@ -62,6 +67,23 @@ function itemOf(reply: Reply, calls: number): Record<string, unknown> {
     id: `fc-${n}`,
     call_id: `call-${n}`,
     name: 'exec_command',
+    arguments: JSON.stringify(words),
+  };
+}
+
+/** A command Codex answered "still running" for is waited for again, as its models do: the step is not over, and the test's script is not asked. */
+function waitAgain(items: readonly Item[], calls: number): Record<string, unknown> | undefined {
+  const last = items.at(-1);
+  if (last?.type !== 'function_call_output') return undefined;
+  const session = /Process running with session ID (\d+)/u.exec(JSON.stringify(last))?.[1];
+  if (session === undefined) return undefined;
+  const words = { session_id: Number(session), chars: '', yield_time_ms: 30_000 };
+  const n = String(calls);
+  return {
+    type: 'function_call',
+    id: `fc-${n}`,
+    call_id: `call-${n}`,
+    name: 'write_stdin',
     arguments: JSON.stringify(words),
   };
 }
@@ -100,9 +122,16 @@ const serveCodex = (model: ScriptedModel) => {
       const messages = items.filter(isUser).map(item => JSON.stringify(item));
       // Nothing of the sign-in is sent here; whose request it is stands in its first message, which names the ferret's own folder.
       const ferret = /([^\s"\\/]+)\/turns\/turn-001\.md/u.exec(messages.join('\n'))?.[1] ?? '';
-      const reply = await model.answer(messages, called, '', ferret);
       calls += 1;
-      const item = itemOf(reply, calls);
+      const again = waitAgain(items, calls);
+      const reply = again === undefined ? await model.answer(messages, called, '', ferret) : undefined;
+      // What the maker answers when the login is full: Codex ends the turn on it and writes the limit into its rollout.
+      if (reply !== undefined && 'act' in reply && reply.act === 'limit')
+        return Response.json(
+          { error: { type: 'usage_limit_reached', message: 'made up', plan_type: 'pro', resets_at: reply.resetsAt } },
+          { status: 429, headers: limitHeaders(reply.limits) },
+        );
+      const item = again ?? itemOf(reply as Reply, calls);
       const response = { id: `r-${String(calls)}`, object: 'response', created_at: 1, model: 'fake-model' };
       const usage = { input_tokens: 10, output_tokens: 1, total_tokens: 11 };
       const events = [
@@ -111,7 +140,7 @@ const serveCodex = (model: ScriptedModel) => {
         { type: 'response.completed', response: { ...response, status: 'completed', output: [item], usage } },
       ];
       return new Response(events.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''), {
-        headers: { 'content-type': 'text/event-stream', ...limitHeaders(reply.limits) },
+        headers: { 'content-type': 'text/event-stream', ...limitHeaders(reply?.limits) },
       });
     },
   });

@@ -132,9 +132,11 @@ export class OverWorld {
 
   /** A daemon with limits off (as the owner does it at the machine, so no systemd scope is asked for) and `harness` imported. */
   static async start(harness: string, model: ScriptedModel, options: FreshDaemonOptions): Promise<OverWorld> {
+    const { daemonNamed } = options;
+    const runtime = daemonNamed === undefined ? process.execPath : `$(dirname "$0")/${daemonNamed}`;
     const daemon = await startFreshDaemon({
       ...options,
-      clientBesideDaemon: `#!/bin/sh\nexec "${process.execPath}" "${FY}" "$@"\n`,
+      clientBesideDaemon: `#!/bin/sh\nexec "${runtime}" "${FY}" "$@"\n`,
     });
     try {
       const settled = Bun.sleep(16_000);
