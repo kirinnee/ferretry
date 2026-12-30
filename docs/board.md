@@ -512,7 +512,7 @@ it became true: every look at GitHub hands over the whole truth again (`PullNoti
   closed comes back only when a line joins it. The owner reads other words than the ferret (`ownerLine`): the pull request as a link and the task by its title, no id and no command.
 - **At most six messages an hour** go to one ferret, all its notices in each. What is held back is open, its time has not begun, and it goes with the next free place.
 - **What was true before this machine began to look** is listed and told to nobody, so an update wakes no ferret about old tasks.
-- **Written first, then said.** The telling is in the file, with the id of its message, before the message goes out. A stop in between is repaired by the next beat (every 20 seconds): the same id is one message, and one that nobody has a record of is sent again.
+- **Written first, then said.** The telling is in the file, with the id of its message, before the message goes out. A stop in between is repaired by the next beat (every 20 seconds): the same id is one message, and one that nobody has a record of is sent again. The messages go out beside each other: a ferret that has to be started for its own holds up nobody else.
 - **A damaged file** is never written over: the notices are then held in memory alone, with new numbers from 100,000 on, and are told as before.
 
 ### A done while the task waits for a slot

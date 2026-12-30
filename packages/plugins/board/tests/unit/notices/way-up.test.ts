@@ -217,11 +217,14 @@ describe('with a Warden there', () => {
     expect(world.said).toHaveLength(1);
     expect(await notices.way.due()).toEqual([{ n: 1, ferret: 'lead', next: 'again' }] as never);
     await notices.way.go([{ n: 1, next: 'lead' }]);
+    await notices.settled();
     expect(world.said.map(each => each.to)).toEqual(['lead', 'boss']);
     await notices.way.go([{ n: 1, next: 'lead' }]);
+    await notices.settled();
     expect(world.said).toHaveLength(2);
     await watched(12);
     await notices.way.go([{ n: 1, next: 'again' }]);
+    await notices.settled();
     expect(await notices.way.left()).toMatchObject([{ n: 1 }]);
     expect(world.items).toEqual([]);
   });
@@ -243,6 +246,7 @@ describe('with a Warden there', () => {
       { n: 1, next: 'lead' },
       { n: 9, next: 'lead' },
     ]);
+    await notices.settled();
     expect(await notices.way.left()).toHaveLength(1);
   });
 });

@@ -33,6 +33,8 @@ export const noticesWorld = (
     /** The next messages are written and never sent: the daemon stopped in between. */
     isKilled: false,
     said: [] as NoticeSaid[],
+    /** A message to one of these is on its way until its promise ends. */
+    slow: new Map<string, Promise<void>>(),
     fates: new Map<string, NoticeFate>(),
     ids: 0,
     /** What each ferret does; one that is not named has rested since the start. */
@@ -73,6 +75,7 @@ export const noticesWorld = (
       canSend: () => !world.isOff,
       send: async (to, text, sendId, task) => {
         if (world.isKilled) throw new Error('killed');
+        await world.slow.get(to);
         if (world.stopped.has(to)) return 'stopped';
         if (!world.fates.has(sendId)) world.said.push({ to, text, sendId, task });
         world.fates.set(
@@ -113,6 +116,8 @@ export const noticesWorld = (
       for (let beats = minutes * 3; beats > 0; beats -= 1) {
         world.ms += 20_000;
         await notices.beat();
+        // A ferret that takes its time is waited for by nobody.
+        if (world.slow.size === 0) await notices.settled();
       }
     },
   };
