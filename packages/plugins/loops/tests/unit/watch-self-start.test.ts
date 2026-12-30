@@ -79,12 +79,18 @@ describe('a ferret starts its own watch without a yes, under the rules', () => {
     expect(await standing(r, 'F1')).toEqual({ approved: false, by: null });
   });
 
-  test('no end, or an end past 30 days, asks; 30 days exactly begins', async () => {
+  test('no end takes one of 30 days and begins; what a person starts keeps none', async () => {
     const r = await rig();
-    await r.service.start(FERRET, 'q1', 'F1', { spec: spec() });
+    const started = await r.service.start(FERRET, 'q1', 'F1', { spec: spec() });
+    expect(started.spec.window).toEqual({ until: until(30) as never });
+    expect(await standing(r, 'F1')).toEqual({ approved: true, by: 'self' });
+    expect((await r.service.start(OWNER, 'q2', 'F2', { spec: spec() })).spec.window).toBe('forever');
+  });
+
+  test('an end past 30 days asks; 30 days exactly begins', async () => {
+    const r = await rig();
     await r.service.start(FERRET, 'q2', 'F2', { spec: within(31) });
     await r.service.start(FERRET, 'q3', 'F3', { spec: within(30) });
-    expect(await standing(r, 'F1')).toEqual({ approved: false, by: null });
     expect(await standing(r, 'F2')).toEqual({ approved: false, by: null });
     expect(await standing(r, 'F3')).toEqual({ approved: true, by: 'self' });
   });

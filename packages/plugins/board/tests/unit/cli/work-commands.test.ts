@@ -331,6 +331,12 @@ describe('WorkController.triage', () => {
     };
     const tiny = await said('work');
     should(tiny).containEql('&F7 triaged — a tiny Watch, at work. Start it with `fy watch start F7 ');
+    // The command starts as it stands: an end within 30 days, and somebody it wakes. No word of a yes.
+    const until = /--until (\S+) --wake <ferret>`/u.exec(tiny)?.[1] ?? '';
+    const days = (Date.parse(until) - Date.now()) / 86_400_000;
+    should(days).be.within(29.9, 30);
+    should(tiny).not.match(/\byes\b/u);
+    should(tiny).containEql('NOT WATCHING YET; then nothing is looked at, so never say that you watch');
     should(tiny).containEql('never mark it done before');
     should(tiny).not.containEql('task stage F7 done');
     should(await said('triage')).match(/next: spec[\s\S]+\nStart it with `fy watch start F7 /u);
