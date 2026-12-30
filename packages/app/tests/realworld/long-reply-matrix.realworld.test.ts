@@ -418,6 +418,8 @@ for (const name of [
           `MATRIX ${name} AT +${mark / 1000}s (look at +${near.at - pressed}ms): sends=${near.sends} queue=${near.queue} typed.log lines=${near.typed}`,
         );
       }
+      console.log(`MATRIX ${name} TYPED.LOG: ${JSON.stringify((await typedLines()).map(line => line.slice(0, 90)))}`);
+      console.log(`MATRIX ${name} QUEUED FILES: ${JSON.stringify(await queuedFiles())}`);
       const seen = log.filter(sample => sample.t >= pressed).flatMap(sample => sample.rows.filter(mine));
       const lastRows = log.at(-1)?.rows.filter(mine) ?? [];
       console.log(`MATRIX ${name} RESULT: row drawn ${seen.length > 0}, still drawn at the end ${lastRows.length > 0}`);
