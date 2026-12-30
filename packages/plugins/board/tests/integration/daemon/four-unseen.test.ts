@@ -119,12 +119,12 @@ describe('a lead moves its task, whatever is missing', () => {
     const w = await world({ stage: 'spec', spec: plan });
     const done = await w.move('done');
     expect(done.status).toBe(200);
-    expect(done.body).toContain('Moved without the owner’s yes to its plan');
+    expect(done.body).toContain('Moved without a yes to its plan');
     const task = await w.store.get(w.id as never);
     expect(task?.work.stage).toBe('done');
     expect(task?.work.spec?.approved).toBeUndefined();
     expect(targetEvents(task as Task).approved).toBe(false);
-    expect(await story(w)).toContain('moved without the owner’s yes to its plan');
+    expect(await story(w)).toContain('moved without a yes to its plan');
     await w.host.stop();
   });
 
@@ -172,7 +172,7 @@ describe('a lead moves its task, whatever is missing', () => {
       headers: as('ferret:f1'),
     });
     expect(moved.status).toBe(200);
-    for (const word of ['a triage', 'a reason', 'a plan the owner said yes to']) expect(moved.body).toContain(word);
+    for (const word of ['a triage', 'a reason', 'a plan with a yes']) expect(moved.body).toContain(word);
     expect(await w.stage()).toBe('done');
     await w.host.stop();
   });

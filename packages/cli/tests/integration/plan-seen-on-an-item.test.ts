@@ -95,7 +95,8 @@ it('no row until an item names the task; then one row, the ferret’s own; its c
   const id = await planned('Garden bench');
   expect(await list()).toEqual([]);
   const { agenda, state } = await spec(id);
-  expect([state, agenda]).toEqual(['waiting-owner', expect.stringMatching(/^A\d+$/u)]);
+  // Its lead decides who says yes, and the owner may press all the same.
+  expect([state, agenda]).toEqual(['waiting-lead', expect.stringMatching(/^A\d+$/u)]);
   expect(await json(`/v1/agendas/${String(agenda)}`)).toMatchObject({ onItemOnly: true });
 
   expect((await show('Garden bench', id)).code).toBe(0);
@@ -109,6 +110,24 @@ it('no row until an item names the task; then one row, the ferret’s own; its c
   expect((await spec(id)).agenda).toBe(agenda);
 });
 
+it('its lead says yes itself: work starts, no question is left and the owner was asked nothing', async () => {
+  const id = await planned('Bean poles');
+  const yes = await daemon.fy('f1', ['task', 'approve', id, '--note', 'Wren read it: it is small and right.']);
+  expect(yes.code === 0 ? 'ok' : yes.out + yes.err).toBe('ok');
+  expect(await spec(id)).toMatchObject({ state: 'approved' });
+  expect(await list()).toEqual([]);
+  expect((await daemon.fy('f1', ['task', 'show', id])).out).toContain('Wren read it: it is small and right.');
+});
+
+it('one about money is the owner’s: its lead is refused, and reads whom to ask', async () => {
+  const id = await planned('Charge the guests for the garden');
+  expect((await spec(id)).state).toBe('waiting-owner');
+  const refused = await daemon.fy('f1', ['task', 'approve', id]);
+  expect(refused.code).not.toBe(0);
+  expect(refused.out + refused.err).toContain('only the owner approves');
+  expect((await spec(id)).state).toBe('waiting-owner');
+});
+
 it('the owner approves it on the task’s page while no item shows it: the plan has the yes, and no question is left', async () => {
   const id = await planned('Rain barrel');
   expect(await list()).toEqual([]);
@@ -118,15 +137,16 @@ it('the owner approves it on the task’s page while no item shows it: the plan 
   expect(await list()).toEqual([]);
 });
 
-it('the answer of the command that writes a plan says whether the owner sees it now, and what puts it up', async () => {
+it('the answer of the command that writes a plan says who says yes, whether the owner sees it now, and what puts it up', async () => {
   const id = await planned('Rose arch');
   const hidden = (await steps(daemon).plan(id)).out;
-  expect(hidden).toContain(`The owner does NOT see it yet: no open item of yours names &${id}.`);
+  expect(hidden).toContain(`You decide who says yes: say yes yourself (fy task approve ${id})`);
+  expect(hidden).toContain("Is the choice really the owner's? Then show it to them:");
   expect(hidden).toContain(`links: {tasks: [${id}]}`);
   expect(hidden).toContain('fy agenda put <id> --file f');
   expect((await show('Rose arch', id)).code).toBe(0);
   const item = await itemOf('Rose arch');
-  expect((await steps(daemon).plan(id)).out).toContain(`The owner sees it now, with Approve, on the item ^${item}`);
+  expect((await steps(daemon).plan(id)).out).toContain(`The owner sees it, with Approve, on the item ^${item}`);
 });
 
 it('an item that shows the plan and asks "Build it?" too: one Approve is all, and the item goes back to its ferret', async () => {
@@ -184,7 +204,7 @@ it('its ferret has ended and another one took the task over: the plan leaves the
   const said = await show('Rakes and spades', id, 'f2');
   expect(said.code === 0 ? 'ok' : said.out + said.err).toBe('ok');
   expect(await hungOn(await itemOf('Rakes and spades'))).toEqual([id]);
-  expect((await spec(id)).state).toBe('waiting-owner');
+  expect((await spec(id)).state).toBe('waiting-lead');
 });
 
 it('a helper has the task and the owner talks to its lead: the item of the lead shows the plan', async () => {

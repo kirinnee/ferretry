@@ -51,6 +51,7 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
     task: boardTask({ id: 'F3' as TaskId, owner: 'f1', ...task }) as Task | undefined,
     now: at(11),
     end: 'waiting' as RoadEnd,
+    whose: { yes: 'owner' } as { readonly yes: 'owner' | 'lead'; readonly changed?: true },
   };
   const looks: RoadWord[][] = [];
   const left: string[] = [];
@@ -61,6 +62,7 @@ const world = (asked: readonly YesQuestion[], lead: LeadStands | undefined = res
       open: async () => held.questions,
       ledBy: async () => held.moved,
     },
+    whose: async () => held.whose,
     get: async () => held.task,
     lead: async () => lead,
     road: async words => {
@@ -188,6 +190,54 @@ describe('the road for a plan nobody shows', () => {
       `not-shown.A12.${String(ASKED)}`,
       `not-shown.A13.${String(ASKED)}`,
     ]);
+  });
+
+  test('a yes that is its lead’s to give: one word that is only to be read, the same whatever its item does, and nothing left for the owner', async () => {
+    const w = world([QUESTION]);
+    w.held.whose = { yes: 'lead' };
+    await w.rule.look();
+    const [word] = w.looks[0] ?? [];
+    expect(word).toMatchObject({ key: 'not-shown:whose-yes:A12', since: '2026-11-06T09:00:00.000Z', ferret: 'f1', onlyToRead: true });
+    expect(word?.startsNobody).toBeUndefined();
+    expect(word?.line).toContain('(version 2) has no yes yet. You decide who says yes: say yes yourself (fy task approve F3)');
+    expect(await word?.leadLine('Nova')).toStartWith(
+      'Nova wrote it, and you lead Nova. The spec of &F3 (version 2) has no yes yet. You decide who says yes:',
+    );
+    expect(await word?.settled()).toBe(false);
+    await word?.leave();
+    expect(w.left).toEqual([]);
+    w.held.questions = [{ ...QUESTION, stands: 'seen' }];
+    await w.rule.look();
+    expect(w.looks).toHaveLength(1);
+    w.held.questions = [QUESTION];
+    w.held.now = at(60);
+    await w.rule.look();
+    expect(w.looks.at(-1)?.[0]).toMatchObject({ key: 'not-shown:whose-yes:A12' });
+    // One of long ago starts nobody.
+    w.held.now = at(61 + 15);
+    await w.rule.look();
+    expect(w.looks.at(-1)?.[0]?.startsNobody).toBe(true);
+    w.held.questions = [];
+    expect(await word?.settled()).toBe(true);
+  });
+
+  test('one that was the owner’s until now: its lead hears it, also while the item stands', async () => {
+    const w = world([{ ...QUESTION, stands: 'seen' }], WORKING);
+    w.held.whose = { yes: 'lead', changed: true };
+    w.held.now = at(1);
+    await w.rule.look();
+    expect(w.looks[0]?.[0]?.line).toMatch(
+      /You decide who says yes: .* It stands on your item as well: the owner can still press there\.$/u,
+    );
+    // Asked again until the road has said it: one that fails is not lost, and the road says it once.
+    w.held.whose = { yes: 'lead' };
+    await w.rule.look();
+    expect(w.looks.map(each => each[0]?.key)).toEqual(['not-shown:whose-yes:A12', 'not-shown:whose-yes:A12']);
+    w.held.questions = [];
+    await w.rule.look();
+    w.held.questions = [{ ...QUESTION, stands: 'seen' }];
+    await w.rule.look();
+    expect(w.looks).toHaveLength(2);
   });
 
   test('two looks at once say one word', async () => {
