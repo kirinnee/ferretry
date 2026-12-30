@@ -1196,9 +1196,16 @@ const PullTimesSchema = z.strictObject({
   hangsAfter: PositiveIntegerSchema.default(60),
   /** No check at all, where others in the repository have them. */
   noChecksAfter: PositiveIntegerSchema.default(15),
+  /** How long a ferret at rest may leave a notice untaken before it goes one step further. */
+  takeWithin: PositiveIntegerSchema.default(10),
 });
 export type PullTimes = z.infer<typeof PullTimesSchema>;
-export const DEFAULT_PULL_TIMES: PullTimes = { greenAfter: 10, hangsAfter: 60, noChecksAfter: 15 };
+export const DEFAULT_PULL_TIMES: PullTimes = {
+  greenAfter: 10,
+  hangsAfter: 60,
+  noChecksAfter: 15,
+  takeWithin: 10,
+};
 
 /** `config/board.yaml`: the GitHub watch, and the Work limits (`work-config.ts`: raising one is held for the owner). */
 export const BoardConfigSchema = z.strictObject({

@@ -135,7 +135,7 @@ describe('board manifest', () => {
     const audit = manifest.actions.routes.find(route => route.key === 'POST /v1/board/triage')?.audit;
     expect(audit !== undefined && 'record' in audit && String(audit.record)).toBe('task.acted');
   });
-  test('state files are the cards database, the boards, since when they are on by default, the sweep, the lines for stopped ferrets and for leads, the answers cursor, the review marks, the loop answers, the watch, the look at the pull requests, the planning skill and the designs, all format 1', () => {
+  test('state files are the cards database, the boards, since when they are on by default, the sweep, the lines for stopped ferrets and for leads, the notices about pull requests, the answers cursor, the review marks, the loop answers, the watch, the look at the pull requests, the planning skill and the designs, all format 1', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([
       ['board.sqlite', 1],
       ['boards/*.json', 1],
@@ -143,6 +143,7 @@ describe('board manifest', () => {
       ['sweep.json', 1],
       ['held-lines.json', 1],
       ['lead-news.json', 1],
+      ['pull-notices.json', 1],
       ['answers.json', 1],
       ['reviews.json', 1],
       ['loops.json', 1],
