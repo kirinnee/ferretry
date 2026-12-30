@@ -7,7 +7,7 @@ import type { Instant } from '@ferretry/std';
 import type { AskId, OwnerAction } from '../../../../contract/v2/index.ts';
 import { ferretsOfAsk, isProgramsItem } from '../../../../contract/v2/index.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
-import { itemsToTheirFerrets, type WhoseItemDeps } from '../../../../daemon/lib/topics/whose-item.ts';
+import { itemsToTheirFerrets, type WhoseItemDeps, toItsChat } from '../../../../daemon/lib/topics/whose-item.ts';
 import { onBoard } from '../../../../daemon/lib/routes/visibility.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
@@ -142,6 +142,40 @@ test('an item an older build raised gets its ferret once: the same item, the sam
   expect(await version()).toBe(second);
   await rig.restart();
   expect(await listOf(WREN)).toEqual([id]);
+});
+
+test('a question about a task stands in the chat of its ferret at the raise, and stays about its task', async () => {
+  const raised = async (n: number) =>
+    await rig.service().raise(
+      'loops',
+      {
+        kind: 'reply',
+        title: 'Approve a watch',
+        why: 'It is for a task.',
+        about: { kind: 'task', ref: `F${String(n)}` },
+        raisedBy: 'daemon',
+      } as never,
+      { requestId: crypto.randomUUID(), raiseKey: `loops.watch:F${String(n)}:ab12` },
+    );
+  const told: string[] = [];
+  const deps: WhoseItemDeps = {
+    store: rig.store(),
+    publish: { changed: ({ ask: id }) => void told.push(id) },
+    ferretsOf: async task => (task === 'F1' ? [WREN] : []),
+    sessions: { has: async ferret => ferret === WREN },
+  };
+  const id = await raised(1);
+  await toItsChat(deps, id);
+  // The same question raised again writes nothing.
+  await toItsChat(deps, id);
+  const [shown] = (await rig.service().find('agenda', { in: 'me' })).rows;
+  expect(shown).toMatchObject({ id, chat: WREN, about: { kind: 'task', ref: 'F1' }, request: 'own' });
+  expect(told).toEqual([id]);
+  // Nobody leads it yet: nothing is written, and the next look finds it.
+  const nobodys = await raised(2);
+  await toItsChat(deps, nobodys);
+  expect(told).toEqual([id]);
+  expect((await step({ leads: { F1: WREN, F2: LEAD } })).told).toEqual([nobodys]);
 });
 
 test('a look at a hundred items that stand right writes nothing; one with no ferret comes before them all', async () => {

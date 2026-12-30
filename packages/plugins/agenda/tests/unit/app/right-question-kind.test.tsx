@@ -161,6 +161,40 @@ describe('which questions the kind lists', () => {
     expect((await kind.list()).map(card => card.ask).sort()).toEqual(['A11', 'A12']);
   });
 
+  it('lists a watch that waits for a yes, drawn by its own plugin, and no other question of that plugin', async () => {
+    const watch = row(21, {
+      raiser: 'loops',
+      request: 'own',
+      title: 'Approve a watch: The oak stands',
+      about: { kind: 'task', ref: 'F12' },
+      chat: 'ferret-1',
+    });
+    const stopped = row(22, { raiser: 'loops', title: 'A task stopped', about: { kind: 'task', ref: 'F12' } });
+    WHOLE.A21 = {
+      ...watch,
+      why: 'It runs on this machine.',
+      context: 'It is for the task “The oak stands”.',
+      version: 3,
+      raiseKey: 'loops.watch:F12:ab12',
+    };
+    const { client, calls } = scripted([watch, stopped]);
+    const [card, ...more] = await rightQuestionKind('made-up', client as never, fleetIn({})).list();
+    expect(more).toEqual([]);
+    // It stands whole in the chat of the ferret that leads the task, though it is about the task.
+    expect(card).toMatchObject({ ask: 'A21', anywhere: true, from: 'ferret-1', version: '3', pending: true });
+    expect(calls.some(call => call.includes('/:child'))).toBe(false);
+    // No answer of the Agenda's stands on it: its door can neither approve nor stop a watch.
+    mounted = await mount(
+      <>{card?.render({ onDone: () => undefined, onRefresh: () => undefined, surface: 'item' })}</>,
+    );
+    expect(mounted.container.querySelector('[data-watch-request-for]')?.textContent).toBe(
+      'It is for the task “The oak stands”.',
+    );
+    expect(mounted.container.querySelector('button')).toBeNull();
+    const elsewhere = await rightQuestionKind('made-up', client as never, fleetIn({}), false).list();
+    expect(elsewhere[0]?.notHere).toBe(true);
+  });
+
   it('lists nothing while no such question waits', async () => {
     const kind = rightQuestionKind('made-up', scripted([SIGNED_OUT, COPIED]).client as never, fleetIn({}));
     expect(await kind.list()).toEqual([]);
