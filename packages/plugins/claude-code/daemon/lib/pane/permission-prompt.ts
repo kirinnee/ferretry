@@ -15,6 +15,7 @@ import {
   readToolUse,
   SEVERAL_LINES,
 } from '@ferretry/core-ferrets/contract';
+import { withEmptyBox } from '@ferretry/std/claude-box';
 import type {
   PermissionAction,
   PermissionOption,
@@ -509,7 +510,8 @@ function codexSubject(
  * changed on screen — another command, another file, other choices — is a different id.
  */
 export function parsePermissionPrompt(pane: string): PermissionRequest | undefined {
-  const lines = pane.replaceAll('\r\n', '\n').trimEnd().split('\n');
+  // What stands in the message box is the person's, whatever it lists.
+  const lines = withEmptyBox(pane.replaceAll('\r\n', '\n').trimEnd().split('\n'));
   const rows = choiceRows(lines, Math.max(0, lines.length - OPTION_WINDOW_LINES));
   if (rows === undefined) return undefined;
   const first = (rows[0] as Row).index;

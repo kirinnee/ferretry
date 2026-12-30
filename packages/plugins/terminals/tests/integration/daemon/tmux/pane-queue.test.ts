@@ -191,6 +191,21 @@ describe('tmux pane queue', () => {
     should(pane.keysSent()).deepEqual(['Enter']);
   });
 
+  it('should send a message that begins with a number, typed into Claude’s own box', async () => {
+    // Arrange
+    const pane = new BusyPane(true);
+    pane.menuBelow = ['  ⏵⏵ bypass permissions on (shift+tab to cycle)'];
+    const { subject } = queue(pane);
+
+    // Act
+    const outcome = await subject.queue(SESSION, '1. Elm, 2. Pear');
+
+    // Assert
+    should(outcome).equal('held');
+    should(pane.keysSent()).deepEqual(['Enter']);
+    should(pane.pending).equal('1. Elm, 2. Pear');
+  });
+
   it('should press nothing when a person typed beside the message after it landed (B144)', async () => {
     const pane = new BusyPane(true);
     pane.joinsAfterLooks = { looks: 1, text: ' and my draft' };
