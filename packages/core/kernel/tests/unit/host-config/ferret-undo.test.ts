@@ -236,6 +236,57 @@ describe('what can blind the app goes back by itself, by the daemon', () => {
     w.stop();
   });
 
+  test('the security log is told of the return by itself: the ask, the file, the outcome, never a value', async () => {
+    const w = await settings();
+    await w.set(LOOK);
+    await say(w, 'yes');
+    const ask = (await card(w)).id;
+    expect(w.returned).toEqual([]);
+    await w.advance(UNDO_WINDOW_MS + 1);
+    expect(w.returned).toEqual([{ ask, names: ['layout.yaml'], outcome: 'returned' }]);
+    expect(JSON.stringify(w.returned)).not.toMatch(/night|my own|how it looks/u);
+    w.stop();
+  });
+
+  test('a return that could not be made is told too, and the file that stayed is named', async () => {
+    const w = await settings();
+    await w.set(LOOK);
+    await say(w, 'yes');
+    const ask = (await card(w)).id;
+    await w.save('layout.yaml', '# my hand\ntheme: dusk\n');
+    await w.advance(UNDO_WINDOW_MS + 1);
+    expect(w.returned).toEqual([{ ask, names: ['layout.yaml'], outcome: 'stayed', stayed: ['layout.yaml'] }]);
+    w.stop();
+  });
+
+  test('Keep, a harmless setting and a press leave nothing to tell by itself', async () => {
+    const w = await settings();
+    await w.set(LOOK);
+    await say(w, 'yes');
+    await press(w, 'keep');
+    await w.advance(60_000);
+    const h = await settings();
+    await h.set(RAISE);
+    await say(h, 'yes');
+    await h.advance(UNDO_WINDOW_MS + 1);
+    expect([w.returned, h.returned]).toEqual([[], []]);
+    w.stop();
+    h.stop();
+  });
+
+  test('a daemon started again after the seconds tells the security log of the return it makes then', async () => {
+    const w = await settings();
+    await w.set(LOOK);
+    await say(w, 'yes');
+    const ask = (await card(w)).id;
+    const t0 = w.state.nowMs;
+    w.stop();
+    const late = await restarted(w, t0 + 60_000);
+    await tick();
+    expect(late.returned).toEqual([{ ask, names: ['layout.yaml'], outcome: 'returned' }]);
+    late.stop();
+  });
+
   test('Keep ends the time: the look stays', async () => {
     const w = await settings();
     await w.set(LOOK);

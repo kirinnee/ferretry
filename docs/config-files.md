@@ -615,8 +615,8 @@ A press puts every file touched back as it was, text for text.
   as an act with no caller, also when the page is closed or dead, and a daemon that was stopped at that moment does it when it starts.
   It is made only when the way back narrows: the writer is not told it may loosen, so one that would loosen, or a file that changed,
   is not touched and the ask says so (such a change shows "this will not go back by itself" from the start).
-  **Declared gap:** the return by itself leaves one line in the daemon's own log (the titles, never text) and **no record in the
-  audit log**, which writes only for routes; an Undo that is pressed is recorded as `ferret-ask-undo`.
+  The return by itself, a press of **Undo** and a press of **Keep** each leave a line in the Security log ([audit.md](audit.md)), the
+  ask's id and the titles only, never text; the daemon also says it in its own log.
 - **Plugins are honest:** only `plugins.yaml` goes back. A switch takes hold at the next restart, so while none happened a put back
   means nothing ever ran differently; once the plugin runs so, the words say that going back takes a restart too, which is the person's.
   What a change already did (a limit that let ferrets spend, a run that started, what Tidy cleared) is not undone: the words say so.

@@ -8,7 +8,7 @@
  *   changed since is never written, and the words say so), and a way back that LOOSENS takes the passkey, bound to this very press and said before it.
  * - WHAT CAN BLIND THE APP goes back by itself ({@link BLINDING}): a daemon act with no caller, at the deadline, unless the person pressed Keep. It is made
  *   only when the way back narrows or gives no right: the writer is not told it may loosen, so one that would loosen touches nothing and says so. A
- *   page that is closed or dead changes nothing about it. The one line it leaves is in the daemon's log, titles only: it is not in the audit log.
+ *   page that is closed or dead changes nothing about it. It leaves a line in the daemon's log and one in the security log (`Admission.configReturned`, `fleet.configured`, `ferret-ask-return`), the ask's id and titles only.
  * - A before-text that looks like a secret, or is too large, is not kept and no Undo is offered. Nothing here reads a secret value.
  * - HONEST ABOUT PLUGINS: only `plugins.yaml` goes back. A switch takes hold at the next restart, so while none happened a put back means nothing ever
  *   ran differently; once one happened, the words say the put back takes a restart too.
@@ -228,6 +228,17 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
           : `a change of ${titles} could not be put back by itself`,
       );
       sources.ended(id, says);
+      // The security log gets its line as for any other change: the ask's id and titles, never a value. A throw changes nothing.
+      try {
+        sources.admission()?.configReturned?.({
+          ask: id,
+          names: auto.map(file => file.path),
+          outcome: left.length === 0 ? 'returned' : 'stayed',
+          ...(left.length === 0 ? {} : { stayed: left }),
+        });
+      } catch {
+        sources.log.warn('the return of a change could not be told to the security log');
+      }
     }
     sources.changed();
   };
@@ -338,7 +349,7 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
         endTimer(entry.id);
         await save(state.entries.filter(each => each.id !== entry.id));
         sources.changed();
-        return jsonResponse({ outcome: 'kept', restartNeeded: false, says: 'Kept as it is.' });
+        return jsonResponse({ outcome: 'kept', restartNeeded: false, says: 'Kept as it is.', names: entry.names });
       }
       // Nothing is written unless every file is still the version the yes wrote: a file changed by hand since is the person's.
       const moved: string[] = [];
@@ -402,6 +413,7 @@ export function ferretUndo(sources: FerretUndoSources): FerretUndo {
       return jsonResponse({
         outcome: 'undone',
         restartNeeded: restart,
+        names: entry.names,
         says: restart
           ? `Put back in plugins.yaml. ${listOf(entry.names)} ${entry.to === 'on' ? 'keeps running' : 'stays off'} until the next restart of the machine, which is yours.`
           : `Put back: ${listOf(entry.names)} as before.`,

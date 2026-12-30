@@ -1,5 +1,10 @@
 /** The world both kinds of a ferret's ask are tested in: the real config writer on a disk in memory, and an Asks that keeps what it is told. */
-import type { Admission, ConfigAccessJudgement, ConfigAccessVerdict } from '../../../contract/bound.ts';
+import type {
+  Admission,
+  ConfigAccessJudgement,
+  ConfigAccessVerdict,
+  ConfigReturnNote,
+} from '../../../contract/bound.ts';
 import { ApiError } from '../../../contract/http.ts';
 import type { FerretId } from '../../../contract/ids.ts';
 import type { ConfigAskInput, FerretAskView } from '../../../contract/ferret-ask.ts';
@@ -99,6 +104,8 @@ export async function world(options: Options = {}) {
   const judged: string[] = [];
   const raised: HeldRequestInput[] = [];
   const ended: string[] = [];
+  /** What the security log was told when the daemon put a change back by itself. */
+  const returned: ConfigReturnNote[] = [];
   /** How each item was closed: the yes, the no, or by itself. */
   const closed: string[] = [];
   const subjects: string[] = [];
@@ -146,6 +153,9 @@ export async function world(options: Options = {}) {
         judgeConfigAccess: (input: ConfigAccessJudgement) => {
           judged.push(input.act);
           return (options.judge ?? (() => ({ allowed: true, mayLoosen: true })))(input);
+        },
+        configReturned: (note: ConfigReturnNote) => {
+          returned.push(note);
         },
         openConfigSetAct: ({ subject }: { subject: string }) => {
           subjects.push(subject);
@@ -195,6 +205,7 @@ export async function world(options: Options = {}) {
     files,
     running,
     judged,
+    returned,
     raised,
     ended,
     closed,
