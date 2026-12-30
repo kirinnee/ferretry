@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sendIdOfQueuedName } from '@ferretry/core-ferrets/contract';
 import { QueueAuthorSchema } from '@ferretry/core-mailbox/contract';
 import { withoutCarriedNotes } from './carried-note.ts';
 
@@ -84,7 +85,12 @@ export function parseHandoffPointer(text: string): HandoffPointer | null {
   const queuedPath = between(trimmed, QUEUED_POINTER_HEAD, QUEUED_POINTER_TAIL);
   const queued = queuedPath === null ? null : QUEUED_FILE.exec(queuedPath);
   if (queuedPath !== null && queued !== null)
-    return { kind: 'queued', name: queued[1] as string, sendId: queued[2] as string, path: queuedPath };
+    return {
+      kind: 'queued',
+      name: queued[1] as string,
+      sendId: sendIdOfQueuedName(queued[2] as string),
+      path: queuedPath,
+    };
   return null;
 }
 

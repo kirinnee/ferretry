@@ -17,7 +17,7 @@ import type {
   StartFailure,
   TranscriptEntry,
 } from '@ferretry/core-ferrets/contract';
-import { PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
+import { PERSON_ORIGIN, queuedMessageName } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { RouteHandler, StatePort } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -31,7 +31,12 @@ import daemon from '../../../daemon/index.ts';
 import { StateSendLedger } from '../../../daemon/delivery/adapters/index.ts';
 import { StateQueueStore } from '../../../daemon/queue/adapters/index.ts';
 import { askDeliveryOf } from '../../../daemon/delivery/adapters/ask-delivery.ts';
-import { AGENDA_NOTES, queuedPayloadInstruction, turnInstruction } from '@ferretry/core-mailbox/contract';
+import {
+  AGENDA_NOTES,
+  parseHandoffPointer,
+  queuedPayloadInstruction,
+  turnInstruction,
+} from '@ferretry/core-mailbox/contract';
 import { parseSessionId } from '../../../daemon/seams/ferret-id.ts';
 import { callOf } from '../../support/mount-call.ts';
 import { memoryStatePort } from '../../support/state.ts';
@@ -709,6 +714,31 @@ describe('BG-053 a send queued by file is ledgered native-file, with the pointer
     expect((await api().sends(F1)).sends).toMatchObject([{ sendId: 'send-q-3', fate: 'queued' }]);
     expect(ferrets.queued.map(entry => entry.text)).toEqual([queuedPayloadInstruction(ferrets.fileOf('send-q-3'))]);
     await host.stop();
+  });
+
+  test('a long answer on an item goes to a ferret at work at once, once, and is proved by its pointer; a second hand-over types nothing', async () => {
+    for (const sendId of ['deliver:an_a8e93694', 'deliver:an_a8e93694~2', 'more:agd_1/0b5e-81']) {
+      const { host, ferrets, api, stored, advance } = await conversation(f => {
+        f.busy = true;
+        f.fileOf = id => `/state/channel/queued-${queuedMessageName(id)}.md`;
+      });
+      const words = 'FIXTURE answered\n1. fern\n2. rose\n3. moss\n4. ivy\n5. sage';
+      await api().send(F1, { kind: 'owner' }, { message: words, sendId });
+
+      const pointer = queuedPayloadInstruction(ferrets.fileOf(sendId));
+      expect(parseHandoffPointer(pointer)).toMatchObject({ kind: 'queued', sendId });
+      expect(ferrets.files).toEqual([{ sendId, payload: words }]);
+      expect(ferrets.queued.map(entry => entry.text)).toEqual([pointer]);
+      await api().send(F1, { kind: 'owner' }, { message: words, sendId });
+      await advance(130_000, 5_000);
+      expect(ferrets.queued).toHaveLength(1);
+
+      ferrets.transcript = [userEntry(pointer)];
+      await advance(3_000);
+      expect(await stored(sendId)).toMatchObject({ fate: 'delivered', path: 'native-file' });
+      expect(ferrets.queued).toHaveLength(1);
+      await host.stop();
+    }
   });
 
   test('BG-053 a Ferrets with no queued-file writer leaves the file to its own queue, ledgered inline as before', async () => {

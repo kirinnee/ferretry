@@ -1,4 +1,9 @@
-import { FerretEndCauseSchema, PERSON_ORIGIN, START_EXPLAINED_MAX } from '../../../../contract/index.ts';
+import {
+  FerretEndCauseSchema,
+  PERSON_ORIGIN,
+  sendIdOfQueuedName,
+  START_EXPLAINED_MAX,
+} from '../../../../contract/index.ts';
 import { describe, expect, test } from 'bun:test';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -951,6 +956,30 @@ describe("ruling #45 (b): a queued message over 500 characters or 5 lines goes b
     // Nothing of the message itself went into the composer, and no temporary file was left beside it.
     expect(w.runner.queued[0]?.text).not.toContain('xxxx');
     expect(await readdir(`${w.folderOf(id)}/channel`)).toEqual(['queued-send-mw7a-0001.md']);
+  });
+
+  test('a long answer on an item goes by file too: its send id has a colon, and the file has a name made of it', async () => {
+    const w = await world();
+    const { id } = await live(w);
+    const turns = (await w.service.turns(id as never))!;
+    const words = `FIXTURE answer\n${'x'.repeat(600)}`;
+    for (const [sendId, name] of [
+      ['deliver:an_a8e93694', 'queued-deliver__3a__an_a8e93694.md'],
+      ['deliver:an_a8e93694~2', 'queued-deliver__3a__an_a8e93694__7e__2.md'],
+      ['more:agd_1/0b5e-81', 'queued-more__3a__agd_1__2f__0b5e-81.md'],
+    ] as const) {
+      const file = await turns.writeQueued?.(sendId, words);
+      expect(file).toBe(`${w.folderOf(id)}/channel/${name}`);
+      expect(await readFile(file as string, 'utf8')).toBe(`${words}\n`);
+      // Read back by the id, which is what the name in a transcript's pointer says.
+      expect(await turns.readQueued?.(sendId)).toBe(words);
+      expect(sendIdOfQueuedName(name.slice('queued-'.length, -'.md'.length))).toBe(sendId);
+    }
+    // Two ids that differ only by case are two files, on a disk that ignores case as well.
+    expect(await turns.writeQueued?.('send-A', words)).not.toBe(await turns.writeQueued?.('send-a', words));
+    // Too long for a name, or none: it still goes, under a fresh one.
+    for (const sendId of ['x'.repeat(129), ''])
+      expect(await turns.writeQueued?.(sendId, words)).toMatch(/\/channel\/queued-[0-9a-f-]{36}\.md$/u);
   });
 
   test("ruling #45 Ferrets' copy of the rule judges the same texts as Mailbox's (500/501 characters, 5/6 lines, tails, CRLF)", () => {
