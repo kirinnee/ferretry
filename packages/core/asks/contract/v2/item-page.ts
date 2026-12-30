@@ -185,7 +185,13 @@ const ItemShape = {
   tabs: z.union(
     [
       z.literal(NOT_NEEDED),
-      z.array(ItemTabSchema).min(1, `tabs is empty: write the tabs, or the word ${NOT_NEEDED}`).max(MAX_ITEM_TABS),
+      z
+        .array(ItemTabSchema)
+        .min(1, `tabs is empty: write the tabs, or the word ${NOT_NEEDED}`)
+        .max(
+          MAX_ITEM_TABS,
+          `at most ${MAX_ITEM_TABS} tabs. The tab of another ferret's question that stands with this item can be left out: it stays by itself`,
+        ),
     ],
     {
       // A union hides which branch failed: name the missing key, else the array branch's own first sentence.
@@ -632,6 +638,8 @@ export function itemOfRead(read: ItemRead): Omit<ItemDocument, 'urgency' | 'newT
 export const ItemCreateSchema = z.strictObject({
   item: ItemDocumentSchema,
   newItem: z.strictObject({ reason: z.string().trim().min(1).max(240) }).optional(),
+  /** `--same-as A17 --reason`: it asks what that open item of another ferret asks, and is made standing with it, or not at all. */
+  sameAs: z.strictObject({ id: AskIdSchema, why: z.string().trim().min(1).max(240) }).optional(),
 });
 export type ItemCreate = z.output<typeof ItemCreateSchema>;
 
