@@ -31,7 +31,8 @@ const world = async (owner = LEAD) => {
   const on = new Map<string, string>();
   const metas = new Map<string, RaiseMeta>();
   const store = new StubAsksV2Store();
-  const clock = fixedClock();
+  // The stand-in Asks dates what it holds from this moment.
+  const clock = fixedClock('2026-12-08T12:00:00.000Z');
   const talk = fakeConversation({ now: () => clock.now() });
   const base = await boot({
     ...{ store, clock, uses: { conversation: talk } },
