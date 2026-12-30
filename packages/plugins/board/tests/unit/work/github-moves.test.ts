@@ -85,7 +85,6 @@ const tellingMoved = async (task: Task, tells = true) =>
     { task: null, nudges: [] },
     context,
     async () => [],
-    undefined,
     async () => tells,
   );
 

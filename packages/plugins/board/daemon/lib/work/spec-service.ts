@@ -105,6 +105,7 @@ import {
   ideaOf,
   specEntry,
   type TopicFields,
+  WENT_ON,
   withSpecDecision,
 } from './spec-rules.ts';
 import { withBeside, type WorkHost, type WorkPorts } from './stage-service.ts';
@@ -1398,15 +1399,15 @@ export class SpecService {
   }
 
   /**
-   * A ferret takes the task back before its plan: a yes to that plan would go to a task that stands elsewhere, so the question is taken back
-   * first. While the owner is just answering, nothing moves. The answer puts the question back when the move was not written after all.
+   * A ferret takes the task back before its plan, or its lead goes on past it with no yes (`on`): a yes to that plan would go to a task that stands
+   * elsewhere, so the question is taken back first, and says why. While the owner is just answering, nothing moves. The answer puts the question back when the move was not written after all.
    */
-  async leaving(task: Task, caller: BoardCaller): Promise<() => Promise<void>> {
+  async leaving(task: Task, caller: BoardCaller, on = false): Promise<() => Promise<void>> {
     const { spec } = task.work;
     if (spec === undefined || spec.approved !== undefined) return async () => undefined;
     const taken = await this.asks.takeBack(
       specEntry(task.id, spec.version),
-      'The task went back before its plan: you are asked when the plan is up again.',
+      on ? WENT_ON : 'The task went back before its plan: you are asked when the plan is up again.',
     );
     if (taken === 'busy')
       throw new BoardError(
