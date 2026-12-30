@@ -145,11 +145,13 @@ export { useRequestsMustWait, useRequestsWait } from './shell/request-wait.ts';
 export { SurePresses } from './shell/sure-presses.tsx';
 export {
   forgetStoodPress,
+  noteEarlyPress,
   noteRequestPress,
   STOOD_STILL,
   type StoodStill,
   useStoodStill,
 } from './shell/use-stood-still.ts';
+export { type SeenPlace, useWholeSeen, type WholeSeenOptions } from './shell/use-whole-seen.ts';
 export {
   type AskRef,
   openRequest,
