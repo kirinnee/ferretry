@@ -1,6 +1,6 @@
-/** THE END OF THE DECK: one heading, the lines that are true, and one filled button at most. The counts are `deck-end.ts`. */
+/** THE END OF THE DECK, in one block: a heading, the lines that are true, what the last act did, and one filled button at most. The counts are `deck-end.ts`. */
 
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { Button } from '../../shell.ts';
 import {
@@ -23,6 +23,8 @@ export interface DeckEndProps {
   readonly counts: Pick<EndCounts<AskRow>, 'skipped' | 'typed' | 'putOff' | 'allDone' | 'elsewhere'> & {
     readonly fresh: readonly Pick<AskRow, 'id'>[];
   };
+  /** What the last act did, with its way back. */
+  readonly last?: ReactNode;
   /** Starts the pass again with the skipped ones alone. */
   readonly onReview: () => void;
   readonly onSortNew: () => void;
@@ -31,7 +33,7 @@ export interface DeckEndProps {
   readonly onClose: () => void;
 }
 
-export function DeckEnd({ place, counts, onReview, onSortNew, onLater, onClose }: DeckEndProps): ReactElement {
+export function DeckEnd({ place, counts, last, onReview, onSortNew, onLater, onClose }: DeckEndProps): ReactElement {
   const { skipped, fresh, typed, putOff, allDone, elsewhere } = counts;
   const asked = skipped.length > 0;
   const open = elsewhereLine(elsewhere);
@@ -47,6 +49,7 @@ export function DeckEnd({ place, counts, onReview, onSortNew, onLater, onClose }
       {open === null ? null : <p data-deck-elsewhere="">{open}</p>}
       {typed === 0 ? null : <p data-deck-typed="">{typedLine(typed)}</p>}
       {later === null || onlyLater ? null : <p data-deck-back="">{later}</p>}
+      {last}
       <div className="fy-deck__done-tools">
         {asked ? (
           <Button data-deck-review="" onClick={onReview} type="button" variant="primary">
