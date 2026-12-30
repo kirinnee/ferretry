@@ -176,7 +176,9 @@ test('a write with no outbox row (a raise, an answer to an item no ferret holds)
 
 test('a held line (hold: true) kicks too, and still never starts a ferret', async () => {
   const w = await world();
-  await w.rig.service().view('board').tell(ID, 'a word from the board', 'send-1', { hold: true });
+  const tell = w.rig.service().view('board').tell;
+  if (tell === undefined) throw new Error('the board view has no tell');
+  await tell(ID, 'a word from the board', 'send-1', { hold: true });
   await w.settled();
   expect(w.kicks()).toBe(1);
   expect(w.sent).toHaveLength(1);
