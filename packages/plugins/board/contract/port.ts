@@ -49,6 +49,33 @@ export interface TaskFamily {
   readonly unread?: number;
 }
 
+/** A notice about a pull request that its ferret had the time to take and did not. */
+export interface PullNoticeDue {
+  readonly n: number;
+  /** The ferret that was told last. */
+  readonly ferret: FerretId;
+  /** The step the Board would take now. */
+  readonly next: 'again' | 'lead' | 'owner';
+}
+
+/** A notice nobody took: only the owner is left. */
+export interface PullNoticeLeft {
+  readonly n: number;
+  readonly line: string;
+  readonly since: string;
+}
+
+/**
+ * The way up of the notices nobody takes, for the Warden (docs/board.md "A pull request waits for nobody"). The Board keeps the clock, sends every message and
+ * holds the limits; the Warden, which knows why a ferret is silent, says which step comes. Asking is its sign of life: while it does not ask, the Board goes on alone.
+ */
+export interface PullNoticesWay {
+  due(): Promise<readonly PullNoticeDue[]>;
+  go(steps: readonly Pick<PullNoticeDue, 'n' | 'next'>[]): Promise<void>;
+  /** What is left for the owner now. */
+  left(): Promise<readonly PullNoticeLeft[]>;
+}
+
 /** A ferret's focus task, as `GET /v1/board/cards/:id` answers. */
 export interface FocusTask {
   readonly card: TaskView;
@@ -84,6 +111,8 @@ export interface BoardApi {
    * for the Warden's stuck-work list, no route.
    */
   remindedAt(): Promise<Readonly<Record<string, string>>>;
+  /** Daemon-only, for the Warden; additive. */
+  readonly pullNotices?: PullNoticesWay;
   /** Daemon-only wait-list read: every open card/target pair, without pagination that could falsely close a wait. */
   cardWaits(): Promise<readonly CardWait[]>;
   /**

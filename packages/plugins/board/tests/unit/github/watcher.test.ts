@@ -1,5 +1,12 @@
 import { describe, it } from 'bun:test';
-import { type Task, type PrLink, type ReleasedIn, UNFILED_PROJECT_ID, workSpecOf } from '../../../contract/index.ts';
+import {
+  type PullsFile,
+  type Task,
+  type PrLink,
+  type ReleasedIn,
+  UNFILED_PROJECT_ID,
+  workSpecOf,
+} from '../../../contract/index.ts';
 import should from 'should';
 import { actorOf, BoardError, BoardService, type PrBatch, requireValidTask } from '../../../daemon/lib/board/index.ts';
 import { RoundOutcomeService } from '../../../daemon/lib/work/round-outcome-service.ts';
@@ -19,6 +26,7 @@ import {
 import type { TranscriptTailResult } from '../../../daemon/lib/board/transcript-events.ts';
 import type { TranscriptEvent } from '../../../daemon/lib/board/transcript-events.ts';
 import { boardTask, MemoryBoardStore, NOW, OTHER_PROJECT, PROJECT, world } from '../board/support.ts';
+import { type MemoryNotices, pullWorld } from '../../support/pulls.ts';
 import { triage } from '../work/fixtures.ts';
 import { answer, HEAD_SHA, prNode, prUrl, REPO, SHA } from './support.ts';
 import { MemoryReviewMarks } from '../../support/review-marks.ts';
@@ -79,7 +87,8 @@ interface Rig {
   readonly store: MemoryBoardStore;
   readonly gh: FakeGh;
   readonly warnings: string[];
-  readonly nudges: { ferret: string; reason: string; message: string }[];
+  /** What the leads were told, and what waits for them. */
+  readonly notices: MemoryNotices;
   readonly clock: { ms: number };
   readonly stored: (id?: string) => Task;
   /** The board service's own ports (its keyed serial included), for a test that builds a second writer on the same board. */
@@ -105,7 +114,9 @@ interface RigOptions {
   /** Each ferret's transcript stamp, changed by the test; absent: the transcripts offer no stamp. */
   readonly stamps?: Record<string, string>;
   readonly version?: string;
-  readonly failingNudges?: boolean;
+  readonly failingNotices?: boolean;
+  /** Pull requests somebody follows. */
+  readonly follows?: PullsFile['follows'];
   readonly board?: (service: BoardService) => GitHubWatcherPorts['board'];
   /** The host's turn for the event loop, when it lends one. */
   readonly yieldToLoop?: () => Promise<void>;
@@ -129,7 +140,6 @@ const rig = (options: RigOptions): Rig => {
   const service = new BoardService(ports);
   const gh = options.gh ?? new FakeGh();
   const warnings: string[] = [];
-  const nudges: { ferret: string; reason: string; message: string }[] = [];
   const clock = { ms: Date.parse(NOW) };
   const folders = options.folders ?? { '/p': { repo: REPO, branch: 'main' } };
   const board = options.board?.(service) ?? service;
@@ -143,6 +153,9 @@ const rig = (options: RigOptions): Rig => {
   };
   const diagnostics = { warn: (message: string) => warnings.push(message) };
   const now = () => new Date(clock.ms).toISOString();
+  const pulls = pullWorld({ now, began: '2026-01-01T00:00:00.000Z', tasks: async ids => await store.many(ids) });
+  if (options.failingNotices === true) pulls.notices.failing = 'the file is not writable';
+  if (options.follows !== undefined) pulls.kept.file = { ...pulls.kept.file, follows: options.follows };
   const watcher = new GitHubWatcher({
     board,
     gh,
@@ -162,12 +175,7 @@ const rig = (options: RigOptions): Rig => {
         return options.transcripts?.[ferret] ?? { kind: 'unresolved' };
       },
     },
-    nudges: {
-      send: async (task, message, reason) => {
-        if (options.failingNudges === true) throw new Error('session gone');
-        nudges.push({ ferret: task.assignee ?? task.owner, reason, message });
-      },
-    },
+    pulls: pulls.looks,
     clock: {
       now,
       random: () => 0.5,
@@ -189,7 +197,7 @@ const rig = (options: RigOptions): Rig => {
     store,
     gh,
     warnings,
-    nudges,
+    notices: pulls.notices,
     clock,
     asked,
     ports,
@@ -265,7 +273,7 @@ describe('GitHubWatcher: polling', () => {
     should(subject.gh.calls).be.empty();
   });
 
-  it('should say once that gh is missing, keep PR state unknown, and look again at the idle pace', async () => {
+  it('should say once that gh is missing, keep PR state unknown, and look again soon, then less and less often', async () => {
     const gh = new FakeGh(() => ({ kind: 'missing' }));
     const subject = rig({ cards: [withLinks([link(940)])], gh });
     should((await subject.watcher.tick()).reachable).be.false();
@@ -273,10 +281,15 @@ describe('GitHubWatcher: polling', () => {
     subject.clock.ms += POLL_OPEN_MS;
     should(subject.gh.polls()).equal(1);
     await subject.watcher.tick();
-    should(subject.gh.polls()).equal(1);
-    subject.clock.ms += POLL_IDLE_MS;
+    should(subject.gh.polls()).equal(2);
     await subject.watcher.tick();
     should(subject.gh.polls()).equal(2);
+    subject.clock.ms += POLL_OPEN_MS / 2;
+    await subject.watcher.tick();
+    should(subject.gh.polls()).equal(2);
+    subject.clock.ms += POLL_IDLE_MS;
+    await subject.watcher.tick();
+    should(subject.gh.polls()).equal(3);
     should(subject.warnings).deepEqual([GH_MISSING_WARNING]);
     // Once it works again, a later loss is reported again.
     gh.graphql = repoAnswer({ prs: { 940: prNode(940) } });
@@ -710,23 +723,31 @@ describe('GitHubWatcher: releases', () => {
   });
 });
 
-describe('GitHubWatcher: nudges and refiling', () => {
-  it('should nudge the card ferret when a PR closes unmerged, and report a nudge it could not send', async () => {
+describe('GitHubWatcher: what is told, and refiling', () => {
+  it('should tell the lead when a PR closes unmerged, and say it again at the next look when the notice was not kept', async () => {
     const closed = repoAnswer({ prs: { 940: prNode(940, { state: 'CLOSED' }) } });
     const subject = rig({
       cards: [withLinks([link(940, { state: 'open', polledAt: NOW })], { laneId: 'built' })],
       gh: new FakeGh(closed),
     });
     await subject.watcher.tick();
-    should(subject.nudges.map(nudge => nudge.ferret)).deepEqual(['lead']);
-    should(subject.nudges.map(nudge => nudge.reason)).deepEqual(['closed-unmerged']);
+    should(subject.notices.told).deepEqual([
+      [
+        '&F1',
+        'closed',
+        'PR #940 of &F1 was closed without a merge, and &F1 stands at built (next: reopen it, link the one that takes its place, or drop the task).',
+      ],
+    ]);
     const failing = rig({
       cards: [withLinks([link(940, { state: 'open', polledAt: NOW })], { laneId: 'built' })],
       gh: new FakeGh(closed),
-      failingNudges: true,
+      failingNotices: true,
     });
-    await failing.watcher.tick();
-    should(failing.warnings).deepEqual(['GitHub watcher: could not nudge anyone about &F1: session gone']);
+    await failing.watcher.run();
+    should(failing.warnings).deepEqual(['GitHub watcher: a tick failed: the file is not writable']);
+    failing.notices.failing = undefined;
+    await failing.watcher.run();
+    should(failing.notices.states).deepEqual(['&F1 closed']);
   });
 
   it('should say it when a PR merges on a task that is still in Triage and never triaged, whoever asked for it', async () => {
@@ -748,10 +769,11 @@ describe('GitHubWatcher: nudges and refiling', () => {
     await his.watcher.tick();
     await theirs.watcher.tick();
 
-    should(his.nudges.map(nudge => nudge.reason)).deepEqual(['merged']);
-    should(his.nudges[0]?.message).equal('&F1 merged (next: fy task stage F1 built).');
+    should(his.notices.told).deepEqual([
+      ['&F1', 'merged', 'PR #940 of &F1 merged; it stands at triage (next: fy task stage F1 built).'],
+    ]);
     should(his.stored().work.stage).equal('triage');
-    should(theirs.nudges.map(nudge => nudge.reason)).deepEqual(['merged']);
+    should(theirs.notices.states).deepEqual(['&F1 merged']);
   });
 
   it('should refile an Unfiled card to the project that owns its PR at once, and only the first such project', async () => {
@@ -912,7 +934,9 @@ describe('GitHubWatcher: a merge is said, and ends only a done that was kept for
     should(report.written).deepEqual(['F1']);
     should(subject.stored().links.prs[0]?.state).equal('merged');
     should(subject.stored().work?.stage).equal('done');
-    should(subject.nudges).deepEqual([]);
+    should(subject.notices.told).deepEqual([
+      ['&F1', 'merged', 'PR #940 of &F1 is merged, and &F1 went from work to done, as you said.'],
+    ]);
   });
 
   it.each(['in one batch', 'each by itself'])(
@@ -948,17 +972,20 @@ describe('GitHubWatcher: a merge is said, and ends only a done that was kept for
 
       // Act / Assert
       await subject.watcher.tick();
-      should(subject.nudges).deepEqual([]);
+      should(subject.notices.told).deepEqual([]);
       merged = true;
       for (let look = 0; look < 3; look += 1) {
         subject.clock.ms += POLL_OPEN_MS * 2;
         await subject.watcher.tick();
       }
       should(subject.warnings).deepEqual([]);
-      should(subject.nudges.map(nudge => nudge.reason)).deepEqual(['merged']);
-      should(subject.nudges[0]?.message).equal(
-        '&F4 merged (next: run the check its plan names, then fy task stage F4 built).',
-      );
+      should(subject.notices.told).deepEqual([
+        [
+          '&F4',
+          'merged',
+          'PR #943 of &F4 merged; it stands at work (next: run the check its plan names, then fy task stage F4 built).',
+        ],
+      ]);
       const noted = ['F1', 'F2', 'F3', 'F4'].map(
         id => subject.stored(id).history.filter(event => event.type === 'note').length,
       );
@@ -1004,7 +1031,7 @@ describe('GitHubWatcher: a merge is said, and ends only a done that was kept for
     // Assert
     should(asked).deepEqual([]);
     should(subject.stored().work?.stage).equal('work');
-    should(subject.nudges).deepEqual([]);
+    should(subject.notices.told).deepEqual([]);
   });
 });
 
