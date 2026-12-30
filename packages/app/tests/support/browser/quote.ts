@@ -124,7 +124,7 @@ export const mark = async (page: Page, text: string, phone: boolean) => {
       const lines = range === undefined ? [] : [...range.getClientRects()];
       const seen = window.visualViewport;
       return {
-        moves: (window as unknown as { __moves?: string[] }).__moves ?? null,
+        moves: ((window as unknown as { __moves?: string[] }).__moves ?? []).slice(0, 14),
         marked: (window as unknown as { __stamp?: number }).__stamp ?? null,
         now: Math.round(performance.now()),
         selected: selection?.toString().slice(0, 60) ?? null,
@@ -147,8 +147,9 @@ export const mark = async (page: Page, text: string, phone: boolean) => {
         buttons: document.querySelectorAll(selector).length,
       };
     }, BUTTON);
+    for (const move of facts.moves) console.log(`MOVE ${move.slice(0, 300)}`);
     throw new Error(
-      `the button never came: ${JSON.stringify(facts)} (${error instanceof Error ? error.message.split('\n')[0] : ''})`,
+      `the button never came: ${JSON.stringify({ ...facts, moves: facts.moves.length })} (${error instanceof Error ? error.message.split('\n')[0] : ''})`,
     );
   });
   const button = await page.locator(BUTTON).boundingBox();
