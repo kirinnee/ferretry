@@ -48,18 +48,9 @@ describe('warden wire schemas', () => {
     expect(wardenNotes({ autoMove: { waitMinutes: 30 } })).toEqual([]);
     expect(wardenNotes({ autoMove: { waitMinutes: 10 } })).toEqual([]);
     expect(wardenNotes({ autoMove: { waitMinutes: 30, when: ['budget_exceeded'] } })).toHaveLength(1);
-    // forceStopBackground: true stops nothing (proved in auto-move-service.test.ts), and the warning says the wait still happens.
-    expect(wardenNotes({ autoMove: { forceStopBackground: true } })).toEqual([
-      expect.stringContaining(
-        'Not in effect yet: stopping background jobs (autoMove.forceStopBackground). This version does not use it; a later update may, with the value that stands here. The Warden waits',
-      ),
-    ]);
+    // Nor is forceStopBackground: it does what it says.
+    expect(wardenNotes({ autoMove: { forceStopBackground: true, waitMinutes: 30 } })).toEqual([]);
     expect(wardenNotes({ autoMove: { forceStopBackground: false } })).toEqual([]);
-    expect(wardenNotes({ autoMove: { forceStopBackground: true, waitMinutes: 30 } })).toEqual([
-      expect.stringContaining(
-        'Not in effect yet: stopping background jobs (autoMove.forceStopBackground). This version does not use it; a later update may, with the value that stands here. The Warden waits',
-      ),
-    ]);
     expect(wardenNotes({})).toEqual([]);
     expect(wardenNotes(undefined)).toEqual([]);
   });
@@ -144,9 +135,9 @@ describe('warden loosening (§7.2)', () => {
     ],
     [
       'switching force-stop on while moves are on',
-      moving({ enabled: true }),
+      moving({ enabled: true, forceStopBackground: false }),
       moving({ enabled: true, forceStopBackground: true }),
-      ["The Warden may stop a ferret's background jobs to move it (not built yet)"],
+      ["The Warden may stop a ferret's background jobs to move it"],
     ],
     [
       'adding a trigger',
@@ -188,11 +179,13 @@ describe('warden loosening (§7.2)', () => {
     ['raising the Jev price', {}, { guard: { usdPerMillionInputTokens: 0.1 } }],
     ['a longer sweep', {}, { intervalMinutes: 5 }],
     ['a longer spawn gap', {}, { minSpawnGapMinutes: 30 }],
-    ['switching force-stop off', moving({ enabled: true, forceStopBackground: true }), moving({ enabled: true })],
+    ['switching force-stop off', moving({ enabled: true }), moving({ enabled: true, forceStopBackground: false })],
+    // The default (on, 5 minutes) is what a file that names neither key says before and after the update: nothing is loosened by it.
+    ['a file that never named the job keys, and one that writes the default out', moving({ enabled: true }), moving({ enabled: true, forceStopBackground: true, waitMinutes: 5 })],
     // Force-stop acts only while moves are on: switching it on while they are off moves nothing (switching moves on later is held).
     [
       'switching force-stop on while moves are off',
-      moving({ enabled: false }),
+      moving({ enabled: false, forceStopBackground: false }),
       moving({ enabled: false, forceStopBackground: true }),
     ],
     ['dropping a trigger', moving({ enabled: true }), moving({ enabled: true, when: ['rate_limited'] })],
@@ -216,7 +209,7 @@ describe('warden loosening (§7.2)', () => {
       ),
     ).toEqual([
       'The Warden may move a ferret to another login: by itself between logins you marked "Allow automatic moves", otherwise it asks you',
-      "The Warden may stop a ferret's background jobs to move it (not built yet)",
+      "The Warden may stop a ferret's background jobs to move it",
     ]);
   });
 

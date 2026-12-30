@@ -355,10 +355,10 @@ describe('KernelProcessProbe, reading one subtree from procfs', () => {
 
     // Assert
     should(actual).deepEqual([
-      { pid: 200, ppid: 100, startedSecondsAgo: 500, argv: 'node x.js', command: 'node x.js' },
-      { pid: 201, ppid: 100, startedSecondsAgo: 10, argv: '[kw)x]' },
+      { pid: 200, ppid: 100, startedSecondsAgo: 500, start: '50000', argv: 'node x.js', command: 'node x.js' },
+      { pid: 201, ppid: 100, startedSecondsAgo: 10, start: '99000', argv: '[kw)x]' },
       // The display copy has the newline as `?`; the exact command keeps it, so a multi-line command can be judged per line.
-      { pid: 300, ppid: 100, startedSecondsAgo: 0, argv: 'echo a?b', command: 'echo a\nb' },
+      { pid: 300, ppid: 100, startedSecondsAgo: 0, start: '100000', argv: 'echo a?b', command: 'echo a\nb' },
     ]);
   });
 

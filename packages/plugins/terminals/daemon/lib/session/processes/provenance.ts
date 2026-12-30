@@ -2,6 +2,7 @@
  * Which processes in a pane's tree are the agent's OWN (today's `harness-provenance.ts` and
  * `configured-servers.ts`, the part the Processes tab reads; the same rules the Warden uses).
  */
+import { isStatusLineWords, isToolsServerWords } from '@ferretry/std';
 
 /** `fy mcp serve`: the words after the binary that start Ferretry's tools server (today's `FERRETRY_MCP_ARGS`). */
 const FERRETRY_MCP_ARGS: readonly string[] = ['mcp', 'serve'];
@@ -64,29 +65,6 @@ function isHarnessCli(values: readonly string[]): boolean {
   return HARNESS_NAME.test(stem(target)) || HARNESS_PATH.test(target);
 }
 
-/** `fy mcp serve`, however the runtime was spelled: `fy`, `/nix/store/…/bin/fy`, `bun …/fy.ts`. */
-function isToolsServer(values: readonly string[], binaryName: string): boolean {
-  const at = values.findIndex(value => stem(value) === binaryName);
-  if (at === -1 || at > 2) return false;
-  return FERRETRY_MCP_ARGS.every((word, offset) => values[at + 1 + offset] === word);
-}
-
-/** A word as the shell would read it: `ps` shows `sh -c 'fy' statusline` with the quotes the command was written with. */
-const unquoted = (word: string): string => word.replace(/^'(.*)'$/u, '$1');
-
-/**
- * Claude's `statusLine.command`, which every Claude runtime is materialised with as
- * `claudeStatuslineCommand` writes it — `'fy' statusline [--then '<own command>']` — and which Claude
- * runs through `sh -c` after every turn. Matched as the tools server is, by the binary name and the
- * subcommand, wherever the shell or a runtime put them: `sh -c 'fy' statusline`, `fy statusline`,
- * `bun …/fy.ts statusline`.
- */
-function isStatusLine(values: readonly string[], binaryName: string): boolean {
-  const words = values.map(unquoted);
-  const at = words.findIndex(value => stem(value) === binaryName);
-  return at !== -1 && at <= 3 && words[at + 1] === STATUSLINE_SUBCOMMAND;
-}
-
 function containsSequence(values: readonly string[], wanted: readonly string[]): boolean {
   if (wanted.length === 0) return false;
   for (let start = 0; start + wanted.length <= values.length; start++)
@@ -105,10 +83,11 @@ function matchesConfigured(values: readonly string[], server: ConfiguredServer):
 }
 
 function identify(values: readonly string[], provenance: Provenance): KnownProcess | undefined {
-  if (isToolsServer(values, provenance.binaryName))
+  if (isToolsServerWords(values, provenance.binaryName, FERRETRY_MCP_ARGS))
     return { kind: 'ferretry-tools', label: 'The Ferretry tools server' };
   // Before the harness check: the person's own status line it chains can be named anything at all.
-  if (isStatusLine(values, provenance.binaryName)) return { kind: 'status-line', label: 'The agent’s status line' };
+  if (isStatusLineWords(values, provenance.binaryName, STATUSLINE_SUBCOMMAND))
+    return { kind: 'status-line', label: 'The agent’s status line' };
   if (isHarnessCli(values)) return { kind: 'harness', label: 'The agent’s own CLI' };
   const head = stem(program(values));
   if (LANGUAGE_SERVERS.has(head)) return { kind: 'language-server', label: `The ${head} language server` };

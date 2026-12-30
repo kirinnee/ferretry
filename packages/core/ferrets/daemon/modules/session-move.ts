@@ -329,6 +329,22 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
       // does without the Warden — this read can never wedge a move that would otherwise go through.
       return parts.preflight.visibleJobs(await inspect(id, await subject(id)));
     },
+    stopJobs: async (reference, stillMay) => {
+      const id = existing(reference);
+      // Under the ferret's own move lock: a move or a restart of a person's never meets a half-stopped tree.
+      return await parts.serial.run(id, async () => {
+        const pane = parts.pane(id);
+        if (pane.end === undefined)
+          throw new SessionMoveError('refused', 'its background jobs cannot be stopped one by one here');
+        const jobs = parts.preflight.stoppableJobs(await inspect(id, await subject(id)));
+        if (jobs.length === 0 || !(await stillMay())) return { stopped: [], survivors: [] };
+        const left = new Set(await pane.end(jobs.map(({ job, start }) => ({ pid: job.pid, start }))));
+        return {
+          stopped: jobs.filter(({ job }) => !left.has(job.pid)).map(({ job }) => job),
+          survivors: jobs.filter(({ job }) => left.has(job.pid)).map(({ job }) => job),
+        };
+      });
+    },
     askToStopJobs: async reference => await askToStopJobs(existing(reference)),
     conversionPreview: async (reference, request) => await conversionPreview(existing(reference), request),
     move: async (reference, request) => {
