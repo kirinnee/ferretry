@@ -1038,12 +1038,13 @@ describe('what is typed in the chat’s box', () => {
   });
 
   it('is never a yes to what the program asks, also where its question could not be read', async () => {
-    const asks = [agenda(1, { raisedBy: 'daemon', raiser: 'board' }), agenda(2)];
+    // Numbers of its own: another file puts A1 of this machine away, and what was put away is named again only once it was read and asks something else.
+    const asks = [agenda(31, { raisedBy: 'daemon', raiser: 'board' }), agenda(32)];
     for (const items of [asks.slice(0, 1), asks]) {
-      const { told, type } = await over({ draft: '' }, items, { A1: undefined, A2: undefined });
+      const { told, type } = await over({ draft: '' }, items, { A31: undefined, A32: undefined });
       await type('yes');
       expect(told.at(-1)?.about.map(({ needsPress }) => needsPress)).toEqual(
-        items.map(({ id }) => (id === 'A1' ? true : undefined)),
+        items.map(({ id }) => (id === 'A31' ? true : undefined)),
       );
       await mounted?.unmount();
       release?.();
