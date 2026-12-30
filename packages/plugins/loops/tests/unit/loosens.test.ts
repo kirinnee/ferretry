@@ -145,7 +145,7 @@ describe("a project's loop settings: raising is held, lowering applies", () => {
     expect(judgeProject(undefined, settings({ run: { minutes: 60 } }))).toEqual([
       'a repeating loop may then run 60 minutes, not 30',
     ]);
-    expect(judgeProject(settings(), settings({ perLoop: { usdPerDay: 50 } }))).toEqual([
+    expect(judgeProject(settings({ perLoop: { usdPerDay: 5 } }), settings({ perLoop: { usdPerDay: 50 } }))).toEqual([
       'the daily spending limit of one loop goes up from $5 to $50',
     ]);
   });
@@ -185,7 +185,7 @@ describe('the machine ceiling: the same rule', () => {
   ) => LOOP_CEILING_CONFIG.loosens(before, after);
 
   test('a raise is held, a lower applies, deleting the file is judged against the defaults', () => {
-    expect(judgeMachine(ceiling(), ceiling({ usdPerDay: 80 }))).toEqual([
+    expect(judgeMachine(ceiling({ usdPerDay: 40 }), ceiling({ usdPerDay: 80 }))).toEqual([
       'the daily spending limit of all loops on this machine goes up from $40 to $80',
     ]);
     expect(judgeMachine(ceiling(), ceiling({ usdPerDay: 10, queueMax: 5 }))).toEqual([]);

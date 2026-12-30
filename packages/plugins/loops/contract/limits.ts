@@ -17,14 +17,15 @@ const MAX = 1_000_000;
 /** What a repeating loop's run may take when its project's file does not say (nothing starts a repeating loop yet). */
 export const DEFAULT_RUN_MINUTES = 30;
 const count = (fallback: number) => z.number().int().min(1).max(MAX).default(fallback);
-const dollars = (fallback: number) => z.number().positive().max(MAX).default(fallback);
+/** Money has no limit until a person sets one. */
+const dollars = () => z.number().positive().max(MAX).optional();
 
 /**
  * `config/loops.yaml`: the machine safety ceiling. The numbers are the study's (!A695), the user edits them.
  */
 export const MachineLoopCeilingSchema = z.strictObject({
-  /** Dollars a day across every project; counted only where spend is known (a subscription login reports none). */
-  usdPerDay: dollars(40),
+  /** Dollars a day across every project; counted only where spend is known (a subscription login reports none); absent means no limit. */
+  usdPerDay: dollars(),
   /** Runs a day across every project. */
   runsPerDay: count(150),
   /** Runs alive at once on the machine (a guard for this box's load). */
@@ -54,14 +55,14 @@ export const ProjectLoopSettingsSchema = z.strictObject({
        * and a file that names it, 30 included, bounds them to that number. A default here could not tell the two apart.
        */
       minutes: z.number().int().min(1).max(MAX_RUN_MINUTES).optional(),
-      /** Counted only where spend is known. */
-      usd: dollars(3),
+      /** Counted only where spend is known; absent means no limit. */
+      usd: dollars(),
     })
     .prefault({}),
   /** What ONE loop of this project may use, when its own file names less. */
   perLoop: z
     .strictObject({
-      usdPerDay: dollars(5),
+      usdPerDay: dollars(),
       runsPerDay: count(8),
       /** Rounds per trigger key (5 rounds per PR). */
       maxRuns: count(5),
@@ -76,7 +77,7 @@ export const ProjectLoopSettingsSchema = z.strictObject({
   /** Loops of this project halting with one class within an hour pause every loop of it and raise one ask. */
   selfHalt: count(3),
   /** The whole project's spend a day; absent means only the machine ceiling. */
-  usdPerDay: z.number().positive().max(MAX).optional(),
+  usdPerDay: dollars(),
   /** The whole project's runs a day; absent means only the machine ceiling. */
   runsPerDay: z.number().int().min(1).max(MAX).optional(),
 });
