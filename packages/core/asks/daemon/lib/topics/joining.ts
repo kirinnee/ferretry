@@ -37,6 +37,7 @@ import { type AskDb, idText } from '../store/rows.ts';
 import { closedOf, mayTidy } from './closing.ts';
 import { mark, numberOf } from './service-parts.ts';
 import { type ObjectDb, type ObjectWrite, planObject, rewriteObject, sizeProblem } from './statements.ts';
+import { tellWhileStopped } from './tidied-while-stopped.ts';
 import { type TidyFact, tidyFact, tidyFactOf } from './tidy.ts';
 import type { TopicsContext } from './context.ts';
 
@@ -711,6 +712,8 @@ async function tellLead(
 ): Promise<void> {
   const lead = row.from_ferret;
   if (ctx.deps.tell === undefined || lead === null || lead === '' || isOwner(lead) || lead === by) return;
+  // A lead that was stopped hears ONE line for all that other ferrets did meanwhile, not one for each (`tidied-while-stopped.ts`).
+  if (await tellWhileStopped(ctx, lead, by)) return;
   try {
     await ctx.deps.tell(lead, sentence, sendId);
   } catch {
