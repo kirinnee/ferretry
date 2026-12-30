@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import manifest from '../../manifest.ts';
 
 describe('warden manifest', () => {
-  test('declares the sixteen warden routes; a warden may read but never run, configure, name the Jev key, leave or teach a screen', () => {
+  test('declares the eighteen warden routes; a warden may read but never run, configure, name the Jev key, leave or teach a screen', () => {
     const routes = manifest.actions.routes;
-    expect(routes).toHaveLength(16);
+    expect(routes).toHaveLength(18);
     for (const route of routes) {
       // The owner's two dialog routes read screen titles and rows, so even the read is the owner's (operator, person).
       const reads =
@@ -12,6 +12,7 @@ describe('warden manifest', () => {
         route.path !== '/v1/warden/config' &&
         route.path !== '/v1/warden/command-refusals' &&
         route.path !== '/v1/warden/stops' &&
+        route.path !== '/v1/warden/setup-answer' &&
         !route.path.startsWith('/v1/warden/dialog/');
       // The list of open stops is the owner's (a person); the ack is the one act a ferret may do, from its own login, for the stop it was asked.
       const authenticated = reads || route.path === '/v1/warden/stops/ack';
@@ -29,6 +30,8 @@ describe('warden manifest', () => {
       '/v1/warden/investigate',
       '/v1/warden/jev-key',
       '/v1/warden/leave',
+      '/v1/warden/setup-answer',
+      '/v1/warden/setup-answer',
       '/v1/warden/stops',
     ]);
   });
@@ -69,6 +72,7 @@ describe('warden manifest', () => {
       'voice',
       'mcp',
       'gate',
+      'vault',
       'tidy',
     ]);
   });

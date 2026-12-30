@@ -88,6 +88,17 @@
   font-size: var(--text-sm);
   margin: 0;
 }
+/* How the topic runs: the two words of the owner, and what the one that stands means. */
+.fy-topic__word {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs) var(--gap-sm);
+}
 /* The arrow to the list, on the title's own line: a finger's room around it that costs the line no height. */
 .fy-topic__line {
   display: flex;
@@ -116,8 +127,9 @@
   float: right;
   height: 2.75rem;
   margin-block: calc((1.5rem - 2.75rem) / 2);
-  margin-inline: var(--gap-sm) calc(-1 * var(--stroke-control));
-  padding: 0;
+  /* Its words end where the text ends; its field under the mouse has room at both sides. */
+  margin-inline: 0 calc(-1 * (var(--gap-sm) + var(--stroke-control)));
+  padding: 0 var(--gap-sm);
   font-size: max(14px, var(--text-sm));
 }
 .fy-topic-part > [data-fy-work-prose] {

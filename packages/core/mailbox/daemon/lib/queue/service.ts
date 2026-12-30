@@ -27,6 +27,9 @@ export interface SessionQueuePorts {
   readonly serial: SerialExecutor;
 }
 
+/** Where a message is once it left the queue for the ferret. */
+const WENT_ON: ReadonlySet<QueuedMessage['state']> = new Set(['typing', 'delivered', 'read', 'unconfirmed'] as const);
+
 /**
  * A session's queue, for the people and ferrets who put messages in it.
  *
@@ -101,9 +104,15 @@ export class SessionQueueService implements SessionQueue {
     return instantFromEpochMs(Date.parse(at) + windowMs);
   }
 
-  /** Replaces the text of a message that is still waiting. */
+  /**
+   * Replaces the text of a message that is still waiting. One that has gone on WITH this very text is answered as edited: the change
+   * was made and only its answer was lost, so a "too late" would have the person send the same words a second time. Not one that
+   * failed or was taken back: it did not go, and "edited" would hide that.
+   */
   async edit(id: SessionId, messageId: string, text: string): Promise<QueuedMessage> {
     return await this.ports.serial.run(id, async () => {
+      const held = (await this.list(id)).find(message => message.id === messageId);
+      if (held?.text === text && WENT_ON.has(held.state)) return held;
       const current = await this.waiting(id, messageId, 'edited');
       const at = this.ports.clock.now();
       const revision = current.revision + 1;

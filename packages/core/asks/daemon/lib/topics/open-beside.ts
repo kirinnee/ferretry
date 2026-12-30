@@ -11,6 +11,7 @@ import type { TopicsContext } from './context.ts';
 import { hasRoomForOneMore, mayStand } from './joining-items.ts';
 import { maskedTexts, ofNeighbours, OTHERS_READ } from './neighbours.ts';
 import { numberOf } from './service-parts.ts';
+import { standsWith } from './standing-items.ts';
 import { otherItemsSql } from './topic-writes.ts';
 
 /** The most it names. */
@@ -44,7 +45,7 @@ const cut = (words: string): string => {
   return line.length <= LINE_PART ? line : `${line.slice(0, LINE_PART - 1).trimEnd()}…`;
 };
 
-/** `undefined`: no other ferret of its project has one of its kind open, or none the join would take. */
+/** `undefined`: no other ferret of its project has one open that it could stand with, or none the join would take. */
 export async function openBeside(
   ctx: TopicsContext,
   by: string,
@@ -57,8 +58,9 @@ export async function openBeside(
   },
 ): Promise<OpenBeside | undefined> {
   const read = await ctx.deps.store.rows<Row>({ sql: OPEN_BESIDE_SQL, params: [by] });
-  // One answer settles two questions, one press two things that are only told; a question and a telling one never go together.
-  const like = read.filter(row => (row.tells === 1) === (made.type === 'got-it'));
+  // One answer settles two questions, one press two things that are only told, and what was found goes to a question; never a question to one that tells.
+  const kind = made.type === 'got-it' ? 'tells' : 'asks';
+  const like = read.filter(row => standsWith(kind, row.tells === 1 ? 'tells' : 'asks'));
   const rows = (await ofNeighbours(ctx, by, like)).map(row => ({
     row,
     text: { title: row.title, ask: row.why, said: saidIn(row.now ?? '', row.more ?? '') } satisfies Quoting,

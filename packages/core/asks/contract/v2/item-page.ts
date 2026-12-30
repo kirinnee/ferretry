@@ -638,6 +638,8 @@ export function itemOfRead(read: ItemRead): Omit<ItemDocument, 'urgency' | 'newT
 export const ItemCreateSchema = z.strictObject({
   item: ItemDocumentSchema,
   newItem: z.strictObject({ reason: z.string().trim().min(1).max(240) }).optional(),
+  /** `--same-as A17 --reason`: it asks what that open item of another ferret asks, and is made standing with it, or not at all. */
+  sameAs: z.strictObject({ id: AskIdSchema, why: z.string().trim().min(1).max(240) }).optional(),
 });
 export type ItemCreate = z.output<typeof ItemCreateSchema>;
 

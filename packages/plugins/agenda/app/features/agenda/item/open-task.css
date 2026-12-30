@@ -3,6 +3,8 @@
   align-self: flex-end;
   height: 2.75rem;
   margin-block-end: calc((1.5rem - 2.75rem) / 2);
-  padding: 0;
+  /* Its words end where the text ends; its field under the mouse has room at both sides. */
+  margin-inline-end: calc(-1 * var(--gap-sm));
+  padding: 0 var(--gap-sm);
   font-size: max(14px, var(--text-sm));
 }

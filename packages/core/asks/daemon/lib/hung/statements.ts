@@ -89,6 +89,17 @@ const openShownSql = (item: string): string =>
 export const openActsSql = (item: string): string =>
   `((SELECT count(*) FROM raise_keys h JOIN asks q ON q.id = h.ask_id WHERE ${held(item)} AND q.state = 'open') + ${openShownSql(item)})`;
 
+/**
+ * Changes nothing, and fails when a yes that waits would hang on this item: the plan or the design of a task it is about. Asked in the commit that makes
+ * the item, before the ledger has a row for it.
+ */
+export const carriesNoYes = (item: number): Statement => ({
+  sql: `UPDATE asks SET version = version WHERE id = ?1 AND NOT EXISTS (
+          SELECT 1 FROM raise_keys f JOIN asks q ON q.id = f.ask_id WHERE f.raiser = '${OFFERED}' AND q.state = 'open' AND f.raise_key IN (${shown('?1')}))`,
+  params: [item],
+  expectChanges: 1,
+});
+
 /** How many of them wait on this one item. */
 export const planOpenActs = (item: number): Plan => ({ sql: `SELECT ${openActsSql('?1')} AS n`, params: [item] });
 
@@ -369,6 +380,7 @@ export interface HeldDb {
   readonly raiser: string;
   readonly raise_key: string | null;
   readonly closed_at: string | null;
+  readonly close_reason: string | null;
   readonly answered_by: string | null;
   readonly answer_json: string | null;
   readonly rests: number;
@@ -378,7 +390,7 @@ export interface HeldDb {
 
 /** What stands on an item, the open ones first, each half in the order it was asked; one more than `limit` says that there are more. */
 export const planHeld = (item: number, limit: number): Plan => ({
-  sql: `SELECT q.id, q.state, q.title, q.version, q.raiser, q.raise_key, q.closed_at, q.answered_by, q.answer_json,
+  sql: `SELECT q.id, q.state, q.title, q.version, q.raiser, q.raise_key, q.closed_at, q.close_reason, q.answered_by, q.answer_json,
           EXISTS (SELECT 1 FROM raise_keys r WHERE r.raiser = '${RESTS}' AND r.raise_key = CAST(q.id AS TEXT)) AS rests,
           (SELECT json_extract(p.value, '$.label') FROM ask_objects o, json_each(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.rounds[#-1].action.options') p
             WHERE o.ask_id = q.id AND p.type = 'object' AND json_extract(CASE WHEN p.type = 'object' THEN p.value END, '$.id') = json_extract(CASE WHEN json_valid(q.answer_json) THEN q.answer_json END, '$.choice') LIMIT 1) AS label

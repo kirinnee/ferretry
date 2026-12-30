@@ -122,7 +122,7 @@ import {
 } from './hung/statements.ts';
 import { actsRead } from './hung/reads.ts';
 import { KeyedQueue } from './keyed-queue.ts';
-import { type NearCandidate, nearItems, nearRefusal } from './near.ts';
+import { type NearCandidate, NEW_ITEM_REASON, nearItems, nearRefusal } from './near.ts';
 import { changedAnything, comparedOfDocument, stillTrueProblem, unchangedFields } from './unchanged.ts';
 import type { FerretReach } from './routes/visibility.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
@@ -531,7 +531,7 @@ export class AsksService {
         ...insertVersion(id, 1, at, parsed),
         ...(near?.reason === undefined
           ? []
-          : [insertMessage(id, by, clipText(`Why this is a new item: ${near.reason}`, MAX_MESSAGE), at)]),
+          : [insertMessage(id, by, clipText(`${NEW_ITEM_REASON}${near.reason}`, MAX_MESSAGE), at)]),
       ];
       const done = await store.commit({ request: stamp(ref), statements, changes: [mark(id)] });
       if (!done.ok && done.error.kind === 'stale') {
@@ -2309,6 +2309,11 @@ export class AsksService {
   /** Every open agenda an agent raised, as (item, task) pairs, one page after the pair last read (`FindReader.openTaskLinks`). */
   openTaskLinks(after: { readonly id: number; readonly task: string } | undefined, limit: number) {
     return this.#reader.openTaskLinks(after, limit);
+  }
+
+  /** The items of a ferret that are asked with another ferret's open one (`FindReader.standingItems`). */
+  standingItems(ferret: string) {
+    return this.#reader.standingItems(ferret);
   }
 
   /** What waits on the owner about these tasks (`FindReader.waitingAbout`). */

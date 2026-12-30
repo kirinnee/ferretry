@@ -60,6 +60,7 @@ import {
 } from '../shell.ts';
 import { TopicTabBody } from './topic-tab-body.tsx';
 import { TopicTidyLine } from './topic-tidy-line.tsx';
+import { TopicWordPress } from './topic-word.tsx';
 import { TOPIC_TAB_PLACES, type TopicTabPlaceProps, useTopicTabs } from './topic-tab-places.tsx';
 
 export interface TopicPageProps {
@@ -309,6 +310,7 @@ function ReadyTopic({
             subject={id}
           />
         </div>
+        <TopicWordPress id={id} onChanged={reload} runtime={runtime} topic={topic} />
         {/* Short notes about the whole topic from any plugin; nothing stands here where none has one. */}
         <PanelSlot daemon={daemon} props={{ stamp }} quietWhenOff slot={TOPIC_NOTES_SLOT} subject={id} />
       </header>

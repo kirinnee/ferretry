@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { MESSAGE_BOX_SLOT, type MessageBoxSlotProps, type ChosenFerretAccount } from '@ferretry/core-ferrets/contract';
-import { WithSlotPanels } from '@ferretry/app/testing';
+import { ensureDom, WithSlotPanels } from '@ferretry/app/testing';
 import type { ReactElement, ReactNode } from 'react';
 import type { ReactTestInstance } from 'react-test-renderer';
 import { run, runAsync } from '../support/react.ts';
@@ -26,6 +26,8 @@ const wrapped =
   );
 
 beforeEach(() => {
+  // The page keeps a form in the browser's localStorage: a DOM must stand even when no neighbour file registered one (this file alone).
+  ensureDom();
   holder.props = undefined;
 });
 
@@ -52,6 +54,19 @@ const ready = (h: Harness): void => {
 const open = (extra: Partial<PageOptions> = {}): Harness => page({ wrap: wrapped(), ...extra });
 const turns = async (): Promise<void> => {
   for (let turn = 0; turn < 6; turn += 1) await new Promise(done => setTimeout(done, 0));
+};
+/** Waits (real time, up to 5 s) until something that happens off the main thread has happened: a digest, an answer. A fixed count of turns is not enough on a full machine. */
+const until = async (done: () => boolean): Promise<void> => {
+  const ok = (): boolean => {
+    try {
+      return done();
+    } catch {
+      return false;
+    }
+  };
+  for (let waited = 0; waited < 500 && !ok(); waited += 1) {
+    await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 10)));
+  }
 };
 const file = (name: string, content: string, type = 'text/plain') => ({
   name,
@@ -191,7 +206,10 @@ describe('the New ferret page and the message box slot', () => {
     ready(first);
     // The daemon never answers: the start is on its way when the page is reloaded.
     void box().onSend([file('big.bin', 'x'.repeat(2000))]);
-    await runAsync(turns);
+    // The files are digested off the main thread: wait for the kept form to hold the digest, not for a count of turns.
+    await until(() =>
+      /[0-9a-f]{64}/u.test(JSON.stringify(Object.fromEntries(Object.entries(globalThis.localStorage ?? {})))),
+    );
     first.view.unmount();
     holder.props = undefined;
     return first;
@@ -205,6 +223,7 @@ describe('the New ferret page and the message box slot', () => {
     expect(store).not.toContain('eHh4eHh4');
     page({ reloaded: true, wrap: wrapped(), props: { entry: 'e1' } });
     await runAsync(turns);
+    await until(() => box().blocked?.includes('Add the files again') === true);
     expect(box().blocked).toContain('Add the files again');
     run(() => box().onFiles?.([{ name: 'big.bin', size: 2000 }]));
     expect(box().blocked ?? '').not.toContain('Add the files again');
@@ -221,6 +240,7 @@ describe('the New ferret page and the message box slot', () => {
       start: { id: 'new-ferret' },
     });
     await runAsync(turns);
+    await until(() => box().blocked?.includes('Add the files again') === true);
     run(() => box().onFiles?.([{ name: 'big.bin', size: 2000 }]));
     await runAsync(async () => await box().onSend([file('big.bin', 'x'.repeat(2000))]));
     expect(posts(again)[0]?.headers?.['x-fy-request-id']).toBe(firstId);
@@ -235,6 +255,9 @@ describe('the New ferret page and the message box slot', () => {
       routes: { 'GET /v1/ferrets/by-request/:requestId': { id: 'F-known', state: 'starting' } },
     });
     await runAsync(turns);
+    await until(
+      () => again.view.root.findAll(node => node.props['data-new-ferret-without-files'] !== undefined).length > 0,
+    );
     const without = again.view.root.findAll(node => node.props['data-new-ferret-without-files'] !== undefined).at(0);
     run(() => without?.props.onClick());
     ready(again);
@@ -251,6 +274,8 @@ describe('the New ferret page and the message box slot', () => {
       props: { entry: 'e1' },
       routes: { 'GET /v1/ferrets/by-request/:requestId': { id: 'F-known', state: 'starting' } },
     });
+    await runAsync(turns);
+    await until(() => again.calls.some(call => call.route === 'GET /v1/ferrets/by-request/:requestId'));
     await runAsync(turns);
     run(() => box().onWords('A longer, different message for the next ferret'));
     run(() => box().onFiles?.([{ name: 'other.bin', size: 5 }]));

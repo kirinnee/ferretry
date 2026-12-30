@@ -7,8 +7,9 @@
  *    (`service.ts`). {@link besideTheAnswer} adds the message for each standing ferret to that same commit, whatever road the answer took.
  *  - It is TOLD: the message is the other ferret's, never the owner's word, so nothing of the standing ferret is approved by it. The answer may
  *    start the standing ferret as one to its own item would, for it gave its question up for this very answer; every other word is held and starts nobody.
- *  - An item that only TELLS (a Got it that waits for its press) stands with another that tells, never with a question nor the other way round: one press
- *    would mean two things.
+ *  - An item that only TELLS (a Got it that waits for its press) stands with another that tells, and with a question too: what it found lies in a tab before
+ *    the owner answers, and it asks nothing that the answer could be taken for. A question never stands with one that only tells: the Got it there would be
+ *    no answer to it ({@link standsWith}).
  *  - The first answer, or that the owner puts it away, ends the standing. A line they add to that answer is told too. What they ask back is told, and it goes on standing.
  *  - `heard` is the number of the newest act the standing ferret heard of (`ask_acts.seq`, which only grows). What it did not hear yet (an older build
  *    took the answer) is told by the pass (`standing-pass.ts`), which also opens the question again when the other is closed without an answer.
@@ -110,12 +111,14 @@ export const givesNoRight = async (store: AsksStorePort, row: AskDb, object: Obj
     acts: (await store.one<{ n: number }>(planOpenActs(row.id)))?.n ?? 0,
   });
 
+export type PlainKind = 'asks' | 'tells';
+
+/** The one rule for which goes with which. `theirs` is `undefined` when that one is no plain item (any more). */
+export const standsWith = (mine: PlainKind, theirs: PlainKind | undefined): boolean =>
+  theirs === 'asks' || (theirs === 'tells' && mine === 'tells');
+
 /** What a plain item of a ferret does: it asks something, or it only tells and waits for a Got it. `undefined`: an answer to it gives a right. */
-export async function plainKind(
-  store: AsksStorePort,
-  row: AskDb,
-  object: ObjectDb,
-): Promise<'asks' | 'tells' | undefined> {
+export async function plainKind(store: AsksStorePort, row: AskDb, object: ObjectDb): Promise<PlainKind | undefined> {
   const { rounds, page } = JSON.parse(object.body_json) as StoredAgenda;
   const last = rounds.at(-1);
   if (last === undefined || !(await givesNoRight(store, row, object))) return undefined;
@@ -123,18 +126,26 @@ export async function plainKind(
 }
 
 /**
+ * What follows a Got it, read by what it DOES: "Then I buy it" and "Then I pay the invoice" are a silent yes; "cost", "fee" and "bill" are only the subject
+ * ("I can work out a cost per order").
+ */
+const gotItDoes = (after: string): boolean => titleSaysHeavy(after) || /\b(?:pays?|charges?)\b/iu.test(after);
+
+/**
  * Whether an answer to it is about money, deleting something or going public: what follows and the options by the one rule of words
- * the chat has (`saysHeavy`), the title of a question by `titleSaysHeavy`. The title of one that only tells is not read: its Got it does nothing.
+ * the chat has (`saysHeavy`), the title of a question by `titleSaysHeavy`. Of one that only tells what follows its Got it is read, by {@link gotItDoes}; its
+ * title is not, beside another that tells.
  */
 export const isHeavy = (
   row: Pick<AskDb, 'title'>,
   { rounds, page }: Pick<StoredAgenda, 'rounds' | 'page'>,
 ): boolean => {
   const last = rounds.at(-1);
-  const options = last?.action.type === 'choice' ? last.action.options : [];
+  if (last === undefined) return false;
+  if (!asksTheOwner(last.action, page)) return gotItDoes(last.after);
+  const options = last.action.type === 'choice' ? last.action.options : [];
   return (
-    saysHeavy([last?.after, ...options.flatMap(option => [option.label, option.detail])]) ||
-    (last !== undefined && asksTheOwner(last.action, page) && titleSaysHeavy(row.title))
+    saysHeavy([last.after, ...options.flatMap(option => [option.label, option.detail])]) || titleSaysHeavy(row.title)
   );
 };
 
@@ -200,7 +211,8 @@ export const wakes = (
 /** One message for each ferret whose questions stand there: which of them, whose item it is, and the owner's words with the question they were said to. */
 export function toldBeside(
   standing: readonly StandingItem[],
-  there: { readonly id: number; readonly ferret: string; readonly name: string },
+  /** `asks`: it is a question, so the owner's answer says nothing of what only stood there to be read. */
+  there: { readonly id: number; readonly ferret: string; readonly name: string; readonly asks: boolean },
   /** `at`: when the owner gave it; a stop that came after it stays a stop. */
   said: { readonly what: SaidThere; readonly text: string; readonly sendId: string; readonly at: string },
 ): readonly Outgoing[] {
@@ -214,9 +226,16 @@ export function toldBeside(
       const tells = mine.every(item => item.tells);
       const stood = `your ${tells ? 'item' : 'question'}${mine.length === 1 ? '' : 's'} ${refs}`;
       const where = `${other} of ${there.name}`;
+      const unread =
+        tells && there.asks
+          ? `and ${stood} stood with it, in a tab there; nobody knows whether they read it. If your next step hangs on that, tell them once more.`
+          : undefined;
       const heads: Readonly<Record<SaidThere, string>> = {
-        answered: `The owner answered ${where}, and ${stood} stood with it. This is told to you: it is ${tells ? 'what they said to the words below, with yours in a tab' : 'the answer to the question below'}, and no yes for a task, a plan or a topic of yours. If it is not what you ${tells ? 'told them, tell' : 'asked, ask'} anew.`,
-        away: `The owner put ${where} away without an answer, and ${stood} stood with it: do not ask it again.`,
+        answered:
+          unread !== undefined
+            ? `The owner answered ${where}, ${unread} What they said to the words below is told to you, and is no yes for a task, a plan or a topic of yours.`
+            : `The owner answered ${where}, and ${stood} stood with it. This is told to you: it is ${tells ? 'what they said to the words below, with yours in a tab' : 'the answer to the question below'}, and no yes for a task, a plan or a topic of yours. If it is not what you ${tells ? 'told them, tell' : 'asked, ask'} anew.`,
+        away: `The owner put ${where} away without an answer, ${unread ?? `and ${stood} stood with it: do not ask it again.`}`,
         back: `The owner asked something back on ${where}, and ${stood} ${mine.length === 1 ? 'stands' : 'stand'} with it. It is for ${there.name} to answer; you hear the owner's answer when it comes.`,
         more: `The owner added a line to what they said on ${where}, where ${stood} stood.`,
       };
@@ -264,7 +283,7 @@ export async function besideTheAnswer(
   if (what === 'swept')
     return { statements: all.flatMap(item => heardUpTo(item, { newestOf: row.id }, false)), outbox: [] };
   const kind = await plainKind(store, row, object);
-  const standing = what === 'more' ? all : all.filter(item => kind === (item.tells ? 'tells' : 'asks'));
+  const standing = what === 'more' ? all : all.filter(item => standsWith(item.tells ? 'tells' : 'asks', kind));
   const others = all.filter(item => !standing.includes(item));
   const name = (await deps.nameOf?.(row.from_ferret).catch((): undefined => undefined)) ?? 'another ferret';
   const text = await deps.mask((JSON.parse(effect.payload) as { readonly text: string }).text);
@@ -275,7 +294,7 @@ export async function besideTheAnswer(
     ],
     outbox: toldBeside(
       standing,
-      { id: row.id, ferret: row.from_ferret, name },
+      { id: row.id, ferret: row.from_ferret, name, asks: kind === 'asks' },
       { what, text, sendId: effect.effectId, at },
     ),
   };
