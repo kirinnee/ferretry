@@ -81,6 +81,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
                 watch: watches.service,
                 pulls: () => uses.pulls.current(),
                 runtimes: () => uses.runtimes.current(),
+                places: () => uses.places.current(),
               })),
           },
         },
