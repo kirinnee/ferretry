@@ -3,7 +3,7 @@ import { requiredSections, type Task, type TaskId, type TriageRecord } from '../
 import { BoardError } from '../../../daemon/lib/board/index.ts';
 import { neverTinyBeside, neverTinyIn, speaksOfMoney } from '../../../daemon/lib/work/never-small.ts';
 import { planFirst } from '../../../daemon/lib/work/never-tiny.ts';
-import { boardTask, NOW } from '../../support/board.ts';
+import { boardTask, DIRECTORY, NOW } from '../../support/board.ts';
 import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -467,10 +467,13 @@ describe('a ferret does not call such a task tiny or low risk', () => {
                 ...{ kind: 'make', size: 'tiny', risk: 'low', route: 'spec', made: [], lane: 'new' },
               },
             ] as Task['history'],
+            // `child` only holds the card: the wall holds it, and holds nothing of its lead.
+            assignee: 'child',
             ...over,
           }),
         ],
         {
+          helpers: DIRECTORY,
           loops: new MemoryLoopDecisions('on'),
           beside: async (_task, since) => {
             asked.push(since);
@@ -482,15 +485,19 @@ describe('a ferret does not call such a task tiny or low risk', () => {
     const go = { stage: 'work', reason: 'it is small' } as const;
 
     const held = waits('and delete the old accounts');
-    await expect(held.work.move(F8, go, LEAD)).rejects.toThrow(
+    await expect(held.work.move(F8, go, { kind: 'ferret', ferret: 'child' })).rejects.toThrow(
       '&F8 is about deleting something ("delete the old accounts"), which always gets a plan first',
     );
     expect(held.store.cards.get(F8)?.work.stage).toBe('triage');
     // Only what came after the triage: the rest was judged with it.
     expect(asked).toEqual([TRIAGED]);
-    await expect(waits(new Error('Asks is down')).work.move(F8, go, LEAD)).rejects.toThrow(
-      'run the same command again',
-    );
+    await expect(
+      waits(new Error('Asks is down')).work.move(F8, go, { kind: 'ferret', ferret: 'child' }),
+    ).rejects.toThrow('run the same command again');
+    // The LEAD goes on, with what is missing said in the answer: a plan, and it is not tiny any more.
+    const lead = waits('and delete the old accounts');
+    await lead.work.move(F8, go, LEAD);
+    expect(lead.store.cards.get(F8)?.work.stage).toBe('work');
 
     for (const harmless of ['in blue, please', undefined]) {
       const small = waits(harmless);
