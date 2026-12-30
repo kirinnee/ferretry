@@ -3,7 +3,8 @@
  * proved the way a link to GitHub is (`own-pages.ts`): it is one of the project the text stands in, and an account of ours can read it. The
  * number is NOT looked up, so drawing a reference costs GitHub nothing; its page says when there is no such pull request.
  *
- * A press opens the pull request's tab beside the chat, at the file and lines the reference names; with no such chat, its whole page.
+ * A press opens the pull request's tab beside the chat, at the file and lines the reference names, and an item over that chat stays; with no such
+ * column in sight, its whole page.
  */
 import {
   type AppHookContext,
@@ -74,8 +75,7 @@ export const pullProof = (
       const thing = thingOf(key, scope);
       // Asked first at every press, also where the whole page opens: the words quoted under it go along to either.
       if (thing !== undefined) notePressed(thing, quotedUnder(opener));
-      // Words in a page laid over the chat: the tab under it would open out of sight.
-      return thing !== undefined && !opener?.closest('[data-overlay-screen]') && page(daemon, thing).here();
+      return thing !== undefined && page(daemon, thing).here();
     },
     href: (key, scope) => {
       const thing = thingOf(key, scope);
