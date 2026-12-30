@@ -14,7 +14,7 @@ import { type AskRef, AskRefusedError, digestOf } from '../../../contract/v2/ind
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { unwrap } from '../store/ports.ts';
 import { idText } from '../store/rows.ts';
-import { mayTidy } from './closing.ts';
+import { type ClosedFact, closedFactStatement, mayTidy } from './closing.ts';
 import type { TopicsContext } from './context.ts';
 import { mark, numberOf } from './service-parts.ts';
 import { joinedIntoLive, tidyFact, tidyFactOf, tidyFactsOf, writeTidy } from './tidy.ts';
@@ -52,6 +52,15 @@ export async function deleteTopic(
     );
   const at = ctx.deps.clock.now();
   const name = ferret === undefined ? 'the owner' : ((await ctx.deps.nameOf?.(ferret)) ?? 'a ferret');
+  const shutFact: ClosedFact = {
+    v: row.version + 1,
+    by: 'owner',
+    name,
+    ...(ferret === undefined ? {} : { ferret }),
+    deleted: true,
+    at,
+    ...(why === undefined || why.trim() === '' ? {} : { why: why.trim() }),
+  };
   const statements: Statement[] = [
     {
       sql: `UPDATE asks SET state = 'archived', closed_at = ?, version = version + 1
@@ -61,6 +70,8 @@ export async function deleteTopic(
     },
     // A delete owes no second look: an older build's look at the start would wake it.
     { sql: 'UPDATE ask_objects SET verify_pending = NULL WHERE ask_id = ?', params: [row.id] },
+    // Shut like a topic the owner closed: the wake guard reads this fact, so no item and no part of the machine opens it again by accident.
+    closedFactStatement(row.id, shutFact),
     writeTidy(
       row.id,
       tidyFact({

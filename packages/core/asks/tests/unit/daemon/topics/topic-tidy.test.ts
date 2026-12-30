@@ -15,7 +15,23 @@ const clock = {
     `2026-12-29T09:${String(Math.floor(tick / 60)).padStart(2, '0')}:${String(tick % 60).padStart(2, '0')}.000Z`,
 };
 /** Zeus leads Hera; Pip is a helper of Zeus; Mira is another lead altogether. */
-const NAMES: Record<string, string> = { zeus: 'Zeus', hera: 'Hera', mira: 'Mira', pip: 'Pip' };
+const NAMES: Record<string, string> = {
+  zeus: 'Zeus',
+  hera: 'Hera',
+  mira: 'Mira',
+  pip: 'Pip',
+  nora: 'Nora',
+  ghost: 'Ghost',
+  ghost2: 'Ghost Two',
+};
+/** What the record says: Ghost ended for good with no one above; Ghost Two too, but Zeus above it lives. Nora and Zeus lead in the garden, Mira in the orchard. */
+const FACTS: Record<string, { ended: boolean; project?: string; parent?: string }> = {
+  zeus: { ended: false, project: 'garden' },
+  nora: { ended: false, project: 'garden' },
+  mira: { ended: false, project: 'orchard' },
+  ghost: { ended: true, project: 'garden' },
+  ghost2: { ended: true, project: 'garden', parent: 'zeus' },
+};
 beforeAll(async () => {
   rig = await asksRig();
   topics = new TopicsService({
@@ -25,8 +41,9 @@ beforeAll(async () => {
     publish: { changed: () => undefined },
     activity: ((key: string) => (key === 'board' ? { runningOn: async () => 0 } : { active: async () => [] })) as never,
     isHelper: async ferret => ferret === 'pip' || ferret === 'hera',
-    isLeadOf: async (lead, ferret) => lead === 'zeus' && (ferret === 'hera' || ferret === 'pip'),
+    isLeadOf: async (lead, ferret) => lead === 'zeus' && (ferret === 'hera' || ferret === 'pip' || ferret === 'ghost2'),
     nameOf: async ferret => NAMES[ferret],
+    ferretFacts: async ferret => FACTS[ferret],
   });
 });
 afterAll(async () => await rig.dispose());
@@ -128,6 +145,30 @@ describe('a lead ferret closes and opens its own topics', () => {
   });
 });
 
+describe('what a lead that ENDED FOR GOOD left', () => {
+  test('any lead of the same project may tidy it; another project’s, and a living lead’s topic, may not', async () => {
+    const left = await made('ghost');
+    tick += 1;
+    expect(await refusal(topics.closeTopic('mira', left.id, 'x'))).toContain('another project');
+    expect(await topics.closeTopic('nora', left.id, 'nobody leads it any more')).toEqual({ closed: true });
+    const living = await made('zeus');
+    expect(await refusal(topics.closeTopic('nora', living.id, 'x'))).toContain('write to Zeus');
+  });
+
+  test('a living ferret above the ended lead is asked first; that ferret may', async () => {
+    const left = await made('ghost2');
+    tick += 1;
+    expect(await refusal(topics.closeTopic('nora', left.id, 'x'))).toContain('ask Zeus');
+    expect(await stateOf(left.id)).toBe('open');
+    expect(await topics.closeTopic('zeus', left.id, 'it was below me')).toEqual({ closed: true });
+  });
+
+  test('a lead that cannot be read is living: nobody else tidies its topic', async () => {
+    const unknown = await made('stranger');
+    expect(await refusal(topics.closeTopic('nora', unknown.id, 'x'))).toContain('another lead');
+  });
+});
+
 describe('a lead ferret deletes a topic, and it comes back', () => {
   test('it leaves every list at once, stays readable by its number, takes no work from a ferret, and an open brings it back', async () => {
     const topic = await made('zeus');
@@ -142,7 +183,7 @@ describe('a lead ferret deletes a topic, and it comes back', () => {
     // Still readable by its number; its item is untouched.
     expect((await topics.readTopic(topic.id, {} as never))?.topic).toBeDefined();
     expect(await stateOf(item.id)).toBe('open');
-    expect(await refusal(topics.createAgenda('asks', agenda(topic.id), meta('zeus')))).toContain('was deleted');
+    expect(await refusal(topics.createAgenda('asks', agenda(topic.id), meta('zeus')))).toContain('deleted #T');
     expect((await lines()).find(each => each.ask === topic.id)).toMatchObject({
       kind: 'deleted',
       why: 'a wrong start',

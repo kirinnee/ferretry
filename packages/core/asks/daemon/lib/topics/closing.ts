@@ -21,7 +21,7 @@ import type { Plan } from '../store/queries.ts';
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { mark, numberOf } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
-import { tidyFact, tidyFactOf, writeTidy } from './tidy.ts';
+import { tidyFact, writeTidy } from './tidy.ts';
 
 /** The fact. `by` is who closed it (the owner, or a lead ferret, named by `ferret`); `name` is how the sentences say so. */
 export interface ClosedFact {
@@ -31,6 +31,8 @@ export interface ClosedFact {
   readonly name: string;
   /** The ferret that closed it (`by: 'ferret'`): the line for the owner finds it, and an Undo is its inverse. */
   readonly ferret?: string;
+  /** A ferret DELETED it: it is shut like a topic the owner closed (nothing wakes it), and only the owner or its lead brings it back. */
+  readonly deleted?: true;
   readonly why?: string;
   readonly at: string;
 }
@@ -54,6 +56,7 @@ function closedFactOf(contentJson: string | null | undefined): ClosedFact | unde
     name: typeof found.name === 'string' ? found.name : found.by === 'owner' ? 'the owner' : 'its ferret',
     at: found.at as string,
     ...(typeof found.ferret === 'string' && found.ferret !== '' ? { ferret: found.ferret } : {}),
+    ...(found.deleted === true ? { deleted: true as const } : {}),
     ...(typeof found.why === 'string' && found.why !== '' ? { why: found.why } : {}),
   };
 }
@@ -81,9 +84,11 @@ const closedSentence = (id: number | AskId, fact: ClosedFact): string => {
   const number = typeof id === 'number' ? id : Number(id.slice(1));
   // The owner's day is Pacific: after 4 PM in California the UTC day is already tomorrow.
   const date = new Date(fact.at).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
-  return `${fact.name === 'the owner' ? 'The owner' : fact.name} closed #T${String(number)} on ${date}${
-    fact.why === undefined ? '' : `: ${fact.why}`
-  }. Nothing more on this. Something really new: a new topic.`;
+  const who = fact.name === 'the owner' ? 'The owner' : fact.name;
+  const why = fact.why === undefined ? '' : `: ${fact.why}`;
+  if (fact.deleted === true)
+    return `${who} deleted #T${String(number)} on ${date}${why}. It takes nothing more: ask the owner or the lead above you to bring it back.`;
+  return `${who} closed #T${String(number)} on ${date}${why}. Nothing more on this. Something really new: a new topic.`;
 };
 
 /** The sentence for a topic the owner closed, or `undefined`: it is not closed by the owner (open, or archived by the machine). */
@@ -99,13 +104,15 @@ export async function refuseIfClosed(ctx: TopicsContext, by: string, topic: numb
   if (isOwner(by)) return;
   const sentence = await closedSentenceOf(ctx, topic);
   if (sentence !== undefined) throw new AskRefusedError(sentence, 'invalid');
-  // A topic that stands deleted takes no new work from a ferret either: it is out of every list (the owner's own write wakes it).
-  if ((await tidyFactOf(ctx, topic))?.kind === 'deleted')
-    throw new AskRefusedError(
-      `#T${String(topic)} was deleted: ask the owner or the lead above you to bring it back`,
-      'invalid',
-    );
 }
+
+/** The statement that writes the `closed` fact into the newest words row: what keeps a topic shut (the wake guard reads it). */
+export const closedFactStatement = (ask: number, fact: ClosedFact): Statement => ({
+  sql: `UPDATE ask_versions SET content_json = json_set(content_json, '$.closed', json(?))
+        WHERE ask_id = ? AND v = (SELECT max(v) FROM ask_versions WHERE ask_id = ?)`,
+  params: [JSON.stringify(fact), ask, ask],
+  expectChanges: 1,
+});
 
 /** Closes an OPEN topic at the version read: archived, no look pending, the fact in the newest words row. */
 const closeTopicStatements = (row: Pick<AskDb, 'id' | 'version'>, fact: ClosedFact): Statement[] => [
@@ -158,6 +165,25 @@ const openedSentence = (id: number, at: string): string =>
   `The owner opened #T${String(id)} again on ${new Date(at).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })}: go on with it.`;
 
 /**
+ * A thing of a lead that has ENDED FOR GOOD (read from its record: asleep, restarting, moving or unreadable is living): any lead of the SAME
+ * project may tidy it, else nobody but the owner ever could. A living ferret above it is asked first; a living lead is written to. Throws the
+ * sentence that says whom to write to, returns when `by` may.
+ */
+async function mayTidyEnded(ctx: TopicsContext, by: string, lead: string, ref: string): Promise<void> {
+  const whom = (await ctx.deps.nameOf?.(lead)) ?? 'the ferret that leads it';
+  const owner = await ctx.deps.ferretFacts?.(lead);
+  if (owner?.ended !== true) throw new AskForbiddenError(`${ref} belongs to another lead: write to ${whom}`);
+  const above = owner.parent === undefined ? undefined : await ctx.deps.ferretFacts?.(owner.parent);
+  if (owner.parent !== undefined && above?.ended !== true) {
+    const who = (await ctx.deps.nameOf?.(owner.parent)) ?? 'the lead above it';
+    throw new AskForbiddenError(`${ref} was led by ${whom}, who has ended: ask ${who}, who is above it`);
+  }
+  const mine = await ctx.deps.ferretFacts?.(by);
+  if (owner.project === undefined || mine?.project !== owner.project)
+    throw new AskForbiddenError(`${ref} belongs to ${whom}, who has ended, in another project: ask the owner`);
+}
+
+/**
  * WHO MAY CLOSE OR OPEN A TOPIC BY ITSELF (the owner, 2026-12-29: "allow them to close topics"): the owner always; a LEAD ferret for its own
  * topics and those of the ferrets below it (the one lineage, `isLeadOf`). Never a helper (it asks its lead), never another lead's topic (the
  * sentence says whom to write to), never a topic nobody leads, never the project's standing topic (the next plan question is asked on it). A
@@ -178,10 +204,7 @@ export async function mayTidy(
   const lead = row.from_ferret;
   if (lead === null || lead === '' || isOwner(lead))
     throw new AskForbiddenError(`${ref} is the owner's, not a ferret's: ask the owner`);
-  if (lead !== by && (await ctx.deps.isLeadOf?.(by, lead)) !== true) {
-    const whom = (await ctx.deps.nameOf?.(lead)) ?? 'the ferret that leads it';
-    throw new AskForbiddenError(`${ref} belongs to another lead: write to ${whom}`);
-  }
+  if (lead !== by && (await ctx.deps.isLeadOf?.(by, lead)) !== true) await mayTidyEnded(ctx, by, lead, ref);
   if (row.raise_key?.startsWith('standing:') === true)
     throw new AskForbiddenError(
       `${ref} is the project's standing topic, which plans are asked on: only the owner may do this`,
@@ -259,7 +282,8 @@ export async function openTopic(ctx: TopicsContext, by: string, ref: AskRef): Pr
   // What the owner closed himself, only he opens (the owner's word stands over a ferret's).
   if (ferret !== undefined && row.state === 'archived') {
     const shut = await closedOf(ctx, row);
-    if (shut?.by === 'owner') throw new AskForbiddenError(`${ref} was closed by the owner: only the owner opens it`);
+    if (shut?.by === 'owner' && shut.deleted !== true)
+      throw new AskForbiddenError(`${ref} was closed by the owner: only the owner opens it`);
   }
   // Any archived topic: the owner may open one its ferret or the machine put away as well as one they closed (the button on the foot never refuses).
   if (row.state !== 'archived') return { opened: false };
@@ -281,7 +305,7 @@ export async function openTopic(ctx: TopicsContext, by: string, ref: AskRef): Pr
   if (!unwrap(done).replayed) {
     ctx.deps.publish.changed({ ask: idText(row.id) });
     // The lead was told of the close only when the owner closed it: then it is told, in order, that the work goes on. A topic the machine put away was never announced.
-    if (was?.by === 'owner')
+    if (was?.by === 'owner' && was.deleted !== true)
       await tellLead(ctx, row, openedSentence(row.id, at), `topic-opened:${String(row.id)}:${at}`);
   }
   return { opened: true };

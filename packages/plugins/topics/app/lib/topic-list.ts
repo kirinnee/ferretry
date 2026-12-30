@@ -1,5 +1,5 @@
 /** The topics of a machine or of one ferret (`GET /v1/topics`), newest started first, parsed at the boundary and walked to the end of what one page shows. */
-import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
+import { AskIdSchema, type TidyLineView, TidyLinesSchema } from '@ferretry/core-asks/contract/v2';
 import { z } from 'zod';
 import type { TopicCall } from '../../contract/index.ts';
 
@@ -65,3 +65,19 @@ export const readClosedTopics = (client: TopicCall): Promise<TopicList> => readR
 
 /** The number on the foot while it is shut: ONE read of one page (a hundred), "100+" when more are closed. The whole list is read when the foot is opened. */
 export const readClosedCount = (client: TopicCall): Promise<TopicList> => readRows(client, { state: 'archived' }, 1);
+
+const TIDY_LINES = 'GET /v1/tidy';
+
+/**
+ * What ferrets tidied up by themselves in the last 30 days (`GET /v1/tidy`): the lines the closed foot reads beside the closed topics
+ * ("Zeus closed it: all done") with their Undo, and the topics a ferret deleted. A read that fails is no line: the list stands without it.
+ */
+export const readTidyLines = async (client: TopicCall): Promise<readonly TidyLineView[]> => {
+  try {
+    return TidyLinesSchema.parse(await client.call(TIDY_LINES, { query: { limit: '100' } })).lines.filter(
+      line => line.what === 'topic' && line.live,
+    );
+  } catch {
+    return [];
+  }
+};

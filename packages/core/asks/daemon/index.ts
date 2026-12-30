@@ -166,6 +166,7 @@ export default implementDaemon(manifest, {
       isHelper: async ferret => await isSubFerret(context.subFerrets, ferret),
       isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret),
       nameOf: async ferret => await callName(ferret),
+      ferretFacts: async ferret => await context.facts?.(ferret),
       // The lead of a topic the owner closed is told once, quietly: held, so a stopped ferret is not started by it.
       tell: async (ferret, text, sendId) => {
         const masked = await kernel.redaction.read(async scope => scope.text(text));
