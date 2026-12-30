@@ -63,7 +63,7 @@ import { readSendAnchors, writeSendAnchors } from './send-anchors.ts';
 import { type ChatSession, unreadChatSession } from './chat-session.ts';
 import { queueWatcher, sendCanceller, sendRetrier, sendSubmitter } from './chat-send-actions.ts';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
-import { landedIdsShown, machineShownIds } from './waiting-fold.ts';
+import { landedIdsShown, machineLandedIds, machineShownIds } from './waiting-fold.ts';
 import { type LedgerSendRecord, ledgerFeed, markLedgerUnread, parseLedgerSendsResponse } from './send-ledger.ts';
 import { itemBoxKey, useItemBox } from './item-box.ts';
 import { type AskReply, SessionChatPage } from './session-chat-page.tsx';
@@ -307,16 +307,17 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   const machineSends = useMemo(() => joinQueue(sends, queue, takenBackIds()), [sends, queue]);
   // What the machine's rows alone would show: this device's row stays, under the send id, until then.
   const machineShown = useMemo(() => machineShownIds(entries, machineSends, Date.now()), [entries, machineSends]);
+  const machineLanded = useMemo(() => machineLandedIds(entries, machineSends, Date.now()), [entries, machineSends]);
   const boxSends = useMemo(
     () => withoutSentAgain(joinOutbox(machineSends, outboxEntries, machineShown)),
     [machineSends, outboxEntries, machineShown],
   );
   // An answer the owner gave on an agenda item stands here from the press, as the message it will be.
-  const joinedSends = useDeviceReplies(daemonId, ferretId, boxSends, machineShown);
+  const joinedSends = useDeviceReplies(daemonId, ferretId, boxSends, machineShown, machineLanded);
   useEffect(() => {
-    const landed = landedIdsShown(machineShown, outboxEntries);
+    const landed = landedIdsShown(machineLanded, outboxEntries);
     if (landed.length > 0) outbox?.confirm(landed);
-  }, [machineShown, outboxEntries, outbox]);
+  }, [machineLanded, outboxEntries, outbox]);
   const {
     view: sendViewState,
     tick: settledTick,
