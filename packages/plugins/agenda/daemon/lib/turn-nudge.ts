@@ -489,7 +489,8 @@ export function attentionNudge(
   if (startedByNudge(turn.opener, lastNudge)) return undefined;
   const left = turn.discussed.filter(id => !turn.handled.includes(id));
   const asks = ownerAsks(turn.reply);
-  const toRaise = asks.length > 0 && turn.raised < asks.length;
+  // Two things that belong together are ONE item: a turn that wrote on the agenda is not asked to raise "the rest", whatever the reply lists.
+  const toRaise = asks.length > 0 && turn.wrote === 0;
   const raise = toRaise ? agendaNudgeMessage(asks, turn.raised, subject, binary) : undefined;
   if (left.length === 0 && raise === undefined && turn.reply === '')
     // No word at all: only a turn the owner opened, that wrote nothing on the agenda, sent no notice and moved no task to built or done (then the Board's own item comes).

@@ -363,9 +363,9 @@ describe('a turn that sent a notice', () => {
     expect(message).not.toContain('You raised');
   });
 
-  test('two questions, one item and one notice: one was raised', () => {
+  test('two questions, one item and one notice: the item holds them, so nothing is said', () => {
     const add = call('Bash', { command: 'fy agenda add --title x' });
-    expect(nudged(ended(ASKING, add, result(), call('Bash', NOTIFY), result()))).toContain('You raised 1 this turn');
+    expect(nudged(ended(ASKING, add, result(), call('Bash', NOTIFY), result()))).toBeUndefined();
   });
 
   test('no word but a notice: nothing is said, unless the notice was refused or only the switch was typed', () => {
@@ -421,14 +421,23 @@ describe('whether a finished turn gets a nudge', () => {
     ).toBeUndefined();
   });
 
-  test('a reply that asks the owner for more than the turn raised does', () => {
-    const nudge = attentionNudge(turn({ raised: 1 }), subject, 'fy');
+  test('a reply that lists two things for the owner and wrote nothing on the agenda gets one check', () => {
+    const nudge = attentionNudge(turn(), subject, 'fy');
     expect(nudge?.asks).toEqual(['Approve the deploy', 'Pick a region']);
-    expect(nudge?.message).toContain('You raised 1 this turn');
+    expect(nudge?.message).toContain('Your last reply asked the owner to:');
   });
 
-  test('a turn that raised as many as it asked, or a reply that asks nothing, does not', () => {
-    expect(attentionNudge(turn({ raised: 2 }), subject, 'fy')).toBeUndefined();
+  test('two things that belong together are one item: a turn that wrote one gets no check, however many things the reply lists', () => {
+    expect(attentionNudge(turn({ raised: 1, wrote: 1 }), subject, 'fy')).toBeUndefined();
+    expect(attentionNudge(turn({ raised: 2, wrote: 2 }), subject, 'fy')).toBeUndefined();
+    // A write that was refused wrote nothing: the check stays for it.
+    expect(attentionNudge(turn({ raised: 1, wrote: 0 }), subject, 'fy')?.asks).toEqual([
+      'Approve the deploy',
+      'Pick a region',
+    ]);
+  });
+
+  test('a reply that asks nothing gets none', () => {
     expect(attentionNudge(turn({ reply: 'All done, nothing needed.' }), subject, 'fy')).toBeUndefined();
   });
 
