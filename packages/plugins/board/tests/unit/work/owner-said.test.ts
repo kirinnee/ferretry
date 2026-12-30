@@ -268,6 +268,9 @@ describe('only what the owner typed, never what a ferret wrote inside his reply'
     );
     expect(await old.writtenSince('f1', since)).toEqual([]);
     expect((await old.all('f1'))[0]?.byOwner).toBe(false);
+    // a ferret's line beside a press is no writing of his: none of his words stand in the joined row
+    expect(await old.wroteSince('f1', since)).toBe(false);
+    expect(await two.wroteSince('f1', since)).toBe(true);
     // an old "ok" is no part of "look at the book"
     const book = ledger([{ message: 'look at the book', by: SEVERAL }], [], ['ok']);
     expect(await book.writtenSince('f1', since)).toEqual([]);

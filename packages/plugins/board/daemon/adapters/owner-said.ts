@@ -193,10 +193,16 @@ export class ConversationLedger {
   async wroteSince(ferret: string, since: string): Promise<boolean> {
     const conversation = this.conversation();
     if (conversation === undefined) throw new Error('Conversation is off, so what the owner said cannot be read');
-    const sends = await this.sends(conversation, FerretIdSchema.parse(ferret));
-    // His typed words only: a press on a ferret's choice, or a reply that holds none of his own words, is not him writing.
+    const id = FerretIdSchema.parse(ferret);
+    const sends = await this.sends(conversation, id);
+    const his = sends.some(isSeveral) ? await this.hisWords(conversation, id) : [];
+    // His typed words only: a press on a ferret's choice, or a reply that holds none of his own words, is not him writing; of a turn of
+    // several messages joined, only his part counts.
     return sends.some(
-      sent => isHis(sent) && Date.parse(sent.acceptedAt) >= Date.parse(since) && ownWords(sent.message) !== '',
+      sent =>
+        isHis(sent) &&
+        Date.parse(sent.acceptedAt) >= Date.parse(since) &&
+        (isSeveral(sent) ? partOf(his, sent) !== undefined : ownWords(sent.message) !== ''),
     );
   }
 
