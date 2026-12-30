@@ -56,17 +56,20 @@ export interface ModelCatalogSources {
  * one of another geography is refused there. The list Ferretry ships holds the American names, so it is for a login that says an American
  * region. One that says another region, or none (the AWS profile's own region counts then, which nobody reads here), gets no list: Claude
  * Code knows the names of its own region (https://code.claude.com/docs/en/amazon-bedrock). A list the owner wrote with other names stands.
+ *
+ * Vercel's list names models as its `/claude-code` address does (`claude-code/anthropic/…`). Its plain address is not said to know that
+ * prefix (https://vercel.com/docs/ai-gateway/coding-agents/claude-code), so a login that goes there keeps the names its own setup uses.
  */
-function servesTheRegion(catalog: ModelCatalog, credential: CatalogLogin, harness: HarnessKind): boolean {
-  const american = [...(catalog.claude?.models ?? []), ...(catalog.codex?.models ?? [])].some(model =>
-    model.id.startsWith('us.'),
-  );
-  return (
-    !american ||
-    /^us-(?!gov-)/u.test(
-      credentialVariables({ ...credential, harness: credential.harness ?? harness }).AWS_REGION ?? '',
-    )
-  );
+function servesWhereItGoes(catalog: ModelCatalog, credential: CatalogLogin, harness: HarnessKind): boolean {
+  const holds = (prefix: string): boolean =>
+    [...(catalog.claude?.models ?? []), ...(catalog.codex?.models ?? [])].some(model => model.id.startsWith(prefix));
+  const { AWS_REGION, ANTHROPIC_BASE_URL } = credentialVariables({
+    ...credential,
+    harness: credential.harness ?? harness,
+  });
+  if (holds('us.')) return /^us-(?!gov-)/u.test(AWS_REGION ?? '');
+  // No address is the one its preset gives it.
+  return ANTHROPIC_BASE_URL === undefined || !holds('claude-code/') || /\/claude-code\/?$/u.test(ANTHROPIC_BASE_URL);
 }
 
 /**
@@ -85,7 +88,7 @@ export function loginModelCatalog(
 } {
   const id = loginModelCatalogId(credential, harness, sources.presets);
   const named = id === undefined ? undefined : sources.catalogs[id];
-  const catalog = named !== undefined && servesTheRegion(named, credential, harness) ? named : undefined;
+  const catalog = named !== undefined && servesWhereItGoes(named, credential, harness) ? named : undefined;
   const preset =
     credential.store === 'environment' ? sources.presets.find(entry => entry.id === credential.preset) : undefined;
   const personOwned = new Set(Object.keys(preset?.halves[harness]?.env ?? {}));

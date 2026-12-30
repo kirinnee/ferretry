@@ -719,6 +719,8 @@ when a stored list differs from the one before it.
   counts then, and nobody reads that here), gets no list and no pinned names: Claude Code picks the names of its own
   region. To offer a list there, write the `eu.`, `au.`, `jp.` or `global.` ids in
   `config/models/amazon-bedrock.yaml`.
+- **Vercel's ids are those of its `/claude-code` address** (`claude-code/anthropic/…`). A login whose address is Vercel's
+  plain one gets no list and no pinned names either: that address is not documented to know the prefix.
 
 ## Third-party ids in a model set
 

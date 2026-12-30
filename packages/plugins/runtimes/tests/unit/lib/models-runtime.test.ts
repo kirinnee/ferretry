@@ -479,6 +479,19 @@ describe('a list whose names carry a geography', () => {
     for (const env of others) should(read(env)).equal(undefined);
   });
 
+  it('should be read at the address whose names it holds, and at no other of that gateway', () => {
+    const vercel = american('vercel');
+    vercel.claude.models[0] = { ...vercel.claude.models[0], id: 'claude-code/anthropic/claude-opus-5.6' } as never;
+    for (const at of ['https://ai-gateway.example/claude-code', 'https://ai-gateway.example/claude-code/'])
+      should(read({ ANTHROPIC_BASE_URL: at }, vercel)?.id).equal('vercel');
+    should(read({}, vercel)?.id).equal('vercel');
+    should(read({ ANTHROPIC_BASE_URL: 'https://ai-gateway.example' }, vercel)).equal(undefined);
+    // Any other list is read wherever its login goes.
+    const other = american('other');
+    other.claude.models[0] = { ...other.claude.models[0], id: 'glm-5' } as never;
+    should(read({ ANTHROPIC_BASE_URL: 'https://elsewhere.example' }, other)?.id).equal('other');
+  });
+
   it('should be read everywhere once its names are the owner’s own', () => {
     const european = american('bedrock');
     european.claude.models[0] = { ...european.claude.models[0], id: 'eu.anthropic.claude-opus-5-5' } as never;
