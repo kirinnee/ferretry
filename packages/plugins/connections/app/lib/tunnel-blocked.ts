@@ -10,7 +10,7 @@
  */
 
 /** The address's host, or the text itself when it is not an address. */
-export const tunnelHost = (tunnelUrl: string): string => {
+const tunnelHost = (tunnelUrl: string): string => {
   try {
     return new URL(tunnelUrl).host;
   } catch {

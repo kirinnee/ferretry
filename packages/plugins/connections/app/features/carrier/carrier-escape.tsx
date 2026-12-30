@@ -29,7 +29,7 @@ export interface CarrierEscapePorts {
 const CARRIER_ESCAPE_ACTION = 'Use the default';
 
 /** Said when the choice that is to blame is "Tunnel only": the one press goes to Relay, which this device can reach. */
-export const TUNNEL_ESCAPE_ACTION = 'Back to Relay';
+const TUNNEL_ESCAPE_ACTION = 'Back to Relay';
 
 /**
  * The choice that is to blame, if any: a preference that narrows the walk (anything but Auto) for a machine that is in

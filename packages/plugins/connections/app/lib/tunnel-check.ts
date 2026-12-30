@@ -7,7 +7,6 @@
  * "started" cannot (that is `cloudflared` registering from the MACHINE). A socket that opens has passed Cloudflare's edge
  * and the machine's tunnel listener; it is not a whole session, and a session that then fails is the escape's to offer.
  */
-import type { BrowserSocket } from '../adapters/browser-relay-dial.ts';
 import { carrierSocketUrl } from '../carriers/router.ts';
 import { type TunnelCheck, tunnelCheckCannotOpen } from './tunnel-blocked.ts';
 import type { TunnelCarrier } from './tunnel-switch.ts';
@@ -18,8 +17,16 @@ export const TUNNEL_CHECK_CAP_MS = 4_000;
 /** Said when the machine has published no tunnel to open. */
 export const TUNNEL_CHECK_NO_TUNNEL = 'this machine has published no tunnel to open';
 
+/** The little a check needs of a socket: it opens, fails or closes, and it can be closed. (A browser socket fits it.) */
+export interface CheckedSocket {
+  onopen: (() => void) | null;
+  onclose: ((event: { code: number; reason: string }) => void) | null;
+  onerror: (() => void) | null;
+  close(code?: number, reason?: string): void;
+}
+
 export interface TunnelCheckDependencies {
-  readonly openSocket: (url: string) => BrowserSocket;
+  readonly openSocket: (url: string) => CheckedSocket;
   readonly after: (delayMs: number, run: () => void) => void;
   /** Absent: {@link TUNNEL_CHECK_CAP_MS}. */
   readonly capMs?: number;
@@ -36,7 +43,7 @@ export function checkTunnelFromHere(
   if (url === null) return Promise.resolve({ ok: false, reason: TUNNEL_CHECK_NO_TUNNEL });
   return new Promise<TunnelCheck>(resolve => {
     let over = false;
-    const finish = (socket: BrowserSocket | undefined, result: TunnelCheck): void => {
+    const finish = (socket: CheckedSocket | undefined, result: TunnelCheck): void => {
       if (over) return;
       over = true;
       try {
@@ -47,7 +54,7 @@ export function checkTunnelFromHere(
       resolve(result);
     };
     const failed: TunnelCheck = { ok: false, reason: tunnelCheckCannotOpen(tunnel.tunnelUrl) };
-    let socket: BrowserSocket;
+    let socket: CheckedSocket;
     try {
       socket = deps.openSocket(url);
     } catch {
