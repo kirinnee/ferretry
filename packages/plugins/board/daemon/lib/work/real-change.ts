@@ -27,9 +27,6 @@ export type RealChange =
   /** It cannot be read at all: no git in the folder, git keeps no log of it, or the folder itself cannot be found or opened. */
   | { readonly kind: 'unread'; readonly lacks: 'git' | 'log' | 'folder'; readonly why: string };
 
-const SHORT_SHA = 10;
-export const shortSha = (sha: string): string => sha.slice(0, SHORT_SHA);
-
 export const plural = (count: number, one: string): string => `${String(count)} ${one}${count === 1 ? '' : 's'}`;
 
 const MAX_NAMED = 8;

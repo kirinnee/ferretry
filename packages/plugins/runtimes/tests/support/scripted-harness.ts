@@ -5,6 +5,7 @@
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { FreshDaemonOptions } from './fresh-daemon.ts';
+import type { Limits } from './claude-turns.ts';
 import type { Reply, ScriptedModel } from './over-world.ts';
 
 /** How to start a daemon that has this harness, and the end of what stands behind it. */
@@ -13,6 +14,8 @@ export interface ScriptedHarness {
   readonly stop: () => Promise<void>;
   /** Its next starts move their prompt while they are typed to (`claude-turns.ts`); absent: the program is the real one and does as it likes. */
   readonly restless?: (on: boolean) => void;
+  /** Its next start draws nothing until `release`; `started`: the program runs and is held. Absent: the program is the real one, nothing can hold it. */
+  readonly holdFirstScreen?: () => { readonly started: () => boolean; readonly release: () => void };
 }
 
 /**
@@ -54,7 +57,13 @@ function itemOf(reply: Reply, calls: number): Record<string, unknown> {
     const content = [{ type: 'output_text', text: reply.say, annotations: [] }];
     return { type: 'message', id: `m-${n}`, role: 'assistant', status: 'completed', content };
   }
-  const words = { cmd: reply.run, ...(reply.background === true ? { yield_time_ms: 300 } : {}) };
+  // A job is a command it leaves behind; the tools server it starts by itself.
+  if ('act' in reply) {
+    if (reply.act !== 'job') throw new Error(`the scripted Codex does not do "${reply.act}"`);
+    return itemOf({ run: reply.command, background: true }, calls);
+  }
+  // Codex waits this long for a command before it answers that it still runs: the most it takes, unless the test leaves it behind.
+  const words = { cmd: reply.run, yield_time_ms: reply.background === true ? 300 : 30_000 };
   return {
     type: 'function_call',
     id: `fc-${n}`,
@@ -62,6 +71,42 @@ function itemOf(reply: Reply, calls: number): Record<string, unknown> {
     name: 'exec_command',
     arguments: JSON.stringify(words),
   };
+}
+
+/** A command Codex answered "still running" for is waited for again, as its models do: the step is not over, and the test's script is not asked. */
+function waitAgain(items: readonly Item[], calls: number): Record<string, unknown> | undefined {
+  const last = items.at(-1);
+  if (last?.type !== 'function_call_output') return undefined;
+  const session = /Process running with session ID (\d+)/u.exec(JSON.stringify(last))?.[1];
+  if (session === undefined) return undefined;
+  const words = { session_id: Number(session), chars: '', yield_time_ms: 30_000 };
+  const n = String(calls);
+  return {
+    type: 'function_call',
+    id: `fc-${n}`,
+    call_id: `call-${n}`,
+    name: 'write_stdin',
+    arguments: JSON.stringify(words),
+  };
+}
+
+/** The numbers of the login as the maker's answers carry them: Codex writes them into its rollout. */
+function limitHeaders(limits: Limits | undefined): Record<string, string> {
+  const windows = [
+    ['primary', '300', limits?.five_hour],
+    ['secondary', '10080', limits?.seven_day],
+  ] as const;
+  return Object.fromEntries(
+    windows.flatMap(([name, minutes, window]) =>
+      window === undefined
+        ? []
+        : [
+            [`x-codex-${name}-used-percent`, String(window.used_percentage)],
+            [`x-codex-${name}-window-minutes`, minutes],
+            [`x-codex-${name}-reset-at`, String(window.resets_at)],
+          ],
+    ),
+  );
 }
 
 /** A Responses endpoint in front of the scripted model. */
@@ -77,9 +122,18 @@ const serveCodex = (model: ScriptedModel) => {
       const items = (JSON.parse(text) as { input?: Item[] }).input ?? [];
       const called = items.slice(items.findLastIndex(isUser) + 1).some(item => item.type === 'function_call');
       const messages = items.filter(isUser).map(item => JSON.stringify(item));
-      const reply = await model.answer(messages, called);
+      // Nothing of the sign-in is sent here; whose request it is stands in its first message, which names the ferret's own folder.
+      const ferret = /([^\s"\\/]+)\/turns\/turn-001\.md/u.exec(messages.join('\n'))?.[1] ?? '';
       calls += 1;
-      const item = itemOf(reply, calls);
+      const again = waitAgain(items, calls);
+      const reply = again === undefined ? await model.answer(messages, called, '', ferret) : undefined;
+      // What the maker answers when the login is full: Codex ends the turn on it and writes the limit into its rollout.
+      if (reply !== undefined && 'act' in reply && reply.act === 'limit')
+        return Response.json(
+          { error: { type: 'usage_limit_reached', message: 'made up', plan_type: 'pro', resets_at: reply.resetsAt } },
+          { status: 429, headers: limitHeaders(reply.limits) },
+        );
+      const item = again ?? itemOf(reply as Reply, calls);
       const response = { id: `r-${String(calls)}`, object: 'response', created_at: 1, model: 'fake-model' };
       const usage = { input_tokens: 10, output_tokens: 1, total_tokens: 11 };
       const events = [
@@ -88,7 +142,7 @@ const serveCodex = (model: ScriptedModel) => {
         { type: 'response.completed', response: { ...response, status: 'completed', output: [item], usage } },
       ];
       return new Response(events.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''), {
-        headers: { 'content-type': 'text/event-stream' },
+        headers: { 'content-type': 'text/event-stream', ...limitHeaders(reply?.limits) },
       });
     },
   });
@@ -124,14 +178,27 @@ const CLAUDE = path.resolve(import.meta.dir, 'claude-turns.ts');
 
 export function scriptedClaude(model: ScriptedModel): ScriptedHarness {
   let restless = false;
+  let held: { readonly until: Promise<void>; started: boolean } | undefined;
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     idleTimeout: 120,
     async fetch(request) {
-      if (request.method === 'GET') return new Response(restless ? 'yes' : 'no');
-      const { messages, called } = (await request.json()) as { messages: string[]; called: boolean };
-      return Response.json(await model.answer(messages, called));
+      if (request.method === 'GET') {
+        // The stand-in asks this before it draws anything, and waits for the answer.
+        if (held !== undefined) {
+          held.started = true;
+          await held.until;
+        }
+        return new Response(restless ? 'yes' : 'no');
+      }
+      const { messages, called, store, ferret } = (await request.json()) as {
+        messages: string[];
+        called: boolean;
+        store: string;
+        ferret: string;
+      };
+      return Response.json(await model.answer(messages, called, store, ferret));
     },
   });
   const port = String(server.port);
@@ -154,6 +221,18 @@ export function scriptedClaude(model: ScriptedModel): ScriptedHarness {
     stop: async () => await server.stop(true),
     restless: on => {
       restless = on;
+    },
+    holdFirstScreen: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const hold = { until: promise, started: false };
+      held = hold;
+      return {
+        started: () => hold.started,
+        release: () => {
+          held = undefined;
+          resolve();
+        },
+      };
     },
   };
 }

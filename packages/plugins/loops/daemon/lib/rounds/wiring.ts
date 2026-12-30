@@ -5,6 +5,7 @@
  */
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
+import type { PlacesApi } from '@ferretry/core-asks/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
@@ -78,6 +79,7 @@ export function buildRounds(input: {
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
   readonly runtimes: () => RuntimesApi | undefined;
+  readonly places: () => PlacesApi | undefined;
 }): RoundsWiring {
   const { kernel } = input;
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
@@ -125,6 +127,7 @@ export function buildRounds(input: {
     commands,
     wake: wakeAdapter(input.conversation, warn),
     limits,
+    border: async (task, project) => await input.places()?.border({ kind: 'task', id: task, project }, 'review'),
     family: new RunFamily({
       ended: new EndedRuns(input.db),
       active: async () => await runs.activeLeads(),

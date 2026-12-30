@@ -26,7 +26,12 @@ export interface RequestsRig {
 }
 
 export async function requestsRig(
-  options: { readonly applyDeadlineMs?: number; readonly topicsLive?: () => boolean } = {},
+  options: {
+    readonly applyDeadlineMs?: number;
+    readonly topicsLive?: () => boolean;
+    /** The one project every ferret works in; absent: nobody says which. */
+    readonly project?: string;
+  } = {},
 ): Promise<RequestsRig> {
   const state = { at: START, tick: 0 };
   const now = (): string => {
@@ -42,6 +47,9 @@ export async function requestsRig(
       publish: { changed: () => undefined },
       activity: () => 'unavailable',
       ...(options.topicsLive === undefined ? {} : { topicsLive: options.topicsLive }),
+      ...(options.project === undefined
+        ? {}
+        : { ferretFacts: async () => ({ ended: false, project: options.project as string }) }),
     });
     const requests = new RequestsService({
       store: rig.store(),

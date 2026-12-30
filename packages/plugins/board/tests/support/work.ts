@@ -19,6 +19,7 @@ import {
   type TopicFields,
 } from '../../daemon/lib/work/spec-service.ts';
 import { ProveService } from '../../daemon/lib/work/prove-service.ts';
+import type { SeenNow } from '../../daemon/lib/work/seen-words.ts';
 import { RoundOutcomeService } from '../../daemon/lib/work/round-outcome-service.ts';
 import { AnswerService } from '../../daemon/lib/work/answer-service.ts';
 import { type WorkPorts, WorkService } from '../../daemon/lib/work/stage-service.ts';
@@ -60,12 +61,18 @@ export const workWorld = (
     readonly autonomyFails?: string;
     /** Reading which agenda is the open yes fails (Asks is down). */
     readonly openFails?: string;
+    /** Where the owner sees the open question about a plan; absent: it stands alone. */
+    readonly seen?: SeenNow;
     /** The first withdrawal of an ask is lost (the process ended after the write, before its follow-up). */
     readonly firstWithdrawalLost?: boolean;
     /** The build has topics: a task with none is put on its project's ONE standing approvals topic. */
     readonly standingTopics?: boolean | 'throws' | 'raced';
     /** Topics are switched off on this machine. */
     readonly topicsOff?: true;
+    /** Ending the question about a topic's word fails (Asks is down at that moment). */
+    readonly autonomyWithdrawFails?: true;
+    /** Topics that were joined into another (by topic id): the id the number leads to. */
+    readonly endsAt?: Readonly<Record<string, string>>;
     /** What a pause does (E6's hook); absent: none. */
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
     /** Told when a task a helper holds under his ask could not start after the triage (the holder and why). */
@@ -76,6 +83,8 @@ export const workWorld = (
     readonly loopsOn?: boolean;
     /** The GitHub repository of the task's project when rounds are in use (default one); `null`: the project names none. */
     readonly repository?: string | null;
+    /** Whether a task that was joined into this one brought the word along that its plans are asked about; absent: none did. */
+    readonly joinedAsks?: SpecEffects['joinedAsks'];
     /** What is asked before a move is written (the wiring's `beforeMove`); absent: nothing. */
     readonly beforeMove?: ConstructorParameters<typeof WorkService>[3];
     /** His "Build it" that is the yes to a plan already; absent: nobody looks for one. */
@@ -189,6 +198,7 @@ export const workWorld = (
         ? undefined
         : `A${String(raised.approvals.indexOf(draft) + 1)}`;
     },
+    seen: async entry => ((await asks.open(entry)) === undefined ? undefined : options.seen),
     last: async entry => {
       const id = await asks.open(entry);
       if (id !== undefined) return { id, state: 'open' };
@@ -209,6 +219,7 @@ export const workWorld = (
       return { id };
     },
     withdraw: async (entry, reason, note) => {
+      if (options.autonomyWithdrawFails === true && entry.startsWith('autonomy:')) throw new Error('asks is down');
       if (options.firstWithdrawalLost === true && !lost) {
         lost = true;
         throw new Error('the process ended before the follow-up');
@@ -221,6 +232,10 @@ export const workWorld = (
   const topics: SpecTopics = {
     off: () => options.topicsOff === true,
     fieldsOf: async topic => (options.topicsOff === true ? undefined : options.topics?.[topic.id]),
+    endOf: async topic => {
+      const end = options.endsAt?.[topic.id];
+      return end === undefined ? topic : { ...topic, id: end };
+    },
     // A build with standing topics makes ONE per project and hands the same one back.
     standing: async project => {
       if (options.standingTopics === 'throws') throw new Error('asks is down');
@@ -248,6 +263,7 @@ export const workWorld = (
         }
       : {}),
     ...(options.hisPress === undefined ? {} : { hisPress: options.hisPress }),
+    ...(options.joinedAsks === undefined ? {} : { joinedAsks: options.joinedAsks }),
     ...(options.designUnsettled === undefined ? {} : { designUnsettled: options.designUnsettled }),
   });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.

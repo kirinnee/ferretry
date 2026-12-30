@@ -1227,6 +1227,7 @@ describe('fy task new — related work', () => {
     should(listed).containEql('&F303');
     should(listed).not.containEql('^A3');
     should(listed).containEql('fy task new … --related F12');
+    should(listed).containEql('fy task merge <it> --into F12 --why');
   });
 
   it('should refuse an umbrella task, creating nothing and asking nothing of the daemon', async () => {

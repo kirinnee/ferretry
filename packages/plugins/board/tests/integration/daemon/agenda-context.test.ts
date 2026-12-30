@@ -5,6 +5,7 @@ const make = () =>
   boardAgendaContext({
     tasksOf: async ferret => (ferret === 'lead' ? ['F12', 'F13'] : []),
     focusOf: async ferret => (ferret === 'lead' ? { id: 'F12' as never } : null),
+    projectOf: async ferret => (ferret === 'lead' ? 'garden' : 'unfiled'),
     task: async id =>
       id === 'F12'
         ? { owner: 'lead', assignee: 'helper' }
@@ -30,5 +31,10 @@ describe('M3 Board’s agenda.context provider', () => {
     const { tasksOf } = make();
     expect(await tasksOf?.('lead')).toEqual(['F12', 'F13']);
     expect(await tasksOf?.('other')).toEqual([]);
+  });
+
+  test('the project of a ferret is the Board’s own answer, its board of work outside every project included', async () => {
+    const { projectOf } = make();
+    expect([await projectOf?.('lead'), await projectOf?.('other')]).toEqual(['garden', 'unfiled']);
   });
 });

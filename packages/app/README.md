@@ -73,7 +73,7 @@ re-copying: `Button`, `Badge`, `BottomSheet`, `ContextMenu`, `SheetTabs`, `Under
 ## Open items
 
 - **GAP(app-shell): feed-aware polls do not pass their signal.** `client.call(route, { signal })` now releases a read
-  parked behind the UNLOCK prompt when its caller stops waiting (the step-up wait is not abortable, as today). No app
+  parked behind a passkey prompt when its caller stops waiting (a step-up prompt nobody waits for any more closes). No app
   caller passes one yet: `startFeedAwarePoll`'s `read()` takes no signal, and neither do the Browsers polls
   (`useSessionBrowser`, `useBrowserControl`). Each should hand its read an `AbortController` that the poll's stop (an
   unmount) aborts, as today's `shared-reads` did.

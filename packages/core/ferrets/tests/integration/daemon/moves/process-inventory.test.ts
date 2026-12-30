@@ -213,6 +213,8 @@ class FakeProc implements ProcessHostFacts {
   readonly files = new Map<string, string>();
   readonly directories = new Map<number, string>();
   readonly links = new Map<string, string>();
+  /** The names of the variables a process was started with; a process with no entry shows none. */
+  readonly variables = new Map<number, readonly string[]>();
 
   constructor(platform = 'linux') {
     this.platform = platform;
@@ -261,6 +263,11 @@ class FakeProc implements ProcessHostFacts {
     const link = this.links.get(`${String(pid)}/${fd}`);
     if (link === undefined) throw new Error('ENOENT');
     return link;
+  }
+
+  async procHasVariable(pid: number, name: string): Promise<boolean | undefined> {
+    if (pid === 0) throw new Error('EIO');
+    return this.variables.get(pid)?.includes(name);
   }
 
   async procWorkingDirectory(pid: number): Promise<string> {
@@ -355,10 +362,10 @@ describe('KernelProcessProbe, reading one subtree from procfs', () => {
 
     // Assert
     should(actual).deepEqual([
-      { pid: 200, ppid: 100, startedSecondsAgo: 500, argv: 'node x.js', command: 'node x.js' },
-      { pid: 201, ppid: 100, startedSecondsAgo: 10, argv: '[kw)x]' },
+      { pid: 200, ppid: 100, startedSecondsAgo: 500, start: '50000', argv: 'node x.js', command: 'node x.js' },
+      { pid: 201, ppid: 100, startedSecondsAgo: 10, start: '99000', argv: '[kw)x]' },
       // The display copy has the newline as `?`; the exact command keeps it, so a multi-line command can be judged per line.
-      { pid: 300, ppid: 100, startedSecondsAgo: 0, argv: 'echo a?b', command: 'echo a\nb' },
+      { pid: 300, ppid: 100, startedSecondsAgo: 0, start: '100000', argv: 'echo a?b', command: 'echo a\nb' },
     ]);
   });
 
@@ -411,6 +418,18 @@ describe('KernelProcessProbe, reading one subtree from procfs', () => {
     should(await probeOver(fakeProc()).descendants(999)).be.undefined();
     should(await probeOver(noBootTime).descendants(100)).be.undefined();
     should(await probeOver(badBootTime).descendants(100)).be.undefined();
+  });
+
+  it('should say whether a process was started with a variable, and nothing where that cannot be read', async () => {
+    const host = new FakeProc();
+    host.variables.set(200, ['MARK']);
+    const probe = probeOver(host);
+    should(await probe.hasVariable(200, 'MARK')).equal(true);
+    should(await probe.hasVariable(200, 'OTHER')).equal(false);
+    // A process that shows none, a read that fails, and a host without procfs.
+    should(await probe.hasVariable(201, 'MARK')).be.undefined();
+    should(await probe.hasVariable(0, 'MARK')).be.undefined();
+    should(await probeOver(host, undefined, { procfs: false }).hasVariable(200, 'MARK')).be.undefined();
   });
 
   it('should let one table answer every ask inside its time-to-live, and never hold a failed read', async () => {
@@ -641,7 +660,7 @@ describe('KernelProcessProbe, looking up pids wherever they are', () => {
 
     // Assert
     should([...actual.entries()]).deepEqual([
-      [200, { pid: 200, ppid: 100, startedSecondsAgo: 500, argv: 'node x.js', command: 'node x.js' }],
+      [200, { pid: 200, ppid: 100, startedSecondsAgo: 500, start: '50000', argv: 'node x.js', command: 'node x.js' }],
     ]);
   });
 
@@ -651,6 +670,17 @@ describe('KernelProcessProbe, looking up pids wherever they are', () => {
 
     // Assert
     await should(read).be.rejectedWith(/boot time/);
+  });
+
+  it('should answer what a process runs, and nothing for one that is not there or cannot be read', async () => {
+    // Arrange
+    const ps = new FakePs(() => printed('  200 1 00:01 claude --model some-model\n'));
+    const broken = new FakePs(() => ({ exitCode: 1, signal: null, stdout: '', stderr: 'no table' }));
+
+    // Act + Assert
+    should(await probeOver(new FakeProc('darwin'), ps).commandOf(200)).equal('claude --model some-model');
+    should(await probeOver(new FakeProc('darwin'), ps).commandOf(999)).be.undefined();
+    should(await probeOver(new FakeProc('darwin'), broken).commandOf(200)).be.undefined();
   });
 
   it('should read the table where there is no procfs, and throw when it cannot read one', async () => {

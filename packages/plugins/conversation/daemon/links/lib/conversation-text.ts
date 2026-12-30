@@ -4,6 +4,7 @@ import { CONVERSATION_EXCHANGE_COUNT } from '../../../contract/index.ts';
 
 type ConversationExchangeMessage = LinkPreview['messages'][number];
 import { parseHandoffPointer, parseMessageAttachments, readHandoffDocument } from '@ferretry/core-mailbox/contract';
+import { replyLineOf } from '../../../contract/reply-line.ts';
 import { readVoiceMessage } from '../../../contract/voice-markers.ts';
 import { isOwnerMessage } from '../../reader/lib/transcript/owner.ts';
 import type { TranscriptEvent } from '../../reader/lib/transcript/types.ts';
@@ -184,7 +185,8 @@ export function spokenSources(
   return events.flatMap(event => {
     if (!isOwnerMessage(event)) return [];
     const source = spokenSource(event.text, documents);
-    return source === undefined ? [] : [source.slice(0, SOURCE_TEXT_MAX)];
+    // A reply to an agenda item is the short line of what the owner did, not the whole text a ferret is told (`replyLineOf`).
+    return source === undefined ? [] : [replyLineOf(source).slice(0, SOURCE_TEXT_MAX)];
   });
 }
 
@@ -274,6 +276,14 @@ export function writtenSources(events: readonly TranscriptEvent[]): readonly str
 export const truncateText = (text: string, max: number): string =>
   text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
 
+/** One message AS WRITTEN made the line a preview shows, cut to `max`; `undefined` when nothing is left of it. */
+export type ExchangeLine = (text: string, max: number) => string | undefined;
+
+const plainLine: ExchangeLine = (text, max) => {
+  const one = collapse(text);
+  return one === '' ? undefined : truncateText(one, max);
+};
+
 /**
  * The last `count` exchanges, oldest first: each owner message, then the reply that ended its turn
  * (the last assistant message before the next owner message — a turn's earlier messages are narration).
@@ -283,26 +293,31 @@ export function recentExchanges(
   events: readonly TranscriptEvent[],
   documents: HandoffDocuments = NO_DOCUMENTS,
   count: number = CONVERSATION_EXCHANGE_COUNT,
+  /** Makes one message, as written, the line a preview shows. The caller that holds the vault's values masks the whole message here first. */
+  line: ExchangeLine = plainLine,
 ): readonly ConversationExchangeMessage[] {
   const messages: ConversationExchangeMessage[] = [];
   for (const event of events) {
     if (event.kind !== 'message' || event.inputSource === 'harness') continue;
     if (event.role === 'user') {
-      const spoken = spokenText(event.text, documents);
-      if (spoken !== undefined) messages.push({ role: 'user', text: spoken });
+      // A reply to an agenda item is the short line of what the owner did (`replyLineOf`), whole: the line maker folds and cuts it.
+      const source = spokenSource(event.text, documents);
+      const spoken = source === undefined ? undefined : replyLineOf(source);
+      if (spoken !== undefined && collapse(spoken) !== '') messages.push({ role: 'user', text: spoken });
       continue;
     }
     if (event.role !== 'assistant') continue;
-    const reply = collapse(event.text);
-    if (reply === '') continue;
+    if (collapse(event.text) === '') continue;
     if (messages.at(-1)?.role === 'assistant') messages.pop();
-    messages.push({ role: 'assistant', text: reply });
+    messages.push({ role: 'assistant', text: event.text });
   }
   const starts = messages.flatMap((message, index) => (message.role === 'user' ? [index] : []));
   const from = count <= 0 ? messages.length : (starts.at(-count) ?? 0);
-  return messages
-    .slice(from)
-    .map(message => ({ role: message.role, text: truncateText(message.text, CONVERSATION_EXCHANGE_TEXT_MAX) }));
+  // The same line a list row shows: masked from the WHOLE message, THEN on one line, THEN cut. A message nothing is left of is left out.
+  return messages.slice(from).flatMap(message => {
+    const text = line(message.text, CONVERSATION_EXCHANGE_TEXT_MAX);
+    return text === undefined ? [] : [{ role: message.role, text }];
+  });
 }
 
 /** How much of a first message a title is made from: a title reads its first heading or sentence, never a whole paste. */

@@ -129,7 +129,7 @@ describe('a press while the machine has not answered', () => {
       expect(root.textContent).not.toContain('Reading');
       // It can be answered in that same frame: its notes were read ahead too.
       expect(root.querySelector<HTMLButtonElement>('[data-answer="choice-0"]')?.disabled).toBe(false);
-      expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe('Answered “Ask 1”: Blue');
+      expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe('Answered “Ask 1”: BlueBack to it');
       expect(slow.sent).toHaveLength(1);
       // The second tap of a double tap does not answer it: it takes no touch for half a second.
       expect(root.querySelector('[data-ask-page]')?.hasAttribute('inert')).toBe(true);
@@ -167,7 +167,7 @@ describe('a press while the machine has not answered', () => {
     const root = await open(slow, item(1));
     await click(root, '[data-answer="choice-0"]');
     expect(shown(root)).toBe('A2');
-    expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe('Answered “Ask 1”: Blue');
+    expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe('Answered “Ask 1”: BlueBack to it');
     await slow.say(0, { status: 403, code: 'forbidden', message: 'This device may not answer.' });
     expect(shown(root), 'the page he reads stays').toBe('A2');
     expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe(

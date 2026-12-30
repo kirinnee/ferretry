@@ -94,7 +94,9 @@ export class PasskeyCeremonyError extends Error {
 
 /**
  * The plain sentence for a failed ceremony at `origin`, the app's own origin, ending with what the
- * browser said when it threw (`browser`, from {@link PasskeyCeremonyError.browser}).
+ * browser said when it threw (`browser`, from {@link PasskeyCeremonyError.browser}). EVERY kind ends with the
+ * browser's own words, a cancelled check too: a phone has no console, and the same error is thrown when no prompt
+ * ever appeared (owner, 2026-11-18). A cancelled check's first sentence is short and names no address.
  */
 export function passkeySentence(kind: PasskeyCeremonyError['kind'], origin: string, browser?: BrowserSaid): string {
   const sentence = kindSentence(kind, origin);
@@ -113,7 +115,7 @@ function kindSentence(kind: CeremonyKind, origin: string): string {
     case 'no-passkey':
       return `This copy of the app at ${origin} has no passkey for this machine. Add one from a device that already has access, or ask the owner to run \`fy passkey window <this device>\` at the machine.`;
     case 'cancelled':
-      return `The passkey check at ${origin} did not finish. It was dismissed or timed out, or this browser had no passkey for this machine to offer. Try again, or add a passkey from a device that already has access.`;
+      return 'The passkey check did not finish. Try again, or add a passkey from a device that already has access.';
     case 'unsupported':
       return `This browser cannot use passkeys at ${origin}. Update it, or use a device whose browser supports passkeys.`;
     case 'insecure-origin':
@@ -133,6 +135,8 @@ export async function createPasskey(
   port: CredentialsPort,
   options: RegistrationOptionsWire,
   supported: boolean = typeof PublicKeyCredential !== 'undefined',
+  /** Ends the browser's sheet when it aborts (WebAuthn's own signal): the person left, nothing waits for this passkey. */
+  signal?: AbortSignal,
 ): Promise<RegistrationWire> {
   if (!supported) throw new PasskeyCeremonyError('unsupported');
   const publicKey: PublicKeyCredentialCreationOptions = {
@@ -145,10 +149,10 @@ export async function createPasskey(
     attestation: 'none',
     ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
   };
-  const fields = credentialFields(await ceremony(() => port.create({ publicKey })), [
-    'clientDataJSON',
-    'attestationObject',
-  ]);
+  const fields = credentialFields(
+    await ceremony(() => port.create({ publicKey, ...(signal === undefined ? {} : { signal }) })),
+    ['clientDataJSON', 'attestationObject'],
+  );
   if (fields === undefined) throw new PasskeyCeremonyError('unreadable');
   return {
     credentialId: fields.rawId,
@@ -162,6 +166,8 @@ export async function assertPasskey(
   port: CredentialsPort,
   options: AssertionOptionsWire,
   supported: boolean = typeof PublicKeyCredential !== 'undefined',
+  /** Ends the browser's sheet when it aborts (WebAuthn's own signal): the person left, nothing waits for this assertion. */
+  signal?: AbortSignal,
 ): Promise<AssertionWire> {
   // An empty list would let the browser offer ANY passkey for this origin, including one belonging
   // to another machine; the daemon would refuse it, after a prompt that could never have succeeded.
@@ -174,11 +180,10 @@ export async function assertPasskey(
     userVerification: 'required',
     ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
   };
-  const fields = credentialFields(await ceremony(() => port.get({ publicKey })), [
-    'clientDataJSON',
-    'authenticatorData',
-    'signature',
-  ]);
+  const fields = credentialFields(
+    await ceremony(() => port.get({ publicKey, ...(signal === undefined ? {} : { signal }) })),
+    ['clientDataJSON', 'authenticatorData', 'signature'],
+  );
   if (fields === undefined) throw new PasskeyCeremonyError('unreadable');
   return {
     credentialId: fields.rawId,
@@ -214,7 +219,11 @@ async function ceremony(run: () => Promise<Credential | null>): Promise<unknown>
 function ceremonyError(error: unknown): unknown {
   const said = browserSaid(error);
   if (said === undefined || said.name === 'Error') return error;
-  if (said.name === 'NotAllowedError' || said.name === 'AbortError') return new PasskeyCeremonyError('cancelled', said);
+  if (said.name === 'NotAllowedError' || said.name === 'AbortError') {
+    // The sentence a person reads ends with them too; here they are kept once more, for whoever looks at the console.
+    console.warn(`ferretry: the passkey check ended: ${saidText(said)}`);
+    return new PasskeyCeremonyError('cancelled', said);
+  }
   if (said.name === 'SecurityError') return new PasskeyCeremonyError('insecure-origin', said);
   if (said.name === 'NotSupportedError') return new PasskeyCeremonyError('unsupported', said);
   return new PasskeyCeremonyError('failed', said);

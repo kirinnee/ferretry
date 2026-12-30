@@ -23,7 +23,6 @@ import {
 } from '../../../../contract/index.ts';
 import { HandoffSourceProvider } from '../../../../app/chat/handoff-message.tsx';
 import { unreadChatSession } from '../../../../app/chat/chat-session.ts';
-import { AboutAskChip } from '../../../../app/chat/about-ask-chip.tsx';
 import { SessionChatPage } from '../../../../app/chat/session-chat-page.tsx';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import { DockWorkPlace } from '../../../../app/chat/dock-work-place.tsx';
@@ -33,7 +32,7 @@ import { TranscriptUnboundNotice } from '../../../../app/chat/transcript-unbound
 import { NotSentNotice } from '../../../../app/chat/not-sent-notice.tsx';
 import { LazyNoticeHost } from '../../../../app/lazy-notice-host.tsx';
 import { Composer } from '../../../../app/composer/composer.tsx';
-import { referencesOf } from '../../../../app/composer/seam.ts';
+import { aboutOf, referencesOf } from '../../../../app/composer/seam.ts';
 import { QuestionDrawer } from '../../../../app/questions/question-drawer.tsx';
 import { QuestionForm } from '../../../../app/questions/question-form.tsx';
 import { ModesMenu } from '../../../../app/toolbar/modes-menu.tsx';
@@ -265,6 +264,7 @@ describe('SessionChatPage', () => {
       },
       // The ledger's words stay in Conversation: only the id and the daemon's acceptance instant are offered.
       sends: [{ sendId: 's1', acceptedAt: '2026-11-04T11:00:00.000Z' }],
+      itemAtBox: expect.any(Function),
     });
   });
 
@@ -489,37 +489,28 @@ describe('SessionChatPage', () => {
     expect(refreshed).toBe(1);
   });
 
-  test('an ask’s reply is about that ask: its own draft, the ^A3 prefix, and a receipt when it is sent (triage B17)', async () => {
-    const received: unknown[] = [];
+  test('an ask’s reply is about that ask: its own draft, its sign, and a receipt when it is sent (triage B17)', () => {
+    let told = 0;
     const restored: string[] = [];
-    const sentBodies: string[] = [];
-    const client = fakeClient({
-      'POST /v1/ferrets/:ferretId/send': call => {
-        sentBodies.push(String((call.body as { message?: string } | undefined)?.message));
-        return { sendId: 's1', disposition: 'delivered' };
+    const page = draw({
+      ask: {
+        id: 'A3',
+        onReplied: () => {
+          told += 1;
+        },
+        restore: 'take it back',
+        onRestored: () => restored.push('done'),
       },
     });
-    const page = draw(
-      {
-        ask: {
-          id: 'A3',
-          onReplied: sent => received.push(sent),
-          restore: 'take it back',
-          onRestored: () => restored.push('done'),
-        },
-      },
-      client,
-    );
     const composer = page.root.findByType(Composer);
     expect(composer.props.draftSlot).toBe('A3');
     expect(composer.props.restore).toBe('take it back');
     // The composer itself puts the words in the box once and says so.
     expect(restored).toEqual(['done']);
-    run(() => composer.props.onSent({ words: 'hi', sendId: 's1', disposition: 'delivered' }));
-    expect(received).toEqual([{ words: 'hi', sendId: 's1', disposition: 'delivered' }]);
-    // The route's answer is not this test's subject: the request it was given is.
-    await composer.props.api.send('shared', { message: 'hi' }).catch(() => undefined);
-    expect(sentBodies.join('')).toContain('^A3');
+    run(() => composer.props.onInChat());
+    expect(told).toBe(1);
+    // The sender writes it into the text (`composer/instant-send.ts`).
+    expect(referencesOf(composer.props.api)).toEqual(['A3']);
   });
 
   test('under an open ask only the composer is drawn: the ask is the view of the conversation, and its X leads to the whole one', () => {
@@ -530,33 +521,61 @@ describe('SessionChatPage', () => {
     expect(draw().root.findAllByType(Transcript)).toHaveLength(1);
   });
 
-  test('the box says which item a reply goes to; taken off, one message is plain, then the chip is back', () => {
-    const page = draw({ ask: { id: 'A3', topic: 'Holiday photos', answerForm: () => undefined } });
-    const chip = () => page.root.findByType(AboutAskChip).props;
-    const about = () => [chip().about, referencesOf(page.root.findByType(Composer).props.api)];
-    expect(chip().topic).toBe('Holiday photos');
-    expect(about()).toEqual([true, ['A3']]);
-    expect(page.root.findByType(Composer).props.onFormSend).toBeDefined();
-    run(() => chip().onChange(false));
-    expect(about()).toEqual([false, []]);
-    // A plain message is never the answer to the item.
-    expect(page.root.findByType(Composer).props.onFormSend).toBeUndefined();
-    // From the press on, before any receipt, the next message names the item again.
-    // What the press holds, as the composer keeps it until that message has landed or failed.
-    const { onSendFailed } = page.root.findByType(Composer).props;
-    run(() => page.root.findByType(Composer).props.onSending());
-    expect(about()).toEqual([true, ['A3']]);
-    // It did not go: the words come back as the plain message they were, never where Send answers.
-    // Another message landing meanwhile changes nothing about that.
-    run(() => page.root.findByType(Composer).props.onSent({ words: 'other' }));
-    run(() => onSendFailed());
-    expect(about()).toEqual([false, []]);
-    // The draft is still that plain message when the page is closed and opened again.
-    const again = draw({ ask: { id: 'A3', topic: 'Holiday photos', answerForm: () => undefined } });
-    expect(again.root.findByType(Composer).props.onFormSend).toBeUndefined();
-    expect(page.root.findByType(Composer).props.onFormSend).toBeUndefined();
-    run(() => chip().onChange(true));
-    expect(draw().root.findAllByType(AboutAskChip)).toHaveLength(0);
+  test('under an ask every message is a reply to it: no switch, and the item goes with it as it stands at the press', () => {
+    const item = { id: 'A3', title: 'Holiday photos', questions: [{ question: 'Print them?', choices: [] }] };
+    const client = fakeClient({});
+    const page = draw({ ask: { id: 'A3', topic: 'Holiday photos', about: { item } } }, client);
+    const box = () => page.root.findByType(Composer).props;
+    expect(referencesOf(box().api)).toEqual(['A3']);
+    expect(aboutOf(box().api)).toEqual({ item });
+    expect(box().onFormSend).toBeUndefined();
+    const { api } = box();
+    const now = { item: { ...item, title: 'Holiday photos of June' }, needsPress: true };
+    const props: PageProps = { client, daemonId: 'alpha', entries: [], session: ferretView('shared') };
+    run(() => page.update(<SessionChatPage {...props} ask={{ id: 'A3', about: now }} />));
+    expect(box().api, 'one way of sending').toBe(api);
+    expect(aboutOf(api)).toEqual(now);
+  });
+
+  test('what stands right above the ferret’s own box is what its arrow answers, for as long as it stands there', () => {
+    const page = draw();
+    const box = () => page.root.findByType(Composer).props;
+    const slot = () => page.root.findAll(each => each.props.slot === 'conversation.above-composer')[0]?.props.props;
+    expect([box().onFormSend, box().answering]).toEqual([undefined, undefined]);
+    const send = () => undefined;
+    run(() => slot().itemAtBox({ title: 'Roses or ferns?', send }));
+    expect([box().onFormSend, box().answering, box().placeholder]).toEqual([
+      send,
+      'Roses or ferns?',
+      'Or say what you want instead',
+    ]);
+    expect(box().draftSlot, 'it is still the box of the chat').toBeUndefined();
+    run(() => slot().itemAtBox({ title: 'Roses or ferns?', send, says: 'Sends your 3 answers' }));
+    expect(box().placeholder).toBe('Sends your 3 answers');
+    run(() => slot().itemAtBox(undefined));
+    expect([box().onFormSend, box().answering]).toEqual([undefined, undefined]);
+    // The box of an item answers that item: nothing above it can take it over.
+    const under = draw({ ask: { id: 'A3' } });
+    const inItem = under.root.findAll(each => each.props.slot === 'conversation.above-composer')[0]?.props.props;
+    expect(inItem).toMatchObject({ item: 'A3' });
+    expect(inItem.itemAtBox).toBeUndefined();
+  });
+
+  test('under an item above it, a command goes to the chat plain and a text too long for an answer with the item', () => {
+    const page = draw();
+    const slot = () => page.root.findAll(each => each.props.slot === 'conversation.above-composer')[0]?.props.props;
+    const choices = [{ id: 'roses', label: 'Roses' }];
+    const item = { id: 'A5', title: 'Roses or ferns?', questions: [{ question: 'Which first?', choices }] };
+    run(() => slot().itemAtBox({ title: item.title, send: () => undefined, longer: { than: 10, item } }));
+    const leaves = (words: string) => page.root.findByType(Composer).props.formLeaves(words);
+    expect(leaves('the roses')).toBeUndefined();
+    expect([referencesOf(leaves('/compact')), aboutOf(leaves('/compact'))]).toEqual([[], undefined]);
+    expect([referencesOf(leaves('the roses, all')), aboutOf(leaves('the roses, all'))]).toEqual([['A5'], { item }]);
+    // The item's own page: a command under it is words, a long text a message about it.
+    const under = draw({ ask: { id: 'A3', about: { item }, most: 10, answerForm: () => undefined } });
+    const inItem = (words: string) => under.root.findByType(Composer).props.formLeaves(words);
+    expect([inItem('/compact'), inItem('the roses')]).toEqual([undefined, undefined]);
+    expect(aboutOf(inItem('the roses, all'))).toEqual({ item });
   });
 
   test('without an ask the composer is the ferret’s own chat box: no item draft, no prefix', () => {
@@ -736,7 +755,7 @@ describe('the question the ferret is asking', () => {
 
   test('a form card’s Send, pressed for real, answers the form and sends no chat message, even while the ferret waits on its question', async () => {
     const sent: unknown[] = [];
-    const replied: unknown[] = [];
+    let replied = 0;
     let answered = 0;
     const client = fakeClient({
       'POST /v1/ferrets/:ferretId/send': call => {
@@ -746,7 +765,14 @@ describe('the question the ferret is asking', () => {
     });
     const page = draw(
       {
-        ask: { id: 'A6', answerForm: () => (answered += 1), formChanges: 3, onReplied: reply => replied.push(reply) },
+        ask: {
+          id: 'A6',
+          answerForm: () => (answered += 1),
+          formChanges: 3,
+          onReplied: () => {
+            replied += 1;
+          },
+        },
         embedded: true,
         question: QUESTION,
         session: ferretView('shared', { state: { status: 'awaiting_question' } }),
@@ -767,7 +793,7 @@ describe('the question the ferret is asking', () => {
     expect(answered).toBe(1);
     expect(sent).toEqual([]);
     // A form's Send is an answer, not a reply: the Inbox is told nothing.
-    expect(replied).toEqual([]);
+    expect(replied).toBe(0);
   });
 
   test('a Send pressed on form A6 answers A6 only, even when the page moves to form A7 of the same ferret before it ends', async () => {
@@ -1181,8 +1207,6 @@ describe('the issue line', () => {
     expect(now({ ask: { id: 'A6', answersGoTo: 'ferret', answerForm } })).toBe(
       'Nova is stopped. What you send starts it again.',
     );
-    // The chip that says what the words are about stands beside it.
-    expect(page.root.findAllByType(AboutAskChip)).toHaveLength(1);
     // Running again: the line goes.
     expect(now({ session: at('running') })).toBe('');
     // Under a CLOSED item the box is a reply to the ferret, by its name.

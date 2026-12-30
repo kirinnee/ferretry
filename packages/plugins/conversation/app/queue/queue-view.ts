@@ -6,6 +6,7 @@
 
 import { relativeTime } from '@ferretry/app';
 import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
+import { messageText } from '../composer/seam.ts';
 import { type OutboxEntry, type OutboxFile, WAITING_REASON } from '../composer/send-outbox.ts';
 import type { UploadedFile } from '../chat/own-message-files.ts';
 import { type QueuedForPage, WAIT_REASON_COPY } from './send-queue.ts';
@@ -107,7 +108,7 @@ export const outboxRowOf = (ferret: string, entry: OutboxEntry): QueueRow => ({
   daemonId: entry.daemonId,
   ferretId: entry.ferretId,
   ferret,
-  text: entry.message,
+  text: messageText(entry.message, entry.references ?? [], entry.about),
   attachmentIds: entry.attachmentIds,
   ...(entry.files.length === 0 ? {} : { local: entry.files }),
   ...(entry.uploaded === undefined || entry.uploaded.length === 0

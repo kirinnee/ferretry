@@ -35,6 +35,9 @@ describe('ddd on', () => {
     expect(other.code).toBe(1);
     expect(other.err).toContain(`there is no ${id} you work on`);
     await ran('f1', 'ddd', 'set', id, 'Orders', '--cross', 'Stock=needs the free amount');
+    // What stands on it, asked for by the task alone: its id is no sub-verb.
+    const stands = (await ran('f1', 'ddd', id)).out;
+    for (const word of ['Orders', 'Stock', 'needs the free amount']) expect(stands).toContain(word);
     await plan(id);
     expect(await markdown(id)).toEndWith(
       '## Also in this plan\n\n- Stands in Orders.\n- Crosses into Stock: needs the free amount (new)\n',

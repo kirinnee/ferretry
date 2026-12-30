@@ -21,14 +21,12 @@ import {
   workLaneOfTask,
 } from '../../../contract/index.ts';
 import type { Waiting } from './dependencies.ts';
-import { backAtWork } from './slot-wait.ts';
 import type { PartOf } from './triage-first.ts';
 import { type StageChange, stagedWork, type WorkRefusal } from './stage-rules.ts';
 
 /** Why the start of a part moved it, as its history says it. */
 const partReason = ({ of, reads }: PartOf): string =>
   `part of ${formatTaskRef({ id: of })}, triaged there${reads ? ': it finds out and changes nothing, for that task is not at work' : ''}`;
-const QUICK_FINISH_REASON = 'its helper signalled done';
 
 /** What a quick path writes: the block, the move it made and the lane it now shows in. */
 export interface QuickChange extends StageChange {
@@ -69,9 +67,6 @@ export const changedUnasked = (task: Task): boolean =>
   task.work.kind === 'find-out' &&
   task.work.spec?.approved === undefined &&
   livePrs(task).some(pr => pr.state !== 'closed');
-
-export const changedUnaskedSentence = (task: Pick<Task, 'id'>): string =>
-  `${formatTaskRef(task)} is a Discovery, and a pull request hangs on it, so it changed something: it ends with a yes like every change. Say what it changed in its plan (\`fy task stage ${task.id} spec --reason "it changed something"\`, then \`fy task spec ${task.id} --file <plan>\`), or put the pull request on a task of its own (a helper asks its lead to).`;
 
 /** The task nobody has triaged: at `triage` with no record, and still open. */
 export const isUntriaged = (task: Pick<Task, 'work' | 'dropped'>): boolean =>
@@ -132,68 +127,6 @@ export const quickStartRefusal = (task: Task, now: string, waiting: readonly Wai
 
 /**
  * ONE meaning of "an open PR" on the quick path: a PR that is neither merged nor closed, so `open` AND `unknown` (a PR just
- * linked that GitHub has not answered for yet). Both hold a helper's done until the watcher's first look says what happened.
+ * linked that GitHub has not answered for yet). Both hold a done until the watcher's first look says what happened.
  */
 export const prStillOpen = (pr: PrLink): boolean => pr.state !== 'merged' && pr.state !== 'closed';
-
-/**
- * Whether a PR of the task holds its done back. With the GitHub watch OFF nothing will ever resolve an `unknown` row, so only
- * a polled `open` one holds (`fy signal done` then finishes a task whose PR was just linked).
- */
-const holdsDone = (task: Task, watching: boolean): boolean =>
-  livePrs(task).some(pr => prStillOpen(pr) && (watching || pr.state !== 'unknown'));
-
-/**
- * A ferret signalled done on a quick task that is at `work` or `built` while a pull request of it is still open, or a
- * dependency of it (`waiting`) is: the done is recorded on the task (`work.doneSignalledAt`, a typed field) instead of being
- * lost, and it finishes when both clear ({@link quickDoneOwed}, {@link quickFinish}). `null` for any other task, and when the
- * done is already recorded.
- */
-export const quickRecordDone = (
-  task: Task,
-  now: string,
-  watching = true,
-  waiting: readonly Waiting[] = [],
-): WorkBlock | null => {
-  if (!endsByWord(task) || task.work.doneSignalledAt !== undefined) return null;
-  if (task.work.stage !== 'work' && task.work.stage !== 'built') return null;
-  if (!holdsDone(task, watching) && waiting.length === 0) return null;
-  return { ...task.work, doneSignalledAt: now };
-};
-
-/** A quick task whose helper's done is recorded and is still to finish, also while it waits for a slot: the watcher and a settling dependency both ask it. */
-export const quickDoneRecorded = (task: Task): boolean =>
-  endsByWord(task) &&
-  task.work.doneSignalledAt !== undefined &&
-  (backAtWork(task).work.stage === 'work' || task.work.stage === 'built');
-
-/** A quick task whose helper's done is recorded and that has no open PR left: the PR event that left none finishes it. */
-export const quickDoneOwed = (task: Task): boolean => quickDoneRecorded(task) && !livePrs(task).some(prStillOpen);
-
-/**
- * A ferret signalled done on a quick task that is at `work` (no PR to wait for) or already `built`: it goes on to `done`,
- * through `built` when it has not been built yet. `null` for any other task, while a pull request of it is still open, and
- * while it waits on a dependency (`waiting`): the stage rules refuse it, so it is never built or done with one open.
- */
-export const quickFinish = (
-  task: Task,
-  now: string,
-  watching = true,
-  waiting: readonly Waiting[] = [],
-): QuickChange[] | null => {
-  if (!endsByWord(task)) return null;
-  if (task.work.stage !== 'work' && task.work.stage !== 'built') return null;
-  if (holdsDone(task, watching)) return null;
-  const steps: QuickChange[] = [];
-  let current = task;
-  while (current.work.stage === 'work' || current.work.stage === 'built') {
-    // Built is a milestone of a `make` task alone: a quick task of another kind (his tiny find-out, act or watch) goes to done.
-    const to = current.work.stage === 'work' && current.work.kind === 'make' ? 'built' : 'done';
-    const moved = stagedWork(current, { stage: to, reason: QUICK_FINISH_REASON }, now, waiting);
-    if (!moved.ok) return steps.length === 0 ? null : steps;
-    const step = changed(current, moved.value);
-    steps.push(step);
-    current = { ...current, work: step.work };
-  }
-  return steps;
-};

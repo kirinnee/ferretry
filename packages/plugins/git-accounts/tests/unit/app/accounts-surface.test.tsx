@@ -419,11 +419,11 @@ describe('a daemon that wants the passkey for every step (per-action confirmatio
   it('keeps polling the same flow after the press while GitHub is still waiting', async () => {
     const { root, calls } = await waitForStepUp({ polls: [{ status: 'pending', interval: 1 }] });
     await click(buttonNamed(root, 'Confirm with your passkey to finish'));
-    // The press was answered `pending`: the button goes, the code stays, and unattended polling resumes.
-    await settleUntil(() => root.querySelector('[data-testid="git-step-up"]') === null);
-    expect(root.querySelector('[data-testid="git-step-up"]')).toBeNull();
-    expect(q(root, '[data-testid="git-user-code"]').textContent).toBe(FAKE_USER_CODE);
+    // The press was answered `pending`: the code stays, and unattended polling resumes. It resumes only once the button has gone. The daemon
+    // refuses that next unattended poll at once and the button is back, so the time without it is too short to be looked for.
     await settleUntil(() => polls(calls).length >= 3);
+    expect(polls(calls).map(call => call.init?.quiet)).toEqual([true, false, true]);
+    expect(q(root, '[data-testid="git-user-code"]').textContent).toBe(FAKE_USER_CODE);
     expect(posted(calls)).toHaveLength(1);
   });
 

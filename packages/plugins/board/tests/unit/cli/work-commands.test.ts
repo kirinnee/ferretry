@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type {
+  OnMergeRequest,
   WorkMoveResponse,
   WorkStageRequestInput,
   WorkTriageNewRequestInput,
@@ -51,6 +52,7 @@ class FakeWork {
   }
 
   readonly answers: { id: string; request: unknown }[] = [];
+  readonly onMerges: { id: string; request: OnMergeRequest }[] = [];
   readonly unknowns: { id: string; request: unknown }[] = [];
 
   async answer(id: string, request: unknown) {
@@ -60,6 +62,11 @@ class FakeWork {
 
   async unknown(id: string, request: unknown) {
     this.unknowns.push({ id, request });
+    return this.reply;
+  }
+
+  async onMerge(id: string, request: OnMergeRequest) {
+    this.onMerges.push({ id, request });
     return this.reply;
   }
 
@@ -175,7 +182,15 @@ describe('WorkController.triage', () => {
     const { gateway, work } = controller();
     should(await refusal(work.triage('F7', { ...FLAGS, ask: 'fix it' }))).match(/use it with --new and no id/u);
     should(await refusal(work.triage(undefined, { ...FLAGS, lessRisk: 'only a word' }))).match(/never for a new one/u);
+    should(await refusal(work.triage('F7', { ...FLAGS, another: 'it is' }))).match(/use it with --new and no id/u);
+    should(await refusal(work.triage(undefined, { ...FLAGS, another: ' ' }))).match(/say why it is another thing/u);
     should([gateway.triages.length, gateway.news.length]).eql([0, 0]);
+  });
+
+  it('should send why a new task is another one than the open task it looks like', async () => {
+    const { gateway, work } = controller();
+    await work.triage(undefined, { ...FLAGS, another: ' the other one is for the pond ' });
+    should(gateway.news[0]).containEql({ another: 'the other one is for the pond' });
   });
 
   it('should say first that no file changes before the plan, and how to say it is only minutes of work', async () => {
@@ -550,6 +565,40 @@ describe('WorkController.triage', () => {
   });
 });
 
+describe('WorkController.onMerge', () => {
+  const PR = 'https://github.com/pebble/garden/pull/7';
+
+  it('should send where it goes, from where and for which one, or take it back, and say what the Board says', async () => {
+    const { gateway, output, work } = controller();
+    gateway.reply = moveOf({ kind: 'make', stage: 'work' }, { next: '&F7: it goes from work to built.' });
+    await work.onMerge('F7', ' built ', { from: 'work', pr: PR });
+    await work.onMerge('F7', 'done', {});
+    await work.onMerge('F7', '', { off: true });
+    gateway.reply = moveOf({ kind: 'make', stage: 'work' });
+    await work.onMerge('F7', 'done', {});
+    await work.onMerge('F7', 'done', { json: true });
+
+    should(gateway.onMerges.map(each => each.request).slice(0, 3)).eql([
+      { to: 'built', from: 'work', pr: PR },
+      { to: 'done' },
+      { off: true },
+    ]);
+    should(output.lines[0]).equal('&F7: it goes from work to built.');
+    should(output.lines[3]).equal('&F7');
+    should(JSON.parse(output.lines[4] ?? '')).have.property('task');
+  });
+
+  it('should refuse no stage, one that is none, and a stage beside --off', async () => {
+    const { gateway, work } = controller();
+    should(await refusal(work.onMerge('F7', '', {}))).match(
+      /say where it goes, or --off: fy task on-merge F7 <stage>/u,
+    );
+    should(await refusal(work.onMerge('F7', 'done', { off: true }))).match(/say where it goes, or --off/u);
+    should(await refusal(work.onMerge('F7', 'nowhere', {}))).match(/no stage a merge moves a task between/u);
+    should(gateway.onMerges).eql([]);
+  });
+});
+
 describe('WorkController.stage', () => {
   it('should send the stage, trimmed, with why, and say where the task is and in which lane', async () => {
     // Arrange
@@ -616,7 +665,7 @@ describe('WorkController.stage', () => {
 });
 
 describe('ClientWorkGateway', () => {
-  it('should call the two routes with the task in the path and read the task back from either spelling', async () => {
+  it('should call the routes with the task in the path and read the task back from either spelling', async () => {
     // Arrange
     const calls: { route: string; init: unknown }[] = [];
     const answered = moveOf({ kind: 'make', stage: 'spec' }, { route: 'spec' });
@@ -633,13 +682,16 @@ describe('ClientWorkGateway', () => {
     const triaged = await gateway.triage('F7', { triage: {} as never });
     const staged = await gateway.stage('F7', { stage: 'spec' });
     const made = await gateway.triageNew({ triage: {} as never, ask: 'fix it' });
+    await gateway.onMerge('F7', { to: 'built' });
 
     // Assert
     should(calls.map(call => call.route)).eql([
       'POST /v1/board/tasks/:taskId/triage',
       'POST /v1/board/tasks/:taskId/stage',
       'POST /v1/board/triage',
+      'POST /v1/board/tasks/:taskId/on-merge',
     ]);
+    should(calls[3]?.init).eql({ params: { taskId: 'F7' }, body: { to: 'built' } });
     should(calls[2]?.init).eql({ body: { triage: {}, ask: 'fix it' } });
     should(made.card.id).equal('F7');
     should(calls[1]?.init).eql({ params: { taskId: 'F7' }, body: { stage: 'spec' } });

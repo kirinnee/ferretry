@@ -33,6 +33,7 @@ import { Composer, type ComposerProps } from '../../../../app/composer/composer.
 import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { withClient } from '../../../support/app/composer-host.tsx';
 import { type RecordedCall, fakeClient } from '../../../support/app/fake-client.ts';
+import { pageClock } from '../../../support/app/page-clock.ts';
 
 ensureDom();
 
@@ -251,6 +252,8 @@ describe('a row is drawn with the icon and the word of its kind in REFERENCE_KIN
 });
 
 describe('Enter sends unless the reader chose a row', () => {
+  // Typed words arm the draft's save timer: on a clock moved by hand a busy computer never lets it run out in the middle of a row.
+  const clock = pageClock();
   beforeEach(() => writeMdComposePref('off'));
   afterEach(() => writeMdComposePref('on'));
 
@@ -368,8 +371,8 @@ describe('Enter sends unless the reader chose a row', () => {
         const view = composerFor(`ferret-none-${text.length}-${text}-${String(phone)}`, sent, phone);
         type(view, text);
         // Let the catalog read answer: an answer with no row must leave nothing on the screen.
-        for (let tick = 0; tick < 6; tick += 1)
-          await runAsync(async () => new Promise<void>(done => setTimeout(done, 5)));
+        await clock.wait(200);
+        expect(client.calls.map(call => call.query.prefix)).toContain(text.slice(0, 1));
         expect(view.root.findAllByProps({ className: 'fy-ac-pop' })).toHaveLength(0);
         expect(JSON.stringify(view.toJSON())).not.toContain('Nothing matches yet');
         expect(textarea(view).props['aria-expanded']).not.toBe(true);

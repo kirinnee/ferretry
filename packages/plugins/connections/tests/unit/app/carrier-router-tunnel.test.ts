@@ -101,6 +101,26 @@ async function tunnelOnly(scenario: Scenario) {
   return { r, asked, learned, request, failure, dialledHosts };
 }
 
+describe('a tunnel this device cannot open is said to be this device, with the address', () => {
+  test('a kept tunnel that never opens, under "Tunnel only", fails in words that name the side and the address, not a bare 1006', async () => {
+    const t = await tunnelOnly({
+      hosts: {
+        [DIRECT_HOST]: { kind: 'dead' },
+        [TUNNEL_HOST]: { kind: 'dead' },
+        [RELAY_HOST]: { kind: 'carries', carrier: 'relay' },
+      },
+      published: [PUBLISHED_TUNNEL, PUBLISHED_RELAY],
+      status: upAt(TUNNEL_URL),
+    });
+
+    const said = await t.failure();
+
+    expect(said).toContain(`this device cannot open ${TUNNEL_HOST}: the computer may be off or asleep`);
+    expect(said).toContain('something on this device’s network may block the tunnel');
+    expect(said).not.toContain('(1006)');
+  });
+});
+
 describe('R635 a kept tunnel is dialled first, and only once', () => {
   test('R635 the tunnel the stored set keeps carries the request with no question asked of the daemon', async () => {
     const t = await tunnelOnly({

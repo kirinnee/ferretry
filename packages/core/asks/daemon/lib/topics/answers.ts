@@ -27,6 +27,7 @@ import { numberOf, type StoredAgenda } from './service-parts.ts';
 import { planOpenActs } from '../hung/statements.ts';
 import { objectOf } from './write-parts.ts';
 import type { TopicsContext } from './context.ts';
+import type { Told } from '../service.ts';
 
 /** Words beside a Got it or a form that a part of the machine asked for, or on a Request. */
 const WORDS_BESIDE_REFUSED =
@@ -50,7 +51,7 @@ export async function answerAgenda(
   input: AgendaReplyInput,
   meta: RequestMeta,
   options: { readonly inChat: boolean } = { inChat: false },
-): Promise<{ readonly until?: string }> {
+): Promise<{ readonly until?: string } & Told> {
   const parsed = AgendaReplyInputSchema.parse(input);
   const version = Number(parsed.etag.slice(parsed.etag.indexOf('.v') + 2));
   const by = actorOf(caller, meta.by, 'answer');
@@ -100,8 +101,7 @@ export async function answerAgenda(
   };
   if (parsed.reply.type !== 'later') {
     const answer = late ? { effect: 'ask-again' as const, text: late, version } : answerOfReply(parsed.reply, version);
-    await ctx.deps.asks.answerAgenda(caller, ref, answer, parsed.etag, meta, check);
-    return {};
+    return await ctx.deps.asks.answerAgenda(caller, ref, answer, parsed.etag, meta, check);
   }
   // A later with no time returns after LATER_DEFAULT_DAYS (the asks service sets it); the time recorded is what comes back.
   const parked = await ctx.deps.asks.snoozeAgenda(

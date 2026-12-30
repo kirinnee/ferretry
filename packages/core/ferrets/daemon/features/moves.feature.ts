@@ -21,6 +21,7 @@ import { ferretsRestartResume } from '../lib/ferrets/move-resume.ts';
 import { paneIdentityKey } from '../lib/moves/pane-identity.ts';
 import type { MovePane } from '../lib/moves/process-inventory-port.ts';
 import { createSessionDirectory } from '../lib/session/directory/index.ts';
+import { TURN_TAIL_EVENTS } from '../lib/session/observer/turn.ts';
 import { relaunchSettings } from '../modules/relaunch-settings.ts';
 import { buildMoves, MOVE_ROUTE_KEYS } from '../moves.ts';
 import { movesDeps } from '../moves-deps.ts';
@@ -55,6 +56,14 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       ? undefined
       : await runner.identify(record.handle as RunnerHandle, id as unknown as FerretId);
   };
+  /** Ending single processes, where the ferret's own runner can: always named with the ferret, so a stale handle reaches nobody else. */
+  const ending = (id: SessionId): Pick<MovePane, 'end'> => {
+    const ferret = id as unknown as FerretId;
+    const handle = registry.get(ferret)?.handle;
+    const runner = runnerOf(ferret);
+    if (handle === undefined || runner?.endDescendants === undefined) return {};
+    return { end: async targets => (await runner.endDescendants?.(handle as RunnerHandle, targets, ferret)) ?? [] };
+  };
   const pane = (id: SessionId): MovePane => ({
     identify: async () => await identify(id),
     screen: async () => {
@@ -64,6 +73,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       if (runner?.lastScreen === undefined) throw new Error('the runner cannot read the pane');
       return await runner.lastScreen(record.handle as RunnerHandle, id as unknown as FerretId);
     },
+    ...ending(id),
   });
   // What Runtimes answers a move, bounded on the kernel clock as a start's own resolution is: an answer that never settles
   // must not hold the ferret's move lock. A late answer is dropped; the move then says it could not check.
@@ -124,6 +134,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         // No tool names are read from the transcript yet, so an open tool is classified unknown and the gate refuses on it
         // (the fail-closed answer a session with no transcript always gave).
         transcripts: { tail: async () => [] },
+        // The newest turn's records, through the harness that wrote them: whether a limit is what cut the turn.
+        turnRecords: async id => {
+          const read = await f.transcripts.tail.tail(id, TURN_TAIL_EVENTS);
+          return read.kind === 'read' ? read.events : undefined;
+        },
         restart: {
           // The facts only the registry owns: the runtime it is on (a ferret with none can be moved but not restarted), the
           // harness a move must stay on, and the pane the gate judges.

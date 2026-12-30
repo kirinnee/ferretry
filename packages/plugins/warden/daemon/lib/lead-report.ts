@@ -49,7 +49,8 @@ export type LeftWhy =
 /** Why a move was refused or only proposed. */
 type MoveRejectedWhy =
   | { readonly code: 'owner_declined' }
-  | { readonly code: 'not_allowed' }
+  /** `asked`: both logins have the switch on, and the Warden asks all the same (`askedWhy`). */
+  | { readonly code: 'not_allowed'; readonly asked?: 'hour' | 'address' }
   | { readonly code: 'investigation' }
   | { readonly code: 'no_fresh_reading'; readonly reading: string }
   | { readonly code: 'cap'; readonly moves: number; readonly max: number }
@@ -116,6 +117,15 @@ export type LeadCause =
       readonly why: CannotMoveWhy;
       readonly resetAt?: number;
       readonly resumesItself?: boolean;
+    }
+  | {
+      /** It WAS moved, and jobs of its own were stopped for it: the one good news a lead is told, because what it waits for may be gone. */
+      readonly kind: 'moved';
+      readonly from: string;
+      readonly to: string;
+      readonly because: string;
+      /** Pids and programs, never a command line (it can hold a secret). */
+      readonly jobs: string;
     }
   | {
       /** The stuck ladder's end: the ferret answered neither a nudge nor an interrupt. `stopped`: the Warden stopped it. */
@@ -217,6 +227,8 @@ export const causeDetail = (cause: LeadCause): unknown => {
       return cause.stopped;
     case 'finished':
       return cause.fact;
+    case 'moved':
+      return cause.jobs;
     case 'slow_start':
       return cause.startingMin;
     case 'move_rejected':
@@ -444,15 +456,19 @@ const moveRejectedWhy = (cause: Extract<LeadCause, { kind: 'move_rejected' }>): 
     case 'investigation':
       return 'Investigation moves always need the owner’s approval, even between logins marked allowed; the Warden asked the owner instead of moving it.';
     case 'not_allowed':
-      return `${from} and ${to} are not both marked "Allow automatic moves", so the Warden asked the owner to approve the move instead of making it.`;
+      if (why.asked === 'hour')
+        return `automatic moves between ${from} and ${to} have not begun yet (they begin one hour after the notice about them), so the Warden asked the owner to approve the move; without an answer it decides by itself then.`;
+      if (why.asked === 'address')
+        return `${from} and ${to} go to different addresses, so the Warden asked the owner to approve the move instead of making it.`;
+      return `${from} and ${to} do not both have "Allow automatic moves" on, so the Warden asked the owner to approve the move instead of making it.`;
     case 'no_fresh_reading':
       return `${to} has ${why.reading}, so it is not known to have room; the Warden asked the owner to approve the move instead of making it by itself.`;
     case 'cap':
       return `It was already moved ${why.moves === 1 ? 'once' : `${why.moves} times`} in the last hour, the most the Warden settings allow (${why.max} an hour).`;
     case 'jobs':
       return why.approved === true
-        ? `Its background jobs are still running (${why.jobs}). The Warden does not stop a ferret's background jobs yet, so approving it did not move it: the owner must approve again once they have ended.`
-        : `Its background jobs are still running (${why.jobs})${why.waitedMinutes === undefined ? '' : ` after the Warden waited ${why.waitedMinutes} minutes for them to end`}. The Warden does not stop a ferret's background jobs yet, so it left it where it is and will check again.`;
+        ? `Its background jobs are still running (${why.jobs}). A move the owner approves stops no job, so approving it did not move it: the owner must approve again once they have ended.`
+        : `Its background jobs are still running (${why.jobs})${why.waitedMinutes === undefined ? '' : ` after the Warden waited ${why.waitedMinutes} minutes for them to end`}. The Warden could not stop them or may not, so it left it where it is and will check again.`;
     case 'survivors':
       return `These background jobs were still running after the Warden stopped them: ${why.jobs}.`;
     case 'proposal_refused':
@@ -682,6 +698,17 @@ function finishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'f
   };
 }
 
+/** The ferret works on another login, and jobs it had started were stopped for that. */
+function movedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'moved' }>): LeadReport {
+  return {
+    kind: 'moved',
+    ferret,
+    happened: `${ferret.name} was moved from ${cause.from} to ${cause.to}. Its background jobs were stopped for that: ${cause.jobs}.`,
+    why: `${cause.because}, and the jobs did not end by themselves in time. A job started with fy job run is kept through a move.`,
+    options: [{ label: 'Nothing is needed: it was told how to start each one again', commands: [] }],
+  };
+}
+
 function promptStuckReport(ferret: LeadFerret): LeadReport {
   return {
     kind: 'prompt_stuck',
@@ -817,6 +844,8 @@ export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadRepor
       return unansweredReport(ferret, cause);
     case 'finished':
       return finishedReport(ferret, cause);
+    case 'moved':
+      return movedReport(ferret, cause);
     case 'prompt_stuck':
       return promptStuckReport(ferret);
     case 'stop_unfinished':
@@ -865,6 +894,7 @@ const OWNER_PREDICATE: Readonly<Record<Exclude<LeadCauseKind, 'ci_wait' | 'spend
   cannot_move: 'could not be moved',
   unanswered: 'does not answer',
   finished: 'looked done and stopped',
+  moved: 'was moved',
   prompt_stuck: 'is waiting for permission',
   stop_unfinished: 'was stopped but still runs',
   slow_start: 'is slow to start',

@@ -83,7 +83,7 @@ let lastLive = 0;
 let firstArchived = 0;
 
 const reopen = async (): Promise<void> => {
-  rig = await boardDbRig(home);
+  rig = await boardDbRig(home, { realTime: true });
 };
 
 /** The board file's path: the worker creates it in the state folder under the temp home. */

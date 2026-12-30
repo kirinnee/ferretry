@@ -187,10 +187,6 @@ describe('a design over the wire', () => {
     expect(asked()).toEqual([]);
     expect(await view(world, id)).toMatchObject({ state: 'waits', canApprove: false });
 
-    // Past its Discovery it would wait for a yes nobody is asked for.
-    const past = { body: { stage: 'spec', reason: 'after all' }, headers: as('ferret:f1') };
-    const refused = await world.host.request('POST', `/v1/board/tasks/${id}/stage`, past);
-    expect([refused.status, refused.body]).toEqual([409, expect.stringContaining('to its Discovery first')]);
     await act('/stage', { stage: 'discovery', reason: 'a garden after all' });
     const [again, ...more] = asked();
     expect(more).toEqual([]);

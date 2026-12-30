@@ -109,7 +109,7 @@ describe('the result item of a job', () => {
       find: { find: async () => ({ rows: [], nextCursor: null }) },
       asks: { state: async () => 'none', raise: async (_entry: string, each: UnreviewedItem) => void items.push(each) },
       topicOf: wiringWith(undefined).topicOf,
-      tell: async () => undefined,
+      tell: async () => 'stopped' as const,
       warn: () => undefined,
     } as unknown as ResultNeeds);
     wiring.moved('F1' as TaskId);

@@ -145,31 +145,80 @@ describe('fy topic', () => {
     expect(r.out[0]).toBe('#T1 written (A1.v2)\nRead it whole first.');
   });
 
-  test('close and open are the owner’s: a ferret is refused before any call, the owner says what happened', async () => {
-    const ferret = run();
-    expect(await ferret.verb('topic close <id>', ['T1'], {})).toBe(1);
-    expect(await ferret.verb('topic open <id>', ['T1'], {})).toBe(1);
-    expect(ferret.err.join(' ')).toContain('owner');
-    expect(ferret.calls).toEqual([]);
+  test('close, open and delete go to the daemon from a ferret too (it decides who may); the answer says what happened', async () => {
+    const ferret = run(
+      {},
+      { 'POST /v1/topics/:id/close': { closed: true }, 'POST /v1/topics/:id/delete': { deleted: true } },
+    );
+    expect(await ferret.verb('topic close <id>', ['T1'], { why: 'all done' })).toBe(0);
+    expect(await ferret.verb('topic delete <id>', ['T1'], { why: 'a wrong start' })).toBe(0);
+    expect(ferret.calls.map(call => call.route)).toEqual(['POST /v1/topics/:id/close', 'POST /v1/topics/:id/delete']);
+    expect(ferret.calls[1]?.init?.body).toEqual({ why: 'a wrong start' });
+    expect(ferret.out.join(' ')).toContain('is deleted');
     const r = run(
       {},
-      { 'POST /v1/topics/:id/close': { closed: true }, 'POST /v1/topics/:id/open': { opened: true } },
+      {
+        'POST /v1/topics/:id/close': { closed: true },
+        'POST /v1/topics/:id/open': { opened: true },
+        'POST /v1/topics/:id/delete': { deleted: true },
+      },
       true,
     );
     expect(await r.verb('topic close <id>', ['T1'], { why: 'finished' })).toBe(0);
     expect(r.calls[0]?.init?.body).toEqual({ why: 'finished' });
     expect(await r.verb('topic open <id>', ['T1'], {})).toBe(0);
-    expect(r.out).toEqual(['#T1 is closed', '#T1 is open again']);
+    expect(await r.verb('topic delete <id>', ['T1'], {})).toBe(0);
+    expect(r.out).toEqual(['#T1 is closed', '#T1 is open again', '#T1 is deleted; topic open brings it back']);
     const nothing = run(
       {},
-      { 'POST /v1/topics/:id/close': { closed: false }, 'POST /v1/topics/:id/open': { opened: false } },
+      {
+        'POST /v1/topics/:id/close': { closed: false },
+        'POST /v1/topics/:id/open': { opened: false },
+        'POST /v1/topics/:id/delete': { deleted: false },
+      },
       true,
     );
     await nothing.verb('topic close <id>', ['T1'], {});
     await nothing.verb('topic open <id>', ['T1'], {});
+    await nothing.verb('topic delete <id>', ['T1'], {});
+    expect(nothing.out.join(' ')).toContain('is deleted already: nothing to delete');
     expect(nothing.calls[0]?.init?.body).toEqual({});
     expect(nothing.out.join(' ')).toContain('nothing to close');
     expect(nothing.out.join(' ')).toContain('left as it is');
+  });
+
+  test('merge joins topics with a reason and says what moved and until when it can be taken back; undo takes it back', async () => {
+    const joined = {
+      into: 'A4',
+      joined: ['A9', 'A7'],
+      already: [],
+      items: 5,
+      open: 2,
+      tabs: 3,
+      word: 'ask',
+      notes: ['#T9 asks before it goes on by itself, so #T4 does now.'],
+      undoUntil: '2027-01-29T08:00:00.000Z',
+    };
+    const back = { undone: true, topic: 'A9', items: 3, notes: ['One tab stayed.'] };
+    const r = run({}, { 'POST /v1/topics/:id/merge': joined, 'POST /v1/topics/:id/unmerge': back });
+    expect(await r.verb('topic merge', ['T9', 'T7'], { into: 'T4', why: 'one plan' })).toBe(0);
+    expect(r.calls[0]?.route).toBe('POST /v1/topics/:id/merge');
+    expect(r.calls[0]?.init?.params).toEqual({ id: 'A4' });
+    expect(r.calls[0]?.init?.body).toEqual({ from: ['A9', 'A7'], why: 'one plan' });
+    expect(r.out.join('\n')).toContain('#T9, #T7 joined into #T4: 5 items moved (2 still wait for an answer), 3 tabs');
+    expect(r.out.join('\n')).toContain(
+      'take it back with: fy topic merge --undo <topic> (until 2027-01-29T08:00:00.000Z)',
+    );
+    expect(await r.verb('topic merge', [], { undo: 'T9' })).toBe(0);
+    expect(r.calls[1]?.route).toBe('POST /v1/topics/:id/unmerge');
+    expect(r.out.join('\n')).toContain('#T9 is on its own again: 3 items went back');
+    expect(r.out.join('\n')).toContain('One tab stayed.');
+    // Joined already: nothing to join, and no line about taking it back.
+    const again = run({}, { 'POST /v1/topics/:id/merge': { ...joined, joined: [], already: ['A9'] } });
+    expect(await again.verb('topic merge', ['T9'], { into: 'T4' })).toBe(0);
+    expect(again.calls[0]?.init?.body).toEqual({ from: ['A9'] });
+    expect(again.out.join('\n')).toContain('nothing to join: #T9 were joined into #T4 already');
+    expect(again.out.join('\n')).not.toContain('take it back with');
   });
 
   test('ls at the owner’s terminal lists every open topic as it always did, in one call', async () => {
@@ -241,6 +290,64 @@ describe('fy topic ls inside a ferret', () => {
       { topic: 'A1', state: 'open' },
       { topic: 'A5', state: 'open' },
     ]);
+  });
+
+  describe('what other leads tidied of its own things', () => {
+    const own = {
+      'GET /v1/topics': { rows: [row('A1', 'Release 5', { from: 'f1' })], next: null },
+      'GET /v1/agendas': itemsOf,
+    };
+    const line = (more: Record<string, unknown>) => ({
+      id: 9,
+      ask: 'A9',
+      title: 'Shed roof',
+      kind: 'closed',
+      what: 'topic',
+      byName: 'Zeus',
+      at: '2026-12-29T09:00:00.000Z',
+      until: '2027-01-28T09:00:00.000Z',
+      live: true,
+      ...more,
+    });
+
+    test('a block of one line each, the ferret’s own asked by its id, and the rest counted', async () => {
+      const r = run(
+        {},
+        {
+          ...own,
+          'GET /v1/tidy': {
+            lines: [
+              line({ kind: 'joined', into: 'A4', why: 'same work' }),
+              line({ ask: 'A12', title: 'Pick a date', what: 'item', kind: 'joined', into: 'A13', byName: 'Hera' }),
+              line({ ask: 'A5', title: 'Old plans', why: 'all done' }),
+              line({ ask: 'A6', title: 'Wrong start', kind: 'deleted' }),
+            ],
+            more: 4,
+          },
+        },
+      );
+      await r.verb('topic ls', [], {});
+      expect(r.calls.find(call => call.route === 'GET /v1/tidy')?.init?.query).toEqual({ ferret: 'f1' });
+      expect(r.out[0]).toEndWith(
+        [
+          'Tidied by other leads:',
+          "#T9 'Shed roof' joined into #T4 by Zeus: same work",
+          "^A12 'Pick a date' joined into ^A13 by Hera",
+          "#T5 'Old plans' closed by Zeus: all done",
+          "#T6 'Wrong start' deleted by Zeus",
+          'and 4 more',
+        ].join('\n'),
+      );
+    });
+
+    test('nothing at all, no heading either, when there is none, or the read fails', async () => {
+      const none = run({}, { ...own, 'GET /v1/tidy': { lines: [], more: 0 } });
+      await none.verb('topic ls', [], {});
+      expect(none.out[0]).not.toContain('Tidied');
+      const failed = run({}, { ...own, 'GET /v1/tidy': () => Promise.reject(new Error('the daemon is busy')) });
+      expect(await failed.verb('topic ls', [], {})).toBe(0);
+      expect(failed.out[0]).not.toContain('Tidied');
+    });
   });
 
   test('follows the list’s cursor, so a topic of its own past the first page is not lost', async () => {
@@ -318,6 +425,13 @@ describe('fy topic items', () => {
     await empty.verb('topic items <id>', ['T1'], {});
     expect(empty.out[0]).toBe('no items');
     expect(empty.calls[0]?.init?.query).toEqual({ topic: 'A1' });
+  });
+
+  test('says whose an item is that another ferret put there', async () => {
+    const theirs = { id: 'A9', title: 'Which till?', state: 'open', action: 'choice', from: 'fx-birch' };
+    const r = run({}, { 'GET /v1/agendas': { agendas: [theirs] } });
+    expect(await r.verb('topic items <id>', ['T1'], {})).toBe(0);
+    expect(r.out[0]).toBe("A9  [open, choice]  Which till?  · fx-birch's, not the lead's");
   });
 
   test('says where the closed ones go on, and takes the id to go on from', async () => {

@@ -30,7 +30,6 @@ import { Button, escapeCloses, readInputModality, Spinner, useInputModality, use
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ArrowUp, Plus, Zap } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
 import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } from '../../contract/index.ts';
 import { LazyImageViewer } from '../image-viewer-piece.ts';
 import { useOptionalConversationClient } from '../client.ts';
@@ -86,6 +85,7 @@ import {
   daemonFerretScope,
   type FerretContext,
   REINSERT_TRANSCRIPTION_EVENT,
+  aboutOf,
   referencesOf,
   reinsertTranscriptionText,
 } from './seam.ts';
@@ -151,6 +151,12 @@ const UNCONNECTED: PluginClient = {
   subscribe: () => () => undefined,
 };
 
+/** How often (and for how long) the notice of a send the daemon was not sure of reads that send again: it may still land. */
+const LATE_LOOK_MS = 2_000;
+const LATE_FAST_FOR_MS = 120_000;
+/** A message sent into a ferret at work may stay unaccounted until its turn ends: after the fast reading the notice is read this slowly. */
+const LATE_SLOW_LOOK_MS = 15_000;
+
 /** What a finished send tells its host: the owner's words, the queue id it went under, and what the transport did. */
 export interface ComposerSent {
   readonly words: string;
@@ -168,7 +174,7 @@ export interface ComposerProps {
   readonly daemon?: DaemonConnection;
   /**
    * The composer's calls. Absent is {@link composerApi} over the half's client. A host hands in its own to change what
-   * a send carries (the "re:" chips of an Agenda reply, `withReferencePrefix`), or a suite a fake; `resolveComposerDraft`
+   * a send carries (the item of an Agenda reply, `clientAbout`), or a suite a fake; `resolveComposerDraft`
    * lets a person send or clear text stuck in the agent's own box, and `submitSend`, `cancelSend` and `retrySend`
    * finish a message the agent never showed as typed.
    */
@@ -181,6 +187,11 @@ export interface ComposerProps {
    * may throw the one sentence the box shows. The host empties the box itself when the answer goes.
    */
   readonly onFormSend?: (() => void) | undefined;
+  /**
+   * The calls these words go through as a message, where they are none for the form (a command, more than an answer holds); `undefined`: the form's.
+   * Words sent with an interrupt are always a message, through {@link ComposerProps.api}.
+   */
+  readonly formLeaves?: ((words: string) => ComposerApi | undefined) | undefined;
   /** The item's own fields: `filled` or `before` (nothing touched yet) wakes Send with an empty box; `before` sends by a press, not by Enter. */
   readonly formFields?: FormFields | undefined;
   /** A count the host bumps when the thing an error was about changed: the error line goes away with it. */
@@ -194,14 +205,15 @@ export interface ComposerProps {
   readonly draftSlot?: string;
   /** The whole title of the item these words answer: the box wears the item's sign (item-sign.tsx). */
   readonly answering?: string;
-  /**
-   * This box is not the one on the screen (the words go to the chat now, `chat/item-box.ts`). What stands in it never goes with an answer unseen:
-   * the press brings the box back (`onWanted`) and says so, and the next press sends it.
-   */
-  readonly outOfSight?: boolean | undefined;
-  readonly onWanted?: (() => void) | undefined;
   /** Told when a send went: what the owner wrote and what the transport made of it (see {@link ComposerSent}). */
   readonly onSent?: (sent: ComposerSent) => void;
+  /** How often a notice that a send is not sure is read again for the send's late landing, for the first `lateFastForMs`. */
+  readonly lateLookMs?: number;
+  /** How long that fast reading goes on (two minutes); after it the notice is read every `lateSlowLookMs` for as long as it stands. */
+  readonly lateFastForMs?: number;
+  readonly lateSlowLookMs?: number;
+  /** Told at the press, as soon as the message stands in the chat (this device's outbox holds it); without an outbox, once the machine took it. */
+  readonly onInChat?: () => void;
   /**
    * Told the moment a send STARTS — the press has been accepted, nothing has been awaited yet. A host that
    * must tell "the reply to this message" from earlier turns (Auto-read replies) needs this instant, not
@@ -490,16 +502,19 @@ export function Composer({
   busy = false,
   disabled = false,
   onFormSend,
+  lateLookMs = LATE_LOOK_MS,
+  lateFastForMs = LATE_FAST_FOR_MS,
+  lateSlowLookMs = LATE_SLOW_LOOK_MS,
+  formLeaves,
   formFields,
   clearErrorOn,
   placeholder: placeholderProp,
   draftStore = documentDraftStore,
   draftSlot,
   answering,
-  outOfSight = false,
-  onWanted,
   account,
   onSent,
+  onInChat,
   onSending,
   onSendFailed,
   restore,
@@ -846,20 +861,6 @@ export function Composer({
   useSayWaiting(scopeKey, !isDetached && (draft.trim() !== '' || extras.holds));
 
   const appNote = useAppDraftNote(draft, setDraft);
-  const sight = useRef({ away: false, wanted: onWanted });
-  sight.current = { away: outOfSight, wanted: onWanted };
-  const target = useMemo(
-    () => ({
-      ...extras.target,
-      unseen: () => {
-        if (!sight.current.away || (draftRef.current.trim() === '' && !extras.target.holdsMore())) return undefined;
-        sight.current.wanted?.();
-        return 'You wrote something for this item. It is in the box again: press once more to send both.';
-      },
-    }),
-    [extras.target],
-  );
-
   // The quote target for its own (daemon, session): two panes can belong to different daemons, so quoting never takes "whatever is visible".
   useEffect(
     () =>
@@ -868,11 +869,8 @@ export function Composer({
         : registerComposerQuoteTarget({
             ...scope,
             draft: () => draftRef.current,
-            ...target,
+            ...extras.target,
             replaceDraft: appNote.around(next => {
-              // Words for a box that is out of sight are typed on there: it stands on the screen before it takes the caret.
-              const { away, wanted } = sight.current;
-              if (away && wanted !== undefined) flushSync(wanted);
               // A quote or an "Add to chat" delivery is a reader who is about to TYPE: in normal mode their next letter would be a command,
               // so every programmatic draft delivery returns to insert (the same rule dictation follows below).
               setVim(initialVimState);
@@ -896,7 +894,7 @@ export function Composer({
               }
             }),
           }),
-    [scope, setDraft, isDetached, appNote.around, target],
+    [scope, setDraft, isDetached, appNote.around, extras.target],
   );
 
   useEffect(() => {
@@ -1039,8 +1037,13 @@ export function Composer({
   };
 
   const submit = async (interrupt = false, byKey = false) => {
-    if (!canSubmit || submitLock.current || (onFormSend === undefined && sentFrom.current === draft)) return;
-    if (byKey && onFormSend !== undefined && formFields === 'before' && draft.trim() === '' && !extras.holds) return;
+    // An interrupt is for the agent at work: with anything in the box it is a message, whatever item is in sight.
+    const worded = draft.trim() !== '';
+    const asMessage = interrupt ? (worded || extras.holds ? api : undefined) : worded ? formLeaves?.(draft) : undefined;
+    const formSend = asMessage === undefined ? onFormSend : undefined;
+    const via = asMessage ?? api;
+    if (!canSubmit || submitLock.current || (formSend === undefined && sentFrom.current === draft)) return;
+    if (byKey && formSend !== undefined && formFields === 'before' && draft.trim() === '' && !extras.holds) return;
     // The word a phone keyboard is still composing is part of the message: the composition ends here,
     // and when that changed the text this press goes once the composer holds it (the effect below).
     if (inputRef.current?.endComposition?.() === true) {
@@ -1048,10 +1051,10 @@ export function Composer({
       return;
     }
     // A form card's Send is the form's answer: it runs now, bound to this press's item, outside the chat's send path.
-    if (onFormSend !== undefined) {
+    if (formSend !== undefined) {
       try {
         setError(null);
-        onFormSend();
+        formSend();
       } catch (cause) {
         setError(sendFailure(cause));
       }
@@ -1073,7 +1076,7 @@ export function Composer({
         ? `${typed === '' ? 'Here is where I am.' : typed}\n\n${formatLocationBlock(location.fix)}`
         : typed || 'See the attached files.';
     const started = startSend(
-      { outbox, api, daemonId: daemon.daemonId, ferretId },
+      { outbox, api: via, daemonId: daemon.daemonId, ferretId },
       {
         message,
         attachmentIds,
@@ -1088,10 +1091,12 @@ export function Composer({
         // Files that waited for the connection: the outbox uploads them before it sends.
         files: attachments.deferred.map(entry => ({ name: entry.file.name, type: entry.file.type, blob: entry.file })),
         interrupt,
-        references: referencesOf(api),
+        references: referencesOf(via),
+        about: aboutOf(via),
         // The clear the send carries, once this device's last keystroke is answered — a second at most, and nothing
         // at all (the send still goes) if it is not. The row is on screen before it is known.
         clear: shared.sendClear(mark),
+        passed: mark.passed,
       },
     );
     const instant = started.requestId !== undefined;
@@ -1099,17 +1104,25 @@ export function Composer({
       if (end.ok) {
         // Remembered only while it waits in the agent's queue: ↑ in an empty box brings it back.
         lastQueued.current = isQueuedDisposition(end.disposition) ? { key: scopeKey, text: message } : null;
-        if (!instant) emptyBox(mark, sentScope, end.requestId);
+        if (!instant) {
+          emptyBox(mark, sentScope, end.requestId);
+          onInChat?.();
+        }
         onSent?.({ words: typed, sendId: end.sendId, disposition: end.disposition });
         return;
       }
       shared.abandonSend(mark);
       onSendFailed?.();
+      const unconfirmedId = unconfirmedSendOf(end.cause);
       // The words go back in front of whatever was typed since: into the box on screen for that scope, else the saved draft.
       // Not when the chat keeps them as a message that was not sent: they stand in one place, or they would be sent twice.
-      if (instant && end.kept !== true) giveWordsBack(draftStore, sentScope, typed);
+      // What was given back is remembered for a send the daemon was not sure of: if it lands after all, exactly that comes out again.
+      if (instant && end.kept !== true) {
+        giveWordsBack(draftStore, sentScope, typed);
+        givenBack.current =
+          unconfirmedId === undefined ? null : { sendId: unconfirmedId, text: typed, key: daemonFerretKey(sentScope) };
+      }
       const held = occupiedDraftOf(end.cause);
-      const unconfirmedId = unconfirmedSendOf(end.cause);
       // Typed but never shown: the person's text, files and location stay exactly as they were, so the
       // notice's taps — or an edit — start from what they wrote.
       if (unconfirmedId !== undefined) setUnconfirmed({ sendId: unconfirmedId, busy: false });
@@ -1121,6 +1134,7 @@ export function Composer({
       } else setOccupied({ draft: held, busy: false });
     };
     if (instant) {
+      onInChat?.();
       // The row is drawn and the words are in the outbox: the box empties NOW. The lock holds until it has emptied, so a
       // second press on the same words is no second message.
       sentFrom.current = draft;
@@ -1192,6 +1206,69 @@ export function Composer({
     ...(api.retrySend === undefined ? [] : (['retry'] as const)),
   ];
   const unconfirmedLock = useRef(false);
+  /** The words a send the daemon was not sure of gave back, as they stood right after: only exactly that comes out if the send lands. */
+  const givenBack = useRef<{ readonly sendId: string; readonly text: string; readonly key: string } | null>(null);
+  const pendingNotice = unconfirmed !== null && !unconfirmed.busy ? unconfirmed.sendId : undefined;
+  // While the notice stands the send is read again, slowly and with an end: a message the agent shows a moment late is a delivered one.
+  // Held in refs: a host that hands in a new `api` or `onSent` each render must not start the reading over.
+  const lateRead = useRef(api.readSend);
+  lateRead.current = api.readSend;
+  const lateSent = useRef(onSent);
+  lateSent.current = onSent;
+  const canReadLate = api.readSend !== undefined;
+  useEffect(() => {
+    if (pendingNotice === undefined || !canReadLate) return undefined;
+    let stopped = false;
+    let waited = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const again = (): void => {
+      const step = waited < lateFastForMs ? lateLookMs : lateSlowLookMs;
+      waited += step;
+      timer = setTimeout(() => void look(), step);
+    };
+    const look = async (): Promise<void> => {
+      // A page nobody is looking at does not ask: it looks again when its turn comes.
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        again();
+        return;
+      }
+      let landed = false;
+      try {
+        const record = await lateRead.current?.(ferretId, pendingNotice);
+        landed = record?.fate === 'delivered' && record.withdrawn !== true;
+      } catch {
+        landed = false;
+      }
+      if (stopped) return;
+      if (!landed) {
+        again();
+        return;
+      }
+      const back = givenBack.current;
+      givenBack.current = null;
+      setUnconfirmed(null);
+      lastQueued.current = null;
+      // Only what was given back leaves, and only from the front: the box that IS those words empties; one that begins with
+      // them and a line break (what was typed meanwhile stands behind them on its own line) loses them and that break; any
+      // other box — a letter typed in them or taken out — is nobody's but the person's and stays as it is.
+      if (back !== null && back.sendId === pendingNotice && back.key === scopeKeyNow.current) {
+        const now = draftNow.current;
+        const rest =
+          now === back.text ? '' : now.startsWith(`${back.text}\n`) ? now.slice(back.text.length + 1) : undefined;
+        if (rest !== undefined) {
+          if (rest === '') draftStore.clear(scope);
+          else draftStore.save(scope, rest);
+          setDraft(rest);
+        }
+      }
+      lateSent.current?.({ words: back?.text ?? '', sendId: pendingNotice, disposition: 'delivered' });
+    };
+    again();
+    return () => {
+      stopped = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [pendingNotice, canReadLate, ferretId, lateLookMs, lateFastForMs, lateSlowLookMs, draftStore, scope, setDraft]);
   /**
    * "Send it", "Clear it" or "Retry" on the send the agent never showed as typed — each on that send's
    * own id, so the daemon acts only on that message. Send it and a retry that went through finish the

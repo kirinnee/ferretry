@@ -36,7 +36,7 @@ afterEach(() => {
   for (const each of deaf.splice(0)) each.mockRestore();
 });
 
-/** `lead` has a task at work; its helper `helper` holds a part of it, on the quick path. `full`: no project may run anything, with dispatch on or off. */
+/** `lead` has a task at work and holds a part of it, on the quick path; `helper` is its helper. `full`: no project may run anything, with dispatch on or off. */
 async function missedWorld(full?: 'on' | 'off') {
   const clock = fixedClock(T0);
   const projects = fakeProjects();
@@ -91,16 +91,17 @@ async function missedWorld(full?: 'on' | 'off') {
     })
   ).json<{ task: { id: string } }>().task.id;
   await clock.advance(SECOND);
-  await post(`/v1/board/tasks/${id}`, { action: 'claim' }, 'ferret:helper');
+  await post(`/v1/board/tasks/${id}/triage`, { triage: TINY }, 'ferret:lead');
+  await post(`/v1/board/tasks/${id}`, { action: 'focus' }, 'ferret:lead');
   await clock.advance(SECOND);
   const task = async (of = id): Promise<Seen> =>
     (await host.request('GET', `/v1/board/tasks/${of}`, { headers: as('owner') })).json<{ task: Seen }>().task;
   const ferret = async () =>
-    (await host.request('GET', '/v1/ferrets/helper', { headers: as('owner') })).json<{
+    (await host.request('GET', '/v1/ferrets/lead', { headers: as('owner') })).json<{
       state: string;
       finishedAt?: string;
     }>();
-  const signalDone = async (message?: string, by = 'helper') =>
+  const signalDone = async (message?: string, by = 'lead') =>
     await post(
       `/v1/ferrets/${by}/signal`,
       { kind: 'done', ...(message === undefined ? {} : { message }) },
@@ -126,7 +127,7 @@ async function missedWorld(full?: 'on' | 'off') {
     notes: async (of = id) =>
       (await task(of)).history.flatMap(event => (event.type === 'note' ? [event.text ?? ''] : [])),
     /** The ferret's done is answered, and the daemon stops before the Board has heard it, or has looked at its last turn. */
-    lost: async (message?: string, by = 'helper') => {
+    lost: async (message?: string, by = 'lead') => {
       const ear = spyOn(FerretTasks.prototype, 'signalled').mockImplementation(async () => null);
       const eye = spyOn(HeldReady.prototype, 'turnEnded').mockImplementation(async () => undefined);
       deaf.push(ear, eye);
@@ -183,13 +184,13 @@ describe('the daemon stopped right after it had answered a done', () => {
       await w.start(job);
       const after = await w.task();
       expect(after.work.stage).toBe('done');
-      expect(after.assignee).toBe('helper');
+      expect(after.assignee).toBe('lead');
       await w.stop();
     });
 
   test('a pull request is still open: the done is recorded, and the task stays at work', async () => {
     const w = await missedWorld();
-    await w.post(`/v1/board/tasks/${w.id}`, LINK, 'ferret:helper');
+    await w.post(`/v1/board/tasks/${w.id}`, LINK, 'ferret:lead');
     await w.clock.advance(SECOND);
     await w.lost('PR is up');
     await w.start();
@@ -208,10 +209,23 @@ describe('the daemon stopped right after it had answered a done', () => {
     await w.stop();
   });
 
+  test('of a helper: it is made up as its word on the task, and moves nothing', async () => {
+    const w = await missedWorld();
+    await w.post(`/v1/board/tasks/${w.id}`, { action: 'assign', assignee: 'helper' });
+    await w.post(`/v1/board/tasks/${w.id}`, { action: 'focus' }, 'ferret:helper');
+    await w.clock.advance(SECOND);
+    await w.lost('built and tested', 'helper');
+    await w.start();
+    await w.start();
+    expect((await w.task()).work.stage).toBe('work');
+    expect(await w.notes()).toEqual(['done: built and tested']);
+    await w.stop();
+  });
+
   test('it stopped even before the finish was written: the cause of the ferret’s end says it', async () => {
     const w = await missedWorld();
     await w.lost('built and tested');
-    w.state().plant(FerretWaitFiles, JSON.stringify({ format: 1 }), 'helper');
+    w.state().plant(FerretWaitFiles, JSON.stringify({ format: 1 }), 'lead');
     await w.start();
     expect((await w.ferret()).finishedAt).toBeUndefined();
     expect((await w.task()).work.stage).toBe('done');
@@ -232,7 +246,7 @@ describe('a missed done leaves the task alone', () => {
     await w.stop();
   };
 
-  test('its lead put it back to work since, because the owner wants it so', async () => {
+  test('its lead went on and put it back to work since, because the owner wants it so', async () => {
     await untouched(async w => {
       await w.post(`/v1/board/tasks/${w.id}/stage`, { stage: 'built', reason: 'it looks right' }, 'ferret:lead');
       await w.clock.advance(SECOND);
@@ -241,16 +255,40 @@ describe('a missed done leaves the task alone', () => {
     });
   });
 
-  test('it was given to another ferret since', async () => {
-    await untouched(async w => void (await w.post(`/v1/board/tasks/${w.id}`, { action: 'assign', assignee: 'lead' })));
+  test('its lead went on and moved it to built since', async () => {
+    const w = await missedWorld();
+    await w.lost('built and tested');
+    await w.post(`/v1/board/tasks/${w.id}/stage`, { stage: 'built', reason: 'one look more' }, 'ferret:lead');
+    const before = await w.task();
+    await w.start();
+    expect((await w.task()).history).toEqual(before.history);
+    expect((await w.task()).work.stage).toBe('built');
+    await w.stop();
   });
 
-  test('its lead took it back since and gave it to the same ferret again: a new round', async () => {
+  test('but a move of its lead BEFORE the done is no reason: the done ends it', async () => {
+    const w = await missedWorld();
+    for (const stage of ['built', 'work'])
+      await w.post(`/v1/board/tasks/${w.id}/stage`, { stage, reason: 'the colour is wrong' }, 'ferret:lead');
+    await w.clock.advance(SECOND);
+    await w.lost('built and tested');
+    await w.start();
+    expect((await w.task()).work.stage).toBe('done');
+    await w.stop();
+  });
+
+  test('it was given to another ferret since', async () => {
+    await untouched(
+      async w => void (await w.post(`/v1/board/tasks/${w.id}`, { action: 'assign', assignee: 'helper' })),
+    );
+  });
+
+  test('it went to another ferret since and came back: a new round', async () => {
     await untouched(async w => {
       const give = async (to: string) => await w.post(`/v1/board/tasks/${w.id}`, { action: 'assign', assignee: to });
-      await give('lead');
-      await w.clock.advance(SECOND);
       await give('helper');
+      await w.clock.advance(SECOND);
+      await give('lead');
     });
   });
 
@@ -457,13 +495,13 @@ for (const dispatch of ['off', 'on'] as const)
       await w.stop();
     });
 
-    test('the task went to another ferret before the done was heard: it is a word on it, and it goes on waiting', async () => {
+    test('the task went to its helper before the done was heard: it is the word of its lead all the same, and ends it', async () => {
       const w = await early();
       await w.post(`/v1/board/tasks/${w.id}`, { action: 'assign', assignee: 'helper' });
       w.hears();
       await w.until('the word', async () => (await w.notes(w.id)).includes(`done: ${WORDS}`));
       const after = await w.task(w.id);
-      expect([after.assignee, after.work.stage, after.work.answer]).toEqual(['helper', 'stalled', undefined]);
+      expect([after.assignee, after.work.stage, after.work.answer?.text]).toEqual(['helper', 'done', WORDS]);
       await w.stop();
     });
 
@@ -496,15 +534,16 @@ for (const dispatch of ['off', 'on'] as const)
       await w.stop();
     });
 
-    test('a done without a word ends no Discovery there either, and the wait is over', async () => {
+    test('a done without a word ends it too, and the story says that no answer stands', async () => {
       const w = await missedWorld(dispatch);
       const id = await discovery(w);
       await w.lost(undefined, 'lead');
       await w.plan();
       await w.start();
       const after = await w.task(id);
-      expect([after.work.stage, after.work.answer]).toEqual(['work', undefined]);
+      expect([after.work.stage, after.work.answer]).toEqual(['done', undefined]);
       expect(await w.notes(id)).toContain('signalled done');
+      expect((await w.notes(id)).join()).toContain('a word on what it found');
       await w.stop();
     });
 

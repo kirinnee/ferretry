@@ -1,4 +1,4 @@
-import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import { type ConversationApi, typedWordsOf } from '@ferretry/plugin-conversation/contract';
 import {
   hasLocalFolder,
   recordedFamilyOfKey,
@@ -50,13 +50,18 @@ export class FerretLessonSessions implements LessonSessionsPort {
     return (await this.ferrets.list()).filter(hasLocalFolder).map(lessonSessionFacts);
   }
 
-  /** The last thing the owner typed into the ferret, and the turn it was: the number of owner messages so far. */
+  /**
+   * The last thing the owner TYPED into the ferret, and the turn it was: the number of owner messages up to it. A press alone, or words that
+   * answer nothing, are no typed words: the quote is the typed words of the last message that has some, else of the one before it.
+   */
   async latestOwnerMessage(ferretId: string): Promise<OwnerMessage | undefined> {
     const page = await this.conversation.transcript(ferretId as FerretId, { limit: OWNER_MESSAGE_WINDOW });
     if (!page.ok) return undefined;
     const turns = page.value.messages.filter(message => message.role === 'user');
-    const last = turns.at(-1);
-    if (last === undefined || last.text.trim() === '' || last.timestamp === undefined) return undefined;
-    return { text: last.text, at: last.timestamp, turn: turns.length };
+    const typed = turns.map(turn => typedWordsOf(turn.text));
+    const at = typed.findLastIndex(words => words.trim() !== '');
+    const last = turns[at];
+    if (last === undefined || last.timestamp === undefined) return undefined;
+    return { text: typed[at] as string, at: last.timestamp, turn: at + 1 };
   }
 }

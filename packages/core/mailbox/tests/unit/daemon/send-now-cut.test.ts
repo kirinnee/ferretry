@@ -17,7 +17,12 @@ const PARENT: Record<string, string | undefined> = { 'worker-1': 'lead-1', 'lead
 
 /** The REAL send half over a worker whose pane shows a running turn; records every stop key and every typed text. */
 function world(
-  options: { readonly activeWork?: boolean; readonly draft?: string; readonly busyRefusal?: boolean } = {},
+  options: {
+    readonly activeWork?: boolean;
+    readonly draft?: string;
+    readonly busyRefusal?: boolean;
+    readonly waitsForTurn?: boolean;
+  } = {},
 ) {
   /** One queue per ferret, as the real store keeps it: the deliverer walks every ferret and must find only its own. */
   const logs = new Map<string, QueueEvent[]>();
@@ -30,6 +35,8 @@ function world(
     readonly options: { readonly sendId?: string; readonly plain?: true } | undefined;
   }[] = [];
   let seconds = 0;
+  /** The stop key was pressed: the pane rests, and Codex's log says the turn was cut off. */
+  let cut = false;
   const clock = { now: () => new Date(T0 + seconds++ * 1_000).toISOString() as Instant };
   const store: SessionQueueStore = {
     messages: async id => foldQueue(logOf(id)),
@@ -60,11 +67,17 @@ function world(
         value: {
           alive: true,
           dead: false,
-          promptReady: !(options.activeWork ?? true),
-          activeWork: options.activeWork ?? true,
+          promptReady: cut || !(options.activeWork ?? true),
+          activeWork: !cut && (options.activeWork ?? true),
           ...(options.draft === undefined ? {} : { draft: options.draft }),
         },
       }),
+      queueGate: async () => (options.waitsForTurn !== true ? undefined : cut ? 'shut' : 'after-turn'),
+      interrupt: async () => {
+        const pressed = !cut;
+        cut = true;
+        return { ok: true, value: { pressed, working: false } };
+      },
       stopActive: async () => {
         stops.push('stop');
         return { ok: true, value: undefined };
@@ -136,6 +149,43 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
     should(typed.join('')).endWith(`stop that${UNDER}${FERRET_LINE}`);
     should(typed.join('')).startWith('[');
     should((result as { notCut?: string }).notCut).be.undefined();
+  });
+
+  it('should keep a --now that may not cut waiting for the turn where messages wait for it, and let a lead’s through', async () => {
+    const peer = world({ waitsForTurn: true });
+    await peer.send.submit(LEAD, { sendId: 'p', message: 'look', origin: AGENT, now: true, senderSessionId: WORKER });
+    should(peer.stops).be.empty();
+    should(peer.typed).be.empty();
+    should(peer.queued).be.empty();
+
+    const lead = world({ waitsForTurn: true });
+    await lead.send.submit(WORKER, { sendId: 'q', message: 'stop', origin: AGENT, now: true, senderSessionId: LEAD });
+    should(lead.stops.length).equal(1);
+    should(lead.typed.join('')).containEql('stop');
+  });
+
+  it('should let the owner’s words in before a letter that waited, after the owner’s stop and not after a ferret’s', async () => {
+    const letter = { sendId: 'l', message: 'a letter', origin: AGENT, now: true, senderSessionId: PEER };
+    const stoppedBy = async (owner: boolean, again?: boolean) => {
+      const w = world({ waitsForTurn: true });
+      await w.send.submit(WORKER, letter);
+      should(w.typed).be.empty();
+      await w.send.interruptFerret(WORKER, undefined, owner);
+      // A second press at a ferret that rests already presses no key.
+      if (again !== undefined) await w.send.interruptFerret(WORKER, undefined, again);
+      await w.send.submit(WORKER, { ...letter, sendId: 'l2', message: 'another letter' });
+      return w;
+    };
+
+    const owners = await stoppedBy(true);
+    should(owners.typed).be.empty();
+    await owners.send.submit(WORKER, { sendId: 'o', message: 'my words', origin: PERSON_ORIGIN });
+    should(owners.typed.length).equal(1);
+    should(owners.typed[0]).containEql('my words');
+
+    should((await stoppedBy(false)).typed.join('')).containEql('a letter');
+    for (const again of [true, false]) should((await stoppedBy(true, again)).typed).be.empty();
+    should((await stoppedBy(false, true)).typed.join('')).containEql('a letter');
   });
 
   it('should let a lead cut a helper of its helper, at any depth below it', async () => {

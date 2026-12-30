@@ -5,7 +5,15 @@ import { bounded, KEEPER_TIMEOUT_MS } from '../../lib/moves/bounded.ts';
 import { markJobAttachments } from '../../lib/moves/job-attachments.ts';
 import { identifyAgentJobs } from '../../lib/moves/agent-jobs.ts';
 import { type ConfiguredServersPort, configuredServersOf } from '../../lib/moves/configured-servers.ts';
-import { identifyKnownProcesses, isHarnessCommand } from '../../lib/moves/harness-provenance.ts';
+import {
+  CLAUDE_CALL_VARIABLE,
+  identifyKnownProcesses,
+  isHarnessCommand,
+  type KnownProcess,
+  type ProcessLines,
+  type Provenance,
+  unexplainedChildren,
+} from '../../lib/moves/harness-provenance.ts';
 import type { ProcessObservation } from '../../lib/moves/inflight-report.ts';
 import type {
   MovePane,
@@ -28,7 +36,14 @@ const CLOCK_TICKS_PER_SECOND = 100;
 export interface ProcessHostFacts
   extends Pick<
     HostFactsPort,
-    'platform' | 'procFile' | 'procSystemFile' | 'procTasks' | 'procTaskChildren' | 'procFds' | 'procFdLink'
+    | 'platform'
+    | 'procFile'
+    | 'procSystemFile'
+    | 'procTasks'
+    | 'procTaskChildren'
+    | 'procFds'
+    | 'procFdLink'
+    | 'procHasVariable'
   > {
   procWorkingDirectory(pid: number): Promise<string>;
 }
@@ -229,6 +244,7 @@ export class KernelProcessProbe implements ProcessProbePort {
           0,
           Math.floor(clock.nowSeconds - clock.bootSeconds - startTicks / CLOCK_TICKS_PER_SECOND),
         ),
+        start: String(startTicks),
         argv: argv === '' ? `[${comm}]` : argv,
         // The exact words, so a multi-line tool command is judged line by line rather than by its first (see ProcRow).
         ...(command === '' ? {} : { command }),
@@ -241,9 +257,42 @@ export class KernelProcessProbe implements ProcessProbePort {
 
   /** Where the process's stdout points, from procfs; undefined where that is unreadable (no procfs, another user's process). */
   async stdoutPath(pid: number): Promise<string | undefined> {
+    return await this.fdPath(pid, '1');
+  }
+
+  async stdinPath(pid: number): Promise<string | undefined> {
+    return await this.fdPath(pid, '0');
+  }
+
+  private async fdPath(pid: number, fd: string): Promise<string | undefined> {
     if (!this.procfs) return undefined;
     try {
-      return await this.host.procFdLink(pid, '1');
+      return await this.host.procFdLink(pid, fd);
+    } catch {
+      return undefined;
+    }
+  }
+
+  async linesOf(pid: number): Promise<ReadonlySet<string> | undefined> {
+    if (!this.procfs) return undefined;
+    const fds = await this.host.procFds(pid).catch(() => undefined);
+    if (fds === undefined) return undefined;
+    const found = new Set<string>();
+    for (const fd of fds) {
+      const link = await this.fdPath(pid, fd);
+      if (link !== undefined && /^(?:pipe|socket):/u.test(link)) found.add(link);
+    }
+    return found;
+  }
+
+  async hasVariable(pid: number, name: string): Promise<boolean | undefined> {
+    return this.procfs ? await this.host.procHasVariable(pid, name).catch(() => undefined) : undefined;
+  }
+
+  /** What the process runs, or nothing where it cannot be read: the launcher rule then recognises nothing. */
+  async commandOf(pid: number): Promise<string | undefined> {
+    try {
+      return (await this.lookup([pid])).get(pid)?.argv;
     } catch {
       return undefined;
     }
@@ -301,6 +350,35 @@ export class PaneProcessInventory implements ProcessInventoryPort {
       : await bounded(answer, this.provenance.keeperTimeoutMs ?? KEEPER_TIMEOUT_MS, 'the job keeper', sleep);
   }
 
+  /**
+   * What is the harness's own, by name first and then, for what no name explained, by the lines it holds. Knowing one process can
+   * bring its children into question, so it is asked again until nothing new is.
+   */
+  private async recognise(
+    rows: readonly ProcRow[],
+    provenance: Omit<Provenance, 'lines'>,
+  ): Promise<ReadonlyMap<number, KnownProcess>> {
+    const parents = new Map(rows.map(row => [row.pid, row.ppid]));
+    const held = new Map<number, ReadonlySet<string> | undefined>();
+    const linesOf = async (pid: number): Promise<ProcessLines> => {
+      const [stdin, stdout] = [await this.probe.stdinPath?.(pid), await this.probe.stdoutPath?.(pid)];
+      const parent = parents.get(pid);
+      if (parent === undefined || stdin === undefined || stdout === undefined) return { stdin, stdout };
+      if (!held.has(parent)) held.set(parent, await this.probe.linesOf?.(parent));
+      const claudeCall = await this.probe.hasVariable?.(pid, CLAUDE_CALL_VARIABLE);
+      return { stdin, stdout, parentHolds: held.get(parent), claudeCall };
+    };
+    let known = identifyKnownProcesses(rows, provenance);
+    const lines = new Map<number, ProcessLines>();
+    for (;;) {
+      const asked = unexplainedChildren(rows, provenance.rootPid, known).filter(pid => !lines.has(pid));
+      if (asked.length === 0) return known;
+      if (lines.size === 0) lines.set(provenance.rootPid, await linesOf(provenance.rootPid));
+      for (const pid of asked) lines.set(pid, await linesOf(pid));
+      known = identifyKnownProcesses(rows, { ...provenance, lines });
+    }
+  }
+
   async collect(pane: MovePane, ferret?: string): Promise<ProcessObservation> {
     try {
       // THREE ANSWERS, NOT TWO. A pane the runner PROVES gone ran nothing (an empty observation: a session whose account died
@@ -327,15 +405,21 @@ export class PaneProcessInventory implements ProcessInventoryPort {
       // readable (no /proc) the servers stay unexplained and therefore unclassified, never assumed.
       const paneDirectory = await this.probe.workingDirectory(panePid);
       const configuredServers = paneDirectory === undefined ? [] : await this.provenance.servers.read(paneDirectory);
-      const recognised = identifyKnownProcesses(rows, {
+      const recognised = await this.recognise(rows, {
         rootPid: panePid,
+        rootArgv: await this.probe.commandOf?.(panePid),
         binaryName: this.provenance.binaryName,
         toolsServerArguments: this.provenance.toolsServerArguments,
         statuslineSubcommand: this.provenance.statuslineSubcommand,
         configuredServers,
       });
       // Only what provenance left unexplained: the harness and its own helpers are never servers to keep.
-      const jobs = identifyAgentJobs(rows, panePid, recognised);
+      const calls = new Set<number>();
+      for (const pid of unexplainedChildren(rows, panePid, recognised)) {
+        const path = await this.probe.stdoutPath?.(pid);
+        if (path !== undefined && claudeTaskId(path) !== undefined) calls.add(pid);
+      }
+      const jobs = identifyAgentJobs(rows, panePid, recognised, calls);
       // The keeper's registry proves which processes are attachments; a keeper that cannot answer proves none, so nothing
       // is ever wrongly called kept and the classifier decides alone, as it always did.
       const kept =
