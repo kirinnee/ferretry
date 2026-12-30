@@ -185,7 +185,13 @@ const ItemShape = {
   tabs: z.union(
     [
       z.literal(NOT_NEEDED),
-      z.array(ItemTabSchema).min(1, `tabs is empty: write the tabs, or the word ${NOT_NEEDED}`).max(MAX_ITEM_TABS),
+      z
+        .array(ItemTabSchema)
+        .min(1, `tabs is empty: write the tabs, or the word ${NOT_NEEDED}`)
+        .max(
+          MAX_ITEM_TABS,
+          `at most ${MAX_ITEM_TABS} tabs. The tab of another ferret's question that stands with this item can be left out: it stays by itself`,
+        ),
     ],
     {
       // A union hides which branch failed: name the missing key, else the array branch's own first sentence.

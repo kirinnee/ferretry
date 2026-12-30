@@ -274,7 +274,7 @@ describe('near items: the refusal', () => {
       said([
         verdict('A12', 'Fence posts', { ask: 'Which wood do we buy?' }),
         verdict('A9', 'Fence height', { answered: true }),
-        verdict('A20', 'Fence wood', { from: 'bob', ask: 'Fence wood' }),
+        verdict('A20', 'Fence wood', { from: 'bob', ask: 'Fence wood', joins: true }),
       ]),
     ).equal(
       [
@@ -285,9 +285,23 @@ describe('near items: the refusal', () => {
         '   what came of it goes on it: fy agenda done A9 --result "<what came out>"',
         "3. ^A20 «Fence wood» (bob's, open)",
         '   you cannot rewrite it, tell them: fy send bob "…"',
+        'If yours is the same question as one of another ferret\'s: add the item file again with --new --reason "the same as A20". When the two can be joined, the line that joins them is printed with it, and one answer reaches both.',
         'If yours is another thing: add the item file again with --new --reason "<why it is another>".',
       ].join('\n'),
     );
+  });
+
+  it('one the new one could stand with: the way to one answer for both; none where the join would refuse', () => {
+    const theirs = verdict('A20', 'Fence wood', { from: 'bob', ask: 'Which wood?', joins: true });
+    should(said([theirs])).equal(
+      'This looks like ^A20 «Fence wood», which is open ("Which wood?"), and it is bob\'s: you cannot rewrite it. The same question? Add the item file again with --new --reason "the same as A20". When the two can be joined, the line that joins them is printed with it, and one answer reaches both. Only a word for them: fy send bob "…". If yours is different: add the item file again with --new --reason "<why>".',
+    );
+    const never = [
+      verdict('A21', 'Fence nails', { from: 'bob', joins: false }),
+      verdict('A22', 'Fence paint', { from: 'bob', gone: { how: 'has ended' } }),
+    ];
+    for (const each of never) should(said([each])).not.containEql('the same as');
+    should(said(never)).not.containEql('the same as');
   });
 
   it('topics: an item file is put on the own one, a topic file is written into it', () => {
