@@ -90,6 +90,8 @@ export function startChatCompanions(input: CompanionInput): ChatCompanionControl
         }
         const working = session.status === 'fulfilled' && session.value.state?.turnState === 'working';
         busy = working || session.status !== 'fulfilled' || session.value.state?.status === 'starting';
+        // Another computer's news reaches this daemon by its own road, which no event here is known to follow.
+        busy ||= session.status === 'fulfilled' && session.value.elsewhere === true;
         rest.answered([session, sends, queue].every(answer => answer.status === 'fulfilled'));
         if (session.status === 'fulfilled') {
           if (session.value.config.id === input.ferretId) {

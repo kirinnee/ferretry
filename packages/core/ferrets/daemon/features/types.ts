@@ -194,6 +194,8 @@ export interface FerretsContext {
   readonly knownLaunchRoots: () => Promise<readonly string[]>;
   /** Wakes the views of the ferret list: a change the registry does not carry (a pin) says so. */
   readonly publishChanged: (ferret: string) => void;
+  /** Wakes the views for a prompt that was recorded while the ferret's row stayed as it is. */
+  readonly publishPrompt: (ferret: string) => void;
   /** Whether the archive took this ferret out of the live set; brings an archived ferret back. */
   readonly isArchived: (ferret: string) => boolean;
   readonly reviveArchived: (ferret: string) => Promise<void>;

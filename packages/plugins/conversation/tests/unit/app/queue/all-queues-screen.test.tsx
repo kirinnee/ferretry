@@ -280,7 +280,10 @@ describe('AllQueuesScreen', () => {
     await runAsync(async () => client.emit('conversation.queue-changed', { ferret: 'f1' }));
     await settleUntil(() => page().includes('arrived'), 'queue read again', runAsync);
     expect(client.callsTo(QUEUE).length).toBeGreaterThan(queueReads);
-    await runAsync(async () => client.emit('conversation.message-sent', { ferret: 'f1' }));
+    // A stored send moves no queue (a queue that moves says so itself), so every ferret's queue is not read again for it.
+    const settled = client.callsTo(QUEUE).length;
+    await runAsync(async () => client.emit('conversation.message-sent', { ferret: 'f1', sendId: 's1' }));
+    expect(client.callsTo(QUEUE).length).toBe(settled);
     await runAsync(async () => client.emit('ferrets.changed', { ferret: 'f1', generation: 2 }));
     await settleUntil(() => client.callsTo(LIST).length === 2, 'list read again', runAsync);
   });

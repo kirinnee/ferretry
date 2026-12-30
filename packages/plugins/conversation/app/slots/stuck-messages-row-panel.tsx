@@ -13,7 +13,6 @@ import { FerretsChanged, type ActionsRowOffer, isActionsRowSlotProps } from '@fe
 import { QueueChanged } from '@ferretry/core-mailbox/contract';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MessageSent } from '../../contract/index.ts';
 import { useConversationClient } from '../client.ts';
 import { type LedgerSendRecord, parseLedgerSendsResponse, readLedgerSends } from '../chat/send-ledger.ts';
 import {
@@ -63,11 +62,7 @@ export function StuckMessagesRowPanel(props: PanelProps): null {
     const mine = (payload: { readonly ferret: string }): void => {
       if (payload.ferret === ferret) read();
     };
-    const cancels = [
-      client.subscribe(QueueChanged, mine),
-      client.subscribe(MessageSent, mine),
-      client.subscribe(FerretsChanged, mine),
-    ];
+    const cancels = [client.subscribe(QueueChanged, mine), client.subscribe(FerretsChanged, mine)];
     const timer = setInterval(read, SENDS_POLL_MS);
     return () => {
       live = false;

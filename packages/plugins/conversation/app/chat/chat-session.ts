@@ -70,6 +70,8 @@ export type ChatSessionState = Partial<
 
 export interface ChatSession {
   readonly movedTo?: FerretSummary['movedTo'];
+  /** It runs on another computer that is linked to this one. */
+  readonly elsewhere?: true;
   /** When this ferret was started for the first time. */
   readonly createdAt?: string;
   readonly config: ChatSessionConfig;
@@ -165,6 +167,7 @@ const notStartedOf = (summary: FerretSummary): Pick<ChatSession, 'notStarted'> =
 /** Ferrets' summary of one ferret, with what the observer recorded about its turn (when that was read), as the chat draws it. */
 export const chatSessionOf = (summary: FerretSummary, prompt?: ChatPrompt): ChatSession => ({
   ...(summary.movedTo === undefined ? {} : { movedTo: summary.movedTo }),
+  ...(summary.machine === undefined ? {} : { elsewhere: true as const }),
   createdAt: summary.createdAt,
   ...notStartedOf(summary),
   ...(summary.parent === undefined ? {} : { helper: true as const }),

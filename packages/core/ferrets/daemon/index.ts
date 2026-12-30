@@ -1307,8 +1307,12 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
 
   /** A wake-up for views (the ferret list re-reads): a change the registry does not carry (a pin) says so. */
   const publishChanged = (ferret: string): void => {
-    generation += 1;
     fleetSync.pinChanged(ferret);
+    publishPrompt(ferret);
+  };
+  /** The same wake-up for a prompt: nothing of the ferret's own row moved, so no pin and no tag is read again. */
+  const publishPrompt = (ferret: string): void => {
+    generation += 1;
     kernel.events.publish(FerretsChanged, { ferret, generation });
   };
 
@@ -1365,6 +1369,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     stateHomeReach,
     knownLaunchRoots,
     publishChanged,
+    publishPrompt,
     isArchived,
     reviveArchived,
     archivedSummary: archivedSummaryReader(kernel.state, registry),

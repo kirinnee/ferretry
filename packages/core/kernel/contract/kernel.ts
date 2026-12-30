@@ -88,7 +88,14 @@ export const FerretAsksChanged = defineEvent(
  */
 export const SESSION_CREDENTIAL_FEATURE = 'session.credential.1';
 
-/** `GET /v1/health` (§9.6). `features` is optional to read: only {@link SESSION_CREDENTIAL_FEATURE} is ever listed. */
+/**
+ * The feature name that says: this daemon announces on its event feed every stored line of a send, every recorded prompt and
+ * every change of the phone list. An open page reads less often at rest only beside a daemon whose health lists it; beside
+ * any other daemon a page keeps its short beat, because nothing would tell it.
+ */
+export const RESTING_PAGES_FEATURE = 'pages.rest.1';
+
+/** `GET /v1/health` (§9.6). `features` is optional to read: {@link SESSION_CREDENTIAL_FEATURE} and {@link RESTING_PAGES_FEATURE} are listed. */
 export const HealthSchema = z.strictObject({
   protocol: z.literal(PROTOCOL),
   version: z.string(),

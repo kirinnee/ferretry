@@ -22,6 +22,11 @@ describe('Ferrets’ summary, as the chat draws it', () => {
     });
   });
 
+  test('says that it runs on another computer, and nothing about one that runs here', () => {
+    expect(chatSessionOf(ferretSummary('f1', { machine: 'worker-1' })).elsewhere).toBe(true);
+    expect(chatSessionOf(ferretSummary('f1', {}))).not.toHaveProperty('elsewhere');
+  });
+
   test('keys the composer’s usage by the LOGIN, never by the runtime’s name (Usage’s feed is keyed by login)', () => {
     const withBoth = chatSessionOf(ferretSummary('f1', { runtime: 'claude-llm1', login: 'llm1' }));
     expect(withBoth.config.login).toBe('llm1');

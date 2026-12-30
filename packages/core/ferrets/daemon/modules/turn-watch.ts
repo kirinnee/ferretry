@@ -223,8 +223,10 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
       const written = await applier.apply(id, patch, at);
       const to = patch.kind === 'turn' ? patch.change.to : undefined;
       const held = deps.record(id as unknown as FerretId)?.state;
-      const moves = to !== undefined && held !== (to === 'working' ? 'working' : 'idle');
-      if (written && !moves) deps.promptRecorded?.(id as unknown as FerretId);
+      // Only a ferret that works or is idle follows its turn (`turnObserved`); one that still starts stays `starting`.
+      const follows = held === 'working' || held === 'idle';
+      const moves = follows && to !== undefined && held !== (to === 'working' ? 'working' : 'idle');
+      if (written && patch.kind === 'turn' && !moves) deps.promptRecorded?.(id as unknown as FerretId);
       if (written && to !== undefined)
         void deps.turnObserved(id as unknown as FerretId, to).catch((error: unknown) =>
           deps.log.warn("a ferret's turn was recorded but its state could not follow", {

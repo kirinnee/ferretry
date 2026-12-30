@@ -5,7 +5,7 @@
  * (no `session.credential.1`) leaves the older CLI its fallback.
  */
 import { describe, expect, test } from 'bun:test';
-import { HealthSchema, SESSION_CREDENTIAL_FEATURE } from '../../../contract/kernel.ts';
+import { HealthSchema, RESTING_PAGES_FEATURE, SESSION_CREDENTIAL_FEATURE } from '../../../contract/kernel.ts';
 import { type KernelHalfSources, kernelRoutes } from '../../../host/kernel-half.ts';
 
 /**
@@ -36,7 +36,7 @@ describe('a fy from before 5.0 never opens the admin token against this daemon',
       protocol: expect.any(Number),
       version: '5.0.0',
       build: 1796446496,
-      features: [SESSION_CREDENTIAL_FEATURE],
+      features: [SESSION_CREDENTIAL_FEATURE, RESTING_PAGES_FEATURE],
     });
     expect(HealthSchema.safeParse(answer).success).toBe(true);
     // A daemon or a test double that leaves the list out is still a daemon to this release's own readers.

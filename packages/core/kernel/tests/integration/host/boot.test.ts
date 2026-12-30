@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { AdmissionPort, type Admission } from '../../../contract/bound.ts';
 import { defineEvent, definePort, defineState } from '../../../contract/define.ts';
 import { jsonResponse } from '../../../contract/http.ts';
-import { DoctorChecks, SESSION_CREDENTIAL_FEATURE } from '../../../contract/kernel.ts';
+import { DoctorChecks, RESTING_PAGES_FEATURE, SESSION_CREDENTIAL_FEATURE } from '../../../contract/kernel.ts';
 import { milliseconds } from '@ferretry/std';
 import { HOME_PLUGINS_TEXT } from '../../../contract/home.ts';
 import { bootHost, type RunningHost } from '../../../host/host.ts';
@@ -366,7 +366,12 @@ describe('boot (§7.6)', () => {
     );
     // The whole unauthenticated answer, strictly: any new key leaking into it (a token, a digest, anything) fails here.
     const health = body(await host.dispatch(request('GET', '/v1/health')));
-    expect(health).toStrictEqual({ protocol: 1, version: '5.0.0', build: 0, features: [SESSION_CREDENTIAL_FEATURE] });
+    expect(health).toStrictEqual({
+      protocol: 1,
+      version: '5.0.0',
+      build: 0,
+      features: [SESSION_CREDENTIAL_FEATURE, RESTING_PAGES_FEATURE],
+    });
     // A fy from before 5.0 reads this name to know a 401 here is the answer, never a reason to open the admin token.
     expect((health as { features: string[] }).features).toContain('session.credential.1');
     expect(JSON.stringify(health)).not.toMatch(/token|digest|fys_|secret/i);

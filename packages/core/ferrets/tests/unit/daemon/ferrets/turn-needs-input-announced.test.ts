@@ -95,5 +95,28 @@ describe('a parked question after a finished turn (the real turn watch over the 
     for (let n = 0; n < 4; n += 1) await working.tick(look(working), n);
     await settle();
     expect(pages).toEqual([]);
+
+    // Still starting: its registry state stays, so nobody else says it.
+    const starting = await fleetOf('working', 1, {}, { registry: 'starting', promptRecorded });
+    for (let n = 0; n < 4; n += 1) await starting.tick(look(starting), n);
+    await settle();
+    expect(pages).toEqual(['budget-00']);
+  });
+
+  test('wakes no page for a model that the harness names, only for what it asks', async () => {
+    const pages: string[] = [];
+    const fleet = await fleetOf(
+      'your-turn',
+      1,
+      {},
+      { registry: 'idle', promptRecorded: ferret => void pages.push(ferret) },
+    );
+    const [id] = [...fleet.records.keys()];
+    fleet.harness.model = 'made-up-model';
+    fleet.harness.grow(ferretId(id as string));
+    for (let n = 0; n < 4; n += 1) await fleet.tick(() => undefined, n);
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(await fleet.stateOf(id as string)).toMatchObject({ observedModel: 'made-up-model' });
+    expect(pages).toEqual([]);
   });
 });

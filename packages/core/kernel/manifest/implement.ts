@@ -321,6 +321,8 @@ export interface PluginSocket {
 /** The event feed's liveness, from the plugin's side (the app shell's `DaemonClient.feed`). */
 export interface PluginFeed {
   isLive(): boolean;
+  /** Whether the daemon at the other end is KNOWN to announce all that a resting page reads (`RESTING_PAGES_FEATURE`). Absent: not known. */
+  readonly tellsAll?: () => boolean;
   /** Told whenever the feed goes live or drops. Returns a cancel. */
   subscribeLive(listener: (live: boolean) => void): Cancel;
 }

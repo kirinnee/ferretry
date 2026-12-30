@@ -5,6 +5,7 @@
  * stopped client, and a machine that stays down is asked on the cap, not in a burst.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { RESTING_PAGES_FEATURE } from '@ferretry/kernel/contract';
 import { DaemonClient } from '../../../src/client/daemon-client.ts';
 import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import type { RawEvent } from '../../../src/client/transport.ts';
@@ -84,6 +85,43 @@ beforeEach(() => {
   globalThis.setTimeout = spy as unknown as typeof setTimeout;
 });
 afterEach(() => clock.restore());
+
+describe('whether the daemon tells all that a resting page reads', () => {
+  test('is what its health answer lists, and is asked again after the feed was away: another build may have come back', async () => {
+    const health = { protocol: 1, version: '5.0.0' };
+    let features: readonly string[] | undefined = [RESTING_PAGES_FEATURE];
+    let healthReads = 0;
+    const transport = new Dials(request => {
+      if (request.path !== '/v1/health') return json(inventoryOf(CORE));
+      healthReads += 1;
+      return json(features === undefined ? health : { ...health, features });
+    });
+    const client = await started(transport, { feedRedialMs: [30] });
+    const feed = client.forPackage('ferrets').feed;
+    await until(() => feed?.tellsAll?.() === true, 'the first health answer');
+    expect(healthReads).toBe(1);
+
+    // An older daemon of the same version comes back.
+    features = undefined;
+    transport.closes[0]?.('dropped');
+    await until(() => transport.closes.length === 2, 'the second dial');
+    transport.opens[1]?.();
+    expect(feed?.isLive()).toBe(true);
+    expect(feed?.tellsAll?.()).toBe(false);
+    await until(() => healthReads === 2, 'the health read after the return');
+    await wait(5);
+    expect(feed?.tellsAll?.()).toBe(false);
+
+    // And this one again.
+    features = ['another.1', RESTING_PAGES_FEATURE];
+    transport.closes[1]?.('dropped');
+    await until(() => transport.closes.length === 3, 'the third dial');
+    transport.opens[2]?.();
+    await until(() => feed?.tellsAll?.() === true, 'the third health answer');
+    expect(healthReads).toBe(3);
+    client.stop();
+  });
+});
 
 describe('a feed that closed is dialled again by itself', () => {
   test('after the first step, and it is live again once it opens (red on base: it stayed down for good)', async () => {

@@ -3,7 +3,8 @@
  * seconds and heard the same answers: over a relay those reads were nearly all of its traffic. The daemon's event feed says
  * when something changed, so a beat asks this gate first.
  *
- * NOTHING COMES LATER THAN BEFORE: the beat keeps its own pace while the feed is not live, until a read has worked, and for
+ * NOTHING COMES LATER THAN BEFORE: the beat keeps its own pace while the feed is not live, beside a daemon that is not known
+ * to announce all that a page reads (an older one: the page can be newer than the daemon), until a read has worked, and for
  * `restMs` after anything stirred (an event, an act of the person, the page shown again), so a change that follows an event
  * by some seconds is still met by the next beat. Only then is a turn skipped, and still one read is made every `netMs`, for
  * what no event says.
@@ -17,6 +18,7 @@ export const REST_NET_MS = 60_000;
 /** The event feed's liveness, as a plugin's client offers it (`PluginClient.feed`). */
 export interface FeedLiveness {
   readonly isLive: () => boolean;
+  readonly tellsAll?: () => boolean;
 }
 
 export interface RestGate {
@@ -44,6 +46,10 @@ export function restGate(feed: FeedLiveness | undefined, now: () => number = Dat
       answeredAt = worked ? now() : undefined;
     },
     due: (netMs = REST_NET_MS) =>
-      feed?.isLive() !== true || answeredAt === undefined || !past(stirredAt, REST_AFTER_MS) || past(answeredAt, netMs),
+      feed?.isLive() !== true ||
+      feed.tellsAll?.() !== true ||
+      answeredAt === undefined ||
+      !past(stirredAt, REST_AFTER_MS) ||
+      past(answeredAt, netMs),
   };
 }

@@ -1,4 +1,4 @@
-import { KERNEL_REFUSALS, PluginsChanged, parseRouteKey } from '@ferretry/kernel/contract';
+import { KERNEL_REFUSALS, PluginsChanged, parseRouteKey, RESTING_PAGES_FEATURE } from '@ferretry/kernel/contract';
 import { saysPlacesTaken } from '../session/session-error.ts';
 import { RoutePlaces } from './route-places.ts';
 import { RELAY_CLOSE_CODES } from '../session/wire/index.ts';
@@ -82,6 +82,7 @@ const HealthEnvelopeSchema = z.object({
   build: z.number().int().nonnegative().optional(),
   tryInstance: z.number().int().positive().optional(),
   testInstance: z.enum(['try', 'preview']).optional(),
+  features: z.array(z.string().max(64)).max(64).optional(),
 });
 
 export const INVENTORY_ROUTE = 'GET /v1/plugins';
@@ -366,6 +367,10 @@ export class DaemonClient {
   #rereadAfterRead = false;
   #stopEvents: (() => void) | undefined;
   #feedLive = false;
+  /** The daemon's last health answer lists `RESTING_PAGES_FEATURE`; not known (false) from a feed that came back until it answers again. */
+  #tellsAll = false;
+  /** The feed dropped since that answer: the daemon that comes back may be another build. */
+  #healthStale = false;
   readonly #liveListeners = new Set<(live: boolean) => void>();
   #stopReconnect: (() => void) | undefined;
   #stopped = false;
@@ -883,6 +888,7 @@ export class DaemonClient {
         this.#socket(caller, key, params, background ? { ...listeners, confirm: undefined } : listeners, query),
       feed: {
         isLive: () => this.#feedLive,
+        tellsAll: () => this.#tellsAll,
         subscribeLive: listener => {
           this.#liveListeners.add(listener);
           return () => this.#liveListeners.delete(listener);
@@ -895,6 +901,12 @@ export class DaemonClient {
     if (this.#feedLive === live) return;
     this.#feedLive = live;
     if (live) this.retryNow(); // the feed is back: an unreadable list need not wait out its backoff
+    if (!live) this.#healthStale = true;
+    else if (this.#healthStale) {
+      this.#healthStale = false;
+      this.#tellsAll = false;
+      void this.#readHealth(this.#readCount);
+    }
     for (const listener of [...this.#liveListeners]) listener(live);
   }
 
@@ -932,6 +944,7 @@ export class DaemonClient {
     }
     // A later read owns the answer; an earlier one that arrives late never replaces it.
     if (this.#stopped || read !== this.#readCount || answer === undefined) return;
+    this.#tellsAll = answer.features?.includes(RESTING_PAGES_FEATURE) === true;
     if (
       answer.version === this.#daemonVersion &&
       answer.build === this.#daemonBuild &&

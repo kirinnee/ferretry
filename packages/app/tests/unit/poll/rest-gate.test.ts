@@ -3,7 +3,7 @@ import { REST_AFTER_MS, REST_NET_MS, restGate } from '../../../src/poll/rest-gat
 
 const world = (live: boolean | undefined) => {
   let at = 1_000_000;
-  const feed = { on: live, isLive: () => feed.on === true };
+  const feed = { on: live, tells: true, isLive: () => feed.on === true, tellsAll: () => feed.tells };
   const gate = restGate(live === undefined ? undefined : feed, () => at);
   return { gate, feed, pass: (ms: number) => (at += ms) };
 };
@@ -44,6 +44,19 @@ describe('restGate', () => {
     expect(gate.due()).toBe(false);
     feed.on = false;
     expect(gate.due()).toBe(true);
+  });
+
+  test('never skips a turn beside a daemon that is not known to tell all a page reads', () => {
+    const { gate, feed, pass } = world(true);
+    gate.answered(true);
+    pass(REST_AFTER_MS);
+    expect(gate.due()).toBe(false);
+    feed.tells = false;
+    expect(gate.due()).toBe(true);
+    // A feed that does not say either way (an older shell) is not known to tell.
+    const silent = restGate({ isLive: () => true }, () => 1_000_000 + REST_AFTER_MS);
+    silent.answered(true);
+    expect(silent.due()).toBe(true);
   });
 
   test('a clock that went back makes the beat read, never wait', () => {

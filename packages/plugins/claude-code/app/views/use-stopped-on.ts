@@ -23,7 +23,7 @@ import {
 /** The name the cards call the ferret, until the ferret's own is known. */
 const FALLBACK_AGENT_NAME = 'The ferret';
 
-const NameRead = z.looseObject({ name: z.string().min(1) });
+const NameRead = z.looseObject({ name: z.string().min(1), machine: z.string().optional() });
 
 export function useStoppedOn(
   client: ClaudeCodeClient,
@@ -33,6 +33,8 @@ export function useStoppedOn(
   const [agentName, setAgentName] = useState(FALLBACK_AGENT_NAME);
   const live = useRef(true);
   const reading = useRef(0);
+  /** Known to run on this computer: another computer's news reaches this daemon by its own road, so the short beat stays. */
+  const here = useRef(false);
   const visible = useDocumentVisible();
   const rest = useMemo(() => restGate(client.feed), [client]);
 
@@ -52,12 +54,15 @@ export function useStoppedOn(
 
   useEffect(() => {
     live.current = true;
+    here.current = false;
     if (ferret === undefined) return;
     void read();
     client.call('GET /v1/ferrets/:ferretId', { params: { ferretId: ferret } }).then(
       answer => {
         const named = NameRead.safeParse(answer);
-        if (live.current && named.success) setAgentName(named.data.name);
+        if (!live.current || !named.success) return;
+        here.current = named.data.machine === undefined;
+        setAgentName(named.data.name);
       },
       () => undefined,
     );
@@ -79,7 +84,7 @@ export function useStoppedOn(
   useEffect(() => {
     if (ferret === undefined || !visible) return;
     const beat = (): void => {
-      if (rest.due(waitingForInput ? STOPPED_NET_MS : undefined)) void read();
+      if (!here.current || rest.due(waitingForInput ? STOPPED_NET_MS : undefined)) void read();
     };
     const timer = setInterval(beat, waitingForInput ? POLL_STOPPED_MS : POLL_IDLE_MS);
     return () => clearInterval(timer);

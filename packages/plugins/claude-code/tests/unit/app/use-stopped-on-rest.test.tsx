@@ -13,6 +13,7 @@ const eventFeed = () => {
   return {
     feed: {
       isLive: () => live,
+      tellsAll: () => true,
       subscribeLive: (listener: (live: boolean) => void) => {
         heard.add(listener);
         return () => heard.delete(listener);
@@ -32,6 +33,44 @@ const show = async (visible: boolean): Promise<void> => {
 };
 
 ensureDom();
+
+test('a ferret on another computer, or one whose place is not known, is asked at the old pace', async () => {
+  for (const about of [{ name: 'Tal', machine: 'worker-1' }, new Error('not now')]) {
+    const clock = installManualClock();
+    try {
+      let reads = 0;
+      const client = {
+        call: async (route: string) => {
+          if (route === 'GET /v1/ferrets/:ferretId/prompt') {
+            reads += 1;
+            return { turnState: 'your-turn' };
+          }
+          if (about instanceof Error) throw about;
+          return about;
+        },
+        subscribe: () => () => undefined,
+        feed: eventFeed().feed,
+      } as unknown as ClaudeCodeClient;
+      function Shown() {
+        useStoppedOn(client, FERRET);
+        return null;
+      }
+      await show(true);
+      const view = await mount(<Shown />);
+      const before = reads;
+      for (let gone = 0; gone < 120; gone += 10) {
+        await interact(() => clock.advance(10_000));
+        await interact(async () => {
+          for (let turnOf = 0; turnOf < 20; turnOf += 1) await Promise.resolve();
+        });
+      }
+      expect(reads - before).toBe(12);
+      await view.unmount();
+    } finally {
+      clock.restore();
+    }
+  }
+});
 
 test('asks once a minute at rest, at once on an event, at its old pace after a failure, and never while hidden', async () => {
   const clock = installManualClock();

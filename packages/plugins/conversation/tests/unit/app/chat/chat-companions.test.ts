@@ -348,6 +348,7 @@ const eventFeed = () => {
   return {
     feed: {
       isLive: () => live,
+      tellsAll: () => true,
       subscribeLive: (listener: (live: boolean) => void) => {
         heard.add(listener);
         return () => heard.delete(listener);
@@ -421,6 +422,42 @@ test('a ferret at rest is read once a minute while the feed is live, and at the 
   await drained();
   expect(await over(120)).toBe(40);
   control.stop();
+});
+
+test('a ferret on another computer, and any ferret beside a daemon that does not tell all, keep the old pace', async () => {
+  for (const [elsewhere, tells] of [
+    [true, true],
+    [false, false],
+  ]) {
+    const tab = browser();
+    const { feed } = eventFeed();
+    let reads = 0;
+    const control = startChatCompanions({
+      ferretId: 'f',
+      environment: tab.env,
+      feed: { ...feed, tellsAll: () => tells === true },
+      api: {
+        get: async () => {
+          reads += 1;
+          const state = { status: 'running', turnState: 'your-turn' };
+          return { config: { id: 'f' }, state, ...(elsewhere === true ? { elsewhere } : {}) } as never;
+        },
+        sends: async () => [],
+        queue: async () => [],
+      },
+      onSession: () => {},
+      onError: () => {},
+    });
+    await control.initial;
+    const before = reads;
+    for (let gone = 0; gone < 120; gone += 3) {
+      tab.advance(3_000);
+      tab.beat();
+      await drained();
+    }
+    expect(reads - before).toBe(40);
+    control.stop();
+  }
 });
 
 test('a read that failed keeps the old pace until one works', async () => {

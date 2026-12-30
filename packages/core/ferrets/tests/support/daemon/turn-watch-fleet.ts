@@ -36,6 +36,8 @@ const RECORD_LINE_BYTES = 1_700;
  */
 class TailHarness extends FakeHarness {
   reads = 0;
+  /** The model the newest record says the harness served; absent: no record says one. */
+  model: string | undefined;
   readonly #sizes = new Map<FerretId, number>();
   readonly #lines: readonly string[];
 
@@ -70,6 +72,12 @@ class TailHarness extends FakeHarness {
       const { pad: _pad, ...record } = JSON.parse(line) as HarnessTailRecord & { pad: string };
       return record as HarnessTailRecord;
     });
+    if (this.model !== undefined)
+      records.splice(-1, 0, {
+        kind: 'usage',
+        model: this.model,
+        at: new Date(RECORD_T0).toISOString(),
+      } as HarnessTailRecord);
     return { kind: 'read', records: records.slice(-limit) };
   }
 }
@@ -89,7 +97,7 @@ export interface FleetHooks {
 /** What a test may set beyond the recorded turn: the registry state it starts on, and who hears `turnObserved`. */
 export interface FleetOptions {
   /** The registry state every ferret starts on; absent: the one its recorded turn says. */
-  readonly registry?: 'working' | 'idle';
+  readonly registry?: 'starting' | 'working' | 'idle';
   /** When the registry state was last moved (a launch); absent: the fixture's T0, long before the first look. */
   readonly stateAt?: Instant;
   /** The transcript tail ends on a reply with no turn boundary (the fake Claude's), so a prompt is an unconfirmed look. */
@@ -159,5 +167,7 @@ export async function fleetOf(
     harness,
     records,
     tick,
+    /** The ferret's stored state document. */
+    stateOf: async (id: string) => await storage.readState(parseSessionId(id)),
   };
 }

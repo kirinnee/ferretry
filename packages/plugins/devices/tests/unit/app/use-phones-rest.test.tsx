@@ -11,6 +11,7 @@ const eventFeed = () => {
   return {
     feed: {
       isLive: () => live,
+      tellsAll: () => true,
       subscribeLive: (listener: (live: boolean) => void) => {
         heard.add(listener);
         return () => heard.delete(listener);

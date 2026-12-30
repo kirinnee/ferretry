@@ -35,7 +35,7 @@ const FAILED_READS_BEFORE_CLEAR = 2;
 
 /**
  * One read: the ferret's state, then the cause or the step that goes with it. `null` is nothing to say. `seen` hears whether
- * the ferret works: a step can begin then with no event to say so.
+ * the ferret works, or runs on another computer: a step can begin then with no event to say so.
  */
 export async function readFerretWhy(
   client: PluginClient,
@@ -43,7 +43,7 @@ export async function readFerretWhy(
   seen?: (working: boolean) => void,
 ): Promise<FerretWhy | null> {
   const row = FerretsSchema.parse(await client.call<unknown>(FERRETS_ROUTE)).find(candidate => candidate.id === ferret);
-  seen?.(row?.state === 'working' || row?.state === 'starting');
+  seen?.(row?.state === 'working' || row?.state === 'starting' || row?.machine !== undefined);
   if (row === undefined) return null;
   if (row.state === 'stopped') {
     // It never got going, and the chat under this header says so with the reason: a sentence that long is not said twice.

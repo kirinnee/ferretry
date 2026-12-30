@@ -18,7 +18,6 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { QueueChanged, type QueuedMessage } from '@ferretry/core-mailbox/contract';
-import { MessageSent } from '../../contract/index.ts';
 import { useConversationClient, useConversationDaemon } from '../client.ts';
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { NO_OUTBOX, POLL_MS, QueuePageView, type QueueRowHandlers } from './queue-page.tsx';
@@ -68,7 +67,6 @@ function AllQueues({ client, daemon }: { readonly client: PluginClient; readonly
         setTick(value => value + 1);
       }),
       client.subscribe(QueueChanged, refresh),
-      client.subscribe(MessageSent, refresh),
     ];
     return () => {
       for (const cancel of cancels) cancel();

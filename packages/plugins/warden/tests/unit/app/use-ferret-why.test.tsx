@@ -109,6 +109,7 @@ const eventFeed = () => {
   return {
     feed: {
       isLive: () => live,
+      tellsAll: () => true,
       subscribeLive: (listener: (live: boolean) => void) => {
         heard.add(listener);
         return () => heard.delete(listener);
@@ -128,7 +129,7 @@ describe('useFerretWhy beside a live feed', () => {
       const { feed, turn } = eventFeed();
       const heard: ((change: { ferret: string }) => void)[] = [];
       let reads = 0;
-      let row = stoppedFerret;
+      let row: typeof stoppedFerret & { readonly machine?: string } = stoppedFerret;
       const client = {
         call: async (route: string) => {
           if (route === 'GET /v1/ferrets') reads += 1;
@@ -185,6 +186,11 @@ describe('useFerretWhy beside a live feed', () => {
 
       // A ferret that works can get a step with no event to say so: its chip keeps the old beat.
       row = { ...stoppedFerret, state: 'working' };
+      await interact(() => heard[0]?.({ ferret: MINE }));
+      await flush();
+      expect(await over(120)).toBe(8);
+      // So does one on another computer.
+      row = { ...stoppedFerret, machine: 'worker-1' };
       await interact(() => heard[0]?.({ ferret: MINE }));
       await flush();
       expect(await over(120)).toBe(8);

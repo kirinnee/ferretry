@@ -3,7 +3,12 @@ import type { ApiRequest } from '../contract/http.ts';
 import { ApiError, jsonResponse } from '../contract/http.ts';
 import { parseBody } from '../contract/body.ts';
 import { z } from 'zod';
-import { type Health, type PluginInventory, SESSION_CREDENTIAL_FEATURE } from '../contract/kernel.ts';
+import {
+  type Health,
+  type PluginInventory,
+  RESTING_PAGES_FEATURE,
+  SESSION_CREDENTIAL_FEATURE,
+} from '../contract/kernel.ts';
 import { CORE_IDS } from '../contract/ids.ts';
 import { HOSTED_APP_ORIGIN } from '../contract/hosted-app.ts';
 import {
@@ -247,7 +252,7 @@ export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<Kernel
         build: sources.buildTime,
         ...tryInstanceField(sources),
         ...testInstanceField(sources),
-        features: [SESSION_CREDENTIAL_FEATURE],
+        features: [SESSION_CREDENTIAL_FEATURE, RESTING_PAGES_FEATURE],
       } satisfies Health),
     // A starting daemon answers 503 WITH the body (the step it is on and for how long) and `retry-after`, so a person and
     // `fy daemon status` read what it is doing while every caller that waits for 200 keeps waiting. `sessionProtocol` is how

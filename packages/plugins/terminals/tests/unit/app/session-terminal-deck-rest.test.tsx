@@ -28,7 +28,7 @@ test('a deck behind another panel lists its shells once a minute, and at once wh
         return terminalListing([]);
       },
       {
-        feed: { isLive: () => live },
+        feed: { isLive: () => live, tellsAll: () => true },
         onTerminalOpened: (_daemon, _scope, listener) => {
           opened = listener;
           return () => undefined;
