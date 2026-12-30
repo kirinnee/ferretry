@@ -4064,6 +4064,7 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
     ['it worked on for a while, though the reset is the same (credit was added)', 0, [2, 4, 6, 12], 13, RESET, RESET],
     ['it was found at work once, a while ago', 0, [2], 13, RESET, RESET],
     ['another limit came right after', 8, [9], 10, RESET, at(300)],
+    ['another limit came between two looks, and none saw it at work', 0, [], 13, RESET, at(300)],
     ['nobody knows when the limit ends', 8, [9], 10, undefined, undefined],
   ] as const)
     it(`should give a job its whole five minutes when ${name}`, async () => {

@@ -53,9 +53,10 @@ function jobsWaitAfter(
     const goesOn = asked.reset !== undefined && nowMs < asked.reset && nowMs - since < WORKED_THROUGH_MS;
     return goesOn ? { ...wait, away: since } : undefined;
   }
-  if (away === undefined) return asked;
-  const same = asked.trigger === subject.trigger && sameReset(asked.reset, subject.resetAt);
-  return same && nowMs - away < WORKED_THROUGH_MS ? wait : undefined;
+  const same = sameReset(asked.reset, subject.resetAt);
+  // Never seen at work: only a limit KNOWN to be another one (it came between two looks) ends the wait.
+  if (away === undefined) return same || asked.reset === undefined || subject.resetAt === undefined ? asked : undefined;
+  return same && asked.trigger === subject.trigger && nowMs - away < WORKED_THROUGH_MS ? wait : undefined;
 }
 
 /**
