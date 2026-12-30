@@ -41,8 +41,8 @@ export function useConversationLog(
   sync: DeviceSync | undefined,
   client: PluginClient,
   ferretId: string,
-  /** The ferret's own status, once it is read. */
-  ferretStatus: string | undefined,
+  /** What the page knows of the ferret and of the messages to it: any change may be the moment the log appears. */
+  news: string,
 ) {
   const id = `conversation:${ferretId}`;
   const history = useMemo(
@@ -84,12 +84,12 @@ export function useConversationLog(
     };
   }, [sync, history, id]);
   const { absent } = view;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a ferret that starts brings its log with it, so its new status starts the short waits again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a ferret that starts brings its log with it, and so does the first message to a new one, so either starts the short waits again.
   useEffect(() => {
     if (sync === undefined || !absent) return;
     // A second follow of an object that is gone subscribes again; the first one still holds it.
     return askWhileGone(() => sync.store.follow(id)());
-  }, [sync, id, absent, ferretStatus]);
+  }, [sync, id, absent, news]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a different conversation owns a new projection cache.
   const projection = useMemo(() => new ConversationProjection(), [history]);
   const entries = useMemo(

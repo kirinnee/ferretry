@@ -142,17 +142,22 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   const [view, setView] = useState<ChatSession | null>(null);
   const ferretStatus = view?.state.status;
   const deviceSync = useDeviceSync(daemonId);
-  const log = useConversationLog(deviceSync, client, ferretId, ferretStatus);
+  /** The ferret's send ledger — where each message the reader (or a teammate) sent actually went. */
+  const [sends, setSends] = useState<readonly LedgerSendRecord[]>([]);
+  /** The ferret's durable queue — the first ticks of a message, before the ledger has it (`queue/send-queue.ts`). */
+  const [queue, setQueue] = useState<readonly QueuedMessage[]>([]);
+  // A new ferret has no log until its first message, and a quick answer is over before its status is ever read as another one.
+  const news = useMemo(
+    () => [ferretStatus, ...sends.map(row => row.sendId + row.fate), ...queue.map(row => row.id + row.state)].join(),
+    [ferretStatus, sends, queue],
+  );
+  const log = useConversationLog(deviceSync, client, ferretId, news);
   useEffect(() => {
     if (ferretStatus !== 'stopped' && ferretStatus !== 'completed') return;
     if (log.missing) void log.control.replaceKept();
     else if (log.status === 'gone' && log.history === 'unavailable') void log.control.loadOlder();
   }, [ferretStatus, log.missing, log.status, log.history, log.control]);
   const entries = log.entries;
-  /** The ferret's send ledger — where each message the reader (or a teammate) sent actually went. */
-  const [sends, setSends] = useState<readonly LedgerSendRecord[]>([]);
-  /** The ferret's durable queue — the first ticks of a message, before the ledger has it (`queue/send-queue.ts`). */
-  const [queue, setQueue] = useState<readonly QueuedMessage[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [noFerret, setNoFerret] = useState(false);
   const [deleted, setDeleted] = useState(false);

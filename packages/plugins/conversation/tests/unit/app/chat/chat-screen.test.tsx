@@ -432,6 +432,48 @@ describe('the chat screen', () => {
     }
   });
 
+  test('the first message to a new ferret starts the short waits again, though its status never changes', async () => {
+    const real = globalThis.setTimeout;
+    const asks: (() => void)[] = [];
+    const spy = spyOn(globalThis, 'setTimeout').mockImplementation(((tick: () => void, ms?: number) => {
+      if (ms !== GONE_RETRIES_MS[0]) return real(tick, ms);
+      asks.push(tick);
+      return real(() => undefined, 0);
+    }) as typeof setTimeout);
+    try {
+      let answered = false;
+      const sends: Record<string, unknown>[] = [];
+      const client = daemon(
+        () => '[10:11:12] user/message: Hello\n[10:11:13] assistant/message: The first answer',
+        () => !answered,
+      );
+      const emit = withEvents(client);
+      client.on(SENDS, () => ({ sends: [...sends] }));
+      const view = await open(client, 'shared');
+      const shown = () => view.container.textContent ?? '';
+      await waitFor(() => asks.length > 0, 'the first wait', shown);
+      asks.splice(0);
+      // Nothing happened: no new short wait.
+      const reads = client.callsTo(SENDS).length;
+      emit(QueueChanged.name, { ferret: 'shared', message: 'm1', change: 'moved' });
+      await waitFor(() => client.callsTo(SENDS).length > reads, 'the ledger read again', shown);
+      await flush();
+      expect(asks).toHaveLength(0);
+
+      sends.push({ sendId: 's1', acceptedAt: '2026-12-20T10:11:12.000Z', message: 'Hello', fate: 'delivered' });
+      answered = true;
+      emit(QueueChanged.name, { ferret: 'shared', message: 'm1', change: 'moved' });
+      await waitFor(() => asks.length > 0, 'the short wait after the message', shown);
+      const before = follows.length;
+      for (const ask of asks.splice(0)) ask();
+      expect(follows.slice(before)).toEqual(['conversation:shared']);
+      await runAsync(async () => synced.get(client)!.publish());
+      await waitFor(() => shown().includes('The first answer'), 'the answer', shown);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test('a ferret stopped under its open chat keeps its rows drawn, and reads its newest page once', async () => {
     let stopped = false;
     const client = daemon(
