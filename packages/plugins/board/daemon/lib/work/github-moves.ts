@@ -6,14 +6,15 @@
 import { createHash } from 'node:crypto';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { toString as textOf } from 'mdast-util-to-string';
-import { livePrs, parseRepos, specSection, type Task } from '../../../contract/index.ts';
+import { livePrs, parseRepos, samePr, specSection, type Task } from '../../../contract/index.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from '../board/pr-cache.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { mergedLine } from '../lead-news/words.ts';
 import { type DependencyPorts, waitingOn } from './dependencies.ts';
 import { isDoneDue, isDoneKept, leadDone, type LeadDonePorts } from './lead-done.ts';
+import { mergeNote, ownMergeNote } from '../../../contract/work/merge-story.ts';
 import { backAtWork } from './slot-wait.ts';
-import { isFinished, sinceStepBack, standsAt } from './step-back.ts';
+import { sinceStepBack } from './step-back.ts';
 
 /** The one criterion of a plan that a merge meets, as its `Built check` says it: a green merge and nothing else (case-blind, a final full stop allowed). */
 const MERGED_GREEN = /^merged green\.?$/i;
@@ -194,7 +195,7 @@ const intoItsBranch = (task: Task): 'yes' | 'unknown' | { readonly other: string
 export const isMergedIn = (task: Task): boolean => mergedAll(task) && intoItsBranch(task) === 'yes';
 
 /** What a lead reads of a merge that is no plain one: where it went, red checks, and the check its plan names. */
-const mergedWords = (task: Task): string => {
+export const mergedWords = (task: Task): string => {
   const into = intoItsBranch(task);
   const red = notClosed(task).some(pr => pr.checks === 'failing');
   const where = typeof into === 'object' ? ` into ${into.other}, which is not the branch it is for` : '';
@@ -202,7 +203,13 @@ const mergedWords = (task: Task): string => {
     task.work.kind === 'make' && task.work.spec !== undefined && !asksMergedGreen(task.work.spec.markdown)
       ? 'run the check its plan names'
       : undefined;
-  return mergedLine(task, `${where}${red ? `${where === '' ? '' : ','} with red checks` : ''}`, check);
+  const merged = notClosed(task).filter(pr => pr.state === 'merged');
+  return mergedLine(
+    task,
+    merged.map(pr => pr.number),
+    `${where}${red ? `${where === '' ? '' : ','} with red checks` : ''}`,
+    check,
+  );
 };
 
 /** A pull request that covers the plan that stands is merged in `after` and was not in `before`. */
@@ -211,29 +218,61 @@ const hasNewMerge = (before: Task, after: Task): boolean =>
     pr => pr.state === 'merged' && livePrs(before).find(each => each.url === pr.url)?.state !== 'merged',
   );
 
-/** The last pull request of an open task merged: a line in its story, and one for its lead. */
+/** Whether the one pull request a lead's word waits for (`fy task on-merge --pr`) is merged in `after`. */
+const hasNamedMerge = (after: Task): boolean => {
+  const named = after.links.onMerge?.pr;
+  return named !== undefined && livePrs(after).some(pr => samePr(pr.url, named) && pr.state === 'merged');
+};
+
+/**
+ * Whether a hand moved the task after its last merge, before this look saw it: whoever did that knows of the merge. Both clocks have to say so: GitHub's, and ours by
+ * the last answer that saw it open. A word said before that names another stage is still answered.
+ */
+const isMovedSince = (before: Task, after: Task): boolean => {
+  const { onMerge } = after.links;
+  if (isDoneKept(after) || (onMerge !== undefined && onMerge.to !== after.work.stage)) return false;
+  const merged = notClosed(after).filter(pr => pr.state === 'merged');
+  const last = Math.max(...merged.map(pr => Date.parse(pr.mergedAt ?? '')));
+  const open = livePrs(before).flatMap(pr =>
+    pr.state === 'merged' || pr.polledAt === null ? [] : [Date.parse(pr.polledAt)],
+  );
+  return after.history.some(
+    event =>
+      event.type === 'staged' &&
+      event.actor.kind !== 'daemon' &&
+      Date.parse(event.at) >= last &&
+      open.every(at => Date.parse(event.at) >= at),
+  );
+};
+
+/** The last pull request of an open task merged, or the one its lead named: a line in its story. What its lead hears is read from there (`contract/work/merge-story.ts`). */
 const withMerge = (
   task: Task,
   applied: PrUpdateOutcome,
   context: Pick<TaskContext, 'now' | 'actor'>,
 ): PrUpdateOutcome => {
   const after = applied.task;
-  if (after === null || after.dropped !== null || !hasNewMerge(task, after) || !mergedAll(after)) return applied;
-  // A done that was said already needs no word to its lead: it ends the task.
-  if (after.work.stage === 'superseded' || isFinished(standsAt(after)) || isDoneKept(after)) return applied;
-  const merged = notClosed(after).map(pr => `#${String(pr.number)}`);
-  const text = `PR ${merged.join(', ')} merged: its lead says where the task stands now`;
-  return {
-    ...applied,
-    task: withEvent(after, { type: 'note', text }, context),
-    nudges: [...applied.nudges, { reason: 'merged', message: mergedWords(after) }],
-  };
+  if (after === null || after.dropped !== null || ['superseded', 'done'].includes(after.work.stage)) return applied;
+  // The last open one may also have been closed beside one that was merged before: that is the end of them all too.
+  const isEnd = mergedAll(after) && (hasNewMerge(task, after) || !mergedAll(task));
+  if (!isEnd && !(hasNewMerge(task, after) && hasNamedMerge(after))) return applied;
+  const isSaid = isDoneKept(after) || after.links.onMerge !== undefined;
+  const merged = notClosed(after).filter(pr => pr.state === 'merged');
+  if (isEnd && isMovedSince(task, after))
+    return { ...applied, task: withEvent(after, { type: 'note', text: ownMergeNote(merged) }, context) };
+  const text = mergeNote(
+    merged,
+    isSaid ? 'its lead said before where it goes' : 'its lead says where the task stands now',
+  );
+  return { ...applied, task: withEvent(after, { type: 'note', text }, context) };
 };
 
-/** Its last pull request was closed without a merge: the word goes to its ferret as before, and a done said before that ends a planned task no more. */
+/** Its last pull request was closed without a merge: a done said before that ends a planned task no more. */
 const withoutStaleDone = (before: Task, applied: PrUpdateOutcome): PrUpdateOutcome => {
   const after = applied.task;
-  if (after === null || after.work.spec === undefined || after.work.doneSignalledAt === undefined) return applied;
+  if (after === null || after.work.doneSignalledAt === undefined) return applied;
+  // A done said for the merge (`fy task on-merge`) counts for a merge alone, also on a task with no plan.
+  if (after.work.spec === undefined && after.links.onMerge?.to !== 'done') return applied;
   const prs = livePrs(after);
   const isClosedNow = prs.some(pr => livePrs(before).find(each => each.url === pr.url)?.state !== pr.state);
   if (!isClosedNow || prs.some(pr => pr.state !== 'closed')) return applied;
