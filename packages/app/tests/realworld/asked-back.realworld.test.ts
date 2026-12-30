@@ -100,7 +100,7 @@ interface ItemRead {
 const read = async (id: string): Promise<ItemRead> => (await call('GET', `/v1/agendas/${id}`)) as ItemRead;
 
 /** An item of the ferret with a question and two options. Every word is made up. */
-const choice = async (title: string): Promise<string> =>
+const choice = async (title: string, what: string): Promise<string> =>
   (
     (await call(
       'POST',
@@ -110,9 +110,9 @@ const choice = async (title: string): Promise<string> =>
           topic,
           title,
           type: 'choice',
-          overview: [{ label: 'You wanted', text: 'A stove for the workshop' }],
+          overview: [{ label: 'You wanted', text: `${what} for the workshop` }],
           now: [
-            'We are choosing a stove for the workshop and the two on the list differ in size.',
+            `We are choosing ${what} for the workshop and the two on the list differ in size.`,
             'Two shops have both of them, and the older one went out of stock this week.',
             'Which one?',
           ].join('\n\n'),
@@ -130,17 +130,52 @@ const choice = async (title: string): Promise<string> =>
     )) as { id: string }
   ).id;
 
-const BOX = '[data-ask-page] [data-ask-reply]';
+const BOX = '[data-ask-reply]';
 const box = (page: Page) =>
   page.locator(`${BOX} textarea, ${BOX} [contenteditable="true"], ${BOX} [role="textbox"]`).first();
 
 /** Types words into the item's own box and sends them. */
-const typeAndSend = async (page: Page, words: string): Promise<void> => {
+const typeAndSend = async (page: Page, item: string, words: string): Promise<void> => {
   await box(page).waitFor({ timeout: 60_000 });
   await sleep(1_500);
   await box(page).click();
   await page.keyboard.insertText(words);
   await page.locator(`${BOX} [data-composer-send]`).first().click();
+  // Sent words leave the item for the next one, as every sent word does ("Sent to …", "Back to it"): the way back is on that page.
+  const back = page.getByText('Back to it').first();
+  if (
+    await back.waitFor({ timeout: 8_000 }).then(
+      () => true,
+      () => false,
+    )
+  ) {
+    await shot(page, 'sent-leaves');
+    await back.click();
+  } else await page.goto(itemUrl(item));
+};
+
+/** Waits for a part of the page; when it never comes, says what the daemon holds of the item and keeps a picture. */
+const shows = async (page: Page, item: string, selector: string): Promise<void> => {
+  try {
+    await page.locator(selector).first().waitFor({ timeout: 45_000 });
+  } catch (error) {
+    say(
+      `NOT SHOWN ${selector}: daemon holds ${JSON.stringify(await read(item).catch(() => 'unreadable')).slice(0, 700)}`,
+    );
+    say(
+      `page text: ${(
+        await page
+          .locator('[data-ask-page]')
+          .first()
+          .innerText()
+          .catch(() => 'no page')
+      )
+        .slice(0, 500)
+        .replaceAll('\n', ' | ')}`,
+    );
+    await shot(page, `FAIL-${selector.replace(/\W+/gu, '')}`);
+    throw error;
+  }
 };
 
 const options = async (page: Page): Promise<readonly string[]> =>
@@ -164,69 +199,88 @@ afterAll(async () => {
   await world?.stop().catch(() => undefined);
 });
 
-test('ask-answered: the question stays on the item over the same options, the ferret answers on it, and the item is first again', async () => {
-  const item = await choice('Pick a stove');
-  const other = await choice('Pick a lamp');
-  for (const { page } of windows) {
-    await page.goto(itemUrl(item));
-    const before = await (async () => {
-      await page.locator('[data-ask-page]').first().waitFor({ timeout: 90_000 });
-      return await options(page);
-    })();
-    expect(before.length).toBeGreaterThan(1);
-    await shot(page, '1-asked-before');
-    await typeAndSend(page, 'What did we do last year?');
-    await page.locator('[data-ask-asked-you]').waitFor({ timeout: 60_000 });
-    expect(await page.locator('[data-ask-asked-you]').innerText()).toContain('You asked: What did we do last year?');
-    expect(await page.locator('[data-ask-asked-waits]').count()).toBe(1);
-    expect(await options(page), 'the same options stand').toEqual(before);
-    await shot(page, '2-asked-waits');
-    const mid = await read(item);
-    expect([mid.state, mid.waiting]).toEqual(['open', 'ferret']);
-    expect(await waits(), 'a question of his nobody answered is not in the answers').not.toContain('x');
+/** Other items of the ferret that stand beside the one in a walk: nothing like it, so the machine takes them for new questions. */
+const SPARE: [string, string][] = [
+  ['Order of the shelves', 'a new order for the tool shelves'],
+  ['Day for the delivery', 'a delivery day for the winter logs'],
+];
 
-    // The ferret answers ON the item, with the short way.
-    await call('POST', `/v1/agendas/${item}/reply`, { text: 'Last year we used the small one.' }, TALK_FERRET);
-    await page.locator('[data-ask-asked-answer]').waitFor({ timeout: 60_000 });
-    expect(await page.locator('[data-ask-asked-answer]').innerText()).toContain('Last year we used the small one.');
-    expect(await page.locator('[data-ask-asked-you]').innerText()).toContain('You asked: What did we do last year?');
-    expect(await options(page), 'still the same options').toEqual(before);
-    await shot(page, '3-asked-answered');
-    const back = await read(item);
-    expect([back.state, back.waiting]).toEqual(['open', 'owner']);
-    expect((await waits())[0], 'first in the queue, once').toBe('Pick a stove');
-    expect((await waits()).filter(title => title === 'Pick a stove')).toHaveLength(1);
+/** One walk of ask-answered on one window: ask, see it wait, the ferret answers on the item, the item is first again, a press closes it. */
+const walkAnswered = async (
+  page: Page,
+  title: string,
+  what: string,
+  question: string,
+  answer: string,
+): Promise<void> => {
+  const item = await choice(title, what);
+  const [spareTitle, spareWhat] = SPARE.shift() ?? ['Paint for the fence', 'a paint for the garden fence'];
+  const other = await choice(spareTitle, spareWhat);
+  await page.goto(itemUrl(item));
+  await page.locator('[data-ask-page]').first().waitFor({ timeout: 90_000 });
+  const before = await options(page);
+  expect(before.length).toBeGreaterThan(1);
+  await shot(page, '1-asked-before');
+  await typeAndSend(page, item, question);
+  await shows(page, item, '[data-ask-asked-you]');
+  expect(await page.locator('[data-ask-asked-you]').innerText()).toContain(`You asked: ${question}`);
+  expect(await page.locator('[data-ask-asked-waits]').count()).toBe(1);
+  expect(await options(page), 'the same options stand').toEqual(before);
+  await shot(page, '2-asked-waits');
+  const mid = await read(item);
+  expect([mid.state, mid.waiting]).toEqual(['open', 'ferret']);
 
-    // His press is the answer, as ever; the other item was never touched.
-    await page.locator('[data-ask-page] [data-answer]').filter({ hasText: 'Small one' }).first().click();
-    await until('answered', async () => (await read(item)).state === 'answered');
-    expect((await read(other)).state).toBe('open');
-    await call('POST', `/v1/agendas/${item}/answer`, { effect: 'noop' }).catch(() => undefined);
-    break;
-  }
-  say('ask-answered done on the first window; the second runs below');
-  const [, second] = windows;
-  if (second === undefined) throw new Error('two windows are needed');
-  const again = await choice('Pick a rug');
-  await second.page.goto(itemUrl(again));
-  await second.page.locator('[data-ask-page]').first().waitFor({ timeout: 90_000 });
-  await typeAndSend(second.page, 'Which one was cheaper last year?');
-  await second.page.locator('[data-ask-asked-you]').waitFor({ timeout: 60_000 });
-  await shot(second.page, '2-asked-waits-b');
-  await call('POST', `/v1/agendas/${again}/reply`, { text: 'The small one.' }, TALK_FERRET);
-  await second.page.locator('[data-ask-asked-answer]').waitFor({ timeout: 60_000 });
-  await shot(second.page, '3-asked-answered-b');
+  // The ferret answers ON the item, with the short way.
+  await call('POST', `/v1/agendas/${item}/reply`, { text: answer }, TALK_FERRET);
+  await shows(page, item, '[data-ask-asked-answer]');
+  expect(await page.locator('[data-ask-asked-answer]').innerText()).toContain(answer);
+  expect(await page.locator('[data-ask-asked-you]').innerText()).toContain(`You asked: ${question}`);
+  expect(await options(page), 'still the same options').toEqual(before);
+  await shot(page, '3-asked-answered');
+  const back = await read(item);
+  expect([back.state, back.waiting]).toEqual(['open', 'owner']);
+  const queue = await waits();
+  expect(queue[0], 'first in the queue').toBe(title);
+  expect(
+    queue.filter(each => each === title),
+    'once',
+  ).toHaveLength(1);
+
+  // His press is the answer, as ever; the other item was never touched.
+  await page.locator('[data-ask-page] [data-answer]').filter({ hasText: 'Small one' }).first().click();
+  await until('answered', async () => (await read(item)).state === 'answered');
+  expect((await read(other)).state).toBe('open');
+  say(`ask-answered done: ${title}`);
+};
+
+test('ask-answered: the question stays on the item over the same options, the ferret answers on it, and the item is first again (390 and 1280)', async () => {
+  const [phone, desk] = windows.map(each => each.page);
+  if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
+  await walkAnswered(
+    phone,
+    'Pick a stove',
+    'a cast iron stove',
+    'What did we do last year?',
+    'Last year we used the small one.',
+  );
+  await walkAnswered(
+    desk,
+    'Rug for the hall',
+    'a woven rug',
+    'Which one was cheaper last year?',
+    'The small one was cheaper.',
+  );
 });
 
 test('ask-forgotten: the ferret never answers; after the hour the item comes back by itself with the honest line and the same options', async () => {
-  const item = await choice('Pick a bench');
+  const item = await choice('Bench by the door', 'a long oak bench');
   const phone = windows[0]?.page;
   if (phone === undefined) throw new Error('a window is needed');
   await phone.goto(itemUrl(item));
   await phone.locator('[data-ask-page]').first().waitFor({ timeout: 90_000 });
   const before = await options(phone);
-  await typeAndSend(phone, 'Is the long one sturdier?');
-  await phone.locator('[data-ask-asked-you]').waitFor({ timeout: 60_000 });
+  await typeAndSend(phone, item, 'Is the long one sturdier?');
+  await shows(phone, item, '[data-ask-asked-you]');
   await shot(phone, '4-forgotten-asked');
   // The daemon of this world is in this process: its clock is the one of Date, put an hour and a bit forward.
   const RealDate = Date;
@@ -258,7 +312,7 @@ test('ask-forgotten: the ferret never answers; after the hour the item comes bac
     await desk.locator('[data-ask-asked-lost], [data-ask-asked-stopped]').first().waitFor({ timeout: 60_000 });
     await shot(desk, '5-forgotten-back');
   }
-  expect((await waits())[0]).toBe('Pick a bench');
+  expect((await waits())[0]).toBe('Bench by the door');
   // He may still choose.
   await phone.locator('[data-ask-page] [data-answer]').filter({ hasText: 'Large one' }).first().click();
   await until('answered', async () => (await read(item)).state === 'answered');
@@ -358,8 +412,8 @@ test('ask-on-a-plan: words that ask something rest the yes, and the ferret’s a
   }
   const [phone, desk] = windows.map(each => each.page);
   if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
-  await typeAndSend(phone, 'Does the spec also cover the old pictures?');
-  await phone.locator('[data-ask-asked-you]').waitFor({ timeout: 60_000 });
+  await typeAndSend(phone, item, 'Does the spec also cover the old pictures?');
+  await shows(phone, item, '[data-ask-asked-you]');
   // The yes rests on every window while nobody has answered, and the item stays where it was.
   await phone.locator('[data-act-rests]').waitFor({ timeout: 60_000 });
   await desk.locator('[data-act-rests]').waitFor({ timeout: 60_000 });
