@@ -410,7 +410,7 @@ describe('Express, as the person meets it', () => {
     const world = planWorld();
     try {
       sessionStorage.setItem(PLACE, JSON.stringify({ at: 'plan', have: 'claude' }));
-      sessionStorage.setItem(TRIES, JSON.stringify([{ id: 't', login: 'claude', flow: 'f1' }]));
+      sessionStorage.setItem(TRIES, JSON.stringify([{ id: 't', login: 'claude', flow: 'f1', tool: 'claude-code' }]));
       world.machine.logins.add('claude');
       await draw({ client: world.client });
       await turns(40);

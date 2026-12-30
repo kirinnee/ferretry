@@ -199,11 +199,11 @@ function Pages({
     const at = opened.current;
     opened.current = START;
     // A sign-in the reload cut off although the machine has the login: the page goes on where Next would have led.
-    if (at.at === 'plan')
-      tidying.current = keepSaved(client, daemon).then(
+    const tool = at.at === 'plan' ? haveOf(at.have)?.plan?.tool : undefined;
+    if (at.at === 'plan' && tool !== undefined)
+      tidying.current = keepSaved(client, daemon, tool).then(
         login => {
-          const tool = haveOf(at.have)?.plan?.tool;
-          if (login !== undefined && tool !== undefined) go({ at: 'ready', have: at.have, tool, login });
+          if (login !== undefined) go({ at: 'ready', have: at.have, tool, login });
         },
         () => undefined,
       );
@@ -610,7 +610,7 @@ function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode 
     });
     const id = crypto.randomUUID();
     const cleared = tidy();
-    startTry(daemon, { id });
+    startTry(daemon, { id, tool });
     const run = runFor(client, TOOL_MS, async line => {
       await cleared;
       await getTool(line, tool);

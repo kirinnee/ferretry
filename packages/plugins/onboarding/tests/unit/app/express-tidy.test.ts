@@ -90,8 +90,8 @@ describe('a sign-in a reload cut off', () => {
 
   it('keeps the login the machine has already, and asks for the end of the sign-in first', async () => {
     const { client, ended, logins } = world('codex');
-    noteTry('d', { id: 't', login: 'codex', flow: 'f1' });
-    expect(await keepSaved(client, 'd')).toBe('codex');
+    noteTry('d', { id: 't', login: 'codex', flow: 'f1', tool: 'codex' });
+    expect(await keepSaved(client, 'd', 'codex')).toBe('codex');
     expect(ended).toEqual([{ flowId: 'f1' }]);
     await tidyUp(client, 'd');
     expect([[...logins], kept()]).toEqual([['codex'], []]);
@@ -99,23 +99,25 @@ describe('a sign-in a reload cut off', () => {
 
   it('keeps it too when the machine no longer knows the sign-in', async () => {
     const { client } = world('codex', () => Promise.reject(new Error('unknown')));
-    noteTry('d', { id: 't', login: 'codex', flow: 'f1' });
-    expect(await keepSaved(client, 'd')).toBe('codex');
+    noteTry('d', { id: 't', login: 'codex', flow: 'f1', tool: 'codex' });
+    expect(await keepSaved(client, 'd', 'codex')).toBe('codex');
   });
 
-  it('leaves everything else to the clean-up: not signed in, a key, a first ferret, a try that runs, and nothing at all', async () => {
+  it('leaves everything else to the clean-up: not signed in, a key, a first ferret, another company, a try that runs, and nothing at all', async () => {
     const none = world(undefined);
-    expect(await keepSaved(none.client, 'd')).toBeUndefined();
-    noteTry('d', { id: 't', login: 'codex', flow: 'f1' });
-    expect(await keepSaved(none.client, 'd')).toBeUndefined();
+    expect(await keepSaved(none.client, 'd', 'codex')).toBeUndefined();
+    noteTry('d', { id: 't', login: 'codex', flow: 'f1', tool: 'codex' });
+    expect(await keepSaved(none.client, 'd', 'codex')).toBeUndefined();
     expect(kept()).toHaveLength(1);
     const { client, ended } = world('codex');
     noteTry('d', { id: 'key', login: 'codex', secret: 'S' });
-    expect(await keepSaved(client, 'd')).toBeUndefined();
-    noteTry('d', { id: 'hello', login: 'codex', flow: 'f1', ferret: 'x' });
-    expect(await keepSaved(client, 'd')).toBeUndefined();
-    startTry('d', { id: 'now', login: 'codex', flow: 'f1' });
-    expect(await keepSaved(client, 'd')).toBeUndefined();
+    expect(await keepSaved(client, 'd', 'codex')).toBeUndefined();
+    noteTry('d', { id: 'hello', login: 'codex', flow: 'f1', tool: 'codex', ferret: 'x' });
+    expect(await keepSaved(client, 'd', 'codex')).toBeUndefined();
+    noteTry('d', { id: 'other', login: 'claude', flow: 'f1', tool: 'claude-code' });
+    expect(await keepSaved(client, 'd', 'codex')).toBeUndefined();
+    startTry('d', { id: 'now', login: 'codex', flow: 'f1', tool: 'codex' });
+    expect(await keepSaved(client, 'd', 'codex')).toBeUndefined();
     leaveTry('now');
     expect(ended).toEqual([]);
   });

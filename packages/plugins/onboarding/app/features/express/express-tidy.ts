@@ -11,6 +11,8 @@ const TrySchema = z.object({
   login: z.string().optional(),
   secret: z.string().optional(),
   flow: z.string().optional(),
+  /** The tool a sign-in is for: the page of one company never goes on with the login of another. */
+  tool: z.string().optional(),
   ferret: z.string().optional(),
   start: z.object({ requestId: z.string(), payload: z.string() }).optional(),
 });
@@ -65,10 +67,10 @@ export const leaveTry = (id: string): void => {
  * sign-in itself is ended first; the machine looks for a saved login before it ends one. Only the last try counts, and only one that was a
  * sign-in: everything else is {@link tidyUp}'s.
  */
-export async function keepSaved(client: Client, daemon: string): Promise<string | undefined> {
+export async function keepSaved(client: Client, daemon: string, tool: string): Promise<string | undefined> {
   const cut = read(daemon).at(-1);
-  if (cut?.flow === undefined || cut.login === undefined || cut.ferret !== undefined || running.has(cut.id))
-    return undefined;
+  if (cut?.flow === undefined || cut.login === undefined || cut.tool !== tool) return undefined;
+  if (cut.ferret !== undefined || running.has(cut.id)) return undefined;
   // One the machine no longer knows has ended by itself, and any other refusal is met again when the try is taken away.
   await client.call('DELETE /v1/logins/sign-in/:flowId', { params: { flowId: cut.flow } }).catch(() => undefined);
   if (!(await signedIn(client, cut.login))) return undefined;
