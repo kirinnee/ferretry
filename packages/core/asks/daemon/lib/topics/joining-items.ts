@@ -82,7 +82,7 @@ const MAX_LINES = 500;
 const MAX_LINE_CHARS = 40_000;
 
 /** What a join keeps for its Undo: states, times and digests, never a word of an item. */
-interface Moved {
+export interface Moved {
   readonly was: 'open' | 'answered' | 'dismissed' | 'archived';
   readonly closedAt: string | null;
   readonly reason: string | null;
@@ -91,7 +91,7 @@ interface Moved {
 }
 
 const shaOf = (text: string): string => digestOf('joined-tab', text).slice(0, 24);
-const refOf = (id: number): string => askReference(idText(id));
+export const refOf = (id: number): string => askReference(idText(id));
 const stateOf = (row: Pick<AskDb, 'state'>): Moved['was'] => row.state as Moved['was'];
 
 const moving = (): AskRefusedError =>
@@ -210,7 +210,7 @@ const leadOf = (row: AskDb): string | undefined =>
   (row.raised_by === 'daemon' && row.about_kind === 'ferret' && row.about_ref !== null ? row.about_ref : undefined);
 
 /** Answers the ferret that acts, or `undefined` for the owner; throws the sentence that says whom to write to. */
-async function mayJoin(ctx: TopicsContext, by: string, row: AskDb): Promise<string | undefined> {
+export async function mayJoin(ctx: TopicsContext, by: string, row: AskDb): Promise<string | undefined> {
   if (isOwner(by)) return undefined;
   const ref = refOf(row.id);
   const lead = leadOf(row);
@@ -240,7 +240,7 @@ async function requireOneProject(ctx: TopicsContext, by: string, from: AskDb, in
 }
 
 /** What the owner wrote or answered on an item was said to its ferret: no lead takes that item from it. */
-async function refuseOwnersWords(ctx: TopicsContext, by: string, row: AskDb): Promise<void> {
+export async function refuseOwnersWords(ctx: TopicsContext, by: string, row: AskDb): Promise<void> {
   if (isOwner(by) || leadOf(row) === by || (await ctx.deps.store.one(planOwnerSpoke(row.id))) === undefined) return;
   throw new AskForbiddenError(`${refOf(row.id)} ${OWNER_SPOKE}`);
 }
@@ -437,7 +437,7 @@ export function withoutTab(
 
 // ─── the join ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-const isRequest = (side: Side): boolean => side.object.request_json !== null;
+export const isRequest = (side: Side): boolean => side.object.request_json !== null;
 /** It still wants something of the owner. */
 const waits = (row: AskDb): boolean => row.state === 'open' && row.waiting === 'owner';
 
@@ -705,7 +705,7 @@ async function allowed(
 }
 
 /** The ferrets of the items are told once and quietly, except the one that did it. A failure to tell never undoes the join. */
-async function tellLeads(
+export async function tellLeads(
   ctx: TopicsContext,
   by: string | undefined,
   rows: readonly AskDb[],
