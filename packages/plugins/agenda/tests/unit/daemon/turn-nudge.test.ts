@@ -76,8 +76,15 @@ describe('what counts as a raised item', () => {
       'fy topic agenda put A13 --file a.yaml',
       'fy agenda doc new --file a.yaml',
       'fy agenda doc put A13 --file a.yaml',
+      'fy agenda put A5 --file f',
+      'fy topic new --file t.yaml',
+      'fy topic put T2 --file t.yaml',
+      'fy task spec F12 --file s.md',
     ])
       expect(raisesAgendaItem(call('Bash', { command }))).toBe(true);
+    // Closing, resting, dismissing or surfacing an item holds no question of its own.
+    for (const command of ['fy agenda done A5', 'fy agenda dismiss A5', 'fy agenda rest A5', 'fy agenda surface A5'])
+      expect(raisesAgendaItem(call('Bash', { command })), command).toBe(false);
     expect(raisesAgendaItem(call('Bash', { command: 'ls' }))).toBe(false);
     expect(raisesAgendaItem(call('Bash', { command: 'fy notify "x"' }))).toBe(false);
   });
@@ -87,6 +94,25 @@ describe('what counts as a raised item', () => {
     expect(raisesAgendaItem(call('AskUserQuestion', {}))).toBe(true);
     expect(raisesAgendaItem(call('mcp__ferretry__browser_open', { askOwner: 'log in' }))).toBe(true);
     expect(raisesAgendaItem(call('mcp__ferretry__browser_open', { url: 'x' }))).toBe(false);
+  });
+
+  test('a turn counts what can hold a question and leaves a refused call out: done is a write, never a raised item', () => {
+    const turnOf = (command: string, isError = false) =>
+      finishedTurn([
+        said('user', 'go'),
+        call('Bash', { command }),
+        result('c1', isError),
+        said('assistant', ASKING),
+      ]) as FinishedTurn;
+    expect(turnOf('fy agenda done A3 --result x')).toMatchObject({ raised: 0, wrote: 1 });
+    expect(turnOf('fy agenda put A5 --file f')).toMatchObject({ raised: 1, wrote: 1 });
+    expect(turnOf('fy agenda add --file f', true)).toMatchObject({ raised: 0, wrote: 0 });
+    // One question after a close stands in the chat alone: the check is still there.
+    expect(attentionNudge(turnOf('fy agenda done A3 --result x'), subject, 'fy')?.asks).toEqual([
+      'Approve the deploy',
+      'Pick a region',
+    ]);
+    expect(attentionNudge(turnOf('fy agenda put A5 --file f'), subject, 'fy')).toBeUndefined();
   });
 
   test('only a tool call counts', () => {
@@ -281,10 +307,14 @@ describe('what the owner asked or ordered', () => {
       'please hold on',
       'Just sit tight for now',
       'Wait until I am back',
+      'Wait until I tell you',
+      'hold on until I say so',
       'hold on, wait for further instructions',
     ])
       expect(askedSomething(waits), waits).toBe(false);
     for (const asks of [
+      'Wait, tell me more',
+      'hold on, say what you found',
       'Wait, why is the page slow?',
       'Why is the first page slow today?',
       'Fix the typo in the readme',
@@ -304,8 +334,8 @@ describe('what the owner asked or ordered', () => {
 
 describe('the nudge words', () => {
   test('an agenda-mode interactive ferret may also use its question tool; an auto one may not', () => {
-    const interactive = agendaNudgeMessage(['Approve'], 0, { mode: 'interactive' }, 'fy');
-    const auto = agendaNudgeMessage(['Approve'], 0, { mode: 'auto' }, 'fy');
+    const interactive = agendaNudgeMessage(['Approve'], { mode: 'interactive' }, 'fy');
+    const auto = agendaNudgeMessage(['Approve'], { mode: 'auto' }, 'fy');
     expect(interactive.startsWith(AGENDA_NUDGE_MARK)).toBe(true);
     expect(interactive).toContain('- Approve');
     expect(interactive).toContain('or your question tool');
@@ -316,10 +346,8 @@ describe('the nudge words', () => {
     expect(auto).not.toMatch(/--(?!file)\w/u);
   });
 
-  test('what was already raised is said', () => {
-    expect(agendaNudgeMessage(['A', 'B'], 1, { mode: 'auto' }, 'fy')).toContain(
-      'You raised 1 this turn; raise the rest.',
-    );
+  test('it never says that something was raised: a turn that raised one gets no such line at all', () => {
+    expect(agendaNudgeMessage(['A', 'B'], { mode: 'auto' }, 'fy')).not.toContain('You raised');
   });
 
   test('nobody is sent to a notice; with its agenda off a ferret is reminded of nothing', () => {
@@ -430,11 +458,10 @@ describe('whether a finished turn gets a nudge', () => {
   test('two things that belong together are one item: a turn that wrote one gets no check, however many things the reply lists', () => {
     expect(attentionNudge(turn({ raised: 1, wrote: 1 }), subject, 'fy')).toBeUndefined();
     expect(attentionNudge(turn({ raised: 2, wrote: 2 }), subject, 'fy')).toBeUndefined();
-    // A write that was refused wrote nothing: the check stays for it.
-    expect(attentionNudge(turn({ raised: 1, wrote: 0 }), subject, 'fy')?.asks).toEqual([
-      'Approve the deploy',
-      'Pick a region',
-    ]);
+    // A turn that only CLOSED something (done, dismiss, rest) put no words before him: his two questions stand in the chat alone.
+    const closed = attentionNudge(turn({ raised: 0, wrote: 1 }), subject, 'fy');
+    expect(closed?.asks).toEqual(['Approve the deploy', 'Pick a region']);
+    expect(closed?.message).not.toContain('You raised');
   });
 
   test('a reply that asks nothing gets none', () => {
