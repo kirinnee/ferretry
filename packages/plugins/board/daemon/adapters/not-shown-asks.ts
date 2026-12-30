@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { type AsksApiV2, AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import type { Task } from '../../contract/index.ts';
 import { parseDesignEntry } from '../lib/work/design-rules.ts';
@@ -9,9 +8,6 @@ import { allRows, boardKeyOf, entryOfKey, leadOf, type LeadsAbove, seenOnItemOf 
 const NOTICES = 'not-shown:';
 /** Whether an answer is to the notice about a question nobody showed. It offers "Got it" only, so there is nothing to apply. */
 export const isNotShownEntry = (entry: string): boolean => entry.startsWith(NOTICES);
-
-const requestIdOf = (verb: string, key: string): string =>
-  `board.${verb}.${createHash('sha256').update(key).digest('hex').slice(0, 40)}`;
 
 /** The open questions for a yes, and the closing of the notices of before: the Board raises no notice about one nobody showed any more. */
 export class NotShownAsks implements Pick<NotShownPorts, 'questions'> {

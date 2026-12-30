@@ -136,6 +136,8 @@ const lastOf = (notice: PullNotice): NoticeTold | undefined => notice.told.at(-1
 const RANK: Readonly<Record<NoticeStep, number>> = { first: 0, again: 1, lead: 2, owner: 3 };
 
 export class Notices implements PullNotices {
+  /** When this daemon started: what is told before it has a ferret's own time. */
+  private readonly startedMs: number;
   /** When the Warden last asked; a daemon that has just started gives it the time to come. */
   private askedMs: number;
   /** What the owner's items say now, by the beat that wrote them. */
@@ -146,7 +148,8 @@ export class Notices implements PullNotices {
   private readonly onTheWay = new Map<string, Promise<void>>();
 
   constructor(private readonly ports: NoticesPorts) {
-    this.askedMs = Date.parse(ports.now());
+    this.startedMs = Date.parse(ports.now());
+    this.askedMs = this.startedMs;
   }
 
   /** The way up, as the Warden sees it. */
