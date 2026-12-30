@@ -510,6 +510,10 @@ export interface AutoMoveSessionMemory {
     readonly at: string;
     readonly trigger: WardenAutoMoveTrigger;
     readonly from: string;
+    /** When the limit it began at ends (epoch milliseconds), where that is known. */
+    readonly reset?: number;
+    /** Since when the looks find the ferret at work, and so at no limit: see `settle`. */
+    readonly away?: number;
   };
   /**
    * Jobs the Warden stopped to move it, that it was NOT TOLD of yet: kept until the words that name them went out with a move or a
@@ -756,7 +760,15 @@ const AutoMoveMemorySchema = z.object({
       moves: z.array(Instant).default([]),
       stay: z.object({ from: z.string().min(1), since: Instant }).optional(),
       vetoTold: z.string().min(1).optional(),
-      asked: z.object({ at: Instant, trigger: WardenAutoMoveTriggerSchema, from: z.string().min(1) }).optional(),
+      asked: z
+        .object({
+          at: Instant,
+          trigger: WardenAutoMoveTriggerSchema,
+          from: z.string().min(1),
+          reset: z.number().optional(),
+          away: z.number().optional(),
+        })
+        .optional(),
       stoppedJobs: StoppedJobsSchema.optional(),
       held: z.string().min(1).optional(),
       retry: MoveRetrySchema.optional(),

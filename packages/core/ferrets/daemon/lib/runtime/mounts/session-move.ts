@@ -33,8 +33,6 @@ import {
   MoveReplayGuard,
   MoveReplayMismatchError,
 } from '../../moves/replay-guard.ts';
-import { isBusyStatus } from '../../moves/inflight-report.ts';
-import type { SessionStatus } from '../../protocol/session-base.ts';
 
 type RouteContext = CallContext;
 
@@ -129,6 +127,8 @@ export class SessionMoveError extends Error {
     message: string,
     /** The data behind the sentence: the inventory on a `refused`, the two windows on a `context_downgrade` (none when the target's window is unknown). */
     readonly data?: { readonly inflight?: MoveRefusal; readonly downgrade?: ContextDowngrade | undefined },
+    /** The safety check refused it while the ferret was working ({@link InflightReport.working}); never sent to a caller. */
+    readonly atWork = false,
   ) {
     super(message);
     this.name = 'SessionMoveError';
@@ -209,12 +209,6 @@ export interface SessionMoveSubsystem {
   /** Stops exactly those jobs, read afresh, once `stillMay` says yes right before the first signal. */
   stopJobs(sessionId: string, stillMay: () => Promise<boolean>): Promise<StoppedAgentJobs>;
 }
-
-/** Whether the safety check refused a move because the ferret was at work: the inventory it was refused with says how it stood. */
-export const refusedAtWork = (error: SessionMoveError): boolean => {
-  const status = error.data?.inflight?.status as SessionStatus | undefined;
-  return error.failure === 'refused' && status !== undefined && isBusyStatus(status);
-};
 
 /** The HTTP status and code each refusal answers with. */
 const REFUSALS: Readonly<Record<SessionMoveFailure, { readonly status: number; readonly code: string }>> = {

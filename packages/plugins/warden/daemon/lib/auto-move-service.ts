@@ -386,11 +386,7 @@ export class WardenAutoMoveService {
       // The owner's No to the question about an ended login is kept for the login and its end BEFORE anything is pruned: the ferret it was
       // asked about may have stopped since, and its own memory goes with it.
       const known = await this.rememberNo(read, opened.wave, nowMs);
-      let memory = pruneAutoMoveMemory(
-        settle(known, subjects, opened.unread, loginOf, nowMs, config.autoMove.waitMinutes * 60_000),
-        live,
-        nowMs,
-      );
+      let memory = pruneAutoMoveMemory(settle(known, subjects, opened.unread, loginOf, nowMs), live, nowMs);
       memory = await settleLimitStops(this.ports.stops, read, memory);
       await settleEndedStops(this.ports.stops, read, memory);
       if (opened.wave !== undefined) memory = await this.closeIntents(memory);
@@ -2668,7 +2664,12 @@ export class WardenAutoMoveService {
           refused: detail,
           memory: withSession(memory, subject.id, entry => ({
             ...entry,
-            asked: { at: isoFromMs(nowMs), trigger: subject.trigger, from: subject.agent },
+            asked: {
+              at: isoFromMs(nowMs),
+              trigger: subject.trigger,
+              from: subject.agent,
+              ...(subject.resetAt === undefined ? {} : { reset: subject.resetAt }),
+            },
           })),
           action: {
             at: isoFromMs(nowMs),
