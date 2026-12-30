@@ -1,7 +1,7 @@
 /**
  * THE BOARD'S GITHUB WATCH, AS ONE JOB (folded from the c50 `board-github` module; board-design.md §3.1).
  *
- * The watcher runs the host's own `gh`, links the PRs a task's work opened, and nudges through the board's nudge path. It
+ * The watcher runs the host's own `gh`, links the PRs a task's work opened, and says after each tick what is true of them (`lib/pulls`). The other alerts of the board go through the board's nudge path. It
  * serves no route, so it contributes nothing to the mounted surface: it owns the alert path every board nudge passes
  * through ({@link BoardAlerts}) and the Unfiled board's refile ({@link UnfiledRefiler}). Two jobs, armed after listen:
  * the watch, and the refile once at start.
@@ -32,16 +32,11 @@ import type { JobSpec } from '@ferretry/kernel/contract';
 import {
   AlertSurface,
   type AlertSurfacePorts,
-  alertFallback,
   type BoardAlertPorts,
   BoardAlerts,
   type BoardDiagnostics,
-  type FerretRoster,
-  type HelperDirectory,
-  noticeRecipient,
-  nudgeTarget,
 } from '../board/index.ts';
-import type { Task } from '../../../contract/index.ts';
+import type { PullWatch } from '../pulls/looks.ts';
 import { GitHubWatcher, type GitHubWatcherPorts, type WatchSleep } from './watcher.ts';
 import { UnfiledRefiler, type UnfiledRefilerPorts } from './unfiled.ts';
 
@@ -51,20 +46,17 @@ export interface GithubWatchNeeds {
   readonly alerts: Omit<BoardAlertPorts, 'surface'>;
   /** Where a withheld alert about a private task is noted. */
   readonly surface: AlertSurfacePorts;
-  /** The live ferrets, so a nudge is routed to the task's assignee, else the nearest live lead, else the owner. */
-  readonly roster: () => Promise<FerretRoster>;
-  readonly helpers: HelperDirectory;
-  /** A line for the lead of a task, beside its next message: it wakes nobody. */
-  readonly news: (task: Task, key: string, line: string) => Promise<void>;
+  /** What is true of the pull requests after each tick, and what a lead said for a merge. */
+  readonly pulls: PullWatch;
   readonly refiler: UnfiledRefilerPorts;
-  readonly watcher: Omit<GitHubWatcherPorts, 'unfiled' | 'nudges' | 'diagnostics' | 'clock'>;
+  readonly watcher: Omit<GitHubWatcherPorts, 'unfiled' | 'pulls' | 'diagnostics' | 'clock'>;
   readonly clock: GitHubWatcherPorts['clock'];
   readonly diagnostics: BoardDiagnostics;
 }
 
 /** What the watch provides: the alert path every board nudge passes, the Unfiled refile, the watcher, and its one job. */
 export interface GithubWatch {
-  /** Every board alert — stale, red CI, closed unmerged — passes here, whoever it was routed to. */
+  /** Every alert and reminder of the board passes here; what is true of a pull request does not (`lib/notices`). */
   readonly alerts: BoardAlerts;
   /** The Unfiled board's refile: ONE instance, so the watcher's tick and the boot run never overlap. */
   readonly unfiled: UnfiledRefiler;
@@ -103,17 +95,7 @@ export const githubWatchJob = (needs: GithubWatchNeeds): GithubWatch => {
     clock: needs.clock,
     diagnostics: needs.diagnostics,
     unfiled,
-    // The board's nudge path: the message as it is, from "Ferretry · Board" as metadata. It goes to the task's assignee,
-    // else the nearest live lead above it, else the owner (notice-route.ts). With nobody alive it falls back to who the
-    // alert went to before routing, via nudgeTarget (a helper's lead).
-    nudges: {
-      send: async (task, message, reason) => {
-        if (reason === 'merged') return await needs.news(task, reason, message);
-        const recipient = noticeRecipient(await needs.roster(), task);
-        const ferret = recipient?.ferret ?? (await nudgeTarget(needs.helpers, alertFallback(task, reason)));
-        await alerts.send(ferret, message, task.id);
-      },
-    },
+    pulls: needs.pulls,
   });
   return {
     alerts,
