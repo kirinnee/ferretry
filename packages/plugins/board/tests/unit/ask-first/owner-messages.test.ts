@@ -123,6 +123,28 @@ describe('a send as the owner’s words', () => {
     ).toEqual(sent('and paint the fence', 1));
   });
 
+  test('what the item asked (its question and choices, the pressed one marked) is a ferret\'s: only the words typed count', () => {
+    const item = {
+      id: 'A5',
+      title: TITLE,
+      questions: [{ question: 'Shall I delete the old rows?', choices: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }] }],
+    };
+    const press = deliveryText('^A5', TITLE, { effect: 'choose', choice: 'yes' }, 'host', undefined, undefined, 'Yes', item);
+    expect(send(press, 'deliver:q1', false)).toEqual({ text: '', at: at(1), byOwner: false });
+    const beside = deliveryText('^A5', TITLE, { effect: 'choose', choice: 'yes', text: 'and paint the fence' }, 'host', undefined, undefined, 'Yes', item);
+    expect(send(beside, 'deliver:q2', false)).toEqual(sent('and paint the fence', 1));
+  });
+
+  test('a form with words comes to the words beside it with the item part below, as without it', () => {
+    const item = { id: 'A5', title: TITLE, questions: [{ question: 'Which colour should the fence be?', choices: [] }] };
+    const fields = [{ type: 'text', id: 'colour', label: 'Delete the old rows, which colour' }] as never;
+    const withWords = { effect: 'done', values: { colour: 'red' }, text: 'and paint the fence' } as const;
+    const text = deliveryText('^A5', TITLE, withWords, 'host', fields, undefined, undefined, item);
+    expect(text).toContain('What you asked: Which colour should the fence be?');
+    expect(send(text, 'deliver:g1', false).text).toBe('and paint the fence');
+    expect(send(deliveryText('^A5', TITLE, { effect: 'done', values: { colour: 'red' } }, 'host', fields, undefined, undefined, item), 'deliver:g2', false).byOwner).toBe(false);
+  });
+
   test('of a form and of a ticked list only the words beside them count: the names of the fields are a ferret’s', () => {
     const fields = [{ type: 'text', id: 'colour', label: 'Delete the old rows, which colour' }] as never;
     const filled = { effect: 'done', values: { colour: 'red' } } as const;

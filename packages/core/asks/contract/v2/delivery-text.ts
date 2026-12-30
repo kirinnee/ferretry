@@ -3,7 +3,7 @@ import type { AgendaFormField } from '../snapshot/agenda.ts';
 import { isOwner } from './authority.ts';
 import { COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import type { AnswerInput } from './input.ts';
-import { askedLines, cutAddedPart, END_OF_WORDS, oneLine } from './reply-part.ts';
+import { askedLines, fencedWords, lineOf } from './reply-part.ts';
 import type { ReplyItem } from './reply-item.ts';
 
 /**
@@ -41,15 +41,15 @@ export function deliveryText(
    */
   item?: ReplyItem,
 ): string {
-  const text = told(ref, oneLine(title), answer, by, fields, steps, choiceLabel);
-  if (item === undefined) {
-    // No part of ours below: the owner's words must not end in lines that read as one.
-    return cutAddedPart(text).part === undefined ? text : `${text}\n\n${END_OF_WORDS}`;
-  }
+  // What a ferret wrote (the title, the label of the pick) is ONE line and never nothing; the person's words stand whole, behind a marker when their
+  // own lines could be taken for ours.
+  const text = told(ref, lineOf(title), answer, by, fields, steps, choiceLabel === undefined ? undefined : lineOf(choiceLabel));
+  if (item === undefined) return text;
   const values = Object.values(answer.values ?? {}).flatMap(value =>
     typeof value === 'string' ? [value] : [...value],
   );
-  const picked = [...(answer.choice === undefined ? [] : [answer.choice]), ...values];
+  // A permission is pressed as Approve or Reject (its effect), a choice by its id, a form's pick by its label.
+  const picked = [...(answer.choice === undefined ? [] : [answer.choice]), answer.effect, ...values];
   const added = askedLines(item, picked);
   return added.length === 0 ? text : [text, '', ...added].join('\n');
 }
@@ -68,11 +68,11 @@ function told(
   const beside = answer.effect === 'done' && (answer.values !== undefined || steps !== undefined);
   const untouched = (answer.fromBefore ?? []).map(id => {
     const field = fields?.find(each => each.id === id);
-    return field === undefined ? id : formFieldName(field);
+    return field === undefined ? lineOf(id) : lineOf(formFieldName(field));
   });
   const last = [
     ...(untouched.length === 0 ? [] : [`From an earlier round, not touched now: ${untouched.join(', ')}`]),
-    ...(beside && answer.text !== undefined ? [`${IN_THE_BOX}${answer.text}`] : []),
+    ...(beside && answer.text !== undefined ? [fencedWords(answer.text, IN_THE_BOX)] : []),
     ...(answer.effect === 'clarify' && fields !== undefined && steps === undefined ? [FORM_NOT_FILLED_IN] : []),
   ]
     .map(line => `\n${line}`)
@@ -82,7 +82,7 @@ function told(
       ? `${choiceLabel} (${answer.choice})`
       : answer.choice,
     answer.effect === 'choose' && answer.choice === COMMIT_PRESS ? COMMIT_ORDER : undefined,
-    beside ? undefined : answer.text,
+    beside || answer.text === undefined ? undefined : fencedWords(answer.text),
     // a to-do is told by its steps (done / still open), so neither the form words nor the `steps` pick are said twice
     ...(fields !== undefined && answer.values !== undefined && steps === undefined
       ? [
