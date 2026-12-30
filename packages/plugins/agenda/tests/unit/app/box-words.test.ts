@@ -40,11 +40,6 @@ describe('why what stands in the box cannot go now', () => {
     // A box that holds a file and cannot say it in words.
     expect(boxHolds(boxOf('', { words: '' }, { extras: undefined }).box, true)).toContain('takes no file and no place');
   });
-
-  it('what the person does not see is said before anything else', () => {
-    const { box } = boxOf('hidden words', undefined, { unseen: () => 'Something stands in the box of the chat.' });
-    expect(boxHolds(box, true)).toBe('Something stands in the box of the chat.');
-  });
 });
 
 describe('the words of an answer', () => {
@@ -76,8 +71,7 @@ describe('the words of an answer', () => {
   it('too long says by how much and the way out of this box, and nothing is cut', () => {
     expect(tooLong('a'.repeat(FORM_ANSWER_LIMIT))).toBeUndefined();
     expect(tooLong('a'.repeat(FORM_ANSWER_LIMIT + 2))).toContain('2 characters too long');
-    expect(tooLong('a'.repeat(FORM_ANSWER_LIMIT + 2))).toContain('take “Reply to” off');
-    expect(tooLong('a'.repeat(FORM_ANSWER_LIMIT + 2), true)).toContain('send it as a message first');
+    expect(tooLong('a'.repeat(FORM_ANSWER_LIMIT + 2), true)).toContain('send it alone first, with the arrow');
   });
 });
 

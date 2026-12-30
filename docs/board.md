@@ -511,7 +511,7 @@ something new turns up; that there IS a triaged task before the work is not. Thr
    ended after the owner's last wish let it go ("commit it and push", a yes and a plain question are no new wish). Reading, writing files and every other command are never held.
 
 - **One command makes and triages**: `fy task triage --new --kind … --size … --risk … --title "…"` (`POST /v1/board/triage`, `daemon/lib/ask-first/new-task.ts`). The ask is the
-  owner's newest message that asks for something; `--ask "<words>"` names another one, and is refused when the words (three at least, or a whole message) stand in no message of the owner's.
+  owner's newest message that asks for something; `--ask "<words>"` (or `--ask -`: the words are read from standard input) names another one, and is refused when the words (three at least, or a whole message) stand in no message of the owner's.
   A task that waits untriaged with the same words is triaged, so the command run twice makes one. A ferret nobody wrote to makes a task whose ask is its own.
 - **An open task that looks like the same thing is named once, before anything is made** (`daemon/lib/ask-first/alike-tasks.ts`): at most three, the ferret's own first, each with its
   title, the first line of its ask and the one way on: `fy task clarify F8 …` on its own task, `fy send <ferret>` for another ferret's. The same command with `--another "<why>"`
@@ -1697,6 +1697,16 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   `spec.boundCrossed`), a step with no undo, a hard-to-undo risk tag and a `new` decision are always his. The mitigation an emergency's
   triage made (`work.origin.kind: mitigation`) runs on whatever the idea and the topic say, and only what is hard to undo (a step with no
   undo, a data, money or hard-to-undo tag), a new decision or a crossed bound comes to him. A plan has no yes of its own.
+- **The question for the yes is SEEN on an item of the ferret that leads the task, and nowhere else** (a spec and a design alike; `adapters/asks.ts` `seenOnItemOf`). It is raised with
+  `onItemOnly` and, in `alsoOn`, the leads above that ferret, nearest first ([agenda.md](agenda.md), "An item holds the yes to what it shows"). The record, its version and the one press of the owner's are
+  what they were: the ferret decides only WHERE it stands. A task that no ferret leads has nobody to show it, and with the Agenda off no ferret has an item, so there its question stands alone and rings the phone by itself; one raised before this rule stands alone, in sight, until an item holds it or it is answered.
+  **Where no item shows it** (`lib/work/not-shown.ts`, on the Board's clock of one minute): ten minutes after the turn of its ferret ended that ferret hears it ONCE more, with a line in the task's story written first;
+  ten minutes later the owner has ONE plain notice, "The spec of … waits for your yes, and its ferret has not shown it to you", which leads to the task's page, where Approve is, and rings the phone ([notifications.md](notifications.md)). At once when the ferret said it is done or has
+  no record, and ten minutes after it stopped in any other way: nobody starts it for this. A turn that does not end, or a ferret nobody can read, hides a question one hour at most. The notice goes by itself when an item shows the question or it is
+  over; "Got it" on it moves nothing and keeps it away for that question. **Every time it goes out of sight counts anew**: its item closed or lost the link; or the owner answered that item with words, which puts the button to rest until the ferret
+  writes the item again (the word then says that); or the task was handed on. At an adoption and on every look Asks is told who leads the task now (`leadsNow`), so the question leaves the old lead's item and stands on one of the new lead's. A question of before this rule goes the same way: onto the item of its ferret that names the task, and until then it stands alone, in sight.
+- **The plan of a task that is put aside is asked about no more** (`adapters/dropped-asks.ts`): a yes to it moved nothing. On the Board's clock its question is taken back with one sentence, and asked again when the task stands at its plan
+  again, whoever put it there. The owner's own "Not now" stays his answer to that version. Before each such close the task is read once more, so one that went back to its plan in that moment keeps its question.
 - **The owner's yes is an AGENDA on the task's topic** (Asks' E7a objects): one agenda per spec version, linked to the task
   (`links.tasks`), raised under `board.spec:<task>:v<n>` (Approve, Change, Not now; the intent and the reasons in it), and the task holds an
   open `decision` block (`worldBlocks`, freed by the yes, a "not now" or a newer version) written with the spec from the same versioned record.

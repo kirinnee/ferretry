@@ -181,6 +181,8 @@ export const boot = async (
     /** The settings files of the machine, by name; the shipped defaults when omitted. */
     config?: Readonly<Record<string, unknown>>;
     clock?: Parameters<typeof testHost>[0]['clock'];
+    /** The plugins of the machine and whether each is on; only the ones under test when omitted. */
+    pluginInventory?: Parameters<typeof testHost>[0]['pluginInventory'];
     /** The card database of an earlier boot: the daemon starts again over what is stored. */
     cards?: ReturnType<typeof boardTestDb>;
   } = {},
@@ -305,6 +307,7 @@ export const boot = async (
     ...(options.config === undefined ? {} : { config: options.config }),
     clock,
     ...(options.spawn === undefined ? {} : { spawn: options.spawn }),
+    ...(options.pluginInventory === undefined ? {} : { pluginInventory: options.pluginInventory }),
     ...(options.ownerHome === undefined ? {} : { ownerHome: options.ownerHome }),
     ...(options.directories === undefined ? {} : { directories: options.directories }),
   });

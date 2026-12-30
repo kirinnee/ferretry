@@ -9,7 +9,9 @@
 import type { AskId, TopicRead } from '../../../contract/v2/index.ts';
 import { idText } from '../store/rows.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
+import { neighbourTopics, type NeighbourTopics } from './neighbours.ts';
 import { readTopic, topics as topicRows } from './reads.ts';
+import { othersTopics } from './topic-writes.ts';
 
 /** The most open items one read gives: a ferret holds a handful, and the page that asks lists a dozen. */
 const OWN_AGENDAS_LISTED = 100;
@@ -71,6 +73,8 @@ interface OwnTopics {
   readonly unread: readonly { readonly id: AskId; readonly title: string }[];
   /** The ferret has more own topics than are read (more than the cap): the walk of the list stops as soon as that is known. */
   readonly more: boolean;
+  /** What the other ferrets of its project have open; left out when it cannot be read. */
+  readonly others?: NeighbourTopics;
 }
 
 /**
@@ -96,5 +100,9 @@ export async function ownTopics(ctx: TopicsContext, by: string): Promise<OwnTopi
     if (read === undefined) unread.push(row);
     else topics.push(read);
   }
-  return { topics, unread, more };
+  // The page stands without it: a look that fails takes nothing with it.
+  const others = await othersTopics(ctx, by)
+    .then(async rows => await neighbourTopics(ctx, by, rows))
+    .catch(() => undefined);
+  return { topics, unread, more, ...(others === undefined ? {} : { others }) };
 }

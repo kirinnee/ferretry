@@ -44,7 +44,9 @@ export interface TopicsServiceDeps {
   /** What the tidy-up rules read of a ferret: ended for good (read from the record, never from a missing answer), its project, who started it. */
   readonly ferretFacts?: (
     ferret: string,
-  ) => Promise<{ readonly ended: boolean; readonly project?: string; readonly parent?: string } | undefined>;
+  ) => Promise<
+    { readonly ended: boolean; readonly project?: string; readonly parent?: string; readonly warden?: true } | undefined
+  >;
   readonly nameOf?: (ferret: string) => Promise<string | undefined>;
   /**
    * One quiet line to a ferret, typed at its next turn: HELD, so it starts nobody and wakes nobody (a stopped ferret reads it when it runs).

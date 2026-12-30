@@ -190,11 +190,6 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
   readonly holdsMore?: () => boolean;
   /** Those files and that place as words an ANSWER carries (each file by its `%attachment:` token). Absent: only a message takes them. */
   readonly extras?: () => ComposerExtras;
-  /**
-   * Something stands in this box while another box has its place on the screen: the box comes back, and this is the sentence that says so. Asked before
-   * an answer takes anything out of it, so nothing goes that the person does not see. Nothing: the box is in sight, or empty.
-   */
-  readonly unseen?: () => string | undefined;
   /** The answer took them: they leave the box, on every device. */
   readonly clearExtras?: () => void;
   /**

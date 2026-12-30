@@ -77,6 +77,7 @@ import { readProjectHistory } from './adapters/store/project-history.ts';
 import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
   actorOf,
+  ancestorsOf,
   BoardService,
   effectiveAssignee,
   HeldReady,
@@ -106,6 +107,8 @@ import { waitingOn } from './lib/work/dependencies.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { AnswerService } from './lib/work/answer-service.ts';
 import { DroppedAsks } from './adapters/dropped-asks.ts';
+import { isNotShownEntry } from './adapters/not-shown-asks.ts';
+import { notShownWiring } from './not-shown-wiring.ts';
 import { backSentence } from './lib/work/bring-back.ts';
 import { isLineEntry } from './adapters/line-asks.ts';
 import { type DayLimitWiring, dayLimitWiring } from './day-limit-wiring.ts';
@@ -389,6 +392,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
 
   // ── the service ───────────────────────────────────────────────────────────────────────────────────────────────
   const answerLog = new KernelAnswerLog(kernel.state, defs.answers, diagnostics);
+  /** Known to be off: no ferret has an item then, so what waits for a yes stands alone. */
+  const agendaOff = (): boolean => kernel.plugins.inventory().some(plugin => plugin.id === 'agenda' && !plugin.on);
   const optIn = new AsksOptIn(asks).with({
     isOn: async project => await switches.isOn(project),
     nameOf: async project => (await projectBoards.project(project))?.name ?? project,
@@ -432,7 +437,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   );
   const threads = new AsksThreads(asks);
   let backAgain: (task: Task) => Promise<void> = async () => undefined;
-  const droppedAsks = new DroppedAsks(asks, async id => await store.get(id), diagnostics.warn);
+  const droppedAsks = new DroppedAsks(asks, async id => await store.get(id), diagnostics.warn, {
+    waiting: async () => await store.workAt(['spec']),
+    ask: async id => await specs.service.arrived(id, { kind: 'owner' }),
+  });
   const service = new BoardService({
     store,
     projects: projectBoards,
@@ -446,6 +454,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     unseen,
     answered: async task => await answers.judgeAgain(task),
     dropped: async task => await droppedAsks.over(task),
+    adopted: async () => await notShown.look(),
     broughtBack: async task => await backAgain(task),
     rounds,
     changes: {
@@ -544,7 +553,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     note,
   });
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
+  const above = async (ferret: string) => await ancestorsOf(ferret, parents);
   const specs = specWiring({
+    above,
+    items: () => !agendaOff(),
     ports: workPorts,
     host: service,
     ...{ asks, projectName, note },
@@ -582,6 +594,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     });
   });
   const designs = designWiring({
+    above,
+    items: () => !agendaOff(),
     designs: designStoreOf(kernel, serial),
     ports: workPorts,
     host: service,
@@ -604,6 +618,13 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const tellFerret = async (ferret: string, message: string, key: string, about?: AlertAbout): Promise<void> => {
     await tellOutcome(ferret, message, key, about);
   };
+  // A plan or a design that no item of its ferret shows: the ferret hears it once more, then the owner has a plain notice.
+  const notShown = notShownWiring({
+    ...{ asks, above, ferrets, note, warn: diagnostics.warn },
+    get: async id => await store.get(id),
+    tell: async (ferret, text, key, task) => await tellFerret(ferret, text, key, { task, start: false }),
+    nowMs: () => kernel.clock.nowMs(),
+  });
   // A person brought a dropped task back: its open question is asked anew, and the ferret that has it hears where it stands.
   backAgain = async task => {
     try {
@@ -952,7 +973,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       const applied = await part.apply(entry, answer, committed);
       if (applied !== undefined) return applied;
     }
-    if (isLineEntry(entry)) return 'applied';
+    if (isLineEntry(entry) || isNotShownEntry(entry)) return 'applied';
     // Any other question under the board's key is not one it answers: nothing to apply.
     return refusal('that question is not one the board answers, so nothing was moved', 'final');
   };
@@ -1099,6 +1120,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       await drainWithoutHalting(signal);
       await unreviewed.tidy();
       await droppedAsks.look();
+      await notShown.look();
       await builtFirst.tidy();
     },
     lines: async ferret => sitrepLines(ferret, await heldBy(ferret)),

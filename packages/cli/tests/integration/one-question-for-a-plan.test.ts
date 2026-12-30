@@ -106,7 +106,7 @@ for (const [name, title, item, first] of ORDERS)
     expect((await actsOf(rows[0]?.id ?? '')).map(act => act.thing)).toEqual([id]);
   });
 
-it('the owner answers the item, its ferret closes it: the plan is in the list again at once', async () => {
+it('the owner answers the item, its ferret closes it: the plan is let go and stands on the next item at once', async () => {
   const shop = steps(daemon);
   const id = await asked(shop, 'Elm door');
   expect((await add('Elm door', [...BUILD, links(id)])).code).toBe(0);
@@ -127,7 +127,11 @@ it('the owner answers the item, its ferret closes it: the plan is in the list ag
   expect([pressed.status, pressed.text]).toEqual([200, expect.any(String)]);
   expect(await fresh()).toEqual([]);
   expect((await daemon.fy('f1', ['agenda', 'done', host])).code).toBe(0);
-  expect((await fresh()).map(row => row.title)).toEqual([expect.stringContaining('Elm door')]);
+  // It is seen on an item only, so it is no row by itself.
+  expect([await fresh(), await actsOf(host)]).toEqual([[], []]);
+  expect((await add('Which paint it gets', [...gotIt(), links(id)])).code).toBe(0);
+  const [next] = await fresh();
+  expect((await actsOf(next?.id ?? '')).map(act => act.thing)).toEqual([id]);
 });
 
 it('an item that names no task while a plan waits alone goes back once with the line to add; sent again it goes through', async () => {
@@ -137,6 +141,6 @@ it('an item that names no task while a plan waits alone goes back once with the 
   const back = await add('A lamp for the night', gotIt());
   expect(back.code).not.toBe(0);
   expect(back.out + back.err).toContain(`links: {tasks: [${id}]}`);
-  expect((await fresh()).map(row => row.title)).toEqual([expect.stringContaining('Night lamp')]);
+  expect((await fresh()).map(row => row.title)).toEqual([]);
   expect((await add('A lamp for the night', gotIt())).code).toBe(0);
 });

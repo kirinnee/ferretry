@@ -18,7 +18,7 @@ export const ALIKE_SCORE = 0.6;
 const ALIKE_SHARED = 2;
 
 const STOP = new Set(
-  'a an and are as at be by do does for from has have how i in is it its of on or our should that the their then there these this those to us we what when where which who will with you your can could would shall may might must not no yes so if than too very'.split(
+  'a about an and are as at be by do does for from has have how i in is it its of on or our should that the their then there these this those to us we what when where which who will with you your can could would shall may might must not no yes so if than too very'.split(
     ' ',
   ),
 );
@@ -71,7 +71,7 @@ export function stemOf(word: string): string {
 
 /** Words that say what somebody does with a thing, or how it stands, and never what the thing is. */
 const LIGHT = new Set(
-  'add again all any approve ask big check choose confirm create decide first fix get give go help just keep last let look make more need new next now ok old one open other out over pick please plan put question ready repair replace review say see set small some start still stop take tell test thing try up update use want way'
+  'add again all any approve ask big check choose confirm create decide first fix get give go help just keep last let look make more need new next note now ok old one open other out over pick please plan put question ready repair replace review say see set small some start still stop take tell test thing try up update use want way'
     .split(' ')
     .map(stemOf),
 );
