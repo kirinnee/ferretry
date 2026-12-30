@@ -117,3 +117,10 @@ export const ownerLine = (
   const began = zonedWords(Date.parse(since ?? openedAt), OWNER_ZONE, true);
   return `${line}. It has been so since ${began}, and its ferret has taken it at least four times.`;
 };
+
+/** The last sentence of a line nobody took: who was told and when, or that nobody is left; the first form is the one of builds before the name stood in it. */
+const TOLD =
+  /\. (?:Whoever leads it was told and did not take it|There is no ferret left that could take it|\S.* was told on .* and has not answered)\.$/u;
+
+/** A line without what changes while the matter stays the same: the title of its task, and which ferret was told last. */
+export const lineAsRead = (line: string): string => line.replace(/ for “.*”/u, '').replace(TOLD, '.');

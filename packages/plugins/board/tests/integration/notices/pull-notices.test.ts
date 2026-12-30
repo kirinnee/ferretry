@@ -211,6 +211,30 @@ describe('a pull request nobody takes, with no Warden there', () => {
     },
   );
 
+  it('should stay closed when the ferret in its line gets another name or none, and over an update of the words', async () => {
+    const { notices, ferrets, pass, items, owner, store } = world();
+    ferrets.add({ id: BOSS, name: 'gate' });
+    await notices.reconcile([look({ task: 'F1' }, [seen('red')])]);
+    for (const minutes of [2, 11, 11, 11]) await pass(minutes);
+    const [item] = items();
+    expect(item?.context).toMatch(/ has red checks\. :gate was told on .* and has not answered\.$/u);
+    await owner(item?.id);
+    for (const name of ['milla', String(BOSS)]) {
+      ferrets.add({ id: BOSS, name });
+      await pass(1);
+      expect(items()).toEqual([]);
+    }
+    const closed = [...store.asks.values()].find(each => each.full.id === item?.id)?.full;
+    const old = closed?.context?.replace(/ :gate was told on .*$/u, ' Whoever leads it was told and did not take it.');
+    Object.assign(closed ?? {}, { context: old });
+    await pass(1);
+    expect(items()).toEqual([]);
+    // Another thing that is so with it is a new line.
+    await notices.reconcile([look({ task: 'F1' }, [seen('conflict')])]);
+    for (const minutes of [2, 11, 11, 11]) await pass(minutes);
+    expect(items()).toHaveLength(1);
+  });
+
   it('should stand as it is over a restart, with no other item in between', async () => {
     const first = world();
     const end = ({ ferrets }: ReturnType<typeof world>): void => {
