@@ -10,7 +10,7 @@
  * 30 days, by the time they ended: never the whole store.
  */
 import type { Statement } from '@ferretry/kernel/worker-db';
-import type { TidyLinesView } from '../../../contract/v2/index.ts';
+import { clipText, type TidyLinesView } from '../../../contract/v2/index.ts';
 import type { Plan } from '../store/queries.ts';
 import { idText } from '../store/rows.ts';
 import type { TopicsContext } from './context.ts';
@@ -53,7 +53,7 @@ const undoUntil = (at: string): string => new Date(Date.parse(at) + TIDY_UNDO_MS
 /** Makes the fact of an act. `v` is the version the act makes. */
 export const tidyFact = (input: Omit<TidyFact, 'until'>): TidyFact => ({
   ...input,
-  ...(input.why === undefined ? {} : { why: input.why.slice(0, TIDY_WHY_MAX) }),
+  ...(input.why === undefined ? {} : { why: clipText(input.why, TIDY_WHY_MAX) }),
   until: undoUntil(input.at),
 });
 

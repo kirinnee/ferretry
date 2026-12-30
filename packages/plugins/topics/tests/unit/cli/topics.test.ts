@@ -145,12 +145,16 @@ describe('fy topic', () => {
     expect(r.out[0]).toBe('#T1 written (A1.v2)\nRead it whole first.');
   });
 
-  test('close and open are the owner’s: a ferret is refused before any call, the owner says what happened', async () => {
-    const ferret = run();
-    expect(await ferret.verb('topic close <id>', ['T1'], {})).toBe(1);
-    expect(await ferret.verb('topic open <id>', ['T1'], {})).toBe(1);
-    expect(ferret.err.join(' ')).toContain('owner');
-    expect(ferret.calls).toEqual([]);
+  test('close, open and delete go to the daemon from a ferret too (it decides who may); the answer says what happened', async () => {
+    const ferret = run(
+      {},
+      { 'POST /v1/topics/:id/close': { closed: true }, 'POST /v1/topics/:id/delete': { deleted: true } },
+    );
+    expect(await ferret.verb('topic close <id>', ['T1'], { why: 'all done' })).toBe(0);
+    expect(await ferret.verb('topic delete <id>', ['T1'], { why: 'a wrong start' })).toBe(0);
+    expect(ferret.calls.map(call => call.route)).toEqual(['POST /v1/topics/:id/close', 'POST /v1/topics/:id/delete']);
+    expect(ferret.calls[1]?.init?.body).toEqual({ why: 'a wrong start' });
+    expect(ferret.out.join(' ')).toContain('is deleted');
     const r = run(
       {},
       { 'POST /v1/topics/:id/close': { closed: true }, 'POST /v1/topics/:id/open': { opened: true } },
