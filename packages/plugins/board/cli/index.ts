@@ -5,6 +5,7 @@ import { BoardController } from './lib/board-controller.ts';
 import { checkMergeGate } from './lib/merge-gate.ts';
 import { boardPlan } from './lib/plan-command.ts';
 import { boardUnits } from './lib/units-command.ts';
+import { listNotices, takeNotices } from './lib/notices-command.ts';
 import { boardTrains } from './lib/trains-command.ts';
 import { boardJoin } from './lib/join-command.ts';
 import { extrasOf, filesOf, ownFerretOf } from './lib/context.ts';
@@ -413,6 +414,19 @@ export default implementCli(manifest, {
             reason: text(invocation, 'reason'),
           });
         }),
+        'notice ls': verb(async invocation => {
+          await listNotices(client, output, { json: json(invocation) });
+        }),
+        'notice take': verb(
+          async invocation => await takeNotices(client, output, invocation.args, { json: json(invocation) }),
+        ),
+        'notice wait': verb(
+          async invocation =>
+            await takeNotices(client, output, invocation.args, {
+              json: json(invocation),
+              wait: { until: text(invocation, 'until'), why: text(invocation, 'why') },
+            }),
+        ),
         'board plan': verb(async invocation => {
           await boardPlan(client, output, { json: json(invocation) });
         }),
