@@ -116,6 +116,85 @@ describe('the one road', () => {
     should(w.left).have.length(1);
   });
 
+  describe('a word to be read that nobody could hear', () => {
+    const later = (w: ReturnType<typeof world>, ferret = 'nova'): RoadWord => ({
+      ...w.word(ferret),
+      onlyToRead: true,
+      saidLater: true,
+    });
+    const looks = async (w: ReturnType<typeof world>, times: number, word = later(w)): Promise<readonly RoadEnd[]> => {
+      const ends: RoadEnd[] = [];
+      const road = oneRoad(w.ports);
+      for (let at = 0; at < times; at += 1) {
+        w.later(60_000);
+        ends.push(...(await w.look(road, word)));
+      }
+      return ends;
+    };
+
+    it('should be left on the task, and be told once when its ferret can hear, a restart in between or not', async () => {
+      const w = world();
+      for (const each of ['nova', 'lumen', 'ada']) w.state.deaf.add(each);
+      should(await looks(w, 4)).eql(['left', 'waiting', 'waiting', 'waiting']);
+      should([w.told, w.left]).eql([[], ['F1']]);
+      w.state.deaf.delete('nova');
+      should(await looks(w, 2)).eql(['waiting', 'settled']);
+      should(await looks(w, 3)).eql(['settled', 'settled', 'settled']);
+      should(w.told).eql(['nova: say F1']);
+      should(w.left).have.length(1);
+      should(w.stories.map(each => each.text)).eql([
+        'no ferret did it, so it stands here: the owner does not have the result yet',
+        'told NOVA: the owner does not have the result yet; nobody could hear it before',
+      ]);
+    });
+
+    it('should be told to the one above when that one can hear first, and then to nobody else', async () => {
+      const w = world();
+      for (const each of ['nova', 'lumen', 'ada']) w.state.deaf.add(each);
+      await looks(w, 2);
+      w.state.deaf.delete('lumen');
+      should(await looks(w, 2)).eql(['waiting', 'settled']);
+      w.state.deaf.delete('nova');
+      should(await looks(w, 2)).eql(['settled', 'settled']);
+      should(w.told).eql(['lumen: say F1 for NOVA']);
+    });
+
+    it('should not count as told while a message comes back unread, and use up nothing by it', async () => {
+      const w = world();
+      for (const each of ['lumen', 'ada']) w.state.deaf.add(each);
+      w.state.fails.add('nova');
+      should(await looks(w, 5)).eql(['waiting', 'left', 'waiting', 'waiting', 'waiting']);
+      should([w.told, w.left]).eql([[], ['F1']]);
+      should(w.stories).have.length(1);
+      w.state.fails.delete('nova');
+      should(await looks(w, 2)).eql(['waiting', 'settled']);
+      should(w.told).eql(['nova: say F1']);
+    });
+
+    it('should ask for the ferret that hears it: a helper that runs under a lead that does not is told nothing', async () => {
+      const w = world();
+      w.state.helperOf.set('kid', 'sol');
+      w.state.deaf.add('sol');
+      should(await looks(w, 4, later(w, 'kid'))).eql(['left', 'waiting', 'waiting', 'waiting']);
+      should(w.told).be.empty();
+      w.state.deaf.delete('sol');
+      should(await looks(w, 2, later(w, 'kid'))).eql(['waiting', 'settled']);
+      should(w.told).eql(['sol: say F1 for KID']);
+    });
+
+    it('should start nobody for it, and be over when the question is', async () => {
+      const w = world();
+      for (const each of ['nova', 'lumen', 'ada']) w.state.deaf.add(each);
+      await looks(w, 1);
+      w.state.deaf.delete('nova');
+      w.state.ended.add('nova');
+      should(await looks(w, 2)).eql(['waiting', 'waiting']);
+      should([w.told, w.started]).eql([[], []]);
+      w.state.done.add('F1');
+      should(await looks(w, 1)).eql(['settled']);
+    });
+  });
+
   it('should start one that ended by itself, once, and wait for it like for any other', async () => {
     const w = world();
     w.state.ended.add('nova');

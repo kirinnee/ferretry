@@ -384,25 +384,36 @@ describe('a plan no item shows', () => {
   });
 
   test('a yes that is its lead’s, and no ferret runs: the task says so; the lead runs again: it hears that it decides, once, and the line goes', async () => {
-    const w = await world('f9', true, null);
-    await w.later(11);
-    expect((await w.waits()).map(block => block.note)).toEqual([
-      'A spec waits for a yes, and no ferret runs that could say it. Approve is on this page.',
-    ]);
-    await w.later(30);
-    expect(await w.waits()).toHaveLength(1);
-    w.ferrets.add({ id: ferretId('f9') });
-    const heard = async () =>
-      (await w.talk.sends(ferretId('f9'))).sends.filter(each => each.message.includes('You decide who says yes'));
-    await w.later(1);
-    await w.later(1);
-    expect(await heard()).toHaveLength(1);
-    expect(await w.waits()).toEqual([]);
-    await w.later(30);
-    expect(await heard()).toHaveLength(1);
-    expect(await w.waits()).toEqual([]);
-    expect(w.plans()).toEqual(['open']);
-    await w.host.stop();
+    for (const read of [false, true]) {
+      const w = await world('f9', true, null);
+      await w.later(11);
+      expect((await w.waits()).map(block => block.note)).toEqual([
+        'A spec waits for a yes, and no ferret runs that could say it. Approve is on this page.',
+      ]);
+      await w.later(30);
+      expect(await w.waits()).toHaveLength(1);
+      // The owner reads that line first, and starts a ferret then, as it asks for: the line is over, and the word is still due.
+      if (read) {
+        const over = await w.host.request('POST', `/v1/board/tasks/${w.id}`, {
+          body: { action: 'unblock', kind: UNREAD_KIND, reason: 'read' },
+          headers: as('owner'),
+        });
+        expect(over.status === 200 ? 'ok' : over.body).toBe('ok');
+        expect(await w.waits()).toEqual([]);
+      }
+      w.ferrets.add({ id: ferretId('f9') });
+      const heard = async () =>
+        (await w.talk.sends(ferretId('f9'))).sends.filter(each => each.message.includes('You decide who says yes'));
+      await w.later(1);
+      await w.later(1);
+      expect(await heard()).toHaveLength(1);
+      expect(await w.waits()).toEqual([]);
+      await w.later(30);
+      expect(await heard()).toHaveLength(1);
+      expect(await w.waits()).toEqual([]);
+      expect(w.plans()).toEqual(['open']);
+      await w.host.stop();
+    }
   });
 
   test('a question from before this rule stands alone, in sight, as it did, and Asks hears whose item may hold it', async () => {

@@ -13,7 +13,7 @@
  *
  * A question whose yes is the LEAD'S to give (docs/board.md "Who says yes to a plan") is only said to that ferret, once: it decides, and the owner hears
  * nothing. Only where no ferret can hear it, the lead or one above it, does the task say so to the owner: a plan nobody can say yes to would wait for ever. When
- * its lead runs again it hears that once more, and the line goes off the task. One that came to the owner by a rule of before is the lead's from now on, and its ferret hears that also when it stands on an item.
+ * one of them can hear again it is told, once, and the line goes off the task (`saidLater` in `one-road.ts`). One that came to the owner by a rule of before is the lead's from now on, and its ferret hears that also when it stands on an item.
  *
  * Nothing here says yes, moves a task or raises a question itself.
  */
@@ -220,8 +220,6 @@ export class NotShown {
     if (changed === true) this.nowTheirs.add(question.id);
     const news = this.nowTheirs.has(question.id);
     if (question.stands === 'seen' && !news) return undefined;
-    const again = yes === 'lead' ? await this.runsAgain(question, task) : undefined;
-    if (again !== undefined) return again;
     const hiddenSince = Math.max(question.askedAt, this.lastSeen.get(question.id) ?? 0);
     // With the Agenda off nobody can show it on an item: one that is the owner's goes to the task at once.
     const forNobody = yes === 'owner' && !this.ports.itemsOn();
@@ -229,7 +227,11 @@ export class NotShown {
       return undefined;
     // Out of sight for long: whoever runs hears it, and nobody is started for it.
     const stale = this.ports.nowMs() - hiddenSince > ROAD_OLD_MS;
-    if (yes === 'lead') return { word: this.leads(question, task, news || stale) };
+    if (yes === 'lead')
+      return {
+        word: this.leads(question, task, news || stale),
+        heard: async () => await this.lineGoes(question, task),
+      };
     // Every time it goes out of sight is an occasion of its own.
     const key = `not-shown:${question.id}:${String(hiddenSince)}`;
     const word: RoadWord = {
@@ -248,30 +250,12 @@ export class NotShown {
     return { word };
   }
 
-  /**
-   * The task says that no ferret runs that could say this yes, and its lead runs: it hears once more that it decides, and then the line goes. The word is
-   * counted from that line, so a restart says it no second time.
-   */
-  private async runsAgain(question: YesQuestion, task: Task): Promise<Said | undefined> {
+  /** Somebody has the word about a yes that is the lead's: that no ferret runs is true no more. */
+  private async lineGoes(question: YesQuestion, task: Task): Promise<void> {
     const line = leadLeftLine(question);
-    const left = unreadOf(task);
-    if (left?.note !== line) return undefined;
-    const lead = await this.ports.lead(task.owner);
-    if (lead?.is !== 'working' && lead?.is !== 'resting') return undefined;
-    const first = this.leads(question, task, true);
-    return {
-      word: {
-        ...first,
-        key: `${first.key}:again:${left.since}`,
-        since: left.since,
-        what: `${first.what}; it runs again`,
-      },
-      heard: async () => {
-        // Another line may stand there by now: that one is not this rule's to end.
-        if ((await this.ports.line(task.id)) === line)
-          await this.ports.end(task.id, 'its lead runs again and decides who says yes');
-      },
-    };
+    // It stood there when this look began, and stands there still: another line is not this rule's to end.
+    if (unreadOf(task)?.note === line && (await this.ports.line(task.id)) === line)
+      await this.ports.end(task.id, 'a ferret has heard that it decides who says yes');
   }
 
   /** The word about a yes that is its lead's to give: said once, whatever becomes of its item, and nothing is waited for. `old`: nobody is started for it. */
@@ -287,6 +271,7 @@ export class NotShown {
       leadLine: async name =>
         `${name} wrote it, and you lead ${name}. ${noYesYet(task, question)}. ${yoursToSay(question.of, task.id, this.ports.itemsOn() ? 'nowhere' : undefined)}`,
       onlyToRead: true,
+      saidLater: true,
       ...(old ? { startsNobody: true } : {}),
       settled: async () => !(await this.ports.questions.open()).some(each => each.id === question.id),
       leave: async () => {

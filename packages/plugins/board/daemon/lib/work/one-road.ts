@@ -39,6 +39,8 @@ export interface RoadWord {
   readonly leadLine: (name: string) => Promise<string>;
   /** It is enough that somebody has it: nothing is waited for. */
   readonly onlyToRead?: true;
+  /** Where nobody could hear it and it was left on the task: it is said after all as soon as one of them can, once. Only for words that are to be read. */
+  readonly saidLater?: true;
   /** Its own ferret is not to be told, whether it can hear or not: the caller knows that it may not be started. The one above it is the first. */
   readonly notItself?: true;
   /** A mere line: whoever runs hears it, and a ferret that ended is not started for it. */
@@ -142,10 +144,42 @@ export const oneRoad = (ports: RoadPorts): Road['look'] => {
   const has = (word: RoadWord, ferret: string, told: Told): boolean =>
     word.onlyToRead === true && told !== 'never' && !unread.has(mark(word, ferret));
 
+  /** How the story names one above `name`: the line is found by the name, so one above with the very name of the ferret is another one by its id. */
+  const nameAbove = async (lead: string, name: string): Promise<string> => {
+    const own = await ports.nameOf(lead);
+    return own === name ? `${own} (${lead})` : own;
+  };
+
+  /**
+   * A word that was left on the task at `at`, for nobody could hear it: the first of them that can hear is told now. Only a line that says who was told ends
+   * it: while nobody can hear, or a message comes back unread, nothing is written and it is asked again at every look.
+   */
+  const later = async (word: RoadWord, at: number): Promise<'settled' | 'waiting' | { to: string; due: Due }> => {
+    const now: RoadWord = {
+      ...word,
+      key: `${word.key}:later`,
+      since: new Date(at).toISOString(),
+      what: `${word.what}; nobody could hear it before`,
+      startsNobody: true,
+    };
+    const ferret = await ports.hears(word.ferret);
+    const name = await ports.nameOf(ferret);
+    let told: { to: string; due: Due } | undefined;
+    for (const each of [ferret, ...(await ports.above(ferret))]) {
+      const story = storyOf(each === ferret ? name : await nameAbove(each, name), now);
+      if ((await ports.notedAt(now.task, story, now.since)) !== undefined) return 'settled';
+      if (told !== undefined || (await ports.deaf(each, true))) continue;
+      const line = each === word.ferret ? word.line : await word.leadLine(await ports.nameOf(word.ferret));
+      told = { to: each, due: { word: now, line, story } };
+    }
+    return told ?? 'waiting';
+  };
+
   /** Where one word stands: who is to be told now, or what became of it. */
   const next = async (word: RoadWord): Promise<Exclude<RoadEnd, 'left'> | 'nobody' | { to: string; due: Due }> => {
     if (await word.settled()) return 'settled';
-    if ((await ports.notedAt(word.task, leftOf(word), word.since)) !== undefined) return 'settled';
+    const left = await ports.notedAt(word.task, leftOf(word), word.since);
+    if (left !== undefined) return word.saidLater === true ? await later(word, left) : 'settled';
     if (word.forNobody === true) return 'nobody';
     const ferret = await ports.hears(word.ferret);
     const name = await ports.nameOf(ferret);
@@ -160,11 +194,7 @@ export const oneRoad = (ports: RoadPorts): Road['look'] => {
     if (told === 'never' && !passed && !(await deafTo(ferret)))
       return { to: ferret, due: { word, line: await lineFor(ferret), story: storyOf(name, word) } };
     const above = await ports.above(ferret);
-    // The line is found by the name, so one above with the very name of the ferret is another one by its id.
-    const leadStory = async (lead: string): Promise<string> => {
-      const own = await ports.nameOf(lead);
-      return storyOf(own === name ? `${own} (${lead})` : own, word);
-    };
+    const leadStory = async (lead: string): Promise<string> => storyOf(await nameAbove(lead, name), word);
     // ONE of them is told: whoever was told is the one, also when a nearer one runs again since.
     for (const lead of above) {
       const lately = await toldTo(word, lead, await leadStory(lead));
