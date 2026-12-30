@@ -17,6 +17,7 @@
  */
 import type { Statement } from '@ferretry/kernel/worker-db';
 import { REQUEST_ROW_SQL } from '../../../contract/v2/request-rows.ts';
+import { chatOfSql } from '../chats/statements.ts';
 import type { Plan } from '../store/queries.ts';
 
 const OFFERED = '#offered';
@@ -101,12 +102,6 @@ const tabsOf = (body: string): string =>
 export const planShowingRequest = (request: number): Plan => ({
   sql: `SELECT CAST(substr(raise_key, 1, instr(raise_key, '/') - 1) AS INTEGER) AS id FROM raise_keys WHERE raiser = '${SHOWS}' AND ask_id = ?1 LIMIT 50`,
   params: [request],
-});
-
-/** The Requests of a ferret that wait, the newest first. */
-export const planWaitingRequests = (ferret: string): Plan => ({
-  sql: `SELECT id FROM asks WHERE state = 'open' AND (from_ferret = ?1 OR (about_kind = 'ferret' AND about_ref = ?1)) AND ${REQUEST_ROW_SQL} ORDER BY id DESC LIMIT 9`,
-  params: [ferret],
 });
 
 /** One Request an item shows, as the store holds it. */
@@ -416,12 +411,25 @@ export const planSpentOffers: Plan = {
 };
 
 /**
- * Whose a Request is: the ferret that raised it, else the ferret it is about (the rule `requireShownRequests` holds an item to), else the first ferret that waits on it
- * (a Request a program raised for a ferret names no other).
+ * WHOSE A REQUEST IS, the one rule of a ferret's chat, of the items that may show it and of `waiting`: the ferret that raised it, else the ferret it is about, else
+ * the one in whose chat the question about a task stands (a watch), else the first ferret that waits on it (a setting it asked for names no other).
  */
-const BELONGS_TO = `COALESCE(from_ferret, CASE WHEN about_kind = 'ferret' THEN about_ref END, (SELECT json_extract(CASE WHEN json_valid(w.request_json) THEN w.request_json ELSE '{}' END, '$.waiting[0]') FROM ask_requests w WHERE w.ask_id = asks.id))`;
+const BELONGS_TO = `COALESCE(from_ferret, CASE WHEN about_kind = 'ferret' THEN about_ref END, ${chatOfSql('asks.id')}, (SELECT json_extract(CASE WHEN json_valid(w.request_json) THEN w.request_json ELSE '{}' END, '$.waiting[0]') FROM ask_requests w WHERE w.ask_id = asks.id))`;
 /** Whether the ferret `?1` waits on the Request at all (a Request may have several waiting). */
 const WAITS_ON_ME = `EXISTS (SELECT 1 FROM ask_requests w, json_each(CASE WHEN json_valid(w.request_json) THEN w.request_json ELSE '{}' END, '$.waiting') j WHERE w.ask_id = asks.id AND j.value = ?1)`;
+const MINE = `(${BELONGS_TO} = ?1 OR ${WAITS_ON_ME})`;
+
+/** The Requests of a ferret that wait, the newest first. */
+export const planWaitingRequests = (ferret: string): Plan => ({
+  sql: `SELECT id FROM asks WHERE state = 'open' AND ${REQUEST_ROW_SQL} AND ${MINE} ORDER BY id DESC LIMIT 9`,
+  params: [ferret],
+});
+
+/** The ferrets one Request belongs to by the same rule: whose it is, and each that waits on it. */
+export const planFerretsOfRequest = (request: number): Plan => ({
+  sql: `SELECT ${BELONGS_TO} AS ferret FROM asks WHERE id = ?1 UNION SELECT j.value FROM ask_requests w, json_each(CASE WHEN json_valid(w.request_json) THEN w.request_json ELSE '{}' END, '$.waiting') j WHERE w.ask_id = ?1`,
+  params: [request],
+});
 
 /** One Request of a ferret, as the store holds it: what an item shows of one, and the words the list adds (its title and when it was raised). */
 export interface FerretRequestDb extends ShownDb {
@@ -434,7 +442,7 @@ export interface FerretRequestDb extends ShownDb {
 export const planFerretRequests = (ferret: string, limit: number): Plan => ({
   sql: `SELECT q.id, q.state, q.raiser, q.raise_key, q.closed_at, q.close_reason, q.answered_by, q.answer_json, q.title, q.raised_at, q.belongs AS from_ferret,
           coalesce(json_extract(${REQUEST_JSON}, '$.yes'), CASE WHEN json_extract(${REQUEST_JSON}, '$.match.yes') IS NOT NULL THEN json_array(json_extract(${REQUEST_JSON}, '$.match.yes')) END) AS yes
-        FROM (SELECT *, ${BELONGS_TO} AS belongs FROM asks WHERE ${REQUEST_ROW_SQL} AND (${BELONGS_TO} = ?1 OR ${WAITS_ON_ME}) ORDER BY id DESC LIMIT ?2) q
+        FROM (SELECT *, ${BELONGS_TO} AS belongs FROM asks WHERE ${REQUEST_ROW_SQL} AND ${MINE} ORDER BY id DESC LIMIT ?2) q
         LEFT JOIN ask_requests r ON r.ask_id = q.id ORDER BY q.id DESC`,
   params: [ferret, limit],
 });

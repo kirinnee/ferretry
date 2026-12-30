@@ -1190,7 +1190,9 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   copied: the Board's panel, asked with `kind: 'documents'`, draws nothing and tells which there are (`onDocuments`), and only an open item asks. A
   document that is not there has no tab; an item with several tasks shows none by itself. The same document never stands twice, and a ferret's own
   tab that is called "Spec" keeps its words while the real one is named "Spec of F12".
-- **An item shows a Request of its ferret** (`from-request`: its number, or `waiting` for the only one of that ferret that waits). It is drawn by the
+- **An item shows a Request of its ferret** (`from-request`: its number, or `waiting` for the only one of that ferret that waits). Whose it is follows ONE rule, the one the ferret's chat
+  is read by (`planFerretsOfRequest`): the ferret that raised it, else the one it is about, else the one whose chat a question about a task stands in (a watch), and each ferret
+  that waits on it (a setting it asked for, a change of its own that is held). It is drawn by the
   one part every place draws (`RequestHere` of `@ferretry/app`; a kind says in `RequestCard.anywhere` that it may stand
   outside the window, else there is "Open the request": so no password and no code is ever typed on an item). ONE Request and nothing else to
   answer: it stands under "Now" and its own buttons ARE the bottom buttons, once it was in front of the person. SEVERAL, or one beside a document to approve or a question of the item: each has its own tab
@@ -1236,7 +1238,7 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   person's own task) it is about the machine. Every 30 seconds, and once at the start, an open item whose task has another lead by now is moved to that
   ferret (`topics/whose-item.ts`): the same item and version, no second buzz, and nothing written where nothing changed. Stopping the ferret or clearing
   its list leaves such an item open (`isProgramsItem`). **What a watch or a loop asks**
-  is about its TASK and stays so (the gates of a task go by it), and stands in the chat of the ferret that leads the task: the row says so as `chat`
+  is about its TASK and stays so (the gates of a task go by it), and stands in the chat of the ferret that leads the task from the moment it is raised (a watch that waits for a yes is a Request there): the row says so as `chat`
   (`chats/statements.ts`: two lines of the key ledger, no column; an older program reads none of them). `chat` is for seeing alone and gives no right. A
   notice, which only tells, stands in no chat by this, and such a question does not keep a ferret that died from being started again.
 - **A step that only sends the owner to another approval is given back.** "Approve the plan on your agenda, then tick this" or "Go and approve ^A12"
