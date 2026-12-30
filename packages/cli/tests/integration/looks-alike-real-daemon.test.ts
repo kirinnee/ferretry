@@ -176,7 +176,9 @@ describe('an item on the topic of another ferret of the project', () => {
     const there = await file('there.yaml', asks(`topic: ${shop}`));
     const id = idIn(await ran('fx-birch', 'agenda', 'add', '--file', there), 'A');
     const others = await file('others.yaml', asks(`topic: ${shop}`).replace('Which awning', 'What lamp'));
-    expect(await refused('fx-cedar', 'agenda', 'add', '--file', others)).toContain('neither the owner nor the lead');
+    const elsewhere = await refused('fx-cedar', 'agenda', 'add', '--file', others);
+    expect(elsewhere).toContain(`#${shop} is no topic of a ferret of your project`);
+    expect(elsewhere).toContain('`newTopic: "<its title>"` instead of `topic:`');
 
     // The lead's lists say whose it is, and its page that it has nothing to do.
     expect(await ran('fx-amber', 'topic', 'items', shop)).toMatch(
