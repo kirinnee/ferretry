@@ -275,20 +275,7 @@ describe('a long form answered in the page, from the press to read', () => {
     const title = 'Plan the work garden';
     await setBusy(true);
     await sleep(3_500);
-    // The first send after the ferret turns busy may still be typed at once; from the second on it stays queued.
-    const token = await world.daemon.adminToken();
-    const sendId = crypto.randomUUID();
-    await fetch(`${world.daemon.url}/v1/ferrets/${TALK_FERRET}/send`, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${token}`,
-        'content-type': 'application/json',
-        'x-ferretry-client': 'cli',
-        'x-fy-request-id': sendId,
-      },
-      body: JSON.stringify({ message: 'Go on with the garden.', sendId }),
-    });
-    await sleep(2_500);
+    // Nothing is sent first: the stand-in cannot end a turn, so a second queued message would wait for ever behind the first.
     const id = await raiseForm(title, 'Sprinkler hose', 'The sprinkler wants a longer hose for the back lawn.');
     await pressForm(id);
     await toChat();
@@ -301,6 +288,8 @@ describe('a long form answered in the page, from the press to read', () => {
     console.log(`TYPED while at work: ${JSON.stringify((await typedLines()).map(line => line.slice(0, 110)))}`);
     await pictures('long-press-queued');
     await setBusy(false);
+    await sleep(6_000);
+    console.log(`QUEUED FILES after the turn ended: ${JSON.stringify(await queuedFiles())}`);
     await page
       .waitForFunction(
         () =>
