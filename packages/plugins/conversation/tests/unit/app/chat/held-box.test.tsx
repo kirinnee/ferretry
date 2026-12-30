@@ -23,12 +23,12 @@ const waiting = (sendId: string, over: Partial<LedgerSendRecord> = {}): LedgerSe
 
 /** A machine whose ferret has `box` in its message box, and the chat's rows for these messages. */
 const world = async (records: readonly LedgerSendRecord[], box: { text?: string }, answer = 'submitted') => {
-  const calls: { route: string; body?: unknown }[] = [];
+  const calls: { route: string; body?: unknown; quiet?: true }[] = [];
   let refreshed = 0;
   const gate: { wait?: Promise<void>; refuse?: string } = {};
   const client = {
-    call: async (route: string, options: { body?: unknown }) => {
-      calls.push({ route, ...(options.body === undefined ? {} : { body: options.body }) });
+    call: async (route: string, { params: _, ...options }: { params: unknown; body?: unknown; quiet?: true }) => {
+      calls.push({ route, ...options });
       if (route.startsWith('GET')) return box.text === undefined ? {} : { text: box.text };
       await gate.wait;
       if (gate.refuse !== undefined) throw new Error(gate.refuse);
@@ -112,11 +112,23 @@ describe('a message that waits because the ferret’s box holds text', () => {
     });
     expect(w.panels()).toHaveLength(1);
     delete box.text;
-    await runAsync(async () => {
-      for (const tick of ticks) tick();
-    });
+    const beat = async () =>
+      await runAsync(async () => {
+        for (const tick of ticks) tick();
+      });
+    // A page nobody sees asks nothing.
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    try {
+      await beat();
+    } finally {
+      Reflect.deleteProperty(document, 'hidden');
+    }
+    expect(w.panels()).toHaveLength(1);
+    await beat();
     expect(w.panels()).toHaveLength(0);
-    expect(w.acts()).toEqual([]);
+    // Nobody pressed anything: each read is one that never opens the passkey window.
+    const read = { route: 'GET /v1/ferrets/:ferretId/box', quiet: true };
+    expect(w.calls).toEqual([read, read] as never);
   });
 
   test('a press that did not take, and one the machine refused, say so and leave both buttons', async () => {
