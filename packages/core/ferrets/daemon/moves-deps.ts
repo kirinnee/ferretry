@@ -98,6 +98,7 @@ export function movesDeps(ctx: DaemonContext<typeof manifest>, own: MovesOwn): M
     procTaskChildren: async (pid, task) => await hostFacts.procTaskChildren(pid, task),
     procFds: async pid => await hostFacts.procFds(pid),
     procFdLink: async (pid, fd) => await hostFacts.procFdLink(pid, fd),
+    procHasVariable: async (pid, name) => await hostFacts.procHasVariable(pid, name),
     // The kernel offers no read of where a process is working, so a pane's cwd is not answered.
     procWorkingDirectory: async () => {
       throw unavailable('Reading where a process is working');

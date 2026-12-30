@@ -7,7 +7,7 @@ export default {
   register: f => {
     const { uses, files, late } = f;
     const credentials = built(late.credentials, 'credentials service');
-    registerNotices(
+    const { movesHeldByJobs } = registerNotices(
       f.daemon,
       loginNoticeReader({
         list: () => credentials.list(),
@@ -16,6 +16,6 @@ export default {
         ferrets: () => uses.ferrets.current(),
       }),
     );
-    return undefined;
+    return { port: { movesHeldByJobs } };
   },
 } satisfies LoginsFeature;

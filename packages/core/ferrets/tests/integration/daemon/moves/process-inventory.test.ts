@@ -213,6 +213,8 @@ class FakeProc implements ProcessHostFacts {
   readonly files = new Map<string, string>();
   readonly directories = new Map<number, string>();
   readonly links = new Map<string, string>();
+  /** The names of the variables a process was started with; a process with no entry shows none. */
+  readonly variables = new Map<number, readonly string[]>();
 
   constructor(platform = 'linux') {
     this.platform = platform;
@@ -261,6 +263,11 @@ class FakeProc implements ProcessHostFacts {
     const link = this.links.get(`${String(pid)}/${fd}`);
     if (link === undefined) throw new Error('ENOENT');
     return link;
+  }
+
+  async procHasVariable(pid: number, name: string): Promise<boolean | undefined> {
+    if (pid === 0) throw new Error('EIO');
+    return this.variables.get(pid)?.includes(name);
   }
 
   async procWorkingDirectory(pid: number): Promise<string> {
@@ -411,6 +418,18 @@ describe('KernelProcessProbe, reading one subtree from procfs', () => {
     should(await probeOver(fakeProc()).descendants(999)).be.undefined();
     should(await probeOver(noBootTime).descendants(100)).be.undefined();
     should(await probeOver(badBootTime).descendants(100)).be.undefined();
+  });
+
+  it('should say whether a process was started with a variable, and nothing where that cannot be read', async () => {
+    const host = new FakeProc();
+    host.variables.set(200, ['MARK']);
+    const probe = probeOver(host);
+    should(await probe.hasVariable(200, 'MARK')).equal(true);
+    should(await probe.hasVariable(200, 'OTHER')).equal(false);
+    // A process that shows none, a read that fails, and a host without procfs.
+    should(await probe.hasVariable(201, 'MARK')).be.undefined();
+    should(await probe.hasVariable(0, 'MARK')).be.undefined();
+    should(await probeOver(host, undefined, { procfs: false }).hasVariable(200, 'MARK')).be.undefined();
   });
 
   it('should let one table answer every ask inside its time-to-live, and never hold a failed read', async () => {

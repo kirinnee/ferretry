@@ -164,6 +164,12 @@ export interface LoginsApi {
    * that is not here, or whose read fails, keeps its last known number. Absent: a build without it, and the numbers stay as they were.
    */
   observeForMove?(ids: readonly string[]): Promise<void>;
+  /**
+   * Handed over once, by the plugin that moves ferrets (Warden): how to ask it whether the owner's settings keep background jobs in the way of
+   * an automatic move. The one quiet line about those moves then says so too (`docs/auto-moves.md`). Logins cannot see that plugin, so it
+   * asks nobody itself; with no answer, or one that fails, nothing is said of jobs.
+   */
+  movesHeldByJobs?(ask: () => Promise<boolean>): void;
   /** The login's rate-limit windows and provider quota, as last read. Never reads on an idle timer. */
   quota(id: z.output<typeof LoginIdSchema>): Promise<LoginUsage | undefined>;
   /** The provider presets this machine offers (`endpoints/*.yaml` and the built-in catalogue). */

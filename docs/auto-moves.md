@@ -24,6 +24,10 @@ allowAutoMove: false # this login is kept out; omitted or true: allowed, the def
 - **It is said once on a computer**, by one quiet notice that names the logins nobody ever set and the way to the switch, when two logins of one tool are allowed and nobody ever set one of
   them (`daemon/lib/notices/moves-allowed.ts` in Logins): a login that must stay apart, for example one of a company, is to be easy to take out. Until this was the
   default, switching a login off took the key out of its file, so a login that was switched off then is allowed now and stands among the named ones.
+- **The same line says when background jobs still hold a move**, where `warden.yaml` itself holds `forceStopBackground: false` and moving is on, and names
+  the box that changes it. The app of version 4 wrote the whole section when one key of it was changed, so that "no" can stand there with nobody having chosen it;
+  it is never turned for the owner. Every login answered for, or the line said before: it comes once with this alone. Logins asks the Warden for the yes or
+  no (`movesHeldByJobs` in its port); an answer that cannot be had says nothing.
 - It is a plain key: edits change only that key and keep comments. In the app it is the **Allow automatic moves**
   switch on the login's page (the Sign-ins tab), which goes through the same reviewed change as every other edit of a login
   (`login.auto-move`), with the passkey step-up a login edit already asks off the machine. `fy config` writes it the same

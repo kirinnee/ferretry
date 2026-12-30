@@ -30,6 +30,8 @@ async function tree() {
   await symlink('/work/project', `${proc}/42/cwd`);
   await mkdir(`${proc}/43`, { recursive: true });
   await symlink('/work/gone (deleted)', `${proc}/43/cwd`);
+  await writeFile(`${proc}/42/environ`, 'HOME=/home/user\0MARK=\0NOTE=NAMED=1\0');
+  await writeFile(`${proc}/43/environ`, '');
   await mkdir(`${sys}/fs/cgroup/user.slice`, { recursive: true });
   await writeFile(`${sys}/fs/cgroup/user.slice/cpu.weight`, '100\n');
   await mkdir(`${sys}/block/sda/sda1`, { recursive: true });
@@ -104,6 +106,7 @@ describe('TT nodeHostFacts on a fixture tree', () => {
         () => facts.procFdReach(value, '0'),
         () => facts.procExecutable(value),
         () => facts.procWorkingDirectory(value),
+        () => facts.procHasVariable(value, 'HOME'),
       ])
         await expect(read()).rejects.toBeInstanceOf(RangeError);
     }
@@ -132,6 +135,33 @@ describe('TT nodeHostFacts on a fixture tree', () => {
     const facts = await tree();
     expect(await facts.procWorkingDirectory(43)).toBeUndefined();
     expect(await facts.procWorkingDirectory(44)).toBeUndefined();
+  });
+
+  test('a variable a process was started with: yes or no by its whole name, and no answer where none can be read', async () => {
+    const facts = await tree();
+    for (const [name, there] of [
+      ['HOME', true],
+      ['MARK', true],
+      ['NOTE', true],
+      ['NAMED', false],
+      ['HOM', false],
+      ['home', false],
+    ] as const)
+      expect([name, await facts.procHasVariable(42, name)]).toEqual([name, there]);
+    // Nothing written there, no such process, and a host without /proc.
+    expect(await facts.procHasVariable(43, 'HOME')).toBeUndefined();
+    expect(await facts.procHasVariable(44, 'HOME')).toBeUndefined();
+    expect(await nodeHostFacts({ platform: 'darwin' }).procHasVariable(process.pid, 'HOME')).toBeUndefined();
+    for (const name of ['', 'A=B', 'A\0B', '1A', null])
+      await expect(facts.procHasVariable(42, name as string)).rejects.toBeInstanceOf(RangeError);
+  });
+
+  test('a variable: a failure that is not "no answer" is rethrown, not swallowed', async () => {
+    const root = await mkdtemp(`${tmpdir()}/fy-facts-`);
+    roots.push(root);
+    await mkdir(`${root}/proc/45/environ`, { recursive: true });
+    const facts = nodeHostFacts({ proc: `${root}/proc`, sys: `${root}/sys` });
+    await expect(facts.procHasVariable(45, 'HOME')).rejects.toMatchObject({ code: 'EISDIR' });
   });
 
   test('the working folder: a failure that is not "no answer" is rethrown, not swallowed', async () => {
