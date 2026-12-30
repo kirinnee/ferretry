@@ -6,6 +6,7 @@ import {
   type RaiseMeta,
 } from '../../../contract/v2/index.ts';
 import { KeyedQueue } from '../keyed-queue.ts';
+import type { Told } from '../service.ts';
 import * as agendaWrites from './agenda-writes.ts';
 import * as answers from './answers.ts';
 import { type Rest, type TopicsContext, type TopicsServiceDeps, topicsOff } from './context.ts';
@@ -139,8 +140,8 @@ export class TopicsService {
   }
 
   /** One more line of the owner on an item they answered (`AsksService.addWords`). */
-  async addWords(...args: Parameters<TopicsContext['deps']['asks']['addWords']>): Promise<void> {
-    await this.#ctx.deps.asks.addWords(...args);
+  async addWords(...args: Parameters<TopicsContext['deps']['asks']['addWords']>): Promise<Told> {
+    return await this.#ctx.deps.asks.addWords(...args);
   }
 
   readTopic(...args: Rest<typeof reads.readTopic>) {

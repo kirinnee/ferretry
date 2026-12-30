@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { type AnswerId, type AnswerInput, AskRefusedError } from '../../contract/v2/index.ts';
 
 /**
@@ -10,8 +9,6 @@ import { type AnswerId, type AnswerInput, AskRefusedError } from '../../contract
  * writes the agenda. While it is out EVERY reply to the agenda is refused (no retry joins or replaces it): it ends answered, with
  * its own reply, or open again, and a client reads the agenda to learn which.
  */
-export const agendaAnswerId = (agenda: string, round: number): AnswerId =>
-  `an_${createHash('sha256').update(`agenda\u0000${agenda}\u0000${round}`).digest('hex').slice(0, 24)}` as AnswerId;
 
 /** The attempt a round is applying (see above): its id, its giver, its time, the request it came under, its words and the etag read. */
 export interface PendingAnswer {

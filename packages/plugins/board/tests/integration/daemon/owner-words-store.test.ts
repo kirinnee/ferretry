@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { compareDumps, ownersWords, ownersWordsKept, say } from '../../support/owner-words/compare.ts';
-import { type Dump, type TableDump, dumpDatabase } from '../../support/owner-words/dump.ts';
+import { type Dump, type TableDump, dumpDatabase, dumpFrom } from '../../support/owner-words/dump.ts';
 import { type OwnerWordsWorld, ownerWordsWorld } from '../../support/owner-words/store.ts';
 
 let world: OwnerWordsWorld;
@@ -128,6 +128,35 @@ describe('the made-up store', () => {
       expect(say(dump, after)).toContain('table asks.later_table is new (it holds 1 rows)');
     } finally {
       await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test('a table that cannot be read stops the dump, by name; a derived one stays in it, marked', () => {
+    const real = new Database(world.asks.rig.path, { readonly: true });
+    // A connection that fails to read one table, as a copy of the file cut short does.
+    const failing = (table: string) =>
+      ({
+        query: (sql: string) =>
+          sql.includes(`FROM "${table}"`)
+            ? {
+                all: () => {
+                  throw new Error('database disk image is malformed');
+                },
+              }
+            : real.query(sql),
+      }) as never;
+    try {
+      expect(() => dumpFrom(failing('ask_tabs'))).toThrow(
+        'the table ask_tabs could not be read: database disk image is malformed',
+      );
+      // A derived table (the full-text index) keeps its place in the dump, marked.
+      const dumped = dumpFrom(failing('asks_fts_data'));
+      expect(dumped.asks_fts_data?.derived).toBe(true);
+      expect(dumped.asks_fts_data?.unreadable).toBe('database disk image is malformed');
+      expect(dumped.asks_fts_data?.rows).toEqual({});
+      expect(Object.keys(dumped.ask_tabs?.rows ?? {}).length).toBeGreaterThan(0);
+    } finally {
+      real.close();
     }
   });
 

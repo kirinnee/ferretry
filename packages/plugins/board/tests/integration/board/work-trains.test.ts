@@ -97,12 +97,12 @@ describe('the work trains read on board.sqlite', () => {
     should(report.trains[0]?.tasks).have.length(13);
   });
 
-  it('orders by what a merge frees: a build-after the rules build rides after, a release-after holds', async () => {
-    const built = await trainsOf([
-      ready('F1', 1, { dependsOn: [waitOn('F2', 'build-after')] }),
-      withSpec(ready('F2', 2), '# Make spec\n\n## Built check\n\nmerged green\n'),
-    ]);
-    should(prsOn(built)).eql([['o/r#2', 'o/r#1']]);
+  it('orders by what a merge frees: a build-after rides after a task whose lead said done, and holds for any other; a release-after holds', async () => {
+    const after = ready('F1', 1, { dependsOn: [waitOn('F2', 'build-after')] });
+    const before = ready('F2', 2);
+    const said = { ...before, work: { ...before.work, doneSignalledAt: '2026-11-06T09:00:00.000Z' } } as Task;
+    should(prsOn(await trainsOf([after, before]))).eql([['o/r#2']]);
+    should(prsOn(await trainsOf([after, said]))).eql([['o/r#2', 'o/r#1']]);
     const released = await trainsOf([ready('F1', 1, { dependsOn: [waitOn('F2', 'release-after')] }), ready('F2', 2)]);
     should(prsOn(released)).eql([['o/r#2']]);
     should(released.held.map(held => held.why.kind)).eql(['waits']);

@@ -71,6 +71,8 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
     clock: Date.parse('2026-12-24T12:00:00.000Z'),
     cases: [] as readonly Task[],
     skipped: false,
+    runs: false,
+    runsFails: false,
     tail: [person('show the time first'), edit('src/card.ts')] as readonly TranscriptEvent[],
     pointsAt: false,
     changed: [] as readonly string[],
@@ -102,6 +104,10 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
       return now.task === undefined ? [] : now.cases.length > 0 ? now.cases : [now.task];
     },
     skipped: async () => now.skipped,
+    runs: async () => {
+      if (now.runsFails) throw new Error('the ferret cannot be read');
+      return now.runs;
+    },
     tail: async () => now.tail,
     pointsAt: async () => now.pointsAt,
     leads: async () => now.task,
@@ -349,16 +355,20 @@ describe('a ferret that has stopped cannot be sent back: the owner has it, once'
   });
 });
 
-describe('after two messages the owner has it', () => {
-  test('one item, and none while one stands or was answered', async () => {
-    const w = world({ stage: 'triage' }, { history: told('before', 2) });
-    await w.service.turnEnded('f1');
-    expect(w.heard).toEqual({ ...QUIET, raised: [builtFirstEntry(ID, 'before')] });
+describe('after two messages the Board says no more', () => {
+  test('a lead that runs is told twice and then left alone: no item for the owner, whether one stands or not', async () => {
+    for (const item of ['none', 'open', 'answered'] as const) {
+      const w = world({ stage: 'triage' }, { history: told('before', 2) });
+      w.now.item = item;
+      expect(await w.service.turnEnded('f1')).toBe(true);
+      expect(w.heard).toEqual(QUIET);
+    }
+  });
 
-    const answered = world({ stage: 'triage' }, { history: told('before', 2) });
-    answered.now.item = 'answered';
-    await answered.service.turnEnded('f1');
-    expect(answered.heard).toEqual(QUIET);
+  test('the third turn that changes files is not told again either, and raises nothing', async () => {
+    const w = world(PLANNED, { history: told('work', 2) });
+    await w.service.turnEnded('f1');
+    expect(w.heard).toEqual(QUIET);
   });
 
   test('at work where no review can run there is one thing to know, once', async () => {
@@ -463,6 +473,37 @@ describe('an item whose task moved on closes itself', () => {
     w.now.started = started;
     await w.service.tidy();
     expect(w.heard.closed).toEqual(closes ? [entry] : []);
+  });
+
+  test('an item still open from before closes with a word once its lead runs, and a lead that has stopped keeps it', async () => {
+    for (const [runs, closes] of [
+      [true, true],
+      [false, false],
+    ] as const) {
+      const w = world({ stage: 'triage' });
+      w.now.open = [BEFORE];
+      w.now.runs = runs;
+      await w.service.tidy();
+      expect(w.heard.closed).toEqual(closes ? [BEFORE] : []);
+    }
+  });
+
+  test('the same for work with no round: while its lead runs the item is closed', async () => {
+    const w = world(PLANNED);
+    w.now.open = [WORK];
+    w.now.started = false;
+    w.now.runs = true;
+    await w.service.tidy();
+    expect(w.heard.closed).toEqual([WORK]);
+  });
+
+  test('a lead that cannot be asked whether it runs keeps the item', async () => {
+    const w = world({ stage: 'triage' });
+    w.now.open = [BEFORE];
+    w.now.runs = true;
+    w.now.runsFails = true;
+    await w.service.tidy();
+    expect(w.heard.closed).toEqual([]);
   });
 
   test('a failure is a warning, never a throw', async () => {

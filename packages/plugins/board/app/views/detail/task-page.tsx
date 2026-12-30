@@ -58,6 +58,7 @@ import {
 import { FromDiscovery, NextTasks, WhatItChanges } from './from-discovery.tsx';
 import { Situation } from './situation.tsx';
 import { TaskBringBack } from './task-bring-back.tsx';
+import { CameWith, type ShowItself, WentInto } from './task-joined.tsx';
 import { TaskStart } from './task-start.tsx';
 import { Facts, SpecVersions, TriageSection } from './work-sections.tsx';
 
@@ -74,12 +75,16 @@ function TaskHead({
   machine,
   task,
   names,
+  now,
+  onItself,
   onNavigate,
 }: {
   readonly store: BoardDetailProps['store'];
   readonly machine: BoardDetailProps['machine']['connection'];
   readonly task: TaskView;
   readonly names: BoardDetailProps['names'];
+  readonly now: number;
+  readonly onItself: ShowItself;
   readonly onNavigate: BoardDetailProps['onNavigate'];
 }): ReactNode {
   const { daemonId } = machine;
@@ -197,9 +202,13 @@ function TaskHead({
       )}
       {task.dropped === null ? null : (
         <>
-          <div className="fy-board-detail__quiet" data-state="dropped">
-            Dropped: {taskProse(task.dropped.reason)}
-          </div>
+          {task.joinedInto === undefined ? (
+            <div className="fy-board-detail__quiet" data-state="dropped">
+              Dropped: {taskProse(task.dropped.reason)}
+            </div>
+          ) : (
+            <WentInto now={now} onItself={onItself} task={task} />
+          )}
           <TaskBringBack key={task.id} machine={machine} store={store} task={task} />
         </>
       )}
@@ -223,7 +232,8 @@ export function TaskPage({
   tab: beside = false,
   openOn,
   onOpenedOn,
-}: BoardDetailProps & { readonly task: TaskView }): ReactNode {
+  onItself,
+}: BoardDetailProps & { readonly task: TaskView; readonly onItself: ShowItself }): ReactNode {
   const names = useMemo(() => taskFerretNamer(task, liveNames), [task, liveNames]);
   const { daemonId } = machine.connection;
   const repoOrder =
@@ -297,6 +307,7 @@ export function TaskPage({
     progress.length > 0 ||
     (written(task.howToTest) && texts.result === null) ||
     written(task.brief) ||
+    task.joinedFrom !== undefined ||
     task.terms.length > 0;
   const first = (): TaskTabKey =>
     firstTab(
@@ -333,6 +344,7 @@ export function TaskPage({
             <Prose docKey={`task:${task.id}:brief`} terms={task.terms} text={task.brief} />
           </DetailSection>
         ) : null}
+        <CameWith machine={machine.connection} now={now} onItself={onItself} store={store} task={task} />
         {shellDaemon === undefined ? null : (
           // Other plugins' sections of a Work task (Loops: its review rounds and its watch) fill this slot and are handed the
           // task id only; the board's own `card-progress` panel is already the status above, so it is not drawn twice.
@@ -446,7 +458,15 @@ export function TaskPage({
 
   return (
     <div className="fy-board-detail__content">
-      <TaskHead machine={machine.connection} names={names} onNavigate={onNavigate} store={store} task={task} />
+      <TaskHead
+        machine={machine.connection}
+        names={names}
+        now={now}
+        onItself={onItself}
+        onNavigate={onNavigate}
+        store={store}
+        task={task}
+      />
       <div className="fy-board-detail__top">
         {asks.open.length === 0 ? null : (
           <div data-section="asks">

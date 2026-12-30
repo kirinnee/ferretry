@@ -171,7 +171,7 @@ describe('a new item while topics are off', () => {
     );
   });
 
-  test('a ferret\u2019s second item of the same words is refused with the first, unless it says why it is another; another ferret\u2019s is not', async () => {
+  test('a ferret\u2019s second item of the same words is refused with the first, unless it says why it is another; so is another ferret\u2019s', async () => {
     // These routes are made without the near check: the service is asked as the daemon's own routes ask it.
     const make = (by: string, over: object = {}) =>
       r.topics.createItem('asks', { item: item(), ...over } as never, { requestId: rid(), by }, { near: true });
@@ -180,7 +180,8 @@ describe('a new item while topics are off', () => {
     const made = (first as PromiseFulfilledResult<Made>).value;
     expect(String((second as PromiseRejectedResult).reason)).toContain(`This looks like ^${made.id}`);
     expect((await make(LEAD, { newItem: { reason: 'the other shed' } })).id).not.toBe(made.id);
-    expect((await make('f-other')).id).not.toBe(made.id);
+    await expect(make('f-other')).rejects.toThrow(`fy send ${LEAD} `);
+    expect((await make('f-other', { newItem: { reason: 'the shed of the neighbour' } })).id).not.toBe(made.id);
     await expect(
       r.topics.createAgenda('asks', { agenda: plain(), urgency: 1 } as never, { requestId: rid(), by: LEAD }),
     ).resolves.toBeDefined();

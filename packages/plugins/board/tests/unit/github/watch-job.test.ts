@@ -59,8 +59,8 @@ const rig = (options: RigOptions = {}) => {
   const hold: { until?: Promise<void> } = {};
   const warnings: string[] = [];
   const sent: { ferret: string; message: string }[] = [];
-  const starts: (boolean | undefined)[] = [];
   const withheld: string[] = [];
+  const news: string[][] = [];
   const projects = { projects: async () => [{ id: PROJECT, name: 'Ferretry', path: '/p' }] as never };
   const copies = {
     repositoryOf: async (path: string) => (path === '/p' ? REPO : null),
@@ -71,9 +71,8 @@ const rig = (options: RigOptions = {}) => {
   const watch = githubWatchJob({
     alerts: {
       mode: async () => options.mode,
-      send: async (ferret, message, about) => {
+      send: async (ferret, message) => {
         sent.push({ ferret, message });
-        starts.push(about?.start);
       },
       remind: async (ferret, message) => {
         sent.push({ ferret, message });
@@ -91,6 +90,7 @@ const rig = (options: RigOptions = {}) => {
       note: async () => undefined,
       machineId: () => 'm',
     },
+    news: async (task, key, line) => void news.push([task.id, key, line]),
     roster: async () => options.roster ?? { held: new Set(), sessions: new Map() },
     helpers: NO_HELPERS,
     refiler: {
@@ -144,8 +144,8 @@ const rig = (options: RigOptions = {}) => {
     nextSleep,
     warnings,
     sent,
-    starts,
     withheld,
+    news,
   };
 };
 
@@ -313,7 +313,7 @@ describe('the GitHub watch job: where an alert goes', () => {
     should(subject.sent.map(each => each.ferret)).deepEqual(['lead']);
   });
 
-  it('should start no ferret that has ended only to say that its task stays at work after a merge', async () => {
+  it('should send nobody a message for a merge: it is a line for the lead', async () => {
     const plan = workSpecOf({ version: 1, markdown: '## Built check\n\n- run: the suite\n' });
     const atWork = {
       ...closedUnmerged(),
@@ -324,8 +324,10 @@ describe('the GitHub watch job: where an alert goes', () => {
 
     await subject.watch.watcher.tick();
 
-    should(subject.sent.map(each => each.message)).match([/^&F1: Merged with green checks\./u]);
-    should(subject.starts).deepEqual([false]);
+    should(subject.sent).be.empty();
+    should(subject.news).deepEqual([
+      ['F1', 'merged', '&F1 merged (next: run the check its plan names, then fy task stage F1 built).'],
+    ]);
   });
 
   it('should hold the alert back from an interactive ferret, and warn when the board cannot show it', async () => {

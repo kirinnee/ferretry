@@ -1639,6 +1639,11 @@ flag	task loop --said
 flag	task loop --session
 flag	task loop --why
 flag	task mode --ferret
+flag	task merge --into
+flag	task merge --json
+flag	task merge --session
+flag	task merge --undo
+flag	task merge --why
 flag	task new --approval
 flag	task new --ask
 flag	task new --ask-source
@@ -1693,6 +1698,7 @@ flag	task reparent --none
 flag	task reparent --parent
 flag	task reparent --reason
 flag	task reparent --session
+flag	task show --itself
 flag	task show --json
 flag	task show --session
 flag	task show --yaml
@@ -2598,6 +2604,8 @@ route	POST /v1/board/tasks/:taskId/design/missing
 route	POST /v1/board/tasks/:taskId/design/read
 route	POST /v1/board/tasks/:taskId/design/withdraw
 route	POST /v1/board/tasks/:taskId/hold
+route	POST /v1/board/tasks/:taskId/merge
+route	POST /v1/board/tasks/:taskId/merge/undo
 route	POST /v1/board/tasks/:taskId/spec/approve
 route	POST /v1/board/tasks/:taskId/stage
 route	POST /v1/board/tasks/:taskId/start
@@ -3517,6 +3525,7 @@ verb	task file
 verb	task focus
 verb	task link
 verb	task loop
+verb	task merge
 verb	task merge-gate
 verb	task mode
 verb	task new

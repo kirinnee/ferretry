@@ -3,6 +3,8 @@ import type { AgendaFormField } from '../snapshot/agenda.ts';
 import { isOwner } from './authority.ts';
 import { COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import type { AnswerInput } from './input.ts';
+import { askedLines, fencedWords, lineOf } from './reply-part.ts';
+import type { ReplyItem } from './reply-item.ts';
 
 /**
  * What a ferret is told when its ask is acted on: one short message, typed into its terminal once (the send id is the
@@ -33,17 +35,56 @@ export function deliveryText(
   steps?: StepsNote,
   /** The label of the picked option as the owner saw it, when the item holds one: said as `label (id)`; the answer itself keeps the id. */
   choiceLabel?: string,
+  /**
+   * The item as the person READ it: its question and ALL its choices, the pressed one marked, said after a blank line (`reply-part.ts`). Without it
+   * the text is letter for letter what it always was. The title is one line either way: a ferret's words never start a line of ours.
+   */
+  item?: ReplyItem,
+): string {
+  // What a ferret wrote (the title, the label of the pick) is ONE line and never nothing; the person's words stand whole, behind a marker when their
+  // own lines could be taken for ours.
+  const text = told(
+    ref,
+    lineOf(title),
+    answer,
+    by,
+    fields,
+    steps,
+    choiceLabel === undefined ? undefined : lineOf(choiceLabel),
+  );
+  if (item === undefined) return text;
+  const valuesOfField = (id: string): readonly string[] => {
+    // A field may be named like an Object property (`constructor`): only the form's own values count.
+    const value = answer.values !== undefined && Object.hasOwn(answer.values, id) ? answer.values[id] : undefined;
+    return value === undefined ? [] : typeof value === 'string' ? [value] : [...value];
+  };
+  // A permission is pressed as Approve or Reject (its effect), a choice by its id; a form's pick belongs to ITS field alone (two fields may share a label).
+  const pressed = [...(answer.choice === undefined ? [] : [answer.choice]), answer.effect];
+  const added = askedLines(item, question =>
+    question.id === undefined ? [...pressed, ...Object.values(answer.values ?? {}).flat()] : valuesOfField(question.id),
+  );
+  return added.length === 0 ? text : [text, '', ...added].join('\n');
+}
+
+function told(
+  ref: string,
+  title: string,
+  answer: AnswerInput,
+  by: string,
+  fields?: readonly AgendaFormField[],
+  steps?: StepsNote,
+  choiceLabel?: string,
 ): string {
   const who = isOwner(by) ? 'The owner' : `Your lead ${by}`;
   // One send, two parts: what a form (a to-do is one) says, then the words beside it, last and marked, so neither is read as the other.
   const beside = answer.effect === 'done' && (answer.values !== undefined || steps !== undefined);
   const untouched = (answer.fromBefore ?? []).map(id => {
     const field = fields?.find(each => each.id === id);
-    return field === undefined ? id : formFieldName(field);
+    return field === undefined ? lineOf(id) : lineOf(formFieldName(field));
   });
   const last = [
     ...(untouched.length === 0 ? [] : [`From an earlier round, not touched now: ${untouched.join(', ')}`]),
-    ...(beside && answer.text !== undefined ? [`${IN_THE_BOX}${answer.text}`] : []),
+    ...(beside && answer.text !== undefined ? [fencedWords(answer.text, IN_THE_BOX)] : []),
     ...(answer.effect === 'clarify' && fields !== undefined && steps === undefined ? [FORM_NOT_FILLED_IN] : []),
   ]
     .map(line => `\n${line}`)
@@ -53,16 +94,21 @@ export function deliveryText(
       ? `${choiceLabel} (${answer.choice})`
       : answer.choice,
     answer.effect === 'choose' && answer.choice === COMMIT_PRESS ? COMMIT_ORDER : undefined,
-    beside ? undefined : answer.text,
+    beside || answer.text === undefined ? undefined : fencedWords(answer.text),
     // a to-do is told by its steps (done / still open), so neither the form words nor the `steps` pick are said twice
     ...(fields !== undefined && answer.values !== undefined && steps === undefined
       ? [
           formWords(
-            fields,
+            // A field's name and the label of an option are a ferret's: ONE line each (a name may hold U+2028 or U+2029), so none of them starts a line of its own.
+            fields.map(field => ({ ...field, name: lineOf(formFieldName(field)) })),
             // A blank single value is a field left empty (the daemon accepts it as that), so it is no answer here.
             Object.entries(answer.values)
               .filter(([, picked]) => typeof picked !== 'string' || picked.trim() !== '')
-              .map(([id, picked]) => ({ id, picked: typeof picked === 'string' ? picked : [...picked] })),
+              .map(([id, picked]) => {
+                const ferrets = fields.find(field => field.id === id)?.type !== 'text';
+                const one = (value: string): string => (ferrets ? lineOf(value) : value);
+                return { id, picked: typeof picked === 'string' ? one(picked) : picked.map(one) };
+              }),
           ),
         ]
       : Object.entries(answer.values ?? {})
@@ -80,7 +126,7 @@ export function deliveryText(
       : answer.effect === 'done' && steps !== undefined && steps.open.length > 0
         ? 'sent, not everything is done'
         : answer.effect;
-  const words = (list: readonly string[]): string => list.map(each => `«${each}»`).join(', ');
+  const words = (list: readonly string[]): string => list.map(each => `«${lineOf(each)}»`).join(', ');
   const ticks =
     steps === undefined
       ? ''

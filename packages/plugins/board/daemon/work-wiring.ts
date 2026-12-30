@@ -67,6 +67,8 @@ export interface WorkDispatchNeeds {
     key: string,
     about?: { readonly task: TaskId; readonly start: boolean },
   ) => Promise<void>;
+  /** A line for the lead of a task the Board started nobody on. */
+  readonly waits?: (task: Task, why: string) => Promise<void>;
   /** The hand-over of a unit's next step to its agent: one durable send straight to that helper, read back from the Mailbox's ledger. Absent: it waits. */
   readonly handOver?: HandOver;
   /** Who takes the orders for work no single ferret holds (Loops, through Board's `board.work-dispatch` hook), asked afresh each time. */
@@ -191,7 +193,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
               case 'no-folder':
                 return (await folderOfTask(task)) !== undefined;
               case 'no-authority':
-                return startAuthorityRefusal(task) === undefined;
+                return (await startAuthorityRefusal(task, async id => await needs.store.get(id))) === undefined;
               case 'start-refused':
                 return false;
             }
@@ -248,6 +250,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     },
     ...(dispatch.handOver === undefined ? {} : { handOver: dispatch.handOver }),
     told: dispatch.tell,
+    ...(dispatch.waits === undefined ? {} : { waits: dispatch.waits }),
     focus: dispatch.focus,
     // ONE observation of a carrier, for a hand-over and a release alike: the task and EVERY page of what the ferret holds are read at one stable
     // board revision (a board that keeps changing is `churn`, never an answer), and its live round roles are read inside that same window, AFTER

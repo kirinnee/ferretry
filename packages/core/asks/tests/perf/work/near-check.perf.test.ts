@@ -2,6 +2,9 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
 import { callProblems, describeCalls } from '@ferretry/std/testing/gaps';
 import { nearItems, nearRefusal } from '../../../daemon/lib/near.ts';
 import { topicRoutes } from '../../../daemon/lib/routes/topic-routes.ts';
+import type { TopicsContext } from '../../../daemon/lib/topics/context.ts';
+import { neighbourTopics } from '../../../daemon/lib/topics/neighbours.ts';
+import { othersTopics } from '../../../daemon/lib/topics/topic-writes.ts';
 import { TopicsService } from '../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../support/daemon/asks-db-rig.ts';
 import { agentIn, jsonBody, routeDispatcher } from '../../unit/daemon/routes/support.ts';
@@ -22,6 +25,7 @@ setDefaultTimeout(120_000);
 
 let rig: AsksRig;
 let topics: TopicsService;
+let ctx: TopicsContext;
 let topic = '';
 
 /** The row once more, `EACH` times: other words, one of 40 ferrets, every second one answered. */
@@ -46,14 +50,17 @@ const copies = async (table: string, key: string, id: number, from: number, over
 
 beforeAll(async () => {
   rig = await asksRig({ now: () => NOW });
-  topics = new TopicsService({
+  const deps: TopicsContext['deps'] = {
     store: rig.store(),
     asks: rig.service(),
     clock: { now: () => NOW },
     publish: { changed: () => undefined },
     mask: async texts => texts,
+    ferretFacts: async () => ({ ended: false, project: 'orchard' }),
     activity: ((key: string) => (key === 'board' ? { runningOn: async () => 0 } : { active: async () => [] })) as never,
-  });
+  };
+  ctx = { deps } as TopicsContext;
+  topics = new TopicsService(deps);
   const call = routeDispatcher(topicRoutes(topics, undefined, false));
   const item = { title: 'Fence', type: 'got-it', now: 'n', tabs: 'not-needed', after: 'Nothing.', newTopic: 'Garden' };
   const made = await call({
@@ -89,6 +96,10 @@ const looks: readonly (readonly [string, () => Promise<number>])[] = [
   ['a new topic', async () => refusal(await topics.nearTopics(LEAD), undefined)],
   ['a new item on a topic', async () => refusal(await topics.nearOpen(LEAD, topic as never), topic)],
   ['a new item on no topic', async () => refusal(await topics.nearOpen(LEAD, undefined), undefined)],
+  [
+    'the line that names the others',
+    async () => (await neighbourTopics(ctx, LEAD, await othersTopics(ctx, LEAD))).count,
+  ],
 ];
 const refusal = (open: Awaited<ReturnType<TopicsService['nearOpen']>>, card: string | undefined): number => {
   const made = { title: 'New wood for the garden fence', ask: 'The boards are rotten.', from: LEAD, card };

@@ -26,9 +26,16 @@ export interface BoundAgendaContext {
   readonly projectOf: (ferret: string) => Promise<string | undefined>;
   readonly ferretsOf: (task: string) => Promise<readonly string[]>;
   /** What the tidy-up rules read of one ferret: whether it ENDED FOR GOOD, its project and who started it. `undefined` when it cannot be read (then it is living). */
-  readonly facts?: (
-    ferret: string,
-  ) => Promise<{ readonly ended: boolean; readonly project?: string; readonly parent?: string } | undefined>;
+  readonly facts?: (ferret: string) => Promise<
+    | {
+        readonly ended: boolean;
+        readonly project?: string;
+        readonly parent?: string;
+        /** The Warden started it. */
+        readonly warden?: true;
+      }
+    | undefined
+  >;
   /** The tasks of a ferret; `undefined` while no plugin has tasks (nothing is then known of what is asked about them). */
   readonly tasksOf: (ferret: string) => Promise<readonly string[] | undefined>;
   /** Lineage and the Warden's own sessions, for what a ferret may read of a Warden notice. */
@@ -99,6 +106,7 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
           ended: session.ended === true,
           ...(session.projectId === undefined ? {} : { project: session.projectId }),
           ...(session.parent === undefined ? {} : { parent: session.parent }),
+          ...(session.origin === 'warden' ? { warden: true as const } : {}),
         };
       } catch {
         return undefined;

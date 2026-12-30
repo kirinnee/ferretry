@@ -698,6 +698,37 @@ token and its quoted ask or title — so the ferret always knows which item a me
 
 A burst of board answers is ONE message: each form in turn, a blank line apart.
 
+### What a reply from an item holds
+
+The text a ferret gets when the owner answers an item (Asks' delivery, `deliveryText`) or writes about it
+(`The owner wrote about ^A6 (title):`, `aboutItemText`) holds the item as the owner READ it, so a ferret never has
+to guess what a press was about: today's lines first (who answered, the pick or the words), then a blank line and
+
+```
+What you asked: <the question>
+The choices: Roses | Ferns (picked) | Both, half a can each | and 2 more
+Nothing was answered.            (only a further line: the words answer nothing)
+```
+
+A form has one such pair per field, a pick marked only in ITS field. Only a press counts where the item says
+`Nothing was answered: only a press on the item counts.` (a permission, a request, a spec, a design). Twelve choices are
+shown, then `and N more`; a pressed one beyond them is still shown.
+
+- **What a ferret wrote is one line each** (title, question, choice, a form's field names, a to-do's steps) and never
+  nothing (`(no text)`): no line break, U+2028 or U+2029 can start a line of ours, and a line of ours starts after LF alone.
+- **The owner's words stay whole.** When their own lines could be taken for ours they stand behind one marker line,
+  `(The owner's words, 123 letters, follow.)`, which counts them. A count that does not land (a secret masked, a line shortened)
+  counts for nothing: the marker comes out, our part is cut at its last opening line, and nothing of a ferret's is the owner's.
+- **The machine's own last line** (`Ferretry: these words pressed no button. …`) and the list of files the mailbox puts under
+  a message (`Attached files — open them from these paths:`) are taken off first, only as whole lines.
+- **One writer, one reader:** `packages/core/asks/contract/v2/reply-part.ts` writes and reads this part,
+  `reply-item.ts` makes the item (`itemOfRound` for an agenda, `itemOfAsk` for any other ask: the device and the daemon call the
+  same two), `readOwnerReply` reads a reply back, `ownWordsOf` / `withOwnWords` / `canEditOwnWords` serve Edit and Take back
+  (a reply of several parts is not edited in place: `withOwnWords` answers `undefined`).
+- **What the owner TYPED** (the rule door, the Board's leave, Voice, Lessons) is read by ONE function, `typedWordsOf`
+  (`packages/plugins/conversation/contract/typed-words.ts`): in a sent form or a to-do only the words in the message box,
+  never a ferret's field names, steps or choices. A door that reads "what the owner said" calls it and no other.
+
 **One owner, both directions.** The writer and the reader are the same module,
 `packages/core/asks/contract/snapshot/agenda-message.ts`: the daemon builds every heading through it, and the app
 reads them back through `parseAgendaMessage` to draw each as a compact item (kind, the `^AN` chip, the

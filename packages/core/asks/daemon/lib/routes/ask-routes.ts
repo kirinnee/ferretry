@@ -19,7 +19,6 @@ import {
   AgendaActionRequestSchema,
   AgendaIdSchema,
   type AgendaItem,
-  type AgendaResponse,
   type AgendaSnapshot,
   isMachineAgendaId,
   MAX_AGENDA_TABS,
@@ -50,9 +49,12 @@ import {
   toldKey,
   WARDEN_RAISER,
   AskDocumentSchema,
-  type AnswerInput,
+  answerOfResponse,
+  answerSendId,
+  requestAnswerId,
   type AskKind,
   type RaiseInput,
+  shownNoMore,
 } from '../../../contract/v2/index.ts';
 import { lintAgendaWriting } from '../agenda/writing-lint.ts';
 import type { AsksService } from '../service.ts';
@@ -288,41 +290,6 @@ async function boardOf(ctx: AskRouteContext, service: AsksService, call: Call, f
 const servedList = (call: Call, snapshot: AgendaSnapshot) =>
   readsAgendaHeaders(call.request.headers) ? agendaListSnapshot(snapshot) : snapshot;
 
-/** The answer a request's words carry, as the store's answer for that kind of ask. */
-function answerOf(
-  response: AgendaResponse | undefined,
-  note: string | undefined,
-  askVersion: number | undefined,
-): AnswerInput {
-  const version = askVersion === undefined ? {} : { version: askVersion };
-  const words = note === undefined || note.trim() === '' ? {} : { text: note.trim() };
-  if (response === undefined) return { effect: 'done', ...words, ...version };
-  switch (response.kind) {
-    case 'permission':
-      return { effect: response.decision, ...words, ...version };
-    case 'multiple-choice':
-      return { effect: 'choose', choice: response.choice, ...words, ...version };
-    case 'answer-review':
-      return response.verdict === 'good'
-        ? { effect: 'good', ...words, ...version }
-        : { effect: 'clarify', text: response.clarification, ...version };
-    case 'form':
-      return {
-        effect: 'done',
-        values: Object.fromEntries(
-          response.answers.map(entry => [
-            entry.id,
-            Array.isArray(entry.picked) ? entry.picked.join(', ') : entry.picked,
-          ]),
-        ),
-        ...words,
-        ...version,
-      };
-    default:
-      return { effect: 'clarify', text: response.answer, ...version };
-  }
-}
-
 /** The v2 kind a request asks for: the `kind` it names, else the one its ask implies. */
 function kindOf(request: Extract<AgendaActionRequest, { action: 'add' }>): AskKind {
   if (request.notice === true) return 'notice';
@@ -555,6 +522,9 @@ function ownTabsOf(request: Extract<AgendaActionRequest, { action: 'add' }>): { 
   ];
 }
 
+/** How many yeses the answer of a close names: a ferret with more reads its tasks. */
+const MOST_SAID = 5;
+
 /**
  * The per-ferret agenda routes, answered from `asks.sqlite` (A1b-1): `/v1/ferrets/:ferretId/agenda…`. They are the projection of
  * the machine's one agenda onto the v4 snapshot the app and `fy agenda` still read (until G1). Every call that names an ask
@@ -784,6 +754,9 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const target = found.row;
     const ref = request.id as never;
     const own = ferretOf(call) !== undefined && target.from_ferret === by;
+    /** The send a ferret is told of this answer by: made of who gives it, so only this side knows it for sure. */
+    let send: { readonly send?: string } = {};
+    const waited = own ? await service.waitsOn(ref) : [];
     if (request.action === 'resolve') {
       if (target.kind === 'input')
         throw new NoEffectError(
@@ -820,7 +793,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
           { reason: 'withdrawn', ...(request.note === undefined ? {} : { note: request.note }) },
           meta,
         );
-      } else await asks.answer(ref, answerOf(request.response, request.note, request.askVersion), meta);
+      } else {
+        await asks.answer(ref, answerOfResponse(request.response, request.note, request.askVersion), meta);
+        send = { send: answerSendId(requestAnswerId(by, meta.requestId)) };
+      }
     } else if (request.action === 'dismiss') {
       const closing = {
         reason: own ? ('withdrawn' as const) : ('dismissed' as const),
@@ -838,6 +814,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
             'ask_changed',
           );
       }
+      if (!own) send = { send: answerSendId(requestAnswerId(by, meta.requestId)) };
     } else if (request.action === 'snooze') {
       await asks.snooze(ref, { until: InstantSchema.parse(request.until) }, meta);
     } else {
@@ -845,7 +822,12 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       // (a whole body of each, on a put-off item, is pinned by a row in ask-routes.test.ts).
       await asks.snooze(ref, { until: null }, meta);
     }
-    return jsonResponse(await snapshotFor(call, ferret));
+    const notes = (await service.onNoItem(waited)).slice(0, MOST_SAID).map(shownNoMore);
+    return jsonResponse({
+      ...(await snapshotFor(call, ferret)),
+      ...send,
+      ...(notes.length === 0 ? {} : { notes }),
+    });
   });
 
   async function add(

@@ -19,8 +19,6 @@ const extrasOf = (box: Box, files: boolean) => (box?.holdsMore?.() === true && f
 
 /** Why what stands in the box cannot go with an answer now, in one sentence; nothing when it can. `files`: the asker can open what is attached. */
 export const boxHolds = (box: Box, files: boolean): string | undefined => {
-  const unseen = box?.unseen?.();
-  if (unseen !== undefined) return unseen;
   if (box?.holdsMore?.() !== true) return undefined;
   const more = extrasOf(box, files);
   return more === undefined ? HOLDS_MORE : 'wait' in more ? more.wait : undefined;
@@ -44,11 +42,14 @@ export const emptyBoxOf = (box: Box, files: boolean, said: string): void => {
   });
 };
 
-/** Why these words cannot be an answer: by how much they are too long. Nothing is ever cut. */
-export const tooLong = (said: string, inChat = false): string | undefined =>
-  said.length <= FORM_ANSWER_LIMIT
-    ? undefined
-    : `That is ${String(said.length - FORM_ANSWER_LIMIT)} characters too long for an answer. Make it shorter, or ${inChat ? 'send it as a message first' : 'take “Reply to” off to send it as a message'}.`;
+/** Words longer than an answer holds: with the arrow, and nothing else, they go as a message about the item. */
+export const isTooLong = (said: string): boolean => said.length > FORM_ANSWER_LIMIT;
+
+/** Why these words cannot be an answer: by how much they are too long. Nothing is ever cut. `alone`: the arrow sends them by themselves, as a message. */
+export const tooLong = (said: string, alone = false): string | undefined =>
+  isTooLong(said)
+    ? `That is ${String(said.length - FORM_ANSWER_LIMIT)} characters too long for an answer. Make it shorter${alone ? ', or send it alone first, with the arrow' : ''}.`
+    : undefined;
 
 /** A reply with the words of the message box in it. Words alone stay words: never a pick, never an answered form. */
 export const withWords = (reply: AgendaRoundReply, text: string): AgendaRoundReply =>

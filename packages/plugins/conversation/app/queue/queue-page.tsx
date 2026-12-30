@@ -14,7 +14,7 @@ import type { SendOutbox } from '../composer/send-outbox.ts';
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { RESEND_RISK_COPY } from '../chat/ledger-message.tsx';
 import { HandoffFiles, type HandoffFileSource, LocalPictures } from '../chat/handoff-message.tsx';
-import { type OwnMessageFiles, readOwnMessageFiles } from '../chat/own-message-files.ts';
+import { editOf, type OwnMessageFiles, readOwnMessageFiles } from '../chat/own-message-files.ts';
 import { daemonConnection } from '../composer/seam.ts';
 import { NOT_SURE_SENT } from '../../contract/send-words.ts';
 import {
@@ -209,7 +209,9 @@ function QueueRowView({
       }),
     [row.text, row.ferretId, row.attachmentIds, row.uploaded],
   );
-  const words = files === null ? row.text : files.message;
+  // A reply keeps the item it is about: Edit changes the person's own words in it and nothing else.
+  const edit = editOf(row.text, files);
+  const words = edit?.words ?? '';
   const source = useMemo(
     () => ({ daemon: daemonConnection(row.daemonId), sessionId: row.ferretId }),
     [row.daemonId, row.ferretId],
@@ -258,7 +260,7 @@ function QueueRowView({
           </time>
         )}
       </p>
-      {editing ? (
+      {editing && edit !== undefined ? (
         <div className="fy-queue-edit">
           <textarea
             disabled={pending}
@@ -279,9 +281,7 @@ function QueueRowView({
               data-variant="primary"
               disabled={pending || (text.trim().length === 0 && (files === null || files.list === ''))}
               onClick={() =>
-                void act(() => handlers.edit(row, files === null ? text.trim() : `${text.trim()}${files.list}`)).then(
-                  done => done && setEditing(false),
-                )
+                void act(() => handlers.edit(row, edit.saved(text.trim()))).then(done => done && setEditing(false))
               }
               type="button"
             >
@@ -319,17 +319,19 @@ function QueueRowView({
       ) : null}
       {row.editable && !editing ? (
         <div className="fy-queue-actions">
-          <button
-            className="fy-queue-action"
-            disabled={pending}
-            onClick={() => {
-              setText(words);
-              setEditing(true);
-            }}
-            type="button"
-          >
-            Edit
-          </button>
+          {edit === undefined ? null : (
+            <button
+              className="fy-queue-action"
+              disabled={pending}
+              onClick={() => {
+                setText(words);
+                setEditing(true);
+              }}
+              type="button"
+            >
+              Edit
+            </button>
+          )}
           <Button
             busy={spinner}
             busyLabel="Cancelling…"

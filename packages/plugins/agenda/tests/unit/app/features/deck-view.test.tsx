@@ -853,23 +853,23 @@ describe('the deck', () => {
     expect(count(root)).toBe('1 of 1');
     await skipFrom(root);
     expect(root.querySelector('[data-deck-typed]')?.textContent).toBe('1 item wants a typed value. It is in the list.');
-    // Never "Nothing is open." beside items that still want a typed value.
-    expect(root.textContent).not.toContain('Nothing is open');
+    // Never "Your inbox is empty." beside items that still want a typed value.
+    expect(root.textContent).not.toContain('inbox is empty');
   });
 
-  it('ends on "That was the last one. 1 stays open." when something was skipped', async () => {
+  it('ends on "You skipped 1. Look at it again?" with Review skipped and Later when something was skipped', async () => {
     const table = worldOf(choice(1), choice(2));
     const root = await open(table);
     await skipFrom(root);
     await settle();
     await click(root, '[data-answer="choice-0"]');
     await spin();
-    expect(root.querySelector('[data-deck-done]')?.textContent).toContain('That was the last one.');
-    expect(root.querySelector('[data-deck-stay]')?.textContent).toBe('1 stays open.');
+    expect(root.querySelector('[data-deck-stay]')?.textContent).toBe('You skipped 1. Look at it again?');
     expect(root.textContent).not.toContain('All sorted');
+    expect(root.textContent).not.toContain('inbox is empty');
   });
 
-  it('ends on "All sorted" with the way back', async () => {
+  it('ends on "Your inbox is empty." with the way back when nothing is left', async () => {
     const table = worldOf(choice(1), choice(2));
     const root = await open(table);
     await settle();
@@ -878,11 +878,11 @@ describe('the deck', () => {
     await settle();
     await click(root, '[data-answer="choice-0"]');
     await spin();
-    expect(root.querySelector('[data-deck-done]')?.textContent).toContain('All sorted');
-    // One heading and one line: the end never says itself twice.
-    expect(root.textContent?.match(/All sorted/gu)).toHaveLength(1);
-    expect(root.querySelector('[data-deck-done]')?.textContent).toContain('Nothing is open.');
-    expect(root.textContent).not.toContain('Nothing else is open');
+    expect(root.querySelector('[data-deck-done]')?.textContent).toContain('Your inbox is empty.');
+    // One heading: the end never says itself twice.
+    expect(root.textContent?.match(/inbox is empty/gu)).toHaveLength(1);
+    expect(root.textContent).not.toContain('All sorted');
+    expect(root.textContent).not.toContain('Nothing is open');
     expect([...root.querySelectorAll('button')].some(b => b.textContent === 'Back to Inbox')).toBe(true);
   });
 });

@@ -161,7 +161,8 @@ export async function createAgenda(
               reason: parsed.newItem?.reason,
               ...(named === undefined ? {} : { scope: named }),
               sentence: async () =>
-                itemRefusal(
+                await itemRefusal(
+                  ctx,
                   nearItems(
                     { title: agenda.title, ask: agenda.premise, from: by, card: named },
                     await nearOpen(ctx, by, named),
