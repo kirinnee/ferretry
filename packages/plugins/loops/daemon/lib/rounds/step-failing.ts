@@ -19,7 +19,7 @@ export const STEP_FAILING_AFTER_MS = 5 * 60_000;
 /** After this long in the same standstill the owner gets an item. */
 export const STUCK_ITEM_AFTER_MS = 45 * 60_000;
 
-type Run = Pick<RoundRunRow, 'task' | 'generation'>;
+type Run = Pick<RoundRunRow, 'task' | 'generation' | 'lead' | 'startedAt'>;
 
 /** Why a start was refused for lack of room: the four sentences of the machine's own hold (`machine-start-hold.ts`). */
 export type BusyCause = 'disk' | 'memory' | 'daemon-memory' | 'load';
@@ -81,6 +81,10 @@ export interface StuckRun {
   readonly kind: Standstill['kind'];
   readonly cause?: BusyCause;
   readonly sinceMs: number;
+  /** Who leads the run. */
+  readonly lead: string;
+  /** When a step last worked, as far as this daemon knows, else when the run was started: the same standstill has the same one, also after a restart. */
+  readonly from: number;
 }
 
 export interface StepFailingDeps {
@@ -95,6 +99,7 @@ interface Open {
   readonly what: Standstill;
   /** The first failure since a step last worked. */
   readonly since: number;
+  readonly from: number;
   /** The standstill whose line is on the run now, if any. */
   readonly wrote: string | undefined;
 }
@@ -103,8 +108,8 @@ export class StepFailing {
   readonly #open = new Map<string, Open>();
   /** Runs this daemon has already tried to clear once: a line left by an earlier daemon is cleared by the first step that works. */
   readonly #cleared = new Set<string>();
-  /** The tasks whose latest outcome is a step that worked: the only proof an item may be closed on (never "the list is empty"). Leaves when the task stands still again. */
-  readonly #moved = new Set<string>();
+  /** The tasks whose latest outcome is a step that worked: the only proof an item may be closed on, with when that was (never "the list is empty"). Leaves when the task stands still again. */
+  readonly #moved = new Map<string, number>();
   #seq = 0;
 
   constructor(private readonly deps: StepFailingDeps) {}
@@ -132,7 +137,7 @@ export class StepFailing {
     if (this.#open.get(run.task)?.what.kind === 'busy') await this.worked(run);
   }
 
-  /** The runs that have been in the same standstill long enough for an item, with the line they carry. */
+  /** The runs that have been in the same standstill long enough to be said, with the line they carry. */
   stuckRuns(): readonly StuckRun[] {
     const now = this.deps.nowMs();
     return [...this.#open.values()]
@@ -140,6 +145,8 @@ export class StepFailing {
       .map(each => ({
         task: each.run.task,
         generation: each.run.generation,
+        lead: each.run.lead,
+        from: each.from,
         line: standstillLine(each.since, each.what),
         kind: each.what.kind,
         ...(each.what.kind === 'busy' ? { cause: each.what.cause } : {}),
@@ -149,14 +156,15 @@ export class StepFailing {
 
   /** The tasks whose latest step worked. Not emptied by reading: an item is settled by its own reconcile, and a task leaves when it stands still again. */
   recovered(): readonly string[] {
-    return [...this.#moved];
+    return [...this.#moved.keys()];
   }
 
   private async stuck(run: Run, what: Standstill): Promise<void> {
     try {
       const now = this.deps.nowMs();
       const before = this.#open.get(run.task);
-      const current: Open = { run, what, since: before?.since ?? now, wrote: before?.wrote };
+      const from = before?.from ?? this.#moved.get(run.task) ?? run.startedAt;
+      const current: Open = { run, what, since: before?.since ?? now, from, wrote: before?.wrote };
       this.#open.set(run.task, current);
       this.#cleared.delete(run.task);
       this.#moved.delete(run.task);
@@ -174,7 +182,7 @@ export class StepFailing {
   async worked(run: Run): Promise<void> {
     try {
       const had = this.#open.delete(run.task);
-      this.#moved.add(run.task);
+      this.#moved.set(run.task, this.deps.nowMs());
       if (!had && this.#cleared.has(run.task)) return;
       await this.deps.setReason(run, null, this.requestId(run, this.deps.nowMs()));
       this.#cleared.add(run.task);

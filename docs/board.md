@@ -408,6 +408,11 @@ An agenda item is a ferret's. The Board opens none, and all it has to say goes t
 | `autonomy`: every plan of a topic comes to the owner                                     | the road, and nobody is started for it                                                                                                                                  |
 | `not-shown`: a plan or a design waits and no item shows it                               | the road                                                                                                                                                                |
 | `pull-notices`: pull requests that wait for a merge, or that no ferret took              | the road                                                                                                                                                                |
+| `loop-result`: the result of a round waits, and its lead has ended                       | the road                                                                                                                                                                |
+| `loop-stuck`: a loop has not moved for a long time                                       | the road, and nobody is started for it                                                                                                                                  |
+
+The two kinds of Loops come over the Board's port (`BoardApi.say`, `daemon/others-words.ts`): Loops names all that is true at each look, and what it names no more ends, also on the
+task. A loop that waits because this computer has no room for it is on its task at once, for no ferret can change that; a full disk is one item, for only the owner frees it.
 
 A kind without a row has no way at all, and nothing else of the Board is handed the means to raise something (`BoardAsks`).
 

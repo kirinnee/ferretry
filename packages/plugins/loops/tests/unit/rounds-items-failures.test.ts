@@ -3,9 +3,9 @@
  * same write is tried again at the next pass. One row for each place that says so.
  */
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { leadEndedItems } from '../../daemon/lib/items/lead-ended-items.ts';
 import { stuckRunItems } from '../../daemon/lib/items/stuck-run-items.ts';
 import { RoundStore } from '../../daemon/lib/round-store.ts';
+import { Ledger } from '../../daemon/lib/rounds/ledger.ts';
 import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
 import { buildRounds } from '../../daemon/lib/rounds/wiring.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
@@ -41,50 +41,14 @@ const warnsOf = () => {
   return { warns, warn: (what: string, detail: Record<string, string>) => void warns.push([what, detail]) };
 };
 
-describe('an ended-lead item that cannot be written', () => {
-  const LEAD = { lead: 'lead-1', name: 'Nova', tasks: ['F1'], stop: '1000' };
-  const stopped = async () => ({ state: 'stopped' as const, stop: '1000' });
-
-  test('the raise throws: one warning, the pass goes on, and the next pass raises it', async () => {
-    const { warns, warn } = warnsOf();
-    const broken = agendaOf({ raise: true });
-    await leadEndedItems({ asks: () => broken.asks as never, leadNow: stopped, warn }).reconcile({ leads: [LEAD] });
-    expect(warns.map(each => each[0])).toEqual(['an ended-lead item could not be raised']);
-    expect(broken.calls.raise).toBe(1);
-    const fine = agendaOf({});
-    await leadEndedItems({ asks: () => fine.asks as never, leadNow: stopped, warn }).reconcile({ leads: [LEAD] });
-    expect(fine.calls.raise).toBe(1);
-    expect(warns).toHaveLength(1);
-  });
-
-  test('the close throws: one warning, the pass goes on, and the next pass closes it', async () => {
-    const { warns, warn } = warnsOf();
-    const running = async () => ({ state: 'running' as const });
-    const broken = agendaOf({ close: true }, ['i1']);
-    await leadEndedItems({ asks: () => broken.asks as never, leadNow: running, warn }).reconcile({
-      leads: [],
-      complete: true,
-    });
-    expect(warns.map(each => each[0])).toEqual(['an ended-lead item could not be settled']);
-    expect(broken.calls.close).toBe(1);
-    const fine = agendaOf({}, ['i1']);
-    await leadEndedItems({ asks: () => fine.asks as never, leadNow: running, warn }).reconcile({
-      leads: [],
-      complete: true,
-    });
-    expect(fine.calls.close).toBe(1);
-    expect(warns).toHaveLength(1);
-  });
-});
-
 describe('a stuck-run item that cannot be written', () => {
   test('the raise throws: one warning, the pass goes on, and the next pass raises it', async () => {
     const { warns, warn } = warnsOf();
     const run = {
       task: 'F1',
       generation: 1,
-      line: 'Stuck since 4:05 PM: Ferretry could not carry out a step of this round. It keeps trying by itself.',
-      kind: 'step' as const,
+      line: 'Waiting since 4:05 PM: the disk of this computer is nearly full.',
+      ...{ kind: 'busy' as const, cause: 'disk' as const, lead: 'lead-1', from: 500 },
       sinceMs: 1000,
     };
     const found = { stuck: [run], recovered: [], active: new Set(['F1']) };
@@ -103,7 +67,7 @@ describe('the job of the rounds: the owner items never stand in the way', () => 
     // a spy on the run store is undone by each test that sets one
   });
 
-  const wire = async (asks: () => never | undefined) => {
+  const wire = async (asks: () => never | undefined, board: () => unknown = () => undefined) => {
     const w = await world();
     const store = new LoopsStore(w.db);
     const rounds = new RoundStore(store, w.db);
@@ -125,7 +89,7 @@ describe('the job of the rounds: the owner items never stand in the way', () => 
       rounds,
       ferrets: { rosterComplete: async () => true, get: async () => undefined } as never,
       reconciler: {} as never,
-      board: () => undefined,
+      board: board as never,
       asks: asks as never,
       pulls: () => undefined,
       conversation: () => undefined,
@@ -141,16 +105,68 @@ describe('the job of the rounds: the owner items never stand in the way', () => 
     for (let spent = 0; spent < 100 && !until(); spent += 1) await new Promise(resolve => setTimeout(resolve, 10));
   };
 
-  test('an agenda that throws is one warning, and the next pass looks again', async () => {
+  test('an agenda that throws is one warning, however often it looks again', async () => {
+    let looks = 0;
     const { warns, run } = await wire(() => {
+      looks += 1;
       throw new Error('the agenda is not there');
     });
     await run();
     await settle(() => warns.length > 0);
-    expect(warns).toEqual(['loops: the owner items of the rounds could not be updated']);
+    expect(warns).toEqual(['loops: what stands still in the rounds could not be said']);
+    const before = looks;
     await run();
-    await settle(() => warns.length > 1);
-    expect(warns).toHaveLength(2);
+    await settle(() => looks > before);
+    expect(looks).toBeGreaterThan(before);
+    expect(warns).toHaveLength(1);
+  });
+
+  test('the Board hears at each look all that stands still; of what it could not read it says so', async () => {
+    const said: [string, number, boolean][] = [];
+    const say = async (kind: string, words: readonly unknown[], unread: (task: string) => boolean) =>
+      void said.push([kind, words.length, unread('F1')]);
+    const { run } = await wire(
+      () => undefined,
+      () => ({ say }),
+    );
+    await run();
+    await settle(() => said.length >= 2);
+    expect(said).toEqual([
+      ['loop-result', 0, false],
+      ['loop-stuck', 0, false],
+    ]);
+    const spy = spyOn(Ledger.prototype, 'pending').mockImplementation(() =>
+      Promise.reject(new Error('it cannot be read')),
+    );
+    try {
+      await run();
+      await settle(() => said.length >= 4);
+      expect(said[2]).toEqual(['loop-result', 0, true]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('a word that is refused holds back neither the next one nor the item about the disk', async () => {
+    const said: string[] = [];
+    let asked = 0;
+    const { warns, run } = await wire(
+      () => {
+        asked += 1;
+        return undefined;
+      },
+      () => ({
+        say: async (kind: string) => {
+          said.push(kind);
+          throw new Error('its board is read-only');
+        },
+      }),
+    );
+    await run();
+    await settle(() => asked > 0);
+    expect(said).toEqual(['loop-result', 'loop-stuck']);
+    expect(asked).toBeGreaterThan(0);
+    expect(warns).toHaveLength(1);
   });
 
   test('a run a newer program wrote is told once in the log, however often the job looks', async () => {
