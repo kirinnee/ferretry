@@ -473,7 +473,10 @@ export function SessionChatPage({
   // The ferret's own chat box gives way to the question's form (a typed message would not answer it). An agenda item's
   // reply box is not that box: it answers THE ITEM, through the Agenda's answer route, so a question the ferret is
   // waiting on never takes it away (the item is a card of that very question as often as not).
-  const showComposer = session.movedTo === undefined && (askId !== undefined || !(awaitingAnswer || deleted));
+  // On the ferret's own page the box STAYS under a question the form shows: its arrow answers (the form lends it through `itemAtBox`).
+  const showComposer =
+    session.movedTo === undefined &&
+    (askId !== undefined || (question !== null && canControl && !deleted) || !(awaitingAnswer || deleted));
   // Under an item the box stays open when the ferret has ended: the person's own words start it again, once (see `ended-under-ask.tsx`), so nobody
   // has to leave the item for Resume. On the ferret's own page Resume stands in the header, and its box is shut as before.
   const endedUnderAsk = askId !== undefined && ended && canControl;
@@ -503,6 +506,7 @@ export function SessionChatPage({
   const questionApi = useMemo<QuestionAnswerApi>(() => {
     const api = questionAnswerApi(client);
     return {
+      ...api,
       answer: async (...args) => {
         const answer = await api.answer(...args);
         onRefresh?.();
@@ -705,6 +709,7 @@ export function SessionChatPage({
                     daemon={daemonId}
                     ferretId={ferretId}
                     onAnswered={onSent}
+                    itemAtBox={setAtBox}
                     onPickTaken={onPickTaken}
                     pick={pickRequest}
                     question={question}
