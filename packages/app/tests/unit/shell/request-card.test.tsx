@@ -47,9 +47,9 @@ const wait = (ms: number): Promise<void> =>
   });
 
 let answered: string[] = [];
-type Seen = 'card' | 'end' | 'named' | 'foot';
+type Seen = 'card' | 'start' | 'end' | 'named' | 'foot';
 let sights: ((share: number, only?: Seen) => void)[] = [];
-/** The card, its end and its answers at the foot of a page come into sight, or only one of them. */
+/** The card, its first line, its end and its answers at the foot of a page come into sight, or only one of them. */
 const sees = (share: number, only?: Seen): void => {
   for (const tell of sights) tell(share, only);
 };
@@ -83,9 +83,11 @@ beforeEach(() => {
         ? element.getAttribute('data-request-end') === 'kind'
           ? 'named'
           : 'end'
-        : element.hasAttribute('data-request-here')
-          ? 'card'
-          : 'foot';
+        : element.hasAttribute('data-request-start')
+          ? 'start'
+          : element.hasAttribute('data-request-here')
+            ? 'card'
+            : 'foot';
     }
     disconnect(): void {
       this.#isOff = true;
@@ -147,6 +149,13 @@ const here = async (props: Partial<RequestHereProps> = {}, around: (card: ReactN
   };
 };
 
+/** A card in the text of a page that stands in front of the person, whole. */
+const inFront = async (props: Partial<RequestHereProps> = {}) => {
+  const page = await here(props);
+  await interact(() => sees(1));
+  return page;
+};
+
 /** A page with a foot, where the answers of a card stand. */
 function Dock({ children }: { readonly children: (place: HTMLElement | null) => ReactNode }) {
   const [place, setPlace] = useState<HTMLElement | null>(null);
@@ -199,12 +208,12 @@ describe('which card stands here', () => {
 describe('a press', () => {
   it('counts only after the card has stood for half a second, and one press holds the next', async () => {
     list([cardOf()]);
-    const page = await here();
+    const page = await inFront();
     await page.press('[data-yes]');
     expect(answered).toEqual([]);
     // It looks alive, so a press that did nothing says so.
     expect(page.find('[data-request-too-soon]')).not.toBeNull();
-    await wait(90);
+    await wait(230);
     expect(page.find('[data-kind]')?.closest('[inert]')).toBeNull();
     await page.press('[data-yes]');
     await page.press('[data-yes]');
@@ -213,8 +222,8 @@ describe('a press', () => {
 
   it('does nothing on a button that has just moved, says so, and counts once it has stood still', async () => {
     list([cardOf()]);
-    const page = await here();
-    await wait(90);
+    const page = await inFront();
+    await wait(230);
     const button = page.find('[data-yes]') as HTMLElement;
     let top = 0;
     button.getBoundingClientRect = () => ({ left: 0, top, width: 330, height: 0 }) as DOMRect;
@@ -222,7 +231,7 @@ describe('a press', () => {
     await page.press('[data-yes]');
     expect(answered).toEqual([]);
     expect(page.find('[data-request-too-soon]')?.textContent).toBe('Too soon, not sent. Press again.');
-    await wait(90);
+    await wait(230);
     await page.press('[data-yes]');
     expect(answered).toEqual(['yes 1']);
     expect(page.find('[data-request-too-soon]')).toBeNull();
@@ -242,7 +251,7 @@ describe('a press', () => {
         ),
       });
     list([withBox('1')]);
-    const page = await here();
+    const page = await inFront();
     const said = () => page.find('[data-request-too-soon]') !== null;
     await page.press('[data-yes]');
     await wait(5_000);
@@ -250,6 +259,7 @@ describe('a press', () => {
     await interact(() => page.find('[data-word]')?.dispatchEvent(new Event('input', { bubbles: true })));
     expect(said()).toBe(false);
     await interact(() => list([withBox('2')]));
+    await interact(() => sees(1));
     await page.press('[data-yes]');
     expect(said()).toBe(true);
     await interact(() => list([withBox('3')]));
@@ -258,8 +268,8 @@ describe('a press', () => {
 
   it('says it too when the card moved the button away under the finger, for then no button gets the click', async () => {
     list([cardOf()]);
-    const page = await here();
-    await wait(150);
+    const page = await inFront();
+    await wait(230);
     const button = page.find('[data-yes]') as HTMLElement;
     let top = 100;
     button.getBoundingClientRect = () => ({ left: 0, top, width: 330, height: 44 }) as DOMRect;
@@ -281,8 +291,8 @@ describe('a press', () => {
 
   it('leaves a press that did reach its button alone', async () => {
     list([cardOf()]);
-    const page = await here();
-    await wait(150);
+    const page = await inFront();
+    await wait(230);
     const button = page.find('[data-yes]') as HTMLElement;
     await interact(() => button.dispatchEvent(new Event('pointerdown', { bubbles: true })));
     await interact(() => document.body.dispatchEvent(new Event('pointerup', { bubbles: true })));
@@ -293,16 +303,18 @@ describe('a press', () => {
 
   it('sends nothing when another version comes under the finger or the focus, and says so', async () => {
     list([cardOf()]);
-    const page = await here();
-    await wait(90);
+    const page = await inFront();
+    await wait(230);
     page.find('[data-yes]')?.focus();
     await interact(() => list([cardOf({ version: '2' })]));
     // Enter on a focused button comes as a click.
     await interact(() => (document.activeElement as HTMLElement | null)?.click());
+    expect(answered).toEqual([]);
+    await interact(() => sees(1));
     await page.press('[data-yes]');
     expect(answered).toEqual([]);
     expect(page.find('[data-request-too-soon]')).not.toBeNull();
-    await wait(90);
+    await wait(230);
     await page.press('[data-yes]');
     expect(answered).toEqual(['yes 2']);
   });
@@ -317,8 +329,8 @@ describe('a press', () => {
           card
         ),
       );
-      if (foot) await interact(() => sees(1));
-      await wait(150);
+      await interact(() => sees(1));
+      await wait(230);
       const shape = (): string[] =>
         [...page.root.querySelectorAll('[data-request-note], button')].map(each =>
           each.matches('button') ? (each.textContent ?? '') : 'the line',
@@ -350,7 +362,7 @@ describe('a press', () => {
         ),
       }),
     ]);
-    const page = await here();
+    const page = await inFront();
     expect(page.find('[data-request-note]')?.textContent).toBe('Read to the end first');
     await page.press('[data-yes]');
     expect(page.find('[data-request-note]')?.textContent).toBe('Too soon, not sent. Press again.');
@@ -358,14 +370,14 @@ describe('a press', () => {
 
   it('counts on a button that a press draws smaller: its middle stays where it was', async () => {
     list([cardOf()]);
-    const page = await here();
+    const page = await inFront();
     const button = page.find('[data-yes]') as HTMLElement;
     let scale = 1;
     button.getBoundingClientRect = () => {
       const width = 330 * scale;
       return { left: (330 - width) / 2, top: 22, width, height: 0 } as DOMRect;
     };
-    await wait(200);
+    await wait(300);
     scale = 0.96;
     await page.press('[data-yes]');
     expect(answered).toEqual(['yes 1']);
@@ -373,15 +385,15 @@ describe('a press', () => {
 
   it('counts on a button a look lifts under the mouse and pushes down under the press, and not on one that went further', async () => {
     list([cardOf()]);
-    const page = await here();
+    const page = await inFront();
     const button = page.find('[data-yes]') as HTMLElement;
     let at = -2;
     button.getBoundingClientRect = () => ({ left: at, top: at, width: 330, height: 0 }) as DOMRect;
-    await wait(200);
+    await wait(300);
     at = 3;
     await page.press('[data-yes]');
     expect(answered).toEqual(['yes 1']);
-    await wait(90);
+    await wait(230);
     at = 10;
     await page.press('[data-yes]');
     expect(answered).toEqual(['yes 1']);
@@ -389,8 +401,8 @@ describe('a press', () => {
 
   it('does nothing on a button that has just come to say something else', async () => {
     list([cardOf()]);
-    const page = await here();
-    await wait(90);
+    const page = await inFront();
+    await wait(230);
     (page.find('[data-yes]') as HTMLElement).textContent = 'Merge';
     await page.press('[data-yes]');
     expect(answered).toEqual([]);
@@ -398,7 +410,7 @@ describe('a press', () => {
 
   it('does nothing on a card that lay under something until just now: a double tap in a window ends in the window', async () => {
     list([cardOf()]);
-    const page = await here();
+    const page = await inFront();
     const button = page.find('[data-yes]') as HTMLElement;
     button.getBoundingClientRect = () => ({ left: 0, top: 0, width: 330, height: 44 }) as DOMRect;
     const over = document.createElement('dialog');
@@ -435,12 +447,12 @@ describe('a press', () => {
       );
     };
     list([cardOf({ render: () => <Held /> })]);
-    const page = await here();
+    const page = await inFront();
     await wait(300);
     await interact(() => free());
     await page.press('[data-yes]');
     expect(answered).toEqual([]);
-    await wait(90);
+    await wait(230);
     await page.press('[data-yes]');
     expect(answered).toEqual(['merge']);
   });
@@ -465,7 +477,7 @@ describe('a press', () => {
       );
     };
     list([cardOf({ render: () => <Typed /> })]);
-    const page = await here();
+    const page = await inFront();
     await wait(300);
     await interact(() => set(false, true));
     await page.press('[data-yes]');
@@ -479,13 +491,14 @@ describe('a press', () => {
 
   it('answers what was seen: a new version says that it is new and takes no press at first', async () => {
     list([cardOf()]);
-    const page = await here();
-    await wait(90);
+    const page = await inFront();
+    await wait(230);
     await interact(() => list([cardOf({ version: '2' })]));
     expect(page.find('[data-request-changed]')).not.toBeNull();
+    await interact(() => sees(1));
     await page.press('[data-yes]');
     expect(answered).toEqual([]);
-    await wait(90);
+    await wait(230);
     await page.press('[data-yes]');
     expect(answered).toEqual(['yes 2']);
   });
@@ -514,7 +527,7 @@ describe('the row of answers', () => {
     expect(page.find('footer [data-yes]')).not.toBeNull();
     await page.press('footer [data-yes]');
     expect(answered).toEqual([]);
-    await wait(90);
+    await wait(130);
     await page.press('footer [data-yes]');
     expect(answered).toEqual(['yes 1']);
   });
@@ -543,6 +556,7 @@ describe('the row of answers', () => {
       <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>
     ));
     await interact(() => sees(1, 'card'));
+    await interact(() => sees(1, 'start'));
     await wait(90);
     expect(page.find('[data-yes]')).toBeNull();
     const went: unknown[] = [];
@@ -624,7 +638,7 @@ describe('the row of answers', () => {
         ),
       }),
     ]);
-    const page = await here();
+    const page = await inFront();
     const said = page.find('[data-refused]') as HTMLElement;
     const yes = page.find('[data-yes]') as HTMLElement;
     expect(yes.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING).toBeGreaterThan(0);
@@ -699,10 +713,10 @@ describe('the row of answers', () => {
     const page = await inWindow();
     await interact(() => sees(1));
     expect([page.find('footer [data-yes]') !== null, page.find('[data-request-look]')]).toEqual([true, null]);
+    // A press that came too soon, and then the one second (120 ms here) it asks for: the two half seconds ran out in it, side by side.
     await page.press('footer [data-yes]');
     expect([answered, page.find('[data-request-too-soon]') !== null]).toEqual([[], true]);
-    // One half second (60 ms here) and the tenth of a second in which the buttons are looked at.
-    await wait(110);
+    await wait(125);
     await page.press('footer [data-yes]');
     expect(answered).toEqual(['yes']);
   });
@@ -768,6 +782,8 @@ describe('the row of answers', () => {
     const brought: (string | null)[] = [];
     for (const each of page.root.querySelectorAll('[data-request-end]'))
       each.scrollIntoView = () => brought.push(each.getAttribute('data-request-end'));
+    await interact(() => sees(1, 'start'));
+    await wait(90);
     await page.press('footer [data-request-look]');
     expect(brought).toEqual(['kind']);
     await interact(() => sees(1, 'named'));
@@ -776,6 +792,7 @@ describe('the row of answers', () => {
     await mounted?.unmount();
     const other = await docked();
     await interact(() => shows(false));
+    await interact(() => sees(1, 'start'));
     await interact(() => sees(1, 'named'));
     await wait(90);
     expect(other.find('footer [data-yes]')).toBeNull();
@@ -791,7 +808,7 @@ describe('the row of answers', () => {
     await page.press('footer [data-yes]');
     expect(answered).toEqual([]);
     await interact(() => sees(1));
-    await wait(90);
+    await wait(230);
     await page.press('footer [data-yes]');
     expect(answered).toEqual(['yes']);
   });
@@ -921,8 +938,8 @@ describe('a Request that is over', () => {
 
   it('answered here: no button stays, and the list is read again', async () => {
     list([cardOf()]);
-    const page = await here();
-    await wait(90);
+    const page = await inFront();
+    await wait(230);
     const before = reads;
     await page.press('[data-no]');
     expect(answered).toEqual(['no']);
@@ -939,13 +956,14 @@ describe('nothing stands for ever', () => {
   it('an answer that did not count brings the card back, and so does the same thing asked again', async () => {
     const same = cardOf();
     list([same]);
-    const page = await here();
-    await wait(90);
+    const page = await inFront();
+    await wait(230);
     await page.press('[data-no]');
     expect(page.root.textContent).toBe('Answered.');
     await wait(120);
     expect(page.find('[data-kind]')).not.toBeNull();
-    await wait(90);
+    await interact(() => sees(1));
+    await wait(230);
     await page.press('[data-no]');
     await interact(() => list([]));
     expect(page.root.textContent).toBe('Answered.');
@@ -969,7 +987,7 @@ describe('nothing stands for ever', () => {
   });
 
   it('"Reading" gives way to the request, with a machine that is away and with a kind that never answers', async () => {
-    const page = await here();
+    const page = await inFront();
     await interact(() => list([], { reading: 1 }));
     expect(page.find('[data-request-here="reading"]')).not.toBeNull();
     await wait(120);
@@ -1059,7 +1077,7 @@ describe('no window over a card in front of the person', () => {
       </>
     ));
     await interact(() => sees(1));
-    await wait(80);
+    await wait(230);
     expect(held()).toBe(true);
     const before = seen.length;
     await page.press('[data-no]');
@@ -1083,7 +1101,7 @@ describe('no window over a card in front of the person', () => {
         </>
       ));
       await interact(() => sees(1));
-      await wait(80);
+      await wait(230);
       await page.press('[data-no]');
       await wait(120);
       // The card is back before the hold ends, so there is no moment between the two for the window.
@@ -1122,7 +1140,7 @@ describe('no window over a card in front of the person', () => {
         </>
       ));
       await interact(() => sees(1));
-      await wait(80);
+      await wait(230);
       const before = seen.length;
       await page.press('[data-no]');
       expect(page.root.textContent).toBe('the next item');
@@ -1161,5 +1179,355 @@ describe('no window over a card in front of the person', () => {
     ));
     await interact(() => sees(1));
     expect(held()).toBe(false);
+  });
+});
+
+describe('a card whose answers stand in its own text (a chat, a list)', () => {
+  /** In these rows a button must have stood for 120 ms, and after any press the next one waits 120 ms: one second in the app. */
+  const SECOND = 120;
+  const inChat = async (card: RequestCard = cardOf()) => {
+    list([card]);
+    return await here({ surface: 'chat' });
+  };
+  const look = '[data-request-look]';
+
+  for (const surface of ['chat', 'list'] as const)
+    it(`gives no yes in a ${surface} while nothing of it was in sight: the way to it stands there`, async () => {
+      list([cardOf()]);
+      const page = await here({ surface });
+      await wait(200);
+      await page.press('[data-yes]');
+      expect(answered).toEqual([]);
+      expect(page.find('[data-yes]')).toBeNull();
+      expect(page.find(look)?.textContent).toBe('See the request');
+    });
+
+  it('gives no yes in a chat that rolled to its end, however long it stands there: its first line was never in sight', async () => {
+    const page = await inChat();
+    await interact(() => sees(1, 'end'));
+    await wait(6 * SECOND);
+    expect(page.find('[data-yes]')).toBeNull();
+    expect(page.find(look)).not.toBeNull();
+    expect(answered).toEqual([]);
+  });
+
+  it('gives the yes once the first line and then the end stood in sight, never both together', async () => {
+    const page = await inChat();
+    await interact(() => sees(1, 'start'));
+    await wait(70);
+    await interact(() => sees(0, 'start'));
+    await wait(70);
+    expect(page.find('[data-yes]')).toBeNull();
+    await interact(() => sees(1, 'end'));
+    await wait(2 * SECOND);
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['yes 1']);
+  });
+
+  it('asks nothing more of a short card that is whole in sight: its yes is drawn at once and counts after its rest', async () => {
+    const page = await inChat();
+    await interact(() => sees(1));
+    expect(page.find('[data-yes]')).not.toBeNull();
+    expect(page.find(look)).toBeNull();
+    // And the tenth of a second in which the buttons are looked at.
+    await wait(SECOND + 110);
+    await page.press('[data-yes]');
+    expect(answered).toEqual(['yes 1']);
+  });
+
+  for (const [every, surface] of [36, 60, 108].flatMap(ms => [[ms, 'chat'] as const, [ms, 'foot of an item'] as const]))
+    it(`takes no press of a finger that presses every ${(every * 1000) / SECOND} ms at the ${surface} while another request comes under it`, async () => {
+      list([cardOf()]);
+      const page =
+        surface === 'chat'
+          ? await here({ surface })
+          : await here({}, () => (
+              <Dock>{place => <RequestHere ask="A12" buttonsAt={place} daemon={DAEMON} surface="item" />}</Dock>
+            ));
+      await interact(() => sees(1));
+      await wait(2 * SECOND);
+      // The first one goes, for a moment nothing stands there, and another one comes.
+      await interact(() => list([]));
+      await wait(every);
+      await interact(() => list([cardOf({ version: '2' })]));
+      await interact(() => sees(1));
+      for (let press = 0; press < 12; press += 1) {
+        await wait(press === 0 ? every - 1 : every);
+        await page.press(page.find('[data-yes]') === null ? look : '[data-yes]');
+      }
+      expect(answered).toEqual([]);
+      // Who stops for a second gets through.
+      await wait(SECOND + 20);
+      await page.press('[data-yes]');
+      expect(answered).toEqual(['yes 2']);
+    });
+
+  it('lets a No through at once after a yes that came too soon', async () => {
+    const page = await inChat(
+      cardOf({
+        render: () => (
+          <RequestButtons>
+            {way => (
+              <>
+                {way ?? (
+                  <button data-yes="" onClick={() => answered.push('yes')} type="button">
+                    Allow
+                  </button>
+                )}
+                <button data-no="" data-request-at-once="" onClick={() => answered.push('no')} type="button">
+                  No
+                </button>
+              </>
+            )}
+          </RequestButtons>
+        ),
+      }),
+    );
+    await interact(() => sees(1));
+    await wait(80);
+    await page.press('[data-yes]');
+    expect(answered).toEqual([]);
+    await page.press('[data-no]');
+    expect(answered).toEqual(['no']);
+  });
+
+  for (const [every, surface] of [36, 60, 108].flatMap(ms => [[ms, 'chat'] as const, [ms, 'window'] as const]))
+    it(`gives a finger that presses every ${(every * 1000) / SECOND} ms nothing in the ${surface} where a kind has a button before its yes`, async () => {
+      // "I have looked at the change as it is now", and the yes in its very place.
+      const Kind = () => {
+        const [looked, setLooked] = useState(false);
+        return (
+          <RequestButtons>
+            <button data-same="" onClick={() => (looked ? answered.push('yes') : setLooked(true))} type="button">
+              {looked ? 'Allow' : 'I have looked at it'}
+            </button>
+          </RequestButtons>
+        );
+      };
+      const card = cardOf({ render: () => <Kind /> });
+      list([card]);
+      const nothing = () => undefined;
+      const page =
+        surface === 'chat'
+          ? await here({ surface })
+          : await here({}, () => (
+              <Dock>
+                {place => (
+                  <RequestBody
+                    buttonsAt={place}
+                    card={card}
+                    live
+                    onDone={nothing}
+                    onRefresh={nothing}
+                    surface="window"
+                  />
+                )}
+              </Dock>
+            ));
+      await interact(() => sees(1));
+      await wait(2 * SECOND);
+      for (let press = 0; press < 12; press += 1) {
+        await page.press('[data-same]');
+        await wait(every);
+      }
+      expect([page.find('[data-same]')?.textContent, answered]).toEqual(['Allow', []]);
+      await wait(SECOND + 20);
+      await page.press('[data-same]');
+      expect(answered).toEqual(['yes']);
+    });
+
+  it('begins anew for another version, and not for the same one read in again', async () => {
+    const page = await inChat();
+    await interact(() => sees(1));
+    await wait(2 * SECOND);
+    await interact(() => sees(0));
+    await interact(() => list([cardOf()]));
+    expect(page.find('[data-yes]')).not.toBeNull();
+    await interact(() => list([cardOf({ version: '2' })]));
+    expect(page.find('[data-yes]')).toBeNull();
+    await interact(() => sees(1, 'end'));
+    await wait(6 * SECOND);
+    expect(page.find('[data-yes]')).toBeNull();
+  });
+
+  it('leads to the first line, as the reader\u2019s own scroll, and from there to the end: never round in a circle', async () => {
+    const page = await inChat();
+    const went: string[] = [];
+    const wheels: number[] = [];
+    page.root.addEventListener('wheel', event => void wheels.push((event as WheelEvent).deltaY));
+    for (const mark of ['start', 'end'])
+      (page.find(`[data-request-${mark}]`) as HTMLElement).scrollIntoView = how =>
+        void went.push(`${mark} ${(how as ScrollIntoViewOptions).block}`);
+    await page.press(look);
+    expect(went).toEqual(['start start']);
+    expect(wheels).toEqual([-1]);
+    await interact(() => sees(1, 'start'));
+    await wait(70);
+    await wait(SECOND);
+    await page.press(look);
+    expect(went).toEqual(['start start', 'end end']);
+    expect(wheels).toEqual([-1]);
+  });
+
+  it('is reached by the keyboard: the way to it and then the yes are buttons that take the focus', async () => {
+    const page = await inChat();
+    page.find(look)?.focus();
+    expect(document.activeElement).toBe(page.find(look));
+    await interact(() => sees(1));
+    await wait(2 * SECOND);
+    const yes = page.find('[data-yes]');
+    yes?.focus();
+    expect(document.activeElement).toBe(yes);
+    expect(yes?.closest('[inert]')).toBeNull();
+    await interact(() => yes?.click());
+    expect(answered).toEqual(['yes 1']);
+  });
+
+  /** Lays the marks out: `top` says where each stands now. */
+  const laid = (root: ParentNode, top: Record<'start' | 'end', number>): void => {
+    for (const mark of ['start', 'end'] as const)
+      (root.querySelector(`[data-request-${mark}]`) as HTMLElement).getBoundingClientRect = () =>
+        new DOMRect(0, top[mark], 300, 1);
+  };
+
+  it('does not count a first line that only rolls by, however slowly', async () => {
+    const page = await inChat();
+    const top = { start: 0, end: 900 };
+    laid(page.root, top);
+    const real = document.elementFromPoint;
+    document.elementFromPoint = () => page.find('[data-kind]');
+    try {
+      await interact(() => sees(1, 'start'));
+      for (let step = 0; step < 6; step += 1) {
+        top.start -= 20;
+        await wait(60);
+      }
+      await interact(() => sees(0, 'start'));
+      await interact(() => sees(1, 'end'));
+      await wait(3 * SECOND);
+      expect(page.find('[data-yes]')).toBeNull();
+    } finally {
+      document.elementFromPoint = real;
+    }
+  });
+
+  it('does not count while something lies over it', async () => {
+    const page = await inChat();
+    laid(page.root, { start: 0, end: 90 });
+    const over = document.body.appendChild(document.createElement('div'));
+    const real = document.elementFromPoint;
+    let hit: Element | null = over;
+    document.elementFromPoint = () => hit;
+    try {
+      await interact(() => sees(1));
+      await wait(3 * SECOND);
+      await page.press('[data-yes]');
+      expect(answered).toEqual([]);
+      hit = page.find('[data-kind]');
+      await wait(3 * SECOND);
+      await page.press('[data-yes]');
+      expect(answered).toEqual(['yes 1']);
+    } finally {
+      document.elementFromPoint = real;
+      over.remove();
+    }
+  });
+
+  it('counts its rest from the moment it lies free: a page that closes under a finger gives the next press nothing', async () => {
+    const page = await inChat();
+    laid(page.root, { start: 0, end: 90 });
+    const over = document.body.appendChild(document.createElement('div'));
+    const real = document.elementFromPoint;
+    let hit: Element | null = page.find('[data-kind]');
+    document.elementFromPoint = () => hit;
+    try {
+      await interact(() => sees(1));
+      await wait(3 * SECOND);
+      const yes = page.find('[data-yes]') as HTMLElement;
+      yes.getBoundingClientRect = () => new DOMRect(0, 60, 90, 44);
+      hit = over;
+      await wait(3 * SECOND);
+      // The press that closed the page above fell on that page: no card heard it.
+      hit = yes;
+      for (let press = 0; press < 6; press += 1) {
+        await wait(108);
+        await page.press('[data-yes]');
+      }
+      expect(answered).toEqual([]);
+      await wait(SECOND + 20);
+      await page.press('[data-yes]');
+      expect(answered).toEqual(['yes 1']);
+    } finally {
+      document.elementFromPoint = real;
+      over.remove();
+    }
+  });
+
+  it('has another end once its text grew', async () => {
+    const Real = globalThis.ResizeObserver;
+    let resized = (): void => undefined;
+    globalThis.ResizeObserver = class {
+      constructor(hear: () => void) {
+        resized = hear;
+      }
+      observe(): void {}
+      disconnect(): void {}
+    } as unknown as typeof ResizeObserver;
+    try {
+      const page = await inChat();
+      const body = page.find('[data-request-body] > div') as HTMLElement;
+      let height = 200;
+      body.getBoundingClientRect = () => new DOMRect(0, 0, 300, height);
+      await interact(() => sees(1));
+      await wait(2 * SECOND);
+      expect(page.find('[data-yes]')).not.toBeNull();
+      await interact(() => resized());
+      expect(page.find('[data-yes]')).not.toBeNull();
+      await interact(() => sees(0, 'end'));
+      height = 900;
+      await interact(() => resized());
+      expect(page.find('[data-yes]')).toBeNull();
+      await interact(() => sees(1, 'end'));
+      await wait(2 * SECOND);
+      expect(page.find('[data-yes]')).not.toBeNull();
+    } finally {
+      globalThis.ResizeObserver = Real;
+    }
+  });
+
+  it('holds a form of its own too: its button and Enter in its field lead to what was not seen', async () => {
+    const sent: string[] = [];
+    const page = await inChat(
+      cardOf({
+        render: () => (
+          <form
+            onSubmit={event => {
+              event.preventDefault();
+              sent.push('sent');
+            }}
+          >
+            <input />
+            <button data-send="" type="submit">
+              Send
+            </button>
+          </form>
+        ),
+      }),
+    );
+    let looks = 0;
+    (page.find('[data-request-start]') as HTMLElement).scrollIntoView = () => {
+      looks += 1;
+    };
+    const enter = () =>
+      interact(() => page.find('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    await wait(SECOND);
+    await page.press('[data-send]');
+    await enter();
+    expect(sent).toEqual([]);
+    expect(looks).toBe(2);
+    await interact(() => sees(1));
+    await wait(2 * SECOND);
+    await enter();
+    expect(sent).toEqual(['sent']);
   });
 });

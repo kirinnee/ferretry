@@ -8,7 +8,9 @@
  * - WHOLE ONLY WHERE THE KIND SAID SO (`RequestCard.anywhere`). Else, and for a kind without a card, it says "Open the request": never silence,
  *   never a field or a code outside the window.
  * - NO PRESS BY CHANCE. A card that just came, or shows another version, takes no press for half a second, and every button must have stood still that
- *   long, on top of everything (`use-stood-still.ts`): a chat grows, and a card grows in the window too when something it reads comes in.
+ *   long, on top of everything (`use-stood-still.ts`): a chat grows, and a card grows in the window too when something it reads comes in. In a chat or a list,
+ *   where it comes by itself, twice as long; and a finger that goes on pressing starts the time anew.
+ * - ANSWERS WAIT UNTIL THE REQUEST WAS IN SIGHT: its first line and its end, in every place, before anything can be allowed (`use-whole-seen.ts`).
  * - A PRESS THAT DOES NOTHING SAYS SO, IN SIGHT. The words have a place of their own right above the buttons ({@link RequestNote}), empty most of the time:
  *   words that made room for themselves would push the buttons, and the next press would come too soon again.
  * - THE BUTTONS MAY STAND ELSEWHERE. A kind wraps its row of answers in {@link RequestButtons}; a page that gives a place (`buttonsAt`: the bottom of an
@@ -18,6 +20,7 @@
  */
 import {
   createContext,
+  type FormEvent,
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
@@ -32,7 +35,6 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '../ui/primitives.tsx';
-import { usePageCovered } from './overlay-layers.tsx';
 import { useLockedDaemons } from './passkey-mount.tsx';
 import {
   holdAnsweredRequest,
@@ -43,7 +45,8 @@ import {
   useRequestFeed,
   useRequestOnScreen,
 } from './request-kinds.ts';
-import { STOOD_STILL, useSlippedPress, useStoodStill } from './use-stood-still.ts';
+import { noteEarlyPress, STOOD_STILL, useSlippedPress, useStoodStill } from './use-stood-still.ts';
+import { useInFront, useWholeSeen } from './use-whole-seen.ts';
 
 /** False for `afterMs` after `key` appears (a card and its version), true after: the card takes no press until then. */
 export function useLiveAfter(key: string | undefined, afterMs: number): boolean {
@@ -66,7 +69,7 @@ interface Row {
   readonly box: RefObject<HTMLDivElement | null>;
   /** The last press came too soon, so nothing was sent. */
   readonly soon: boolean;
-  /** Brings the end of the card into sight; there only while that end was not seen. */
+  /** Brings into sight what was not seen of the card yet; there only until the whole was. */
   readonly look?: (() => void) | undefined;
   /** A kind with a row of answers says so, and what to call when it goes. */
   readonly enter: () => () => void;
@@ -156,7 +159,7 @@ const LookAtIt = ({ look }: { readonly look: () => void }) => (
  * page (that row stands on its lower edge), for the end of the card may be out of sight there. `note` is one short line on what a button waits for: it stands in
  * {@link RequestNote}'s place, never in the row, where it would move the buttons.
  *
- * NOTHING IS ALLOWED UNSEEN. Where the row stands away from the card, "See the request" stands in its place until the end of the card was in sight. A
+ * NOTHING IS ALLOWED UNSEEN (`use-whole-seen.ts`). Wherever the row stands, "See the request" stands in its place until the whole card was in sight. A
  * kind need not know of it: its whole row waits. One that has an answer that gives nothing hands in a function: it is given that button as `look`, puts it
  * where its yes stands, and marks the harmless answer `data-request-at-once`; any other press is stopped until the end was seen, whatever the kind draws.
  */
@@ -181,9 +184,15 @@ export function RequestButtons({
         {row?.at === null ? null : (
           <>
             <RequestNote className="-mb-2" soon={row?.soon === true}>
-              {row?.notHere === true ? null : note}
+              {row?.look !== undefined || row?.notHere === true ? null : note}
             </RequestNote>
-            {drawn()}
+            {row === undefined ? (
+              drawn()
+            ) : (
+              <div className="contents" data-request-row="" ref={row.box}>
+                {drawn(row.look === undefined ? undefined : <LookAtIt key="look" look={row.look} />)}
+              </div>
+            )}
           </>
         )}
         {says}
@@ -244,21 +253,31 @@ export function RequestBody({
   const buttons = useRef(function* (): Iterable<Element> {
     for (const box of [body.current, row.current]) if (box !== null) yield* box.querySelectorAll(PRESSED);
   });
-  const stood = useStoodStill(buttons, what, stillMs);
   const isAway = buttonsAt !== undefined;
   const isWindow = surface === 'window';
+  const place = isWindow ? 'window' : isAway ? 'foot' : 'text';
+  // In a chat or a list a card comes by itself, under a finger that may be on its way: its answers stand twice as long before they take a press.
+  const stood = useStoodStill(buttons, what, stillMs, place === 'text' ? 2 : 1);
   /** The page's word that the machine lists it no more; the window's `live` is only its count. */
   const isOver = given === false && !isWindow;
-  const { end, read, setKindEnd, seen, counting, tell } = useEndSeen(body, isAway && !isOver, what, isWindow);
-  const look = useCallback((): void => read.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' }), [read]);
+  const { start, end, setKindEnd, seen, counting, tell, look } = useWholeSeen({
+    box: body,
+    answers: row,
+    version: what,
+    wanted: !isOver,
+    place,
+  });
   const waits = useRef(false);
-  waits.current = isAway && !seen;
+  waits.current = !seen;
   /** The way to the request stands in the place of what allows. */
-  const leads = isAway && !seen && !counting;
+  const leads = !seen && !counting;
   const isCounting = useRef(counting);
   isCounting.current = counting;
   /** How many rows of answers the kind draws away from the card; one that has none keeps its buttons in the card, and the way to them stands there instead. */
   const [rows, setRows] = useState(0);
+  /** Its answers stand in a form of its own, on a page: they wait all the same, and a press that waits leads to what was not seen. */
+  const ownForm = useRef(false);
+  ownForm.current = rows === 0 && !isWindow;
   const enter = useCallback(() => {
     setRows(now => now + 1);
     return () => setRows(now => now - 1);
@@ -296,20 +315,30 @@ export function RequestBody({
       // A dialog or a menu the card opened has its own place, and is not watched here.
       const isMine = (each: Element | null): each is Element =>
         each !== null && (body.current?.contains(each) === true || row.current?.contains(each) === true);
-      if (!isMine(pressed) || pressed.hasAttribute('data-request-look')) return;
+      if (!isMine(pressed)) return;
+      if (pressed.hasAttribute('data-request-look')) {
+        // The yes comes into its place: the same finger's next press waits.
+        noteEarlyPress();
+        return;
+      }
       slipped.clicked();
       const button = pressed.closest('button, [role="button"]');
       const isDead = !alive.current && surface !== 'window';
       if (!isMine(button) && !isDead) return;
+      const isOwn = ownForm.current && isMine(button) && !button.matches('[aria-expanded], [aria-haspopup]');
       const unseen =
-        waits.current && row.current?.contains(pressed) === true && !pressed.hasAttribute('data-request-at-once');
+        waits.current &&
+        (isOwn || row.current?.contains(pressed) === true) &&
+        !pressed.hasAttribute('data-request-at-once');
       if ((unseen && !isCounting.current) || (isDead && over.current)) {
         event.preventDefault();
         event.stopPropagation();
+        noteEarlyPress();
+        if (isOwn && !over.current) look();
         return;
       }
       // A card that has just come says so too: it looks alive, so a press that did nothing would seem lost.
-      if (isMine(button) && stood.may(button) && !isDead && !unseen) {
+      if (isMine(button) && stood.may(button, pressed.hasAttribute('data-request-at-once')) && !isDead && !unseen) {
         setSoon(0);
         stood.pressed();
         counts.current?.(button);
@@ -317,13 +346,25 @@ export function RequestBody({
       }
       event.preventDefault();
       event.stopPropagation();
+      noteEarlyPress();
       setSoon(last => last + 1);
     },
-    [stood, surface, slipped],
+    [stood, surface, slipped, look],
   );
-  const at = isOver && isAway && !seen ? null : buttonsAt;
+  /** Enter in a field of its own form. */
+  const submitted = useCallback(
+    (event: FormEvent): void => {
+      if (!waits.current || !ownForm.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      noteEarlyPress();
+      look();
+    },
+    [look],
+  );
+  const at = isOver && !seen ? null : buttonsAt;
   const notHere = card.notHere === true;
-  const place = useMemo<Row>(
+  const rowPlace = useMemo<Row>(
     () => ({ at, isOver, box: row, soon: soon !== 0, look: leads ? look : undefined, enter, notHere }),
     [at, isOver, soon, leads, look, enter, notHere],
   );
@@ -334,16 +375,23 @@ export function RequestBody({
       onClickCapture={guard}
       onInputCapture={typed}
       onPointerDownCapture={touch}
+      onSubmitCapture={submitted}
     >
       <div inert={isOver || (isWindow && !live)} ref={body}>
+        <span aria-hidden="true" className="-mb-px block h-px scroll-mt-16" data-request-start="" ref={start} />
         <Reading.Provider value={tell}>
-          <EndPlace.Provider value={isAway ? setKindEnd : undefined}>
-            <RowPlace.Provider value={place}>
+          <EndPlace.Provider value={setKindEnd}>
+            <RowPlace.Provider value={rowPlace}>
               {card.render({ onDone, onRefresh, surface, ...(onLater === undefined ? {} : { later: onLater }) })}
             </RowPlace.Provider>
           </EndPlace.Provider>
         </Reading.Provider>
-        {isAway ? <span aria-hidden="true" className="block h-px scroll-mb-4" data-request-end="" ref={end} /> : null}
+        <span
+          aria-hidden="true"
+          className={isAway ? 'block h-px scroll-mb-4' : '-mt-px block h-px scroll-mb-4'}
+          data-request-end=""
+          ref={end}
+        />
       </div>
       {at && leads && rows === 0 && !isWindow ? createPortal(<LookAtIt look={look} />, at) : null}
       {/* A kind whose buttons stand in its own card (a form with a field): in the window its line stands at the foot, for that is always in sight. */}
@@ -354,96 +402,6 @@ export function RequestBody({
       )}
     </div>
   );
-}
-
-/** How much of the card, or of the screen, must be the card for it to stand in front of the person. */
-const IN_FRONT = 0.4;
-
-/**
- * Whether the element is in front of the person now: the page in front, no sheet over it, the element in sight. In doubt: no. `inWindow`: it stands in
- * the window itself, which is what covers the page.
- */
-function useInFront(box: RefObject<HTMLElement | null>, wanted: boolean, inWindow = false): boolean {
-  const covered = usePageCovered();
-  const [sight, setSight] = useState(false);
-  const [awake, setAwake] = useState(() => document.visibilityState === 'visible');
-  useEffect(() => {
-    const look = (): void => setAwake(document.visibilityState === 'visible');
-    document.addEventListener('visibilitychange', look);
-    return () => document.removeEventListener('visibilitychange', look);
-  }, []);
-  useEffect(() => {
-    const element = box.current;
-    if (!wanted || element === null || typeof IntersectionObserver === 'undefined') {
-      setSight(false);
-      return undefined;
-    }
-    const watch = new IntersectionObserver(
-      seen => {
-        const last = seen.at(-1);
-        if (last === undefined) return;
-        const screen = last.rootBounds?.height ?? window.innerHeight;
-        setSight(
-          last.isIntersecting &&
-            (last.intersectionRatio >= IN_FRONT || last.intersectionRect.height >= screen * IN_FRONT),
-        );
-      },
-      { threshold: [0, 0.1, 0.2, 0.3, IN_FRONT, 0.6, 0.8, 1] },
-    );
-    watch.observe(element);
-    return () => watch.disconnect();
-  }, [box, wanted]);
-  return sight && awake && (inWindow || !covered);
-}
-
-/**
- * THE END OF A CARD WHOSE BUTTONS STAND AWAY FROM IT: they come only once it stood in front of the person for a moment, this very version of it. A blink is
- * not enough: while a page still builds, the card can stand in sight until the words above it come and push it down. Never how MUCH of the card: a long one
- * on a low screen would never be enough.
- *
- * `counting`, in the window only: the end stands in front since the card came, and its moment is not over. The answers may be DRAWN then, and still count for
- * nothing: so their own half second (`use-stood-still.ts`) runs beside this one and not after it. The window comes whole; a page still builds under its card,
- * and there the yes would stand for a blink and go again; so would it where another version takes the place of the first. Once: answers may need more room than the way to the
- * request, and that can push the end out of sight. Then the way stands there until the end was seen, and nothing swings to and fro.
- */
-function useEndSeen(card: RefObject<HTMLElement | null>, wanted: boolean, version: string, inWindow: boolean) {
-  const end = useRef<HTMLSpanElement>(null);
-  const [kindEnd, setKindEnd] = useState<HTMLSpanElement | null>(null);
-  const read = useMemo(() => (kindEnd === null ? end : { current: kindEnd }), [kindEnd]);
-  const inFront = useInFront(read, wanted, inWindow);
-  const [seenFor, setSeenFor] = useState<string | undefined>();
-  const [readers, setReaders] = useState(0);
-  const tell = useCallback((by: 1 | -1): void => setReaders(now => now + by), []);
-  const reads = readers > 0;
-  const [countingFor, setCountingFor] = useState<string | undefined>();
-  const lostFor = useRef<string | undefined>(undefined);
-  const cameWith = useRef(version);
-  useEffect(() => {
-    // What was read in may have pushed the end down, and that is told a moment later: nothing is drawn early for it.
-    if (reads) lostFor.current = version;
-    if (!inFront || reads) return undefined;
-    // A picture has its height only once it is loaded, and then the end moves down: until then this is not the end.
-    const isLoading = (): boolean => [...(card.current?.querySelectorAll('img') ?? [])].some(each => !each.complete);
-    const count = (): void => {
-      if (isLoading()) timer = setTimeout(count, STOOD_STILL.ms);
-      else setSeenFor(version);
-    };
-    let timer = setTimeout(count, STOOD_STILL.ms);
-    const isFresh = inWindow && cameWith.current === version && lostFor.current !== version;
-    if (isFresh && !isLoading()) setCountingFor(version);
-    return () => {
-      clearTimeout(timer);
-      setCountingFor(undefined);
-    };
-  }, [card, inFront, reads, version, inWindow]);
-  useEffect(() => {
-    if (!inFront) return undefined;
-    return () => {
-      lostFor.current = version;
-    };
-  }, [inFront, version]);
-  const seen = seenFor === version;
-  return { end, read, setKindEnd, seen, counting: !seen && countingFor === version, tell };
 }
 
 /**

@@ -81,6 +81,8 @@ const open = async (...cards: readonly Card[]) => {
   };
 };
 
+/** After any press, one that came too soon too, a yes waits a second. */
+const SECOND = 1_100;
 const TOO_SOON = 'Too soon, not sent. Press again.';
 const CHANGED = 'Not sent: this changed while you had it open. Look again, then press.';
 
@@ -92,7 +94,7 @@ it('takes no yes on a card that has just come into the place of another, says so
   await page.press('[data-yes=three]');
   expect([answered, page.said()]).toEqual([[], TOO_SOON]);
 
-  await wait(600);
+  await wait(SECOND);
   await page.press('[data-yes=three]');
   expect([answered, page.said()]).toEqual([['yes three'], undefined]);
 });
@@ -108,7 +110,7 @@ it('takes no yes on a card that moved up because the one above it went, though t
   await page.press('[data-yes=two]');
   expect([answered, page.said()]).toEqual([[], TOO_SOON]);
 
-  await wait(600);
+  await wait(SECOND);
   await page.press('[data-yes=two]');
   expect(answered).toEqual(['yes two']);
 });
@@ -163,10 +165,24 @@ it('holds the first press after a question changed in place, however late, and t
   await page.press('[data-yes=one]');
   expect([answered, page.said()]).toEqual([[], TOO_SOON]);
 
-  await wait(600);
+  await wait(SECOND);
   await page.press('[data-yes=one]');
   expect(answered).toEqual(['yes one 2']);
 });
+
+for (const every of [300, 500, 900])
+  it(`gives a finger that presses every ${every} ms nothing when another question comes under it, and still takes its No`, async () => {
+    const page = await open({ id: 'one' });
+    await wait(600);
+    await page.show({ id: 'two' });
+    for (let press = 0; press < 8; press += 1) {
+      await page.press('[data-yes=two]');
+      await wait(every);
+    }
+    expect([answered, page.said()]).toEqual([[], TOO_SOON]);
+    await page.press('[data-no=two]');
+    expect(answered).toEqual(['no two']);
+  });
 
 it('calls nothing changed that changed in a row nobody had open', async () => {
   const page = await open({ id: 'one', version: 1, shut: true });

@@ -19,7 +19,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { noteRequestPress, useSlippedPress, useStoodStill } from './use-stood-still.ts';
+import { noteEarlyPress, noteRequestPress, useSlippedPress, useStoodStill } from './use-stood-still.ts';
 
 const TOO_SOON = 'Too soon, not sent. Press again.';
 const CHANGED = 'Not sent: this changed while you had it open. Look again, then press.';
@@ -84,6 +84,7 @@ export function SurePresses({ children, className = '', ...rest }: ComponentProp
     const from = down.current?.name ?? press.name;
     down.current = undefined;
     const refuse = (words: string): void => {
+      noteEarlyPress();
       event.preventDefault();
       event.stopPropagation();
       setSaid({ words, top: under(press.card) });
