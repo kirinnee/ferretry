@@ -80,6 +80,31 @@ describe('conditional reads', () => {
   });
 });
 
+describe('a cache that cannot hold its number of files', () => {
+  test('never fails the answer: the answer still comes, and the log says so', async () => {
+    const github = new FakeGithub();
+    github.rate(5000, NOW_SEC + 3000);
+    const nowMs = NOW_SEC * 1000;
+    const port = new MemoryStateFolder(() => nowMs).port([PULLS_CACHE]);
+    const warned: string[] = [];
+    const cache = new PullsCache(
+      {
+        ...port,
+        list: async () => {
+          throw new Error('unreadable');
+        },
+      },
+      () => nowMs,
+      { ...quiet, warn: message => void warned.push(message) },
+    );
+    const client = new GithubClient(github.accounts, cache, () => nowMs, quiet);
+    github.set('/repos/o/r', { id: 1 });
+    const got = await client.get({ project: PROJECT, account: FAKE_ACCOUNT, path: '/repos/o/r' });
+    expect(got.ok && got.value).toMatchObject({ body: { id: 1 }, fromCache: false });
+    expect(warned).toContain('the cache could not be held to its number of files');
+  });
+});
+
 describe('the three refusals GitHub gives', () => {
   const refusal = async (status: number, message: string) => {
     const w = world();

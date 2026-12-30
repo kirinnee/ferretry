@@ -9,6 +9,11 @@ export const PULLS_CACHE = defineState({ name: 'cache', path: 'cache/*', store: 
 
 /** What the cache keeps for one project, oldest out first. */
 export const MAX_CACHE_BYTES_PER_PROJECT = 32 * 1024 * 1024;
+/**
+ * What the cache keeps in ALL projects together, in files: oldest out first, the projects that are being watched last.
+ * A folder that holds thousands of small answers is a cost of its own, so the number of files is held beside the bytes.
+ */
+export const MAX_CACHE_FILES = 3000;
 /** One answer larger than this is served but not kept. */
 export const MAX_CACHE_ENTRY_BYTES = 8 * 1024 * 1024;
 

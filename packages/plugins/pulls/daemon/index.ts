@@ -28,7 +28,13 @@ const RECONCILE_EVERY = milliseconds(10 * 60_000);
  */
 export default implementDaemon(manifest, {
   build: ({ needs, uses, kernel }) => {
-    const cache = new PullsCache(kernel.state, () => kernel.clock.nowMs(), kernel.log);
+    const watchStore = new WatchStore(kernel.state, kernel.log);
+    const cache = new PullsCache(
+      kernel.state,
+      () => kernel.clock.nowMs(),
+      kernel.log,
+      async () => new Set(await watchStore.projects()),
+    );
     // Later units read GitHub through this one client (one budget, one cache).
     const jobLogs = new JobLogCache();
     const github = new GithubClient(needs.gitAccounts, cache, () => kernel.clock.nowMs(), kernel.log);
@@ -39,6 +45,8 @@ export default implementDaemon(manifest, {
       const [projects, accounts] = await Promise.all([needs.projects.list(), needs.gitAccounts.list()]);
       await cache.reconcile(new Set(projects.map(project => project.id)), new Set(accounts.map(account => account.id)));
     };
+    // Too many stored answers are tidied as soon as the daemon serves, before the housekeeping lane opens.
+    kernel.jobs.add({ id: 'cache-tidy', schedule: { onceAfterStart: true }, run: async () => await cache.tidy() });
     kernel.jobs.add({
       id: 'cache-reconcile',
       schedule: { every: RECONCILE_EVERY },
@@ -49,7 +57,7 @@ export default implementDaemon(manifest, {
     // E2: the watch of each project's PRs and CI. Its pushes go through Access when Access is there.
     const watch = watchFeature({
       github,
-      store: new WatchStore(kernel.state, kernel.log),
+      store: watchStore,
       projects: async () => await needs.projects.list(),
       accounts: async () => await needs.gitAccounts.list(),
       config: () => kernel.config.file(PullsConfigDef),

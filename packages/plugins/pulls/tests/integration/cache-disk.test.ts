@@ -56,7 +56,8 @@ describe('the cache on a real disk', () => {
     await w.cache.put(P1, A1, '/a', { etag: 'e', body: 1 });
     await w.cache.put(P2, A1, '/a', { etag: 'e', body: 2 });
     await w.cache.reconcile(new Set([P1]), new Set());
-    expect(await readdir(join(w.home, 'state', 'pulls', 'cache', P1))).toEqual([]);
+    // A folder left with nothing in it goes too (it is a place of its own to the kernel): empty or gone.
+    expect(await readdir(join(w.home, 'state', 'pulls', 'cache', P1)).catch(() => [])).toEqual([]);
     expect(await readdir(join(w.home, 'state', 'pulls', 'cache'))).not.toContain(P2);
   });
 });
