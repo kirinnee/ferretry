@@ -88,6 +88,7 @@ const world = (over: { from?: number; near?: boolean; aged?: boolean; fate?: Fat
     },
     propose: async proposal => {
       const raiseKey = proposalKey(proposal);
+      if (raiseKey === undefined) throw new Error('the question has no key');
       keys.push(raiseKey);
       asked = {
         askId: `A${String(keys.length)}`,
