@@ -52,7 +52,7 @@ export interface MovePane {
   screen(): Promise<string | undefined>;
   /**
    * Ends the named processes below the pane's root, each with all it started, and answers the numbers that still run
-   * ({@link Runner.endDescendants}). Absent: this ferret's runner cannot end a single process.
+   * ({@link Runner.endDescendants}). Absent: this ferret's runner cannot end one process alone.
    */
   end?(targets: readonly RunnerDescendant[]): Promise<readonly number[]>;
 }
