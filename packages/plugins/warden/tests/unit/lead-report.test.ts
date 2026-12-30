@@ -177,6 +177,15 @@ describe('what a lead is told about a move that was refused', () => {
     should(leadMessage(report)).containEql('Wait for the owner');
   });
 
+  it('should say what is true when both switches are on: the hour still runs, or the two go to different addresses', () => {
+    const why = (asked: 'hour' | 'address') =>
+      buildLeadReport(WREN, { ...base, why: { code: 'not_allowed', asked } }).why;
+    should(why('hour')).containEql('have not begun yet');
+    should(why('hour')).containEql('without an answer it decides by itself then');
+    should(why('address')).containEql('go to different addresses');
+    for (const words of [why('hour'), why('address')]) should(words).not.containEql('do not both have');
+  });
+
   it('should say the target has no fresh reading, with the reading in the owner’s words', () => {
     // Act
     const report = buildLeadReport(WREN, {
@@ -221,12 +230,30 @@ describe('what a lead is told about a move that was refused', () => {
 
     // Assert
     should(jobs.why).containEql(
-      "still running (pid 41 (bun)). The Warden does not stop a ferret's background jobs yet",
+      'still running (pid 41 (bun)). The Warden could not stop them or may not, so it left it where it is',
     );
     should(jobs.why).containEql('will check again');
     should(jobs.why).not.containEql('approv');
     should(approved.why).containEql('the owner must approve again once they have ended');
     should(survivors.why).containEql('still running after the Warden stopped them: pid 41 (bun)');
+  });
+
+  it('should say in one line that a ferret moved and what was stopped for it, and ask nothing', () => {
+    // Act
+    const report = buildLeadReport(WREN, {
+      kind: 'moved',
+      from: 'claude-a',
+      to: 'claude-b',
+      because: 'claude-a hit its usage limit',
+      jobs: 'pid 41 (bun)',
+    });
+
+    // Assert
+    should(report.happened).equal(
+      'wren was moved from claude-a to claude-b. Its background jobs were stopped for that: pid 41 (bun).',
+    );
+    should(report.why).containEql('claude-a hit its usage limit, and the jobs did not end by themselves in time');
+    should(report.options.map(option => option.commands)).eql([[]]);
   });
 
   it('should carry the sentence of an approved move that was refused', () => {
@@ -523,7 +550,7 @@ describe('what the owner reads when there is no lead', () => {
     });
     should(report.why).containEql('Investigation moves always need');
     should(leadMessage(report)).containEql('Wait for the owner');
-    should(leadMessage(report)).not.containEql('not both marked');
+    should(leadMessage(report)).not.containEql('do not both have');
   });
   it('should respect an owner rejection and never suggest that rejected move', () => {
     const report = buildLeadReport(WREN, {

@@ -214,3 +214,30 @@
     font-size: 14px;
   }
 }
+
+/* The notes slot under the facts at the head: its boxes take no room of their own, so a slot that draws nothing leaves no gap in the head. */
+.fy-slot[data-slot='topics.notes'],
+.fy-slot[data-slot='topics.notes'] > .fy-panel {
+  display: contents;
+}
+
+/* What happened to an archived topic (closed, deleted or joined into another by a ferret): the words and the one press that takes it back. */
+.fy-topic__tidy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm);
+  margin: 0;
+}
+.fy-topic__tidyWords {
+  flex: 1 1 14rem;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fy-topic__tidyLink {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}

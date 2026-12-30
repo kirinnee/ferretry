@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
-import { type AskId, hungThingOf } from '../../../../contract/v2/index.ts';
+import { type AskId, type HungAct, hungThingOf, shownNoMore } from '../../../../contract/v2/index.ts';
 import { settleHung } from '../../../../daemon/lib/hung/statements.ts';
 import { AsksSummaryDb } from '../../../../daemon/adapters/store/summary-db.ts';
 import { AsksRetentionDb } from '../../../../daemon/adapters/store/retention-db.ts';
@@ -34,7 +34,13 @@ afterEach(async () => await rig.dispose());
 const meta = (by?: string) => ({ requestId: crypto.randomUUID(), ...(by === undefined ? {} : { by }) });
 
 /** The yes to version `v` of the spec of `task`, as the Board asks for it. */
-const ask = async (task: string, v = 1, ferret: string | null = WREN, raiseKey = `board.spec:${task}:v${String(v)}`) =>
+const ask = async (
+  task: string,
+  v = 1,
+  ferret: string | null = WREN,
+  raiseKey = `board.spec:${task}:v${String(v)}`,
+  more: object = {},
+) =>
   await topics.raiseAgenda(
     'board',
     {
@@ -62,7 +68,7 @@ const ask = async (task: string, v = 1, ferret: string | null = WREN, raiseKey =
       },
       urgency: 1,
     },
-    { requestId: crypto.randomUUID(), raiseKey },
+    { requestId: crypto.randomUUID(), raiseKey, ...more },
     ferret ?? undefined,
   );
 const item = (tasks: readonly string[], over: Record<string, unknown> = {}) => ({
@@ -145,6 +151,252 @@ describe('which question is an act, and whose word that is', () => {
   });
 });
 
+describe('one question for one plan: an item that is about the task has its yes, also without a tab for it', () => {
+  const plain = { tabs: 'not-needed' };
+  const linked = (...tasks: string[]) => ({ ...plain, links: { tasks } });
+  const named = (now: string) => ({ ...plain, now });
+  const tabsOf = async (id: AskId) =>
+    (await topics.readAgenda(id, { existing: false }))?.page?.tabs.map(tab =>
+      'fromWork' in tab ? `${tab.fromWork} ${tab.task}` : tab.id,
+    );
+
+  test('it links the task: one row, whichever came first, with the text beside the button; what the ferret wrote stays as it is', async () => {
+    const before = await write([], linked('F1'));
+    const first = await ask('F1');
+    const second = await ask('F2');
+    const after = await write([], linked('F2'));
+    expect(await inbox()).toEqual(expect.arrayContaining([before, after]));
+    expect((await inbox()).length).toBe(2);
+    for (const [host, question, task] of [
+      [before, first, 'F1'],
+      [after, second, 'F2'],
+    ] as const) {
+      expect((await acts(host)).map(act => act.id)).toEqual([question]);
+      expect(await tabsOf(host)).toEqual([`spec ${task}`]);
+      // Written with no tabs, it has one now: a page that is told to leave them out would never open it.
+      expect((await topics.readAgenda(host, { existing: false }))?.page?.leftOut).toEqual([]);
+    }
+    const stored = await rig
+      .db()
+      .read<{ body: string }>('SELECT body_json AS body FROM ask_objects WHERE ask_id = ?', [Number(before.slice(1))]);
+    expect(stored.ok && stored.value[0]?.body.includes('fromWork')).toBe(false);
+    await approve(first);
+    expect(await states(before)).toEqual([['F1', 1, 'ended']]);
+    // A tab of its own that has the name already keeps it.
+    const words = await write([], { ...linked('F3'), tabs: [{ id: 'spec-f3', title: 'Mine', body: 'My words.' }] });
+    await ask('F3');
+    const tabs = (await topics.readAgenda(words, { existing: false }))?.page?.tabs ?? [];
+    expect(tabs.map(tab => tab.id)).toEqual(['spec-f3', 'spec-f3-yes']);
+  });
+  test('its words name the one task: the same; a word in passing is no home for a yes', async () => {
+    const host = await write(
+      [],
+      named('You asked for a quick search. The plan of &F12 is written and waits.\n\nRead it.'),
+    );
+    const question = await ask('F12');
+    expect((await acts(host)).map(act => act.id)).toEqual([question]);
+    for (const now of [
+      'Two things run now. &F3 is done, and next comes &F4.\n\nNothing for you.',
+      'The task &F34 is another one than you think of here.\n\nNothing for you.',
+      'F3 is named without its sign, so it may be anything.\n\nNothing for you.',
+    ])
+      expect(await acts(await write([], named(now)))).toEqual([]);
+    const alone = await ask('F3');
+    expect(await inbox()).toContain(alone);
+    // A longer number, or a task of another kind, is a second task as well.
+    for (const other of ['F55', 'B7', 'I8', 'C9']) {
+      const both = await write([], named(`The plan of &F5 is written, and &${other} comes next.\n\nRead it.`));
+      const waits = await ask('F5', Number(other.slice(1)));
+      expect(await acts(both)).toEqual([]);
+      expect(await inbox()).toContain(waits);
+    }
+    // It links another task: that one it is about, whatever its words name.
+    expect(
+      await acts(await write([], { ...linked('F9'), now: 'It goes the way of &F3.\n\nNothing for you.' })),
+    ).toEqual([]);
+  });
+  test('another ferret, or an item without a page, never has it', async () => {
+    const other = await write([], linked('F1'), 'f-finch');
+    const words = await write([], named('The plan of &F1 is written and waits.\n\nRead it.'), 'f-finch');
+    const question = await ask('F1');
+    expect([await acts(other), await acts(words)]).toEqual([[], []]);
+    expect(await inbox()).toContain(question);
+  });
+  test('of several the one with the tab has it, then the one about the fewest tasks, then the newest', async () => {
+    const tab = await write(['F1']);
+    await write([], linked('F1'));
+    await ask('F1');
+    expect((await acts(tab)).length).toBe(1);
+    const one = await write([], linked('F2'));
+    await write([], linked('F2', 'F3', 'F4'));
+    await ask('F2');
+    expect((await acts(one)).length).toBe(1);
+    await write([], linked('F5'));
+    const newest = await write([], linked('F5'));
+    await ask('F5');
+    expect((await acts(newest)).length).toBe(1);
+  });
+  test('an item with options of its own: a press on one answers only that one, both ways', async () => {
+    const own = {
+      ...linked('F1'),
+      type: 'choice',
+      options: [
+        { label: 'Build it', detail: 'It starts.' },
+        { label: 'No', detail: 'Nothing changes.' },
+      ],
+      recommended: 'Build it',
+      why: 'It is what you asked for.',
+    };
+    const host = await write([], own);
+    const question = await ask('F1');
+    await approve(question);
+    expect((await topics.readAgenda(host, { existing: false }))?.state).toBe('open');
+    expect(await inbox()).toContain(host);
+    const second = await write([], { ...own, links: { tasks: ['F2'] } });
+    const waits = await ask('F2');
+    const choice = (await topics.readAgenda(second, { existing: false }))?.action as { options: { id: string }[] };
+    await reply(second, { type: 'choice', choice: choice.options[0]?.id });
+    expect((await topics.readAgenda(waits, { existing: false }))?.state).toBe('open');
+    // A choice on the item is an answer to it like words are: the yes beside it rests, so the clock of the Board counts it as not seen.
+    expect((await topics.readAgenda(waits, { existing: false }))?.rests).toBe(true);
+  });
+  test('a ferret above the leading one has it when the leading one shows it nowhere; its own item goes first; nobody else ever', async () => {
+    const JAY = 'f-jay';
+    const above = await write([], linked('F1'), JAY);
+    await write([], linked('F1'), 'f-finch');
+    const question = await ask('F1', 1, WREN, undefined, { alsoOn: [JAY] });
+    expect((await acts(above)).map(act => act.id)).toEqual([question]);
+    expect(await inbox()).not.toContain(question);
+    // Written again it still has it, and its press counts.
+    await rewrite(above, [], linked('F1'), JAY);
+    expect((await acts(above))[0]?.state).toBe('open');
+    await approve(question);
+    expect(await states(above)).toEqual([['F1', 1, 'ended']]);
+
+    const theirs = await write([], linked('F2'), JAY);
+    const own = await write([], linked('F2'));
+    const second = await ask('F2', 1, WREN, undefined, { alsoOn: [JAY] });
+    expect((await acts(own)).map(act => act.id)).toEqual([second]);
+    expect(await acts(theirs)).toEqual([]);
+  });
+  test('a question for an item only: in no list while it stands on none, there when it does, hidden again and never lost', async () => {
+    const question = await ask('F1', 1, WREN, undefined, { onItemOnly: true });
+    const read = async () => await topics.readAgenda(question, { existing: false });
+    const key = async () => (await rig.service().find('board', { key: 'board.spec:F1:v1' })).rows.map(each => each.id);
+    const chat = async () =>
+      (await rig.service().find('agenda', { in: `ferret:${WREN}`, state: ['open'] })).rows.map(each => each.id);
+    expect([await inbox(), await chat()]).toEqual([[], []]);
+    expect(await key()).toEqual([question]);
+    expect(await read()).toMatchObject({ state: 'open', onItemOnly: true });
+    expect((await read())?.on).toBeUndefined();
+    const host = await write([], linked('F1'));
+    expect([await inbox(), (await read())?.on]).toEqual([[host], host]);
+    await rewrite(host, [], linked('F9'));
+    expect([await inbox(), (await read())?.on]).toEqual([[host], undefined]);
+    // It is answered where the task's page shows it, and is history like any other then.
+    await approve(question);
+    expect(await read()).toMatchObject({ closedAs: 'answered' });
+    expect(
+      (await rig.service().find('agenda', { state: ['answered', 'dismissed', 'open'] })).rows.map(each => each.id),
+    ).toContain(question);
+  });
+  test('both were there before the update: the next look puts the question on the item, once', async () => {
+    const host = await write([], linked('F1'));
+    const question = await ask('F1');
+    // As an older program left it: the offer, and nothing that says where it stands.
+    await rig.db().mutate({
+      request: { caller: 'old', requestId: 'old-2', digest: 'x', result: '{}' },
+      statements: [
+        {
+          sql: "DELETE FROM raise_keys WHERE raiser IN ('#on', '#holds') AND ask_id IN (?1, ?2)",
+          params: [Number(host.slice(1)), Number(question.slice(1))],
+        },
+      ],
+    });
+    expect(await inbox()).toEqual(expect.arrayContaining([host, question]));
+    await rig.service().sweepActs();
+    expect(await inbox()).toEqual([host]);
+    expect((await acts(host)).map(act => act.id)).toEqual([question]);
+  });
+  test('what waits on no item of a ferret: the newest, only its own, and nothing once it stands on one', async () => {
+    expect(await topics.loneYes(WREN)).toBeUndefined();
+    await ask('F1');
+    await ask('F2', 1, WREN, 'board.design:F2:v1');
+    await ask('F3', 1, 'f-finch', undefined, { alsoOn: [WREN] });
+    expect(await topics.loneYes(WREN)).toEqual({ kind: 'design', thing: 'F2' });
+    await write([], linked('F2'));
+    expect(await topics.loneYes(WREN)).toEqual({ kind: 'spec', thing: 'F1' });
+    await write([], linked('F1'));
+    expect(await topics.loneYes(WREN)).toBeUndefined();
+  });
+  test('another ferret leads the task now: the question goes over to its item, and no door opens for anybody else', async () => {
+    const [JAY, KEY] = ['f-jay', 'board.spec:F1:v1'];
+    const leads = async (ferret: string, alsoOn?: readonly string[]) =>
+      await rig.service().leadsNow('board', KEY, { ferret, ...(alsoOn === undefined ? {} : { alsoOn }) });
+    const [old, theirs] = [await write([], linked('F1')), await write([], linked('F1'), JAY)];
+    const question = await ask('F1');
+    // Put off on the old item: under a new lead it is asked again.
+    await words(old, 'Which letters?');
+    expect(await leads(JAY)).toBe(true);
+    expect([await acts(old), (await acts(theirs)).map(act => [act.id, act.state])]).toEqual([[], [[question, 'open']]]);
+    expect((await topics.readAgenda(question, { existing: false }))?.on).toBe(theirs);
+    // Said again it is nothing, also when the clock that puts an item with its task names somebody else meanwhile.
+    await rig.db().mutate({
+      request: { caller: 'asks', requestId: 'whose-1', digest: 'x', result: '{}' },
+      statements: [{ sql: 'UPDATE asks SET about_ref = ? WHERE id = ?', params: ['f-owl', Number(question.slice(1))] }],
+    });
+    // And back, with the one above beside it: that item keeps it while the lead has none.
+    expect(await leads(JAY)).toBe(false);
+    expect(await leads('f-finch', [JAY])).toBe(true);
+    expect((await acts(theirs)).map(act => act.id)).toEqual([question]);
+    // Nobody of them has an item: it stands alone, and goes onto the next one the new lead writes.
+    expect(await leads('f-owl')).toBe(true);
+    expect(await inbox()).toContain(question);
+    const next = await write([], linked('F1'), 'f-owl');
+    expect((await acts(next)).map(act => act.id)).toEqual([question]);
+    // One that is over, one nobody raised, and one that is the yes to nothing stay as they are.
+    await approve(question);
+    expect(await leads(JAY)).toBe(false);
+    expect(await rig.service().leadsNow('board', 'board.spec:F404:v1', { ferret: JAY })).toBe(false);
+    expect(await states(next)).toEqual([['F1', 1, 'ended']]);
+  });
+  test('another ferret leads it in the very moment the owner answers: the answer stays on the item it was given on', async () => {
+    const host = await write([], linked('F1'));
+    const question = await ask('F1');
+    const store = rig.store();
+    const commit = store.commit.bind(store);
+    let answered = false;
+    store.commit = async mutation => {
+      if (!answered) {
+        answered = true;
+        await approve(question);
+      }
+      return await commit(mutation);
+    };
+    expect(await rig.service().leadsNow('board', 'board.spec:F1:v1', { ferret: 'f-jay' })).toBe(false);
+    expect(answered).toBe(true);
+    expect(await states(host)).toEqual([['F1', 1, 'ended']]);
+  });
+  test('seen on an item only stays so under another lead', async () => {
+    const question = await ask('F1', 1, WREN, undefined, { onItemOnly: true });
+    await rig.service().leadsNow('board', 'board.spec:F1:v1', { ferret: 'f-jay' });
+    expect(await inbox()).toEqual([]);
+    const host = await write([], linked('F1'), 'f-jay');
+    expect((await acts(host)).map(act => act.id)).toEqual([question]);
+  });
+  test('answered, or put off, in the moment the plan comes: the yes is never lost', async () => {
+    const answered = await write([], linked('F1'));
+    await reply(answered, { type: 'got-it' });
+    const alone = await ask('F1');
+    expect(await inbox()).toContain(alone);
+    const later = await write([], linked('F2'));
+    const hung = await ask('F2');
+    await reply(later, { type: 'words', text: 'Not this way.' });
+    expect((await topics.readAgenda(hung, { existing: false }))?.state).toBe('open');
+    expect((await states(later))[0]?.[2]).toBe('resting');
+  });
+});
+
 describe('three specs on one item', () => {
   test('one row in every list, whichever came first; each has its own key, version and answer', async () => {
     const first = await ask('F1');
@@ -200,6 +452,57 @@ describe('three specs on one item', () => {
     await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
     const back = await rig.service().find('agenda', { in: 'me', since: delta.version });
     expect(back.rows.filter(each => each.state === 'open').map(each => each.id)).toEqual([question]);
+  });
+  test('its own question is answered and its ferret closes it: the yes stands alone at once, with its button', async () => {
+    const host = await write(['F1'], {
+      type: 'choice',
+      options: [{ label: 'Dark' }, { label: 'Light' }],
+      recommended: 'Dark',
+      why: 'As the door.',
+    });
+    const question = await ask('F1');
+    const action = (await topics.readAgenda(host, { existing: false }))?.action;
+    const dark = action?.type === 'choice' ? action.options[0] : undefined;
+    await reply(host, { type: 'choice', choice: dark?.id });
+    // It is its ferret's turn: until it says a word the yes rests there.
+    expect([await inbox(), (await row(host))?.state]).toEqual([[], 'answered']);
+    rig.published.changed.length = 0;
+    await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
+    expect(await inbox()).toEqual([question]);
+    expect(rig.published.changed.map(each => each.ask)).toContain(question);
+    // What he answered stays as it was, and closing it again does nothing.
+    expect((await row(host))?.state).toBe('answered');
+    await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
+    expect((await topics.readAgenda(question, { existing: false }))?.rests).toBeUndefined();
+    await approve(question);
+    expect(await inbox()).toEqual([]);
+  });
+  test('its ferret says what came out: a pressed yes is an answer, an item nobody pressed on was not answered', async () => {
+    const finish = async (host: AskId) => {
+      await topics.finishAgenda(host, 'The footer is dark now.', meta(WREN) as never);
+      return (await topics.readAgenda(host, { existing: false }))?.agenda.whereWeAre;
+    };
+    const pressed = await write(['F1']);
+    await approve(await ask('F1'));
+    expect(await finish(pressed)).toBe('Finished: The footer is dark now.');
+    const silent = await write(['F2']);
+    await ask('F2');
+    expect(await finish(silent)).toStartWith('You did not answer this: ');
+  });
+  test('its ferret closes an item: which yeses nobody sees now, and which another item shows', async () => {
+    const host = await write(['F1', 'F2', 'F3']);
+    await ask('F1');
+    await ask('F2');
+    await approve(await ask('F3'));
+    const waited = await rig.service().waitsOn(host);
+    expect(waited.map(act => act.thing)).toEqual(['F1', 'F2']);
+    expect(await rig.service().onNoItem(waited)).toEqual([]);
+    await write(['F2']);
+    await rig.service().close('asks', host, { reason: 'withdrawn' }, meta(WREN));
+    const [lost, ...more] = await rig.service().onNoItem(waited);
+    expect([lost?.thing, more]).toEqual(['F1', []]);
+    expect(shownNoMore(lost as HungAct)).toStartWith("the spec of &F1 still waits for the owner's yes");
+    expect(await rig.service().waitsOn('A999' as AskId)).toEqual([]);
   });
   test('an item with its own question goes on waiting for the person when the last act is over', async () => {
     const host = await write(['F1'], {
@@ -451,5 +754,7 @@ test('no statement of the acts walks a whole table', async () => {
     ),
   );
   const steps = plans.flatMap(each => (each.ok ? each.value.map(step => step.detail) : [JSON.stringify(each.error)]));
-  expect(steps.filter(step => /^SCAN (?!t\b|json_each|placed|\(|CONSTANT|VIRTUAL|p\b)/u.test(step))).toEqual([]);
+  expect(steps.filter(step => /^SCAN (?!t\b|l\b|k\b|json_each|placed|\(|CONSTANT|VIRTUAL|p\b)/u.test(step))).toEqual(
+    [],
+  );
 });

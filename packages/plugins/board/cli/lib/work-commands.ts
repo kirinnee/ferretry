@@ -14,6 +14,8 @@ import {
   CLARITY_QUESTIONS,
   type ClarityQuestion,
   formatTaskRef,
+  type OnMergeRequest,
+  OnMergeRequestSchema,
   readWorkMove,
   WORK_REASON_MAX,
   type WorkMoveResponse,
@@ -39,6 +41,7 @@ interface WorkGateway {
   triage(id: string, request: WorkTriageRequestInput): Promise<WorkMoveResponse>;
   triageNew(request: WorkTriageNewRequestInput): Promise<WorkMoveResponse>;
   stage(id: string, request: WorkStageRequestInput): Promise<WorkMoveResponse>;
+  onMerge(id: string, request: OnMergeRequest): Promise<WorkMoveResponse>;
   answer(id: string, request: WorkAnswerRequestInput): Promise<WorkMoveResponse>;
   unknown(id: string, request: WorkUnknownRequestInput): Promise<WorkMoveResponse>;
 }
@@ -77,11 +80,22 @@ export class ClientWorkGateway implements WorkGateway {
       await this.client.call<unknown>('POST /v1/board/tasks/:taskId/stage', { params: { taskId: id }, body: request }),
     );
   }
+
+  async onMerge(id: string, request: OnMergeRequest) {
+    return readWorkMove(
+      await this.client.call<unknown>('POST /v1/board/tasks/:taskId/on-merge', {
+        params: { taskId: id },
+        body: request,
+      }),
+    );
+  }
 }
 
 export interface TriageFlags {
   /** With no id: the words of the wish the new task is made from. */
   readonly ask?: string | undefined;
+  /** With no id: why the new task is another thing than the open one it looks like. */
+  readonly another?: string | undefined;
   readonly json?: boolean | undefined;
   readonly file?: string | undefined;
   readonly kind?: string | undefined;
@@ -103,6 +117,13 @@ export interface TriageFlags {
   readonly lessRisk?: string | undefined;
   /** The topic the task is put on: `T12`. */
   readonly topic?: string | undefined;
+}
+
+export interface OnMergeFlags {
+  readonly json?: boolean | undefined;
+  readonly from?: string | undefined;
+  readonly pr?: string | undefined;
+  readonly off?: boolean | undefined;
 }
 
 export interface StageFlags {
@@ -320,6 +341,10 @@ export class WorkController {
     const ref = idText === undefined ? undefined : requireTaskRef(idText);
     if (ref !== undefined && flags.ask !== undefined)
       refuse('--ask names the words of a NEW task: use it with --new and no id');
+    const another = flags.another?.trim();
+    if (another !== undefined && ref !== undefined)
+      refuse('--another says why a NEW task is another one: use it with --new and no id');
+    if (another === '') refuse('say why it is another thing: --another "<why it is another>"');
     // An empty --title is none: a triage is never refused for want of a name.
     const title = (flags.title ?? '').trim();
     const long = taskTitleIssue(title);
@@ -333,7 +358,11 @@ export class WorkController {
       if (ref !== undefined) return await this.deps.gateway.triage(ref.id, request);
       const { lessRisk, loop: _loop, ...first } = request;
       if (lessRisk !== undefined) refuse('--less-risk is for a task that came out of a Discovery, never for a new one');
-      return await this.deps.gateway.triageNew({ ...first, ...(flags.ask === undefined ? {} : { ask: flags.ask }) });
+      return await this.deps.gateway.triageNew({
+        ...first,
+        ...(flags.ask === undefined ? {} : { ask: flags.ask }),
+        ...(another === undefined ? {} : { another }),
+      });
     });
     if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
     const made = response.made.length === 0 ? '' : `; made ${response.made.map(formatTaskRef).join(', ')}`;
@@ -407,6 +436,21 @@ export class WorkController {
     const response = await explainingRefusals(async () => await this.deps.gateway.unknown(id, request));
     if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
     this.deps.output.success(response.next ?? `${formatTaskRef(response.card)} waits for its Discovery.`);
+  }
+
+  /** `fy task on-merge <id> <to>`: where the task goes once its pull requests are merged, or `--off`. */
+  async onMerge(idText: string, toText: string, flags: OnMergeFlags): Promise<void> {
+    const ref = requireTaskRef(idText);
+    const to = toText.trim();
+    const given = flags.off === true ? { off: true } : { to, from: flags.from, pr: flags.pr };
+    if (flags.off === true ? to !== '' : to === '')
+      refuse(`say where it goes, or --off: ${this.deps.binary} task on-merge ${idText} <stage>`);
+    const request = OnMergeRequestSchema.safeParse(JSON.parse(JSON.stringify(given)));
+    if (!request.success) return refuse(`${to} or --from is no stage a merge moves a task between`);
+    const response = await explainingRefusals(async () => await this.deps.gateway.onMerge(ref.id, request.data));
+    this.deps.output.success(
+      flags.json === true ? asJson(workWire(response)) : (response.next ?? formatTaskRef(response.card)),
+    );
   }
 
   async stage(idText: string, stageText: string, flags: StageFlags): Promise<void> {

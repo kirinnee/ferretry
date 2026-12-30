@@ -1,4 +1,4 @@
-import type { AskFull, AskRef } from '@ferretry/core-asks/contract/v2';
+import { type AskFull, type AskRef, answeredInChat } from '@ferretry/core-asks/contract/v2';
 import type { PlaceThing } from '@ferretry/core-asks/contract';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { TaskId, TaskView } from '@ferretry/plugin-board/contract';
@@ -8,8 +8,10 @@ import { type MarkBook, together } from './mark-book.ts';
 /** What ddd asks the owners of the things: only who holds one, and what an item is about. */
 export interface ThingReads {
   /** `undefined` too while Board is off. */
-  task(id: TaskId): Promise<Pick<TaskView, 'owner' | 'assignee' | 'effectiveTopic'> | undefined>;
-  ask(ref: AskRef): Promise<Pick<AskFull, 'type' | 'from' | 'about'> | undefined>;
+  task(id: TaskId): Promise<Pick<TaskView, 'owner' | 'assignee' | 'effectiveTopic' | 'work'> | undefined>;
+  ask(
+    ref: AskRef,
+  ): Promise<Pick<AskFull, 'type' | 'from' | 'about' | 'raisedBy' | 'raiser' | 'raiseKey' | 'request'> | undefined>;
   /** The tasks an item of a topic is about. */
   itemTasks(ref: AskRef): Promise<readonly string[]>;
   /** Whether the first ferret leads the second one, or is it. */
@@ -30,18 +32,28 @@ export class Things {
     private readonly book: MarkBook,
   ) {}
 
-  /** The thing, when it exists and `ferret` works on it or leads the one that does (the owner: whenever it exists). */
+  /**
+   * The thing, when it exists and `ferret` works on it or leads the one that does (the owner: whenever it exists). An item Ferretry itself asks
+   * about a ferret (a permission, a merge) is `from` that ferret too, and no ferret's words may stand beside the owner's yes to it.
+   */
   async reach(id: string, ferret: FerretId | undefined): Promise<Markable | undefined> {
     const mine = (holder: string | null | undefined): boolean =>
       ferret === undefined || (typeof holder === 'string' && this.reads.mayTouch(ferret, holder as FerretId));
     if (isAsk(id)) {
       const ask = await this.reads.ask(id as AskRef);
-      return ask !== undefined && mine(ask.from) ? {} : undefined;
+      const ferrets = ferret === undefined || ask?.type === 'topic' || (ask !== undefined && answeredInChat(ask));
+      return ask !== undefined && ferrets && mine(ask.from) ? {} : undefined;
     }
     const task = await this.reads.task(id as TaskId);
     if (task === undefined || !(mine(task.owner) || mine(task.assignee))) return undefined;
     const topic = task.effectiveTopic?.id;
     return topic === undefined ? {} : { topic };
+  }
+
+  /** The plan of a task as it stands, and whether it may be built on: somebody said yes to it. */
+  async planOf(id: string): Promise<{ readonly markdown: string; readonly agreed: boolean } | undefined> {
+    const spec = (await this.reads.task(id as TaskId))?.work.spec;
+    return spec?.markdown === undefined ? undefined : { markdown: spec.markdown, agreed: spec.approved !== undefined };
   }
 
   /** The mark a thing shows, by its id alone: an item and a topic are both `A7`, so Asks says which one it is. */
@@ -50,7 +62,7 @@ export class Things {
     return await this.shown({ kind: (await this.reads.ask(id as AskRef))?.type === 'topic' ? 'topic' : 'item', id });
   }
 
-  /** The mark a thing shows: its own, or for a topic and an item without one, that of the tasks they are about. */
+  /** The mark a thing shows: its own, or for a topic and an item without one, that of the tasks they are about, their crossings too. */
   async shown(thing: Pick<PlaceThing, 'kind' | 'id'>): Promise<Mark | undefined> {
     if (thing.kind === 'topic') return await this.book.ofTopic(thing.id);
     const own = await this.book.of(thing.id);

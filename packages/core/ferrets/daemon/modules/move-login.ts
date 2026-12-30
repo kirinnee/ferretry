@@ -1,8 +1,7 @@
 import type { RuntimeStartResolution } from '../../contract/index.ts';
 import type { RuntimeModelCatalog } from '../../contract/view/runtime-control.ts';
 import type { BoundConversation } from '../lib/ferrets/bound-conversation.ts';
-import { planLoginMove } from '../lib/moves/login-plan.ts';
-import { currentLaunchEffort, currentLaunchModel } from '../lib/session/launch/index.ts';
+import { launchToKeep, planLoginMove } from '../lib/moves/login-plan.ts';
 import type { SessionConfig, SessionState, SessionView } from '../lib/protocol/session.ts';
 import { SessionMoveError, type SessionMoveSubsystem } from '../lib/runtime/mounts/session-move.ts';
 import type { SessionId } from '../lib/session-id.ts';
@@ -111,10 +110,11 @@ export async function moveToLogin(
   // THE CALLER'S KEEP, under the move lock and before the first write: the ferret must still be on exactly the model (selector
   // included) and effort the caller read, and the plan must land on them. Never the target's default quietly.
   const keep = request.keep;
+  const runsOn = keep === undefined ? undefined : launchToKeep(config, state, sourceCatalog);
   if (
     keep !== undefined &&
-    (currentLaunchModel(config, state, () => true) !== keep.model ||
-      (keep.effort !== undefined && currentLaunchEffort(config, state) !== keep.effort) ||
+    (runsOn?.model !== keep.model ||
+      (keep.effort !== undefined && runsOn.effort !== keep.effort) ||
       plan.model !== keep.model ||
       (keep.effort !== undefined && plan.effort !== keep.effort))
   )

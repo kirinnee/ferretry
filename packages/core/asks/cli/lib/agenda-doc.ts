@@ -16,6 +16,7 @@ import {
   requireTopicId,
   topicReference,
 } from '@ferretry/core-asks/contract/v2';
+import { joinWords } from './join-words.ts';
 import { documentYaml, lostWordsIn, readConfigText } from '@ferretry/std/yaml';
 import { z } from 'zod';
 import { FILL_IN } from './old-add.ts';
@@ -191,6 +192,7 @@ export class AgendaDocController {
     if (json) return this.io.success(JSON.stringify(made, null, 2));
     const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${topicReference(made.topic)}` : '';
     this.io.success(`item ${made.id ?? ''} created${onTopic} (${made.etag ?? ''})`);
+    if (made.hint !== undefined) this.io.success(made.hint);
   }
 
   /** `fy agenda put <id> --file f` for a file with `type:`: the item written whole under the etag its `show --yaml` printed. */
@@ -212,6 +214,7 @@ export class AgendaDocController {
       throw error;
     });
     this.#put(id, result);
+    if (result.hint !== undefined) this.io.success(result.hint);
     if (result.hadTicked !== undefined && result.hadTicked.length > 0)
       this.io.success(
         `he had ticked: ${result.hadTicked.map(words => `«${words}»`).join(', ')} (no longer ticked: taken out or reworded)`,
@@ -233,6 +236,8 @@ export class AgendaDocController {
           topic: string;
           agenda: Parameters<typeof itemOfRead>[0]['agenda'];
           page?: ItemPage;
+          joinedInto?: string;
+          beside?: readonly string[];
         }
       | undefined;
     if (read?.page === undefined) return false;
@@ -242,6 +247,7 @@ export class AgendaDocController {
         `${id} as one file: edit it, then \`fy agenda put ${id} --file <this file>\`.`,
         `Say every part every time. overview: up to 3 boxes, or left out. now: about 80 words, and its last paragraph says what they do. No tabs this time: write ${NOT_NEEDED}.`,
         ...ticksComment(read.page),
+        ...joinWords(id, read),
         'Never write ticks: they are his.',
       ]),
     );
@@ -257,6 +263,7 @@ export class AgendaDocController {
     readonly etag?: string;
     readonly topic?: string;
     readonly changed?: boolean;
+    readonly hint?: string;
     readonly hadTicked?: readonly string[];
     readonly detailChanged?: readonly string[];
   }> {

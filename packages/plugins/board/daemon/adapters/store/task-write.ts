@@ -26,6 +26,7 @@ import {
 import type { SerialRun } from '../../lib/projects/serial.ts';
 import type { BoardDb } from './lazy-db.ts';
 import { linkRows, type Locality } from './card-rows.ts';
+import { droppedByStatements } from './dropped-by.ts';
 import { revisionGuard } from './revision-guard.ts';
 import { specStatements } from './work-rows.ts';
 import type { WorkTree } from './work-tree.ts';
@@ -151,6 +152,8 @@ const writeHeld = async <T>(
     ...tree.statements,
     ...added.map(eventStatement(id)),
     ...(linksChanged ? linkStatements(id, links) : []),
+    // Who dropped it, for good (the story is a window): in this mutation or not at all.
+    ...droppedByStatements(id, added),
   ];
   const guards: { readonly task: Task; readonly depthAt: number | undefined }[] = [{ task, depthAt: tree.depthAt }];
   for (const each of born) {

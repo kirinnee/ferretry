@@ -21,10 +21,16 @@ import { daemonConnection, daemonFerretKey, daemonFerretScope } from '../../../.
 import { askWhileGone, GONE_RETRIES_MS } from '../../../../app/chat/use-conversation-log.ts';
 import { FRESH_FERRET_MS } from '../../../../app/chat/use-fresh-ferret.ts';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
-import { QueueChanged } from '@ferretry/core-mailbox/contract';
+import { QueueChanged, turnFileInstruction } from '@ferretry/core-mailbox/contract';
 import { TurnPanel } from '../../../../app/toolbar/turn-panel.tsx';
 import { type FakeClient, fakeClient } from '../../../support/app/fake-client.ts';
 import { ferretSummary } from '../../../support/app/ferret-view.ts';
+import { agendaAnswerId, answerSendId } from '@ferretry/core-asks/contract/v2';
+import { CONVERSATION_DEVICE_REPLIES_HOOK } from '../../../../contract/app-hooks.ts';
+import { MemoryAgendaOutboxBackend } from '../../../../../agenda/app/features/outbox/agenda-outbox.ts';
+import { AgendaAnswers } from '../../../../../agenda/app/lib/ask-answers.ts';
+import { AskStore } from '../../../../../agenda/app/lib/ask-store.ts';
+import { daemonId } from '../../../../../agenda/app/lib/machine.ts';
 
 ensureDom();
 
@@ -83,7 +89,7 @@ const daemon = (log: () => string, absent: boolean | (() => boolean) = false, cr
           version: { epoch: 1, seq: index + 1 },
           kind: match[2] === 'user' ? 'user' : 'assistant-text',
           text: match[3]!,
-          at: '2026-12-20T' + match[1] + '.000Z',
+          at: match[1]!.includes('T') ? match[1]! : '2026-12-20T' + match[1] + '.000Z',
         };
       });
     value = {
@@ -228,6 +234,83 @@ describe('the chat screen', () => {
     await waitFor(() => client.callsTo(SEND).length > 0 && again().length === 0, 'the new message in its place', text);
     expect(client.callsTo(SEND).map(call => (call.body as { sendId?: string }).sendId)).toEqual(['waited-1-again-1']);
     expect(text().split('and run the tests')).toHaveLength(2);
+  });
+
+  test('an answer nothing was typed of says that the ferret is stopped, by the ferret’s own state; at one that runs, only that it is not there yet', async () => {
+    const client = daemon(() => '[10:20:00] assistant/message: I went on');
+    let state: 'stopped' | 'working' = 'stopped';
+    client.on(VIEW, call => ferretSummary(call.params['ferretId'] ?? '', { state }));
+    const sentAt = new Date().toISOString();
+    client.on(QUEUE, () => ({
+      messages: [
+        {
+          v: 1,
+          id: 'deliver:an_1',
+          sender: 'human',
+          by: { kind: 'owner', feature: 'Asks' },
+          text: 'the ferns by the wall',
+          attachmentIds: [],
+          enqueuedAt: sentAt,
+          state: 'failed',
+          stateAt: sentAt,
+          revision: 1,
+          failure: 'the ferret is stopped, so nothing was typed',
+        },
+      ],
+    }));
+    const emit = withEvents(client);
+    const view = await open(client, 'shared');
+    const text = () => view.container.textContent ?? '';
+    await waitFor(() => text().includes('waits, the ferret is stopped'), 'the answer that waits', text);
+    expect(text().split('the ferns by the wall')).toHaveLength(2);
+
+    state = 'working';
+    await runAsync(async () => emit(FerretsChanged.name, { ferret: 'shared', change: 'state' }));
+    await waitFor(() => text().includes('not delivered yet'), 'the same answer at a ferret that runs', text);
+    expect(text()).not.toContain('waits, the ferret is stopped');
+    expect(text().split('the ferns by the wall')).toHaveLength(2);
+  });
+
+  test('a row that landed through a file nobody has named yet is kept back three seconds, and then shows by itself, with nothing new read', async () => {
+    const landed = new Date().toISOString();
+    const client = daemon(() => `[${landed}] user/message: ${turnFileInstruction('/s/turns/turn-008.md')}`);
+    const sentAt = new Date(Date.now() - 1_000).toISOString();
+    // Every read answers once and then hangs: nothing but the chat's own clock can draw it anew.
+    const once = <T,>(value: T) => {
+      let asked = false;
+      return () => {
+        if (asked) return new Promise<T>(() => undefined);
+        asked = true;
+        return value;
+      };
+    };
+    client.on(
+      SENDS,
+      once({
+        sends: [
+          {
+            v: 1,
+            sendId: 'own-1',
+            acceptedAt: sentAt,
+            message: 'the ferns by the wall',
+            attachmentIds: [],
+            senderKind: 'human',
+            fate: 'accepted',
+          },
+        ],
+      }) as never,
+    );
+    client.on(QUEUE, once({ messages: [] }) as never);
+    const view = await open(client, 'shared');
+    const text = () => view.container.textContent ?? '';
+    await waitFor(() => text().includes('the ferns by the wall'), 'the message on its way', text);
+    const row = () => view.container.querySelector('[data-handoff="turn-008"]');
+    expect(row()).toBeNull();
+    await clock.wait(Math.max(0, Date.parse(landed) + 2_800 - Date.now()));
+    expect(row()).toBeNull();
+    await clock.wait(500);
+    expect(row()).not.toBeNull();
+    expect(text()).toContain('the ferns by the wall');
   });
 
   test('opens an ended ferret from the log when it has no live window', async () => {
@@ -1267,5 +1350,131 @@ describe('the live event stream, as the screen wires it', () => {
     );
     expect(issue()).toContain('the daemon broke');
     expect(view.container.textContent).toContain('Still on screen.');
+  });
+
+  test('an answer on an agenda item, by the REAL Agenda outbox: one row under one id in every draw, from the press to the transcript', async () => {
+    const SAID = 'The owner answered ^A5 (Which bed first): done';
+    const id = answerSendId(agendaAnswerId('A5', 0));
+    // The clock of this suite's transcript.
+    const at = '2026-12-20T10:11:50.000Z';
+    let log = '[10:11:12] assistant/message: Which bed first?';
+    let sends: readonly object[] = [];
+    let messages: readonly object[] = [];
+    const client = daemon(() => log);
+    client.on(SENDS, () => ({ sends }));
+    client.on(QUEUE, () => ({ messages }));
+    const emit = withEvents(client);
+    let answered: ((value: unknown) => void) | undefined;
+    const machine = {
+      call: () =>
+        new Promise<unknown>(resolve => {
+          answered = resolve;
+        }),
+    };
+    const answers = new AgendaAnswers(
+      new AskStore(),
+      () => machine as never,
+      () => undefined,
+      {
+        backend: new MemoryAgendaOutboxBackend(),
+        locks: null,
+      },
+    );
+    const here = daemonId('alpha');
+    const hook = answers.replies.hookFor(here);
+    const view = await mount(
+      <WithAppHooks provided={{ [CONVERSATION_DEVICE_REPLIES_HOOK]: hook }} sync={() => synced.get(client)?.sync}>
+        <ConversationClientProvider client={client}>
+          <SyncedChatScreen client={client} params={{ ferret: 'shared' }} />
+        </ConversationClientProvider>
+      </WithAppHooks>,
+    );
+    views.push(view);
+    const shown = () => view.container.textContent ?? '';
+    await waitFor(() => shown().includes('Which bed first?'), 'the chat', shown);
+
+    /** The rows of the answer after each draw: how many, and under which ids. */
+    const rows = () =>
+      [...view.container.querySelectorAll('article')].filter(row =>
+        /Which bed first(?!\?)/u.test(row.textContent ?? ''),
+      );
+    const draws: string[] = [];
+    const see = () =>
+      void draws.push(
+        rows()
+          .map(row => row.getAttribute('data-send-id') ?? 'none')
+          .join(' '),
+      );
+    const observer = new MutationObserver(see);
+    observer.observe(view.container, { childList: true, subtree: true, characterData: true, attributes: true });
+    try {
+      const round = { etag: 'A5.v1', agenda: { rounds: [{ action: { type: 'got-it' } }] } };
+      const item = {
+        id: 'A5',
+        title: 'Which bed first',
+        type: 'agenda',
+        raisedBy: 'agent',
+        from: 'shared',
+        about: { kind: 'ferret', ref: 'shared' },
+      };
+      await runAsync(async () => {
+        const posted = await answers.reply(here, item as never, round as never, { type: 'got-it' });
+        posted.outcome.catch(() => undefined);
+      });
+      expect(rows().map(row => row.getAttribute('data-send-id'))).toEqual([id]);
+      expect(view.container.querySelector('[data-send-receipt="sending"]')).not.toBeNull();
+      // No card is here to draw it (this chat runs without Agenda's panel): the item and what was said, never the text the ferret gets.
+      expect(view.container.querySelector('[data-quiet-reply]')?.textContent).toBe('Which bed firstAnswered');
+      expect(shown()).not.toContain('The owner answered');
+
+      // The machine's own row is there before the answer to the POST; then the answer comes.
+      const record = {
+        v: 1,
+        sendId: id,
+        acceptedAt: at,
+        acceptedTurn: 1,
+        path: 'direct',
+        message: SAID,
+        attachmentIds: [],
+        senderKind: 'human',
+        fate: 'accepted',
+      };
+      const queued = {
+        v: 1,
+        id,
+        sender: 'human',
+        by: { kind: 'owner' },
+        text: SAID,
+        attachmentIds: [],
+        enqueuedAt: at,
+        state: 'queued',
+        stateAt: at,
+        revision: 1,
+      };
+      sends = [record];
+      messages = [queued];
+      const asked = client.callsTo(SENDS).length;
+      emit(QueueChanged.name, { ferret: 'shared', message: id, change: 'added' });
+      await waitFor(() => client.callsTo(SENDS).length > asked, 'the machine’s row to be read', shown);
+      await runAsync(async () => await clock.wait(30));
+      await runAsync(async () => void answered?.({ answered: true, told: 'shared' }));
+      expect(rows()).toHaveLength(1);
+
+      // It is typed: the transcript has it, and this device lets go.
+      const typedAt = '2026-12-20T10:12:01.000Z';
+      sends = [{ ...record, fate: 'delivered', fateAt: typedAt }];
+      messages = [{ ...queued, state: 'delivered', stateAt: typedAt, revision: 2 }];
+      log = `${log}\n[10:12:00] user/message: ${SAID}`;
+      await runAsync(async () => synced.get(client)?.publish());
+      emit(QueueChanged.name, { ferret: 'shared', message: id, change: 'moved' });
+      await waitFor(() => hook.entries('shared').length === 0, 'this device to let go of it', shown);
+      await runAsync(async () => await clock.wait(30));
+      expect(rows()).toHaveLength(1);
+      const from = draws.findIndex(draw => draw !== '');
+      expect(from).toBeGreaterThanOrEqual(0);
+      expect(draws.slice(from).filter(draw => draw.split(' ').length !== 1 || draw === '')).toEqual([]);
+    } finally {
+      observer.disconnect();
+    }
   });
 });

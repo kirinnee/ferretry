@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Task } from '../../../contract/index.ts';
 import { dispatchLine } from '../../../daemon/lib/work/reconciler.ts';
 import { PROJECT } from '../../support/board.ts';
-import { advance, buildWorld, child, named, top, type World } from '../../support/intent-world.ts';
+import { advance, buildWorld, child, named, top, topAtWork, type World } from '../../support/intent-world.ts';
 
 const MINUTE = 60_000;
 const OWNER_BLOCK = [
@@ -319,7 +319,7 @@ describe('r2 GPT 8: a failed task’s stop is retried until it ends, even with n
 
 describe('a lead is resumed once and taken as the task’s holder; a launch that is already running is committed, not repeated', () => {
   test('a parent task whose lead is not running resumes it (paced) and tells it once', async () => {
-    const parent = { ...top(), work: { ...(top().work as object), stage: 'work' } } as Task;
+    const parent = topAtWork();
     const world = buildWorld({
       tasks: [parent, child('F2')],
       live: { 'lead-x': undefined },
@@ -745,9 +745,8 @@ describe('r1 GPT 6: the start authority guards a unit hand-over and a lead resum
 
   test('a parent moved into work from a limited device does not resume its lead', async () => {
     const parent = {
-      ...top(),
+      ...topAtWork(),
       history: HELD_BY_LIMITED,
-      work: { ...(top().work as object), stage: 'work' },
     } as unknown as Task;
     const world = buildWorld({
       tasks: [parent, child('F2')],
@@ -778,7 +777,7 @@ describe('r1 GPT 7: a config change with a send already pending queues no second
 
 describe('r1 Opus notes: a resume is paced, so a lead that dies again is not resumed twice in a tick', () => {
   test('one resume a tick however often the lead dies', async () => {
-    const parent = { ...top(), work: { ...(top().work as object), stage: 'work' } } as Task;
+    const parent = topAtWork();
     const world = buildWorld({
       tasks: [parent, child('F2')],
       live: { 'lead-x': undefined },
@@ -824,7 +823,7 @@ describe('r1 GPT 1: a failed task’s stop is not made once the switch went off 
 
 describe('what the reconciler does at the edges of a lead and of a given-up hand-over', () => {
   test('a lead Ferrets refuses to resume is a paced attempt, never a take: the task is not assigned', async () => {
-    const parent = { ...top(), work: { ...(top().work as object), stage: 'work' } } as Task;
+    const parent = topAtWork();
     const world = buildWorld({
       tasks: [parent, child('F2')],
       live: { 'lead-x': undefined },
@@ -1114,7 +1113,7 @@ describe('r2 GPT 4: the round stop is independent of the helper stop', () => {
 
 describe('r2 GPT 5: a lead resume is write-ahead, so a crash after it and a lead that ends again is one resume', () => {
   test('the replay of the tick inside the backoff resumes nothing', async () => {
-    const parent = { ...top(), work: { ...(top().work as object), stage: 'work' } } as Task;
+    const parent = topAtWork();
     const world = buildWorld({
       tasks: [parent, child('F2')],
       live: { 'lead-x': undefined },

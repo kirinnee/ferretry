@@ -268,6 +268,15 @@ export const COLUMNS: readonly ColumnSpec[] = [
     read: 'parse',
     build: async load => await pick<z.ZodType>(load, 'packages/plugins/board/contract/wire.ts', 'CardEventSchema'),
   },
+  // Only the rows of the kind `joined-into` hold a document there (`merge-records.ts`); every other kind holds an instant.
+  {
+    store: 'board:board.sqlite',
+    table: 'card_links',
+    column: 'state_at',
+    read: 'parse',
+    build: async load =>
+      await pick<z.ZodType>(load, 'packages/plugins/board/daemon/lib/board/merge/record.ts', 'MergeRecordSchema'),
+  },
   // designs.sqlite
   {
     store: 'board:designs.sqlite',

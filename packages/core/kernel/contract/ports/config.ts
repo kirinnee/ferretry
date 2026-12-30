@@ -128,6 +128,12 @@ export interface ConfigPort {
    * {@link watch} does. A listener that throws is logged and never reaches the writer.
    */
   watchState(def: ConfigFileDef<any> | ConfigCollectionDef<any>, listener: (change: ConfigStateChange) => void): Cancel;
+  /**
+   * The names of ITS OWN collection's files that stand on the disk as of the last load, whatever became of each: a broken one and one held
+   * for the owner count too, which {@link collection} leaves out when nothing of them is in effect. Names only. `undefined` while no load has
+   * succeeded: not read is not empty. Optional for hosts without it: a caller that needs the proof takes its absence for "not known".
+   */
+  names?(def: ConfigCollectionDef<any>): readonly string[] | undefined;
   /** Tells an absent file from an invalid one (and a held one); `name` picks a collection item. */
   fileState(def: ConfigFileDef<any> | ConfigCollectionDef<any>, name?: string): ConfigFileStatus;
   /**

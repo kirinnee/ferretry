@@ -27,6 +27,7 @@ beforeAll(async () => {
     clock: { now: NOW },
     publish: { changed: () => undefined },
     activity: idle,
+    ferretFacts: async ferret => ({ ended: false, project: ferret === 'f-ref-2' ? 'bakery' : 'orchard' }),
   });
   call = routeDispatcher(topicRoutes(topics, undefined, false));
   strict = routeDispatcher(topicRoutes(topics, undefined, true));
@@ -127,12 +128,12 @@ describe('raising an item', () => {
     expect([rewritten.status, textOf(rewritten)]).toEqual([400, expect.stringContaining('leave it out')]);
   });
 
-  test('on a topic that is neither yours nor your lead’s is forbidden', async () => {
+  test('on the topic of a ferret of another project is forbidden', async () => {
     const lead = agentIn('f-ref-1');
     const topic = await topicOf(lead, 'Fence plans');
     const made = await send('POST', '/v1/agendas', agentIn('f-ref-2'), { item: item(topic, 'Borrowed topic') });
     expect(made.status).toBe(403);
-    expect(textOf(made)).toContain('is neither the owner nor the lead of');
+    expect(textOf(made)).toContain('is no topic of a ferret of your project');
   });
 
   test('that shows a page the topic does not have names the pages it may use', async () => {

@@ -9,6 +9,7 @@ import {
 import type { CapabilityDemand } from '@ferretry/kernel/contract';
 import should from 'should';
 import { startAuthorityRefusal } from '../../../daemon/lib/work/start-authority.ts';
+import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 import { workRoutes, workSubsystem, type WorkSubsystem } from '../../../daemon/routes/work.ts';
 
@@ -24,6 +25,7 @@ const record =
 const subsystem: WorkSubsystem = {
   triage: record('triage'),
   move: record('move'),
+  onMerge: record('onMerge'),
   hold: record('hold'),
   answer: record('answer'),
   unknown: record('unknown'),
@@ -56,6 +58,7 @@ describe('the Work routes', () => {
     const table = [
       ['POST /v1/board/tasks/:taskId/triage', 'triage', { triage: triage() }],
       ['POST /v1/board/tasks/:taskId/stage', 'move', { stage: 'spec' }],
+      ['POST /v1/board/tasks/:taskId/on-merge', 'onMerge', { to: 'built' }],
       ['POST /v1/board/tasks/:taskId/hold', 'hold', { ask: 'loops.trip:F1:g1:2', choice: 'more-rounds' }],
       ['POST /v1/board/tasks/:taskId/answer', 'answer', { answer: 'It is the pictures.', next: [] }],
       ['POST /v1/board/tasks/:taskId/unknown', 'unknown', { question: 'Which key?', size: 'small' }],
@@ -126,6 +129,7 @@ describe('workSubsystem', () => {
         openWork: to('spec.openWork'),
       },
       { answer: to('answers.answer'), unknown: to('answers.unknown') },
+      { say: to('onMerge.say') },
     );
     const caller = { kind: 'owner' } as never;
 
@@ -138,6 +142,7 @@ describe('workSubsystem', () => {
     await wired.approve('F1' as never, {} as never, caller, 'r4');
     await wired.supersede('F1' as never, {} as never, caller, 'r5');
     await wired.specState('F1' as never, caller);
+    await wired.onMerge('F1' as never, {} as never, caller, 'r6');
 
     should(made.map(line => line.split(':')[0])).deepEqual([
       'work.triage',
@@ -149,6 +154,7 @@ describe('workSubsystem', () => {
       'spec.approve',
       'spec.supersede',
       'spec.state',
+      'onMerge.say',
     ]);
     should(made[7]).endWith(',r5');
   });
@@ -185,7 +191,12 @@ describe('what a paired device may do on the Board (the REAL grant rule)', () =>
     await routes['POST /v1/board/tasks/:taskId/stage'](device(as, { stage: 'work' }));
     const actor = calls[0]?.args[2];
     const history = [{ type: 'staged', to: 'work', actor }];
-    return startAuthorityRefusal({ id: 'F1', history } as never) === undefined;
+    return (
+      (await startAuthorityRefusal(
+        { ...workTask({ kind: 'find-out', triage: triage() }), history } as never,
+        async () => undefined,
+      )) === undefined
+    );
   };
 
   it('should refuse the yes and More rounds from a limited device with the words it can read, and write nothing', async () => {

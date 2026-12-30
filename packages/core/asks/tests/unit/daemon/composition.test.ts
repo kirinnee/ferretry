@@ -1,9 +1,10 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import { AsksPortV2, TopicsLive } from '../../../contract/v2/index.ts';
 import asks from '../../../daemon/index.ts';
+import { TopicsService } from '../../../daemon/lib/topics/service.ts';
 
 /** The Topics plugin as far as Asks can see it: while it takes `topics.live`, a topic's permission is read and applied. */
 const topicsOn = implementDaemon(
@@ -99,8 +100,14 @@ test('the composed daemon raises, pushes, expires and ends a Request through the
     expect(await warden.requestPush?.(ended?.id as never)).toEqual({ push: true });
     await warden.endRequest?.(ended?.id as never, 'resolved', { requestId: 'composed-end-1' });
     const expiring = await raise('composed-expire');
+    // An item that breaks the look beside it holds up no Request.
+    const look = spyOn(TopicsService.prototype, 'onePressAll').mockResolvedValue(['A9: it does not read']);
     await host.clock.advance(11 * 60_000);
     await host.runJob('asks-wake');
+    expect(look).toHaveBeenCalledTimes(1);
+    look.mockRejectedValue(new Error('the disk is full'));
+    await host.runJob('asks-wake').catch(() => undefined);
+    look.mockRestore();
     expect(await warden.show(expiring?.id as never)).toMatchObject({ state: 'open' });
     expect((await warden.answers({ ask: expiring?.id as never })).rows).toHaveLength(1);
   } finally {

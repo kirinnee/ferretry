@@ -31,6 +31,7 @@ import {
   type RouteParameters,
   type ScopedRoute,
   type SecretSendNote,
+  type ConfigReturnNote,
   type SessionPrincipal,
   type HolderId,
 } from '@ferretry/kernel/contract';
@@ -84,7 +85,7 @@ import {
   type WardenRemedyGrant,
 } from '../../../contract/index.ts';
 import { auditActorOf } from '../audit/policy.ts';
-import { recordedCallDraft, secretSentDraft } from '../audit/recorder.ts';
+import { configReturnedDraft, recordedCallDraft, secretSentDraft } from '../audit/recorder.ts';
 import { judgeAgentCall, judgeLooseningWrite } from '../policy/config-judge.ts';
 import { judgeConfigAccess } from '../policy/config-access.ts';
 import { judgeRootWrite } from '../policy/root-write.ts';
@@ -326,6 +327,18 @@ export class GateAdmission implements Admission {
       this.deps.recorded?.(secretSentDraft(note));
     } catch {
       // The audit log reports its own failures; the send is already answered.
+    }
+  }
+
+  /**
+   * Told by the kernel when the daemon alone put a ferret-asked change back (`configReturnedDraft`): `fleet.configured`, the
+   * ask's id and the titles — never a value. Fired and forgotten like `recorded`.
+   */
+  configReturned(note: ConfigReturnNote): void {
+    try {
+      this.deps.recorded?.(configReturnedDraft(note));
+    } catch {
+      // The audit log reports its own failures; the file is already back.
     }
   }
 

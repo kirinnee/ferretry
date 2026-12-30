@@ -83,6 +83,81 @@ describe('KeptRepositories', () => {
     should(asked.length).equal(2);
   });
 
+  it('should ask Git again when the span of time it was given turns, and not before', async () => {
+    const asked: string[] = [];
+    let span = 7;
+    const kept = new KeptRepositories(
+      {
+        commonDirectory: async folder => {
+          asked.push(folder);
+          return asked.length === 1 ? null : '/work/ferretry/.git';
+        },
+      },
+      () => span,
+    );
+
+    should(await kept.commonDirectory('/work/new')).equal(null);
+    should(await kept.commonDirectory('/work/new')).equal(null);
+    span = 8;
+    should(await kept.commonDirectory('/work/new')).equal('/work/ferretry/.git');
+    should(await kept.commonDirectory('/work/new')).equal('/work/ferretry/.git');
+    should(asked.length).equal(2);
+  });
+
+  it('should not keep an answer that did not come: the next one asks again', async () => {
+    let asked = 0;
+    const kept = new KeptRepositories({
+      commonDirectory: async () => {
+        asked += 1;
+        if (asked === 1) throw new Error('Git did not say');
+        return '/work/docs/.git';
+      },
+    });
+
+    await should(kept.commonDirectory('/work/ferretry/tree')).rejectedWith('Git did not say');
+    should(await kept.commonDirectory('/work/ferretry/tree')).equal('/work/docs/.git');
+    should(await kept.commonDirectory('/work/ferretry/tree')).equal('/work/docs/.git');
+    should(asked).equal(2);
+  });
+
+  it('should not forget a newer answer when an older one fails late', async () => {
+    const fails: ((error: Error) => void)[] = [];
+    let asked = 0;
+    const kept = new KeptRepositories({
+      commonDirectory: async () => {
+        asked += 1;
+        if (asked > 1) return null;
+        return await new Promise<string | null>((_, reject) => void fails.push(reject));
+      },
+    });
+
+    const late = kept.commonDirectory('/work/new');
+    kept.forget();
+    should(await kept.commonDirectory('/work/new')).equal(null);
+    fails[0]?.(new Error('too late'));
+    await should(late).rejectedWith('too late');
+    should(await kept.commonDirectory('/work/new')).equal(null);
+    should(asked).equal(2);
+  });
+
+  it('should leave a ferret in no known project when its probe cannot say, never in the one whose folder holds its work tree', async () => {
+    const projects = new FerretProjects(
+      { read: async () => ({ folder: '/work/ferretry/trees/docs-x' }) },
+      {
+        projects: async () => [project(FERRETRY_ID, '/work/ferretry', '/work/ferretry/.git')],
+        repoOrder: async () => [],
+      },
+      {
+        commonDirectory: async () => {
+          throw new Error('Git did not say');
+        },
+      },
+      ['/tmp'],
+    );
+
+    await should(projects.projectOf('one')).rejectedWith('Git did not say');
+  });
+
   it('should keep at most its bound, the oldest answer going first', async () => {
     const { kept, asked } = subject({});
     const folder = (n: number) => `/worktrees/ferretry-${n}`;

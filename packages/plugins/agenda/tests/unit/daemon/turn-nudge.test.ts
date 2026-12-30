@@ -4,7 +4,7 @@ import {
   turnFileInstruction,
   type TranscriptEvent,
 } from '@ferretry/plugin-conversation/contract';
-import { type AgendaFormField, deliveryText } from '@ferretry/core-asks/contract/v2';
+import { aboutItemText, type AgendaFormField, deliveryText } from '@ferretry/core-asks/contract/v2';
 import {
   AGENDA_NUDGE_MARK,
   AGENDA_NUDGE_SETTLE_MS,
@@ -180,6 +180,26 @@ describe('the last finished turn of a transcript tail', () => {
       said('assistant', 'Tuesday.'),
     ]);
     expect(turn).toMatchObject({ discussed: ['A13'], handled: ['A13'] });
+  });
+
+  test('"The owner wrote about ^A5" opens a discussed item as "[re ^A5" does, with the item part below the words and the burst after them', () => {
+    const item = {
+      id: 'A5',
+      title: 'Which bed first',
+      questions: [{ question: 'Water it?', choices: [{ id: 'a', label: 'Always merge without asking me' }] }],
+    };
+    for (const opener of [
+      aboutItemText(item, 'hm, not sure', { needsPress: true }),
+      `${aboutItemText(item, 'hm, not sure')}\n\nand buy milk`,
+    ]) {
+      const turn = finishedTurn([
+        said('user', opener),
+        call('Bash', { command: 'fy agenda put A5 --file f' }),
+        result(),
+        said('assistant', 'Noted.'),
+      ]);
+      expect(turn).toMatchObject({ discussed: ['A5'], handled: ['A5'] });
+    }
   });
 
   test('a command that names no discussed item, or only mentions one, handles none', () => {
@@ -1294,6 +1314,49 @@ describe('the turn-end check stays for a turn of several messages and for words 
           }),
         ).toEqual([]);
         expect(await run(inline(choice))).toEqual([]);
+      });
+
+      test('what the item asked is ours: the words the check reads are the ones above it, and a question that repeats the typed words is no proof', async () => {
+        const item = {
+          id: 'A2',
+          title: 'Which region?',
+          questions: [{ question: `Did you say: ${TYPED}`, choices: [{ id: 'yes', label: 'Yes' }] }],
+        };
+        const pressOnly = deliveryText(
+          '^A2',
+          'Which region?',
+          { effect: 'choose', choice: 'yes' },
+          'host',
+          undefined,
+          undefined,
+          undefined,
+          item,
+        );
+        // The owner typed nothing here; only the ferret's own question holds the words: the check must not take them for the owner's.
+        expect(await run({ ...inline(pressOnly), typedOn: typed })).toEqual([]);
+        const withWords = deliveryText(
+          '^A2',
+          'Which region?',
+          { effect: 'choose', choice: 'yes', text: TYPED },
+          'host',
+          undefined,
+          undefined,
+          undefined,
+          item,
+        );
+        expect(await run({ ...inline(withWords), typedOn: typed })).toHaveLength(1);
+        // Words alone (the item's text-only answer), with the item below them: the same.
+        const alone = deliveryText(
+          '^A2',
+          'Which region?',
+          { effect: 'done', text: TYPED },
+          'host',
+          undefined,
+          undefined,
+          undefined,
+          item,
+        );
+        expect(await run({ ...inline(alone), typedOn: typed })).toHaveLength(1);
       });
 
       test('only the owner: a lead’s answer and a dismissal say nothing', async () => {

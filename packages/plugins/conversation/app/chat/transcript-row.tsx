@@ -11,6 +11,7 @@ import { ferretryFeatureOf } from '../composer/ferretry-sender.ts';
 import { parseInstructionsUpdate } from '../transcript/instructions-update.ts';
 import { handedOverDraft, isFerretryNoticeSend, isOwnSend, ledgerPlacementCopy } from './ledger-placement.ts';
 import { clockOfInstant, useShownWords } from '@ferretry/app';
+import { type OwnerReplyPart, readOwnerReply } from '@ferretry/core-asks/contract/v2';
 import { OwnText } from '../hypermedia/own-text.tsx';
 import { stripFraming } from './message-framing.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
@@ -272,7 +273,7 @@ function OwnSendRow({
 }) {
   const pointer = entry.kind === 'user' ? entry.handoff : undefined;
   const { reading, source } = useHandoffReading(pointer?.name);
-  const draft = handedOverDraft(record);
+  const draft = handedOverDraft(record, pointer);
   const travelling = entry.kind === 'ledger';
   const boundary = travelling ? ledgerPlacementCopy(entry.placement ?? 'chronological') : undefined;
   const viaFile = pointer !== undefined || draft !== undefined;
@@ -508,6 +509,19 @@ function OwnMessageRow({
 }
 
 /**
+ * An answer on an item before its card is there: which item, and what was pressed or typed, small and quiet. Never the text the ferret gets.
+ */
+function QuietReply({ reply }: { readonly reply: OwnerReplyPart }) {
+  const said = [reply.choice, reply.words].filter(part => part !== undefined && part !== '').join(' · ');
+  return (
+    <div className="text-[11px] text-muted" data-quiet-reply="">
+      <p>{reply.items.map(item => item.title ?? item.id).join(', ')}</p>
+      <p>{said === '' ? 'Answered' : said}</p>
+    </div>
+  );
+}
+
+/**
  * The reader's own words, literal — or whatever the panels of `conversation.row-body` draw for them: Agenda's compact
  * card when the daemon worded them about agenda items (an answer from a card, a reply naming `!A45`). One component
  * either way, so the bubble stays ONE element from sent to answered (a send on its way is offered with `onItsWay`).
@@ -521,7 +535,16 @@ function OwnWords({
   readonly text: string;
   readonly onItsWay?: boolean;
 }) {
-  return <RowBodySlot fallback={<OwnText body={stripFraming(text).body} />} id={id} onItsWay={onItsWay} text={text} />;
+  const { body } = stripFraming(text);
+  const reply = onItsWay ? readOwnerReply(body)?.parts[0] : undefined;
+  return (
+    <RowBodySlot
+      fallback={reply === undefined ? <OwnText body={body} /> : <QuietReply reply={reply} />}
+      id={id}
+      onItsWay={onItsWay}
+      text={text}
+    />
+  );
 }
 
 /**

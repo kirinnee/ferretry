@@ -393,6 +393,8 @@ const CHANGES: ChangeReads = {
 
 /** `&asleep=1`: the open item is put off, until it is brought back. */
 let asleep = params.get('asleep') === '1';
+/** The item was joined into another (`into`), or stands open beside one (`beside`). */
+const joined = params.get('joined');
 
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
   if (topicScene) return topicAnswerFor(route, id);
@@ -406,10 +408,16 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
       why: ITEM_TITLE,
       howToResolve: 'Where shall it stand this year?',
       version: 1,
+      ...(joined === 'into' ? { state: 'archived' } : {}),
       ...(asleep ? { waiting: 'snoozed', snoozedUntil: new Date(NOW + 15 * 3_600_000).toISOString() } : {}),
     };
   if (route === 'GET /v1/agenda/asks/:ask/:child') return pageOf([]);
-  if (route === 'GET /v1/agendas/:id' && id === ITEM.id) return itemOf();
+  if (route === 'GET /v1/agendas/:id' && id === ITEM.id)
+    return {
+      ...itemOf(),
+      ...(joined === 'into' ? { state: 'archived', closedAs: 'dismissed', joinedInto: 'A3' } : {}),
+      ...(joined === 'beside' ? { beside: ['A3'] } : {}),
+    };
   if (route === 'GET /v1/agendas/:id/talk') return SHOP_TALK;
   if (route === 'GET /v1/ferrets')
     return answered || notices
@@ -448,6 +456,25 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
     if (stale) throw Object.assign(new Error('the agenda changed'), { status: 409, code: 'ask_changed' });
     return { answered: true };
   }
+  if (route === 'GET /v1/tidy')
+    return {
+      lines: ['A41', 'A42'].map((ask, index) => ({
+        id: 41 + index,
+        ask,
+        title:
+          index === 0
+            ? 'Which bed first?'
+            : 'Where do the young apple trees go, and who waters them while everybody is away?',
+        kind: 'joined',
+        what: 'item',
+        into: 'A3',
+        byName: 'Mira',
+        why: 'both ask which bed is watered first',
+        at: '2026-12-08T10:00:00.000Z',
+        until: '2027-01-07T20:00:00.000Z',
+        live: params.get('joined') === 'done',
+      })),
+    };
   if (route === 'GET /v1/audit') return { records: [], kept: [], keptTotal: 0, unreadable: 0 };
   if (route === 'GET /v1/search')
     return {
@@ -537,7 +564,7 @@ if (root !== null)
       params.get('item') === '4' ? (
       <RouterProvider>
         <div className="fy-main" style={{ height: '100vh' }}>
-          <AskPage ask={ITEM.id} onBack={() => undefined} runtime={runtime} />
+          <AskPage ask={ITEM.id} onBack={() => undefined} onItem={() => undefined} runtime={runtime} />
         </div>
       </RouterProvider>
     ) : (

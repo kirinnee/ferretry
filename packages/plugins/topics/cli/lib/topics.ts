@@ -3,8 +3,12 @@ import {
   TOPIC_OWNER_WRITE_HEADER,
   TopicBodySchema,
   TopicCreateSchema,
+  TopicJoinResultSchema,
   type TopicRead,
   TopicReplaceSchema,
+  TidyLinesSchema,
+  TopicUnjoinResultSchema,
+  askReference,
   changesText,
   topicChanges,
   topicReference,
@@ -42,12 +46,18 @@ interface TopicRow {
   readonly raiser?: string;
 }
 
-/** How many topics that are not the ferret's own `topic ls` names (an item goes only on a topic it made, but "look first" needs the titles). */
+/** How many topics that are not the ferret's own `topic ls` names ("look first" needs the titles, and an item may go on one that fits). */
 const SHOWN_OTHERS = 20;
+
+/** Said beside an item that another ferret put on the topic. */
+const whose = (item: { readonly from?: string }): string =>
+  item.from === undefined ? '' : `  · ${item.from}'s, not the lead's`;
 
 /** The page `topic ls` asks for (the route's most), and the most pages it reads before it says the list goes on. */
 const LIST_PAGE = 200;
 const MAX_LIST_PAGES = 50;
+/** How many more lines a read for one ferret has than it sent: read apart from the contract's own schema, which does not carry it. */
+const MORE = z.looseObject({ more: z.number().int().nonnegative().optional() });
 
 /** The daemon calls the topic verbs need; the controller never sees a status code. */
 export interface TopicsClient {
@@ -156,10 +166,6 @@ export class TopicsController {
 
   /** The owner closes a topic; the daemon says who may. */
   async closeTopic(id: string, why: string | undefined): Promise<void> {
-    if (!this.owner)
-      throw new Error(
-        "Closing a topic is the owner's, not a ferret's yet. Write what is left in the status tab and stop: the owner closes it.",
-      );
     const done = (await this.#send('POST /v1/topics/:id/close', why === undefined ? {} : { why }, { id })) as {
       closed?: boolean;
     };
@@ -168,8 +174,48 @@ export class TopicsController {
     );
   }
 
+  /** Joins topics into one; the daemon says who may, and what moved, what is still open and until when it can be taken back. */
+  async mergeTopics(from: readonly string[], into: string, why: string | undefined): Promise<void> {
+    const done = TopicJoinResultSchema.parse(
+      await this.#send('POST /v1/topics/:id/merge', { from, ...(why === undefined ? {} : { why }) }, { id: into }),
+    );
+    const names = done.joined.map(topicReference).join(', ');
+    this.io.success(
+      [
+        done.joined.length === 0
+          ? `nothing to join: ${done.already.map(topicReference).join(', ')} were joined into ${topicReference(done.into)} already`
+          : `${names} joined into ${topicReference(done.into)}: ${String(done.items)} items moved (${String(done.open)} still wait for an answer), ${String(done.tabs)} tabs added`,
+        ...done.notes,
+        done.joined.length === 0 ? '' : `take it back with: fy topic merge --undo <topic> (until ${done.undoUntil})`,
+      ]
+        .filter(line => line !== '')
+        .join('\n'),
+    );
+  }
+
+  /** Takes the join of a topic back. */
+  async unmergeTopic(id: string): Promise<void> {
+    const done = TopicUnjoinResultSchema.parse(await this.#send('POST /v1/topics/:id/unmerge', {}, { id }));
+    this.io.success(
+      [`${topicReference(done.topic)} is on its own again: ${String(done.items)} items went back`, ...done.notes].join(
+        '\n',
+      ),
+    );
+  }
+
+  /** Deletes a topic: the daemon says who may (the owner, or a lead ferret for its own, with a reason). */
+  async deleteTopic(id: string, why: string | undefined): Promise<void> {
+    const done = (await this.#send('POST /v1/topics/:id/delete', why === undefined ? {} : { why }, { id })) as {
+      deleted?: boolean;
+    };
+    this.io.success(
+      done.deleted === true
+        ? `${topicReference(id)} is deleted; ${this.owner ? 'topic open brings it back' : 'the owner can bring it back for 30 days'}`
+        : `${topicReference(id)} is deleted already: nothing to delete`,
+    );
+  }
+
   async openTopic(id: string): Promise<void> {
-    if (!this.owner) throw new Error("Opening a closed topic is the owner's; a ferret may not open it.");
     const done = (await this.#send('POST /v1/topics/:id/open', {}, { id })) as { opened?: boolean };
     this.io.success(
       done.opened === true
@@ -224,11 +270,11 @@ export class TopicsController {
       for (const topic of mine) {
         lines.push(`${topicReference(topic.id)}  ${topic.title}`);
         const read = (await this.client.call('GET /v1/agendas', { query: { topic: topic.id, state: 'open' } })) as {
-          agendas: readonly { id: string; title: string; action: string }[];
+          agendas: readonly { id: string; title: string; action: string; from?: string }[];
           next?: string;
         };
         if (read.agendas.length === 0) lines.push('  no open items');
-        for (const item of read.agendas) lines.push(`  ${item.id}  [${item.action}]  ${item.title}`);
+        for (const item of read.agendas) lines.push(`  ${item.id}  [${item.action}]  ${item.title}${whose(item)}`);
         if (read.next !== undefined)
           lines.push(`  more: fy topic items ${typed(topic.id)} --state open --before ${read.next}`);
       }
@@ -239,7 +285,33 @@ export class TopicsController {
     }
     if (others > theirs.length) lines.push(`${others - theirs.length} more that are not yours`);
     if (more) lines.push('the list goes on: more topics exist than were read');
+    lines.push(...(await this.#tidiedByOthers(ferret)));
     this.io.success(lines.join('\n'));
+  }
+
+  /**
+   * What other ferrets closed, deleted or joined of this ferret's own things in the last 30 days (the daemon keeps the five newest and counts the rest):
+   * one line each, and NOTHING at all, not even a heading, when there is none or the read fails. What was taken back is not in it.
+   */
+  async #tidiedByOthers(ferret: string): Promise<string[]> {
+    const read = await this.client.call('GET /v1/tidy', { query: { ferret } }).then(
+      answer => TidyLinesSchema.safeParse(answer),
+      () => undefined,
+    );
+    if (read === undefined || !read.success || read.data.lines.length === 0) return [];
+    const reference = (what: 'topic' | 'item', id: string): string =>
+      what === 'topic' ? topicReference(id) : askReference(id);
+    const rows = read.data.lines.map(line => {
+      const act =
+        line.kind === 'joined' && line.into !== undefined
+          ? `joined into ${reference(line.what, line.into)}`
+          : line.kind === 'deleted'
+            ? 'deleted'
+            : 'closed';
+      return `${reference(line.what, line.ask)} '${line.title}' ${act} by ${line.byName}${line.why === undefined ? '' : `: ${line.why}`}`;
+    });
+    const more = MORE.safeParse(read.data).data?.more ?? 0;
+    return ['Tidied by other leads:', ...rows, ...(more > 0 ? [`and ${String(more)} more`] : [])];
   }
 
   /** `fy topic items <id> [--state S] [--before ID]`: the items on a topic, newest first; the closed ones go on by `--before`. */
@@ -247,10 +319,10 @@ export class TopicsController {
     const read = (await this.client.call('GET /v1/agendas', {
       query: { topic, ...(state === undefined ? {} : { state }), ...(before === undefined ? {} : { before }) },
     })) as {
-      agendas: readonly { id: string; title: string; state: string; action: string }[];
+      agendas: readonly { id: string; title: string; state: string; action: string; from?: string }[];
       next?: string;
     };
-    const rows = read.agendas.map(row => `${row.id}  [${row.state}, ${row.action}]  ${row.title}`);
+    const rows = read.agendas.map(row => `${row.id}  [${row.state}, ${row.action}]  ${row.title}${whose(row)}`);
     this.io.success(
       read.agendas.length === 0
         ? 'no items'

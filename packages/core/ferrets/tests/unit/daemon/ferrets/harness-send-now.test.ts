@@ -66,3 +66,13 @@ test('Harness names the chord as an optional member beside turnStop', () => {
   };
   expect(harness.sendNow).toEqual(['C-x', 'C-s']);
 });
+
+test('the seam says what the harness’s own queue does now, nothing for a harness without one, and never throws', async () => {
+  const f = await running(undefined);
+  expect(await f.seam.queueGate?.()).toBeUndefined();
+  const harness = f.harness as { queueGate?: Harness['queueGate'] };
+  harness.queueGate = async () => 'shut';
+  expect(await f.seam.queueGate?.()).toBe('shut');
+  harness.queueGate = async () => await Promise.reject(new Error('no log'));
+  expect(await f.seam.queueGate?.()).toBeUndefined();
+});

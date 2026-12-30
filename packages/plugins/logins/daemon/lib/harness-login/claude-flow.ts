@@ -75,8 +75,8 @@ export type ClaudeLoginStage =
       /** Claude refused the last code and is waiting for another. Published, so a person can see it. */
       readonly lastCode?: 'rejected';
       /**
-       * A code went to the child and Claude has not refused it on sight. Never published: it is only what
-       * lets an exit after a submission be read as the provider refusing that code.
+       * A code went to the child and Claude has not refused it on sight. Published as `checking`, so a page shows
+       * the code was taken; it is also what lets an exit after a submission be read as the provider refusing it.
        */
       readonly codeSent?: true;
     }
@@ -203,6 +203,7 @@ export function claudeProjection(base: HarnessLoginFlowBase, stage: ClaudeLoginS
       state: 'awaiting-code',
       verificationUrl: stage.verificationUrl,
       ...(stage.lastCode === undefined ? {} : { lastCode: stage.lastCode }),
+      ...(stage.codeSent === undefined ? {} : { checking: stage.codeSent }),
     };
   }
   if (stage.stage === 'complete') {

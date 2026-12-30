@@ -4,6 +4,7 @@ import { BoardPort } from '@ferretry/plugin-board/contract';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
 import { UlWordsChanged } from './contract/events.ts';
+import { UlSpaces } from './contract/spaces.ts';
 import { WORDS } from './contract/state.ts';
 
 const WORDS_GUARD = { none: 'a word and what it means, as a ferret or the owner wrote it; never a secret' } as const;
@@ -69,6 +70,9 @@ export default definePlugin({
       }),
     ],
   },
+
+  // The parts of a project: a plugin that knows them contributes their names here (docs/ul.md), and nobody is named by UL.
+  hooks: { offers: [{ hook: UlSpaces }] },
 
   // `publishes`: after a write landed, so that open pages read the text again.
   data: { state: [WORDS], publishes: [UlWordsChanged] },

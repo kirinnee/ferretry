@@ -13,6 +13,8 @@ export interface ProcRow {
    * where the kernel gave the words (procfs); a `ps` row has already lost them, and is judged as the lossy text it is.
    */
   readonly command?: string;
+  /** Its start as the kernel counts it, which with the number names ONE process for ever; absent on a `ps` row. */
+  readonly start?: string;
 }
 
 const ELAPSED_SECONDS_PER_UNIT = [1, 60, 3600] as const;
@@ -97,6 +99,8 @@ export function inventoryProcesses(
           : 'safe_to_kill',
       ...(own === undefined ? {} : { known: own }),
       ppid: row.ppid,
+      ...(row.start === undefined ? {} : { start: row.start }),
+      ...(row.command === undefined || row.command === row.argv ? {} : { command: row.command }),
       ...(listening.has(row.pid) ? { listening: true as const } : {}),
       ...(own === undefined && toolShell !== undefined ? { toolShell } : {}),
       ...(own === undefined && extras.taskIds?.has(row.pid) ? { claudeTaskId: extras.taskIds.get(row.pid) } : {}),

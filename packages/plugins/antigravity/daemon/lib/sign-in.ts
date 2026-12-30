@@ -95,8 +95,7 @@ export class AntigravitySignInFlow {
         ...(s.lastCode === undefined ? {} : { lastCode: s.lastCode }),
       };
     }
-    // `confirming` is a code on its way: nothing for the person to do, so it reads as the start of the wait.
-    return { state: 'starting', expiresAt: s.expiresAt };
+    return { state: s.stage, expiresAt: s.expiresAt };
   }
 
   get running(): boolean {

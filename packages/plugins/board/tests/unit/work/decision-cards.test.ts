@@ -24,7 +24,12 @@ const agenda = (id: string, tasks: string[], over: Partial<OpenAgenda> = {}): Op
   ...over,
 });
 const rank = (tasks: Task[], agendas: OpenAgenda[], topic?: string) =>
-  rankDecisions({ tasks, index: new BoardIndex(tasks, MACHINE), agendas, topic });
+  rankDecisions({
+    tasks,
+    index: new BoardIndex(tasks, MACHINE),
+    agendas,
+    topic: topic === undefined ? undefined : [topic],
+  });
 
 describe('the owner’s decisions, ranked and joined to their agendas', () => {
   test('one agenda that gates several tasks is one decision that frees them and what waits behind them', () => {

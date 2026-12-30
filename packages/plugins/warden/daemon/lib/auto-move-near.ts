@@ -286,10 +286,17 @@ export function nearNoRoomWords(
   terminal?: string,
   /** A login that has room is only not marked for automatic moves (this one, or the logins that have room): say so, not "no room". */
   notMarked?: string,
+  /** Every one of them has the switch on and only the hour after the notice still runs: when automatic moves begin, in words. */
+  begins?: string,
 ): { readonly detail: string; readonly key: string } {
   const near = subject.near;
   const resetMs = instantMs(near?.resetsAt);
   const reset = resetMs === undefined ? '' : ` It resets ${pacificOf(resetMs)}.`;
+  if (begins !== undefined)
+    return {
+      detail: `Not moved although ${becauseOf(subject)}: automatic moves begin ${begins}. Until then you can move it yourself: fy ferret move ${subject.id} -a <runtime>. Nothing is cut yet; it carries on where it is.${reset}`,
+      key: `near|${subject.agent}|${near?.window ?? ''}|${resetKey(near?.resetsAt)}|hour`,
+    };
   if (notMarked !== undefined)
     return {
       detail: `Not moved although ${becauseOf(subject)}: automatic moves are not allowed for ${notMarked}. Allow them in Settings, Logins, "Allow automatic moves", or move it yourself: fy ferret move ${subject.id} -a <runtime>. Nothing is cut yet; it carries on where it is.${reset}`,

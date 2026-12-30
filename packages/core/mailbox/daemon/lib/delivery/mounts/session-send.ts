@@ -74,8 +74,11 @@ import {
 /** Talking to one running session. Both requests are the parsed wire shapes, unchanged. */
 export interface SessionSendSubsystem {
   send(sessionId: string, request: SendInput): Promise<SendResult>;
-  /** `cause` is the caller's word for why, when a machine rule stops the turn (voice mode's `speech-wins`); none is a person. */
-  interrupt(sessionId: string, cause?: InterruptCause): Promise<SessionView>;
+  /**
+   * `cause` is the caller's word for why, when a machine rule stops the turn (voice mode's `speech-wins`); none is a person.
+   * `by: 'ferret'`: a ferret's own call, so no words of the owner are on their way.
+   */
+  interrupt(sessionId: string, cause?: InterruptCause, by?: 'ferret'): Promise<SessionView>;
   /** Every send this session's ledger holds, newest first, each with the fate proven so far. */
   sends(sessionId: string): Promise<readonly SendRecord[]>;
   /**
@@ -279,7 +282,10 @@ async function interrupt(subsystem: SessionSendSubsystem, context: RouteContext)
         'appeared afterwards — releasing the wrong overlay is worse than refusing',
       'question_abandon_unsupported',
     );
-  const view = await subsystem.interrupt(id, request.cause).catch(refuse);
+  const stopping = isFerretCall(context)
+    ? subsystem.interrupt(id, request.cause, 'ferret')
+    : subsystem.interrupt(id, request.cause);
+  const view = await stopping.catch(refuse);
   return jsonResponse(view);
 }
 

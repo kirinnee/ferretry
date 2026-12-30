@@ -9,15 +9,17 @@
 // the queue message id and answers a repeat from its first record. So an outbox that is unsure whether a
 // request arrived (a lost answer, a reload mid-send) just sends again: a retry never types a message twice.
 //
-// IN ORDER, PER FERRET. A ferret's entries leave one at a time, oldest first, and an entry that cannot
-// leave holds the ones behind it: the reader typed them in that order, and the ferret should read them so.
-// Ferrets are independent of each other.
+// IN ORDER, PER FERRET. A ferret's entries leave one at a time, oldest first, and one that waits for a connection
+// holds the ones behind it: the reader typed them in that order, and the ferret should read them so. One that was
+// REFUSED holds nothing: it stays as "Not sent" for the person, and the next one goes. Ferrets are independent of each other.
 
-import { RECORD_FORMAT } from '@ferretry/app';
-import type { DraftSent } from '../../contract/index.ts';
+import { clockOfInstant, RECORD_FORMAT } from '@ferretry/app';
+import { ownWordsOf } from '@ferretry/core-asks/contract/v2';
+import type { DraftSent, DraftSnapshot } from '../../contract/index.ts';
 import { attachmentErrorMessage } from './attachments.ts';
 import { fullJitterDelay } from '../features/outbox-backoff/full-jitter.ts';
-import { carrierDelivery, withReferences } from './seam.ts';
+import { NO_ANSWER_REASON, isNoAnswer } from './send-no-answer.ts';
+import { type AboutItem, carrierDelivery, messageText } from './seam.ts';
 import { plainName } from '../../contract/stored-file-names.ts';
 
 /** A file chosen for a message that has not been uploaded yet; it goes up as part of the drain, before the send. */
@@ -41,6 +43,8 @@ export interface OutboxEntry {
    * leaves after a reload or a reconnect is still about the item it was typed for.
    */
   readonly references?: readonly string[];
+  /** The item it is a reply to, as it stood on the screen at the press, for the same reason. */
+  readonly about?: AboutItem;
   /** Files already on the daemon. */
   readonly attachmentIds: readonly string[];
   /** The name each of `attachmentIds` goes by in this message, in the same order (the number a person wrote). Absent: the stored names. */
@@ -58,6 +62,12 @@ export interface OutboxEntry {
   readonly reason?: string;
   /** A machine answered "no" (not "I can't be reached"): the person must edit or cancel it. */
   readonly refused?: true;
+  /** A request with these words left and nothing proved that it did not arrive: only the machine knows whether the ferret has them. */
+  readonly out?: true;
+  /** Written, or let go by the person's own press, in a build where a refusal holds nothing. A row without it may have stood behind one for days. */
+  readonly passes?: true;
+  /** It stood behind a refusal, not only without a connection: once its words are old it goes by the person's press alone ({@link HELD_WORDS_MS}). */
+  readonly held?: true;
   /**
    * What this message takes out of the owner's shared draft, sent WITH it so the daemon clears exactly
    * that once the message lands — however much later, and whether or not a composer is still open.
@@ -75,6 +85,17 @@ export interface OutboxEntry {
    * are recoverable at once, and an entry whose preparer died is sent after this passes.
    */
   readonly holdUntil?: number;
+  /** Kept only while the clear is not known, and read only by a page that found the entry: see {@link DraftPassed}. */
+  readonly passed?: DraftPassed;
+}
+
+/**
+ * What the machine's shared draft may still hold when the page that made a send goes before its last edits are answered: the
+ * draft of a page closed right after Enter keeps the words as far as they had come. The next page takes exactly those out with
+ * the send, and leaves any other text alone: somebody wrote it since.
+ */
+export interface DraftPassed extends Pick<DraftSent, 'slot' | 'generation' | 'epoch' | 'remove'> {
+  readonly texts: readonly string[];
 }
 
 /**
@@ -121,7 +142,12 @@ export interface OutboxSender {
   ): Promise<unknown>;
   /** The id of the stored file; with the name the store gave it when that is known (a message names its files only when the store knows one by another name). */
   upload(ferretId: string, file: OutboxFile): Promise<string | { readonly id: string; readonly filename: string }>;
+  /** The machine's shared draft as it stands, for an entry whose page went before its clear was known. */
+  draft?(ferretId: string, slot: DraftSent['slot']): Promise<DraftStands>;
 }
+
+/** Where the machine's shared draft stands. */
+type DraftStands = Pick<DraftSnapshot, 'generation' | 'epoch' | 'rev' | 'text'>;
 
 /** The machine's sender, or `null` when this browser has no way to dial it right now. */
 export type OutboxResolve = (daemonId: string) => Promise<OutboxSender | null>;
@@ -138,7 +164,14 @@ export interface OutboxVia {
   readonly send: OutboxSender['send'];
 }
 
-export type OutboxChange = 'edited' | 'cancelled' | 'elsewhere';
+/** `typed`: it is still on this device, but the ferret has its words already, so nothing was changed. */
+export type OutboxChange = 'edited' | 'cancelled' | 'elsewhere' | 'typed';
+
+/**
+ * What the machine says about a message whose request got no answer: it `never` came, it was still waiting there and the
+ * change was made (`changed`), or the ferret `has` it. A machine that cannot be asked throws, and nothing is changed.
+ */
+export type OutboxReach = 'never' | 'changed' | 'has';
 
 export const WAITING_REASON = 'waiting for connection';
 
@@ -156,6 +189,7 @@ const statusOf = (error: unknown): number | undefined => {
  * What a request that never got an answer throws: the session client's "never left" and session failures, a deadline.
  */
 const NETWORK_ERROR_NAMES: ReadonlySet<string> = new Set([
+  'SendNoAnswerError',
   'RelayRequestNotSentError',
   'RelaySessionError',
   'AbortError',
@@ -183,6 +217,31 @@ const isWaitingFailure = (error: unknown): boolean => {
   if (!(error instanceof Error)) return false;
   if (NETWORK_ERROR_NAMES.has(error.name)) return true;
   return error.name === 'TypeError' && FETCH_NETWORK_FAILURE.test(error.message.trim());
+};
+
+/**
+ * Whether a failed send is known NOT to have reached the machine: it never left, or the machine read it and said no. A 409
+ * can be "typed, not proven", and a timeout or a server fault says nothing.
+ */
+const provedAbsent = (error: unknown): boolean => {
+  if (error instanceof Error && error.name === 'RelayRequestNotSentError') return true;
+  // A connection that broke in the middle also has the status 0: its own mark is asked first.
+  const delivery = carrierDelivery(error);
+  if (delivery !== undefined) return delivery === 'unsent';
+  const status = statusOf(error);
+  return status !== undefined && status < 500 && status !== 408 && status !== 409;
+};
+
+/** A refusal about this DEVICE, not the message: the machine wants its passkey first, and the person did not give it. */
+const isLockRefusal = (error: unknown): boolean => {
+  let current = error;
+  // An upload's failure may stand around the machine's own answer.
+  for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
+    const { code } = current as { readonly code?: unknown };
+    if (code === 'unlock_required' || code === 'grant_step_up_required') return true;
+    current = current.cause;
+  }
+  return false;
 };
 
 const reasonOf = (error: unknown): string =>
@@ -225,21 +284,41 @@ export interface OutboxEnqueue {
   readonly now?: boolean;
   /** The Agenda items it is about; see {@link OutboxEntry.references}. */
   readonly references?: readonly string[];
+  /** See {@link OutboxEntry.about}. */
+  readonly about?: AboutItem | undefined;
   /**
    * See {@link OutboxEntry.sharedDraft}. A promise is the clear that is still being worked out: the row shows at once
    * and the send leaves when it settles.
    */
   readonly sharedDraft?: DraftSent | Promise<DraftSent | undefined>;
+  /** See {@link OutboxEntry.passed}. */
+  readonly passed?: DraftPassed;
 }
 
-/** How long an entry still preparing its clear is the preparer's alone (the clear's own wait is one second). */
-const PREPARING_HOLD_MS = 10_000;
+/**
+ * How long an entry still preparing its clear is the preparer's alone. The clear's own wait is one second; a page opened
+ * again waits this out before it sends what the closed one left, so it is short.
+ */
+const PREPARING_HOLD_MS = 3_000;
+/**
+ * How long words that stood behind a refusal may still go by themselves, counted from the press. Older ones say when they were written and wait
+ * for the person: a "yes, do it" of yesterday can mean something else by now, and a person's message starts a stopped ferret.
+ */
+const HELD_WORDS_MS = 10 * 60_000;
+/** A time further ahead than this is a device's clock moved back, and says nothing about the age: such words count as old. */
+const CLOCK_SLACK_MS = 60_000;
 
 /** A landed entry is dropped after this long, or beyond this many, even if the machine's record never showed it. */
 const LANDED_KEEP_MS = 10 * 60_000;
 const LANDED_KEEP_MAX = 50;
 
 const browserOffline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false;
+
+/** The entry once the person has touched it: no refusal, no hold, and it goes whatever its age. */
+const released = (entry: OutboxEntry): OutboxEntry => {
+  const { reason: _reason, refused: _refused, held: _held, ...rest } = entry;
+  return { ...rest, passes: true };
+};
 
 /** The entry as it is written to this device: the in-memory phase is not part of the stored shape. */
 const toStored = (entry: OutboxEntry): OutboxEntry => {
@@ -263,11 +342,19 @@ export class SendOutbox {
   readonly #listeners = new Set<() => void>();
   /** The drain running for a ferret, so a second ask joins it instead of racing it. */
   readonly #flights = new Map<string, Promise<void>>();
+  /** The ferrets whose drain just ended with a refusal. */
+  readonly #refusals = new Set<string>();
+  /** Machines that wanted their passkey and did not get it: nothing asks for it again by itself, until the machine recovers or the person sends. */
+  readonly #locked = new Set<string>();
   /** The id each ferret's drain is sending right now. */
   readonly #sending = new Map<string, string>();
+  /** The entries whose fate the machine is being asked right now: such a one does not leave, and holds its place. */
+  readonly #asking = new Set<string>();
   readonly #outcomes = new Map<string, OutboxOutcome>();
   /** Messages the machine accepted whose own record this device has not seen yet: still drawn, never sent again. */
   readonly #landed = new Map<string, { readonly entry: OutboxEntry; readonly at: number }>();
+  /** The entries a page before this one, or another tab, made: nobody here works out their clear. */
+  readonly #found = new Set<string>();
   /** The clear each entry still waits for. A drain never sends an entry before its preparation is done. */
   readonly #preparing = new Map<string, Promise<void>>();
   #pruneTimer: unknown = null;
@@ -293,9 +380,17 @@ export class SendOutbox {
   load(): Promise<void> {
     this.#loaded ??= this.#backend.all().then(
       stored => {
-        for (const entry of stored) {
+        const refusedBefore = new Set<string>();
+        for (const found of [...stored].sort(order)) {
+          const key = ferretKey(found.daemonId, found.ferretId);
+          if (found.refused === true) refusedBefore.add(key);
+          const stuck = found.refused !== true && found.passes !== true && refusedBefore.has(key);
+          const entry: OutboxEntry = stuck ? { ...found, held: true } : found;
           if (this.#entries.has(entry.id)) continue;
+          // Stored, so it stays known when the person takes the refused one away before the next page.
+          if (stuck && found.held !== true) void this.#persist(entry);
           this.#entries.set(entry.id, entry);
+          this.#found.add(entry.id);
           this.#seq = Math.max(this.#seq, entry.seq);
         }
         this.#publish();
@@ -352,6 +447,7 @@ export class SendOutbox {
     /** Settles once the entry has left the outbox: sent, refused and taken back, or cancelled. */
     readonly gone: Promise<void>;
   } {
+    this.#locked.delete(input.daemonId);
     const entry = this.#insert(input, browserOffline() ? 'waiting' : 'sending');
     const kept = this.#persist(entry);
     const clear = input.sharedDraft instanceof Promise ? input.sharedDraft : undefined;
@@ -415,6 +511,7 @@ export class SendOutbox {
       ferretId: input.ferretId,
       message: input.message,
       ...(input.references === undefined || input.references.length === 0 ? {} : { references: [...input.references] }),
+      ...(input.about === undefined ? {} : { about: input.about }),
       attachmentIds: [...(input.attachmentIds ?? [])],
       ...(input.attachmentNames === undefined ? {} : { attachmentNames: [...input.attachmentNames] }),
       ...(input.uploaded === undefined || input.uploaded.length === 0 ? {} : { uploaded: [...input.uploaded] }),
@@ -426,6 +523,8 @@ export class SendOutbox {
       createdAt: new Date(this.#clock()).toISOString(),
       seq: this.#seq,
       phase,
+      passes: true,
+      ...(input.passed === undefined ? {} : { passed: input.passed }),
       ...(input.sharedDraft instanceof Promise ? { holdUntil: this.#clock() + PREPARING_HOLD_MS } : {}),
     };
     this.#entries.set(entry.id, entry);
@@ -439,21 +538,29 @@ export class SendOutbox {
     const live = this.#entries.get(id);
     if (live === undefined) return;
     const { holdUntil: _holdUntil, ...ready } = live;
-    const next: OutboxEntry = { ...ready, ...(sharedDraft === undefined ? {} : { sharedDraft }) };
+    const { passed: _passed, ...known } = ready;
+    const next: OutboxEntry = sharedDraft === undefined ? ready : { ...known, sharedDraft };
     this.#entries.set(id, next);
     // Published, so every reader of the snapshot — a drain included — sees the clear, not the entry without it.
     this.#publish();
     await this.#persist(next);
   }
 
-  /** Sends one ferret's entries in order, stopping at the first that cannot leave. */
+  /**
+   * Sends one ferret's entries in order, stopping at the first that waits for a connection. One that was REFUSED never holds the ones
+   * behind it: it stays for the person, and a page loaded anew may keep one nobody can see here (the machine has it on record, and that
+   * row is the one the chat draws), so whatever stood behind it would never leave.
+   */
   drain(daemonId: string, ferretId: string, via?: OutboxVia): Promise<void> {
     const key = ferretKey(daemonId, ferretId);
     const running = this.#flights.get(key);
     if (running !== undefined) return running;
     const flight = this.#drainFerret(daemonId, ferretId, via).finally(() => {
       this.#flights.delete(key);
-      this.#scheduleRetry();
+      // This flight ended with a refusal, so its sender hears it now; what stands behind goes at once, in a flight of its own.
+      const refused = this.#refusals.delete(key) && !this.#locked.has(daemonId);
+      if (refused && this.#next(daemonId, ferretId) !== undefined) void this.drain(daemonId, ferretId);
+      else this.#scheduleRetry();
     });
     this.#flights.set(key, flight);
     return flight;
@@ -463,38 +570,110 @@ export class SendOutbox {
   async drainAll(): Promise<void> {
     await this.load();
     const ferrets = new Map<string, OutboxEntry>();
-    for (const entry of this.#snapshot) ferrets.set(ferretKey(entry.daemonId, entry.ferretId), entry);
+    for (const entry of this.#snapshot)
+      if (!this.#locked.has(entry.daemonId)) ferrets.set(ferretKey(entry.daemonId, entry.ferretId), entry);
     await Promise.all([...ferrets.values()].map(entry => this.drain(entry.daemonId, entry.ferretId)));
   }
 
   /** Tries only one machine's ferrets — what a reconnect of that machine asks for. */
   async drainDaemon(daemonId: string): Promise<void> {
+    this.#locked.delete(daemonId);
     await this.load();
     const ferrets = new Set(this.entriesFor(daemonId).map(entry => entry.ferretId));
     await Promise.all([...ferrets].map(ferretId => this.drain(daemonId, ferretId)));
   }
 
-  /** Changes an entry's words while it is still on this device. `elsewhere`: it has left; ask the daemon's queue. */
-  async edit(id: string, text: string): Promise<OutboxChange> {
-    const entry = await this.#settled(id);
+  /**
+   * Changes an entry's words while it is still on this device. `elsewhere`: it has left; ask the daemon's queue.
+   *
+   * A repeat of an id is answered from the machine's first record. So the words of an entry whose request may have arrived are
+   * never changed here alone: the ferret would have the old ones while this page shows the new ones as sent. `ask` makes the
+   * change at the machine, or says that the message never came.
+   */
+  async edit(id: string, text: string, ask?: (text: string) => Promise<OutboxReach>): Promise<OutboxChange> {
+    const found = await this.#settled(id);
+    if (found === undefined) return 'elsewhere';
+    const whole = found.about !== undefined || found.references !== undefined ? ownWordsOf(text) : text;
+    if (found.out === true && ask !== undefined) {
+      const reach = await this.#asked(
+        id,
+        async () => await ask(messageText(whole, found.references ?? [], found.about)),
+      );
+      if (reach === 'has') return 'typed';
+      if (reach === 'changed') {
+        await this.#drop(id);
+        return 'edited';
+      }
+    }
+    const entry = this.#entries.get(id);
     if (entry === undefined) return 'elsewhere';
-    const { reason: _reason, refused: _refused, ...rest } = entry;
-    const next: OutboxEntry = { ...rest, message: text };
-    this.#entries.set(id, next);
+    const { out: _out, ...rest } = released(entry);
+    // The request that got no answer may still be on its way. Under its id it would be the machine's first record, and the
+    // new words its repeat: so the new words go under an id of their own, in the same place.
+    const anew = entry.out === true && ask !== undefined;
+    // What it is about is kept beside the words, so an editor that gives back the whole text gives the words of it.
+    const next: OutboxEntry = { ...rest, ...(anew ? { id: this.#mintId() } : {}), message: whole };
+    if (anew) this.#entries.delete(id);
+    this.#entries.set(next.id, next);
     this.#publish();
     await this.#persist(next);
+    if (anew) await this.#backend.delete(id).catch(() => undefined);
     this.#scheduleRetry();
     return 'edited';
   }
 
-  /** Takes an entry back before it has left. `elsewhere`: it has left; ask the daemon's queue. */
-  async cancel(id: string): Promise<OutboxChange> {
+  /**
+   * The person's own "Send again" on a refused entry: it goes now, under the same id, however old its words are. `false`: it was refused
+   * once more, or it is no longer on this device.
+   */
+  async sendAgain(id: string): Promise<boolean> {
+    const entry = await this.#settled(id);
+    if (entry === undefined) return false;
+    this.#locked.delete(entry.daemonId);
+    const next: OutboxEntry = { ...released(entry), phase: 'waiting' };
+    this.#entries.set(id, next);
+    this.#publish();
+    await this.#persist(next);
+    // A flight under way may already be past it: then it goes in the next one.
+    await this.drain(entry.daemonId, entry.ferretId);
+    if (this.#waits(id)) await this.drain(entry.daemonId, entry.ferretId);
+    return this.#entries.get(id)?.refused !== true;
+  }
+
+  #waits(id: string): boolean {
+    const entry = this.#entries.get(id);
+    return entry !== undefined && entry.refused !== true;
+  }
+
+  /**
+   * Takes an entry back before it has left. `elsewhere`: it has left; ask the daemon's queue. One whose request may have
+   * arrived is taken back at the machine first (`ask`). A refused one is only put away: it does not go again.
+   */
+  async cancel(id: string, ask?: () => Promise<OutboxReach>): Promise<OutboxChange> {
     const entry = await this.#settled(id);
     if (entry === undefined) return 'elsewhere';
+    if (entry.out === true && entry.refused !== true && ask !== undefined && (await this.#asked(id, ask)) === 'has')
+      return 'typed';
+    if (!this.#entries.has(id)) return 'elsewhere';
+    await this.#drop(id);
+    return 'cancelled';
+  }
+
+  /** Asks the machine about one entry, which does not leave meanwhile. */
+  async #asked(id: string, ask: () => Promise<OutboxReach>): Promise<OutboxReach> {
+    this.#asking.add(id);
+    try {
+      return await ask();
+    } finally {
+      this.#asking.delete(id);
+      this.#scheduleRetry();
+    }
+  }
+
+  async #drop(id: string): Promise<void> {
     this.#entries.delete(id);
     this.#publish();
     await this.#backend.delete(id).catch(() => undefined);
-    return 'cancelled';
   }
 
   /**
@@ -532,13 +711,38 @@ export class SendOutbox {
     return this.#entries.get(id);
   }
 
+  /** Words that stood behind a refusal and are no longer of the moment. */
+  #tooOld(entry: OutboxEntry): boolean {
+    if (entry.held !== true) return false;
+    const age = this.#clock() - Date.parse(entry.createdAt);
+    return !(age >= -CLOCK_SLACK_MS && age <= HELD_WORDS_MS);
+  }
+
+  /** The machine wants its passkey: what waits for it here now stands behind a refusal, and its words can grow old there. */
+  async #lock(daemonId: string, refused: string): Promise<void> {
+    this.#locked.add(daemonId);
+    const behind = this.#snapshot.filter(
+      entry => entry.daemonId === daemonId && entry.id !== refused && entry.refused !== true && entry.held !== true,
+    );
+    for (const entry of behind) this.#entries.set(entry.id, { ...entry, held: true });
+    this.#publish();
+    await Promise.all(behind.map(entry => this.#persist({ ...entry, held: true })));
+  }
+
+  /** The oldest entry of a ferret that may leave. */
+  #next(daemonId: string, ferretId: string): OutboxEntry | undefined {
+    const oldest = this.#snapshot.find(
+      entry => entry.daemonId === daemonId && entry.ferretId === ferretId && entry.refused !== true,
+    );
+    return oldest !== undefined && this.#asking.has(oldest.id) ? undefined : oldest;
+  }
+
   async #drainFerret(daemonId: string, ferretId: string, via?: OutboxVia): Promise<void> {
     const key = ferretKey(daemonId, ferretId);
     await this.load();
     for (;;) {
-      const head = this.#snapshot.find(entry => entry.daemonId === daemonId && entry.ferretId === ferretId);
+      const head = this.#next(daemonId, ferretId);
       if (head === undefined) return;
-      if (head.refused === true) return;
       // Another tab's entry, or one a reload found, still has its clear being worked out by the one that made it.
       if (head.holdUntil !== undefined && !this.#preparing.has(head.id)) {
         if (head.holdUntil > this.#clock()) return;
@@ -561,8 +765,14 @@ export class SendOutbox {
       const preparing = this.#preparing.get(head.id);
       if (preparing !== undefined) await preparing;
       const next = this.#entries.get(head.id);
-      if (next === undefined) continue;
-      if (next.refused === true) return;
+      if (next === undefined || next.refused === true) continue;
+      if (this.#tooOld(next)) {
+        const reason = `written ${clockOfInstant(next.createdAt, { now: this.#clock() })?.short ?? 'earlier'}. It stood behind a message that was not sent, so it did not go by itself`;
+        await this.#hold(next, { kind: 'refused', reason, error: new Error(reason) });
+        continue;
+      }
+      // The person may have pressed Cancel or Edit during the waits above: what is being asked about does not leave.
+      if (this.#asking.has(next.id)) return;
       this.#sending.set(key, next.id);
       let proceed: boolean;
       try {
@@ -570,7 +780,10 @@ export class SendOutbox {
       } finally {
         this.#sending.delete(key);
       }
-      if (!proceed) return;
+      if (!proceed) {
+        if (this.#entries.get(next.id)?.refused === true) this.#refusals.add(key);
+        return;
+      }
     }
   }
 
@@ -586,7 +799,7 @@ export class SendOutbox {
     this.#setPhase(entry.id, 'sending');
     if (sender === null && (!viaThis || entry.files.length > 0))
       return await this.#hold(entry, { kind: 'waiting', reason: WAITING_REASON });
-    let current = entry;
+    let current = await this.#withFoundClear(entry, sender);
     for (const file of entry.files) {
       try {
         const uploadedAs = await (sender as OutboxSender).upload(entry.ferretId, file);
@@ -621,11 +834,17 @@ export class SendOutbox {
         );
       }
     }
+    // Marked before it leaves, so that a page closed in the middle knows it too. Not waited for: the send never waits for this device's storage.
+    const before = current.out;
+    if (this.#entries.has(entry.id)) {
+      this.#entries.set(entry.id, { ...(this.#entries.get(entry.id) as OutboxEntry), out: true });
+      void this.#persist({ ...current, out: true });
+    }
     try {
       const result = await (viaThis ? via : (sender as OutboxSender)).send(
         entry.ferretId,
         {
-          message: withReferences(current.message, current.references ?? []),
+          message: messageText(current.message, current.references ?? [], current.about),
           ...(current.attachmentIds.length === 0 ? {} : { attachmentIds: [...current.attachmentIds] }),
           ...(current.attachmentNames === undefined || current.attachmentNames.every(name => name === '')
             ? {}
@@ -642,22 +861,51 @@ export class SendOutbox {
       await this.#backend.delete(current.id).catch(() => undefined);
       return true;
     } catch (error) {
+      // An earlier request of it that may have arrived is not undone by a later one that did not leave.
+      const maybeThere = before === true || !provedAbsent(error);
       return await this.#hold(
-        current,
+        maybeThere ? { ...current, out: true } : current,
         isWaitingFailure(error)
-          ? { kind: 'waiting', reason: WAITING_REASON }
+          ? { kind: 'waiting', reason: isNoAnswer(error) ? NO_ANSWER_REASON : WAITING_REASON }
           : { kind: 'refused', reason: reasonOf(error), error },
       );
     }
   }
 
+  /**
+   * The clear of an entry whose page went before it was known: worked out against the draft as it stands now, when that is
+   * still one of the texts the message passed through on its way. Any other text is somebody's, and stays; a draft that
+   * cannot be read never holds the message back.
+   */
+  async #withFoundClear(entry: OutboxEntry, sender: OutboxSender | null): Promise<OutboxEntry> {
+    const { passed } = entry;
+    if (passed === undefined || entry.sharedDraft !== undefined || !this.#found.has(entry.id)) return entry;
+    const stands = await sender?.draft?.(entry.ferretId, passed.slot).catch(() => undefined);
+    if (stands === undefined || stands.generation !== passed.generation || stands.epoch !== passed.epoch) return entry;
+    if (!passed.texts.includes(stands.text)) return entry;
+    const { slot, generation, epoch, remove } = passed;
+    const clear: DraftSent = {
+      ...(slot === undefined ? {} : { slot }),
+      generation,
+      epoch,
+      base: stands.rev,
+      text: [-stands.text.length],
+      ...(remove === undefined ? {} : { remove }),
+    };
+    return { ...entry, sharedDraft: clear };
+  }
+
   /** Keeps an entry that could not leave, with the reason it says. Always `false`: the drain stops here. */
   async #hold(entry: OutboxEntry, outcome: Exclude<OutboxOutcome, { kind: 'sent' }>): Promise<false> {
     this.#outcomes.set(entry.id, outcome);
-    const live = this.#entries.get(entry.id);
-    if (live === undefined) return false;
+    // Here, so that a file refused for want of the passkey counts as much as the message itself.
+    if (outcome.kind === 'refused' && isLockRefusal(outcome.error)) await this.#lock(entry.daemonId, entry.id);
+    const held = this.#entries.get(entry.id);
+    if (held === undefined) return false;
+    const { out: _out, ...live } = held;
     const next: OutboxEntry = {
       ...live,
+      ...(entry.out === true ? { out: true as const } : {}),
       attachmentIds: entry.attachmentIds,
       ...(entry.attachmentNames === undefined ? {} : { attachmentNames: entry.attachmentNames }),
       files: entry.files,
@@ -740,13 +988,21 @@ export class SendOutbox {
   #scheduleRetry(): void {
     // A drain in flight looks again itself when it ends: what it is sending is not "waiting" yet.
     if (this.#timer !== null || this.#flights.size > 0) return;
-    if (!this.#snapshot.some(entry => entry.refused !== true)) return;
-    const delay = fullJitterDelay(this.#rounds, {
+    const waiting = this.#snapshot.filter(entry => entry.refused !== true && !this.#locked.has(entry.daemonId));
+    if (waiting.length === 0) return;
+    // An entry only held for the page that made it goes when its hold ends, not at the back-off's random moment after it.
+    const now = this.#clock();
+    const holds = waiting.flatMap(({ id, holdUntil }) =>
+      holdUntil === undefined || holdUntil <= now || this.#preparing.has(id) ? [] : [holdUntil - now],
+    );
+    const heldFor = Math.min(PREPARING_HOLD_MS, ...holds);
+    const backOff = fullJitterDelay(this.#rounds, {
       random: this.#random,
       ...(this.#retryBase === undefined ? {} : { baseMs: this.#retryBase }),
       ...(this.#retryCap === undefined ? {} : { capMs: this.#retryCap }),
     });
-    this.#rounds += 1;
+    if (holds.length < waiting.length) this.#rounds += 1;
+    const delay = holds.length === 0 ? backOff : holds.length === waiting.length ? heldFor : Math.min(heldFor, backOff);
     this.#timer = this.#setTimer(() => {
       this.#timer = null;
       void this.drainAll();

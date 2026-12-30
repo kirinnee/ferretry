@@ -5,7 +5,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NEWER_FILE_WORDS, type StateFileDef } from '@ferretry/kernel/contract';
-import { bunWorkers, state, systemClock, workersFor } from '@ferretry/kernel/host';
+import { bunWorkers, state, workersFor } from '@ferretry/kernel/host';
 import { BoardDbFile } from '../../../contract/board-db.ts';
 import { DesignPartsState, DesignsDbFile } from '../../../contract/designs-db.ts';
 import type { DesignComment, TaskId } from '../../../contract/index.ts';
@@ -16,6 +16,7 @@ import { DESIGNS_DB_WORKER_URL } from '../../../daemon/design-wiring.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import type { DesignRecord } from '../../../daemon/lib/work/design-ports.ts';
 import { shaOf } from '../../support/design-world.ts';
+import { type ThreadTime, threadTime } from '../../support/thread-time.ts';
 
 const C1 = 'C1' as TaskId;
 const C2 = 'C2' as TaskId;
@@ -25,8 +26,10 @@ const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 
 const open: LazyBoardDb[] = [];
 const homes: string[] = [];
+const times: ThreadTime[] = [];
 afterEach(async () => {
   for (const db of open.splice(0)) await db.close();
+  for (const time of times.splice(0)) time.end();
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
 });
 
@@ -39,9 +42,12 @@ const rig = async (existing?: string) => {
     fs: state.createNodeHostFs(),
     files: [BoardDbFile, DesignsDbFile, DesignPartsState] as unknown as StateFileDef[],
   });
+  // No row here is about time: the store's own waits stand still while the thread works, so a disk that is busy for long refuses nothing.
+  const time = threadTime();
+  times.push(time);
   const db = lazyBoardDb({
-    workers: workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name)),
-    clock: systemClock(),
+    workers: time.over(workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name))),
+    clock: time.clock,
     file: { url: DESIGNS_DB_WORKER_URL, def: DesignsDbFile },
   });
   open.push(db);

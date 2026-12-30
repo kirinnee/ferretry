@@ -49,6 +49,11 @@ export interface RequestCard {
    * one shown, so it can say what happened, but is never offered next.
    */
   readonly pending: boolean;
+  /**
+   * Its Request is answered, and the card still has a press of its own (the Undo of a change that was allowed): the chat, an item and a list draw the card
+   * whole, in place of the line that says how the Request ended, for as long as the machine lists it.
+   */
+  readonly afterwards?: true;
   /** The ask was raised as a notice, so the machine's counts of what waits on the owner leave it out: a page that compares the two must too. */
   readonly raisedAsNotice?: true;
   /**

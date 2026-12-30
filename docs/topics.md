@@ -123,6 +123,30 @@ the JSON the store would read back, so quotes and control characters count at th
 before it is committed, with the number. A list of agendas reads summary columns and the type of the current action (a column of
 its own, `ask_objects.action`) and never a document.
 
+## A lead ferret tidies its own topics
+
+The owner (29 Dec 2026): "allow them to close topics, delete topics, merge ...". A **lead** ferret may `fy topic close <id> --why`, `fy topic open <id>`
+and `fy topic delete <id> --why` (`POST /v1/topics/:id/close|open|delete`) with no Request and no agenda item: the act stands as one line for the
+owner (who, what, why, **Undo** for 30 days; `GET /v1/tidy`, drawn under "Closed" on the topics page).
+
+- **Whose.** Its own topics and those of the ferrets below it (`AskLineage.isLeadOf`). A helper is told to ask its lead; another living lead's topic is
+  refused with whom to write to; a topic nobody leads, and the project's **standing topic** (raise key `standing:…`), are the owner's. A ferret always says why.
+- **A lead that is gone**: any lead of the same project may close, open and join its topics, after the nearest living ferret above it was asked first. Gone is
+  one that has **ended for good** (its record comes from the archive) or was **stopped for 72 hours** by its record, counted from its last stop, one a person started
+  too (an open topic keeps its ferret out of the archive, so the archive alone would never let go of it). Asleep, restarting, moving or unreadable is living.
+  Deleting stays for a lead that ended for good. An open question of a ferret that is gone keeps its topic open: the owner answers it, or the topic is joined into another and
+  the question goes along. A refusal never says to write to a stopped ferret. One function decides it for every act: `standing` (`daemon/lib/topics/other-questions.ts`).
+- **What the owner did himself, only the owner takes back.** A ferret does not open what the owner closed or deleted, and does not delete what the owner closed.
+- **Close** archives (the word every build reads) and writes the fact `closed` (`by: ferret`); a new item of any ferret opens it again as for any archived topic.
+  **Delete** archives and writes `closed` shut like the owner's close (nothing wakes it: not an item, not a task that merely moves), out of every list at once;
+  `topic open` or the Undo brings it back. Deleting never deletes an item, a task or an answer. A ferret may not delete a topic the program waits on (a plan, a
+  design, a watch) nor one something was joined into while that can still be taken back.
+- **Where the fact lives.** ONE key, `tidy` (kind, what, by, byName, why, at, until = at + 30 days, v, into, moved), in the NEWEST `ask_versions` row,
+  beside `closed`: no table and no schema statement (a store whose schema a build does not know is refused whole). It counts only while the topic is archived and still
+  at the version the act made, so any later write, an Undo included, ends it. The lines with Undo look only at the archived topics of the last 30 days that carry the key.
+- **An older build** ignores the key: it shows an ordinary archived topic (a deleted one is listed there again), nothing lost, nothing opened, no crash. Going back
+  to an older build loses nothing but the hiding. Bytes of a topic are never removed by this: the ordinary retention archives, it does not delete.
+
 ## Pruning
 
 A topic is archived 7 days after its last agenda closes, only if no task or watch still runs on it. It rides the kernel's retention
@@ -155,7 +179,7 @@ topics' too).
   archived AND marked and the pass carries on to the next marked row (asked again next time; it never reopens on unknown, and one topic that cannot be read starves none of the others). An idle topic is therefore never reopened by a
   restart, whatever `archiveAfter` is. Running it twice changes nothing.
 - **An archived topic comes back when work arrives**: a new agenda on it, a round written after a reply, or the topic written again, in the
-  same transaction (the topic's version moves, so a reader's etag is refused). It is then open again and its age restarts.
+  same transaction (the topic's version moves, so a reader's etag is refused). It is then open again and its age restarts. So does a new round of ANOTHER ferret's item on a topic its lead had closed: an open question never stands on a shut topic, and the lead hears it in one quiet line. One the owner closed, or anybody deleted, stays shut: the round is refused, nothing is written, and the sentence says whose act it was and that something really new goes on a new topic.
   An archived topic is read and searched like any other. Nothing is deleted.
 
 ## Existing items
@@ -294,6 +318,38 @@ Inside a ferret (`FY_SESSION_ID` set) `fy topic ls` prints `Yours:` — each of 
 A ferret is told how to make and rewrite a topic by the Topics plugin (`packages/plugins/topics/instructions/topics.md`, and `agenda-topics.md` for an item's topic, only while the Agenda runs) and, after a compaction, to read its topics again (`daemon/launch-parts.ts` there). With Topics off it is told neither.
 The start text also tells a ferret that the owner reads only the agenda (every answer and question is an item, and an answer stands in the chat too when it was asked there), to split a message into its wishes, and to write a topic's `premise` and `context` as one-line headers: for a ferret's own write the program holds that at 160 characters ([agenda.md](agenda.md#headers-are-one-short-line)).
 `fy request ls` lists the open Requests, soonest expiry first; `fy request end <id> --reason reset|signed-in-elsewhere|resolved|cleared` ends one whose cause ended (the route's rules decide who may).
+
+## Joining topics
+
+Items are joined the same way: [agenda.md](agenda.md#joining-items).
+
+`fy topic merge T9 [T7 …] --into T4 --why "…"` joins topics into one (`POST /v1/topics/:id/merge`, `:id` is the topic they go into); `fy topic merge --undo T9`
+takes a join back (`POST /v1/topics/:id/unmerge`). The owner may join any topics. A lead ferret may join the topics it leads and those of ferrets
+below it, always says why, and leaves a line in the Agenda's list of what was closed, with Undo. A helper, another lead, a topic nobody leads, a
+project's standing topic and a topic the owner closed himself are refused with one sentence that says whom to write to. Two leads' topics are
+joined by a ferret above both only when both projects are known and the same; the owner may join across projects.
+
+- **Everything moves whole.** The items of the joined topic change the topic they stand on and nothing else of them is written: their answers, the
+  owner's words, links, open Requests and questions of the program stay as they were. Its premise, context and tabs become tabs of the other,
+  named with where they come from (`#T9 · …`), copied by value. When they would not fit in one topic (24 tabs, 400,000 characters, the size
+  a read can carry) one tab says where they are and no word is cut: the joined topic stays archived and whole under its number.
+- **One fact, one commit.** The join, the move and the fact are one transaction. The fact is the kind `joined` of the `tidy` key in the newest
+  words row of the joined topic (no table, no column, no schema statement: an older build opens the file and sees an ordinary archived topic).
+  It counts only while the topic is archived and still at the version the join made. The target's newest row names the topics joined into it
+  (`joinedFrom`, carried to every later version), so a list of the target finds them with one read.
+- **The old number leads to the END of the chain.** Reading it says `joinedInto`; an item written on it lands on the end; the Board lists, ranks
+  and reads the word of a task's topic through the one function that follows the join (`topicEnd`, `topicsJoinedAll`). Work that runs on a joined
+  topic touches the end, never wakes it. Opening, deleting or writing a joined topic is refused to a ferret with where it went; the owner's open IS
+  the Undo; a file of an item that still names the old number is written. Ordinary retention only archives: a joined or closed topic is never cleaned
+  away, so the old number keeps leading for as long as the fact stands.
+- **The word is never widened.** The joined topic goes on by itself only if every topic in it did, by the owner's answer; otherwise it asks. An Undo
+  works the word out anew: what the target had before, narrowed by every topic still joined into it. A word the owner gave since the join stays,
+  even when it is the same word again. The question about how a joined topic runs ends with the join (one line); the Board asks about the topic it
+  stands on now, and again after an Undo.
+- **Undo, for 30 days.** Items that are still on the target go back; tabs the join added come off unless they were edited since (an edited one
+  stays and says so); the topic is open or closed as it was; what came in after the join stays. The owner's own join is the owner's alone to take back.
+  Undo goes backwards: a target that was itself joined into another says `undo #T4 into #T2 first`, and a target something was joined into cannot be deleted
+  while that can be undone.
 
 ## Declared gaps
 

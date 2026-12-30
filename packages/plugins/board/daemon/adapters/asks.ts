@@ -6,6 +6,7 @@ import {
   type AskRow,
   type AsksApiV2,
   isOwner,
+  type RaiseMeta,
 } from '@ferretry/core-asks/contract/v2';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { Task, TaskId } from '../../contract/index.ts';
@@ -17,6 +18,8 @@ import type {
   OpenTaskAsk,
   TaskAskReader,
 } from '../lib/board/index.ts';
+import { saysBuild } from '../lib/work/his-press.ts';
+import type { SeenNow } from '../lib/work/seen-words.ts';
 
 /** Every raise key the board makes starts with its plugin id; the board reads and closes only keys in its own namespace. */
 const BOARD_KEY_NAMESPACE = 'board.';
@@ -26,6 +29,34 @@ export const boardKeyOf = (entry: string): string => `${BOARD_KEY_NAMESPACE}${en
 /** The ferret that leads a task: whose chat has the board's question about it. Nobody, where a person or a device holds it. */
 export const leadOf = ({ owner }: Partial<Pick<Task, 'owner'>>): string | undefined =>
   FerretIdSchema.safeParse(owner).success ? owner : undefined;
+/** The leads above a ferret, nearest first. */
+export type LeadsAbove = (ferret: string) => Promise<readonly string[]>;
+/** The most leads above one that are named. */
+const MAX_ABOVE = 8;
+/**
+ * Where a question for a yes is seen: on an open item of the ferret that leads the task, or of a lead above it, whom the person may be talking to. A task
+ * that no ferret leads has nobody to show it, and with the Agenda off no ferret has an item (`items` says no): there the question stands alone. Leads that cannot be read are left out: the ferret's own item is enough.
+ */
+export const seenOnItemOf = async (
+  ferret: string | undefined,
+  above: LeadsAbove | undefined,
+  items: () => boolean = () => true,
+): Promise<Pick<RaiseMeta, 'onItemOnly' | 'alsoOn'>> => {
+  if (ferret === undefined || !items()) return {};
+  const leads = ((await above?.(ferret).catch(() => [])) ?? []).slice(0, MAX_ABOVE);
+  return { onItemOnly: true, ...(leads.length === 0 ? {} : { alsoOn: [...leads] }) };
+};
+/** Where the owner sees an open question for a yes now; `undefined`: it stands alone, in sight. One that rests is seen by nobody. */
+export const seenNow = async (asks: Pick<AsksApiV2, 'readAgenda'>, question: string): Promise<SeenNow | undefined> => {
+  const read = await asks.readAgenda?.(AskIdSchema.parse(question));
+  if (read?.on !== undefined && read.rests !== true) return { item: read.on };
+  return read?.onItemOnly === true ? 'nowhere' : undefined;
+};
+/** The "Build it" an item asks of its own beside the plan on it: Asks takes it off where the ferret marked it as the same question, so what is left is told. */
+export const buildAskedOn = async (asks: Pick<AsksApiV2, 'readAgenda'>, item: string): Promise<string | undefined> => {
+  const action = (await asks.readAgenda?.(AskIdSchema.parse(item)))?.action;
+  return action?.type === 'choice' ? action.options.find(option => saysBuild(option.label))?.label : undefined;
+};
 /** The entry a raise key names; empty for a key that is not the board's. */
 export const entryOfKey = (key: string): string => (isBoardKey(key) ? key.slice(BOARD_KEY_NAMESPACE.length) : '');
 
@@ -185,7 +216,7 @@ export class AsksThreads implements BoardThreads {
     const ref = askIdOf(id);
     const ask = ref === undefined ? undefined : await this.asks.show(ref);
     if (ask === undefined || ask.state !== 'open') return undefined;
-    const topicId = ask.type === 'agenda' && ref !== undefined ? await this.topicOf(ref) : undefined;
+    const topicId = ask.type === 'agenda' && ref !== undefined ? await this.topicOf(ref, ask.from) : undefined;
     return {
       ...(topicId === undefined ? {} : { topicId }),
       raisedBy: raisedByOf(ask),
@@ -197,11 +228,17 @@ export class AsksThreads implements BoardThreads {
     };
   }
 
-  /** The topic an agenda is on, when it is on one of its own (an old item names itself and is no topic). A read that fails is no topic. */
-  private async topicOf(agenda: AskId): Promise<string | undefined> {
+  /**
+   * The topic an agenda is on, when it is on one of its own (an old item names itself and is no topic) and its `maker` LEADS that topic: what the
+   * owner said about how a topic runs was said to its lead, so a task made from an item that stands on another ferret's topic is put on none. A
+   * read that fails is no topic.
+   */
+  private async topicOf(agenda: AskId, maker: string | undefined): Promise<string | undefined> {
     try {
       const read = await this.asks.readAgenda?.(agenda);
-      return read === undefined || read.topic === agenda ? undefined : read.topic;
+      if (read === undefined || read.topic === agenda) return undefined;
+      const topic = await this.asks.show(read.topic);
+      return maker !== undefined && topic?.from === maker ? read.topic : undefined;
     } catch {
       return undefined;
     }

@@ -140,9 +140,11 @@ it('from a branch to a merged pull request, with the owner’s one Yes', async (
   else await good(merged, 'gh pr merge');
   expect(github.git('show', 'main:apples.txt')).toBe('apple\nfig\npear');
 
-  // MAIN'S CI, and the task the merge has built.
+  // MAIN'S CI. The merge moves nothing: the story of the task says so, and its lead says where it stands.
   await until(`main: CI passes (${(github.sha('main') ?? '').slice(0, 7)})`, 'project', 'status');
-  for (const end = Date.now() + 15_000; (await stage()) !== 'built' && Date.now() < end; ) await Bun.sleep(200);
+  await until('merged: its lead says where the task stands now', 'task', 'show', task);
+  expect(await stage()).toBe('work');
+  await ran(daemon, LEAD.id, ['task', 'stage', task, 'built', '--reason', 'merged, and main is green']);
   expect(await stage()).toBe('built');
 
   // PUT BACK TO WORK: the merge of before never pushes it forward again, however often the board looks.

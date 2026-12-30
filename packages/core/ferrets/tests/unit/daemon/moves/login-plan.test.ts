@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { RuntimeModelCatalog } from '../../../../contract/view/runtime-control.ts';
-import { type LoginPlanRequest, planLoginMove } from '../../../../daemon/lib/moves/login-plan.ts';
+import { launchToKeep, type LoginPlanRequest, planLoginMove } from '../../../../daemon/lib/moves/login-plan.ts';
 import type { SessionConfig, SessionState } from '../../../../daemon/lib/protocol/session.ts';
 
 const OPUS = 'claude-opus-5';
@@ -295,5 +295,40 @@ describe('planLoginMove: the effort', () => {
 
   test('none recorded is none carried', () => {
     expect(plan()).toMatchObject({ kind: 'planned', effort: undefined });
+  });
+});
+
+describe('launchToKeep: what a move that changes neither has to land on', () => {
+  const LATER = '2026-11-01T00:05:00.000Z';
+  test.each([
+    [
+      'the model and the effort named at the start',
+      { model: OPUS, launchReasoningEffort: 'high' },
+      {},
+      SOURCE,
+      { model: OPUS, effort: 'high' },
+    ],
+    [
+      'a model reported since',
+      { model: OPUS },
+      { observedModel: SONNET, observedModelAt: LATER },
+      SOURCE,
+      { model: SONNET },
+    ],
+    ['none named, none reported yet: the one its runtime launches with', {}, {}, SOURCE, { model: SONNET }],
+    [
+      'none named, one reported: that one, never the default',
+      {},
+      { observedModel: OPUS, observedModelAt: LATER },
+      SOURCE,
+      { model: OPUS },
+    ],
+    ['none named, and a report nobody can date: not known', {}, { observedModel: OPUS }, SOURCE, undefined],
+    ['none named, and no list', {}, {}, undefined, undefined],
+    ['none named, and a list with no default', {}, {}, catalog([choice(OPUS)]), undefined],
+  ] as const)('%s', (_name, asked, seen, source, expected) => {
+    expect(launchToKeep(config(asked as Partial<SessionConfig>), state(seen as Partial<SessionState>), source)).toEqual(
+      expected,
+    );
   });
 });

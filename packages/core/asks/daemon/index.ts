@@ -32,6 +32,7 @@ import {
   type StandingTopicInput,
 } from '../contract/v2/index.ts';
 import { OutboxDrainer } from './lib/drainer.ts';
+import { idNumber, idText } from './lib/store/rows.ts';
 import { OUTBOX_TRIES, REVIVE_WINDOW_MS } from './lib/store/outbox-tries.ts';
 import { asksArchivable } from './lib/retention/index.ts';
 import { withTopics } from './lib/retention/topics-archivable.ts';
@@ -63,6 +64,8 @@ import { markOf, type OpenTaskLink } from '../contract/v2/task-link.ts';
 const ASKS_DB_WORKER_URL = new URL('./workers/asks.worker.ts', import.meta.url);
 /** How often the asks outbox (answers waiting to be typed into a ferret) is drained, snoozes are woken, and old request rows are swept. */
 const OUTBOX_DRAIN_MS = 5_000;
+/** The job that delivers the outbox: run by its own 5 s tick and, at once, by every commit that wrote an outbox row. */
+const DRAIN_JOB = 'asks-drain';
 const SNOOZE_WAKE_MS = 30_000;
 const DB_SWEEP_MS = 24 * 60 * 60 * 1_000;
 /** A burst of changes is one reload of the agenda summary, this long after the first. */
@@ -95,7 +98,18 @@ export default implementDaemon(manifest, {
       maxAttempts: OUTBOX_TRIES,
     });
     opening.catch((error: unknown) => kernel.log.error('asks.sqlite could not be opened', { error: String(error) }));
-    const store = new AsksStore(lazyDb(opening), ask => announceChanged({ ask }));
+    // An answer (or a line to a ferret) that was just stored is delivered at once: the drain job runs now, and its 5 s tick stays as the net.
+    const store = new AsksStore(
+      lazyDb(opening),
+      ask => announceChanged({ ask }),
+      () => {
+        try {
+          kernel.jobs.kick(DRAIN_JOB);
+        } catch (error) {
+          warn(`asks: the drain could not be woken (the next tick delivers): ${String(error)}`);
+        }
+      },
+    );
     // The agenda summary a device follows (Device Sync): reloaded after every change the store announces.
     const summary = new AgendaSummarySource({
       count: async () => await new AsksSummaryDb(store).count(now()),
@@ -165,6 +179,9 @@ export default implementDaemon(manifest, {
         ),
       isHelper: async ferret => await isSubFerret(context.subFerrets, ferret),
       isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret),
+      nameOf: async ferret => await callName(ferret),
+      projectOf: async ferret => await context.projectOf(ferret),
+      ferretFacts: async ferret => await context.facts?.(ferret),
       // The lead of a topic the owner closed is told once, quietly: held, so a stopped ferret is not started by it.
       tell: async (ferret, text, sendId) => {
         const masked = await kernel.redaction.read(async scope => scope.text(text));
@@ -243,10 +260,11 @@ export default implementDaemon(manifest, {
       },
     });
     kernel.jobs.add({
-      id: 'asks-drain',
+      id: DRAIN_JOB,
       schedule: { every: milliseconds(OUTBOX_DRAIN_MS) },
       run: async signal => void (await drainer.drain(signal)),
     });
+    const said = new Set<string>();
     kernel.jobs.add({
       id: 'asks-wake',
       schedule: { every: milliseconds(SNOOZE_WAKE_MS) },
@@ -254,6 +272,11 @@ export default implementDaemon(manifest, {
         await v2.wake();
         await v2.sweepActs();
         await requests.expireDue();
+        // Last, so nothing here holds up a Request; what breaks is said once.
+        for (const broke of await topics.onePressAll()) {
+          if (!said.has(broke)) warn(`asks: an item keeps its own question beside its plan: ${broke}`);
+          said.add(broke);
+        }
       },
     });
     // An item of the program goes with its task: to its ferret when it has none yet (an older build wrote none), and on when the task changes hands.
@@ -335,7 +358,7 @@ export default implementDaemon(manifest, {
       },
     });
     // The topic object's six routes are the Topics plugin's to mount (its manifest declares them); the handlers are built here, over the one
-    // service, and given to that plugin's view alone. The agenda's routes stay Asks'.
+    // service, and given to that plugin's view alone; the two that join items go to the Agenda plugin's the same way. The agenda's other routes stay Asks'.
     const objectRoutes = splitObjectRoutes(
       topicRoutes(
         topics,
@@ -366,6 +389,10 @@ export default implementDaemon(manifest, {
             agendaOn,
             refuseRaise,
             finishAgenda: (ref, result, meta, ack) => topics.finishAgenda(ref, result, meta, ack),
+            joinedItem: {
+              sentence: async ref => await topics.joinedItemSentence(ref),
+              say: async (ref, words, meta) => await topics.addWords('asks', ref, words, meta),
+            },
           },
           { now },
         ),
@@ -405,8 +432,10 @@ export default implementDaemon(manifest, {
             return topicsLive() ? (input: StandingTopicInput) => topics.standingTopic(needer.id, input) : undefined;
           },
           raiseAgenda: (agenda, meta, ferret) => topics.raiseAgenda(needer.id, agenda, meta, ferret),
+          leadsNow: (raiseKey, leads) => v2.leadsNow(needer.id, raiseKey, leads),
           touchTopic: topic => topics.touch(topic),
           ...(needer.id === 'topics' ? { topicRoutes: objectRoutes.topics } : {}),
+          ...(needer.id === 'agenda' ? { itemJoinRoutes: objectRoutes.itemJoins } : {}),
           readTopic: topic => topics.readTopic(topic, { existing: false }),
           readAgenda: agenda => topics.readAgenda(agenda, { existing: false }),
           openTaskLinks: async (after, limit) => {
@@ -445,6 +474,9 @@ export default implementDaemon(manifest, {
           requestPush: ref => requests.push(ref),
           // The permission gate: with the Topics plugin off, no topic has a stored permission to read (it counts as `ask`) and none is applied.
           topicFields: async topic => (topicsLive() ? await fields.topicFields(topic) : undefined),
+          topicEnd: async topic => (topicsLive() ? idText(await topics.topicEnd(idNumber(topic))) : topic),
+          topicsJoinedAll: async topic =>
+            topicsLive() ? (await topics.topicsJoinedAll(idNumber(topic))).map(idText) : [topic],
           // For a right the switch reads the other way from a raise: one that cannot be read is off (nothing is granted on a guess).
           topicsOnFor: async ferret => await topicsOn(ferret).catch(() => false),
           // ABSENT while the plugin is not live (asked at each call): Board then refuses the owner's press ("this build cannot record a

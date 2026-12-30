@@ -98,10 +98,10 @@ export const leaveIn = (quote: string, message: string): string | undefined => {
   return undefined;
 };
 
-export const BEFORE_WORK: ReadonlySet<string> = new Set(['triage', 'discovery', 'spec']);
+const BEFORE_WORK: ReadonlySet<string> = new Set(['triage', 'discovery', 'spec']);
 
 /** The words in the reason of a move that say "no plan". */
-export const goIn = (reason: string | null | undefined): string | undefined => quotesIn(reason ?? '').find(saysGo);
+const goIn = (reason: string | null | undefined): string | undefined => quotesIn(reason ?? '').find(saysGo);
 
 /** The words a move to work claims as his leave to begin without a plan; `undefined` when it claims none, or needs none. */
 export const claimedGo = (task: Task, stage: string, reason: string | undefined): string | undefined =>
@@ -116,9 +116,3 @@ export const claimedGo = (task: Task, stage: string, reason: string | undefined)
 /** The refusal when the words are not his. */
 export const notHisWords = (task: Task, quote: string): string =>
   `"${quote}" is not his leave to begin ${formatTaskRef(task)} without a plan: it stands in no message the owner wrote to you about it, or his whole sentence does not say so. Write the plan: fy task stage ${task.id} spec --reason "…"`;
-
-/** How much of his sentence the history shows. */
-const MAX_LEAVE = 1_000;
-/** The line in the task's history once it has begun on his word: his sentence as he wrote it, so he sees what was taken for his leave. */
-export const leaveNote = (leave: string): string =>
-  `the owner's own words, taken as his leave to begin without a plan: "${leave.slice(0, MAX_LEAVE)}"`;

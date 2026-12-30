@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { DaemonCallError } from '@ferretry/app';
+import { aboutItemText } from '@ferretry/core-asks/contract/v2';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { LedgerMessage } from '../../../../app/chat/ledger-message.tsx';
 import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
@@ -130,6 +132,40 @@ describe('what a queued message offers', () => {
   });
 });
 
+describe('Edit of a reply to an item', () => {
+  const item = {
+    id: 'A5',
+    title: 'Which bed first',
+    questions: [{ question: 'Roses or ferns?', choices: [{ id: 'roses', label: 'Roses' }] }],
+  };
+  const list = '\n\nAttached files — open them from these paths:\n- /x/sessions/f1/attachments/a1/bed.png (image/png)';
+
+  test.each([
+    ['alone', '', []],
+    ['with a picture', list, ['a1']],
+  ])(
+    '%s: only the person’s own words stand in the box, and the item and the files stay in the message',
+    async (_case, files, ids) => {
+      calls.length = 0;
+      const message = `${aboutItemText(item, 'the roses')}${files}`;
+      const r = mount(queued('queued', { message, attachmentIds: ids }), actions(noop, noop));
+      await chooseAction(r, 'edit');
+      expect(
+        r.root.find(node => node.props['aria-label'] === 'Edit message' && node.type === 'textarea').props.value,
+      ).toBe('the roses');
+      await type(r, 'the ferns');
+      await tap(find(r, 'data-ledger-edit-save'));
+      expect(calls).toEqual([`edit:q-1:${aboutItemText(item, 'the ferns')}${files}`]);
+    },
+  );
+
+  test('several messages in one offer no Edit: no box can hold their words; Cancel stays', async () => {
+    const two = `${aboutItemText(item, 'the roses')}\n\nand buy milk`;
+    const r = mount(queued('queued', { message: two }), actions(noop, noop));
+    expect(await actionKeys(r)).toEqual(['cancel', 'copy']);
+  });
+});
+
 describe('keeping the queue read while its actions are open', () => {
   const watched = (log: string[]): QueueActions => ({
     ...actions(noop, noop),
@@ -222,6 +258,26 @@ describe('editing a queued message', () => {
     await tap(find(r, 'data-ledger-edit-save'));
     expect(r.root.findAll(node => node.props['data-ledger-edit'] !== undefined)).toHaveLength(0);
     expect(textOfNode(r.root)).toContain('just typed into the agent');
+  });
+
+  test('no answer, or a passkey that was not given, changed nothing: the editor stays open with the new words in it', async () => {
+    for (const [error, words] of [
+      [new QueueActionError('The computer may already have this message.', 'other'), 'may already have this message'],
+      [new DaemonCallError(401, 'unlock_required', 'this computer is locked'), 'this computer is locked'],
+    ] as const) {
+      const r = mount(
+        queued(),
+        actions(async () => {
+          throw error;
+        }, noop),
+      );
+      await chooseAction(r, 'edit');
+      await type(r, 'new words');
+      await tap(find(r, 'data-ledger-edit-save'));
+      const area = r.root.find(node => node.props['aria-label'] === 'Edit message' && node.type === 'textarea');
+      expect(area.props.value).toBe('new words');
+      expect(textOfNode(r.root)).toContain(words);
+    }
   });
 
   test('a 404 says the queue no longer has it', async () => {

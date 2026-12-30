@@ -48,14 +48,15 @@ import {
   whichRequest,
 } from '../../../contract/v2/index.ts';
 import { planWaitingRequests } from '../hung/statements.ts';
-import { nearItem, nearSentence } from '../near.ts';
+import { nearItems } from '../near.ts';
 import { askedAgain, changedAnything, stillTrueProblem, unchangedFields } from '../unchanged.ts';
 import { itemTopicRequestId } from './item.ts';
 import { idText } from '../store/rows.ts';
 import { type ObjectDb, type ObjectWrite, planObject, wordingOfObject } from './statements.ts';
 import { type CreateOptions, numberOf, whoOf, type StoredAgenda } from './service-parts.ts';
 import { topicRowOf, fitsOrRefuse, requestOfStored, objectOf, createdOf, replacedOf } from './write-parts.ts';
-import { createTopic, nearOpen, replaceTopic } from './topic-writes.ts';
+import { endOf, followedTopic } from './joining.ts';
+import { createTopic, itemRefusal, nearOpen, replaceTopic } from './topic-writes.ts';
 import { asksTheOwner, lastAnswered, turnAfter, waitsForThem } from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
 import {
@@ -92,7 +93,7 @@ export async function createAgenda(
   const by = actorOf(caller, meta.by, 'raise');
   const who = whoOf(by, caller);
   checkRaiseAuthority(who, by, caller);
-  const named = parsed.agenda.topic;
+  const named = await followedTopic(ctx, parsed.agenda.topic);
   // A repeat of a request that made one while topics were off is answered from its stamp (`createdOf`), not refused.
   if (named === undefined && (await ctx.deps.store.seen(by, requestId)) === undefined)
     requireNoneAllowed(topicsOff(ctx), who, NAME_THE_AGENDAS_TOPIC);
@@ -159,15 +160,14 @@ export async function createAgenda(
             near: {
               reason: parsed.newItem?.reason,
               ...(named === undefined ? {} : { scope: named }),
-              sentence: async () => {
-                const verdict = nearItem(
-                  { title: agenda.title, ask: agenda.premise, from: by, card: named },
-                  await nearOpen(ctx, by, 'agenda', named),
-                );
-                return verdict === undefined
-                  ? undefined
-                  : nearSentence(verdict, `^${verdict.item.id}`, 'fy', verdict.item.page === true ? 'item' : 'agenda');
-              },
+              sentence: async () =>
+                await itemRefusal(
+                  ctx,
+                  nearItems(
+                    { title: agenda.title, ask: agenda.premise, from: by, card: named },
+                    await nearOpen(ctx, by, named),
+                  ),
+                ),
             },
           }
         : {}),
@@ -219,7 +219,12 @@ export async function raiseAgenda(
           tabs,
           about: ferret,
           offer:
-            thing === undefined || ferret === undefined ? undefined : { ferret, kind: thing.kind, thing: thing.thing },
+            thing === undefined || ferret === undefined
+              ? undefined
+              : {
+                  ...{ ferret, also: parsed.alsoOn ?? [], kind: thing.kind, thing: thing.thing },
+                  inner: parsed.onItemOnly === true,
+                },
         },
       )
     ).id;
@@ -292,7 +297,8 @@ export async function standingTopic(
   const parsed = StandingTopicSchema.parse(input);
   const key = standingTopicKey(parsed.key);
   const known = await ctx.deps.store.keyed(caller, key);
-  if (known !== undefined) return idText(known.id);
+  // A standing topic the owner joined into another is found at the end of its chain: the next plan question goes there.
+  if (known !== undefined) return idText(await endOf(ctx, known.id));
   const by = meta.by === undefined ? {} : { by: meta.by };
   const made = await createTopic(
     ctx,
@@ -323,6 +329,9 @@ async function oneOffTopicOf(
       { requestId: `oneoff:${hash}:topic`, ...by },
       key,
     );
+  // A topic that was joined into another meanwhile is not written again: its number leads to the end of the chain.
+  const end = await endOf(ctx, left.id);
+  if (end !== left.id) return { id: idText(end) };
   const id = idText(left.id);
   if (left.title !== words.title || left.why !== words.premise || (left.context ?? '') !== words.context) {
     const stored = JSON.parse((await objectOf(ctx, left.id)).body_json) as TopicBody;
@@ -364,7 +373,7 @@ export async function replaceAgenda(
       // The round is being answered (the raiser is applying the owner's reply): a whole write now could replace the round it answers.
       if (object.answering !== null)
         throw new AskRefusedError('an answer is being applied; read it again shortly', 'busy');
-      requireSameTopic(object, parsed.agenda.topic, topicsOff(ctx), {
+      requireSameTopic(object, await followedTopic(ctx, parsed.agenda.topic), topicsOff(ctx), {
         moved: 'the topic of an agenda cannot change',
         unnamed: NAME_THE_AGENDAS_TOPIC,
       });

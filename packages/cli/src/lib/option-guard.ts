@@ -33,7 +33,10 @@ const SELF_VALIDATING: ReadonlyMap<string, ReadonlySet<string>> = new Map([
     'accounts', // `readInvocation` against each verb's shape (`copy …`, `plan …`, `account …`) …
     new Set(['rules ls', 'rules add', 'rules resume', 'rules renew', 'rules widen', 'rules narrow', 'rules rm']), // … but `rules` reads by name
   ],
-  ['agenda', new Set<string>()], // `readVerb` re-reads the raw words against each verb's grammar
+  [
+    'agenda', // `readVerb` re-reads the raw words against each verb's grammar …
+    new Set(['agenda merge']), // … but `merge` reads by name
+  ],
   [
     'asks', // the item verbs (`agenda add|show|ls|done|dismiss`) read the same way …
     new Set([

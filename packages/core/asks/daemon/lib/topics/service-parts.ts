@@ -39,6 +39,8 @@ export interface SummaryRow {
   readonly close_reason: CloseReason | null;
   /** When its document was last written (a rewrite, a new round). */
   readonly changed_at: string;
+  /** The ferret whose item it is, when that is not the topic's lead. */
+  readonly theirs: string | null;
 }
 
 /** The later of two instants (an empty one is no instant): ISO instants of one clock order as text. */
@@ -89,8 +91,16 @@ export interface StoredAgenda {
 
 /** What a creation carries beyond its words: a raise key, a topic to wake, and a ferret's near check (its sentence when a near one is open, and the reason it is a different one). */
 export interface CreateOptions {
-  /** It is the yes to a thing: it stands on the open item of this ferret that shows it (`hung/statements.ts`). */
-  readonly offer?: { readonly ferret: string; readonly kind: string; readonly thing: string } | undefined;
+  /** It is the yes to a thing: it stands on the open item of this ferret, or else of one of `also`, that shows it (`hung/statements.ts`); `inner`: nowhere else. */
+  readonly offer?:
+    | {
+        readonly ferret: string;
+        readonly also: readonly string[];
+        readonly kind: string;
+        readonly thing: string;
+        readonly inner: boolean;
+      }
+    | undefined;
   /** The ferret whose work it is about, where a part of the program raises it. */
   readonly about?: string | undefined;
   readonly wake?: number | undefined;

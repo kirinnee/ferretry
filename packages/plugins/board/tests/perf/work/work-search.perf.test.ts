@@ -53,7 +53,7 @@ let service: WorkSearchService;
 
 beforeAll(async () => {
   home = await mkdtemp(join(tmpdir(), 'fy-work-search-'));
-  board = await boardDbRig(home);
+  board = await boardDbRig(home, { realTime: true });
   const opened = await board.db.read('SELECT count(*) AS n FROM tasks');
   if (!opened.ok) throw new Error('the board file did not open');
   let path = '';
@@ -78,7 +78,7 @@ beforeAll(async () => {
     }
   })();
   db.close();
-  board = await boardDbRig(home);
+  board = await boardDbRig(home, { realTime: true });
 
   asks = await asksRig({
     secrets: ['sk-live-0123456789abcdef'],

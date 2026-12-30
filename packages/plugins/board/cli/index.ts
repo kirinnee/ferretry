@@ -3,13 +3,16 @@ import { ModePatchResultSchema, ModeReadingSchema } from '@ferretry/plugin-conve
 import manifest from '../manifest.ts';
 import { BoardController } from './lib/board-controller.ts';
 import { checkMergeGate } from './lib/merge-gate.ts';
+import { mergeTasks } from './lib/task-merge.ts';
 import { boardPlan } from './lib/plan-command.ts';
 import { boardUnits } from './lib/units-command.ts';
+import { listNotices, takeNotices } from './lib/notices-command.ts';
 import { boardTrains } from './lib/trains-command.ts';
 import { boardJoin } from './lib/join-command.ts';
 import { extrasOf, filesOf, ownFerretOf } from './lib/context.ts';
 import { CliInputError } from './lib/errors.ts';
 import { ClientBoardGateway, ClientProjectGateway } from './lib/gateway.ts';
+import { FollowCommands } from './lib/follow-commands.ts';
 import { ClientTopicsGateway } from './lib/topics-gateway.ts';
 import { TopicsController } from './lib/topics-controller.ts';
 import { list, listOrUndefined, on, text, wantsJson } from './lib/invocation.ts';
@@ -22,6 +25,7 @@ import { ClientDesignCommentGateway, DesignCommentController } from './lib/desig
 import { ClientDesignGateway, DesignController } from './lib/design-commands.ts';
 import { ClientSpecGateway, SpecController } from './lib/spec-commands.ts';
 import { ClientWorkGateway, WorkController } from './lib/work-commands.ts';
+import { boardWords, type WordPlaces } from './lib/words.ts';
 
 /** The binary name the help texts quote; the shell single-sources it (`packages/cli/package.json` `bin`). */
 const BINARY = 'fy';
@@ -85,6 +89,7 @@ export default implementCli(manifest, {
       related: new RelatedCheck(gateway, output, own),
       designLine: async id => await design.line(id),
     });
+    const follows = new FollowCommands(client, output);
     const topics = new TopicsController(new ClientTopicsGateway(client), output, BINARY);
     const { pluginOff } = extras;
     const work = new WorkController({
@@ -105,7 +110,10 @@ export default implementCli(manifest, {
       files: filesOf(extras),
       binary: BINARY,
     });
-    const verb = (job: (invocation: VerbInvocation) => Promise<unknown>): VerbHandler => guarded(io, job);
+    const take = boardWords(extras, io, BINARY);
+    /** `places`: where the verb takes somebody's words, which a single `-` there reads from standard input. */
+    const verb = (job: (invocation: VerbInvocation) => Promise<unknown>, places?: WordPlaces): VerbHandler =>
+      guarded(io, async invocation => await job(places === undefined ? invocation : await take(invocation, places)));
     const json = wantsJson;
     const target = (invocation: VerbInvocation) => ({ project: text(invocation, 'project'), json: json(invocation) });
     const withJson = (invocation: VerbInvocation) => ({ json: json(invocation) });
@@ -180,85 +188,116 @@ export default implementCli(manifest, {
           );
           io.out(`Work mode is now ${switched.enabled ? 'on' : 'off'}. ${switched.note}\n`);
         }),
-        'task new': verb(async invocation => {
-          await board.create(invocation.args, {
-            kind: text(invocation, 'kind') ?? text(invocation, 'k'),
-            title: text(invocation, 'title') ?? text(invocation, 't'),
-            summary: text(invocation, 'summary'),
-            ask: text(invocation, 'ask'),
-            askSource: text(invocation, 'askSource'),
-            premise: listOrUndefined(invocation, 'premise'),
-            context: listOrUndefined(invocation, 'context'),
-            term: list(invocation, 'term'),
-            brief: text(invocation, 'brief'),
-            briefFile: text(invocation, 'briefFile'),
-            howToTest: text(invocation, 'howToTest'),
-            howToTestFile: text(invocation, 'howToTestFile'),
-            dependsOn: list(invocation, 'dependsOn'),
-            parent: text(invocation, 'parent'),
-            approval: text(invocation, 'approval'),
-            thread: text(invocation, 'thread'),
-            assignee: text(invocation, 'assignee'),
-            project: text(invocation, 'project'),
-            file: list(invocation, 'file'),
-            pr: list(invocation, 'pr'),
-            branch: text(invocation, 'branch'),
-            doc: list(invocation, 'doc'),
-            related: text(invocation, 'related'),
-            new: on(invocation, 'new'),
-            private: on(invocation, 'private'),
-            public: on(invocation, 'public'),
-            broad: text(invocation, 'broad'),
-            json: json(invocation),
-          });
-        }),
+        'task new': verb(
+          async invocation => {
+            await board.create(invocation.args, {
+              kind: text(invocation, 'kind') ?? text(invocation, 'k'),
+              title: text(invocation, 'title') ?? text(invocation, 't'),
+              summary: text(invocation, 'summary'),
+              ask: text(invocation, 'ask'),
+              askSource: text(invocation, 'askSource'),
+              premise: listOrUndefined(invocation, 'premise'),
+              context: listOrUndefined(invocation, 'context'),
+              term: list(invocation, 'term'),
+              brief: text(invocation, 'brief'),
+              briefFile: text(invocation, 'briefFile'),
+              howToTest: text(invocation, 'howToTest'),
+              howToTestFile: text(invocation, 'howToTestFile'),
+              dependsOn: list(invocation, 'dependsOn'),
+              parent: text(invocation, 'parent'),
+              approval: text(invocation, 'approval'),
+              thread: text(invocation, 'thread'),
+              assignee: text(invocation, 'assignee'),
+              project: text(invocation, 'project'),
+              file: list(invocation, 'file'),
+              pr: list(invocation, 'pr'),
+              branch: text(invocation, 'branch'),
+              doc: list(invocation, 'doc'),
+              related: text(invocation, 'related'),
+              new: on(invocation, 'new'),
+              private: on(invocation, 'private'),
+              public: on(invocation, 'public'),
+              broad: text(invocation, 'broad'),
+              json: json(invocation),
+            });
+          },
+          { verb: 'task new', options: ['ask'], files: ['briefFile', 'howToTestFile'] },
+        ),
         'task show': verb(async invocation => {
-          await board.show(first(invocation), { json: json(invocation), yaml: on(invocation, 'yaml') });
-        }),
-        'task triage': verb(async invocation => {
-          await work.triage(on(invocation, 'new') === true ? undefined : first(invocation), {
-            ask: text(invocation, 'ask'),
+          await board.show(first(invocation), {
             json: json(invocation),
-            file: text(invocation, 'file') ?? text(invocation, 'f'),
-            kind: text(invocation, 'kind'),
-            size: text(invocation, 'size'),
-            risk: text(invocation, 'risk'),
-            tag: list(invocation, 'tag'),
-            no: list(invocation, 'no'),
-            goalUnclear: on(invocation, 'goalUnclear'),
-            assume: list(invocation, 'assume'),
-            assumeBlocking: list(invocation, 'assumeBlocking'),
-            discovery: list(invocation, 'discovery'),
-            emergency: on(invocation, 'emergency'),
-            perf: list(invocation, 'perf'),
-            perfMode: text(invocation, 'perfMode'),
-            title: text(invocation, 'title'),
-            lessRisk: text(invocation, 'lessRisk'),
-            topic: text(invocation, 'topic'),
+            yaml: on(invocation, 'yaml'),
+            itself: on(invocation, 'itself'),
           });
         }),
-        'task answer': verb(async invocation => {
-          await work.answer(first(invocation), {
-            text: text(invocation, 'text'),
-            next: list(invocation, 'next'),
-            file: text(invocation, 'file') ?? text(invocation, 'f'),
-            json: json(invocation),
-          });
-        }),
+        'task triage': verb(
+          async invocation => {
+            await work.triage(on(invocation, 'new') === true ? undefined : first(invocation), {
+              ask: text(invocation, 'ask'),
+              another: text(invocation, 'another'),
+              json: json(invocation),
+              file: text(invocation, 'file') ?? text(invocation, 'f'),
+              kind: text(invocation, 'kind'),
+              size: text(invocation, 'size'),
+              risk: text(invocation, 'risk'),
+              tag: list(invocation, 'tag'),
+              no: list(invocation, 'no'),
+              goalUnclear: on(invocation, 'goalUnclear'),
+              assume: list(invocation, 'assume'),
+              assumeBlocking: list(invocation, 'assumeBlocking'),
+              discovery: list(invocation, 'discovery'),
+              emergency: on(invocation, 'emergency'),
+              perf: list(invocation, 'perf'),
+              perfMode: text(invocation, 'perfMode'),
+              title: text(invocation, 'title'),
+              lessRisk: text(invocation, 'lessRisk'),
+              topic: text(invocation, 'topic'),
+            });
+          },
+          { verb: 'task triage', options: ['ask'], files: ['file', 'f'] },
+        ),
+        'task answer': verb(
+          async invocation => {
+            await work.answer(first(invocation), {
+              text: text(invocation, 'text'),
+              next: list(invocation, 'next'),
+              file: text(invocation, 'file') ?? text(invocation, 'f'),
+              json: json(invocation),
+            });
+          },
+          { verb: 'task answer', options: ['text'], files: ['file', 'f'] },
+        ),
         'task unknown': verb(async invocation => {
           await work.unknown(first(invocation), rest(invocation).join(' '), {
             size: text(invocation, 'size'),
             json: json(invocation),
           });
         }),
-        'task stage': verb(async invocation => {
-          await work.stage(first(invocation), invocation.args[1] ?? '', {
+        'task stage': verb(
+          async invocation => {
+            await work.stage(first(invocation), invocation.args[1] ?? '', {
+              json: json(invocation),
+              reason: text(invocation, 'reason'),
+              discoveryFile: text(invocation, 'discoveryFile'),
+              clear: on(invocation, 'clear'),
+              settle: list(invocation, 'settle'),
+            });
+          },
+          { verb: 'task stage', options: ['reason'], files: ['discoveryFile'] },
+        ),
+        'task on-merge': verb(async invocation => {
+          await work.onMerge(first(invocation), invocation.args[1] ?? '', {
             json: json(invocation),
-            reason: text(invocation, 'reason'),
-            discoveryFile: text(invocation, 'discoveryFile'),
-            clear: on(invocation, 'clear'),
-            settle: list(invocation, 'settle'),
+            from: text(invocation, 'from'),
+            pr: text(invocation, 'pr'),
+            off: on(invocation, 'off'),
           });
+        }),
+        'notice follow': verb(async invocation => {
+          await follows.follow(first(invocation), text(invocation, 'on'), json(invocation) === true);
+        }),
+        'notice unfollow': verb(async invocation => {
+          await follows.unfollow(first(invocation), json(invocation) === true);
         }),
         'task spec': verb(async invocation => {
           await spec.spec(first(invocation), {
@@ -281,23 +320,29 @@ export default implementCli(manifest, {
             json: json(invocation),
           });
         }),
-        'task comments': verb(async invocation => {
-          await comments.comments(first(invocation), invocation.args[1], {
-            answer: text(invocation, 'answer'),
-            all: on(invocation, 'all'),
-            json: json(invocation),
-          });
-        }),
+        'task comments': verb(
+          async invocation => {
+            await comments.comments(first(invocation), invocation.args[1], {
+              answer: text(invocation, 'answer'),
+              all: on(invocation, 'all'),
+              json: json(invocation),
+            });
+          },
+          { verb: 'task comments', from: 1 },
+        ),
         'task approve': verb(async invocation => {
           await spec.approve(first(invocation), { json: json(invocation), version: text(invocation, 'version') });
         }),
-        'task supersede': verb(async invocation => {
-          await spec.supersede(first(invocation), {
-            json: json(invocation),
-            words: text(invocation, 'words'),
-            file: text(invocation, 'file') ?? text(invocation, 'f'),
-          });
-        }),
+        'task supersede': verb(
+          async invocation => {
+            await spec.supersede(first(invocation), {
+              json: json(invocation),
+              words: text(invocation, 'words'),
+              file: text(invocation, 'file') ?? text(invocation, 'f'),
+            });
+          },
+          { verb: 'task supersede', options: ['words'], files: ['file', 'f'] },
+        ),
         'task progress': verb(async invocation => {
           await board.progress(first(invocation), {
             now: text(invocation, 'now'),
@@ -310,9 +355,12 @@ export default implementCli(manifest, {
         'task focus': verb(async invocation => {
           await board.focus(first(invocation), withJson(invocation));
         }),
-        'task skip': verb(async invocation => {
-          await board.skip(invocation.args, withJson(invocation));
-        }),
+        'task skip': verb(
+          async invocation => {
+            await board.skip(invocation.args, withJson(invocation));
+          },
+          { verb: 'task skip', from: 0 },
+        ),
         'task block': verb(async invocation => {
           await board.block(first(invocation), rest(invocation), {
             ...withJson(invocation),
@@ -340,18 +388,27 @@ export default implementCli(manifest, {
         'task undepend': verb(async invocation => {
           await board.undepend(first(invocation), invocation.args[1] ?? '', withReason(invocation));
         }),
-        'task drop': verb(async invocation => {
-          await board.drop(first(invocation), withReason(invocation));
-        }),
-        'task bring-back': verb(async invocation => {
-          await board.bringBack(first(invocation), withReason(invocation));
-        }),
-        'task clarify': verb(async invocation => {
-          await board.clarify(first(invocation), rest(invocation), {
-            json: json(invocation),
-            source: text(invocation, 'source'),
-          });
-        }),
+        'task drop': verb(
+          async invocation => {
+            await board.drop(first(invocation), withReason(invocation));
+          },
+          { verb: 'task drop', options: ['reason'] },
+        ),
+        'task bring-back': verb(
+          async invocation => {
+            await board.bringBack(first(invocation), withReason(invocation));
+          },
+          { verb: 'task bring-back', options: ['reason'] },
+        ),
+        'task clarify': verb(
+          async invocation => {
+            await board.clarify(first(invocation), rest(invocation), {
+              json: json(invocation),
+              source: text(invocation, 'source'),
+            });
+          },
+          { verb: 'task clarify', from: 1 },
+        ),
         'task link': verb(async invocation => {
           await board.link(first(invocation), {
             json: json(invocation),
@@ -373,9 +430,12 @@ export default implementCli(manifest, {
         'task adopt': verb(async invocation => {
           await board.adopt(first(invocation), withReason(invocation));
         }),
-        'task note': verb(async invocation => {
-          await board.note(first(invocation), rest(invocation), withJson(invocation));
-        }),
+        'task note': verb(
+          async invocation => {
+            await board.note(first(invocation), rest(invocation), withJson(invocation));
+          },
+          { verb: 'task note', from: 1 },
+        ),
         'task order': verb(async invocation => {
           await board.order(first(invocation), invocation.args[1], {
             json: json(invocation),
@@ -397,6 +457,19 @@ export default implementCli(manifest, {
             reason: text(invocation, 'reason'),
           });
         }),
+        'notice ls': verb(async invocation => {
+          await listNotices(client, output, { json: json(invocation) });
+        }),
+        'notice take': verb(
+          async invocation => await takeNotices(client, output, invocation.args, { json: json(invocation) }),
+        ),
+        'notice wait': verb(
+          async invocation =>
+            await takeNotices(client, output, invocation.args, {
+              json: json(invocation),
+              wait: { until: text(invocation, 'until'), why: text(invocation, 'why') },
+            }),
+        ),
         'board plan': verb(async invocation => {
           await boardPlan(client, output, { json: json(invocation) });
         }),
@@ -411,6 +484,14 @@ export default implementCli(manifest, {
             json: json(invocation),
             replaces: text(invocation, 'replaces'),
             reason: text(invocation, 'reason'),
+          });
+        }),
+        'task merge': verb(async invocation => {
+          await mergeTasks(gateway, output, invocation.args, {
+            json: json(invocation),
+            into: text(invocation, 'into'),
+            why: text(invocation, 'why'),
+            undo: text(invocation, 'undo'),
           });
         }),
         'task merge-gate': verb(
