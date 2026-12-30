@@ -289,17 +289,20 @@ describe('the other ferrets of one project', () => {
 
   test('no item goes on a topic of another project, of the Warden’s ferret, of a plugin, on one put away, or from a sub-ferret', async () => {
     const shop = idOf(await topic('f-amber', 'Autumn market'));
-    const refusedOn = async (who: string, on: string): Promise<void> => {
+    const otherProject =
+      'is no topic of a ferret of your project, so your item cannot stand on it: name one of your project';
+    const refusedOn = async (who: string, on: string, why = 'is neither the owner nor the lead of'): Promise<void> => {
       const made = await item(who, on, `A thing of ${who} on ${on}`, 'fixture');
-      expect([who, made.status, JSON.stringify(made.body)]).toEqual([
-        who,
-        403,
-        expect.stringContaining('is neither the owner nor the lead of'),
-      ]);
+      expect([who, made.status, JSON.stringify(made.body)]).toEqual([who, 403, expect.stringContaining(why)]);
     };
-    for (const who of ['f-cedar', 'f-nell', 'f-fern', 'f-gale', 'f-hazel']) await refusedOn(who, shop);
+    // Of another project, of none, the Warden's, and one nobody can read: the sentence says so and names the way.
+    for (const who of ['f-cedar', 'f-nell', 'f-fern', 'f-gale']) {
+      await refusedOn(who, shop, `#T${shop.slice(1)} ${otherProject}`);
+      await refusedOn(who, shop, 'newTopic: ');
+    }
+    await refusedOn('f-hazel', shop);
     const wardens = idOf(await topic('f-fern', 'Night watch'));
-    await refusedOn('f-birch', wardens);
+    await refusedOn('f-birch', wardens, otherProject);
     const plugins = await topics.createTopic(
       'asks',
       { topic: { title: 'Approvals', premise: 'P', context: '', tabs: [] }, urgency: 1 } as never,

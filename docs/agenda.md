@@ -1312,7 +1312,7 @@ two titles that differ in exactly one meaningful word on each side are allowed u
 ferret's raises (and one task's, and one topic's) go one at a time, so a lost response is replayed and two at once cannot both pass.
 
 **An item on another ferret's topic.** A like topic of one of those ferrets is not a dead end: a lead ferret puts its OWN item on it (`topic: T5`), as long as the topic is open and a
-ferret of the same project made it. The topic's text stays its lead's, a plugin's topic takes nobody's item, and neither a sub-ferret nor a ferret with no project puts one. A task made from such an item (`fy task new --thread`) stands on no topic: what the owner said about how a topic runs was said to its lead. The item stays its maker's: the owner's answer goes
+ferret of the same project made it. The topic's text stays its lead's, a plugin's topic takes nobody's item, and neither a sub-ferret nor a ferret with no project puts one. `fy topic ls` lists the topics of every project, so the refusal for one of another project says so and names `newTopic:`. A task made from such an item (`fy task new --thread`) stands on no topic: what the owner said about how a topic runs was said to its lead. The item stays its maker's: the owner's answer goes
 to that ferret alone, `fy topic show` and `fy topic items` say whose it is, and the lead's own page names it as nothing for the lead to do. When the ferret of a like item or topic has
 ended, the refusal names the living ferret above it, or, with none, only `--new --reason`.
 

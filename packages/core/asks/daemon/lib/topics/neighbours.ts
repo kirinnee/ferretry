@@ -79,6 +79,23 @@ export const takesItemsOf = async (
   (await ctx.deps.isHelper?.(by)) !== true &&
   (await neighbours(ctx, by, topic.raiser));
 
+/**
+ * Why a ferret's item may not stand on this topic of another ferret, when it is because they share no project: `fy topic ls` names the topics of
+ * every project, so the sentence says whose it is not and names the way. `undefined`: another reason.
+ */
+export const noNeighbourSentence = async (
+  ctx: TopicsContext,
+  by: string,
+  topic: Pick<AskDb, 'id' | 'kind' | 'raised_by' | 'raise_key' | 'raiser'>,
+): Promise<string | undefined> =>
+  topic.kind !== 'topic' ||
+  topic.raised_by !== 'agent' ||
+  topic.raise_key !== null ||
+  (await ctx.deps.isHelper?.(by)) === true ||
+  (await neighbours(ctx, by, topic.raiser))
+    ? undefined
+    : `#T${String(topic.id)} is no topic of a ferret of your project, so your item cannot stand on it: name one of your project (\`topic:\`), or make your own (\`newTopic: "<its title>"\` instead of \`topic:\`)`;
+
 /** The open topics of the neighbours: how many, and the newest by title. Titles are another ferret's words: masked here, drawn on one line by the page. */
 export interface NeighbourTopics {
   readonly count: number;
