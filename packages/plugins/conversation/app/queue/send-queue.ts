@@ -12,6 +12,7 @@ import { heldRead, type PluginClient } from '@ferretry/kernel/manifest';
 import { FerretQueueSchema, type QueuedMessage, QueueEditRequestSchema } from '@ferretry/core-mailbox/contract';
 import { readVoiceMessage } from '../../contract/voice-markers.ts';
 import type { LedgerSendRecord } from '../chat/send-ledger.ts';
+import { isSessionEndedTimeout } from '../chat/send-ledger.ts';
 import { messageText } from '../composer/seam.ts';
 import { markTakenBack } from './taken-back.ts';
 import {
@@ -235,6 +236,58 @@ const givenBack = (row: LedgerSendRecord, message: QueuedMessage, takenBack: Rea
   return { ...open, fate: 'timed_out', fateAt: message.stateAt };
 };
 
+/** What an answer on an item is sent as: the owner's words, by Asks. */
+const ANSWERS = 'Asks';
+
+/** Asks sends an answer of which nothing was typed again under the next id: `<id>~2`, then `<id>~3`. */
+const nextTryOf = (sendId: string): string => {
+  const tried = /~([1-9][0-9]*)$/u.exec(sendId);
+  return tried === null ? `${sendId}~2` : `${sendId.slice(0, tried.index)}~${Number(tried[1]) + 1}`;
+};
+
+/**
+ * An answer the queue let go of with NOTHING typed (its row taken back, never made, or ended with its ferret) is not lost and not failed: it waits, and
+ * is sent again by itself. It stands with its own words. `undefined`: any other message, one that was typed, and one this device took back.
+ */
+const answerThatWaits = (
+  row: LedgerSendRecord | undefined,
+  message: QueuedMessage,
+  takenBack: ReadonlySet<string>,
+  ferretStopped: boolean,
+): LedgerSendRecord | undefined => {
+  if (message.state !== 'failed' || !isOwners(message) || senderOf(message)?.feature !== ANSWERS) return undefined;
+  if (takenBack.has(message.id)) return undefined;
+  if (row !== undefined && row.withdrawn !== true && !isSessionEndedTimeout(row)) return undefined;
+  return { ...synthesize(message), answerWaits: ferretStopped ? 'stopped' : 'again' };
+};
+
+/** The time of the oldest ENDED message the page of the queue holds: an ended one from before it has left the page by its age. */
+const endedSince = (queue: readonly QueuedMessage[]): number =>
+  Math.min(
+    ...queue
+      .filter(message => !isQueueWaiting(message.state) && message.state !== 'unconfirmed')
+      .map(message => Date.parse(message.enqueuedAt)),
+  );
+
+/**
+ * The rows without an answer whose next try stands for it, so it is never there twice. The machine gives an answer that ended with its ferret for good
+ * (its ledger row counts as open), but its message and its next try only among the newest of the queue: one that is older than all of those was tried
+ * again long ago. Only its age proves that: a queue read a moment before the ledger does not hold an answer that really waits either.
+ */
+const withoutTriedAgain = (
+  rows: readonly LedgerSendRecord[],
+  queue: readonly QueuedMessage[],
+): readonly LedgerSendRecord[] => {
+  const ids = new Set(rows.map(row => row.sendId));
+  const triedAgain = (row: LedgerSendRecord): boolean => {
+    if (row.answerWaits !== undefined) return ids.has(nextTryOf(row.sendId));
+    if (!isSessionEndedTimeout(row) || row.queue !== undefined || row.by?.feature !== ANSWERS) return false;
+    const since = endedSince(queue);
+    return Number.isFinite(since) && Date.parse(row.acceptedAt) < since;
+  };
+  return rows.some(triedAgain) ? rows.filter(row => !triedAgain(row)) : rows;
+};
+
 /** Takes the pieces of a ledger row that contradict "the agent has it" off a row that arrived. */
 const joinedRow = (
   held: LedgerSendRecord,
@@ -302,6 +355,8 @@ export const joinQueue = (
   records: readonly LedgerSendRecord[],
   queue: readonly QueuedMessage[],
   takenBack: ReadonlySet<string> = new Set(),
+  /** The ferret is stopped: an answer that waits goes in when it runs again. */
+  ferretStopped = false,
 ): readonly LedgerSendRecord[] => {
   if (queue.length === 0) return records;
   const byId = new Map(queue.map(message => [message.id, message] as const));
@@ -310,10 +365,12 @@ export const joinQueue = (
     const message = byId.get(row.sendId);
     if (message === undefined) return row;
     seen.add(row.sendId);
-    return joinedRow(row, message, takenBack);
+    return answerThatWaits(row, message, takenBack, ferretStopped) ?? joinedRow(row, message, takenBack);
   });
-  for (const message of queue) if (!seen.has(message.id)) joined.push(synthesize(message));
-  return joined;
+  for (const message of queue)
+    if (!seen.has(message.id))
+      joined.push(answerThatWaits(undefined, message, takenBack, ferretStopped) ?? synthesize(message));
+  return withoutTriedAgain(joined, queue);
 };
 
 /**

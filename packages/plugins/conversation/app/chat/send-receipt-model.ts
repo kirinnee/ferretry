@@ -124,14 +124,22 @@ const queueReceipt = (record: LedgerSendRecord, detail: string): SendReceipt | u
  * | queue `read`                        | `read`        | three accent ticks | —            |
  * | queue `failed`                      | `failed`      | small red !     | "failed"        |
  * | queue `unconfirmed`                 | `unconfirmed` | faint question  | "not sure it arrived" |
+ * | an answer that waits (`answerWaits`) | `held`      | faint clock     | "waits, the ferret is stopped" |
  * | open, ledger unread (`unread`)     | `unconfirmed` | faint question  | "status unknown" |
  */
 export const sendReceipt = (record: LedgerSendRecord, answered = false): SendReceipt => {
-  const { detail } = sendBadge(record);
+  const { detail, label } = sendBadge(record);
   const saved = outboxReceipt(record, detail);
   if (saved !== undefined) return saved;
   // Before the queue's own words, as the badge does: a stuck send sits in the queue as `typing` throughout.
   if (isStuckSend(record)) return { kind: 'sending', name: 'Not delivered yet', detail, chip: 'not delivered yet' };
+  if (record.answerWaits !== undefined)
+    return {
+      kind: 'held',
+      name: record.answerWaits === 'stopped' ? 'Waits' : 'Not delivered yet',
+      detail,
+      chip: label,
+    };
   const queue = queueReceipt(record, detail);
   if (queue !== undefined) return queue;
   switch (record.fate) {
