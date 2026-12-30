@@ -179,7 +179,7 @@ test('a notice that asks nothing holds nothing, and stays open for him to read; 
   const notice = await raise('F702', { type: 'got-it' });
   const other = await raise('F703', TRY_IT);
   await w.ends.tick();
-  expect(w.told).toEqual(['F704']);
+  expect(w.told).toEqual(['F702']);
   expect([await stateOf(notice), await stateOf(other)]).toEqual(['open', 'open']);
   expect(w.warned).toEqual([]);
 });

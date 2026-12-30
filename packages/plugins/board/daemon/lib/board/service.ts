@@ -716,10 +716,10 @@ export class BoardService {
         if (still !== undefined && !still(current)) return { task: null, result: null };
         await refuseArchived(this.ports.archived, current.projectId);
         const own = await this.context(current, caller);
-        const leads = await leadsTask(own.standing, async () => own.helper);
-        // One that came with a task that was joined into this one leads nothing here: its done is a note, like a helper's.
+        // One that came with a task that was joined into this one says here what it did: a lead there is none here.
         const along = own.standing === 'reader' && (await this.ports.cameAlong?.(current.id, ferret)) === true;
         const context = along ? { ...own, standing: 'assignee' as const } : own;
+        const leads = !along && (await leadsTask(own.standing, async () => own.helper));
         // The done of an older Board stands there already, as a note that moved nothing: it is not written twice.
         const isNoted = still !== undefined && isOnlyNoted(current, ferret);
         if (!leads && isNoted) return { task: null, result: null };

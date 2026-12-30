@@ -24,12 +24,12 @@ export class FerretsParents implements FerretParents {
   }
 }
 
-/** Who started whom, and what `fy send` takes to reach a ferret: its name when it has one, else its id. */
+/** Who started whom, and what `fy send` takes to reach a ferret: its name when it has one, else its id. A lead that cannot be read is an error, never "none": whoever asks decides. */
 export class FerretsHelpers implements HelperDirectory {
   constructor(private readonly ferrets: Pick<FerretsApi, 'get'>) {}
 
   async leadOf(ferret: string): Promise<string | undefined> {
-    return (await this.ferrets.get(asId(ferret)).catch(() => undefined))?.parent;
+    return (await this.ferrets.get(asId(ferret)))?.parent;
   }
 
   async addressOf(ferret: string): Promise<string> {

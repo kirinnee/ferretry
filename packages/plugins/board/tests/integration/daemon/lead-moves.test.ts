@@ -1,4 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { workSpecOf } from '../../../contract/index.ts';
 import { answer, askedNumbers, prNode, prUrl } from '../../unit/github/support.ts';
@@ -54,7 +55,7 @@ const withGitHub = async () => {
             prs: Object.fromEntries(
               askedNumbers(args).map(number => [
                 number,
-                prNode(number, { state: pr.state, base: 'main', rollup: 'SUCCESS', mergedAt: null }),
+                prNode(number, { state: pr.state, base: 'main', rollup: 'SUCCESS' }),
               ]),
             ),
             branches: [],
@@ -107,6 +108,14 @@ describe('a lead says done', () => {
     return id;
   };
   const question = (w: World, id: string) => w.openAsks().find(ask => ask.raiseKey?.startsWith(`board.spec:${id}:`));
+  /** The owner's answer, and the word of it that Asks gives. */
+  const answered = async (w: World, id: string, choice: string, words?: string): Promise<void> => {
+    const ask = question(w, id)?.id ?? '';
+    await w.ownerAnswer(ask, choice, words);
+    const { answerId } = w.asks.answers.findLast(each => each.ask === ask) ?? {};
+    w.host.emit(AskAnsweredV2, { ask: ask as never, answerId: answerId as never, raiser: 'board' });
+    await w.host.settle();
+  };
 
   test('a plan that waits for the owner stays open: a done is no answer to it, and the lead reads what to do', async () => {
     const w = await world();
@@ -123,8 +132,8 @@ describe('a lead says done', () => {
   test('a plan the owner wants changed asks nothing any more: a done ends its task, without a yes', async () => {
     const w = await world();
     const id = await askedAbout(w);
-    await w.ownerAnswer(question(w, id)?.id ?? '', 'change', 'make it smaller');
-    await w.host.settle();
+    await answered(w, id, 'change', 'make it smaller');
+    expect((await w.flow(id)).stage).toBe('spec');
     await w.done('f1', 'not worth it');
     expect((await w.flow(id)).stage).toBe('done');
     expect((await w.flow(id)).spec?.approved).toBeUndefined();
@@ -135,8 +144,7 @@ describe('a lead says done', () => {
   test('a plan the owner answered "not now" stays parked, and the lead reads the command that ends it', async () => {
     const w = await world();
     const id = await askedAbout(w);
-    await w.ownerAnswer(question(w, id)?.id ?? '', 'not-now');
-    await w.host.settle();
+    await answered(w, id, 'not-now');
     await w.done('f1', 'the plan is written');
     expect((await w.flow(id)).stage).toBe('parked');
     expect(await story(w, id)).toContain('its done moved nothing: it is parked');
@@ -202,7 +210,9 @@ describe('a helper moves nothing', () => {
       expect(refused(await w.stage(id, to, 'ferret:h1'))).toMatch(/tell your lead: fy send \S+ /u);
     okay(await w.send('ferret:h1', `/${id}`, { action: 'note', text: 'the pipe is laid' }));
     await link(w, id, 'h1');
-    okay(await w.send('ferret:h1', `/${id}`, { action: 'claim' }));
+    const held = await planned(w);
+    okay(await w.send('ferret:h1', `/${held}`, { action: 'claim' }));
+    expect((await w.get(held))?.assignee).toBe('h1');
     expect((await w.flow(id)).stage).toBe('work');
     okay(await w.stage(id, 'built'));
     await w.host.stop();
@@ -256,6 +266,17 @@ describe('no event moves a task', () => {
       state: 'stopped',
       cause: { kind: 'completed' },
     } as never);
+    expect(await news(w)).toContain(`says &${id} is done`);
+    await w.host.stop();
+  });
+
+  test('a lead that said done and is written to again reads what happened since', async () => {
+    const w = await world();
+    const id = await planned(w, {}, { assignee: 'h1' });
+    await focus(w, id, 'h1');
+    w.ferrets.add({ id: ferretId('f1'), state: 'stopped', cause: { kind: 'completed' } } as never);
+    await w.done('h1', 'the pipe is laid');
+    w.ferrets.add({ id: ferretId('f1') });
     expect(await news(w)).toContain(`says &${id} is done`);
     await w.host.stop();
   });
@@ -337,18 +358,19 @@ test('the Board starts nobody by itself on a task with no yes: it waits, and its
     },
   });
   w.ferrets.add({ id: ferretId(TOPIC.ferret), folder: '/work/p' });
-  const unsaid = triage({ size: 'medium' });
+  // The rounds of a make task are its lead's own, so the Board never starts one: a thing to do once is what it starts.
+  const unsaid = triage({ kind: 'act', size: 'medium' });
   for (const task of [
     top(),
-    child('F2', { kind: 'make', triage: unsaid, spec: PLAN }),
-    child('F3', { kind: 'make', triage: unsaid, spec: YES }),
+    child('F2', { kind: 'act', triage: unsaid, spec: PLAN }),
+    child('F3', { kind: 'act', triage: unsaid, spec: YES }),
   ])
     await w.store.write(task.id, async () => ({ task, result: null }));
   for (let beat = 0; beat < 3; beat += 1) {
     await w.host.runJob('board-work-plan');
     await w.host.settle();
   }
-  expect(w.ferrets.starts.map(start => start.title)).toEqual(['Work &F3']);
+  expect(w.ferrets.starts.map(start => start.options?.title)).toEqual(['Work &F3']);
   expect(await news(w, (await w.store.get('F2' as never))?.owner)).toContain(
     '&F2 waits: the owner has not said yes to its plan',
   );

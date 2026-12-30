@@ -3,8 +3,8 @@
  * anyway, and is laid beside that one, several in one. It sends nothing, so it wakes nobody.
  *
  * WHO HEARS IT is asked when a message goes in: the ferret that owns the task; where that one has ended for good, ITS lead, and so on up. Every message of
- * every ferret asks, so who started whom comes first, and how a ferret ended is looked up only for the ones between the owner and the ferret that asks. A line
- * nobody is left for is not kept, and one whose task moved meanwhile is no news and is dropped: the lead was faster.
+ * every ferret asks, so who started whom comes first, and how a ferret ended is looked up only for the ones between the owner and the ferret that asks. A lead that
+ * said done and is written to again reads what happened since. A line whose task moved meanwhile is no news and is dropped: the lead was faster.
  *
  * What happened stands in the task's own story as well, so a lost line loses nothing but the reminder.
  */
@@ -42,7 +42,6 @@ export class LeadNews {
 
   /** Keeps `line` for the lead of `task`, in the place of an older one about the same thing. */
   async add(task: Task, key: string, line: string, unheld = false): Promise<void> {
-    if (await this.allOver(task.owner)) return;
     await this.ports.serial.run(QUEUE, async () => {
       const others = (await this.ports.lines()).filter(each => each.task !== task.id || each.key !== key);
       const kept: NewsLine = {
@@ -66,7 +65,7 @@ export class LeadNews {
       for (const line of lines) {
         const task = tasks.get(line.task);
         if (!isNews(line, task)) continue;
-        const isForIt = hears.get(task.owner) ?? this.allOver(task.owner, ferret);
+        const isForIt = hears.get(task.owner) ?? this.isFor(ferret, task.owner);
         hears.set(task.owner, isForIt);
         if (given.length < AT_ONCE && (await isForIt)) given.push(line.line);
         else left.push(line);
@@ -77,16 +76,13 @@ export class LeadNews {
     });
   }
 
-  /**
-   * Whether everybody from `owner` up has ended for good; with `below`, a ferret that is there: whether it stands in that line and everybody below it has.
-   * `false` also while nobody can tell: the line waits.
-   */
-  private async allOver(owner: string, below?: string): Promise<boolean> {
+  /** Whether `ferret`, which gets a message now, is the nearest one there for what `owner` leads. `false` also while nobody can tell: the line waits. */
+  private async isFor(ferret: string, owner: string): Promise<boolean> {
     try {
       const line = await this.ports.lineage(owner);
-      const end = below === undefined ? line.length : line.indexOf(below);
-      for (const ferret of line.slice(0, Math.max(end, 0))) if (!(await this.ports.isOver(ferret))) return false;
-      return end >= 0;
+      if (!line.includes(ferret)) return false;
+      for (const nearer of line.slice(0, line.indexOf(ferret))) if (!(await this.ports.isOver(nearer))) return false;
+      return true;
     } catch {
       return false;
     }

@@ -277,15 +277,17 @@ describe('5. a wish with something unknown is a Discovery, and its end makes the
     await w.host.stop();
   });
 
-  test('a done with no words, or of a ferret that does not hold it, ends no Discovery', async () => {
+  test('a done of a ferret that does not hold it ends no Discovery; its lead’s with no words does, and the story says so', async () => {
     const w = await world();
     const id = await w.discovery();
     okay(await w.send('ferret:f1', `/${id}`, { action: 'focus' }));
-    await w.observe('ferret.done', { ferret: 'f1' });
     await w.done('h1', 'my part is read');
-    await w.host.settle();
     expect((await w.flow(id)).stage).toBe('work');
+    await w.observe('ferret.done', { ferret: 'f1' });
+    await w.host.settle();
+    expect((await w.flow(id)).stage).toBe('done');
     expect((await w.flow(id)).answer).toBeUndefined();
+    expect(JSON.stringify((await w.get(id))?.history)).toContain('moved without a word on what it found');
     await w.host.stop();
   });
 
@@ -634,12 +636,12 @@ describe('10. what was at work before the update goes on', () => {
     await w.host.stop();
   });
 
-  test('a Discovery from before, at work with its plan: a done does not end it', async () => {
+  test('a Discovery from before, at work with its plan: the done of its lead ends it, and its words are the answer', async () => {
     const w = await world();
     const record = triage({ kind: 'find-out', size: 'medium' });
     const id = await old(w, { kind: 'find-out', stage: 'work', triage: record, spec: APPROVED_SPEC });
     await w.done('f1', 'the gate was green');
-    expect((await w.flow(id)).stage).toBe('work');
+    expect(await w.flow(id)).toMatchObject({ stage: 'done', answer: { text: 'the gate was green' } });
     await w.host.stop();
   });
 

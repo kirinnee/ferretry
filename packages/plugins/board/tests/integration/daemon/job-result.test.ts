@@ -316,9 +316,10 @@ describe('a tiny job', () => {
   });
 
   test('it waits for a slot when the Board starts, and the owner has the result: its lead reads so all the same, and nothing of one on its way to a plan', async () => {
-    for (const [resumeTo, lines] of [
-      ['work', 1],
-      ['spec', 0],
+    // With a place free the planner puts the first one back to work, and nothing else moves it.
+    for (const [resumeTo, lines, stands] of [
+      ['work', 1, 'work'],
+      ['spec', 0, 'stalled'],
     ] as const) {
       const w = await world('make', 'tiny', [], true);
       await w.raisesItself();
@@ -329,7 +330,7 @@ describe('a tiny job', () => {
       // No turn of it ends any more: the look after the start finds it.
       await w.quiet();
       expect(await w.told()).toBe(lines);
-      expect(await w.stageNow()).toBe('stalled');
+      expect(await w.stageNow()).toBe(stands);
       await w.host.stop();
     }
   });

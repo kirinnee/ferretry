@@ -85,7 +85,7 @@ describe('the lines that wait', () => {
     expect(world.lines).toEqual([]);
   });
 
-  it('should go to the nearest one above a lead that ended for good, wait while nobody can tell, and not be kept for nobody', async () => {
+  it('should go to the nearest one above a lead that ended for good, and wait while nobody can tell', async () => {
     const { world, news } = rig([task('F1', { owner: 'kit' })], { kit: 'lead', lead: 'top' });
     await news.add(task('F1', { owner: 'kit' }), 'merged', 'F1.');
     expect(await news.take('lead')).toBeUndefined();
@@ -95,9 +95,9 @@ describe('the lines that wait', () => {
     world.unread = false;
     expect(await news.take('top')).toBeUndefined();
     expect(await news.take('lead')).toBe('Since your last turn: F1.');
-    for (const each of ['lead', 'top']) world.over.add(each);
+    // It said done, and somebody writes to it again.
     await news.add(task('F1', { owner: 'kit' }), 'merged', 'F1 again.');
-    expect(world.lines).toEqual([]);
+    expect(await news.take('kit')).toBe('Since your last turn: F1 again.');
   });
 
   it('should ask how nobody ended where a ferret has no part in the lines, and still give it its own', async () => {

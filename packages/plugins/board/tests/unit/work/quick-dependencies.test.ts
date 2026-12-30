@@ -142,6 +142,20 @@ describe('the done of a lead is kept while a dependency or a PR holds it, and fi
     expect((ports.store as MemoryBoardStore).writes).toHaveLength(1);
   });
 
+  it('should end nothing for a ferret that came with a task that was joined into this one, a lead of its own too', async () => {
+    const focus = new FakeFocus();
+    focus.focused.set('other', { id: 'F2' });
+    const joined = async (id: string, ferret: string) => id === 'F2' && ferret === 'other';
+    const ports = world({ focus, store: new MemoryBoardStore([built(), working()]), cameAlong: joined });
+
+    const outcome = await new BoardService(ports).signalDone('other', 'my half is there');
+
+    expect(outcome).toMatchObject({ reportOf: 'other', task: { work: { stage: 'work' } } });
+    const stored = await ports.store.get('F2');
+    expect([stored?.work.stage, stored?.work.doneSignalledAt]).toEqual(['work', undefined]);
+    expect(JSON.stringify(stored?.history)).toContain('done: my half is there');
+  });
+
   it('should finish the done at once when the dependency is already built', async () => {
     const ports = world({ focus: focused(), store: new MemoryBoardStore([built(), working()]) });
 

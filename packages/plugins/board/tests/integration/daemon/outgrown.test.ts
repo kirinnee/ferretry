@@ -201,7 +201,7 @@ describe('a tiny task before it counts as done', () => {
     expect(await w.stage()).toBe('spec');
     await w.done();
     expect(await w.stage()).toBe('done');
-    expect((await w.story()).join()).toContain('a plan the owner said yes to');
+    expect(JSON.stringify((await w.task()).history)).toContain('a plan the owner said yes to');
   });
 
   test('the turn that made it large ends with no done: its ferret is asked then, once', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Task } from '../../../contract/index.ts';
+import { NO_FACTS, type Task } from '../../../contract/index.ts';
 import { startAuthorityRefusal } from '../../../daemon/lib/work/start-authority.ts';
 import { boardCaller } from '../../../daemon/routes/http.ts';
 import { NOW } from '../../support/board.ts';
@@ -70,7 +70,7 @@ describe('and there must be a yes to the work', () => {
   test('an approved plan, a tiny task and the owner’s own "no plan" are one', () => {
     expect(startAuthorityRefusal(make({ spec: APPROVED_SPEC }))).toBeUndefined();
     expect(startAuthorityRefusal(make({ triage: triage({ size: 'tiny', quick: true }) }))).toBeUndefined();
-    expect(startAuthorityRefusal(make({}, { facts: { leaveAt: NOW } }))).toBeUndefined();
+    expect(startAuthorityRefusal(make({}, { facts: { ...NO_FACTS, leaveAt: NOW } }))).toBeUndefined();
   });
 });
 
