@@ -53,6 +53,15 @@ const waysIn = (root: ParentNode): readonly string[] =>
       `${a.dataset.noticeWay ?? ''} ${a.textContent ?? ''} ${a.getAttribute('href')?.replace(/^\/d\/[^/]+/u, '') ?? ''}`,
   );
 
+/** Whether the way stands before the answers ("Got it") in the page, with nothing of the item between them but the answers' own box. */
+const overTheAnswers = (root: ParentNode): boolean => {
+  const way = root.querySelector('[data-notice-ways]');
+  const answers = root.querySelector('.fy-ask-page__answers');
+  return (
+    way !== null && answers !== null && Boolean(way.compareDocumentPosition(answers) & Node.DOCUMENT_POSITION_FOLLOWING)
+  );
+};
+
 const GOT_IT = AgendaActionSchema.parse({ type: 'got-it' });
 const Stored = AgendaBodySchema.extend({ rounds: AgendaRoundSchema.array() });
 /** The Request Logins raises for the sign-ins that end soon, as the daemon answers a read of it (only the problem key tells it apart). */
@@ -117,6 +126,12 @@ describe('the ways beside the notice about automatic moves', () => {
     expect(waysIn(await drawnRequest(signInProblemKey('renewals', 'machine')))).toEqual([
       'logins Open Settings › Logins /settings/logins/logins',
     ]);
+  });
+
+  it('stands right over the answers, in the notice and in the Request', async () => {
+    expect(overTheAnswers(await drawn({ raiseKey: 'logins.moves-allowed' }))).toBe(true);
+    await mounted?.unmount();
+    expect(overTheAnswers(await drawnRequest(signInProblemKey('renewals', 'machine')))).toBe(true);
   });
 
   it('holds none for another Request of Logins that has no raise key either', async () => {

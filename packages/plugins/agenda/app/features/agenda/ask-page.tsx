@@ -1855,6 +1855,18 @@ export function AskPage({
         )}
       </AskNeed>
     );
+  /** The way to a page of Settings the item is about, standing right over its answers ("Got it"), whichever way the item draws. */
+  const ways = (
+    <NoticeWays
+      daemon={daemon}
+      pages={waysOf({
+        raiser: shown?.raiser,
+        raisedBy: shown?.raisedBy,
+        raiseKey: shown?.raiseKey,
+        problemKey: readyRound?.request?.problemKey,
+      })}
+    />
+  );
   /** The answers stand under the last top card, before links and tabs: in an item's round they stand inside its rest. */
   /** A to-do and a long form are answered in their own parts: the need card stands with the top cards, the steps or sections under the last one. */
   const itemAskOf = (part: 'need' | 'answers') =>
@@ -2251,6 +2263,7 @@ export function AskPage({
                             </button>
                           )}
                           {open && asksSomething && !factsInside ? needCards : null}
+                          {ways}
                           {answersNode}
                           {steps === undefined ? itemAskOf('answers') : null}
                         </>
@@ -2273,15 +2286,6 @@ export function AskPage({
                     text={once.background}
                   />
                 )}
-                <NoticeWays
-                  daemon={daemon}
-                  pages={waysOf({
-                    raiser: shown?.raiser,
-                    raisedBy: shown?.raisedBy,
-                    raiseKey: shown?.raiseKey,
-                    problemKey: readyRound?.request?.problemKey,
-                  })}
-                />
                 {(readyRound === undefined
                   ? where.filter(tab => !repeats(tab.body, [title, once.about, once.need]))
                   : where
@@ -2295,7 +2299,12 @@ export function AskPage({
                     text={tab.body}
                   />
                 ))}
-                {readyRound === undefined ? answersNode : null}
+                {readyRound === undefined ? (
+                  <>
+                    {ways}
+                    {answersNode}
+                  </>
+                ) : null}
                 {given.map(tab => (
                   <AskSection
                     docKey={`agenda:${id}:tab:${tab.name}`}
