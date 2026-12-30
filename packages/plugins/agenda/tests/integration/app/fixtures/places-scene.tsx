@@ -197,11 +197,18 @@ const NOTICE_WALL =
     5,
   );
 const noticeScene = new URLSearchParams(location.search).get('item') === '6';
-const wall = new URLSearchParams(location.search).get('wall') === '1';
+const wall = Number(new URLSearchParams(location.search).get('wall') ?? 0);
 const NOTICE = {
   ...row(60, { type: 'notice', raisedBy: 'daemon', title: 'The garden login has to sign in again', from: undefined }),
-  why: wall ? NOTICE_ABOUT + NOTICE_WALL : NOTICE_ABOUT,
-  context: wall ? NOTICE_CONTEXT + NOTICE_WALL : NOTICE_CONTEXT,
+  why: wall > 0 ? NOTICE_ABOUT + NOTICE_WALL.repeat(Math.ceil(wall / 20)) : NOTICE_ABOUT,
+  context: wall > 0 ? NOTICE_CONTEXT + NOTICE_WALL.repeat(Math.ceil(wall / 20)) : NOTICE_CONTEXT,
+  // `&need=1`: the program also says what to do ("Sign in again on Settings, then press Got it"): those words are its ask.
+  ...(new URLSearchParams(location.search).get('need') === '1'
+    ? {
+        howToResolve:
+          'Sign in again on Settings: open Logins, press Sign in beside the garden login, finish the steps in the window, and then press Got it here so the item can go.',
+      }
+    : {}),
   version: 1,
 };
 
