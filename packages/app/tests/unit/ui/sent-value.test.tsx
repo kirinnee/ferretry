@@ -21,16 +21,21 @@ describe('SentValue', () => {
     await view.unmount();
   });
 
-  it('brings itself into sight once, as it takes the place of the field', async () => {
+  it('brings itself into sight once, and goes without a fault where the browser answers with a promise', async () => {
+    // As Chrome does it today. An effect that gave that answer back took the whole page down as the row went.
     const moved: string[] = [];
     const putBack = rememberOwn(Element.prototype, 'scrollIntoView');
-    Element.prototype.scrollIntoView = function (this: Element, how?: boolean | ScrollIntoViewOptions) {
+    const answering = function (this: Element, how?: boolean | ScrollIntoViewOptions): Promise<void> {
       moved.push(`${this.getAttribute('data-sent-value')} ${typeof how === 'object' ? String(how.block) : ''}`);
+      return Promise.resolve();
     };
+    Element.prototype.scrollIntoView = answering as unknown as Element['scrollIntoView'];
     const view = await mount(<SentValue words="Got it." late="Still waiting." />);
     await view.render(<SentValue words="Got it, still." late="Still waiting." />);
+    await view.render(<p>Signed in.</p>);
     putBack();
     expect(moved).toEqual(['sent nearest']);
+    expect(view.container.textContent).toBe('Signed in.');
     await view.unmount();
   });
 

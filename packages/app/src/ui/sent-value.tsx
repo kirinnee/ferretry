@@ -30,7 +30,10 @@ export function SentValue({ label, words, late, className }: SentValueProps) {
   const [isLate, setLate] = useState(false);
   const row = useRef<HTMLDivElement>(null);
   // The steps above it go as the value is sent, so on a phone the page would stand below this row: it is brought into sight, once.
-  useLayoutEffect(() => row.current?.scrollIntoView?.({ block: 'nearest' }), []);
+  useLayoutEffect(() => {
+    // Its answer is dropped on purpose: a browser may answer with a promise, and an effect must give back nothing.
+    void row.current?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
   useEffect(() => {
     const timer = setTimeout(() => setLate(true), SENT_VALUE_LATE_MS);
     return () => clearTimeout(timer);
