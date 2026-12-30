@@ -15,7 +15,11 @@ import {
 import { expressMachine, KEY } from '../../fixtures/express-machine.ts';
 
 ensureDom();
-beforeEach(() => sessionStorage.clear());
+beforeEach(() => {
+  sessionStorage.clear();
+  // Held by the row before, as a page that is still open would hold it.
+  leaveTry('t');
+});
 
 const deepseek = haveOf('deepseek') as NonNullable<ReturnType<typeof haveOf>>;
 const must = <T>(cut: T | undefined): T => {
