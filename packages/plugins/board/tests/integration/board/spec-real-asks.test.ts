@@ -408,6 +408,12 @@ describe('the topic’s word, through real Asks', () => {
       }),
     );
     await wiring.service.write(id(972), { markdown: spec() }, OWNER);
+    // A plan on that topic still comes to the owner: nothing lets it go on by itself.
+    const plans = await rig.store().rows<{ id: number }>({
+      sql: "SELECT id FROM asks WHERE raise_key = ? AND state = 'open' LIMIT 5",
+      params: ['board.spec:F972:v1'],
+    });
+    expect(plans).toHaveLength(1);
     await wiring.service.approve(id(972), { version: 1 }, OWNER);
     // An ended question is no asking, but Asks takes a raise key once: nothing new is asked, no yes is made up, and the topic keeps its safe word.
     const open = await rig.store().rows<{ id: number }>({
