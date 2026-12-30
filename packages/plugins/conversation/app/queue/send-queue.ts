@@ -19,6 +19,7 @@ import {
   type OutboxEntry,
   type OutboxFile,
   type OutboxPhase,
+  type OutboxReach,
   type SendOutbox,
   WAITING_REASON,
 } from '../composer/send-outbox.ts';
@@ -426,6 +427,16 @@ export class QueueActionError extends Error {
 
 const TYPED_COPY = 'It was just typed into the agent, so it can no longer be changed or taken back.';
 const UNKNOWN_COPY = 'The queue no longer has this message.';
+const DELETED_COPY = 'This ferret was deleted, so nothing goes to it any more.';
+const TAKEN_BACK_COPY = 'It was taken back already, here or on another device.';
+/**
+ * The longest the computer is asked about one message. While it is asked the message does not leave and the ones behind it
+ * wait, so a computer that is silent must not hold them. Long enough for a person to unlock the computer.
+ */
+export const ASK_LIMIT_MS = 30_000;
+/** A send that got no answer, and a machine that cannot be asked now: neither "changed" nor "taken back" would be true. */
+const NOT_ASKED_COPY =
+  'The computer may already have this message, and it does not answer right now. Try again when it does.';
 
 const refused = (reason: unknown): never => {
   const status = statusOf(reason);
@@ -445,19 +456,79 @@ export const queueActions = (
   outbox?: Pick<SendOutbox, 'edit' | 'cancel'> & Partial<Pick<SendOutbox, 'sendAgain'>>,
   watch?: () => () => void,
 ): QueueActions => {
-  const run = async (
-    id: string,
-    change: { readonly route: 'PATCH'; readonly text: string } | { readonly route: 'DELETE' },
-  ): Promise<boolean> => {
-    if (client === null) return false;
+  type Change = { readonly route: 'PATCH'; readonly text: string } | { readonly route: 'DELETE' };
+  const change = async (asked: QueueClient, id: string, what: Change, signal?: AbortSignal): Promise<void> => {
     const params = { ferretId, messageId: id };
+    const more = signal === undefined ? {} : { signal };
+    if (what.route === 'PATCH')
+      await asked.call('PATCH /v1/ferrets/:ferretId/queue/:messageId', {
+        params,
+        body: QueueEditRequestSchema.parse({ text: what.text }),
+        ...more,
+      });
+    else await asked.call('DELETE /v1/ferrets/:ferretId/queue/:messageId', { params, ...more });
+  };
+  /** An answer that is neither "typed" nor "not found": nothing was changed, in the computer's own words when it gave some. */
+  const unanswered = (reason: unknown): never => {
+    const status = statusOf(reason);
+    if (status === 410) throw new QueueActionError(DELETED_COPY, 'unknown');
+    if (status !== undefined && status >= 400 && status < 500 && status !== 408) throw reason;
+    throw new QueueActionError(NOT_ASKED_COPY, 'other');
+  };
+  /**
+   * The same change on a message whose send got no answer. The queue's 404 alone does not say it never came: a message typed
+   * at once was never in the queue. So the send's own record is read too: `never` is no record, or one that says nothing was
+   * typed.
+   */
+  const asked = async (from: QueueClient, id: string, what: Change, signal: AbortSignal): Promise<OutboxReach> => {
     try {
-      if (change.route === 'PATCH')
-        await client.call('PATCH /v1/ferrets/:ferretId/queue/:messageId', {
-          params,
-          body: QueueEditRequestSchema.parse({ text: change.text }),
-        });
-      else await client.call('DELETE /v1/ferrets/:ferretId/queue/:messageId', { params });
+      await change(from, id, what, signal);
+      return 'changed';
+    } catch (reason) {
+      const status = statusOf(reason);
+      if (status === 409) return 'has';
+      // Taking back what was for a deleted ferret is done: nothing of it goes anywhere.
+      if (status === 410 && what.route === 'DELETE') return 'changed';
+      if (status !== 404) return unanswered(reason);
+    }
+    let record: { readonly withdrawn?: unknown; readonly fate?: unknown } | null;
+    try {
+      record = (await from.call('GET /v1/ferrets/:ferretId/sends/:sendId', {
+        params: { ferretId, sendId: id },
+        signal,
+      })) as typeof record;
+    } catch (reason) {
+      return statusOf(reason) === 404 ? 'never' : unanswered(reason);
+    }
+    if (record?.withdrawn === true) return 'never';
+    if (record?.fate !== 'cancelled') return 'has';
+    if (what.route === 'DELETE') return 'changed';
+    throw new QueueActionError(TAKEN_BACK_COPY, 'unknown');
+  };
+  const reach = async (id: string, what: Change): Promise<OutboxReach> => {
+    if (client === null) throw new QueueActionError(NOT_ASKED_COPY, 'other');
+    const limit = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const over = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new QueueActionError(NOT_ASKED_COPY, 'other'));
+        limit.abort();
+      }, ASK_LIMIT_MS);
+    });
+    try {
+      return await Promise.race([asked(client, id, what, limit.signal), over]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const typed = (): never => {
+    refresh();
+    throw new QueueActionError(TYPED_COPY, 'typed');
+  };
+  const run = async (id: string, what: Change): Promise<boolean> => {
+    if (client === null) return false;
+    try {
+      await change(client, id, what);
     } catch (reason) {
       refresh();
       return refused(reason);
@@ -477,14 +548,22 @@ export const queueActions = (
           },
         }),
     edit: async (record, text) => {
-      if ((await outbox?.edit(record.sendId, text)) === 'edited') {
+      const here = await outbox?.edit(
+        record.sendId,
+        text,
+        async whole => await reach(record.sendId, { route: 'PATCH', text: whole }),
+      );
+      if (here === 'typed') return typed();
+      if (here === 'edited') {
         refresh();
         return true;
       }
       return await run(record.sendId, { route: 'PATCH', text });
     },
     cancel: async record => {
-      if ((await outbox?.cancel(record.sendId)) === 'cancelled') {
+      const here = await outbox?.cancel(record.sendId, async () => await reach(record.sendId, { route: 'DELETE' }));
+      if (here === 'typed') return typed();
+      if (here === 'cancelled') {
         markTakenBack(record.sendId);
         refresh();
         return true;
