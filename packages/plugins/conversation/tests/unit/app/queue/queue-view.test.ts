@@ -316,6 +316,26 @@ describe('withOpenRows (a row in somebody’s hands stays where it is)', () => {
     }
   });
 
+  test('one that left names no time it would be sent at, whatever it waited for', () => {
+    const now = Date.parse('2026-11-04T11:00:00.000Z');
+    for (const why of [{ holdUntil: '2026-11-04T11:20:00.000Z' }, { waitReason: 'busy' as const }, {}]) {
+      const [was] = rowsOf(message({ id: 'a', ...why }));
+      expect(rowSend(was!, now)).toBeDefined();
+      const rows = withOpenRows([], [was!]);
+      expect(rowSend(rows[0]!, now)).toBeUndefined();
+      expect(
+        groupNextSend({ key: 'd1/s1', daemonId: 'd1', machine: 'Laptop', ferretId: 's1', ferret: 'Casen', rows }, now),
+      ).toBeUndefined();
+    }
+  });
+
+  test('one that did not wait when it was taken up is shown as it is listed, and nothing of leaving is said', () => {
+    const rows = rowsOf(message({ id: 'a', state: 'unconfirmed' }));
+    expect(withOpenRows(rows, rows)).toEqual(rows);
+    expect(waitingCount(withOpenRows(rows, rows))).toBe(1);
+    expect(withOpenRows([], rows)).toEqual([]);
+  });
+
   test('one that went from this device to the machine stays in the section it was taken up in, and still waits', () => {
     const [now] = rowsOf(message({ id: 'a' }));
     const sections = queueSections(withOpenRows([now!], [{ ...now!, state: 'saved' }]));

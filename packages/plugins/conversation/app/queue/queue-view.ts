@@ -143,7 +143,8 @@ export const LEFT_WHY = 'it has left the queue';
  * person's hands. One that waits no more, or that the machine no longer lists, says that it has left.
  */
 export const withOpenRows = (rows: readonly QueueRow[], open: Iterable<QueueRow>): readonly QueueRow[] => {
-  const held = new Map([...open].map(row => [row.id, row] as const));
+  // Only what waited can have left: any other row (one nobody is sure of, while it is sent again) is shown as it is listed.
+  const held = new Map([...open].filter(isPendingRow).map(row => [row.id, row] as const));
   if (held.size === 0) return rows;
   const listed = rows.map(row => {
     const was = held.get(row.id);
@@ -280,7 +281,8 @@ export const DUE_NOW_COPY = 'due now';
 export type RowSend = { readonly at: string } | { readonly due: true } | { readonly turn: true };
 
 export const rowSend = (row: QueueRow, nowMs: number): RowSend | undefined => {
-  if (row.state !== 'queued') return undefined;
+  // A row that is only held waits for nothing any more.
+  if (row.state !== 'queued' || row.left === true) return undefined;
   // Something other than the turn is in the way (a question, a draft, a stopped ferret…): the daemon can hold a
   // future-dated row behind it, so no clock time is promised — the row's own reason says what it waits for.
   if (row.waitReason !== undefined && row.waitReason !== 'busy') return undefined;
