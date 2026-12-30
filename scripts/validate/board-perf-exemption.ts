@@ -17,6 +17,8 @@ const SEARCH_TESTS: readonly string[] = [
   'packages/plugins/board/tests/integration/board/spec-real-asks.test.ts',
   // An open question about a task keeps it out of Done, over the REAL Asks.
   'packages/plugins/board/tests/integration/board/work-ends-real-asks.test.ts',
+  // Which item tells the result of a task, over the REAL Asks: it files an item under its ferret and never under a task.
+  'packages/plugins/board/tests/integration/board/told-once-real-asks.test.ts',
   // The made-up store of Asks and Board that every tidy-up proves "nothing of the owner's is lost" with: it writes Asks through its real routes and service.
   'packages/plugins/board/tests/support/owner-words/store.ts',
 ];

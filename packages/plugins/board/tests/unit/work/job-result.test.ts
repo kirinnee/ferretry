@@ -12,6 +12,7 @@ import {
   type ResultRecord,
   resultWords,
   roomForResult,
+  shownFrom,
   tellsResult,
   toldEarlier,
 } from '../../../daemon/lib/work/job-result.ts';
@@ -44,6 +45,23 @@ const job = (stage = 'built', history: readonly never[] = [staged('built', 3)], 
       history: [TRIAGED, staged('work', 1), ...history] as never,
     },
   );
+
+describe('from when an item of a ferret above can be the result', () => {
+  it('should be the first pull request of this work, else its finish', () => {
+    const pull = (minute: number, field = 'pr') =>
+      ({ type: 'linked', field, value: 'x', at: T(minute), actor: FERRET, seq: minute }) as never;
+    for (const [history, from] of [
+      [[staged('built', 9)], T(9)],
+      [[pull(3), pull(5), staged('built', 9)], T(3)],
+      [[pull(3, 'branch'), staged('built', 9)], T(9)],
+      [[staged('built', 9), pull(11)], T(9)],
+      [[pull(3), staged('built', 5), staged('work', 6), staged('built', 9)], T(9)],
+    ] as const) {
+      const task = job('built', history);
+      should(shownFrom(task, finishOf(task) as never)).equal(from);
+    }
+  });
+});
 
 describe('when a job is finished', () => {
   it('should be at its first built or done since its last work began', () => {
@@ -392,7 +410,7 @@ const rig = (task: Task | undefined = job()) => {
           if (world.fails) throw new Error('asks is down');
           return ferrets
             .flatMap(ferret => world.ownOf[ferret] ?? [])
-            .filter(item => item.tasks.includes(task) && item.at >= since);
+            .filter(item => item.tasks.includes(task) && (item.written ?? item.at) >= since);
         },
         known: async entry => world.before.includes(entry),
         addFact: async (ferret, item, fact) => {
@@ -534,6 +552,34 @@ describe('a result nobody told: the ferret, then one above it, then the task, an
       should(world.left).have.length(left);
     }
   });
+  it('should take a Got it of its lead for the result only when it was written since the job was finished, also when it names the task', async () => {
+    const over = Date.parse(finishOf(job())?.at ?? '');
+    const when = (ms: number): string => new Date(ms).toISOString();
+    for (const [times, told] of [
+      [{ at: when(over - 1) }, 1],
+      [{ at: when(over) }, 0],
+      [{ at: when(over - 1), written: when(over) }, 0],
+      [{ at: when(over - 2), written: when(over - 1) }, 1],
+    ] as const) {
+      const { world, service, sent } = reachable();
+      world.task = { ...job(), createdAt: T(0) };
+      world.ownOf = { nova: [], lumen: [itsItem({ by: 'lumen', ...times })] };
+      await ended(world, service);
+      should(sent).have.length(told);
+    }
+  });
+  it('should take a Got it from before the work, when it was built by then, of the ferret itself and never of its lead', async () => {
+    for (const [ferret, told] of [
+      ['nova', 0],
+      ['lumen', 1],
+    ] as const) {
+      const { world, service, sent } = reachable();
+      world.builtBefore = true;
+      world.ownOf = { nova: [], [ferret]: [itsItem({ by: ferret, at: T(0) })] };
+      await ended(world, service);
+      should(sent).have.length(told);
+    }
+  });
   it('should ask the lead at once when the ferret cannot hear, and nobody but the task when there is none', async () => {
     const { world, service, sent } = reachable();
     world.hears.delete('nova');
@@ -647,7 +693,7 @@ describe('what the owner has not read on a task', () => {
   };
   it('should stay while nobody told him', async () => {
     should(await why(marked())).eql([]);
-    should(await why(marked(), itsItem({ at: T(19) }))).eql([]);
+    should(await why(marked(), itsItem({ at: T(2) }))).eql([]);
     should(await why(marked(), itsItem({ at: T(25), tasks: [] }))).eql([]);
   });
   it('should end with an item that tells the result, a drop, and new work on it', async () => {
