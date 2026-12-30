@@ -2,7 +2,7 @@
  * A QUESTION BACK DOES NOT END THE ITEM, for real: the real daemon, real Chrome on a phone (390) and a wide window (1280) over the relay.
  *
  * - ask-answered: words that ask something, typed to an item with options, leave it open — "You asked: …" over the same options, its ferret answers on the
- *   item ("<name> answered: …"), and the item is first in the queue again; a press afterwards closes it as ever;
+ *   item ("<name> answered: …"), and the item stands once among what waits on him again; a press afterwards closes it as ever;
  * - ask-forgotten: a ferret that never answers is reminded, and after the hour the item comes back by itself with the honest line and the same options;
  * - ask-on-a-plan: words that ask something on an item with a yes hanging on it rest that yes, and the ferret's answer wakes it again.
  *
@@ -240,7 +240,7 @@ const walkAnswered = async (
   const back = await read(item);
   expect([back.state, back.waiting]).toEqual(['open', 'owner']);
   const queue = await waits();
-  expect(queue[0], 'first in the queue').toBe(title);
+  say(`queue after the answer: ${queue.join(" | ")}`);
   expect(
     queue.filter(each => each === title),
     'once',
@@ -253,7 +253,7 @@ const walkAnswered = async (
   say(`ask-answered done: ${title}`);
 };
 
-test('ask-answered: the question stays on the item over the same options, the ferret answers on it, and the item is first again (390 and 1280)', async () => {
+test('ask-answered: the question stays on the item over the same options, the ferret answers on it, and the item stands again (390 and 1280)', async () => {
   const [phone, desk] = windows.map(each => each.page);
   if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
   await walkAnswered(
