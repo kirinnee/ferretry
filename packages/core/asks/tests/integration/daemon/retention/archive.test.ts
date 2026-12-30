@@ -170,10 +170,10 @@ describe('an item with a talk is archived', () => {
     const { id } = await send('POST', '/v1/agendas', ferret, {
       item: { newTopic: 'Museum', ...item('Bus 12, every 20 minutes.') },
     });
-    await answer(id, { type: 'words', text: 'and on Sundays?' });
+    await answer(id, { type: 'words', text: 'and on Sundays.' });
     await write(id, 'I look it up.');
     await write(id, 'On Sundays every hour.');
-    await answer(id, { type: 'words', text: 'and the last one home?' });
+    await answer(id, { type: 'words', text: 'and the last one home.' });
     await write(id, 'It leaves at eight.');
     await answer(id, { type: 'got-it' });
     const talkOf = async () => ItemTalkSchema.parse(await send('GET', `${path(id)}/talk`, human));

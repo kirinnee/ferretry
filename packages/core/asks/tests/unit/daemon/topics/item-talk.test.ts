@@ -104,7 +104,7 @@ describe('the talk of an item', () => {
     const id = await make('Bus 12, every 20 minutes.');
     expect((await read(id)).talk).toBeUndefined();
     expect(await said(id)).toEqual([]);
-    await reply(id, 'and on Sundays?');
+    await reply(id, 'and on Sundays.');
     await write(id, 'I look it up.');
     await write(id, 'On Sundays every hour.');
     expect(await said(id)).toEqual([
@@ -120,7 +120,7 @@ describe('the talk of an item', () => {
 
   test('a write that says the same again is one answer: only a link moved', async () => {
     const id = await make('Bus 12.');
-    await reply(id, 'and on Sundays?');
+    await reply(id, 'and on Sundays.');
     await write(id, 'Every hour.');
     await write(id, 'Every hour.', { after: 'I watch the timetable.' });
     expect(await said(id)).toEqual(['0: Bus 12.', '> 1', '1: Every hour.']);
@@ -241,7 +241,7 @@ describe('the talk of an item', () => {
   test('an archived item keeps its talk and what was answered', async () => {
     const id = await make('Bus 12.');
     await write(id, 'Bus 12, every 20 minutes.');
-    await reply(id, 'thanks, and back?');
+    await reply(id, 'thanks, and back.');
     await write(id, 'The same bus.');
     const { etag } = await read(id);
     expect((await send('POST', `/v1/agendas/${id}/answer`, human, { etag, reply: { type: 'got-it' } })).status).toBe(

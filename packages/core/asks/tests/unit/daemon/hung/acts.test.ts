@@ -336,7 +336,7 @@ describe('one question for one plan: an item that is about the task has its yes,
     const [old, theirs] = [await write([], linked('F1')), await write([], linked('F1'), JAY)];
     const question = await ask('F1');
     // Put off on the old item: under a new lead it is asked again.
-    await words(old, 'Which letters?');
+    await words(old, 'Which letters.');
     expect(await leads(JAY)).toBe(true);
     expect([await acts(old), (await acts(theirs)).map(act => [act.id, act.state])]).toEqual([[], [[question, 'open']]]);
     expect((await topics.readAgenda(question, { existing: false }))?.on).toBe(theirs);
@@ -667,7 +667,7 @@ describe('the person writes to the item instead of pressing', () => {
   test('the person asks for the button: it is pressed at once; a ferret cannot ask for it', async () => {
     const host = await write(['F1']);
     const question = await ask('F1');
-    await words(host, 'a question first: how long does it take?');
+    await words(host, 'a question first: how long does it take.');
     expect(await refusal(rig.service().showButton('asks', question, meta(WREN)))).toBeDefined();
     await rig.service().showButton('asks', question, meta('device:phone'));
     expect(await states(host)).toEqual([['F1', 1, 'open']]);

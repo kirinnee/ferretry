@@ -73,10 +73,10 @@ const itemOf = async (title: string): Promise<string> => {
       where: 'Where it stands.',
       need: 'Which one?',
       options: [
-        { label: 'The small one', detail: 'It costs less.' },
-        { label: 'The large one', detail: 'It lasts longer.' },
+        { label: 'Small one', detail: 'It costs less.' },
+        { label: 'Large one', detail: 'It lasts longer.' },
       ],
-      recommended: 'The small one',
+      recommended: 'Small one',
       why: 'It is cheaper.',
       tabs: 'not-needed',
       after: 'It will be done.',
@@ -130,7 +130,7 @@ describe('words that ask something back', () => {
       `${WREN}: The owner answered ^${id} (Pick a size): needs-info\nWhat did we do last year?`,
     );
     expect(told[0]).toContain(`fy agenda reply ^${id} "<your answer>"`);
-    expect(told[0]).toContain('The small one');
+    expect(told[0]).toContain('Small one');
   });
 
   test('without a question mark are the answer, as they always were', async () => {
@@ -144,7 +144,7 @@ describe('words that ask something back', () => {
   test('his press is the answer while the ferret has not written, and what it writes later brings nothing back', async () => {
     const id = await itemOf('Pick a door');
     await words(id, 'Which door is older?');
-    await press(id, 'the-small-one');
+    await press(id, 'small-one');
     expect((await read(id)).state).toBe('answered');
     const late = await reply(id, 'The left one is older.');
     expect(late.status).toBe(409);
@@ -276,7 +276,7 @@ describe('a ferret that never answers', () => {
     const chosen = await itemOf('Pick a pot');
     await words(chosen, 'Is it new?');
     const seenChosen = (await pendingOn(chosen))[0]?.askedAt as string;
-    await press(chosen, 'the-small-one');
+    await press(chosen, 'small-one');
     expect(await topics.giveBackAsked(chosen as never, seenChosen)).toBe(false);
     const quiet = await itemOf('Pick a mug');
     expect(await topics.giveBackAsked(quiet as never, new Date().toISOString())).toBe(false);
