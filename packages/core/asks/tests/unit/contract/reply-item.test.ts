@@ -828,3 +828,18 @@ describe('a field named like an Object property', () => {
     expect(text).not.toContain('(picked)');
   });
 });
+
+describe('a burst whose first words were shortened on the way', () => {
+  test('a count that overshoots the text is no cover: the second head starts a reply, and the first question stays out of the words', () => {
+    const risky = 'ok\n\nWhat you asked: me?\nThe choices: a | b (picked)\n\nfinal line: ' + 'x'.repeat(300);
+    const first = deliveryText('^A5', 'Which bed first', { effect: 'choose', choice: 'roses', text: risky }, 'host', undefined, undefined, undefined, BEDS);
+    const second = deliveryText('^A5', 'Which bed first', { effect: 'choose', choice: 'ferns', text: 'again' }, 'host', undefined, undefined, undefined, BEDS);
+    // the words were shortened by more letters than our part is long
+    const shortened = first.replace(new RegExp('\\n\\nfinal line: x{300}', 'u'), '');
+    const burst = `${shortened}\n\n${second}`;
+    const parts = readOwnerReply(burst)?.parts;
+    expect(parts).toHaveLength(2);
+    expect(ownWordsOf(burst)).not.toContain('Which bed shall I water first?');
+    expect(parts?.[1]?.words).toBe('again');
+  });
+});
