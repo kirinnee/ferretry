@@ -190,7 +190,7 @@ describe('the watch wiring tells the board how a window ended (E14)', () => {
           told.push([task, end]);
           return {
             ok: true,
-            value: { watch: 'done', proof: 'proven', proved: 'F9', reason: '&F9 is proven and done.' },
+            value: { watch: 'kept', proof: 'none', reason: 'It proves &F9 (next: fy task stage F9 done).' },
           };
         },
       },
@@ -217,7 +217,7 @@ describe('the watch wiring tells the board how a window ended (E14)', () => {
     await w.jobs[0]!.run();
     expect(told).toEqual([['F1', { state: 'passed-quiet', canProve: true, checks: 3, expected: 3 }]]);
     expect(w.sent.map(each => each.message)).toEqual([
-      'Watch F1: the window passed quiet (3 of 3 expected checks). &F9 is proven and done.',
+      'Watch F1: the window passed quiet (3 of 3 expected checks). It proves &F9 (next: fy task stage F9 done).',
     ]);
     expect(w.sent[0]?.sendId).toBe('watch-end:F1:1');
   });

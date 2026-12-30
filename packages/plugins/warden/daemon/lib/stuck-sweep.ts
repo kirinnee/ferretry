@@ -14,8 +14,6 @@ import type { WardenSessionView } from './types.ts';
 export interface StuckSweepPorts {
   /** Every open task the board calls stale. Throws when the board cannot be read. */
   readonly staleTasks: () => Promise<readonly TaskView[]>;
-  /** When the board's sweep last reminded each open task's ferret (task id to instant); empty when the board is off. Throws when it cannot be read. */
-  readonly reminded: () => Promise<Readonly<Record<string, string>>>;
   /**
    * The remembered tasks asked about that the board no longer calls stale but whose card has NOT moved (`stuck-unmoved.ts`).
    * Throws when the board cannot be read.
@@ -64,46 +62,28 @@ export class StuckWorkSweep {
     const ports = this.ports;
     if (await ports.offline()) return;
     // Anything that cannot be read proves nothing: the look is skipped whole, so nothing is forgotten or told on a guess.
-    const [stale, items, fleet, memory, enabled, mayNudge, reminded, extra] = await Promise.all([
+    const [stale, items, fleet, memory, enabled, mayNudge, extra] = await Promise.all([
       ports.staleTasks(),
       ports.resting(),
       ports.fleet(),
       ports.read(),
       ports.enabled(),
       ports.mayNudge(),
-      ports.reminded(),
       ports.extra?.() ?? [],
     ]);
     const now = ports.now();
-    // A remembered task the board no longer calls stale is not forgotten for that: its card may only have woken for a reminder.
+    // A remembered task the board no longer calls stale is not forgotten for that: its ferret may only have woken for a message.
     const staleKeys = new Set(stale.map(task => `task:${task.id}`));
     const known = memory?.things ?? {};
     const asked = Object.entries(known).flatMap(([key, seen]) =>
       key.startsWith('task:') && !staleKeys.has(key) ? [{ key, since: seen.since }] : [],
     );
-    // A task the board's sweep reminded, whose card has not moved since that reminder, is stuck however briefly the board calls it
-    // stale: a ferret that answers its reminder wakes within seconds, and the stale word is gone before this look. It counts from now.
-    const reminders = Object.entries(reminded).flatMap(([id, at]) =>
-      staleKeys.has(`task:${id}`) || known[`task:${id}`] !== undefined ? [] : [{ key: `task:${id}`, since: at }],
-    );
-    const [keptAll, freshAll] = await Promise.all([
-      asked.length === 0 ? [] : ports.unmoved(asked),
-      reminders.length === 0 ? [] : ports.unmoved(reminders),
-    ]);
+    const keptAll = asked.length === 0 ? [] : await ports.unmoved(asked);
     // A card the board calls orphaned (its ferret ended) belongs to the older item "nobody working on it": not taken up here, and forgotten.
-    const kept = keptAll.filter(card => card.activity !== 'orphaned');
-    const fresh = freshAll.filter(card => card.activity !== 'orphaned');
-    // A remembered card the board reminded AGAIN since it was first seen stuck, and still has not moved, may go on: each step of it
-    // waits for a reminder of its own (`stuck-work.ts`). Without one it is only held (nothing new is said).
-    const laterReminder = (card: TaskView): boolean =>
-      Date.parse(reminded[card.id] ?? '') > Date.parse(known[`task:${card.id}`]?.since ?? '');
-    const held = kept.filter(card => !laterReminder(card));
-    const woken = [...fresh, ...kept.filter(laterReminder)];
+    const held = keptAll.filter(card => card.activity !== 'orphaned');
     const plan = planStuckWork({
       tasks: stale,
       held,
-      woken,
-      reminders: Object.fromEntries(Object.entries(reminded).map(([id, at]) => [`task:${id}`, at])),
       items,
       fleet,
       memory,
@@ -124,11 +104,21 @@ export class StuckWorkSweep {
         things[key] = { ...(things[key] ?? { since: now }), lead: now, told: tell.sessionId };
     await ports.write({ firstLook: plan.memory.firstLook, things });
     let unsent = false;
-    for (const tell of plan.tell) {
-      const typed = await ports.nudge(tell.sessionId, tell.message).then(
+    const type = async (sessionId: string, message: string) =>
+      await ports.nudge(sessionId, message).then(
         () => 'typed' as const,
         (error: unknown) => (error instanceof OfflineRefusedError ? ('offline' as const) : ('failed' as const)),
       );
+    for (const planned of plan.tell) {
+      let tell: Omit<typeof planned, 'instead'> = planned;
+      let typed = await type(tell.sessionId, tell.message);
+      // The ferret itself cannot be typed to (it stands at a dialog, it refuses): its lead hears in its place, before the owner does.
+      if (typed === 'failed' && planned.instead !== undefined) {
+        tell = planned.instead;
+        for (const key of tell.keys) things[key] = { ...(things[key] ?? { since: now }), told: tell.sessionId };
+        await ports.write({ firstLook: plan.memory.firstLook, things });
+        typed = await type(tell.sessionId, tell.message);
+      }
       if (typed === 'typed') {
         ports.log('warden.stuck_work_told', { sessionId: tell.sessionId, things: tell.keys.length });
         continue;
@@ -138,8 +128,7 @@ export class StuckWorkSweep {
       // refused because the internet went is no failure of the lead: nothing is listed, and the next look tries it again.
       if (typed === 'failed') rows.push(...tell.fallbacks);
       for (const key of tell.keys) {
-        const { lead: _untold, told: _nobody, ...unstamped } = things[key] ?? { since: now };
-        things[key] = unstamped;
+        things[key] = plan.memory.things[key] ?? { since: now };
       }
       unsent = true;
     }

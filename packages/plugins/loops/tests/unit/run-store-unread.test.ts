@@ -20,7 +20,7 @@ describe('a run a newer program wrote', () => {
     return { insert, runs, unread };
   };
 
-  test('it stands alone: every other run is still read, active, ended and stopped, and it is told once', async () => {
+  test('it stands alone: every other run is still read, active and ended, and it is told once', async () => {
     const { insert, runs, unread } = await world();
     await insert('F41', 'active', null, NEWER);
     await insert('F42', 'active', null);
@@ -30,7 +30,6 @@ describe('a run a newer program wrote', () => {
 
     for (const _look of [1, 2]) {
       expect((await runs.active()).map(run => run.task)).toEqual(['F42']);
-      expect((await runs.tripped()).map(run => run.task)).toEqual(['F44']);
       expect((await runs.endedSince(100)).map(run => run.task)).toEqual(['F44']);
     }
     expect(unread.map(run => run.task).toSorted()).toEqual(['F41', 'F43', 'F45']);

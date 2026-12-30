@@ -433,65 +433,68 @@ describe('every command a sentence names exists', () => {
   });
 });
 
-describe('the tasks a helper holds under his ask start after every triage of it', () => {
-  const held = (): Task[] => [
-    his({ assignee: 'lead' }),
-    boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' }, assignee: 'helper' }),
-  ];
+describe('the tasks a ferret holds under an ask once somebody triages it', () => {
+  const part = (over: Partial<Task> = {}): Task =>
+    boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' }, assignee: 'helper', ...over });
+  const held = (over: Partial<Task> = {}): Task[] => [his({ assignee: 'lead' }), part(over)];
+  /** The world, and the tasks whose lead was told that they may begin. */
+  const telling = (tasks: readonly Task[]) => {
+    const free: string[] = [];
+    return { free, world: workWorld([...tasks], { partFree: async task => void free.push(task.id) }) };
+  };
 
   it.each([
     ['tiny', tiny()],
     ['small', tiny({ size: 'small' })],
     ['medium', tiny({ size: 'medium' })],
-  ])('should start the held task once the ask is triaged %s', async (_name, record) => {
-    const world = workWorld(held());
-    expect(stored(world, 'F2' as TaskId).work.stage).toBe('triage');
+  ])('should begin by nobody but their lead, who reads the command in its answer (%s)', async (_name, record) => {
+    const { free, world } = telling(held());
 
-    await world.work.triage(F1, { triage: record }, OWNER);
+    const answer = await world.work.triage(F1, { triage: record }, LEAD);
 
-    expect(stored(world, 'F2' as TaskId).work.stage).toBe('work');
+    expect(answer.next).toContain('May begin now, under it: `fy task stage F2 work`.');
+    expect(free).toEqual([]);
+    expect(stored(world, F2).work.stage).toBe('triage');
+    expect(stored(world, F2).history).toHaveLength(part().history.length);
+    await world.work.move(F2, { stage: 'work' }, LEAD);
+    expect(stored(world, F2).work.stage).toBe('work');
   });
 
-  it('should start it even when the tiny ask waits on another task and stays in Triage', async () => {
-    const blocker = boardTask({ id: 'F3', work: { kind: 'make', stage: 'work' } });
-    const world = workWorld([
-      blocker,
-      his({ assignee: 'lead', dependsOn: [{ task: { id: 'F3' }, until: 'build-after' }] }),
-      boardTask({ id: 'F2', ask: AGENT_ASK, parent: { id: 'F1' }, assignee: 'helper' }),
+  it('should tell their lead, and move nothing, when it was the owner who triaged it', async () => {
+    const { free, world } = telling(held());
+
+    const answer = await world.work.triage(F1, { triage: tiny() }, OWNER);
+
+    expect(answer.next ?? '').not.toContain('May begin now');
+    expect(free).toEqual(['F2']);
+    expect(stored(world, F2).work.stage).toBe('triage');
+  });
+
+  it('should name a tiny one that waited in Triage for the task above it, when that one goes to work', async () => {
+    const ready = { kind: 'make', stage: 'triage', triage: tiny() } as const;
+    const { free, world } = telling([
+      his({ assignee: 'lead', work: { kind: 'make', stage: 'spec', triage: triage() } }),
+      part({ work: ready }),
+      part({ id: 'F4', assignee: null, work: ready }),
     ]);
 
-    await world.work.triage(F1, { triage: tiny() }, OWNER);
+    const answer = await world.work.move(F1, { stage: 'work' }, LEAD);
 
-    expect(stored(world, F1).work.stage).toBe('triage');
-    expect(stored(world, 'F2' as TaskId).work.stage).toBe('work');
+    expect(answer.next).toContain('May begin now, under it: `fy task stage F2 work`.');
+    expect(free).toEqual([]);
+    expect(stored(world, F2).work.stage).toBe('triage');
   });
 
-  it('should tell the holder why a held task could not start (it waits on another task), and answer for it as still in Triage', async () => {
+  it('should not name one that waits on another task: it may not begin yet', async () => {
     const blocker = boardTask({ id: 'F3', work: { kind: 'make', stage: 'work' } });
-    const told: string[] = [];
-    const world = workWorld(
-      [
-        blocker,
-        his({ assignee: 'lead' }),
-        boardTask({
-          id: 'F2',
-          ask: AGENT_ASK,
-          parent: { id: 'F1' },
-          assignee: 'helper',
-          dependsOn: [{ task: { id: 'F3' }, until: 'build-after' }],
-        }),
-      ],
-      { startRefused: async (task, holder, sentence) => void told.push(`${holder}|${task.id}|${sentence}`) },
-    );
+    const { free, world } = telling([blocker, ...held({ dependsOn: [{ task: { id: 'F3' }, until: 'build-after' }] })]);
 
-    await world.work.triage(F1, { triage: tiny() }, OWNER);
+    const answer = await world.work.triage(F1, { triage: tiny() }, LEAD);
 
-    const child = stored(world, 'F2' as TaskId);
+    const child = stored(world, F2);
+    expect(answer.next ?? '').not.toContain('F2');
+    expect(free).toEqual([]);
     expect(child.work.stage).toBe('triage');
-    expect(told).toHaveLength(1);
-    expect(told[0]).toContain('helper|F2|&F2 stays in Triage');
-    expect(told[0]).toContain('cannot start work while it waits on &F3');
-    expect(told[0]).toContain('Start it with `fy new --task F2 …`');
     const all = new Map([stored(world, F1), child].map(each => [each.id, each] as const));
     expect(
       heldInNew(

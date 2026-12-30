@@ -12,7 +12,11 @@ setDefaultTimeout(120_000);
 let daemon: RealDaemon;
 beforeAll(async () => {
   daemon = await bootRealDaemon(
-    ['iris', 'moss', 'reed', 'fern'].map(id => ({ id, mode: 'auto' as const })),
+    [
+      ...['iris', 'moss', 'reed', 'fern'].map(id => ({ id, mode: 'auto' as const })),
+      // One the owner chats with, as they do with most leads.
+      { id: 'sage', mode: 'interactive' as const },
+    ],
     {},
     { workOn: true, background: true, preload: join(import.meta.dir, 'support/quick-sweep-preload.ts') },
   );
@@ -36,8 +40,8 @@ const PROGRAM_RAISES: Readonly<Record<string, readonly [times: number, why: stri
   'plugins/board/daemon/board-door.ts': [1, 'money: the limit of a day; a yes to a plan is seen on a ferret’s item'],
   // They go the Board's way next: its ferret first, else its lead, else the task.
   'plugins/loops/daemon/lib/items/owner-items.ts': [
-    3,
-    `${NEXT}: a watch that needs a yes (its ferret's own ask), the quiet line of one that started, a loop that stopped`,
+    2,
+    `${NEXT}: a watch that needs a yes (its ferret's own ask), the quiet line of one that started`,
   ],
   'plugins/loops/daemon/lib/items/lead-ended-items.ts': [1, `${NEXT}: a result whose lead has ended`],
   'plugins/loops/daemon/lib/items/stuck-run-items.ts': [1, `${NEXT}: a task that stopped moving; the full disk stays`],
@@ -173,5 +177,55 @@ describe('nothing but a ferret raises an item', () => {
     // The plan is whole on its task, and the yes is given there.
     await ran('owner', 'task', 'approve', plan);
     expect((await shown(plan)).work.spec?.approved).toBeDefined();
+  });
+});
+
+describe('the Board moves nothing by itself', () => {
+  it('a piece another ferret holds stays where it is when the task above it is sorted: its lead begins it', async () => {
+    const own = [
+      '--kind',
+      'chore',
+      '--ask',
+      'Plan the feast.',
+      '--ask-source',
+      'the owner',
+      '--assignee',
+      'reed',
+      '--json',
+    ];
+    const above = ((await ran('owner', 'task', 'new', 'Plan the feast', ...own)).json as Shown).task.id;
+    const asked = ['--kind', 'chore', '--ask', 'Count the chairs.', '--ask-source', 'the owner'];
+    const flags = [...asked, '--parent', above, '--assignee', 'fern', '--json'];
+    const piece = ((await ran('reed', 'task', 'new', 'Count the chairs', ...flags)).json as Shown).task.id;
+    const before = (await shown(piece)).work.stage;
+
+    await ran('reed', 'task', 'triage', above, '--kind', 'act', '--size', 'small', '--risk', 'low');
+    await Bun.sleep(3_000);
+
+    expect((await shown(piece)).work.stage).toBe(before);
+    await ran('reed', 'task', 'stage', piece, 'work', '--reason', 'fern counts them now');
+    expect((await shown(piece)).work.stage).toBe('work');
+  });
+
+  it('the lead of a task that waited hears once that it can go ahead, also one the owner chats with, and moves it itself', async () => {
+    const waiting = await wish('sage', 'Put the bench out', 'act', 'tiny');
+    const first = await wish('sage', 'Dry the paint', 'act', 'tiny');
+    await ran('sage', 'task', 'depend', waiting, first);
+    const { stage } = (await shown(waiting)).work;
+    // The board looks every second here: it has seen the task wait.
+    await Bun.sleep(3_000);
+    const heard = async (): Promise<number> => {
+      const read = await daemon.call('GET', '/v1/ferrets/sage/queue');
+      expect(read.status, read.text).toBe(200);
+      return read.text.split(`&${waiting} can go ahead: &${first} `).length - 1;
+    };
+    expect(await heard()).toBe(0);
+
+    await ran('sage', 'task', 'stage', first, 'done', '--reason', 'it is dry');
+
+    expect(await until(async () => (await heard()) > 0), await daemon.warnings()).toBe(true);
+    await Bun.sleep(3_000);
+    expect(await heard()).toBe(1);
+    expect((await shown(waiting)).work.stage).toBe(stage);
   });
 });

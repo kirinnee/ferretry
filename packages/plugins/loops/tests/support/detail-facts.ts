@@ -110,7 +110,6 @@ export const detailFacts = (over: Partial<DetailFacts> = {}): DetailFacts => ({
   queue: { toStart: [], pending: [] },
   decision: undefined,
   watch: null,
-  askId: null,
   ...over,
 });
 export const WATCH: WatchRow = {
@@ -128,7 +127,7 @@ export const WATCH: WatchRow = {
   recent: [],
 };
 
-/** A delivered trip remains the authority for both its question and identity. */
+/** A delivered trip remains the authority for why the run stopped. */
 export const TRIP: PendingEntry = {
   seq: 1,
   task: 'F12',
@@ -155,10 +154,9 @@ export const TRIP: PendingEntry = {
   runGeneration: 1,
 };
 
-/** The same trip for a task the breaker STALLED: held for the owner until they free it. */
-export const STALLED_TRIP: PendingEntry = {
+/** The same trip for needs that stayed open. */
+export const NEEDS_TRIP: PendingEntry = {
   ...TRIP,
-  built: JSON.stringify({ moved: true }),
   message: {
     type: 'trip',
     stage: 'stalled',

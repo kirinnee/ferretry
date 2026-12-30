@@ -1332,7 +1332,7 @@ describe('SpecService.change and park: the owner’s other answers, once per ans
     should(stored(world, F1).history.filter(event => event.type === 'note')).have.length(0);
   });
 
-  it('should park the task once on "Not now", free the decision block and answer a replay with the first answer', async () => {
+  it('should leave the task where it stands on "Not now", say it once in the story, free the decision block and answer a replay with the first answer', async () => {
     const record = triage();
     const world = workWorld([atSpec(record)]);
     await world.spec.write(F1, { markdown: spec(record) }, LEAD);
@@ -1341,21 +1341,10 @@ describe('SpecService.change and park: the owner’s other answers, once per ans
     const again = await world.spec.park(F1, { version: 1 }, OWNER, 'answer-1');
 
     const task = stored(world, F1);
-    should(task.work?.stage).equal('parked');
-    should(task.history.filter(event => event.type === 'staged' && event.to === 'parked')).have.length(1);
+    should(task.work?.stage).equal('spec');
+    should(task.history.filter(event => event.type === 'note' && event.text.includes('said not now'))).have.length(1);
     should(task.worldBlocks?.every(block => block.freedAt !== undefined)).equal(true);
     should(again.approval).deepEqual(first.approval);
-  });
-
-  it('should refuse a park the stage table does not allow, and keep the task as it was', async () => {
-    const record = triage();
-    const untriaged = boardTask({ work: { kind: 'make', stage: 'spec', topic: TOPIC, spec: stored1(spec(record)) } });
-    const world = workWorld([untriaged]);
-
-    const refused = await refusal(world.spec.park(F1, { version: 1 }, OWNER, 'x'));
-
-    should(refused.message).containEql('triage');
-    should(stored(world, F1).work?.stage).equal('spec');
   });
 });
 
