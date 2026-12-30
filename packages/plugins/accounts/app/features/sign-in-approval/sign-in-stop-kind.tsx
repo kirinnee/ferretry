@@ -50,7 +50,7 @@ function drawStop(
   client: AccountsClient,
   card: SignInStopCard,
   ferretName: string,
-  hooks: { readonly onDone: () => void },
+  hooks: { readonly onDone: () => void; readonly onTaken?: (() => void) | undefined },
 ) {
   return (
     <div className="flex min-w-0 flex-col gap-3" data-request-card="sign-in-stop">
@@ -59,7 +59,11 @@ function drawStop(
         card={card}
         ferretName={ferretName}
         onAnswer={choice => answerSignInStop(client, card.id, choice)}
-        onDone={hooks.onDone}
+        onDone={() => {
+          // His own press was taken: the words he left in the host's message box follow it.
+          hooks.onTaken?.();
+          hooks.onDone();
+        }}
       />
     </div>
   );

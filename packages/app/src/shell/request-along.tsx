@@ -1,7 +1,8 @@
 /**
- * WHAT STANDS IN THE MESSAGE BOX GOES WITH THE PRESS ON A REQUEST (the owner, 2026-12-29: "pressing any options should include the composer text"). A Request has no note
- * to carry words, so they follow the answer as his message to the ferret, once the machine has the answer. A host that has a message box (an item's page, a ferret's chat) hands
- * it to the cards under it through this seam; with no host box a card answers as it always did.
+ * THE RULE: a press that answers an item takes along what stands in the message box. A Request has no note to carry the words, so they follow the answer as
+ * his message to the ferret. They are read at the press and sent when the card says the machine took that press (`onTaken`), once; an answer that was refused, a Request that
+ * another device decided and one that ran out send nothing and leave the words in the box. A host that has a message box (an item's page, a ferret's chat) hands it to the cards
+ * under it through this seam; where there is none (the window, a list) a card answers as it always did.
  */
 import { createContext, type ReactNode, useContext } from 'react';
 
