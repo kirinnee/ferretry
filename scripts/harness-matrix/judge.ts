@@ -189,6 +189,34 @@ const judge6 = (facts: Facts): Verdict => {
   };
 };
 
+// ---------- step 6b ----------
+/** A program at its prompt leaves in well under a second; a stop that takes this long waited its whole grace for one that had left or was never asked. */
+const LEFT_BY_ITSELF_MS = 4_000;
+
+const judge6b = (facts: Facts): Verdict => {
+  const situations = Array.isArray(facts.situations) ? (facts.situations as Facts[]) : [];
+  const problems: string[] = situations.length === 6 ? [] : [`${String(situations.length)} of 6 situations were tried`];
+  for (const each of situations) {
+    const name = String(each.name);
+    if (each.ready !== true) problems.push(`${name}: it never came to that`);
+    if (each.stopStatus !== 200 || each.stateAfterStop !== 'stopped')
+      problems.push(`${name}: stop answered ${String(each.stopStatus)}, state ${String(each.stateAfterStop)}`);
+    if (each.resumeStatus !== 200 || each.goesOn !== true) problems.push(`${name}: it did not go on after the resume`);
+    if (each.firstTyped !== 1 || each.secondTyped !== 1)
+      problems.push(
+        `${name}: the first task stands ${String(each.firstTyped)}x and the new message ${String(each.secondTyped)}x (once each wanted)`,
+      );
+    const quick = name === 'at its prompt' || name === 'words in its box';
+    if (quick && !(typeof each.stopMs === 'number' && each.stopMs < LEFT_BY_ITSELF_MS))
+      problems.push(`${name}: the stop took ${String(each.stopMs)} ms`);
+  }
+  return {
+    pass: problems.length === 0,
+    problems,
+    seen: situations.map(each => `${String(each.name)} ${String(each.stopMs)} ms`).join(', '),
+  };
+};
+
 // ---------- step 9 ----------
 /** An answer that is only the word "unauthorized" (no other refusal text beside it): all the old-pane excuse covers. */
 const onlyTheWord = (r: CallResult | undefined): boolean =>
@@ -485,6 +513,7 @@ const judges: Record<string, (facts: Facts) => Verdict> = {
   '2': judge2,
   '3': judge3,
   '6': judge6,
+  '6b': judge6b,
   '9': judge9,
   '9a': f => judge9(f, false),
   '10': judge10,

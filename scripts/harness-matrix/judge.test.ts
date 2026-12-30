@@ -183,6 +183,37 @@ describe('B: step 6', () => {
   it('history kept needs the first task AND the new message', () =>
     red(judge('6', six({ historyKept: false })), /did not go on/));
 });
+describe('B: step 6b', () => {
+  const at = (name: string, over: Facts = {}): Facts => ({
+    name,
+    ready: true,
+    stopStatus: 200,
+    stopMs: 500,
+    stateAfterStop: 'stopped',
+    resumeStatus: 200,
+    goesOn: true,
+    firstTyped: 1,
+    secondTyped: 1,
+    ...over,
+  });
+  const names = ['at its prompt', 'words in its box', 'a dialog open', 'a tool runs', 'a job in the background', 'it hangs'];
+  const with1 = (name: string, over: Facts): Facts => ({
+    situations: names.map(each => at(each, each === name ? over : {})),
+  });
+  it('green twin, one that hangs or works ended after its grace', () =>
+    green(judge('6b', with1('it hangs', { stopMs: 6_500 }))));
+  it('a stop that waits its whole grace for a program that leaves by itself', () =>
+    red(judge('6b', with1('at its prompt', { stopMs: 7_000 })), /at its prompt: the stop took 7000 ms/));
+  it('a situation left out, or never reached', () => {
+    red(judge('6b', { situations: [at('at its prompt')] }), /1 of 6 situations/);
+    red(judge('6b', with1('it hangs', { ready: false })), /it hangs: it never came to that/);
+  });
+  it('not stopped, or a conversation that is not whole after it', () => {
+    red(judge('6b', with1('a tool runs', { stateAfterStop: 'working' })), /a tool runs: stop answered 200, state working/);
+    red(judge('6b', with1('a tool runs', { goesOn: false })), /did not go on/);
+    red(judge('6b', with1('a tool runs', { firstTyped: 0 })), /stands 0x/);
+  });
+});
 describe('B: step 9', () => {
   const ok = (text: string): Facts => ({ text, error: false });
   const toolsPhase = {
