@@ -3,6 +3,7 @@ import { AUDIT_KINDS, type AuditDraft, cap } from '@ferretry/core-gate/contract'
 import type { CallerGovernance } from '@ferretry/core-gate/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import type { VoiceEngineApi } from '../../../contract/index.ts';
+import { languageOf } from '../engine/old-page.ts';
 import type { Stay } from '../engine/stay.ts';
 import type { CodecPort } from './opus.ts';
 import { StreamRegistry } from './registry.ts';
@@ -130,7 +131,7 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
   const registry = deps.registry ?? new StreamRegistry();
   return async call => {
     const device = deviceKeyOf(call as Parameters<typeof deviceKeyOf>[0]);
-    const view = await deps.engine.view();
+    const view = await deps.engine.view(languageOf(call));
     if (view.state !== 'ready')
       throw new ApiError(409, `Voice mode needs speech installed on ${view.machine}.`, 'voice_not_ready');
     const verdict = registry.wouldAdmit(device);

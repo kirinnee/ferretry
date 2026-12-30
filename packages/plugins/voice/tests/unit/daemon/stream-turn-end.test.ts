@@ -55,6 +55,12 @@ describe('joinHeld: one message from the held words and what came next', () => {
   test('after a finished sentence the next one keeps its capital', () => {
     expect(joinHeld('Check the logs.', 'Then rebase.')).toBe('Check the logs. Then rebase.');
   });
+  test("an engine's dots at a pause (TinyASR writes them) are gone once the sentence goes on, and are held as open before", () => {
+    expect(looksUnfinished('Dinner is ready...')).toBe(true);
+    expect(joinHeld('Dinner is...', 'Ready in ten minutes.')).toBe('Dinner is ready in ten minutes.');
+    expect(joinHeld('Dinner is …', 'Ready.')).toBe('Dinner is ready.');
+    expect(joinHeld('Look at v1...v2 first.', 'Then rebase.')).toBe('Look at v1...v2 first. Then rebase.');
+  });
   test('"I" stays capital', () => {
     expect(joinHeld('Tell them that', "I'm late.")).toBe("Tell them that I'm late.");
     expect(joinHeld('Tell them that', 'I will.')).toBe('Tell them that I will.');

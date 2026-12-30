@@ -87,7 +87,7 @@ import { speakerStart } from '../features/speaker-lock/lock-level.ts';
 import { createPhoneBargeIn } from '../lib/voice-mode/barge-in.ts';
 import { type BargeWiring, createBargeWiring } from '../lib/voice-mode/barge-wiring.ts';
 import { lateMs } from '../lib/voice-mode/playback-late.ts';
-import { outcomeSentence } from '../lib/voice-mode/outcome-sentence.ts';
+import { NOT_CAUGHT_SENTENCE, outcomeSentence } from '../lib/voice-mode/outcome-sentence.ts';
 import { useBackgroundVoice } from '../lib/voice-mode/background.ts';
 import { usePageVisible, useScreenAwake } from '../lib/voice-mode/wake.ts';
 import { backlogWatch, type ClassSwitchSource, SLOW_LINK_NOTE } from '../lib/voice-mode/link-switch.ts';
@@ -887,8 +887,14 @@ export function VoiceModeSession({
       : player?.failed?.() === true && !replyOnPhone
         ? ` This device can no longer play ${machine}'s voice. Nothing is spoken; the words stay in the chat.`
         : '';
+  // A sound over the reply that held no word is nothing to ask for again: not said beside the reply, nor once it is over.
+  const uncaught = speaking && outcome === NOT_CAUGHT_SENTENCE;
+  useEffect(() => {
+    if (uncaught) setOutcome(null);
+  }, [uncaught]);
+  const shownOutcome = uncaught ? null : outcome;
   const catchingNote = catchingUp && !reconnecting ? ' Catching up…' : '';
-  const sentence = `${status}${catchingNote}${outcome === null ? '' : ` ${outcome}`}${micNote === null ? '' : ` ${micNote}.`}${steppedDown ? ` ${SLOW_LINK_NOTE}` : ''}${playerNote}${goneSentence}`;
+  const sentence = `${status}${catchingNote}${shownOutcome === null ? '' : ` ${shownOutcome}`}${micNote === null ? '' : ` ${micNote}.`}${steppedDown ? ` ${SLOW_LINK_NOTE}` : ''}${playerNote}${goneSentence}`;
   const voice = speaking ? (machineVoice ? 'machine' : 'device') : 'none';
   const shownState: StreamState = working ? 'working' : shown;
 
@@ -898,7 +904,7 @@ export function VoiceModeSession({
       state: shownState,
       voice,
       sentence,
-      outcome: outcome === null ? null : { turn: outcomeTurn, sentence: outcome },
+      outcome: shownOutcome === null ? null : { turn: outcomeTurn, sentence: shownOutcome },
       reconnecting,
       ...(hearing === 'starting' ? { micStarting: true as const } : {}),
       ...(micPaused ? { micPaused: true as const } : {}),
@@ -910,7 +916,7 @@ export function VoiceModeSession({
     shownState,
     voice,
     sentence,
-    outcome,
+    shownOutcome,
     outcomeTurn,
     reconnecting,
     hearing,

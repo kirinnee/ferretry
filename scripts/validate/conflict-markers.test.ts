@@ -72,6 +72,11 @@ test('G73 a clean tree passes and a divider rule that is not seven equals signs 
   expect(out).toContain('no undeclared merge-conflict markers');
 });
 
+test('G73 a compiled file is no text: seven of a sign in a row in it are not a marker', () => {
+  const { code } = repo({ 'native/lib.so': `\0\u0001${raw('<')}\n${raw('=')}\n\0` }).run();
+  expect(code).toBe(0);
+});
+
 test('G73 a declared documentation file is exempt and its neighbour is not', () => {
   const allowlist = '# test\ndocs/teaches.md  # shows the shapes it teaches\n';
   const teaching = `${raw('<')} HEAD\n`;

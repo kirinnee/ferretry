@@ -42,6 +42,8 @@ export interface OfflineTurnParts {
   readonly transcribe: (samples: Float32Array) => Promise<VoiceTranscription>;
   /** Ends the engine's thread now: a decode cannot be interrupted, so a stuck one is left behind with it. */
   readonly abandon: () => void;
+  /** The turn holds the engine no more: finished or given up, told once. */
+  readonly over?: () => void;
   /** The engine that decodes; absent is WebAssembly (the shorter, safer budget). */
   readonly runtime?: OfflineRuntime;
   /** A monotonic clock in milliseconds, to time each interim decode. */
@@ -296,12 +298,14 @@ export class OfflineTurn implements VoiceTurn {
     } finally {
       this.finishing = false;
       this.over = true;
+      this.parts.over?.();
     }
   }
 
   cancel(): void {
     if (this.over) return;
     this.over = true;
+    this.parts.over?.();
     // Only the decode somebody waits for is worth ending the thread over; an interim decode is just dropped.
     if (this.finishing) this.parts.abandon();
   }

@@ -16,6 +16,15 @@ Voice › **Voice mode** installs, shows the state, removes (it asks first, as t
   Every file is hashed again **before every load**, in the host's bulk lane (below), unless this machine already proved
   that very file at the identity it has now: a file that changed on disk is hashed again, and one that is not its pin is deleted, never loaded.
   The declared gaps are in `docs/design/voice-modes.md` §2.3.1.
+- **TinyASR, a light choice** (`machineEngine: tiny` in `voice.yaml`; never the default until the owner says so). Its models (about 35 MB for a
+  pack of languages, [`contract/tiny.ts`](../../packages/plugins/voice/contract/tiny.ts)) come from the maker's page, pinned by size and SHA-256. Its
+  library is **our own build**, carried in the program: `native/tinyasr/build.sh` builds it from the pinned source, and
+  `scripts/ci/tinyasr-again.sh` builds it again in Full Gates and wants the same bytes wherever a change touches it. It is
+  written under the state folder and proved by its SHA-256 before every load. It **hears one language at a time**, so the page sends the person's
+  language with each call, and a language it has no pack for stays with today's engine. It searches wide, and narrow only where wide wrote nothing
+  (one function, `tinyHeard`). It has no stop-word listener and no voice lock of its own: Install fetches the library those two run on, without the big model.
+  If it cannot start, the engine there was is offered with its size and **never fetched by itself**. It makes more mistakes than the
+  other engines, and with a microphone's hiss it misses many short words; Settings says so beside it.
 - **The host starts light.** `fyd --plugin-child` checks the program's name against names the compile wrote into the binary and loads that
   program alone, never the other plugins: about 62 MiB of private memory before any model is loaded, 302 when it still read the plugin
   registry for that one name (measured on Linux x64, 2026-12-29).

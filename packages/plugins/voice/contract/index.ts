@@ -9,6 +9,7 @@ export * from './port.ts';
 export * from './speedups.ts';
 export * from './state.ts';
 export * from './stt.ts';
+export * from './tiny.ts';
 export * from './engine.ts';
 export * from './reply-voice.ts';
 export * from './reply-elevenlabs.ts';

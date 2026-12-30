@@ -66,8 +66,12 @@ export function looksUnfinished(text: string): boolean {
   return DANGLING.has(word);
 }
 
+/** An ellipsis at the end of held words: the engine's sign that the sentence went on. Where it does go on, the sign has done its work. */
+const TRAILS_OFF = /\s*(?:\.\.\.|…)$/u;
+
 /** The held words and the words that carried on, as one message. The decoder capitalises each take, so a continuation is lower-cased. */
-export function joinHeld(held: string, next: string): string {
+export function joinHeld(waiting: string, next: string): string {
+  const held = waiting.replace(TRAILS_OFF, '');
   const open = !/[.?!]$/u.test(held.trim());
   const keepCase = /^I(?:\s|')/u.test(next);
   const tail = open && !keepCase ? next.replace(/^\p{Lu}/u, letter => letter.toLowerCase()) : next;
