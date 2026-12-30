@@ -5,7 +5,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { type AskId, type ItemDocument, readOwnerReply } from '../../../../contract/v2/index.ts';
 import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
+import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
+import { replyWords } from '../../../../daemon/lib/topics/joined-words.ts';
 import { titleAfterJoin } from '../../../../daemon/lib/topics/joining-items.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { planVerifyPending } from '../../../../daemon/lib/topics/statements.ts';
@@ -129,6 +131,31 @@ const item = async (on: AskId, shape: Shape = choice(), by = 'ferret-a') => {
     { near: false },
   );
   return made.id;
+};
+/** An item with no pages, as older builds wrote it. */
+const plain = async (on: AskId) => {
+  tick += 1;
+  return (
+    await topics.createAgenda(
+      'asks',
+      {
+        agenda: {
+          title: `Plain ${signs()}`,
+          topic: on,
+          premise: 'Why.',
+          context: 'What stands.',
+          whereWeAre: 'Here.',
+          rounds: [{ action: { type: 'got-it' }, after: 'Then.' }],
+          links: { tasks: [], artifacts: [] },
+        },
+        urgency: 1,
+      },
+      meta('ferret-a'),
+      undefined,
+      undefined,
+      { near: false },
+    )
+  ).id;
 };
 const answer = async (
   id: string,
@@ -320,28 +347,7 @@ describe('an answered item goes into another', () => {
 
   test('an item with no pages gets the words in its context, and loses exactly them again', async () => {
     const on = await topic();
-    tick += 1;
-    const into = (
-      await topics.createAgenda(
-        'asks',
-        {
-          agenda: {
-            title: `Plain ${signs()}`,
-            topic: on,
-            premise: 'Why.',
-            context: 'What stands.',
-            whereWeAre: 'Here.',
-            rounds: [{ action: { type: 'got-it' }, after: 'Then.' }],
-            links: { tasks: [], artifacts: [] },
-          },
-          urgency: 1,
-        },
-        meta('ferret-a'),
-        undefined,
-        undefined,
-        { near: false },
-      )
-    ).id;
+    const into = await plain(on);
     const from = await item(on);
     await answer(from);
     const before = await dump(into, from);
@@ -1300,5 +1306,91 @@ describe('a join moves no word of the owner to other work', () => {
     expect(await placeOf(spoken)).toBe(two);
     await undo('ferret-a', spoken);
     expect(await placeOf(spoken)).toBe(two);
+  });
+});
+
+describe('the places a join seldom comes to', () => {
+  test('through the two addresses: a ferret joins and takes back, and a call that names nothing is refused', async () => {
+    const call = routeDispatcher(topicRoutes(topics, undefined, false));
+    const on = await topic();
+    const [into, from] = [await item(on), await item(on, gotIt())];
+    await answer(from, { type: 'got-it' });
+    const send = async (path: string, body: object) =>
+      await call({ method: 'POST', path, headers: agentIn('ferret-a'), body: JSON.stringify(body) });
+    const done = await send(`/v1/agendas/${into}/merge`, { from: [from], why: 'the same subject' });
+    expect(done.status).toBe(200);
+    expect(jsonBody(done)).toMatchObject({ into, joined: [from], open: [] });
+    expect((await send(`/v1/agendas/${into}/merge`, { from: [] })).status).toBe(400);
+    const back = await send(`/v1/agendas/${from}/unmerge`, {});
+    expect(back.status).toBe(200);
+    expect(jsonBody(back)).toMatchObject({ undone: true, item: from, from: into });
+    expect(await stateOf(from)).toBe('answered');
+  });
+
+  test('two that both wait, of two ferrets: each is told once that they go together, and that nothing of its own changed', async () => {
+    const mine = await item(await topic());
+    const theirs = await item(await topic('ferret-b'), choice(), 'ferret-b');
+    const from = told.length;
+    expect(await join('host', theirs, mine)).toMatchObject({ open: [mine] });
+    const heard = told.slice(from);
+    expect(heard.map(each => each.ferret).sort()).toEqual(['ferret-a', 'ferret-b']);
+    for (const { text } of heard)
+      expect(text).toBe(
+        `^${mine} and ^${theirs} go together now (the owner: the same subject). ^${mine} stays as it is.`,
+      );
+  });
+
+  test('an item with no pages goes into another: why it was asked stands in the tab', async () => {
+    const on = await topic();
+    const [into, from] = [await item(on), await plain(on)];
+    await answer(from, { type: 'got-it' });
+    await join('ferret-a', into, from);
+    expect((await tabsOf(into))[0]?.body).toContain('\n\nWhy.\n\nHere.\n\nWhat stands.');
+  });
+
+  test('the plain text is full while tabs are free: no tab comes, and the answer says where the words stay', async () => {
+    const on = await topic();
+    const [into, from] = [await item(on), await item(on, gotIt())];
+    await answer(from, { type: 'got-it' });
+    await write('UPDATE asks SET context = ? WHERE id = ?', 'x'.repeat(63_990), num(into));
+    const done = await join('ferret-a', into, from);
+    expect(done).toMatchObject({ joined: [from], tabs: 0 });
+    expect(done.notes.join(' ')).toContain(`stay whole under ^${from}`);
+    expect(await tabsOf(into)).toEqual([]);
+    await undo('ferret-a', from);
+    expect(String((await row(into)).context)).toBe('x'.repeat(63_990));
+  });
+
+  test('a line on a joined item whose end is no ferret’s stands there and is sent to nobody', async () => {
+    const on = await topic();
+    const [into, from] = [await item(on), await item(on, gotIt())];
+    await answer(from, { type: 'got-it' });
+    await join('ferret-a', into, from);
+    for (const id of [into, from]) await write('UPDATE asks SET from_ferret = NULL WHERE id = ?', num(id));
+    const words = `nobody's ${signs()}`;
+    expect(await topics.addWords('asks', from as AskId, words, meta('device:phone'))).toEqual({ told: null });
+    expect(await linesOn(into)).toContain(words);
+    expect(await sentWith(words)).toEqual([]);
+  });
+
+  test('a chain longer than is followed leads as far as it was followed, and the read ends', async () => {
+    const on = await topic();
+    const chain = [await item(on, gotIt())];
+    for (let n = 0; n < 33; n += 1) {
+      const last = chain.at(-1) as string;
+      const next = await item(on, gotIt());
+      await answer(last, { type: 'got-it' });
+      await join('ferret-a', next, last);
+      chain.push(next);
+    }
+    expect((await read(chain[0] as string)).joinedInto).toBe(chain[32] as never);
+    expect((await read(chain[1] as string)).joinedInto).toBe(chain[33] as never);
+  }, 30_000);
+
+  test('a reply in words, when what was asked is not there to name it: the ids stand for themselves', () => {
+    expect(replyWords({ effect: 'choose', choice: 'south', text: 'soon' } as never, undefined)).toBe('south\nsoon');
+    expect(
+      replyWords({ effect: 'choose', values: { size: 'small', where: ['north', 'east'] } } as never, undefined),
+    ).toBe('size: small\nwhere: north, east');
   });
 });
