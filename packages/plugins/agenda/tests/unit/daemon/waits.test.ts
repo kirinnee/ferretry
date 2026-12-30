@@ -164,14 +164,16 @@ describe('what an item can wait for', () => {
     w.item();
     expect((await w.waits.canWait('A1', ['F12'])).map(each => each.short)).toEqual([
       'its task is done',
-      'pull request 41 is merged',
-      'its ferret has finished or needs you',
+      'PR 41 is merged',
+      'its ferret rests',
     ]);
     expect((await w.waits.canWait('A1', ['F13', 'F12'])).map(each => each.short)).toEqual([
       '&F13 is done',
       '&F12 is done',
-      'pull request 41 is merged',
+      'PR 41 is merged',
     ]);
+    // Beside it on a phone's row stand the ferret's name and the time: a longer line pushes both out (seen at 390).
+    for (const { short } of await w.waits.canWait('A1', ['F12'])) expect(short.length).toBeLessThanOrEqual(20);
     await w.waits.put('A1', DONE, LAST, ['F12']);
     w.later('A1');
     expect((await w.waits.list()).waits[0]?.on).toMatchObject({

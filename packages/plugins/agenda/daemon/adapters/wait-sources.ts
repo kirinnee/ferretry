@@ -13,7 +13,7 @@ export function ferretWaits(ferrets: Pick<FerretsApi, 'get' | 'purgeDone'>): Wai
           kind: 'ferret-rests',
           ref: found.id,
           words: `${found.name ?? 'the ferret'} has finished or needs you`,
-          short: 'its ferret has finished or needs you',
+          short: 'its ferret rests',
         },
       ];
     },
@@ -61,7 +61,7 @@ export function boardWaits(board: () => BoardTasksApi | undefined): WaitSource {
               kind: 'pull-merged',
               ref: `${task.id} ${pull.url}`,
               words: `${pullWords(pull)} is merged`,
-              short: `${pullWords(pull)} is merged`,
+              short: `PR ${String(pull.number)} is merged`,
             });
       }
       return offers;
