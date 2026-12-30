@@ -45,7 +45,7 @@ async function rig(
     taskIsOwnedBy: async task => options.owned?.(task) ?? true,
     abort: () => undefined,
     started: () => undefined,
-    walled: async () => options.walled ?? false,
+    walled: async () => (options.walled === true ? ('walls' as const) : ('open' as const)),
     tell: async (lead, _sendId, message) => (told.push({ lead, message }), true),
     changed: task => void changed.push(task),
     taskEnd: r.taskEnd,

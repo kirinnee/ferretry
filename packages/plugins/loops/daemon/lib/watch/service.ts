@@ -72,7 +72,7 @@ export interface WatchServiceDeps {
    * Whether the lead's runtime has WALLS the check runs outside of (Codex on Auto; see `leadWallsOf`). Such a ferret's watch does not simply start yet: it waits, and the
    * owner is asked as ever, until the check runs inside the same walls or the owner is asked once in true words at the start. Absent: no walls.
    */
-  readonly walled?: (lead: FerretId) => Promise<boolean>;
+  readonly walled?: (lead: FerretId) => Promise<'walls' | 'open' | 'unknown'>;
   /** Tells a ferret one line once (the same road a watch's wake goes): `false` when it could not be sent. */
   readonly tell?: (lead: FerretId, sendId: string, message: string) => Promise<boolean>;
   /** Kills the probe in flight for a stopped watch. */
@@ -139,7 +139,8 @@ export class WatchService {
       const refusal = await this.refusalFor(caller.ferret, lead.id, task, spec, barred);
       if (refusal !== undefined) throw new ApiError(403, refusal, 'forbidden');
       // A runtime with walls keeps the question of today (stored waiting, the owner asked) until the check runs inside the same walls.
-      approvedBy = (await this.deps.walled?.(lead.id).catch(() => true)) === true ? null : 'self';
+      approvedBy =
+        ((await this.deps.walled?.(lead.id).catch(() => 'unknown' as const)) ?? 'open') === 'open' ? 'self' : null;
     }
     const placed = await this.deps.store.start(callerKey(caller), requestId, {
       task,
@@ -206,7 +207,8 @@ export class WatchService {
     )
       return false;
     // A runtime with walls keeps its question until the check runs inside them: it is not retired.
-    if ((await this.deps.walled?.(row.lead as FerretId).catch(() => true)) === true) return false;
+    if (((await this.deps.walled?.(row.lead as FerretId).catch(() => 'unknown' as const)) ?? 'open') !== 'open')
+      return false;
     const now = this.deps.clock.now();
     if ((await this.deps.store.finish(task, row, 'stopped', stopWatch(row.stats, now))) !== 'done') return false;
     this.deps.abort(task);
