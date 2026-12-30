@@ -27,6 +27,8 @@ export interface LeadLinesPorts {
   readonly task: (id: TaskId) => Promise<Task | undefined>;
   /** Whether the task still waits on another one. */
   readonly waits: (task: Task) => Promise<boolean>;
+  /** When the owner answered this version of the task's design; `undefined`: nobody knows. */
+  readonly designAnswered: (task: TaskId, version: number) => Promise<string | undefined>;
   readonly lead: (ferret: string) => Promise<LineFacts['lead']>;
   /** The live ferret that has the task, as its page says it; it throws while nobody can tell. */
   readonly holder: (task: TaskId) => Promise<string | undefined>;
@@ -58,13 +60,12 @@ const NOT_NOW = /^(?:spec|design)-park-/u;
 const verbOf = (held: HeldLine): LineFacts['verb'] => (NOT_NOW.test(held.sendId) ? 'park' : held.verb);
 
 /** Whether the answer still means something: that plan is the one the task has, and nobody put the task aside. */
-const stillMeant = (task: Task | undefined, held: HeldLine): task is Task =>
+const stillMeant = (task: Task | undefined, held: HeldLine, saidAfterTheEnd: boolean): task is Task =>
   task !== undefined &&
   task.dropped === null &&
   // A line about a design names the design's version, not the spec's.
   (held.sendId.startsWith('design-') || task.work?.spec?.version === held.version) &&
-  // A task may be done while its design still waits: what the owner then says of the design is news all the same.
-  (task.work.stage !== 'done' || held.sendId.startsWith('design-')) &&
+  (task.work.stage !== 'done' || saidAfterTheEnd) &&
   // "Do not go on" is over as soon as the task goes on, and every other word once it is put aside.
   (task.work.stage === 'parked') === (verbOf(held) === 'park');
 
@@ -127,9 +128,21 @@ export class LeadLines {
     });
   }
 
+  /**
+   * Whether the owner said it of a task that was done already: its design may wait past the end, and then their word is news. One from before the end
+   * is over with it. By the kept times, never by the story: that holds only its newest notes. A comment asks for something whenever it is written.
+   */
+  private async saidAfterTheEnd(task: Task | undefined, held: HeldLine): Promise<boolean> {
+    if (task?.work.stage !== 'done' || !held.sendId.startsWith('design-')) return false;
+    if (held.sendId.startsWith('design-comments-')) return true;
+    const end = task.history.findLast(each => each.type === 'staged' && each.to === 'done')?.at;
+    const answered = await this.ports.designAnswered(held.task, held.version);
+    return end !== undefined && answered !== undefined && Date.parse(answered) >= Date.parse(end);
+  }
+
   private async one(held: HeldLine): Promise<void> {
     const task = await this.ports.task(held.task);
-    if (!stillMeant(task, held)) return await this.drop(held);
+    if (!stillMeant(task, held, await this.saidAfterTheEnd(task, held))) return await this.drop(held);
     // The yes to a spec that waits on another task is the yes to go on when that is done; the design's says to write the spec, which waits for nothing.
     const specYes = held.verb === 'approve' && !held.sendId.startsWith('design-');
     if (specYes && (await this.ports.waits(task))) return;
@@ -153,7 +166,7 @@ export class LeadLines {
     if (stop === undefined) return;
     if (held.asked?.code === stop.code && held.asked.at === stop.at) return;
     const task = await this.ports.task(held.task);
-    if (!stillMeant(task, held)) return;
+    if (!stillMeant(task, held, await this.saidAfterTheEnd(task, held))) return;
     const { asked: before } = held;
     const key = await this.ports.ask(task, held, stop, kept);
     if (before !== undefined && before.key !== key) await this.ports.close(before.key);

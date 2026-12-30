@@ -111,6 +111,7 @@ test('its own words hold no id, no command, no path and no file name', () => {
 });
 
 describe('the line its ferret gets', () => {
+  const DONE = { ...task, work: { ...task.work, stage: 'done' } } as Task;
   const told = (over: Partial<DesignTold>): string => designLine({ verb: 'approve', task, version: 3, ...over });
   test.each([
     [{}, 'now write the spec from it (fy task spec C12 --file <file>)'],
@@ -121,6 +122,12 @@ describe('the line its ferret gets', () => {
     [{ verb: 'change' }, 'wrote no words'],
     [{ verb: 'park' }, 'put &C12 aside'],
     [{ verb: 'park', later: true }, 'the version before it counts'],
+    [{ verb: 'park', task: DONE }, '&C12 stays done, and there is nothing to do.'],
+    [{ verb: 'park', later: true, task: DONE }, 'the version before it counts'],
+    [
+      { verb: 'change', words: 'less water', task: DONE },
+      'then take &C12 out of Done (fy task stage C12 discovery --reason "<why>"), then hand over a new version (fy task design C12 --from <folder>).',
+    ],
   ] as const)('%p', (over, words) => {
     expect(told(over as Partial<DesignTold>)).toContain(words);
   });
