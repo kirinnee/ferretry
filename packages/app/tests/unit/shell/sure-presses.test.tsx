@@ -17,6 +17,8 @@ interface Card {
   readonly version?: number;
   /** It stands in a row that is shut. */
   readonly shut?: boolean;
+  /** Its answers let nothing through. */
+  readonly calm?: boolean;
 }
 
 let clock: ManualClock;
@@ -38,8 +40,14 @@ afterEach(async () => {
 
 const drawn = (cards: readonly Card[]) => (
   <SurePresses>
-    {cards.map(({ id, version, shut }) => (
-      <div data-press-of={id} data-press-version={version} hidden={shut} key={id}>
+    {cards.map(({ id, version, shut, calm }) => (
+      <div
+        data-press-calm={calm ? '' : undefined}
+        data-press-of={id}
+        data-press-version={version}
+        hidden={shut}
+        key={id}
+      >
         <button data-yes={id} onClick={() => answered.push(`yes ${id} ${version ?? ''}`.trim())} type="button">
           Allow
         </button>
@@ -183,6 +191,17 @@ for (const every of [300, 500, 900])
     await page.press('[data-no=two]');
     expect(answered).toEqual(['no two']);
   });
+
+it('makes an answer that lets nothing through wait for its own half second only, never for a yes that came too soon', async () => {
+  const page = await open({ id: 'one' }, { id: 'pick', calm: true });
+  await page.press('[data-yes=one]');
+  expect([answered, page.said()]).toEqual([[], TOO_SOON]);
+  await wait(600);
+  await page.press('[data-yes=one]');
+  expect(answered).toEqual([]);
+  await page.press('[data-yes=pick]');
+  expect(answered).toEqual(['yes pick']);
+});
 
 it('calls nothing changed that changed in a row nobody had open', async () => {
   const page = await open({ id: 'one', version: 1, shut: true });

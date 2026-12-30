@@ -1336,6 +1336,42 @@ describe('a card whose answers stand in its own text (a chat, a list)', () => {
       expect(answered).toEqual(['yes']);
     });
 
+  it('gives the way back of a card just allowed at once, though nothing of it is in sight: after its own half second, not by the finger that goes on', async () => {
+    const after = cardOf({
+      version: '2',
+      pending: false,
+      afterwards: true,
+      render: () => (
+        <RequestButtons>
+          {way => (
+            <>
+              {way ?? (
+                <button data-keep="" onClick={() => answered.push('keep')} type="button">
+                  Keep
+                </button>
+              )}
+              <button data-undo="" data-request-at-once="" onClick={() => answered.push('undo')} type="button">
+                Undo
+              </button>
+            </>
+          )}
+        </RequestButtons>
+      ),
+    });
+    const page = await inChat();
+    await interact(() => sees(1));
+    await wait(2 * SECOND);
+    await page.press('[data-yes]');
+    await interact(() => list([after]));
+    await wait(20);
+    await page.press('[data-undo]');
+    expect([answered, page.find('[data-keep]'), page.find(look) !== null]).toEqual([['yes 1'], null, true]);
+    // Half a second (60 ms here) and the tenth in which the buttons are looked at: no whole second, for its time runs.
+    await wait(60);
+    await page.press('[data-undo]');
+    expect(answered).toEqual(['yes 1', 'undo']);
+  });
+
   it('begins anew for another version, and not for the same one read in again', async () => {
     const page = await inChat();
     await interact(() => sees(1));
@@ -1433,6 +1469,38 @@ describe('a card whose answers stand in its own text (a chat, a list)', () => {
     }
   });
 
+  it('shows the way and no yes once the time of a covered card is over: a button that can not count must not look awake', async () => {
+    const page = await inChat();
+    laid(page.root, { start: 0, end: 90 });
+    const real = document.elementFromPoint;
+    document.elementFromPoint = () => document.body;
+    try {
+      await interact(() => sees(1));
+      expect(page.find('[data-yes]')).not.toBeNull();
+      await wait(SECOND);
+      expect([page.find('[data-yes]'), page.find(look) !== null]).toEqual([null, true]);
+    } finally {
+      document.elementFromPoint = real;
+    }
+  });
+
+  it('counts under a small thing that floats in the middle, as the way to the latest message does in a chat', async () => {
+    const page = await inChat();
+    laid(page.root, { start: 0, end: 90 });
+    const real = document.elementFromPoint;
+    const kind = page.find('[data-kind]');
+    // The marks are 300 wide: the middle of the lower one lies under something.
+    document.elementFromPoint = (x, y) => (x === 150 && y > 50 ? document.body : kind);
+    try {
+      await interact(() => sees(1));
+      await wait(2 * SECOND);
+      await page.press('[data-yes]');
+      expect(answered).toEqual(['yes 1']);
+    } finally {
+      document.elementFromPoint = real;
+    }
+  });
+
   it('counts its rest from the moment it lies free: a page that closes under a finger gives the next press nothing', async () => {
     const page = await inChat();
     laid(page.root, { start: 0, end: 90 });
@@ -1463,37 +1531,49 @@ describe('a card whose answers stand in its own text (a chat, a list)', () => {
     }
   });
 
-  it('has another end once its text grew', async () => {
-    const Real = globalThis.ResizeObserver;
-    let resized = (): void => undefined;
-    globalThis.ResizeObserver = class {
-      constructor(hear: () => void) {
-        resized = hear;
+  it.each(['by itself', 'with what the person writes in it'] as const)(
+    'has another end once its text grew %s, or not',
+    async why => {
+      const Real = globalThis.ResizeObserver;
+      let resized = (): void => undefined;
+      globalThis.ResizeObserver = class {
+        constructor(hear: () => void) {
+          resized = hear;
+        }
+        observe(): void {}
+        disconnect(): void {}
+      } as unknown as typeof ResizeObserver;
+      try {
+        const base = cardOf();
+        const page = await inChat({
+          ...base,
+          render: props => [<textarea key="box" />, <div key="card">{base.render(props)}</div>],
+        });
+        const body = page.find('[data-request-body] > div') as HTMLElement;
+        let height = 200;
+        body.getBoundingClientRect = () => new DOMRect(0, 0, 300, height);
+        await interact(() => sees(1));
+        await wait(2 * SECOND);
+        expect(page.find('[data-yes]')).not.toBeNull();
+        await interact(() => resized());
+        expect(page.find('[data-yes]')).not.toBeNull();
+        await interact(() => sees(0, 'end'));
+        height = 900;
+        if (why !== 'by itself') page.find('textarea')?.focus();
+        await interact(() => resized());
+        if (why !== 'by itself') {
+          expect(page.find('[data-yes]')).not.toBeNull();
+          return;
+        }
+        expect(page.find('[data-yes]')).toBeNull();
+        await interact(() => sees(1, 'end'));
+        await wait(2 * SECOND);
+        expect(page.find('[data-yes]')).not.toBeNull();
+      } finally {
+        globalThis.ResizeObserver = Real;
       }
-      observe(): void {}
-      disconnect(): void {}
-    } as unknown as typeof ResizeObserver;
-    try {
-      const page = await inChat();
-      const body = page.find('[data-request-body] > div') as HTMLElement;
-      let height = 200;
-      body.getBoundingClientRect = () => new DOMRect(0, 0, 300, height);
-      await interact(() => sees(1));
-      await wait(2 * SECOND);
-      expect(page.find('[data-yes]')).not.toBeNull();
-      await interact(() => resized());
-      expect(page.find('[data-yes]')).not.toBeNull();
-      await interact(() => sees(0, 'end'));
-      height = 900;
-      await interact(() => resized());
-      expect(page.find('[data-yes]')).toBeNull();
-      await interact(() => sees(1, 'end'));
-      await wait(2 * SECOND);
-      expect(page.find('[data-yes]')).not.toBeNull();
-    } finally {
-      globalThis.ResizeObserver = Real;
-    }
-  });
+    },
+  );
 
   it('holds a form of its own too: its button and Enter in its field lead to what was not seen', async () => {
     const sent: string[] = [];
