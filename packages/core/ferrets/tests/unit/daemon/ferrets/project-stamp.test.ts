@@ -41,7 +41,7 @@ const FOLDERS: Record<string, string | undefined> = {
 /** A link spelled inside the shop that really leads into the blog. */
 const REAL: Record<string, string> = { '/work/shop/link-to-blog': '/work/blog' };
 
-function fixture(options: { ask?: (folder: string) => Promise<string | undefined> } = {}) {
+function fixture(options: { ask?: (folder: string) => Promise<string | undefined>; giveUp?: boolean } = {}) {
   let next = 0;
   const asked: string[] = [];
   const registry = new FerretRegistry([]);
@@ -65,7 +65,11 @@ function fixture(options: { ask?: (folder: string) => Promise<string | undefined
     asks: NO_ASKS,
     bindFolder: async (path: string) =>
       ok({ insideStateHome: false, realPath: REAL[path] ?? path, verify: async () => ok(undefined) }),
-    projectStampWaitMs: 2,
+    // The kernel clock's `after`: a unit that wants the give-up fires it at once; every other row never reaches the deadline.
+    after: (_delay: number, fire: () => void) => {
+      if (options.giveUp === true) queueMicrotask(fire);
+      return () => {};
+    },
     projectOfFolder:
       options.ask ??
       (async (folder: string) => {
@@ -119,7 +123,7 @@ describe('the owner starts a lead: the project that owns its folder, by the one 
   });
 
   test('a question that never answers is given up after a few seconds, and the ferret still starts', async () => {
-    const f = fixture({ ask: () => new Promise<never>(() => {}) });
+    const f = fixture({ ask: () => new Promise<never>(() => {}), giveUp: true });
     const lead = await f.start({ folder: '/work/shop', by: 'owner' }, PERSON_ORIGIN);
     expect(f.stamp(lead)).toBeUndefined();
     expect(f.registry.detailsOf(lead)?.notice ?? '').toContain('No project could be noted');

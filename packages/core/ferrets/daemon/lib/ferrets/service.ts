@@ -271,8 +271,6 @@ export interface FerretsPorts {
    * start asks it (`projectStamp`); unbound, no ferret is stamped.
    */
   projectOfFolder?(folder: string): Promise<string | undefined>;
-  /** How long the owner's start waits for {@link projectOfFolder}; a unit shortens it, a daemon leaves it (3 s). */
-  projectStampWaitMs?: number;
   harness(key: HarnessKey): Harness | undefined;
   harnessKeys(): readonly HarnessKey[];
   runner(ferret: FerretId): Runner | undefined;
@@ -1252,16 +1250,14 @@ export class FerretsService
     if (ask === undefined) return {};
     const said =
       "No project could be noted for this ferret (the question took too long or failed), so it reads only the machine's secrets and sign-in rules.";
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancel: (() => void) | undefined;
     try {
       const folders = [...new Set([spelled, real])];
       const answers = await Promise.race([
         Promise.all(folders.map(async folder => await ask(folder))),
         new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(
-            () => reject(new Error('timed out')),
-            this.ports.projectStampWaitMs ?? PROJECT_STAMP_WAIT_MS,
-          );
+          // On the kernel clock (`after`); a start with no clock bound waits for the answer itself.
+          cancel = this.ports.after?.(PROJECT_STAMP_WAIT_MS, () => reject(new Error('timed out')));
         }),
       ]);
       const [first] = answers;
@@ -1271,7 +1267,7 @@ export class FerretsService
     } catch {
       return { said };
     } finally {
-      if (timer !== undefined) clearTimeout(timer);
+      cancel?.();
     }
   }
 
