@@ -425,9 +425,10 @@ and 0.170.0, seen running at 0.170.0). A browser requests it by itself. So the d
 only for exactly that page on this machine and port, and without the query Codex puts on it (it holds the person's
 identity token, and Codex does not read it back). No other redirect is followed.
 
-**A saved login is never waited for, nor thrown away.** Codex empties the store when a sign-in begins and saves the new
-login before it answers, so once the address is with Codex a usable login in the store is the one this sign-in made. The
-daemon looks for it five seconds after an answer that did not end the program, and before a Cancel, a start-over or
+**A saved login is never waited for, nor thrown away.** Codex saves the new login before it answers. The daemon looks at
+the store just before it hands the address over: 0.156.1 and later empty it when a sign-in begins, so it holds no usable
+login then, and one found afterwards is the one this sign-in made. Where an older login still stands (a version that leaves
+it), the look counts for nothing and only the program's own end is believed. Otherwise the daemon looks for the login five seconds after an answer that did not end the program, and before a Cancel, a start-over or
 the end of the window takes effect; when it is there, the sign-in is complete. The request that carried the address is
 answered after at most five seconds, as `finishing`, however slow the provider is.
 

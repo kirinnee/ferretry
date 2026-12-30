@@ -2201,6 +2201,80 @@ describe('the Codex link sign-in', () => {
     should(actual).match({ state: 'failed', reason: 'this sign-in was cancelled' });
   });
 
+  // Codex 0.145.0 is not known to empty the store when a sign-in begins: an older login there is never told as the new one.
+  for (const answer of ['delivered', 'unreachable'] as const)
+    for (const act of ['five seconds later', 'at Cancel', 'when the window ends'] as const)
+      it(`should not take an older login for the new one: ${answer}, ${act}`, async () => {
+        // Arrange
+        const { subject, started } = await linkAwaiting({ deliver: async () => answer });
+        subject.logins.add(CODEX_CREDENTIAL);
+        await subject.service.submit(started.flowId, { code: CALLBACK_ADDRESS });
+
+        // Act
+        if (act === 'five seconds later') fire(subject, HARNESS_LOGIN_ENDING_SECONDS * 1_000);
+        else if (act === 'at Cancel') await subject.service.cancel(started.flowId);
+        else subject.timers[0]?.run();
+        await subject.settle();
+
+        // Assert
+        const actual = await subject.service.status(started.flowId);
+        should(actual.state).equal(act === 'five seconds later' ? 'finishing' : 'failed');
+        should(subject.signedIn).be.empty();
+      });
+
+  it('should start over an older login that Codex left standing, not call it signed in', async () => {
+    // Arrange
+    const { subject, started } = await linkAwaiting();
+    subject.logins.add(CODEX_CREDENTIAL);
+    await subject.service.submit(started.flowId, { code: CALLBACK_ADDRESS });
+
+    // Act
+    const actual = await subject.service.start({ loginId: CODEX_CREDENTIAL, method: 'link', restart: true }, HOST);
+
+    // Assert
+    should(actual.flowId).not.equal(started.flowId);
+  });
+
+  it('should count a store that cannot be read before the address is handed over as one that says nothing', async () => {
+    // Arrange: unreadable at first, with a login in it afterwards.
+    let looks = 0;
+    const { subject, started } = await linkAwaiting({
+      target: (id, fallback) => ({
+        ...(fallback(id) as StoreTarget),
+        check: async () => {
+          looks += 1;
+          if (looks === 1) throw new Error('locked');
+          return { signedIn: true };
+        },
+      }),
+    });
+    await subject.service.submit(started.flowId, { code: CALLBACK_ADDRESS });
+
+    // Act
+    const actual = await subject.service.cancel(started.flowId);
+
+    // Assert
+    should(actual).have.property('state', 'failed');
+  });
+
+  it('should hand nothing over when the sign-in ended while the store was looked at', async () => {
+    // Arrange
+    const look = held<SignInCheck>({ signedIn: false, finding: MISSING_FINDING });
+    const { subject, started } = await linkAwaiting({
+      target: (id, fallback) => ({ ...(fallback(id) as StoreTarget), check: async () => await look.promise }),
+    });
+    const submitted = subject.service.submit(started.flowId, { code: CALLBACK_ADDRESS });
+    await subject.settle();
+
+    // Act
+    await subject.service.cancel(started.flowId);
+    look.release();
+
+    // Assert
+    should(await submitted).match({ outcome: 'conflict', reason: /ended before Codex had the address/u });
+    should(subject.deliveries).be.empty();
+  });
+
   for (const saved of [true, false])
     it(`should look for the saved login before the window ends it, ${saved ? 'and complete' : 'and fail when there is none'}`, async () => {
       // Arrange

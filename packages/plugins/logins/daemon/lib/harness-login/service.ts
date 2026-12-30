@@ -268,6 +268,11 @@ interface FlowRecord {
   /** Reads this flow's own store. Set once the flow runs. */
   check: (() => Promise<SignInCheck>) | undefined;
   /**
+   * The store held no usable login when the address was handed to Codex. Only then is one found later the one this
+   * sign-in saved: a Codex that leaves an older login standing would otherwise have it told as the new account.
+   */
+  emptyBefore: boolean;
+  /**
    * Set when the harness finished cleanly but its store held no usable login: reads that store again,
    * launching nothing. What a `recheck` submission runs, and why the failed flow offers one.
    */
@@ -483,6 +488,9 @@ export class HarnessLoginService {
     if (decision.decision !== 'deliver') return { outcome: decision.decision, reason: decision.reason };
     // Marked BEFORE the delivery, so a second address sent while this one is in flight is refused.
     record.stage = { harness: 'codex', stage: codexDelivering() };
+    record.emptyBefore = (await record.check?.().catch(() => undefined))?.signedIn === false;
+    if (settled(record.stage))
+      return { outcome: 'conflict', reason: 'this sign-in ended before Codex had the address' };
     const delivery = this.options.deliverCallback(decision.delivery).then(answered => {
       if (answered !== 'refused') this.#armEnding(record);
       // Codex said it was not waiting for this and kept waiting, so the screen goes back to the paste box.
@@ -530,11 +538,11 @@ export class HarnessLoginService {
 
   /**
    * Whether this flow's login is in its store although Codex has not ended: then the flow is complete, and Codex's
-   * program, which has nothing left to do, is ended. A sign-in out of Codex's own hands is never read this way: only an
-   * address that reached Codex can have saved one, and Codex emptied the store when it began.
+   * program, which has nothing left to do, is ended. Only an address that is with Codex can have saved one, and only a
+   * store that was empty until then says that the login found is this one ({@link FlowRecord.emptyBefore}).
    */
   async #savedByNow(record: FlowRecord): Promise<boolean> {
-    if (!mayBeSaved(record.stage) || record.check === undefined) return false;
+    if (!mayBeSaved(record.stage) || !record.emptyBefore || record.check === undefined) return false;
     const check = await record.check().catch(() => undefined);
     if (check?.signedIn !== true || !mayBeSaved(record.stage)) return record.stage.stage.stage === 'complete';
     const child = record.child;
@@ -692,6 +700,7 @@ export class HarnessLoginService {
       disarmLink: undefined,
       disarmEnding: undefined,
       check: undefined,
+      emptyBefore: false,
       recheck: undefined,
     };
     this.#flows.set(record.flowId, record);
