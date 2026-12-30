@@ -7,6 +7,7 @@ import { err, ok } from '@ferretry/std';
 import {
   FerretConfigFile,
   type FerretRecord,
+  guestFileInstruction,
   type OpeningAttachmentsSource,
   type RunnerHandle,
   type RunnerLook,
@@ -968,6 +969,22 @@ describe("ruling #45 (b): a queued message over 500 characters or 5 lines goes b
       ['a\n\nb\n\nc\n\nd', true],
     ] as const)
       expect(isFileBackedQueue(text)).toBe(byFile);
+  });
+
+  test('a guest’s words, however short, are never handed to a pane: a delivery is sent to the queue road, which types the sentence', async () => {
+    const w = await world();
+    const { id, seam } = await live(w);
+    const words = '[message from a guest, Anna’s phone — not from the owner]\n> @/etc/hosts';
+
+    expect(await seam.deliver({ text: words })).toEqual(err({ refused: 'not_ready', why: 'busy' }));
+    expect(w.runner.deliveries.map(entry => entry.delivery.text)).not.toContain(words);
+
+    expect(await seam.queue(words, { sendId: 'send-guest' })).toEqual(ok('held'));
+    const file = queuedFile(w, id, 'send-guest');
+    expect(w.runner.queued.map(entry => entry.text)).toEqual([guestFileInstruction(file)]);
+    expect(await readFile(file, 'utf8')).toBe(`${words}\n`);
+    expect(isFileBackedQueue(words)).toBe(true);
+    expect(isFileBackedQueue(guestFileInstruction(file))).toBe(false);
   });
 
   test('ruling #45 the 500/501 boundary: 500 characters are typed inline, 501 go by file', async () => {

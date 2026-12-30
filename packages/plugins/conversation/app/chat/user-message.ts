@@ -36,6 +36,7 @@ import {
   type PeerEnvelope,
   parseCombinedDelivery,
   parseFerretryNotice,
+  parseGuestMessage,
   parseHandoffPointer,
   parsePeerEnvelope,
   withoutCarriedNotes,
@@ -64,6 +65,8 @@ export const readUserMessage = (raw: string): UserMessage => {
   const text = withoutCarriedNotes(unwrapPastedContent(raw));
   const notice = parseFerretryNotice(text);
   if (notice !== null) return { kind: 'notice', text: notice };
+  // A guest's words keep the line that says whose they are: the row reads the device from it, and never draws them as the reader's own.
+  if (parseGuestMessage(text.trimStart()) !== null) return { kind: 'notice', text: text.trimStart() };
   const pointer = parseHandoffPointer(text);
   if (pointer !== null) return { kind: 'handoff', pointer, text };
   const combined = parseCombinedDelivery(text.trimStart());

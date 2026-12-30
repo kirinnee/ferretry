@@ -1,3 +1,4 @@
+import { guestFileInstruction, isGuestMessage } from '../../../contract/guest-message.ts';
 import { FERRET_CHANNEL_FOLDER } from '../../../contract/sessions-root.ts';
 
 /**
@@ -28,7 +29,8 @@ const TURN_POINTER_TAIL =
 const TURN_POINTER_HEAD = 'Read the file ';
 
 /** What is typed into a ready pane so the agent picks up the turn written to `turnFile`. */
-export function turnFileInstruction(turnFile: string): string {
+export function turnFileInstruction(turnFile: string, message?: string): string {
+  if (message !== undefined && isGuestMessage(message)) return guestFileInstruction(turnFile);
   return `${TURN_POINTER_HEAD}${turnFile}${TURN_POINTER_TAIL}`;
 }
 
@@ -47,7 +49,8 @@ const QUEUED_POINTER_HEAD = 'Read the queued message file at ';
 const QUEUED_POINTER_TAIL = ' completely now, then follow every instruction inside it.';
 
 /** What is typed into a BUSY pane when the message was too long to type and went to `payloadFile`. */
-export function queuedMessageInstruction(payloadFile: string): string {
+export function queuedMessageInstruction(payloadFile: string, message?: string): string {
+  if (message !== undefined && isGuestMessage(message)) return guestFileInstruction(payloadFile);
   return `${QUEUED_POINTER_HEAD}${payloadFile}${QUEUED_POINTER_TAIL}`;
 }
 
@@ -66,7 +69,11 @@ const queueLinesOf = (payload: string): number =>
 
 /** Whether a native-queue ride must go through a file rather than the composer (today's `isFileBackedQueue`). */
 export function isFileBackedQueue(payload: string): boolean {
-  return payload.length > NATIVE_QUEUE_INLINE_MAX_CHARS || queueLinesOf(payload) > NATIVE_QUEUE_INLINE_MAX_LINES;
+  return (
+    isGuestMessage(payload) ||
+    payload.length > NATIVE_QUEUE_INLINE_MAX_CHARS ||
+    queueLinesOf(payload) > NATIVE_QUEUE_INLINE_MAX_LINES
+  );
 }
 
 /**

@@ -102,5 +102,9 @@ test('human and daemon retry requests keep their original admission policy and o
     'invented-warden',
   );
   expect(warden).toMatchObject({ warden: true, notice: true, origin: { kind: 'agent' } });
+  const by = { kind: 'ferretry' as const, feature: 'Guest', name: 'Invented phone' };
+  const guest = retryRequest(source({ senderKind: 'daemon', from: undefined, by }), 'invented-guest');
+  expect(guest).toMatchObject({ guest: true, by, origin: { kind: 'agent' } });
+  expect(guest).not.toHaveProperty('notice');
   expect(retryShape({ text: 'Ordinary words.' })).toEqual({});
 });

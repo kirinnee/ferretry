@@ -5,7 +5,10 @@ export interface FerretrySpeaker {
   readonly loops?: true | undefined;
   readonly board?: true | undefined;
   readonly notice?: true | undefined;
-  readonly by?: { readonly kind: string; readonly feature?: string | undefined } | undefined;
+  readonly guest?: true | undefined;
+  readonly by?:
+    | { readonly kind: string; readonly feature?: string | undefined; readonly name?: string | undefined }
+    | undefined;
 }
 
 /**
@@ -14,7 +17,13 @@ export interface FerretrySpeaker {
  */
 export function ferretryAuthor(
   request: FerretrySpeaker,
-): { readonly kind: 'ferretry'; readonly feature: string } | undefined {
+): { readonly kind: 'ferretry'; readonly feature: string; readonly name?: string } | undefined {
+  if (request.guest === true)
+    return {
+      kind: 'ferretry',
+      feature: 'Guest',
+      ...(request.by?.name === undefined ? {} : { name: request.by.name }),
+    };
   const named = request.by?.kind === 'ferretry' ? request.by.feature : undefined;
   const feature =
     request.warden === true
@@ -39,6 +48,7 @@ export function speakerFlagsOf(
   | { readonly agenda: true }
   | { readonly loops: true }
   | { readonly board: true }
+  | { readonly guest: true }
   | { readonly notice: true } {
   const feature = by?.kind === 'ferretry' ? by.feature : undefined;
   return feature === 'Warden'
@@ -49,14 +59,17 @@ export function speakerFlagsOf(
         ? { loops: true }
         : feature === 'Board'
           ? { board: true }
-          : { notice: true };
+          : feature === 'Guest'
+            ? { guest: true }
+            : { notice: true };
 }
 
-/** Whether a send is a daemon's own voice (never a person's, and so never the owner's lane): every Ferretry part, a notice and a monitor's wake. */
+/** Whether a send is a daemon's own voice (never the owner's, and so never the owner's lane): every Ferretry part, a notice, a monitor's wake and a guest. */
 export const daemonVoice = (request: FerretrySpeaker & { readonly monitor?: true | undefined }): boolean =>
   request.warden === true ||
   request.agenda === true ||
   request.loops === true ||
   request.board === true ||
   request.notice === true ||
+  request.guest === true ||
   request.monitor === true;
