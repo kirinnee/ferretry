@@ -611,9 +611,13 @@ stayed inside Codex after a stop, and because one message is on its way at a tim
 0.170.0 and 0.180.0). The row reads `busy` ("when its turn ends") and goes in within seconds of the turn's end, however the
 turn ended.
 
-- **Codex's own log decides, together with the screen** (`Harness.queueGate`): `after-turn` while a turn runs, `shut` after a
-  cut-off one. Words on a resting screen can look like work, so the screen alone holds nothing, and a log that cannot be read
-  holds nothing either.
+- **Codex's own log decides** (`Harness.turnLog`): `after-turn` while a turn runs, `shut` after a cut-off one. Codex shows no work
+  while it writes its answer, so where the log alone proves the running turn (`runs`) the message waits whatever the screen shows.
+  The proof is a start with no end that THIS launch wrote (one an earlier process left without an end died with it), in a log that
+  is not silent for 10 minutes. Without that proof (a launch record that does not say where the launch began, a turn whose start is
+  more than 16 MiB back, a log that has fallen silent) the screen must show work too, as words on a resting screen can look like
+  work, and a log that cannot be read holds nothing. A message let go over a log that still names a running turn is typed, never
+  put into Codex's queue.
 - **What stops the turn itself is not held.** The owner's Send now takes the owner's earlier waiting words with it, in order, as
   one turn (commands stay out of it); a ferret's `--now` goes when that ferret may cut this one.
 - **After the owner's stop the owner speaks first** (`OWNER_FIRST_MS`, 30 s). Voice stops the turn at the third word and the
@@ -902,12 +906,14 @@ that one field:
   `claude` session; at an idle Codex prompt that key can quit the TUI, so it stays suppressed there.
 
 **Codex shows no work while it writes its answer.** It takes `Working (… esc to interrupt)` away with the first words, so its screen looks
-at rest although the turn runs. Its own log knows better (`Harness.queueGate`: the turn has a start and no end, and the start was written
-by this launch: one a crash or a restart cut off says nothing). Where the log says that a turn runs, the stop key goes there too, unless
-the screen shows a question, a dialog or a startup wait. The log also has the last word on what the key did, read for up to 2 seconds: only
-a turn it calls cut off is written down as stopped. One that ended by itself is not, and one that goes on is refused with a sentence that
-says so. A send-now types its words only after that. **Where no key was pressed nothing is written down as stopped**, and a person's Stop
-is told that nothing was pressed. All stops of one ferret (the button, voice, a send-now) stand in one line, so the second one
+at rest although the turn runs. Its own log knows better (`Harness.turnLog`, `runs`: the proof a waiting message rests
+on too, above). Where the log proves that a turn runs, the stop key goes there too, unless the screen shows a question,
+a dialog or a startup wait. The log also has the last word on what the key did, read for up to 2 seconds: only a turn it
+calls cut off since the key is written down as stopped, though the next one may have begun already. Where neither the
+log nor the screen moves in that time, no turn runs, whatever an unfinished log says. One that ended by itself is not,
+and one that goes on is refused with a sentence that says so. A send-now types its words only after that. **Where no key
+was pressed nothing is written down as stopped**, and a person's Stop is told that nothing was pressed. All stops of one
+ferret (the button, voice, a send-now) stand in one line, so the second one
 finds the turn ended and presses nothing: at rest a second Escape opens Codex's way back through the conversation.
 
 **A stop key goes only to the screen it was decided on.** When a new line of the answer moves the cursor between the look and the key,

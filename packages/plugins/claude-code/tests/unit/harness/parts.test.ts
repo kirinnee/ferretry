@@ -35,6 +35,7 @@ const NOT_SERVED = [
   'screenReader',
   'deliveryChannel',
   'queueGate',
+  'turnLog',
   // Claude Code has one route (a pane), so it never picks a runner per runtime.
   'runnerFor',
   'adoptConversation',
@@ -108,6 +109,7 @@ describe('the Claude harness parts', () => {
       prepareHome: true,
       provedConversation: true,
       queueGate: true,
+      turnLog: true,
       resume: true,
       resumeRefusal: true,
       runner: true,

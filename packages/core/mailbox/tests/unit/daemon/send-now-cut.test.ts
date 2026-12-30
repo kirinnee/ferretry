@@ -22,6 +22,8 @@ function world(
     readonly draft?: string;
     readonly busyRefusal?: boolean;
     readonly waitsForTurn?: boolean;
+    /** The turn goes on after the stop key. */
+    readonly goesOn?: boolean;
   } = {},
 ) {
   /** One queue per ferret, as the real store keeps it: the deliverer walks every ferret and must find only its own. */
@@ -72,7 +74,8 @@ function world(
           ...(options.draft === undefined ? {} : { draft: options.draft }),
         },
       }),
-      queueGate: async () => (options.waitsForTurn !== true ? undefined : cut ? 'shut' : 'after-turn'),
+      turnLog: async () =>
+        options.waitsForTurn !== true ? {} : cut ? { gate: 'shut' } : { gate: 'after-turn', runs: true },
       interrupt: async () => {
         const pressed = !cut;
         cut = true;
@@ -80,7 +83,9 @@ function world(
       },
       stopActive: async () => {
         stops.push('stop');
-        return { ok: true, value: undefined };
+        return options.goesOn === true
+          ? { ok: false, error: { refused: 'turn_runs' } }
+          : { ok: true, value: undefined };
       },
       deliver: async ({ text }: { text: string }) => {
         // A pane that is busy refuses to be typed into: the message then goes to the pane's own queue.
@@ -203,6 +208,19 @@ describe('--now cuts a step only downwards, and the receiver is told who cut it'
     const rests = world({ activeWork: false });
     await rests.send.submit(WORKER, { sendId: 'r', message: 'stop', origin: AGENT, now: true, senderSessionId: LEAD });
     should(rests.stops).be.empty();
+  });
+
+  it('should keep the owner’s stop when a later send-now could not stop the turn: that one is no stop', async () => {
+    const letter = { sendId: 'l', message: 'a letter', origin: AGENT, now: true, senderSessionId: PEER };
+    const w = world({ waitsForTurn: true, goesOn: true });
+    await w.send.submit(WORKER, letter);
+    await w.send.interruptFerret(WORKER, undefined, true);
+    await w.send
+      .submit(WORKER, { sendId: 'n', message: 'now', origin: AGENT, now: true, senderSessionId: LEAD })
+      .catch(() => undefined);
+    should(w.typed).be.empty();
+    await w.send.submit(WORKER, { ...letter, sendId: 'l2', message: 'another letter' });
+    should(w.typed.join('')).not.containEql('letter');
   });
 
   it('should let a lead cut a helper of its helper, at any depth below it', async () => {
